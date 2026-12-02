@@ -51,7 +51,7 @@ These interfaces need no source declaration:
 | `State[S]` | `get`, `put` | mutable state under a handler |
 | `Abort[E]` | `abort[A](E) -> A` | typed early exit |
 | `Choose` | `choose[A](A[Fin n]) -> A` | nondeterministic choice among alternatives |
-| `Weight[K]` | `add(K) -> Unit` | accumulate a weight in the semiring `K` |
+| `Weight[K]` | `add(K) -> Unit` | accumulate a weight in the [semiring](semirings.md) `K` |
 | `Compute[X, A]` | `apply(X) -> A` | call a Python value held by the running process |
 | `Param` | `get[A](String) -> A` | look up a learned parameter by name |
 

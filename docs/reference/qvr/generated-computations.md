@@ -11,7 +11,7 @@ to the source line.
 | Source declaration | Principal QIEC graph | Runtime requirement |
 | --- | --- | --- |
 | `program` | one computation over the built-in `random` and `score` instances, with helpers for [marginalization](probabilistic-programs.md#exact-marginalization) and scans | the core handlers, and any model attachments |
-| `deduction` | a family of items, a recursive derivation, `Search`, `Settle`, `Weight[K]`, `Param`, the search, collection, and settlement handlers, and a run entry | the core search, semiring, and parameter providers |
+| `deduction` | a family of items, a recursive derivation, `Search`, `Settle`, `Weight[K]`, `Param`, the search, collection, and settlement handlers, and a run entry | the core search, [semiring](semirings.md), and parameter providers |
 | `interpret` | a checked case fold over a lexical deduction's indexed proof family | the named effects of the rule and axiom operations |
 | `define p = parser(...)` | a finite family of items and a [deduction](../../guides/deduction.md#the-framework) instantiated from rule schemata and bundles, searched from the goal | the search runtime of a deduction |
 | `syntax` | a checked family per object sort, its term operations, and, with oriented equations, its normalizer ([Object languages](object-languages.md)) | none: the families and operations are ordinary checked code |
@@ -59,7 +59,7 @@ Under `normalize=lhs`, the rules that share a left-hand side are normalized as a
 ([production probabilities](../../guides/deduction.md#production-probabilities-per-left-hand-side)).
 Each left-hand side with several productions, at least one of them learnable, gains a computation
 `<D>.lhs<i>`. It reads the free weights of those productions from `Param` and returns their
-log-sum-exp, computed relative to the largest. Each rule and lexicon entry then adds its own free
+[log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp), computed relative to the largest. Each rule and lexicon entry then adds its own free
 weight minus that normalizer, which is its entry of the group's `log_softmax`.
 
 When a program binds the grammar's production probabilities, the deduction is elaborated a second

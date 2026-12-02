@@ -2,7 +2,7 @@
 
 An *indexed family* is a data type whose type carries an index, such as a vector's length, that
 each constructor fixes. It is the
-[inductive family](https://ncatlab.org/nlab/show/inductive+family) of dependent type theory
+[inductive family](https://ncatlab.org/nlab/show/inductive+family) of [dependent type theory](https://en.wikipedia.org/wiki/Dependent_type)
 [@dybjer1994inductive], and in a language without dependent types the
 [generalized algebraic data type](https://en.wikipedia.org/wiki/Generalized_algebraic_data_type)
 (GADT) [@xi2003guarded]. A value of `Measurement(Observed)` and one of `Measurement(Missing)`

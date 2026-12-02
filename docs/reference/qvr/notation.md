@@ -199,7 +199,7 @@ family, and the spliced declaration is checked like a hand-written one.
 A program that opens notations prints its terms through them. The `Show` instance of each sort they
 cover, `Sig.S.show`, is generated from the root module's open notations instead of from the
 signature alone, so `Lambda.Term.show` of the term above returns `λx0. λx1. λx2. x0 (x1 x2)`, with
-each bound variable named by its de Bruijn level. A failing `test` or `property` renders a family
+each bound variable named by its [de Bruijn level](https://en.wikipedia.org/wiki/De_Bruijn_index). A failing `test` or `property` renders a family
 value through its `show`, and the language server's hover on a quotation shows the term it
 elaborates to and its printing. Printed text reads back to the same term.
 

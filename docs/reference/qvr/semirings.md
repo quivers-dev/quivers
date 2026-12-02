@@ -18,7 +18,7 @@ theory, and its chart in the free instance specializes to every other. The const
 
 | Instance | Theory | Algebra on carrier |
 | --- | --- | --- |
-| `LogProb` | `Semiring` | `LogProb` on `LogWeight` (log-sum-exp and addition) |
+| `LogProb` | `Semiring` | `LogProb` on `LogWeight` ([log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp) and addition) |
 | `Viterbi` | `Semiring` | `MaxPlus` on `LogWeight` (the best derivation) |
 | `Boolean` | `OmegaContinuousSemiring` | `Boolean` on `Bool` (recognition) |
 | `Counting` | `Semiring` | `Counting` on `Int` (the number of derivations) |

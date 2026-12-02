@@ -94,7 +94,7 @@ theory Semiring
 | `A + B over C, D` | the colimit of `A` and `B`, sharing exactly the theories they both include; `over` names those theories, and is required whenever the summands share one |
 | `e renaming (a => b, ...)` | a copy of `e` with the listed sorts and operations renamed; an included theory whose symbols are all left alone keeps its origin |
 | `e hiding (a, ...)` | `e` without the listed sorts and operations, without every operation over a hidden sort, and without every law that mentions a hidden symbol |
-| `G[P := X via v]` | the generic theory `G` instantiated at `X`, the pushout along the fitting view `v` from the parameter's theory to `X`; `via v` may be left out when `X` includes the parameter's theory |
+| `G[P := X via v]` | the generic theory `G` instantiated at `X`, the [pushout](https://ncatlab.org/nlab/show/pushout) along the fitting view `v` from the parameter's theory to `X`; `via v` may be left out when `X` includes the parameter's theory |
 | `(e)` | grouping |
 
 `Additive` and `Multiplicative` both include `Carrier`, so their sum identifies their sort `S`, and
@@ -116,7 +116,7 @@ The same expression written twice denotes the same theory.
 
 ## Classifying an inclusion
 
-`include Monoid [conservative]` declares that the including theory is a conservative extension of
+`include Monoid [conservative]` declares that the including theory is a [conservative extension](https://en.wikipedia.org/wiki/Conservative_extension) of
 `Monoid`: every model of `Monoid` has an expansion. `[definitional]` declares that every model has
 exactly one. The checker establishes the declaration, or refutes it with a checked model of the
 included theory that has no expansion, or, when it can do neither, refuses it unless the inclusion
@@ -127,7 +127,7 @@ declared or not, and `program.theory_layer.extensions` records the result.
 sort are enumerated, and one that has no expansion refutes conservativity. Without `search` the
 checker refutes only with the models the module declares. A search that finds nothing records the
 inclusion as undetermined within bound `N`, never as conservative. Commutativity is not
-conservative over monoids, and the search finds a three-element monoid that refutes it:
+conservative over [monoids](https://en.wikipedia.org/wiki/Monoid), and the search finds a three-element monoid that refutes it:
 
 <!-- compile: refused "is declared a conservative extension of 'Monoid', but it is not" -->
 ```qvr

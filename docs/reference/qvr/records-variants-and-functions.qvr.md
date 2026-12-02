@@ -359,7 +359,7 @@ expect not parity(3)
 
 ## Type inference
 
-An unannotated lambda or case function bound with `let` is given its principal type, the most
+An unannotated lambda or case function bound with `let` is given its [principal type](https://en.wikipedia.org/wiki/Principal_type), the most
 general type of which every other type it has is an instance. Field reads, extensions,
 restrictions, and injections each contribute a row with a fresh tail, and concatenation adds the
 predicate that its operands' rows combine:
