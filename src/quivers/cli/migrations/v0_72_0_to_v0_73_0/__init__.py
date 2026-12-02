@@ -28,7 +28,10 @@ from quivers.cli.migrations._features import (
 
 
 SOURCE_REVISION = "v0.72.0"
+"""The released grammar revision the hop migrates from."""
+
 TARGET_REVISION = "HEAD"
+"""The grammar revision the hop migrates to: the grammar of the source tree."""
 
 FEATURES: tuple[Feature, ...] = discover_features(__name__, __path__)
 """Every feature of the hop, in composition order."""

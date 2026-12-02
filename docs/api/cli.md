@@ -382,6 +382,13 @@ lives in `quivers.kernel`.
 
 ::: quivers.cli.migrations
 
+The open release hop, which migrates the newest released grammar to the
+grammar of the source tree, is a package of feature modules, loaded in
+name order into its `FEATURES` and applied over one parse of each file
+([changing the QVR language](../developer/language-changes.md#5-grammar-assets-and-the-migration-feature)).
+
+::: quivers.cli.migrations.v0_72_0_to_v0_73_0
+
 ::: quivers.lsp
 
 ::: quivers.kernel
