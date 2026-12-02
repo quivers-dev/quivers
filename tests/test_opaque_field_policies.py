@@ -35,7 +35,22 @@ _POLICIES = {"OPAQUE_BY_VALUE", "OPAQUE_BY_IDENTITY", "opaque_by_value"}
 
 
 def _opaque_field_calls(tree: ast.AST) -> Iterator[ast.Call]:
-    """Yield every call that passes ``opaque=True``."""
+    """Yield every didactic field call that passes ``opaque=True``."""
+    field_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in {"didactic", "didactic.api"}:
+                    field_names.add(f"{alias.asname or alias.name}.field")
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            for alias in node.names:
+                if node.module == "didactic" and alias.name == "api":
+                    field_names.add(f"{alias.asname or alias.name}.field")
+                elif (
+                    node.module in {"didactic", "didactic.api"}
+                    and alias.name == "field"
+                ):
+                    field_names.add(alias.asname or alias.name)
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
@@ -44,6 +59,7 @@ def _opaque_field_calls(tree: ast.AST) -> Iterator[ast.Call]:
                 keyword.arg == "opaque"
                 and isinstance(keyword.value, ast.Constant)
                 and keyword.value.value is True
+                and ast.unparse(node.func) in field_names
             ):
                 yield node
 
@@ -81,12 +97,16 @@ def test_every_opaque_field_in_the_source_declares_a_policy():
 
 def test_the_static_scan_detects_an_undeclared_opaque_field():
     source = (
+        "import didactic.api as dx\n"
+        "from didactic.api import field as imported_field\n"
         "class M(dx.Model):\n"
         "    a: int = dx.field(opaque=True)\n"
         "    b: int = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)\n"
         "    c: int = dx.field(opaque=True, extras={'k': 'v'})\n"
         "    d: int = dx.field(opaque=True, extras=opaque_by_value(f))\n"
         "    e: int = dx.field(opaque=True, extras=dict(k='v'))\n"
+        "    f: int = imported_field(opaque=True)\n"
+        "Seal(opaque=True)\n"
     )
     calls = list(_opaque_field_calls(ast.parse(source)))
     assert [_declared_policy(c) in _POLICIES for c in calls] == [
@@ -94,6 +114,7 @@ def test_the_static_scan_detects_an_undeclared_opaque_field():
         True,
         False,
         True,
+        False,
         False,
     ]
 
