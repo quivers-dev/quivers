@@ -42,6 +42,7 @@ from quivers.dsl.ast_nodes.axes import (
     QiecFinType,
     QiecTensorType,
 )
+from quivers.dsl.ast_nodes.rows import QiecRecordType, QiecRowField, QiecVariantType
 from quivers.dsl.ast_nodes.qiec import (
     QiecAnnotatedValue,
     QiecBindComputation,
@@ -117,12 +118,15 @@ from quivers.qiec.types import (
     IndexLiteral,
     IndexSum,
     IndexVariable,
+    RecordType,
     ShapeIndex,
     StaticArgument,
     AxisExtent,
     TypeApplication,
     TypeExpr,
+    TypeRow,
     TypeVariable,
+    VariantType,
     product_type,
 )
 from quivers.qiec.canonical import TENSOR_CONSTRUCTOR
@@ -376,6 +380,10 @@ def syn_type_of_kernel(universe: MetaUniverse, type_: TypeExpr) -> RuntimeConstr
     """
     if isinstance(type_, TypeVariable):
         return universe.make("TypeName", (type_.name,))
+    if isinstance(type_, RecordType):
+        return universe.make("TypeRecord", (_syn_row_of_kernel(universe, type_.row),))
+    if isinstance(type_, VariantType):
+        return universe.make("TypeVariant", (_syn_row_of_kernel(universe, type_.row),))
     if isinstance(type_, FunctionType):
         parameter = syn_type_of_kernel(universe, type_.parameter)
         result = syn_type_of_kernel(universe, type_.result)
@@ -399,7 +407,14 @@ def syn_type_of_kernel(universe: MetaUniverse, type_: TypeExpr) -> RuntimeConstr
         components = tuple(
             argument
             for argument in type_.arguments
-            if isinstance(argument, TypeVariable | TypeApplication | FunctionType)
+            if isinstance(
+                argument,
+                TypeVariable
+                | TypeApplication
+                | FunctionType
+                | RecordType
+                | VariantType,
+            )
         )
         if (
             len(components) == len(type_.arguments)
@@ -438,6 +453,35 @@ def syn_type_of_kernel(universe: MetaUniverse, type_: TypeExpr) -> RuntimeConstr
             ),
         )
     raise ReflectionError(f"type {type_!r} has no quoted form")
+
+
+def _syn_row_of_kernel(universe: MetaUniverse, row: TypeRow) -> RuntimeConstructor:
+    """Quote a checked row of types as a ``SynTypeRow``.
+
+    Parameters
+    ----------
+    universe : MetaUniverse
+        The meta universe.
+    row : TypeRow
+        The row: its fields in label order, and its row variable if open.
+
+    Returns
+    -------
+    RuntimeConstructor
+        ``TypeRowClosed(entries)`` or ``TypeRowOpen(entries, tail)``.
+    """
+    entries = universe.seq(
+        tuple(
+            universe.make(
+                "LabeledType", (field.label, syn_type_of_kernel(universe, field.type))
+            )
+            for field in row.fields
+        ),
+        universe.family_type("SynLabeled"),
+    )
+    if row.tail is None:
+        return universe.make("TypeRowClosed", (entries,))
+    return universe.make("TypeRowOpen", (entries, row.tail.name))
 
 
 def _syn_tensor_of_kernel(
@@ -683,7 +727,48 @@ def syn_type(universe: MetaUniverse, type_: QiecTypeExpr) -> RuntimeConstructor:
                 ),
             ),
         )
+    if isinstance(type_, QiecRecordType):
+        return universe.make("TypeRecord", (_syn_row(universe, type_),))
+    if isinstance(type_, QiecVariantType):
+        return universe.make("TypeVariant", (_syn_row(universe, type_),))
     raise ReflectionError(f"type {type_!r} has no quoted form")
+
+
+def _syn_row(
+    universe: MetaUniverse, type_: QiecRecordType | QiecVariantType
+) -> RuntimeConstructor:
+    """Quote the row of a written record or variant type as a ``SynTypeRow``.
+
+    Parameters
+    ----------
+    universe : MetaUniverse
+        The meta universe.
+    type_ : QiecRecordType | QiecVariantType
+        The type; a bare label carries ``Unit``.
+
+    Returns
+    -------
+    RuntimeConstructor
+        ``TypeRowClosed(entries)`` or ``TypeRowOpen(entries, tail)``.
+    """
+    entries = universe.seq(
+        tuple(
+            universe.make(
+                "LabeledType",
+                (
+                    field.label,
+                    syn_type(universe, field.type)
+                    if field.type is not None
+                    else universe.make("TypeName", ("Unit",)),
+                ),
+            )
+            for field in type_.fields
+        ),
+        universe.family_type("SynLabeled"),
+    )
+    if type_.tail is None:
+        return universe.make("TypeRowClosed", (entries,))
+    return universe.make("TypeRowOpen", (entries, type_.tail))
 
 
 def syn_static(
@@ -1176,7 +1261,75 @@ class _Reader:
             return QiecTensorType(
                 element=element, axes=axes, line=self.line, col=self.col
             )
+        if name == "TypeRecord":
+            fields, tail = self.type_row(fields[0])
+            return QiecRecordType(
+                fields=fields, tail=tail, line=self.line, col=self.col
+            )
+        if name == "TypeVariant":
+            fields, tail = self.type_row(fields[0])
+            return QiecVariantType(
+                fields=fields, tail=tail, line=self.line, col=self.col
+            )
         raise ReflectionError(f"{name} is not a type")
+
+    def type_row(self, value: object) -> tuple[tuple[QiecRowField, ...], str | None]:
+        """Read one ``SynTypeRow``.
+
+        Parameters
+        ----------
+        value : object
+            The row.
+
+        Returns
+        -------
+        tuple[tuple[QiecRowField, ...], str | None]
+            Its labelled entries, and its row variable if it is open.
+
+        Raises
+        ------
+        ReflectionError
+            If the value is not a row of types.
+        """
+        name, fields = self._case(value)
+        if name == "TypeRowClosed":
+            return self.labeled(fields[0]), None
+        if name == "TypeRowOpen":
+            return self.labeled(fields[0]), read_string(fields[1])
+        raise ReflectionError(f"{name} is not a row of types")
+
+    def labeled(self, value: object) -> tuple[QiecRowField, ...]:
+        """Read a sequence of ``SynLabeled`` entries.
+
+        Parameters
+        ----------
+        value : object
+            The sequence.
+
+        Returns
+        -------
+        tuple[QiecRowField, ...]
+            The entries, each with its label and type.
+
+        Raises
+        ------
+        ReflectionError
+            If an entry is not a labelled type.
+        """
+        entries: list[QiecRowField] = []
+        for entry in self.seq(value):
+            name, fields = self._case(entry)
+            if name != "LabeledType":
+                raise ReflectionError(f"{name} is not a labelled type")
+            entries.append(
+                QiecRowField(
+                    label=read_string(fields[0]),
+                    type=self.type_(fields[1]),
+                    line=self.line,
+                    col=self.col,
+                )
+            )
+        return tuple(entries)
 
     def static(self, value: object) -> QiecStaticArgument:
         """Read one ``SynStatic``.

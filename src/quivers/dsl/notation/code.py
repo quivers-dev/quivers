@@ -90,6 +90,7 @@ from quivers.dsl.ast_nodes.axes import (
     QiecFinType,
     QiecTensorType,
 )
+from quivers.dsl.ast_nodes.rows import QiecRecordType, QiecVariantType
 from quivers.dsl.ast_nodes.notation import (
     NotationAntiquote,
     NotationGroup,
@@ -449,7 +450,41 @@ class _Writer:
                 self.type_(node.element),
                 self.seq(tuple(self.type_(axis) for axis in node.axes)),
             )
+        if isinstance(node, QiecRecordType):
+            return self.node("TypeRecord", self.type_row(node))
+        if isinstance(node, QiecVariantType):
+            return self.node("TypeVariant", self.type_row(node))
         raise self.refuse(f"the type form {node.kind}")
+
+    def type_row(self, node: QiecRecordType | QiecVariantType) -> LetExprNode:
+        """Quote the row of a record or variant type as a ``SynTypeRow``.
+
+        Parameters
+        ----------
+        node : QiecRecordType | QiecVariantType
+            The type; a bare label carries ``Unit``.
+
+        Returns
+        -------
+        LetExprNode
+            ``TypeRowClosed(entries)``, or ``TypeRowOpen(entries, tail)``
+            for a row open in a row variable.
+        """
+        entries = self.seq(
+            tuple(
+                self.node(
+                    "LabeledType",
+                    self.string(field.label),
+                    self.type_(field.type)
+                    if field.type is not None
+                    else self.node("TypeName", self.string("Unit")),
+                )
+                for field in node.fields
+            )
+        )
+        if node.tail is None:
+            return self.node("TypeRowClosed", entries)
+        return self.node("TypeRowOpen", entries, self.string(node.tail))
 
     def axis_binders(self, binders: tuple[LetAxisBinder, ...]) -> LetExprNode:
         """Quote the binders of a tabulation or a reduction as parameters.

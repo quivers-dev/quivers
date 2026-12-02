@@ -185,7 +185,7 @@ module that needs them.
 | `Eq` | `F.eq(x, y) : Bool` | the same constructor with equal fields |
 | `Ord` | `F.ord(x, y) : Int` | -1, 0, or 1: constructors in declaration order, then fields from left to right; also `F.constructor_index(x)` |
 | `Hash` | `F.hash(x) : Int` | the constructor's position, then each field's hash folded in as `h * 31 + field` modulo 2147483647 |
-| `Show` | `F.show(x) : String` | the constructor's declared name, followed by its fields in parentheses |
+| `Show` | `F.show(x) : String` | the constructor's declared name, followed by its fields in parentheses, a tensor field as a literal |
 | `Fold` | `F.fold[.., R](algebra0, ..., x) : R` | the [catamorphism](https://en.wikipedia.org/wiki/Catamorphism): one function per constructor, from its fields with each recursive field replaced by `R` |
 | `Map` | `F.map[.., A, A_to](f, x)` | applies `f` to every field of the last type parameter's type |
 | `Traverse` | `F.traverse(f, x) !{\| rho}` | maps with an effectful `f`, running it on the fields in order |
@@ -262,10 +262,30 @@ instance a family already has, written by hand or generated, is refused (`qiec-d
 
 A field may be a [tensor](finite-axes.md), as in `Real[Fin 3]` or `Int[Fin 2, World]`: its type is
 described as `TypeTensor(element, axes)`, each positional axis as `TypeFin(n)` and each named axis
-as its type. A derived `Eq` compares tensor fields entry by entry,
-`(min over a : A. select(x[a] == y[a], 1.0, 0.0)) == 1.0`, so their entries are `Int`, `Real`, or
-`Bool`. `Ord`, `Hash`, and `Show` have no tensor instance, and deriving one over a tensor field is
-refused.
+as its type: an index sort or a nullary family by name, a record type as `TypeRecord` over its row.
+The derived instances read a tensor's entries in one order: the type's axes in their
+[canonical order](finite-axes.md#tensor-types), the first varying slowest, and each axis's elements
+in the order its type enumerates them, so `World`'s constructors in declaration order and `Fin n`
+from 0. The entries of an `Eq` or `Ord` field are `Int`, `Real`, or `Bool`, compared with the
+primitive `==` and `<` (`false` before `true`); those of a `Hash` or `Show` field are `Int` or
+`Bool`.
+
+- `Eq`: the same shape and equal entries at every element of the axes.
+- `Ord`: lexicographic, with each tensor read as nested lists, first axis outermost: the first
+  entry or list length that differs decides, so a tensor that is a prefix of a longer one comes
+  first. Two values of an indexed family can hold tensors of different extents, as `Row(2)` and
+  `Row(3)` do for `constructor Row[m : Nat] : Int[Fin m] -> Row(m)`; tensors that are equal as
+  nested lists, which happens only when both are empty along some axis, are ordered by their
+  counts, so the order is zero exactly where `Eq` holds.
+- `Hash`: the shape, each axis's count folded in as `h * 31 + count`, then the sum of each entry's
+  hash times its position in the order plus one, modulo 2147483647, so equal tensors hash alike
+  and the hash depends on where each entry is.
+- `Show`: a tensor literal with one pair of brackets per axis and entries printed as the builtin
+  `show` prints them, so `Grid([[1, 2], [3, -4]])` for a field of type `Int[Fin 2, World]`, and
+  `[]` for an axis with no elements.
+
+Deriving `Hash` or `Show` over a `Real` tensor is refused for the reason a `Real` field is, which
+the refusal names.
 
 ## Writing a handler
 
@@ -294,7 +314,7 @@ ordinary QVR in the same library, so they read as examples of the protocol
 | `SynComp` | `return`, pure and monadic `let`, calls, requests, `if`, and `case` with or without a motive |
 | `SynValue` | variables, literals, operators, builtin calls, tuples, projections, constructor values, lambdas, tensor selection (`ValueIndex`), reductions (`ValueReduce`), tabulations (`ValueTabulate`) |
 | `SynPattern` | constructor, name, wildcard, and literal patterns |
-| `SynType`, `SynStatic`, `SynIndex`, `SynSort`, `SynBinder`, `SynRow` | types (tensors as `TypeTensor`, `Fin n` as `TypeFin`), static arguments, index terms, sorts, binders, effect rows |
+| `SynType`, `SynTypeRow`, `SynLabeled`, `SynStatic`, `SynIndex`, `SynSort`, `SynBinder`, `SynRow` | types (tensors as `TypeTensor`, `Fin n` as `TypeFin`, records and variants as `TypeRecord` and `TypeVariant` over a row of `LabeledType` entries, closed or open), static arguments, index terms, sorts, binders, effect rows |
 | `Seq[A]`, `Outcome[A]` | sequences, and a value or a refusal |
 | `Morph`, `MorphClause` | signature morphisms |
 

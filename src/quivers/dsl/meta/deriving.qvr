@@ -111,13 +111,15 @@ define Eq(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
             let params <- instance_header("eq", 2, TypeName("Bool"), family, parameters, indices, operands)
             let names <- type_parameter_names(parameters)
             let count <- seq_length[CtorDesc](constructors)
-            let branches <- eq_branches(instances, names, constructors, count)
             let name <- instance_name(family, "eq")
+            let branches <- eq_branches(instances, names, name, parameters, constructors, count, 0)
+            let helpers <- tensor_helpers("eq", name, parameters, constructors, 0)
             let main : SynDecl = DeclComputation(name, binders, params, TypeName("Bool"), RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
             let builtins <- builtin_instances("eq", d)
-            return SeqCons(main, builtins)
+            let generated <- seq_append[SynDecl](helpers, builtins)
+            return SeqCons(main, generated)
 
-define eq_branches(instances : Seq[String], names : Seq[String], constructors : Seq[CtorDesc], count : Int) : Seq[SynBranch] !{refusal} =
+define eq_branches(instances : Seq[String], names : Seq[String], instance : String, parameters : Seq[SynBinder], constructors : Seq[CtorDesc], count : Int, position : Int) : Seq[SynBranch] !{refusal} =
     case constructors
         SeqNil =>
             return SeqNil
@@ -128,42 +130,337 @@ define eq_branches(instances : Seq[String], names : Seq[String], constructors : 
             let py <- constructor_pattern(name, telescope, "_cy", ys)
             let txs <- branch_field_types(telescope, "_cx", fields)
             let tys <- branch_field_types(telescope, "_cy", fields)
-            let compare <- eq_fields(instances, names, name, fields, xs, ys, txs, tys)
+            let scope <- branch_binders(parameters, telescope)
+            let compare <- eq_fields(instances, names, instance + "_" + string(position), scope, name, fields, xs, ys, txs, tys)
             let inner <- second_branches(Branch(py, compare), count, CompReturn(ValueBool(false)))
-            let rest <- eq_branches(instances, names, tail, count)
+            let rest <- eq_branches(instances, names, instance, parameters, tail, count, position + 1)
             return SeqCons(Branch(px, CompMatch(ValueVar("y"), inner)), rest)
 
-define eq_fields(instances : Seq[String], names : Seq[String], owner : String, fields : Seq[FieldDesc], xs : Seq[String], ys : Seq[String], txs : Seq[SynType], tys : Seq[SynType]) : SynComp !{refusal} =
+define eq_fields(instances : Seq[String], names : Seq[String], base : String, scope : Seq[SynBinder], owner : String, fields : Seq[FieldDesc], xs : Seq[String], ys : Seq[String], txs : Seq[SynType], tys : Seq[SynType]) : SynComp !{refusal} =
     case (fields, xs, ys, txs, tys)
         (SeqCons(FieldDesc(field, _, _), ftail), SeqCons(x, xtail), SeqCons(y, ytail), SeqCons(tx, txtail), SeqCons(ty, tytail)) =>
-            let rest <- eq_fields(instances, names, owner, ftail, xtail, ytail, txtail, tytail)
+            let rest <- eq_fields(instances, names, base, scope, owner, ftail, xtail, ytail, txtail, tytail)
             let result = "same_" + x
             let then = CompIf(ValueVar(result), rest, CompReturn(ValueBool(false)))
             case tx
-                TypeTensor(element, axes) =>
-                    let same <- tensor_equality(owner, field, element, axes, x, y)
-                    return CompLet(result, same, then)
+                TypeTensor(_, _) =>
+                    let call <- tensor_helper_call(base + "_" + x + "_eq", scope, TypeProduct(SeqCons(tx, SeqCons(ty, SeqNil))), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)))
+                    return CompBind(result, call, then)
                 _ =>
                     let comparison <- apply_instance(instances, "eq", 2, names, owner, field, SeqCons(tx, SeqCons(ty, SeqNil)), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)), result, then)
                     return comparison
         _ =>
             return CompReturn(ValueBool(true))
 
-#! Two tensors of one type are equal when every pair of entries at the same
-#! element of their axes is: the least of the indicators of entry equality
-#! over every axis element is one. Entries compare with the primitive `==`,
-#! so the element type is `Int`, `Real`, or `Bool`.
-define tensor_equality(owner : String, field : String, element : SynType, axes : Seq[SynType], x : String, y : String) : SynValue !{refusal} =
+#! The entries of two tensors of one tensor type are compared element by
+#! element of the first's axes. The types may still differ in the extents
+#! of their `Fin` axes, as the fields of two values of an indexed family
+#! do, so the second tensor is read at the first's `Fin` elements clamped
+#! to its own extents, and an element of the first is common to both when
+#! its ordinal on every axis is below the second's count there. A named
+#! axis is the same type in both, and its element reads both directly.
+define tensor_read_other(axes : Seq[SynType], at : Seq[SynValue], position : Int) : Seq[SynValue] !{} =
+    case (axes, at)
+        (SeqCons(axis, axes_tail), SeqCons(element, at_tail)) =>
+            let rest <- tensor_read_other(axes_tail, at_tail, position + 1)
+            let count = ValueVar("u_count" + string(position))
+            case axis
+                TypeFin(_) =>
+                    let clamped = ValueCall("select", SeqCons(ValueBinary("<", element, count), SeqCons(element, SeqCons(ValueBinary("-", count, ValueInt(1)), SeqNil))))
+                    return SeqCons(clamped, rest)
+                _ =>
+                    return SeqCons(element, rest)
+        _ =>
+            return SeqNil
+
+define tensor_common(at : Seq[SynValue], position : Int) : SynValue !{} =
+    case at
+        SeqNil =>
+            return ValueBool(true)
+        SeqCons(element, tail) =>
+            let rest <- tensor_common(tail, position + 1)
+            let ordinal = ValueCall("int", SeqCons(ValueIndex(ValueVar("t_ordinal" + string(position)), SeqCons(element, SeqNil)), SeqNil))
+            return ValueBinary("&&", ValueBinary("<", ordinal, ValueVar("u_count" + string(position))), rest)
+
+#! Whether two laid-out tensors have the same count on every axis.
+define tensor_same_shape(position : Int, rank : Int) : SynValue !{} =
+    if position == rank then
+        return ValueBool(true)
+    else
+        let rest <- tensor_same_shape(position + 1, rank)
+        let count = string(position)
+        return ValueBinary("&&", ValueBinary("==", ValueVar("t_count" + count), ValueVar("u_count" + count)), rest)
+
+#! The body of a helper `(t, u)` over two tensors: both laid out, and a
+#! guard `nonempty` that holds when neither is empty, so that reading the
+#! second and reducing with `min` are defined.
+define tensor_pair(axes_t : Seq[SynType], axes_u : Seq[SynType], body : SynComp) : SynComp !{} =
+    let t_size <- tensor_size("t", axes_t, 0)
+    let u_size <- tensor_size("u", axes_u, 0)
+    let nonempty = ValueBinary("&&", ValueBinary(">", t_size, ValueInt(0)), ValueBinary(">", u_size, ValueInt(0)))
+    let inner <- tensor_layout("u", axes_u, 0, CompLet("nonempty", nonempty, body))
+    let laid <- tensor_layout("t", axes_t, 0, inner)
+    return laid
+
+#! Two tensors are equal when they have the same shape and every pair of
+#! entries at the same element of their axes is equal. Entries compare with
+#! the primitive `==`, so the element type is `Int`, `Real`, or `Bool`.
+define tensor_equality(owner : String, field : String, element : SynType, axes_t : Seq[SynType], axes_u : Seq[SynType]) : SynComp !{refusal} =
     let comparable <- primitive_comparable(element)
     if comparable then
-        let binders <- axis_binders(x + "_axis", axes, 0)
+        let binders <- axis_binders("t_axis", axes_t, 0)
         let at <- axis_variables(binders)
-        let entry_equal = ValueBinary("==", ValueIndex(ValueVar(x), at), ValueIndex(ValueVar(y), at))
-        let indicator = ValueCall("select", SeqCons(entry_equal, SeqCons(ValueReal(1.0), SeqCons(ValueReal(0.0), SeqNil))))
-        return ValueBinary("==", ValueReduce("min", binders, indicator), ValueReal(1.0))
+        let other <- tensor_read_other(axes_t, at, 0)
+        let rank <- seq_length[SynType](axes_t)
+        let shape <- tensor_same_shape(0, rank)
+        let entry_equal = ValueBinary("==", ValueIndex(ValueVar("t"), at), ValueIndex(ValueVar("u"), other))
+        let differs = ValueReduce("sum", binders, ValueCall("select", SeqCons(entry_equal, SeqCons(ValueInt(0), SeqCons(ValueInt(1), SeqNil)))))
+        let compared = CompIf(ValueVar("nonempty"), CompReturn(ValueBinary("&&", ValueVar("same_shape"), ValueBinary("==", differs, ValueInt(0)))), CompReturn(ValueVar("same_shape")))
+        let body <- tensor_pair(axes_t, axes_u, CompLet("same_shape", shape, compared))
+        return body
     else
-        let refused <- refuse[SynValue]("field " + field + " of constructor " + owner + " is a tensor whose entries have no primitive equality; only tensors of Int, Real, or Bool derive eq")
+        let refused <- refuse[SynComp]("field " + field + " of constructor " + owner + " is a tensor whose entries have no primitive equality; only tensors of Int, Real, or Bool derive eq")
         return refused
+
+#! Two tensors in lexicographic order, each read as nested lists with its
+#! type's first axis outermost and each axis's elements in the order its
+#! type enumerates them (`tensor_layout`): the first entry or sublist
+#! length where they differ decides, so a shorter list that is a prefix of
+#! a longer one comes first, and tensors equal as nested lists (both empty
+#! along a shared axis) are ordered by their shapes, so the order agrees
+#! with equality. Each such difference is an event at a position in mixed radix over the
+#! common counts plus one: an entry at an element common to both sits at
+#! its ordinals, and a length difference on axis `j` sits at the common
+#! count of `j` after zeros on the axes before it, which are all nonempty.
+#! The least event decides; with none, the shapes do.
+define tensor_order(owner : String, field : String, element : SynType, axes_t : Seq[SynType], axes_u : Seq[SynType]) : SynComp !{refusal} =
+    let comparable <- primitive_comparable(element)
+    if comparable then
+        let binders <- axis_binders("t_axis", axes_t, 0)
+        let at <- axis_variables(binders)
+        let other <- tensor_read_other(axes_t, at, 0)
+        let rank <- seq_length[SynType](axes_t)
+        let compared <- entry_order(element, ValueIndex(ValueVar("t"), at), ValueIndex(ValueVar("u"), other))
+        let common <- tensor_common(at, 0)
+        let position <- order_position(at, 0, ValueInt(0))
+        let differing = ValueBinary("&&", common, ValueBinary("!=", compared, ValueInt(0)))
+        let first_entry = ValueReduce("min", binders, ValueCall("select", SeqCons(differing, SeqCons(position, SeqCons(ValueVar("beyond"), SeqNil)))))
+        let at_first = ValueBinary("&&", differing, ValueBinary("==", position, ValueVar("first_entry")))
+        let entry_sign = ValueReduce("sum", binders, ValueCall("select", SeqCons(at_first, SeqCons(compared, SeqCons(ValueInt(0), SeqNil)))))
+        let first <- first_event(0, rank, ValueVar("first_entry"))
+        let length_signs <- length_choice(0, rank)
+        let shape_signs <- shape_order(0, rank)
+        let chosen = ValueCall("select", SeqCons(ValueBinary("==", ValueVar("earliest"), ValueVar("beyond")), SeqCons(shape_signs, SeqCons(ValueCall("select", SeqCons(ValueBinary("==", ValueVar("earliest"), ValueVar("first_entry")), SeqCons(ValueVar("entry_sign"), SeqCons(length_signs, SeqNil)))), SeqNil))))
+        let finish <- length_events(0, rank, CompLet("earliest", first, CompReturn(chosen)))
+        let entries = CompLet("first_entry", first_entry, CompLet("entry_sign", entry_sign, finish))
+        let no_entries = CompLet("first_entry", ValueVar("beyond"), CompLet("entry_sign", ValueInt(0), finish))
+        let size <- radix_product(0, rank)
+        let counted <- common_counts(0, rank, CompLet("beyond", size, CompIf(ValueVar("nonempty"), entries, no_entries)))
+        let body <- tensor_pair(axes_t, axes_u, counted)
+        return body
+    else
+        let refused <- refuse[SynComp]("field " + field + " of constructor " + owner + " is a tensor whose entries have no primitive order; only tensors of Int, Real, or Bool derive ord")
+        return refused
+
+#! The lesser of two integers.
+define least(a : SynValue, b : SynValue) : SynValue !{} =
+    return ValueCall("select", SeqCons(ValueBinary("<", a, b), SeqCons(a, SeqCons(b, SeqNil))))
+
+#! The three-way comparison of the two tensors' counts on an axis.
+define count_sign(position : Int) : SynValue !{} =
+    let count = string(position)
+    return ValueCall("select", SeqCons(ValueBinary("<", ValueVar("t_count" + count), ValueVar("u_count" + count)), SeqCons(ValueInt(-1), SeqCons(ValueInt(1), SeqNil))))
+
+#! Bind `common<j>`, the lesser of the two counts on each axis `j`.
+define common_counts(position : Int, rank : Int, body : SynComp) : SynComp !{} =
+    if position == rank then
+        return body
+    else
+        let rest <- common_counts(position + 1, rank, body)
+        let count = string(position)
+        let common <- least(ValueVar("t_count" + count), ValueVar("u_count" + count))
+        return CompLet("common" + count, common, rest)
+
+#! The product of the radices, each a common count plus one, from an axis on.
+define radix_product(from : Int, rank : Int) : SynValue !{} =
+    if from == rank then
+        return ValueInt(1)
+    else
+        let rest <- radix_product(from + 1, rank)
+        return ValueBinary("*", ValueBinary("+", ValueVar("common" + string(from)), ValueInt(1)), rest)
+
+#! The event position of the first tensor's entry at the given elements.
+define order_position(at : Seq[SynValue], position : Int, accumulated : SynValue) : SynValue !{} =
+    case at
+        SeqNil =>
+            return accumulated
+        SeqCons(element, tail) =>
+            let ordinal = ValueCall("int", SeqCons(ValueIndex(ValueVar("t_ordinal" + string(position)), SeqCons(element, SeqNil)), SeqNil))
+            let radix = ValueBinary("+", ValueVar("common" + string(position)), ValueInt(1))
+            let rest <- order_position(tail, position + 1, ValueBinary("+", ValueBinary("*", accumulated, radix), ordinal))
+            return rest
+
+#! Bind `length<j>`, the event position of a length difference on each
+#! axis `j`, or `beyond`, past every position, when the counts agree there or an earlier axis is
+#! empty in either tensor.
+define length_events(position : Int, rank : Int, body : SynComp) : SynComp !{} =
+    if position == rank then
+        return body
+    else
+        let rest <- length_events(position + 1, rank, body)
+        let count = string(position)
+        let earlier <- earlier_nonempty(0, position)
+        let differs = ValueBinary("&&", ValueBinary("!=", ValueVar("t_count" + count), ValueVar("u_count" + count)), earlier)
+        let tail <- radix_product(position + 1, rank)
+        let at = ValueBinary("*", ValueVar("common" + count), tail)
+        return CompLet("length" + count, ValueCall("select", SeqCons(differs, SeqCons(at, SeqCons(ValueVar("beyond"), SeqNil)))), rest)
+
+define earlier_nonempty(position : Int, before : Int) : SynValue !{} =
+    if position == before then
+        return ValueBool(true)
+    else
+        let rest <- earlier_nonempty(position + 1, before)
+        return ValueBinary("&&", ValueBinary(">", ValueVar("common" + string(position)), ValueInt(0)), rest)
+
+#! The least of the first entry event and every length event.
+define first_event(position : Int, rank : Int, accumulated : SynValue) : SynValue !{} =
+    if position == rank then
+        return accumulated
+    else
+        let next <- least(accumulated, ValueVar("length" + string(position)))
+        let rest <- first_event(position + 1, rank, next)
+        return rest
+
+#! The sign of the length event at the first event's position.
+define length_choice(position : Int, rank : Int) : SynValue !{} =
+    if position == rank then
+        return ValueInt(0)
+    else
+        let rest <- length_choice(position + 1, rank)
+        let sign <- count_sign(position)
+        return ValueCall("select", SeqCons(ValueBinary("==", ValueVar("earliest"), ValueVar("length" + string(position))), SeqCons(sign, SeqCons(rest, SeqNil))))
+
+#! The shapes in lexicographic order of their counts.
+define shape_order(position : Int, rank : Int) : SynValue !{} =
+    if position == rank then
+        return ValueInt(0)
+    else
+        let rest <- shape_order(position + 1, rank)
+        let sign <- count_sign(position)
+        let count = string(position)
+        return ValueCall("select", SeqCons(ValueBinary("!=", ValueVar("t_count" + count), ValueVar("u_count" + count)), SeqCons(sign, SeqCons(rest, SeqNil))))
+
+#! The hash of a tensor: its shape, each axis's number of elements folded
+#! in as `h * 31 + count`, combined with the sum of each entry's hash times
+#! its position plus one, every product and sum taken modulo 2147483647.
+#! Equal tensors have equal entries at every position, so they hash alike,
+#! and the positions follow `tensor_layout`, so the hash depends on where
+#! each entry is.
+define tensor_hash(owner : String, field : String, element : SynType, axes : Seq[SynType], x : String) : SynComp !{refusal} =
+    let binders <- axis_binders(x + "_axis", axes, 0)
+    let at <- axis_variables(binders)
+    let hashed <- entry_hash(owner, field, element, ValueIndex(ValueVar(x), at))
+    let position <- tensor_position(x, at, 0, ValueInt(0))
+    let modulus = ValueInt(2147483647)
+    let weight = ValueBinary("%", ValueBinary("+", position, ValueInt(1)), modulus)
+    let term = ValueBinary("%", ValueBinary("*", ValueBinary("%", hashed, modulus), weight), modulus)
+    let entries = ValueBinary("%", ValueReduce("sum", binders, term), modulus)
+    let shape <- tensor_shape_hash(x, axes, 0, ValueInt(0))
+    let combined = ValueBinary("%", ValueBinary("+", ValueBinary("*", shape, ValueInt(31)), entries), modulus)
+    let laid <- tensor_layout(x, axes, 0, CompReturn(combined))
+    return laid
+
+#! The three-way comparison of two entries: -1, 0, or 1, with `false`
+#! before `true`.
+define entry_order(element : SynType, a : SynValue, b : SynValue) : SynValue !{} =
+    let head <- entry_head(element)
+    if head == "Bool" then
+        return ValueBinary("-", ValueCall("int", SeqCons(a, SeqNil)), ValueCall("int", SeqCons(b, SeqNil)))
+    else
+        return ValueCall("select", SeqCons(ValueBinary("<", a, b), SeqCons(ValueInt(-1), SeqCons(ValueCall("select", SeqCons(ValueBinary(">", a, b), SeqCons(ValueInt(1), SeqCons(ValueInt(0), SeqNil)))), SeqNil))))
+
+#! The hash of an entry, as the builtin hash of its type computes it: an
+#! `Int` is its own hash and a `Bool` hashes to 0 or 1. Any other entry
+#! type is refused, a `Real` for the reason its builtin hash is.
+define entry_hash(owner : String, field : String, element : SynType, a : SynValue) : SynValue !{refusal} =
+    let head <- entry_head(element)
+    if head == "Int" then
+        return a
+    else
+        if head == "Bool" then
+            return ValueCall("int", SeqCons(a, SeqNil))
+        else
+            let reason <- entry_hash_refusal(element)
+            let refused <- refuse[SynValue]("field " + field + " of constructor " + owner + " is a tensor whose entries have no hash: " + reason)
+            return refused
+
+#! The name of an entry type, or the empty string for a type no name heads.
+define entry_head(element : SynType) : String !{} =
+    case element
+        TypeName(head) =>
+            return head
+        _ =>
+            return ""
+
+define entry_hash_refusal(element : SynType) : String !{} =
+    case element
+        TypeName(head) =>
+            let attempt <- try_builtin_instance(head, "hash")
+            case attempt
+                Refused(reason) =>
+                    return reason
+                Produced(_) =>
+                    return "only tensors of Int or Bool derive hash"
+        _ =>
+            return "only tensors of Int or Bool derive hash"
+
+#! A tensor's layout, bound around a computation: for each axis in the
+#! order of the tensor's type, the ordinal of each of its elements (the
+#! running sum of ones, less one, so the elements are numbered in the order
+#! the axis's type enumerates them; `cumsum` runs over reals, and positions
+#! read each ordinal back as an integer) and its number of elements.
+define tensor_layout(x : String, axes : Seq[SynType], position : Int, body : SynComp) : SynComp !{} =
+    case axes
+        SeqNil =>
+            return body
+        SeqCons(axis, tail) =>
+            let rest <- tensor_layout(x, tail, position + 1, body)
+            let elements = SeqCons(Param(x + "_element" + string(position), axis), SeqNil)
+            let ordinals = ValueBinary("-", ValueCall("cumsum", SeqCons(ValueTabulate(elements, ValueReal(1.0)), SeqNil)), ValueReal(1.0))
+            let count = ValueReduce("sum", elements, ValueInt(1))
+            return CompLet(x + "_ordinal" + string(position), ordinals, CompLet(x + "_count" + string(position), count, rest))
+
+#! The position of the entry at the given axis elements, from zero: each
+#! element's ordinal in Horner form over the axes' counts, the first axis
+#! varying slowest.
+define tensor_position(x : String, at : Seq[SynValue], position : Int, accumulated : SynValue) : SynValue !{} =
+    case at
+        SeqNil =>
+            return accumulated
+        SeqCons(element, tail) =>
+            let ordinal = ValueCall("int", SeqCons(ValueIndex(ValueVar(x + "_ordinal" + string(position)), SeqCons(element, SeqNil)), SeqNil))
+            let next = ValueBinary("+", ValueBinary("*", accumulated, ValueVar(x + "_count" + string(position))), ordinal)
+            let rest <- tensor_position(x, tail, position + 1, next)
+            return rest
+
+#! The number of a tensor's entries: the product of its axes' counts.
+define tensor_size(x : String, axes : Seq[SynType], position : Int) : SynValue !{} =
+    case axes
+        SeqNil =>
+            return ValueInt(1)
+        SeqCons(_, tail) =>
+            let rest <- tensor_size(x, tail, position + 1)
+            return ValueBinary("*", ValueVar(x + "_count" + string(position)), rest)
+
+#! A tensor's shape folded into a hash: each axis's count in turn.
+define tensor_shape_hash(x : String, axes : Seq[SynType], position : Int, accumulated : SynValue) : SynValue !{} =
+    case axes
+        SeqNil =>
+            return accumulated
+        SeqCons(_, tail) =>
+            let next = ValueBinary("%", ValueBinary("+", ValueBinary("*", accumulated, ValueInt(31)), ValueVar(x + "_count" + string(position))), ValueInt(2147483647))
+            let rest <- tensor_shape_hash(x, tail, position + 1, next)
+            return rest
 
 define primitive_comparable(t : SynType) : Bool !{} =
     case t
@@ -210,13 +507,16 @@ define Ord(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
             let sx <- instance_statics(SeqCons(tx, SeqNil))
             let sy <- instance_statics(SeqCons(ty, SeqNil))
             let count <- seq_length[CtorDesc](constructors)
-            let branches <- ord_branches(instances, names, constructors, count)
+            let instance <- instance_name(family, "ord")
+            let branches <- ord_branches(instances, names, instance, parameters, constructors, count, 0)
+            let helpers <- tensor_helpers("ord", instance, parameters, constructors, 0)
             let differ = CompReturn(ValueCall("select", SeqCons(ValueBinary("<", ValueVar("index_x"), ValueVar("index_y")), SeqCons(ValueInt(-1), SeqCons(ValueInt(1), SeqNil)))))
             let body = CompBind("index_x", CompCall(index_name, sx, SeqCons(ValueVar("x"), SeqNil)), CompBind("index_y", CompCall(index_name, sy, SeqCons(ValueVar("y"), SeqNil)), CompIf(ValueBinary("!=", ValueVar("index_x"), ValueVar("index_y")), differ, CompMatch(ValueVar("x"), branches))))
             let name <- instance_name(family, "ord")
             let main : SynDecl = DeclComputation(name, binders, params, TypeName("Int"), RowClosed(SeqNil), body)
             let builtins <- builtin_instances("ord", d)
-            return SeqCons(index, SeqCons(main, builtins))
+            let generated <- seq_append[SynDecl](helpers, builtins)
+            return SeqCons(index, SeqCons(main, generated))
 
 #! `F.constructor_index(x)`: the position of `x`'s constructor in the
 #! family's declaration, from zero.
@@ -247,7 +547,7 @@ define field_wildcards(fields : Seq[FieldDesc]) : Seq[SynPattern] !{} =
             let rest <- field_wildcards(tail)
             return SeqCons(PatternWildcard, rest)
 
-define ord_branches(instances : Seq[String], names : Seq[String], constructors : Seq[CtorDesc], count : Int) : Seq[SynBranch] !{refusal} =
+define ord_branches(instances : Seq[String], names : Seq[String], instance : String, parameters : Seq[SynBinder], constructors : Seq[CtorDesc], count : Int, position : Int) : Seq[SynBranch] !{refusal} =
     case constructors
         SeqNil =>
             return SeqNil
@@ -258,19 +558,25 @@ define ord_branches(instances : Seq[String], names : Seq[String], constructors :
             let py <- constructor_pattern(name, telescope, "_cy", ys)
             let txs <- branch_field_types(telescope, "_cx", fields)
             let tys <- branch_field_types(telescope, "_cy", fields)
-            let compare <- ord_fields(instances, names, name, fields, xs, ys, txs, tys)
+            let scope <- branch_binders(parameters, telescope)
+            let compare <- ord_fields(instances, names, instance + "_" + string(position), scope, name, fields, xs, ys, txs, tys)
             let inner <- second_branches(Branch(py, compare), count, CompReturn(ValueInt(0)))
-            let rest <- ord_branches(instances, names, tail, count)
+            let rest <- ord_branches(instances, names, instance, parameters, tail, count, position + 1)
             return SeqCons(Branch(px, CompMatch(ValueVar("y"), inner)), rest)
 
-define ord_fields(instances : Seq[String], names : Seq[String], owner : String, fields : Seq[FieldDesc], xs : Seq[String], ys : Seq[String], txs : Seq[SynType], tys : Seq[SynType]) : SynComp !{refusal} =
+define ord_fields(instances : Seq[String], names : Seq[String], base : String, scope : Seq[SynBinder], owner : String, fields : Seq[FieldDesc], xs : Seq[String], ys : Seq[String], txs : Seq[SynType], tys : Seq[SynType]) : SynComp !{refusal} =
     case (fields, xs, ys, txs, tys)
         (SeqCons(FieldDesc(field, _, _), ftail), SeqCons(x, xtail), SeqCons(y, ytail), SeqCons(tx, txtail), SeqCons(ty, tytail)) =>
-            let rest <- ord_fields(instances, names, owner, ftail, xtail, ytail, txtail, tytail)
+            let rest <- ord_fields(instances, names, base, scope, owner, ftail, xtail, ytail, txtail, tytail)
             let result = "order_" + x
             let then = CompIf(ValueBinary("!=", ValueVar(result), ValueInt(0)), CompReturn(ValueVar(result)), rest)
-            let comparison <- apply_instance(instances, "ord", 2, names, owner, field, SeqCons(tx, SeqCons(ty, SeqNil)), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)), result, then)
-            return comparison
+            case tx
+                TypeTensor(_, _) =>
+                    let call <- tensor_helper_call(base + "_" + x + "_ord", scope, TypeProduct(SeqCons(tx, SeqCons(ty, SeqNil))), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)))
+                    return CompBind(result, call, then)
+                _ =>
+                    let comparison <- apply_instance(instances, "ord", 2, names, owner, field, SeqCons(tx, SeqCons(ty, SeqNil)), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)), result, then)
+                    return comparison
         _ =>
             return CompReturn(ValueInt(0))
 
@@ -288,13 +594,15 @@ define Hash(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
             let binders <- operand_binders(parameters, indices, operands)
             let params <- instance_header("hash", 1, TypeName("Int"), family, parameters, indices, operands)
             let names <- type_parameter_names(parameters)
-            let branches <- hash_branches(instances, names, constructors, 0)
             let name <- instance_name(family, "hash")
+            let branches <- hash_branches(instances, names, name, parameters, constructors, 0)
+            let helpers <- tensor_helpers("hash", name, parameters, constructors, 0)
             let main : SynDecl = DeclComputation(name, binders, params, TypeName("Int"), RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
             let builtins <- builtin_instances("hash", d)
-            return SeqCons(main, builtins)
+            let generated <- seq_append[SynDecl](helpers, builtins)
+            return SeqCons(main, generated)
 
-define hash_branches(instances : Seq[String], names : Seq[String], constructors : Seq[CtorDesc], position : Int) : Seq[SynBranch] !{refusal} =
+define hash_branches(instances : Seq[String], names : Seq[String], instance : String, parameters : Seq[SynBinder], constructors : Seq[CtorDesc], position : Int) : Seq[SynBranch] !{refusal} =
     case constructors
         SeqNil =>
             return SeqNil
@@ -302,18 +610,24 @@ define hash_branches(instances : Seq[String], names : Seq[String], constructors 
             let xs <- field_locals("x", fields)
             let px <- constructor_pattern(name, telescope, "_cx", xs)
             let txs <- branch_field_types(telescope, "_cx", fields)
-            let body <- hash_fields(instances, names, name, fields, xs, txs, ValueInt(position))
-            let rest <- hash_branches(instances, names, tail, position + 1)
+            let scope <- branch_binders(parameters, telescope)
+            let body <- hash_fields(instances, names, instance + "_" + string(position), scope, name, fields, xs, txs, ValueInt(position))
+            let rest <- hash_branches(instances, names, instance, parameters, tail, position + 1)
             return SeqCons(Branch(px, body), rest)
 
-define hash_fields(instances : Seq[String], names : Seq[String], owner : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], accumulated : SynValue) : SynComp !{refusal} =
+define hash_fields(instances : Seq[String], names : Seq[String], base : String, scope : Seq[SynBinder], owner : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], accumulated : SynValue) : SynComp !{refusal} =
     case (fields, xs, txs)
         (SeqCons(FieldDesc(field, _, _), ftail), SeqCons(x, xtail), SeqCons(tx, txtail)) =>
             let result = "hash_" + x
             let combined = ValueBinary("%", ValueBinary("+", ValueBinary("*", accumulated, ValueInt(31)), ValueVar(result)), ValueInt(2147483647))
-            let rest <- hash_fields(instances, names, owner, ftail, xtail, txtail, combined)
-            let hashed <- apply_instance(instances, "hash", 1, names, owner, field, SeqCons(tx, SeqNil), SeqCons(ValueVar(x), SeqNil), result, rest)
-            return hashed
+            let rest <- hash_fields(instances, names, base, scope, owner, ftail, xtail, txtail, combined)
+            case tx
+                TypeTensor(_, _) =>
+                    let call <- tensor_helper_call(base + "_" + x + "_hash", scope, tx, SeqCons(ValueVar(x), SeqNil))
+                    return CompBind(result, call, rest)
+                _ =>
+                    let hashed <- apply_instance(instances, "hash", 1, names, owner, field, SeqCons(tx, SeqNil), SeqCons(ValueVar(x), SeqNil), result, rest)
+                    return hashed
         _ =>
             return CompReturn(accumulated)
 
@@ -324,7 +638,9 @@ define hash_fields(instances : Seq[String], names : Seq[String], owner : String,
 #! Derive a rendering: a nullary constructor's declared name, or its declared
 #! name followed by its rendered fields in parentheses, separated by commas.
 #! The declared name is the one the constructor's own module gives it, so a
-#! value prints the same whichever module runs it.
+#! value prints the same whichever module runs it. A tensor field prints as
+#! a tensor literal, `[[1, 2], [3, 4]]`, through generated helpers
+#! (`tensor_show_decls`).
 define Show(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
     case d
         Desc(family, parameters, indices, constructors) =>
@@ -332,13 +648,15 @@ define Show(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
             let binders <- operand_binders(parameters, indices, operands)
             let params <- instance_header("show", 1, TypeName("String"), family, parameters, indices, operands)
             let names <- type_parameter_names(parameters)
-            let branches <- show_branches(instances, names, constructors)
             let name <- instance_name(family, "show")
+            let branches <- show_branches(instances, names, name, parameters, constructors, 0)
+            let helpers <- tensor_helpers("show", name, parameters, constructors, 0)
             let main : SynDecl = DeclComputation(name, binders, params, TypeName("String"), RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
             let builtins <- builtin_instances("show", d)
-            return SeqCons(main, builtins)
+            let generated <- seq_append[SynDecl](helpers, builtins)
+            return SeqCons(main, generated)
 
-define show_branches(instances : Seq[String], names : Seq[String], constructors : Seq[CtorDesc]) : Seq[SynBranch] !{refusal} =
+define show_branches(instances : Seq[String], names : Seq[String], instance : String, parameters : Seq[SynBinder], constructors : Seq[CtorDesc], position : Int) : Seq[SynBranch] !{refusal} =
     case constructors
         SeqNil =>
             return SeqNil
@@ -347,24 +665,206 @@ define show_branches(instances : Seq[String], names : Seq[String], constructors 
             let px <- constructor_pattern(name, telescope, "_cx", xs)
             let txs <- branch_field_types(telescope, "_cx", fields)
             let count <- seq_length[FieldDesc](fields)
-            let shown <- show_fields(instances, names, name, fields, xs, txs, ValueString(declared + "("), true)
-            let rest <- show_branches(instances, names, tail)
+            let scope <- branch_binders(parameters, telescope)
+            let base = instance + "_" + string(position)
+            let shown <- show_fields(instances, names, base, scope, name, fields, xs, txs, ValueString(declared + "("), true)
+            let rest <- show_branches(instances, names, instance, parameters, tail, position + 1)
             if count == 0 then
                 return SeqCons(Branch(px, CompReturn(ValueString(declared))), rest)
             else
                 return SeqCons(Branch(px, shown), rest)
 
-define show_fields(instances : Seq[String], names : Seq[String], owner : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], accumulated : SynValue, first : Bool) : SynComp !{refusal} =
+define show_fields(instances : Seq[String], names : Seq[String], base : String, scope : Seq[SynBinder], owner : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], accumulated : SynValue, first : Bool) : SynComp !{refusal} =
     case (fields, xs, txs)
         (SeqCons(FieldDesc(field, _, _), ftail), SeqCons(x, xtail), SeqCons(tx, txtail)) =>
             let result = "shown_" + x
             let separated <- show_separator(accumulated, first)
             let extended = ValueBinary("+", separated, ValueVar(result))
-            let rest <- show_fields(instances, names, owner, ftail, xtail, txtail, extended, false)
-            let shown <- apply_instance(instances, "show", 1, names, owner, field, SeqCons(tx, SeqNil), SeqCons(ValueVar(x), SeqNil), result, rest)
-            return shown
+            let rest <- show_fields(instances, names, base, scope, owner, ftail, xtail, txtail, extended, false)
+            case tx
+                TypeTensor(_, _) =>
+                    let raw = "inner_" + x
+                    let bracketed = ValueBinary("+", ValueString("["), ValueBinary("+", ValueVar(raw), ValueString("]")))
+                    let call <- tensor_helper_call(base + "_" + x + "_level0", scope, tx, SeqCons(ValueVar(x), SeqCons(ValueInt(0), SeqCons(ValueInt(0), SeqNil))))
+                    return CompBind(raw, call, CompLet(result, bracketed, rest))
+                _ =>
+                    let shown <- apply_instance(instances, "show", 1, names, owner, field, SeqCons(tx, SeqNil), SeqCons(ValueVar(x), SeqNil), result, rest)
+                    return shown
         _ =>
             return CompReturn(ValueBinary("+", accumulated, ValueString(")")))
+
+#! The helpers a derived method calls for the tensor fields of each
+#! constructor. Each takes the field's tensor and binds the statics its
+#! type mentions, so a tensor over `Fin n` for a family's `n` is handled
+#! like any other.
+define tensor_helpers(method : String, instance : String, parameters : Seq[SynBinder], constructors : Seq[CtorDesc], position : Int) : Seq[SynDecl] !{refusal} =
+    case constructors
+        SeqNil =>
+            return SeqNil
+        SeqCons(CtorDesc(name, telescope, fields, _, _), tail) =>
+            let xs <- field_locals("x", fields)
+            let txs <- branch_field_types(telescope, "_cx", fields)
+            let tys <- branch_field_types(telescope, "_cy", fields)
+            let scope <- branch_binders(parameters, telescope)
+            let here <- field_tensor_helpers(method, instance + "_" + string(position), scope, name, fields, xs, txs, tys)
+            let rest <- tensor_helpers(method, instance, parameters, tail, position + 1)
+            let both <- seq_append[SynDecl](here, rest)
+            return both
+
+define field_tensor_helpers(method : String, base : String, scope : Seq[SynBinder], owner : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], tys : Seq[SynType]) : Seq[SynDecl] !{refusal} =
+    case (fields, xs, txs, tys)
+        (SeqCons(FieldDesc(field, _, _), ftail), SeqCons(x, xtail), SeqCons(tx, txtail), SeqCons(ty, tytail)) =>
+            let rest <- field_tensor_helpers(method, base, scope, owner, ftail, xtail, txtail, tytail)
+            case (tx, ty)
+                (TypeTensor(element, axes_t), TypeTensor(_, axes_u)) =>
+                    let here <- tensor_method_decls(method, base + "_" + x, scope, tx, ty, owner, field, element, axes_t, axes_u)
+                    let both <- seq_append[SynDecl](here, rest)
+                    return both
+                _ =>
+                    return rest
+        _ =>
+            return SeqNil
+
+#! The helpers of one method for one tensor field: `_eq(t, u)` and
+#! `_ord(t, u)` over the field of either operand, whose types differ in
+#! the constructor's statics; `_hash(t)`; or the rendering helpers of
+#! `tensor_show_decls`. Each binds the statics its parameters mention.
+define tensor_method_decls(method : String, base : String, scope : Seq[SynBinder], t : SynType, u : SynType, owner : String, field : String, element : SynType, axes_t : Seq[SynType], axes_u : Seq[SynType]) : Seq[SynDecl] !{refusal} =
+    let pair = SeqCons(Param("t", t), SeqCons(Param("u", u), SeqNil))
+    let paired <- mentioned_binders(scope, TypeProduct(SeqCons(t, SeqCons(u, SeqNil))))
+    let binders <- mentioned_binders(scope, t)
+    if method == "eq" then
+        let body <- tensor_equality(owner, field, element, axes_t, axes_u)
+        return SeqCons(DeclComputation(base + "_eq", paired, pair, TypeName("Bool"), RowClosed(SeqNil), body), SeqNil)
+    else
+        if method == "ord" then
+            let body <- tensor_order(owner, field, element, axes_t, axes_u)
+            return SeqCons(DeclComputation(base + "_ord", paired, pair, TypeName("Int"), RowClosed(SeqNil), body), SeqNil)
+        else
+            if method == "hash" then
+                let body <- tensor_hash(owner, field, element, axes_t, "t")
+                let params = SeqCons(Param("t", t), SeqNil)
+                return SeqCons(DeclComputation(base + "_hash", binders, params, TypeName("Int"), RowClosed(SeqNil), body), SeqNil)
+            else
+                let decls <- tensor_show_decls(base, binders, t, owner, field, element, axes_t)
+                return decls
+
+#! A call of a tensor field's helper, passing on the statics its type
+#! mentions under their own names.
+define tensor_helper_call(name : String, scope : Seq[SynBinder], t : SynType, arguments : Seq[SynValue]) : SynComp !{} =
+    let binders <- mentioned_binders(scope, t)
+    let statics <- binder_statics(binders)
+    return CompCall(name, statics, arguments)
+
+#! The statics a branch may name: the family's parameters and the
+#! constructor's own telescope, renamed as the pattern of each operand
+#! binds it.
+define branch_binders(parameters : Seq[SynBinder], telescope : Seq[SynBinder]) : Seq[SynBinder] !{} =
+    let first <- renamed_binders(telescope, "_cx")
+    let second <- renamed_binders(telescope, "_cy")
+    let operands <- seq_append[SynBinder](first, second)
+    let all <- seq_append[SynBinder](parameters, operands)
+    return all
+
+#! The binders a type mentions, in order.
+define mentioned_binders(binders : Seq[SynBinder], t : SynType) : Seq[SynBinder] !{} =
+    case binders
+        SeqNil =>
+            return SeqNil
+        SeqCons(binder, tail) =>
+            let rest <- mentioned_binders(tail, t)
+            let name <- binder_name(binder)
+            let mentioned <- type_mentions(t, name)
+            if mentioned then
+                return SeqCons(binder, rest)
+            else
+                return rest
+
+#! The helpers that render a tensor `t` as a literal. The entry helper
+#! renders the entry at a position (`tensor_layout`), read by summing the
+#! one entry at that position, as its type's builtin `show` would. The
+#! helper of axis `i` renders the elements of that axis from one, each the
+#! entry or the bracketed rendering of the next axis at the block it
+#! starts, separated by commas, so an axis without elements renders as
+#! `[]` and `Int[Fin 2, Fin 2]` as `[[1, 2], [3, 4]]`.
+define tensor_show_decls(base : String, binders : Seq[SynBinder], t : SynType, owner : String, field : String, element : SynType, axes : Seq[SynType]) : Seq[SynDecl] !{refusal} =
+    let statics <- binder_statics(binders)
+    let entry <- tensor_entry_decl(base, binders, t, owner, field, element, axes)
+    let rank <- seq_length[SynType](axes)
+    let levels <- tensor_level_decls(base, binders, statics, t, axes, 0, rank)
+    return SeqCons(entry, levels)
+
+define tensor_entry_decl(base : String, binders : Seq[SynBinder], t : SynType, owner : String, field : String, element : SynType, axes : Seq[SynType]) : SynDecl !{refusal} =
+    let elements <- axis_binders("t_axis", axes, 0)
+    let at <- axis_variables(elements)
+    let position <- tensor_position("t", at, 0, ValueInt(0))
+    let here = ValueBinary("==", position, ValueVar("p"))
+    let head <- entry_head(element)
+    let params = SeqCons(Param("t", t), SeqCons(Param("p", TypeName("Int")), SeqNil))
+    if head == "Int" then
+        let read = ValueReduce("sum", elements, ValueCall("select", SeqCons(here, SeqCons(ValueIndex(ValueVar("t"), at), SeqCons(ValueInt(0), SeqNil)))))
+        let body <- tensor_layout("t", axes, 0, CompReturn(ValueCall("string", SeqCons(read, SeqNil))))
+        return DeclComputation(base + "_entry", binders, params, TypeName("String"), RowClosed(SeqNil), body)
+    else
+        if head == "Bool" then
+            let read = ValueReduce("sum", elements, ValueCall("select", SeqCons(here, SeqCons(ValueCall("int", SeqCons(ValueIndex(ValueVar("t"), at), SeqNil)), SeqCons(ValueInt(0), SeqNil)))))
+            let rendered = CompIf(ValueBinary("==", read, ValueInt(1)), CompReturn(ValueString("true")), CompReturn(ValueString("false")))
+            let body <- tensor_layout("t", axes, 0, rendered)
+            return DeclComputation(base + "_entry", binders, params, TypeName("String"), RowClosed(SeqNil), body)
+        else
+            let reason <- entry_show_refusal(element)
+            let refused <- refuse[SynDecl]("field " + field + " of constructor " + owner + " is a tensor whose entries have no rendering: " + reason)
+            return refused
+
+define entry_show_refusal(element : SynType) : String !{} =
+    case element
+        TypeName(head) =>
+            let attempt <- try_builtin_instance(head, "show")
+            case attempt
+                Refused(reason) =>
+                    return reason
+                Produced(_) =>
+                    return "only tensors of Int or Bool derive show"
+        _ =>
+            return "only tensors of Int or Bool derive show"
+
+define tensor_level_decls(base : String, binders : Seq[SynBinder], statics : Seq[SynStatic], t : SynType, axes : Seq[SynType], level : Int, rank : Int) : Seq[SynDecl] !{} =
+    if level == rank then
+        return SeqNil
+    else
+        let name = base + "_level" + string(level)
+        let block <- tensor_block("t", level + 1, rank)
+        let start = ValueBinary("+", ValueVar("offset"), ValueBinary("*", ValueVar("d"), block))
+        let rest = CompCall(name, statics, SeqCons(ValueVar("t"), SeqCons(ValueVar("offset"), SeqCons(ValueBinary("+", ValueVar("d"), ValueInt(1)), SeqNil))))
+        let joined = ValueBinary("+", ValueVar("child"), ValueVar("rest"))
+        let separated = CompIf(ValueBinary("==", ValueVar("d"), ValueInt(0)), CompReturn(joined), CompReturn(ValueBinary("+", ValueString(", "), joined)))
+        let step <- tensor_level_child(base, statics, start, level, rank, CompBind("rest", rest, separated))
+        let ended = ValueBinary(">=", ValueVar("d"), ValueVar("t_count" + string(level)))
+        let body <- tensor_layout("t", axes, 0, CompIf(ended, CompReturn(ValueString("")), step))
+        let params = SeqCons(Param("t", t), SeqCons(Param("offset", TypeName("Int")), SeqCons(Param("d", TypeName("Int")), SeqNil)))
+        let here : SynDecl = DeclComputation(name, binders, params, TypeName("String"), RowClosed(SeqNil), body)
+        let others <- tensor_level_decls(base, binders, statics, t, axes, level + 1, rank)
+        return SeqCons(here, others)
+
+#! Bind `child` to what one element of an axis renders as, then continue:
+#! the entry at its position on the last axis, and the bracketed rendering
+#! of the next axis otherwise.
+define tensor_level_child(base : String, statics : Seq[SynStatic], start : SynValue, level : Int, rank : Int, then : SynComp) : SynComp !{} =
+    if level + 1 == rank then
+        return CompBind("child", CompCall(base + "_entry", statics, SeqCons(ValueVar("t"), SeqCons(start, SeqNil))), then)
+    else
+        let inner = CompCall(base + "_level" + string(level + 1), statics, SeqCons(ValueVar("t"), SeqCons(start, SeqCons(ValueInt(0), SeqNil))))
+        let bracketed = ValueBinary("+", ValueString("["), ValueBinary("+", ValueVar("inner"), ValueString("]")))
+        return CompBind("inner", inner, CompLet("child", bracketed, then))
+
+#! The number of entries in a block from an axis on: the product of the
+#! counts of that axis and every later one.
+define tensor_block(x : String, from : Int, rank : Int) : SynValue !{} =
+    if from >= rank then
+        return ValueInt(1)
+    else
+        let rest <- tensor_block(x, from + 1, rank)
+        return ValueBinary("*", ValueVar(x + "_count" + string(from)), rest)
 
 define show_separator(accumulated : SynValue, first : Bool) : SynValue !{} =
     if first then
@@ -505,6 +1005,30 @@ define type_mentions(t : SynType, name : String) : Bool !{} =
             let in_element <- type_mentions(element, name)
             let in_axes <- types_mention(axes, name)
             return in_element || in_axes
+        TypeRecord(row) =>
+            let found <- type_row_mentions(row, name)
+            return found
+        TypeVariant(row) =>
+            let found <- type_row_mentions(row, name)
+            return found
+
+define type_row_mentions(row : SynTypeRow, name : String) : Bool !{} =
+    case row
+        TypeRowClosed(entries) =>
+            let found <- labeled_mention(entries, name)
+            return found
+        TypeRowOpen(entries, tail) =>
+            let found <- labeled_mention(entries, name)
+            return found || tail == name
+
+define labeled_mention(entries : Seq[SynLabeled], name : String) : Bool !{} =
+    case entries
+        SeqNil =>
+            return false
+        SeqCons(LabeledType(_, t), tail) =>
+            let here <- type_mentions(t, name)
+            let rest <- labeled_mention(tail, name)
+            return here || rest
 
 define types_mention(ts : Seq[SynType], name : String) : Bool !{} =
     case ts
@@ -745,7 +1269,7 @@ define mapping_field(instances : Seq[String], method : String, family : String, 
                     let refused <- refuse[SynComp]("field " + field + " of constructor " + owner + " has type " + head + " in which " + source + " is not the last type argument of a family with a " + method + " instance")
                     return refused
             _ =>
-                let refused <- refuse[SynComp]("field " + field + " of constructor " + owner + " mentions " + source + " inside a product or function type, which " + method + " cannot reach")
+                let refused <- refuse[SynComp]("field " + field + " of constructor " + owner + " mentions " + source + " inside a product, function, tensor, record, or variant type, which " + method + " cannot reach")
                 return refused
     else
         return CompLet(m, ValueVar(x), rest)

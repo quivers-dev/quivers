@@ -5,8 +5,9 @@ is described as ``TypeTensor`` over ``TypeFin`` and named axes, and a
 declaration generated from the description reads back to the same checked
 type, so its alpha hash is the original's; a tensor type written as a class
 argument, ``Real[Fin 3]`` or ``(Int * Int)[World]``, is quoted and read
-back the same way. Equality is derived entrywise;
-classes without a tensor instance are refused naming the field.
+back the same way. Equality is derived entrywise, and an entry type
+without primitive equality is refused naming the field; the order, hash,
+and rendering of tensor fields are tested in `test_tensor_instances`.
 """
 
 from __future__ import annotations
@@ -130,13 +131,6 @@ def test_entrywise_equality_is_derived_for_tensor_fields(module: QiecModule) -> 
     grid = torch.tensor([[1, 2], [3, 4]])
     assert bool(run(module, "same_grids", grid, grid.clone()))
     assert not bool(run(module, "same_grids", grid, torch.tensor([[1, 2], [3, 5]])))
-
-
-@pytest.mark.parametrize("cls", ["Show", "Hash", "Ord"])
-def test_classes_without_a_tensor_instance_are_refused(cls: str) -> None:
-    source = BOX.replace("deriving (Eq, Copy)", f"deriving ({cls})")
-    with pytest.raises(QiecDiagnosticError, match="a tensor type has no instances"):
-        compile_source(source)
 
 
 def test_a_tensor_of_family_entries_has_no_derived_equality() -> None:

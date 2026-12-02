@@ -47,6 +47,18 @@ family SynType : Type
     constructor TypeEffectful : SynType * SynType * SynRow -> SynType
     constructor TypeFin : SynIndex -> SynType
     constructor TypeTensor : SynType * Seq[SynType] -> SynType
+    constructor TypeRecord : SynTypeRow -> SynType
+    constructor TypeVariant : SynTypeRow -> SynType
+
+#! A row of labelled types, the fields of a record type or the
+#! alternatives of a variant type: closed, or open in a row variable.
+family SynTypeRow : Type
+    constructor TypeRowClosed : Seq[SynLabeled] -> SynTypeRow
+    constructor TypeRowOpen : Seq[SynLabeled] * String -> SynTypeRow
+
+#! One entry of a row of types: its label and its type.
+family SynLabeled : Type
+    constructor LabeledType : String * SynType -> SynLabeled
 
 #! A static argument: a type, or an index term.
 family SynStatic : Type
@@ -361,6 +373,12 @@ define type_head(t : SynType) : String !{refusal} =
         TypeTensor(_, _) =>
             let refused <- refuse[String]("a tensor type has no instances")
             return refused
+        TypeRecord(_) =>
+            let refused <- refuse[String]("a record type has no instances")
+            return refused
+        TypeVariant(_) =>
+            let refused <- refuse[String]("a variant type has no instances")
+            return refused
 
 #! The bracketed static arguments of a type.
 define type_statics(t : SynType) : Seq[SynStatic] !{} =
@@ -422,6 +440,32 @@ define rename_type(t : SynType, olds : Seq[String], news : Seq[String]) : SynTyp
             let element2 <- rename_type(element, olds, news)
             let axes2 <- rename_types(axes, olds, news)
             return TypeTensor(element2, axes2)
+        TypeRecord(row) =>
+            let row2 <- rename_type_row(row, olds, news)
+            return TypeRecord(row2)
+        TypeVariant(row) =>
+            let row2 <- rename_type_row(row, olds, news)
+            return TypeVariant(row2)
+
+#! A row of types with its index, type, and row variables renamed.
+define rename_type_row(row : SynTypeRow, olds : Seq[String], news : Seq[String]) : SynTypeRow !{} =
+    case row
+        TypeRowClosed(entries) =>
+            let entries2 <- rename_labeled(entries, olds, news)
+            return TypeRowClosed(entries2)
+        TypeRowOpen(entries, tail) =>
+            let entries2 <- rename_labeled(entries, olds, news)
+            let tail2 <- rename(tail, olds, news)
+            return TypeRowOpen(entries2, tail2)
+
+define rename_labeled(entries : Seq[SynLabeled], olds : Seq[String], news : Seq[String]) : Seq[SynLabeled] !{} =
+    case entries
+        SeqNil =>
+            return SeqNil
+        SeqCons(LabeledType(label, t), tail) =>
+            let t2 <- rename_type(t, olds, news)
+            let rest <- rename_labeled(tail, olds, news)
+            return SeqCons(LabeledType(label, t2), rest)
 
 define rename_types(ts : Seq[SynType], olds : Seq[String], news : Seq[String]) : Seq[SynType] !{} =
     case ts
