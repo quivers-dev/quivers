@@ -102,7 +102,13 @@ class IndexMap(QiecModel):
 
     @cached_property
     def _by_constructor(self) -> Mapping[str, IndexMapClause]:
-        """Index the validated clauses by source constructor."""
+        """Index the validated clauses by source constructor.
+
+        Returns
+        -------
+        Mapping[str, IndexMapClause]
+            The read-only table of clauses.
+        """
         return MappingProxyType({clause.constructor: clause for clause in self.clauses})
 
     def image(
@@ -139,6 +145,23 @@ class IndexMap(QiecModel):
             images[variable] = _target_term(value, self.target)
 
         def visit(node: IndexTerm) -> IndexTerm:
+            """Map a source node using the checked clauses and variable images.
+
+            Parameters
+            ----------
+            node
+                The source term to map.
+
+            Returns
+            -------
+            IndexTerm
+                The node's image in the target sort.
+
+            Raises
+            ------
+            ValueError
+                If the node has the wrong sort or is a variable without an image.
+            """
             if (
                 not isinstance(node, IndexVariable | IndexLiteral | IndexConstructor)
                 or node.sort != self.source
@@ -208,4 +231,4 @@ def _target_term(
     return term if arguments == term.arguments else term.with_(arguments=arguments)
 
 
-__all__ = ["IndexMap", "IndexMapClause"]
+__all__: list[str] = []

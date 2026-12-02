@@ -27,7 +27,17 @@ from quivers.qiec.substitution import (
 
 @dataclass(frozen=True, slots=True)
 class AxiomSpecialization:
-    """A named instance of an axiom slot at fixed static arguments."""
+    """A named instance of an axiom slot at fixed static arguments.
+
+    Parameters
+    ----------
+    name
+        The name distinguishing this input alternative.
+    slot
+        The original axiom constructor.
+    arguments
+        Ground values for the static binders this alternative fixes.
+    """
 
     name: str
     slot: ConstructorId
@@ -36,7 +46,17 @@ class AxiomSpecialization:
 
 @dataclass(frozen=True, slots=True)
 class SpecializedAxioms:
-    """A proof presentation with distinct constructors for input alternatives."""
+    """A proof presentation with distinct constructors for input alternatives.
+
+    Parameters
+    ----------
+    presentation
+        The presentation whose selected axiom slots have been specialized.
+    specializations
+        Specialization declarations and their new constructors, keyed by name.
+    replaced
+        The original slots that require a specialization at each occurrence.
+    """
 
     presentation: RulePresentation
     specializations: Mapping[str, tuple[AxiomSpecialization, ConstructorId]]
@@ -47,7 +67,25 @@ class SpecializedAxioms:
         derivation: Derivation,
         occurrences: Mapping[OccurrenceId, str],
     ) -> Derivation:
-        """Choose each specialized constructor by its original occurrence ID."""
+        """Choose each specialized constructor by its original occurrence ID.
+
+        Parameters
+        ----------
+        derivation
+            A closed proof in the original presentation.
+        occurrences
+            Specialization name for each occurrence of a replaced slot.
+
+        Returns
+        -------
+        Derivation
+            The corresponding proof in the specialized presentation.
+
+        Raises
+        ------
+        RuleError
+            If the proof is open or an occurrence lacks a compatible specialization.
+        """
         completed: dict[int, Derivation] = {}
         pending = [(derivation, False)]
         while pending:
@@ -103,7 +141,26 @@ def specialize_axioms(
     presentation: RulePresentation,
     specializations: tuple[AxiomSpecialization, ...],
 ) -> SpecializedAxioms:
-    """Replace selected axiom slots with statically specialized alternatives."""
+    """Replace selected axiom slots with statically specialized alternatives.
+
+    Parameters
+    ----------
+    presentation
+        The source presentation, which remains valid for proof search.
+    specializations
+        The alternatives to make for the selected axiom slots.
+
+    Returns
+    -------
+    SpecializedAxioms
+        The companion presentation and the information needed to project a proof.
+
+    Raises
+    ------
+    RuleError
+        If the presentation uses conditions or equations or an alternative
+        has a duplicate name, unknown slot, or invalid binder selection.
+    """
     if presentation.conditions or presentation.equations:
         raise RuleError(
             "axiom specialization requires unconditional rules without equations"
@@ -160,3 +217,6 @@ def specialize_axioms(
         MappingProxyType(definitions),
         frozenset(replacements),
     )
+
+
+__all__ = []

@@ -27,7 +27,23 @@ from quivers.qiec.types import IndexVariable
 
 @dataclass(frozen=True)
 class ReindexedPresentation:
-    """A companion proof presentation with its source-to-companion maps."""
+    """A companion proof presentation with its source-to-companion maps.
+
+    Parameters
+    ----------
+    presentation : RulePresentation
+        The companion presentation.
+    constructors : Mapping[ConstructorId, ConstructorId]
+        The companion constructor for each source constructor.
+    families : Mapping[FamilyId, FamilyId]
+        The companion family for each source judgment family.
+    _source : RulePresentation
+        The presentation that checked the original proofs.
+    _mapping : IndexMap
+        The map used to compute the selected index images.
+    _images : Mapping[ConstructorId, Mapping[IndexVariable, IndexVariable]]
+        The image binders used by each source constructor.
+    """
 
     presentation: RulePresentation
     constructors: Mapping[ConstructorId, ConstructorId]
@@ -41,6 +57,21 @@ class ReindexedPresentation:
 
         The source tree has already been selected by the deduction. Rebuilding
         it preserves the child order, data fields and lexical occurrences.
+
+        Parameters
+        ----------
+        derivation : Derivation
+            A closed proof in the source presentation.
+
+        Returns
+        -------
+        Derivation
+            The proof in the companion presentation.
+
+        Raises
+        ------
+        RuleError
+            If the source proof is open or fails its rule checks.
         """
         stack: list[tuple[Derivation, list[Derivation]]] = [(derivation, [])]
         while stack:
@@ -61,7 +92,26 @@ class ReindexedPresentation:
     def _project_node(
         self, node: Derivation, premises: tuple[Derivation, ...]
     ) -> Derivation:
-        """Instantiate the companion constructor at one source occurrence."""
+        """Instantiate the companion constructor at one source occurrence.
+
+        Parameters
+        ----------
+        node : Derivation
+            The source proof at this occurrence.
+        premises : tuple[Derivation, ...]
+            The converted proofs of its premises, in source order.
+
+        Returns
+        -------
+        Derivation
+            The corresponding proof in the companion presentation.
+
+        Raises
+        ------
+        RuleError
+            If the source proof does not check against its constructor,
+            conclusion, or premise indices.
+        """
         source, binding, terms = _proof_arguments(self._source, node)
         constructor = self.presentation.constructors_by_id[
             self.constructors[node.constructor]
@@ -109,7 +159,20 @@ class ReindexedPresentation:
 
 
 def _image_name(name: str, occupied: set[str]) -> str:
-    """Reserve a binder for the image of a source index."""
+    """Reserve a binder for the image of a source index.
+
+    Parameters
+    ----------
+    name : str
+        The source index binder's name.
+    occupied : set[str]
+        The names already in use. The reserved name is added to this set.
+
+    Returns
+    -------
+    str
+        The fresh image binder name.
+    """
     image = f"{name}_image"
     while image in occupied:
         image = f"_{image}"
@@ -118,7 +181,20 @@ def _image_name(name: str, occupied: set[str]) -> str:
 
 
 def _member_name(name: str, source: str) -> str:
-    """Place a declaration's local member path below the companion name."""
+    """Place a declaration's local member path below the companion name.
+
+    Parameters
+    ----------
+    name : str
+        The qualified name of the companion presentation.
+    source : str
+        The qualified name of the source declaration.
+
+    Returns
+    -------
+    str
+        The qualified name of the companion declaration.
+    """
     return member_name(name, *split_module(source)[1].split(MEMBER_SEPARATOR))
 
 
@@ -135,6 +211,29 @@ def reindex_rule_presentation(
     source variable has at most one corresponding image binder in the rule.
     Mapped axiom indices must already be ground. The resulting presentation
     is checked by the ordinary proof and type checkers.
+
+    Parameters
+    ----------
+    source : RulePresentation
+        The unconditional presentation with no proof equations.
+    mapping : IndexMap
+        The index map applied at each selected position.
+    positions : Mapping[FamilyId, tuple[int, ...]]
+        The zero-based positions selected in each source judgment family,
+        in the order their images are appended.
+    name : str
+        The qualified name for the companion presentation.
+
+    Returns
+    -------
+    ReindexedPresentation
+        The checked companion presentation and the maps used to project proofs.
+
+    Raises
+    ------
+    RuleError
+        If the source presentation, selected positions, or companion
+        rules and axioms fail the reindexing checks.
     """
     if (
         source.conditions
@@ -193,7 +292,21 @@ def reindex_rule_presentation(
     def judgment_image(
         judgment: Judgment, images: Mapping[IndexVariable, IndexVariable]
     ) -> Judgment:
-        """Append the images of the judgment's selected arguments."""
+        """Append the images of the judgment's selected arguments.
+
+        Parameters
+        ----------
+        judgment : Judgment
+            The judgment in the source presentation.
+        images : Mapping[IndexVariable, IndexVariable]
+            The target binders for the source variables in its indices.
+
+        Returns
+        -------
+        Judgment
+            The companion judgment with its original arguments and their
+            selected images.
+        """
         return Judgment(
             family=families[judgment.family],
             arguments=(
@@ -280,3 +393,6 @@ def reindex_rule_presentation(
         _mapping=mapping,
         _images=MappingProxyType(rule_images),
     )
+
+
+__all__ = []
