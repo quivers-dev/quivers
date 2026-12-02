@@ -458,7 +458,7 @@ def check_signature_laws(
 
 
 def loads(
-    source: str,
+    source: str | bytes,
     *,
     data: dict | None = None,
     modules: Mapping[str, str] | None = None,
@@ -472,8 +472,8 @@ def loads(
 
     Parameters
     ----------
-    source : str
-        The ``.qvr`` source.
+    source : str or bytes
+        The ``.qvr`` source as text or UTF-8 bytes.
     data : dict, optional
         Maps string keys to tensors (or tensor-like objects) for
         any ``from_data("KEY")`` initializers in the source. The
@@ -500,7 +500,7 @@ def loads(
         If the flat program does not compile.
     """
     flat = interpret_source(
-        source,
+        source.decode("utf-8") if isinstance(source, bytes) else source,
         loader=MappingLoader(modules) if modules else None,
         roots=roots,
     )
