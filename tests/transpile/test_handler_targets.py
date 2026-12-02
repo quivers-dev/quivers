@@ -61,9 +61,9 @@ def test_stan_states_the_answers() -> None:
     emitted = transpile(parse(STORE), target="stan")
     assert re.sub(r"\s+", " ", emitted.decode()).strip() == (
         "functions { real qiec_width_from_store(real qv_base) { "
-        "return (2.0 + qv_base); } } "
+        "real qv___evidence_1 = (2.0 + qv_base); return qv___evidence_1; } } "
         "data { array [4] real y; } parameters { real <lower = 0> base; }"
-        "transformed parameters{ real w = 2.0+base; } model { "
+        "transformed parameters{ real evidence_1 = 2.0+base; real w = evidence_1; } model { "
         "target +=normal_lpdf(base | 0,1); for (m_Trial in 1 : 4) { "
         "target +=normal_lpdf(y[m_Trial] | 0,w); } }generated quantities{ "
         "real <lower = 0> base_value = base; }"
@@ -78,7 +78,7 @@ def test_stan_states_the_answers() -> None:
 @pytest.mark.parametrize("target", ["bugs", "jags"])
 def test_the_graph_targets_state_the_answers(target: str) -> None:
     text = _text(STORE, target)
-    assert "w <- 2+base" in text
+    assert "evidence_1 <- 2+base w <- evidence_1" in text
     assert "dnorm(0,1/(w*w))" in text
     assert "handle" not in text
 

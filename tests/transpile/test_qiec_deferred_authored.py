@@ -10,7 +10,7 @@ import torch
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
     Evaluator,
-    ResumptionUsageError,
+    KernelError,
     RuntimeAttachments,
     RuntimeClause,
     RuntimeHandler,
@@ -164,12 +164,17 @@ def test_normal_completion_and_distinct_outer_abort(grade, clause, expected, que
     assert len({site for site, _ in received}) == len(questions)
 
 
-def test_outer_multishot_keeps_one_inner_linear_token():
-    module, namespace = _checked("omega", _FORK)
-    with pytest.raises(ResumptionUsageError, match="invoked more than once"):
-        _native(module)
-    with pytest.raises(RuntimeError, match="resumption exceeds grade 1"):
-        namespace["qiec_run"](4.0)
+@pytest.mark.parametrize("target", (None, "pyro", "webppl", "church", "gen", "turing"))
+def test_multishot_cannot_copy_an_unspent_one_shot_token(target):
+    source = _SOURCE.replace("GRADE", "omega").replace(
+        "OUTER", indent(_FORK, "        ")
+    )
+    parsed = parse(source)
+    with pytest.raises(KernelError, match=r"transport.*ask.*consume.*one-shot.*enter"):
+        if target is None:
+            Compiler(parsed).qiec_module
+        else:
+            transpile(parsed, target=target)
 
 
 def test_forwarded_prefix_keeps_the_native_directional_action():
@@ -314,24 +319,6 @@ def test_webppl_checks_authored_resumptions_when_the_clause_completes(
         + b"\ndisplay(JSON.stringify([qiec_run(4), qiec_run(5)]));\n"
     )
     assert json.loads(run_webppl(script).stdout) == answers
-
-
-def test_webppl_multishot_outer_clause_cannot_duplicate_the_linear_token(tmp_path):
-    from tests.transpile._webppl import run_webppl
-
-    module, _ = _checked("omega", _FORK)
-    with pytest.raises(ResumptionUsageError, match="invoked more than once"):
-        _native(module)
-    source = _SOURCE.replace("GRADE", "omega").replace(
-        "OUTER", indent(_FORK, "        ")
-    )
-    script = tmp_path / "authored-duplicate.wppl"
-    script.write_bytes(
-        transpile(parse(source), target="webppl") + b"\ndisplay(qiec_run(4));\n"
-    )
-    completed = run_webppl(script, check=False)
-    assert completed.returncode != 0
-    assert "QIEC resumption exceeds grade 1" in completed.stdout + completed.stderr
 
 
 def test_webppl_refuses_to_defer_a_live_owned_lifecycle(tmp_path):
@@ -488,14 +475,11 @@ _qvr_qiec_authored[{consume}] = inner
 
 
 @pytest.mark.parametrize("target", ("church", "gen", "turing"))
-@pytest.mark.parametrize(
-    "case", ("normal", "abort", "fork", "owned", "foreign", "omitted")
-)
+@pytest.mark.parametrize("case", ("normal", "abort", "owned", "foreign", "omitted"))
 def test_plain_targets_check_authored_linear_completion(tmp_path, target, case):
     grade, body = {
         "abort": ("0", _ABORT),
         "owned": ("0", _ABORT),
-        "fork": ("omega", _FORK),
     }.get(case, ("1", _RELAY))
     fixture = _WITH_RESOURCE if case == "owned" else _SOURCE
     parsed = parse(
@@ -510,10 +494,7 @@ def test_plain_targets_check_authored_linear_completion(tmp_path, target, case):
         if event == "operation.requested" and detail["operation"] == operation:
             native_sites.append(detail["address"][0])
 
-    if case == "fork":
-        with pytest.raises(ResumptionUsageError, match="invoked more than once"):
-            _native(module, trace_hook=observe)
-    elif case == "owned":
+    if case == "owned":
         events = []
         native, _ = _resource(module, events)
         assert _native(module, native, trace_hook=observe) == 99
@@ -546,7 +527,6 @@ def test_plain_targets_check_authored_linear_completion(tmp_path, target, case):
     else:
         assert completed.returncode != 0
         message = {
-            "fork": "QIEC resumption exceeds grade 1",
             "owned": "QIEC deferred linear clause captures an owned observer lifecycle",
             "foreign": "QIEC linear clause must resume exactly once",
             "omitted": "QIEC linear clause must resume exactly once",
