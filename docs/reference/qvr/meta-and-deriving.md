@@ -276,6 +276,11 @@ refused with `qiec-phase`. A module's own meta declarations and its meta imports
 its run-time code the same way, in the manner of a separation of phases by binding scopes
 [@flatt2016binding].
 
+A module of the program is meta-only when the root reaches it, and only through meta imports; an
+import of a [hole](linking-and-sites.md#holes) reaches its filler. The filler of a hole that no
+module imports is not reached at all and stays run-time code: the `link` that brings it into the
+program is run-time code, so the filler is checked against its hole's signature like any other.
+
 ## Diagnostics
 
 | Code | Meaning |

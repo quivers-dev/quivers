@@ -1,11 +1,26 @@
-"""`meta import`: a module available to the meta phase and not at run time."""
+"""`meta import`: a module available to the meta phase and not at run time.
+
+A module is meta-only when the root reaches it only through meta imports;
+the filler of a hole no module imports is not reached at all and is
+run-time code, checked against its hole's signature like any filler.
+"""
 
 from __future__ import annotations
 
 import pytest
 
-from quivers.dsl import loads
+from quivers.dsl import check_module_language, loads
+from quivers.dsl.modules import (
+    MappingLoader,
+    ModuleGraph,
+    ModuleSource,
+    SourceModule,
+    interpret,
+    load_graph,
+    meta_only_modules,
+)
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 
 from tests.dsl.meta._support import as_int
 
@@ -78,3 +93,68 @@ define uses(x : Int) : Int !{} =
 """
     program = loads(source, modules=HELPERS)
     assert as_int(program.run("uses", 5).value) == 10
+
+
+SIGNATURES = """export signature WorldModel
+    define weight(n : Int) : Real !{}
+
+hole Worlds : WorldModel
+"""
+
+WORLD = """export define weight(n : Int) : Real !{} =
+    return 1.0
+"""
+
+
+def _graph(root: str) -> ModuleGraph:
+    source = ModuleSource(
+        identity=SourceModule(path=("main",)), label="main.qvr", text=root
+    )
+    return load_graph(
+        source, MappingLoader({"sigs": SIGNATURES, "worlds.boolean": WORLD})
+    )
+
+
+FILLER = SourceModule(path=("worlds", "boolean"))
+
+
+def test_the_filler_of_a_hole_no_module_imports_is_run_time_code() -> None:
+    root = """import sigs
+
+link Worlds = worlds.boolean
+
+define main() : Int !{} =
+    return 1
+"""
+    graph = _graph(root)
+    assert meta_only_modules(graph) == frozenset()
+    flat = interpret(graph)
+    check_module_language(flat)
+    module = lower_qvr_to_qiec(flat.module, module_name="main", file_path="main.qvr")
+    assert any(item.name.endswith("weight") for item in module.computations)
+
+
+def test_the_filler_of_a_meta_imported_hole_serves_the_meta_phase() -> None:
+    root = """import sigs
+meta import Worlds
+
+link Worlds = worlds.boolean
+
+define main() : Int !{} =
+    return 1
+"""
+    assert meta_only_modules(_graph(root)) == frozenset({FILLER})
+
+
+def test_the_filler_of_an_imported_hole_is_run_time_code() -> None:
+    root = """import sigs
+import Worlds
+meta import Worlds
+
+link Worlds = worlds.boolean
+
+define main() : Real !{} =
+    let w <- Worlds.weight(1)
+    return w
+"""
+    assert meta_only_modules(_graph(root)) == frozenset()
