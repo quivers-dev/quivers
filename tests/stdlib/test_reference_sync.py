@@ -97,6 +97,17 @@ WITHOUT_EXAMPLES: dict[str, dict[str, str]] = {
         "LambdaNotation": "a notation changes how terms print, which the "
         "example 'printing through the notation' of Lambda shows",
     },
+    "std.syntax.typed_lambda": _reasons(
+        "test terms cannot ascribe or match indexed values; {spec} checks the "
+        "typed declarations and aliases in computation bodies",
+        "tests/stdlib/test_typed_lambda.py",
+        "Ty",
+        "Bound",
+        "Term",
+        "V0",
+        "V1",
+        "V2",
+    ),
     "std.syntax.types": {
         "Ty": "a judgment is run from the host (Program.judgments), which "
         "tests/stdlib/test_typing_judgment.py checks against algorithm W",

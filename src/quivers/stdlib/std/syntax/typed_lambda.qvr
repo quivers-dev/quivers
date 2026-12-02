@@ -1,0 +1,31 @@
+# Intrinsically typed terms of the simply typed lambda calculus.
+# `Term(g, t)` has type `t` in context `g`, and `Bound(g, t)` selects a
+# binder of type `t` in that context. `Empty` is the empty context.
+# `Extend(t, g)` adds an innermost binder of type `t`.
+
+#! Function types use `Arr`. The base type codes `Base`, `Next(Base)`,
+#! and so on can stand for different primitive types in each application.
+export index Ty = Base | Next(Ty) | Arr(Ty, Ty) | Empty | Extend(Ty, Ty)
+
+#! A variable with the type of its binder. Each `There` skips one binder.
+export family Bound(g : Ty, t : Ty) : Type
+    constructor Here[c : Ty, a : Ty] : Bound(Extend(a, c), a)
+    constructor There[c : Ty, a : Ty, b : Ty] : Bound(c, a) -> Bound(Extend(b, c), a)
+
+#! A checked lambda term. A constant is identified by its label and its
+#! declared type. `Lam` extends the body context and `App` requires the
+#! argument type to match the function's domain.
+export family Term(g : Ty, t : Ty) : Type
+    constructor Const[c : Ty, a : Ty] : String -> Term(c, a)
+    constructor Var[c : Ty, a : Ty] : Bound(c, a) -> Term(c, a)
+    constructor Lam[c : Ty, a : Ty, b : Ty] : Term(Extend(a, c), b) -> Term(c, Arr(a, b))
+    constructor App[c : Ty, a : Ty, b : Ty] : Term(c, Arr(a, b)) * Term(c, a) -> Term(c, b)
+
+#! The innermost binder, usable in construction and patterns.
+export pattern V0() = Here
+
+#! The next binder out.
+export pattern V1() = There(Here)
+
+#! The third binder out.
+export pattern V2() = There(There(Here))

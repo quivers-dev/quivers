@@ -13,4 +13,5 @@ The package `std` ships with quivers: every module loader serves it first, so `i
 | [`std.grammar.lambek`](grammar/lambek.qvr.md) | The [Lambek calculus](https://ncatlab.org/nlab/show/Lambek+calculus) over a chart: rules that are theorems of the associative Lambek calculus L, under the categorial interface of std.grammar.ccg. |
 | [`std.semiring`](semiring.qvr.md) | Semirings as theories, and the instances deductions run in. |
 | [`std.syntax.lambda`](syntax/lambda.qvr.md) | The simply typed lambda calculus with products and a [monad](https://en.wikipedia.org/wiki/Monad_(functional_programming)). |
+| [`std.syntax.typed_lambda`](syntax/typed_lambda.qvr.md) | Intrinsically typed terms of the simply typed lambda calculus. `Term(g, t)` has type `t` in context `g`, and `Bound(g, t)` selects a binder of type `t` in that context. `Empty` is the empty context. `Extend(t, g)` adds an innermost binder of type `t`. |
 | [`std.syntax.types`](syntax/types.qvr.md) | Simple types of std.syntax.lambda: their unification, and the typing judgment of the calculus. |

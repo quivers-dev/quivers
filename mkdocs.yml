@@ -386,6 +386,7 @@ nav:
       - std.fn: reference/stdlib/fn.qvr.md
       - std.semiring: reference/stdlib/semiring.qvr.md
       - std.syntax.lambda: reference/stdlib/syntax/lambda.qvr.md
+      - std.syntax.typed_lambda: reference/stdlib/syntax/typed_lambda.qvr.md
       - std.syntax.types: reference/stdlib/syntax/types.qvr.md
       - std.grammar.ccg: reference/stdlib/grammar/ccg.qvr.md
       - std.grammar.ccg.semantics: reference/stdlib/grammar/ccg/semantics.qvr.md
