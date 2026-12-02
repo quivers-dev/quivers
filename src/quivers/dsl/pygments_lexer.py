@@ -246,6 +246,25 @@ def _node_kind_to_pygments_token(
     return Text
 
 
+def _effect_request_token_parts(
+    kind: str, text: str, parent_kind: str | None, field_name: str | None
+) -> tuple[tuple[_TokenType, str], ...]:
+    """Split a request's dotted identifier into styled source spans."""
+    if (kind, parent_kind, field_name) == (
+        "identifier",
+        "qiec_effect_request",
+        "target",
+    ):
+        instance, dot, operation = text.rpartition(".")
+        if dot:
+            return (
+                (Name.Variable, instance),
+                (Punctuation, dot),
+                (Name.Function, operation),
+            )
+    return ()
+
+
 # ---------------------------------------------------------------------------
 # tree-sitter parser singleton
 # ---------------------------------------------------------------------------
@@ -354,13 +373,19 @@ class QvrLexer(Lexer):
                 if gap:
                     yield (_byte_to_char_offset(src_bytes, cursor), Text, gap)
             node_text = src_bytes[start:end].decode("utf-8")
-            token = _node_kind_to_pygments_token(
-                node.type,
-                node_text,
-                parent_kind,
-                field_name,
+            parts = _effect_request_token_parts(
+                node.type, node_text, parent_kind, field_name
             )
-            yield (_byte_to_char_offset(src_bytes, start), token, node_text)
+            offset = _byte_to_char_offset(src_bytes, start)
+            if parts:
+                for token, part in parts:
+                    yield (offset, token, part)
+                    offset += len(part)
+            else:
+                token = _node_kind_to_pygments_token(
+                    node.type, node_text, parent_kind, field_name
+                )
+                yield (offset, token, node_text)
             cursor = end
         if cursor < len(src_bytes):
             tail = src_bytes[cursor:].decode("utf-8")

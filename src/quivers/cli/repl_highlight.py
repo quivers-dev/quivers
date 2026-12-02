@@ -44,6 +44,7 @@ from quivers.dsl.pygments_lexer import (
     _BUILTIN_TYPE_TOKENS,
     _KEYWORD_TOKENS,
     _OPERATOR_TOKENS,
+    _effect_request_token_parts,
     _load_parser,
     _node_kind_to_pygments_token,
     _TokenType,
@@ -265,6 +266,22 @@ def tokenize(
                 )
             )
         text = src_bytes[sb:eb].decode("utf-8", errors="replace")
+        parts = _effect_request_token_parts(leaf.type, text, parent_kind, field_name)
+        if parts:
+            start = sb
+            for style, part in parts:
+                end = start + len(part.encode("utf-8"))
+                spans.append(
+                    _position(
+                        Span(
+                            start=start, end=end, token=_style_class(style), text=part
+                        ),
+                        src_bytes,
+                    )
+                )
+                start = end
+            cursor = eb
+            continue
         token = _classify(leaf.type, text, parent_kind, field_name)
         # Semantic upgrade: if the grammar produced a generic
         # "variable" classification but the env knows this name as a
@@ -406,6 +423,11 @@ def _classify(
             return "function"
         if text in _BUILTIN_TYPE_TOKENS:
             return "type"
+    return _style_class(token)
+
+
+def _style_class(token: _TokenType) -> str:
+    """Map a Pygments token to the corresponding semantic token type."""
     for family, name in _TOKEN_CLASSES:
         if token in family:
             return name

@@ -8,7 +8,8 @@ prompt_toolkit lexer, and the LSP semantic-tokens encoder all consume.
 
 from __future__ import annotations
 
-from pygments.token import Name
+import pytest
+from pygments.token import Name, Punctuation
 
 from quivers.cli.repl_highlight import (
     SEMANTIC_TOKEN_MODIFIERS,
@@ -139,17 +140,28 @@ def test_semantic_token_data_with_env_classification() -> None:
     assert type_index in data[3::5]
 
 
-def test_effect_request_distinguishes_instance_from_operation() -> None:
-    source = "define read() : Int !{reader} =\n    perform reader.get()\n"
-    pairs = _classify(tokenize(source))
-    assert ("variable", "reader") in pairs
-    assert ("function", "get") in pairs
+@pytest.mark.parametrize("instance", ["reader", "library.reader"])
+def test_effect_request_distinguishes_instance_from_operation(instance: str) -> None:
+    source = f"define read() : Int !{{{instance}}} =\n    perform {instance}.get()\n"
+    start = source.index(f"{instance}.get")
+    end = start + len(f"{instance}.get")
+    spans = [span for span in tokenize(source) if start <= span.start < end]
+    assert [(span.token, span.text) for span in spans] == [
+        ("variable", instance),
+        ("punctuation", "."),
+        ("function", "get"),
+    ]
 
-    pygments = list(QvrLexer().get_tokens_unprocessed(source))
-    assert any(
-        token in Name.Variable and text == "reader" for _, token, text in pygments
-    )
-    assert any(token in Name.Function and text == "get" for _, token, text in pygments)
+    pygments = [
+        (offset, token, text)
+        for offset, token, text in QvrLexer().get_tokens_unprocessed(source)
+        if start <= offset < end
+    ]
+    assert pygments == [
+        (start, Name.Variable, instance),
+        (start + len(instance), Punctuation, "."),
+        (start + len(instance) + 1, Name.Function, "get"),
+    ]
 
 
 def test_collection_operations_highlight_as_functions() -> None:
