@@ -18,6 +18,13 @@ from quivers.monadic.typeclasses import (
     Foldable,
     Traversable,
     MonadTrans,
+    ClassSignature,
+    InstanceError,
+    InstanceScope,
+    implements,
+    match_instance,
+    missing_operations,
+    signature_of,
 )
 from quivers.monadic.monads import (
     FuzzyPowersetMonad,
@@ -66,6 +73,8 @@ from quivers.monadic.bridges import (
 from quivers.monadic.laws import (
     check_functor_laws,
     check_monad_laws,
+    LawCheck,
+    check_typeclass_laws,
 )
 from quivers.monadic.theories import (
     UNIVERSE,
@@ -153,4 +162,13 @@ __all__ = [
     "ThMonadTrans",
     "ThFoldable",
     "ThTraversable",
+    "ClassSignature",
+    "InstanceError",
+    "InstanceScope",
+    "implements",
+    "match_instance",
+    "missing_operations",
+    "signature_of",
+    "LawCheck",
+    "check_typeclass_laws",
 ]

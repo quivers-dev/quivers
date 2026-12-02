@@ -23,6 +23,9 @@ from quivers.dsl.literate.blocks import (
     indent_body,
     marker_before,
     scan_blocks,
+    marker_path_before,
+    marker_refusal_before,
+    marker_reason_before,
 )
 from quivers.dsl.literate.directives import (
     DIRECTIVE,
@@ -66,4 +69,7 @@ __all__ = [
     "tangle",
     "weave_directives",
     "woven_body",
+    "marker_path_before",
+    "marker_refusal_before",
+    "marker_reason_before",
 ]

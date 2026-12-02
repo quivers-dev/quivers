@@ -102,7 +102,13 @@ from quivers.dsl.deduction_conservativity import (
     classify_extensions,
     extension_notes,
 )
-from quivers.dsl.deduction_reification import ReificationError, reify_cores, slot_sorts
+from quivers.dsl.deduction_reification import (
+    ReificationError,
+    reify_cores,
+    slot_sorts,
+    open_atoms,
+    slot_classes,
+)
 from quivers.dsl.deduction_schemata import (
     SHARED_OPTION,
     SchemaError,
@@ -664,6 +670,8 @@ __all__ = [
     "static_argument_to_source",
     "substitute_let_expr",
     "walk_let_expr",
+    "open_atoms",
+    "slot_classes",
 ]
 __all__ += [
     "InferenceError",

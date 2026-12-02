@@ -36,7 +36,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import json
 from pathlib import Path
-from typing import Literal, Protocol, cast
+from typing import Literal, cast
 
 import didactic.api as dx
 import torch
@@ -46,7 +46,13 @@ from quivers.incremental.identity import statements_digest
 from quivers.incremental.store import ArtifactStore
 from quivers.modeling._artifact_codec import ArtifactFactory, _Codec
 from quivers.modeling.artifact import load_fit, save_fit
-from quivers.modeling.model import InferenceMethod, Model, ModelFit
+from quivers.modeling.model import (
+    ArrayLike,
+    ExternalValue,
+    InferenceMethod,
+    Model,
+    ModelFit,
+)
 from quivers.modeling.source import ProgramSource
 from quivers.inference import PriorMode
 from quivers.modeling.refit import SnapshotPolicy
@@ -67,35 +73,6 @@ from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.serialization import JsonValue
 
-
-class ArrayLike(Protocol):
-    """A value that exposes an array view, such as a NumPy array."""
-
-    def __array__(self) -> ArrayLike:
-        """The value as an array.
-
-        Returns
-        -------
-        ArrayLike
-            The array view.
-        """
-        ...
-
-
-type ExternalValue = (
-    None
-    | bool
-    | int
-    | float
-    | str
-    | torch.Tensor
-    | dx.Model
-    | ArrayLike
-    | Sequence[ExternalValue]
-    | Mapping[str, ExternalValue]
-)
-"""A value supplied to a fit or run from outside the program: a datum, a site
-value, a static argument, or a configuration record."""
 
 type FitKind = Literal["fit", "run"]
 """What a key addresses: a [`Model.fit`][quivers.modeling.model.Model.fit]

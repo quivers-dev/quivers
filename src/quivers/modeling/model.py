@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, Literal, cast
+from typing import Protocol, Literal, cast
 
 import didactic.api as dx
 import torch
@@ -71,9 +71,6 @@ from quivers.modeling.source import ProgramSource
 # Pathfinder draws report variational provenance.
 from quivers.inference.pathfinder import draw_provenance
 from quivers.inference.units import UnitLogLikelihood
-
-if TYPE_CHECKING:
-    from quivers.incremental.fits import ExternalValue, FitCache
 
 
 def _labeled_data_tensors(
@@ -260,6 +257,92 @@ class InferenceMethod[Result](Protocol):
         ...
 
 
+class ArrayLike(Protocol):
+    """A value that exposes an array view, such as a NumPy array."""
+
+    def __array__(self) -> ArrayLike:
+        """The value as an array.
+
+        Returns
+        -------
+        ArrayLike
+            The array view.
+        """
+        ...
+
+
+type ExternalValue = (
+    None
+    | bool
+    | int
+    | float
+    | str
+    | torch.Tensor
+    | dx.Model
+    | ArrayLike
+    | Sequence[ExternalValue]
+    | Mapping[str, ExternalValue]
+)
+"""A value supplied to a fit or run from outside the program: a datum, a site
+value, a static argument, or a configuration record."""
+
+
+class FitStore(Protocol):
+    """A store of fits that `Model.fit` reuses a stored fit from.
+
+    The store returns the fit it holds for a call it has seen, and otherwise
+    fits the model and keeps the result.
+    [`FitCache`][quivers.incremental.FitCache], keyed by content hashes in
+    an artifact store, is the store quivers provides.
+    """
+
+    def fit(
+        self,
+        model: Model,
+        data: Mapping[str, ExternalValue],
+        *,
+        method: InferenceMethod[ModelFit],
+        parameters: Mapping[str, ExternalValue] | None,
+        input: torch.Tensor | None,
+        seed: int,
+        sample_prior: PriorMode,
+        num_prior_samples: int,
+        prior_seed: int,
+        snapshot_policy: SnapshotPolicy,
+    ) -> ModelFit:
+        """Fit a model, or return the stored fit of the same call.
+
+        Parameters
+        ----------
+        model : Model
+            The checked model.
+        data : Mapping[str, ExternalValue]
+            The external data.
+        method : InferenceMethod[ModelFit]
+            The inference method.
+        parameters : Mapping[str, ExternalValue] or None
+            Static specialization arguments.
+        input : torch.Tensor or None
+            The domain input.
+        seed : int
+            The compilation seed.
+        sample_prior : PriorMode
+            The prior-sampling mode.
+        num_prior_samples : int
+            The prior draw budget.
+        prior_seed : int
+            The prior stream's seed.
+        snapshot_policy : SnapshotPolicy
+            The refit-data ownership.
+
+        Returns
+        -------
+        ModelFit
+            The stored or new fit.
+        """
+        ...
+
+
 class Model:
     """A reusable QVR program whose finite dimensions specialize at data binding.
 
@@ -375,7 +458,7 @@ class Model:
         num_prior_samples: int = 100,
         prior_seed: int = 1,
         snapshot_policy: SnapshotPolicy = "clone",
-        cache: FitCache | None = None,
+        cache: FitStore | None = None,
     ) -> Result:
         """Bind external data and apply an inference method in one call.
 
@@ -402,12 +485,13 @@ class Model:
         snapshot_policy : {"clone", "reference"}
             Refit-data ownership. Clone retains one independent training-data
             copy; reference explicitly shares later caller mutations.
-        cache : FitCache or None
-            A [`FitCache`][quivers.incremental.fits.FitCache] to reuse a stored
-            fit from, keyed by the content hash of the entry, the data, the
-            method, every option here, the seeds, and the engine; None fits
-            unconditionally. A cached fit requires a method returning
-            [`ModelFit`][quivers.modeling.model.ModelFit].
+        cache : FitStore or None
+            A store to reuse a stored fit from, or None to fit
+            unconditionally. A
+            [`FitCache`][quivers.incremental.fits.FitCache] keys a fit by the
+            content hash of the entry, the data, the method, every option
+            here, the seeds, and the engine. A cached fit requires a method
+            returning [`ModelFit`][quivers.modeling.model.ModelFit].
 
         Returns
         -------
@@ -428,9 +512,9 @@ class Model:
                 Result,
                 cache.fit(
                     self,
-                    cast("Mapping[str, ExternalValue]", data),
+                    cast(Mapping[str, ExternalValue], data),
                     method=cast(InferenceMethod[ModelFit], method),
-                    parameters=cast("Mapping[str, ExternalValue] | None", parameters),
+                    parameters=cast(Mapping[str, ExternalValue] | None, parameters),
                     input=input,
                     seed=seed,
                     sample_prior=sample_prior,
@@ -1548,4 +1632,13 @@ class ModelFit(ValueModel):
         return summary(self.samples)
 
 
-__all__ = ["BoundModel", "InferenceMethod", "Model", "ModelFit", "ModelSchema"]
+__all__ = [
+    "ArrayLike",
+    "BoundModel",
+    "ExternalValue",
+    "FitStore",
+    "InferenceMethod",
+    "Model",
+    "ModelFit",
+    "ModelSchema",
+]

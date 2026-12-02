@@ -58,6 +58,8 @@ from quivers.testing.runner import (
     run_paths,
     run_test,
     settings_of,
+    load_module,
+    load_program,
 )
 from quivers.testing.terms import (
     RunSettings,
@@ -129,6 +131,8 @@ __all__ = [
     "settings_of",
     "to_json",
     "values_equal",
+    "load_module",
+    "load_program",
 ]
 
 # A literate ``.qvr.md`` module is tested as the module it tangles to, with

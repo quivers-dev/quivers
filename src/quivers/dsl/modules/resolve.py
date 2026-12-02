@@ -909,10 +909,6 @@ def check_region(
 
 __all__ = [
     "CheckedModule",
-    "ModuleScope",
-    "check_region",
-    "file_scope",
-    "resolve_occurrence",
     "Resolution",
     "ResolutionRole",
     "ResolvedImport",

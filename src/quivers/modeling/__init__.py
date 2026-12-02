@@ -16,7 +16,10 @@ from quivers.modeling.methods import (
 from quivers.modeling.refit import RefitRecipe, SnapshotPolicy, refit_callback
 from quivers.modeling.source import HoleFilling, ModuleText, ProgramSource
 from quivers.modeling.model import (
+    ArrayLike,
     BoundModel,
+    ExternalValue,
+    FitStore,
     InferenceMethod,
     Model,
     ModelFit,
@@ -39,7 +42,10 @@ __all__ = [
     "PathfinderMethod",
     "SMCMethod",
     "VariationalMethod",
+    "ArrayLike",
     "BoundModel",
+    "ExternalValue",
+    "FitStore",
     "InferenceMethod",
     "Model",
     "ModelFit",

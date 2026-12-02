@@ -75,6 +75,15 @@ from quivers.structural.encoder import (
 from quivers.structural.decoder import (
     Decoder,
 )
+from quivers.structural.families import (
+    SIGNATURE_PROTOCOL,
+    VARIABLE_MEMBER,
+    SignatureFamilies,
+    SignatureFamilyError,
+    family_name,
+    signature_families,
+    variable_name,
+)
 from quivers.structural.losses import (
     LossBody,
     LossWeight,
@@ -274,4 +283,11 @@ __all__ = [
     "make_equation",
     "prove_termination",
     "solutions_of",
+    "SIGNATURE_PROTOCOL",
+    "VARIABLE_MEMBER",
+    "SignatureFamilies",
+    "SignatureFamilyError",
+    "family_name",
+    "signature_families",
+    "variable_name",
 ]

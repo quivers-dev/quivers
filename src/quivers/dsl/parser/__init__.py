@@ -32,6 +32,7 @@ from quivers.dsl.parser.core import (
     parse_file,
     parse_tree,
     walk_tree,
+    walk_statements,
 )
 from quivers.dsl.parser._registry import NameUse, NameView, ParseError, ParseTree
 from quivers.dsl.parser.names import (
@@ -69,6 +70,11 @@ from quivers.dsl.parser.scopes import (
     analyze_names,
     declared_constructors,
     top_level_statements,
+    MODULE_PARAMETER_KINDS,
+    REGION_BODY_FIELDS,
+    REGION_KINDS,
+    Region,
+    RegionParameter,
 )
 
 from quivers.dsl.parser.linking import (
@@ -114,6 +120,12 @@ from quivers.dsl.parser.object_terms import (
     walk_judgment_decl,
     walk_object_term,
     walk_syntax_equations,
+)
+from quivers.dsl.parser.experiments import (
+    EXPERIMENT_KIND,
+    literal_json,
+    string_content,
+    walk_experiment_decl,
 )
 from quivers.dsl.parser.semirings import walk_deduction_semiring, walk_semiring_decl
 from quivers.dsl.parser.theories import (
@@ -169,6 +181,16 @@ __all__ = [
     "walk_polymorphic_category",
     "walk_semiring_decl",
     "walk_tree",
+    "walk_statements",
+    "MODULE_PARAMETER_KINDS",
+    "REGION_BODY_FIELDS",
+    "REGION_KINDS",
+    "Region",
+    "RegionParameter",
+    "EXPERIMENT_KIND",
+    "literal_json",
+    "string_content",
+    "walk_experiment_decl",
 ]
 __all__ += [
     "LINKING_WALKERS",

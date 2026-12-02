@@ -30,6 +30,17 @@ from quivers.dsl.modules.errors import (
     module_error,
     near_misses,
 )
+from quivers.dsl.modules.generativity import (
+    ALLOCATING_EFFECTS,
+    PROGRAM_INSTANCES,
+    allocation,
+)
+from quivers.dsl.modules.generic_uses import (
+    DeductionRequirement,
+    Locate,
+    infer_requirements,
+    render_slots,
+)
 from quivers.dsl.modules.graph import (
     LoadedModule,
     ModuleGraph,
@@ -46,6 +57,11 @@ from quivers.dsl.modules.identity import (
     module_display,
     parse_module_path,
     source_module,
+    AppliedModule,
+    ModuleArgument,
+    NestedModule,
+    ParameterModule,
+    SealedModule,
 )
 from quivers.dsl.modules.interface import InterfaceEntry, ModuleInterface
 from quivers.dsl.modules.interpret import (
@@ -56,6 +72,7 @@ from quivers.dsl.modules.interpret import (
     meta_only_modules,
     name_view,
     symbol_flat_name,
+    CheckSite,
 )
 from quivers.dsl.modules.linking import (
     HoleDeclaration,
@@ -104,6 +121,7 @@ from quivers.dsl.modules.loader import (
     STANDARD_LIBRARY_NAME,
     STANDARD_LIBRARY_ROOT,
     StandardLibraryLoader,
+    MODULE_SUFFIXES,
 )
 from quivers.dsl.modules.resolve import (
     CheckedModule,
@@ -396,4 +414,18 @@ __all__ = [
     "source_module",
     "symbol_flat_name",
     "visible_constructors",
+    "CheckSite",
+    "MODULE_SUFFIXES",
+    "AppliedModule",
+    "ModuleArgument",
+    "NestedModule",
+    "ParameterModule",
+    "SealedModule",
+    "ALLOCATING_EFFECTS",
+    "PROGRAM_INSTANCES",
+    "allocation",
+    "DeductionRequirement",
+    "Locate",
+    "infer_requirements",
+    "render_slots",
 ]
