@@ -1857,7 +1857,6 @@ class _PatternElaboration:
         QiecDiagnosticError
             If the guard is not a ``Bool`` or the body fails to check.
         """
-        clause = match.clauses[leaf.arm]
         values, statics, binders = self._bindings_at(leaf, env)
         locals_, sources, inner = self._bind_values(values, env.context, env.prebound)
         scope = (*env.scope, *binders)
@@ -1891,7 +1890,7 @@ class _PatternElaboration:
             )
             return (
                 self._guarded(
-                    clause,
+                    leaf.arm,
                     scope,
                     env,
                     bindings,
@@ -1915,14 +1914,14 @@ class _PatternElaboration:
         self._agree(match, env, body_type, other_type)
         return (
             self._guarded(
-                clause, scope, env, bindings, locals_, sources, match, then, otherwise
+                leaf.arm, scope, env, bindings, locals_, sources, match, then, otherwise
             ),
             body_type,
         )
 
     def _guarded(
         self: _Elaborator,
-        clause: _MatchClause,
+        arm: int,
         scope: Telescope,
         env: _Env,
         bindings: dict[str, StaticArgument],
@@ -1940,8 +1939,8 @@ class _PatternElaboration:
 
         Parameters
         ----------
-        clause : _MatchClause
-            The clause.
+        arm : int
+            The index of the authored clause.
         scope : Telescope
             Static binders in scope, including the clause's.
         env : _Env
@@ -1969,7 +1968,7 @@ class _PatternElaboration:
         QiecDiagnosticError
             If the guard is not a ``Bool``.
         """
-        guard_node = cast(surface.LetExprNode, clause.guard)
+        guard_node = cast(surface.LetExprNode, match.clauses[arm].guard)
         context = env.context
         for local in locals_:
             context = context.extend(local)
@@ -1978,7 +1977,7 @@ class _PatternElaboration:
             scope,
             context,
             bindings,
-            (*match.path, "guard", match.clauses.index(clause)),
+            (*match.path, "guard", arm),
             BOOL,
         )
         guard_type = self._value_type(guard, context, guard_node)
