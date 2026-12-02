@@ -136,6 +136,24 @@ works on every extension of a signature, and each extension's reification is che
 along the inclusion of the core
 ([Composable deductions](../reference/qvr/composable-deductions.md)).
 
+A library's rules and entries are unweighted; the deduction that extends a signature or takes a
+lexicon module chooses how to weigh them, per entry of its `extends` and `lexicon` lines:
+
+```text
+deduction Grammar : Word -> Word [start=S]
+    extends English, Combinators shared
+    lexicon Nouns per instance, Verbs
+```
+
+`shared` gives each inherited rule one learned weight, which every instance of a schema reads, so
+`forward_1` and `forward_2` move together; `per instance` makes each instance `#[learnable]`, with
+weights of its own, which a corpus using only `forward_1` leaves at zero for `forward_2`. On a lexicon module, `shared`
+gives a polymorphic entry one weight across the categories it is instantiated at and `per
+instance` one per category. An entry with no mode, like `English` and `Verbs` above, learns
+nothing. The weights belong to the extending deduction, so two grammars extending one signature
+learn apart, and a signature or lexicon module that weighs its own rules or entries cannot also
+be weighed by a mode.
+
 ## Charts as first-class differentiable values
 
 Running a deduction returns a
