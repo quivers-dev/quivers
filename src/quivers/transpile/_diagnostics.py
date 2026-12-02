@@ -865,6 +865,22 @@ def _render_qiec_kind(backend: str, tail: str) -> str:
     return f"{_cannot(backend, 'transpile this checked QIEC construct')}: {tail}"
 
 
+def _render_apply_kind(backend: str, tail: str) -> str:
+    """Explain a missing or unused scan input."""
+    reason, _, label = tail.partition(":")
+    if reason == "unbound" and label:
+        return (
+            f"the application leaves the scan's initial-state input `{label}` "
+            f"unbound, so there is no initial state to pass to {_language(backend)}"
+        )
+    if reason == "unused" and label:
+        return (
+            f"the application binds `{label}`, but the step has no scan "
+            "that reads an initial state"
+        )
+    return f"{_cannot(backend, 'transpile this application')}: {tail}"
+
+
 def _render_call_kind(backend: str, tail: str) -> str:
     """`call:graph:<callee>` -- a graph language has no statement that
     runs a computation."""
@@ -2177,6 +2193,14 @@ def _render_head(
         return _render_qiec_kind(backend, tail)
     if head == "hole":
         return _render_hole_kind(backend, tail)
+    if head == "apply":
+        return _render_apply_kind(backend, tail)
+    if head == "first-order":
+        return (
+            f"the computation `{tail}` could not be reduced to first-order QIEC, "
+            f"which {_language(backend)} requires. Specialize its row parameters "
+            "and function arguments before transpiling."
+        )
     if head == "call":
         return _render_call_kind(backend, tail)
     if head == "declare":

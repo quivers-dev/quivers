@@ -126,6 +126,9 @@ FORWARDING_SITES: dict[tuple[str, str], str] = {
         "an elaboration gap's leading kind, a StepResolutionError kind or "
         "one of the elaboration's own gap kinds"
     ),
+    ("transpile/plan.py", "_refuse_holes"): (
+        "one `hole:<name>` kind from each typed hole in the checked module"
+    ),
     ("transpile/qiec_ir.py", "_refuse_outcome_projection"): (
         "the deduction-outcomes capability diagnostics for affected entry computations"
     ),
