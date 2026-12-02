@@ -15,8 +15,9 @@
 # not a chart rule; a grammar states the instances it needs, such as
 # `span(I, J, NP) |- span(I, J, Fwd(S, Bwd(S, NP)))`, in its own body.
 #
-# A deduction extending `Product` quotes `Tns(A, B)` as `Times(A, B)` by
-# adding `product_clause` to the clauses std.grammar.ccg asks of it.
+# A deduction extending `Product` and `C.Reified` quotes `Tns(A, B)` as
+# `Times(A, B)` by adding `product_clause` to the clauses std.grammar.ccg
+# asks of it.
 
 import std.grammar.ccg as C
 

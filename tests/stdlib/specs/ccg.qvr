@@ -28,7 +28,7 @@ meta define spec_quote : Morph !{} =
     return Morph(clauses)
 
 deduction Grammar[W = std.semiring.Counting] : Word -> Word [start=S, depth=8] deriving (Quote[C.Category via spec_quote])
-    extends Atoms, C.Composition
+    extends Atoms, C.Reified, C.Composition
     atoms fh1f, fh1g, fh1h, fh2f, fh2g, fh2h, fh3f, fh3g, fh3h, fh4f, fh4g, fh4h, bh1f, bh1g, bh1h, bh2f, bh2g, bh2h, bh3f, bh3g, bh3h, bh4f, bh4g, bh4h, fc1f, fc1g, fc1h, fc2f, fc2g, fc2h, fc3f, fc3g, fc3h, fc4f, fc4g, fc4h, bc1f, bc1g, bc1h, bc2f, bc2g, bc2h, bc3f, bc3g, bc3h, bc4f, bc4g, bc4h, x, y, z
     lexicon
         "x" : A = x

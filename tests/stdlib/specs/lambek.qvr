@@ -29,7 +29,7 @@ meta define spec_quote : Morph !{} =
     return Morph(clauses)
 
 deduction Grammar[W = std.semiring.Counting] : Word -> Word [start=S, depth=4, tolerance=0.0] deriving (Quote[C.Category via spec_quote])
-    extends Atoms, L.Lambek
+    extends Atoms, C.Reified, L.Lambek
     atoms a, b, over_pair, under_pair, compose, chain, crossed, needs_az, needs_crossed
     lexicon
         "a" : A = a

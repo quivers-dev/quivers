@@ -62,14 +62,6 @@ WORDS = (
 """The lexicon's semantic atoms."""
 
 
-def _seq(labels: tuple[str, ...]) -> str:
-    """A meta ``Seq[String]`` of the labels."""
-    out = "SeqNil"
-    for label in reversed(labels):
-        out = f'SeqCons("{label}", {out})'
-    return out
-
-
 def _library_source(semiring: str) -> str:
     return f"""import std.grammar.lambek as L
 import std.grammar.ccg as C
@@ -81,14 +73,7 @@ deduction signature English
     extends C.Categorial
     atoms NP, N
 
-meta define english_quote : Morph !{{}} =
-    let categories <- C.atoms("English", SeqCons("NP", SeqCons("N", SeqNil)))
-    let words <- C.atoms("Lambek", {_seq(WORDS)})
-    let product <- L.product_clause()
-    let clauses <- seq_append[MorphClause](categories, SeqCons(product, words))
-    return Morph(clauses)
-
-deduction Lambek[W = std.semiring.{semiring}] : Term -> Term [start=S, depth=4, tolerance=0.0] deriving (Quote[C.Category via english_quote])
+deduction Lambek[W = std.semiring.{semiring}] : Term -> Term [start=S, depth=4, tolerance=0.0]
     extends English, L.Lambek[n <= 1]
     atoms {", ".join(WORDS)}
     rule raise_subject : span(I, J, NP) |- span(I, J, Fwd(S, Bwd(S, NP)))

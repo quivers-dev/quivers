@@ -107,13 +107,7 @@ deduction signature Atoms
     extends C.Categorial
     atoms {", ".join(ATOMS)}
 
-meta define parity_quote : Morph !{{}} =
-    let categories <- C.atoms("Atoms", {_seq(ATOMS)})
-    let words <- C.atoms("G", {_seq(names)})
-    let clauses <- seq_append[MorphClause](categories, words)
-    return Morph(clauses)
-
-deduction G[W = std.semiring.{semiring}] : Word -> Word [start=S, depth=6] deriving (Quote[C.Category via parity_quote])
+deduction G[W = std.semiring.{semiring}] : Word -> Word [start=S, depth=6]
     extends Atoms, {extensions}
     atoms {", ".join(names)}
     lexicon
@@ -123,14 +117,6 @@ deduction G[W = std.semiring.{semiring}] : Word -> Word [start=S, depth=6] deriv
 
 ATOMS = ("NP", "VP", "PP")
 """The atoms of the test sentences besides the library's S."""
-
-
-def _seq(labels: Sequence[str]) -> str:
-    """A meta ``Seq[String]`` of the labels."""
-    out = "SeqNil"
-    for label in reversed(labels):
-        out = f'SeqCons("{label}", {out})'
-    return out
 
 
 def _library(grammar: str, counting: bool) -> DeductionSystem:
@@ -227,13 +213,7 @@ deduction signature English
     extends C.Categorial
     atoms NP, N
 
-meta define gallery_quote : Morph !{} =
-    let categories <- C.atoms("English", SeqCons("NP", SeqCons("N", SeqNil)))
-    let words <- C.atoms("CCG", SeqCons("the", SeqCons("cat", SeqCons("dog", SeqCons("mary", SeqCons("saw", SeqCons("sleeps", SeqCons("purrs", SeqCons("whom", SeqCons("that", SeqCons("probably", SeqCons("today", SeqCons("yesterday", SeqNil)))))))))))))
-    let clauses <- seq_append[MorphClause](categories, words)
-    return Morph(clauses)
-
-deduction CCG : Term -> Term [start=S, depth=6] deriving (Quote[C.Category via gallery_quote])
+deduction CCG : Term -> Term [start=S, depth=6]
     extends English, C.Composition[n <= 1]
     atoms the, cat, dog, mary, saw, sleeps, purrs, whom, that, probably, today, yesterday
     lexicon
