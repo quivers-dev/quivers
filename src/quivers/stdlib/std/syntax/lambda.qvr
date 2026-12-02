@@ -1,0 +1,86 @@
+# The simply typed lambda calculus with products and a monad.
+#
+# `Lambda` is a syntax with binding: its terms are stored with de Bruijn
+# indices, so alpha-equivalent terms are one value, and its declaration
+# generates substitution, shifting, equality, hashing, and printing for
+# each sort (`Lambda.Term.subst.Term`, `Lambda.Term.eq`, ...). Its
+# equations orient the computation rules of the calculus: beta for
+# functions, the projections of pairs, and the three monad laws for
+# `Return` and `Bind`; they compile to the normalizer
+# `Lambda.Term.normalize`. Types are a sort of the same syntax, so a
+# judgment over the calculus (std.syntax.types) relates terms and types of
+# one language.
+#
+# `LambdaNotation` writes terms as on paper: `λx. f x`, `⟨a, b⟩`, `π₁ p`,
+# `η a` for `Return(a)`, and `m >>= λx. n` for `Bind(m, x. n)`.
+
+#! The terms and simple types of the calculus. A constant carries its type,
+#! as in a Church-style calculus, so a typing judgment can read it.
+#! example "beta reduction to a constant":
+#!     expect Lambda.Term.normalize(App(Lam(Lambda.Term.var(0)), Const("c", Base("e")))) == Const("c", Base("e"))
+#! example "a projection of a pair":
+#!     expect Lambda.Term.normalize(Fst(Pair(Const("a", Base("e")), Const("b", Base("e"))))) == Const("a", Base("e"))
+#! example "printing through the notation":
+#!     expect Lambda.Term.show(Lam(Lam(App(Lambda.Term.var(1), Lambda.Term.var(0))))) == "λx0. λx1. x0 x1"
+#!     expect Lambda.Term.show(Lam(Bind(Lambda.Term.var(0), Return(Pair(Lambda.Term.var(0), Lambda.Term.var(1)))))) == "λx0. x0 >>= λx1. η ⟨x1, x0⟩"
+#! example "the left unit law of the monad":
+#!     expect Lambda.Term.normalize(Bind(Return(Const("a", Base("e"))), Return(Lambda.Term.var(0)))) == Return(Const("a", Base("e")))
+#! example "the right unit and associativity laws":
+#!     expect Lambda.Term.normalize(Bind(Const("m", Monadic(Base("e"))), Return(Lambda.Term.var(0)))) == Const("m", Monadic(Base("e")))
+#!     expect Lambda.Term.normalize(Bind(Bind(Const("m", Monadic(Base("e"))), Const("n", Base("e"))), Const("p", Base("e")))) == Bind(Const("m", Monadic(Base("e"))), Bind(Const("n", Base("e")), Const("p", Base("e"))))
+#! example "substitution and equality are generated":
+#!     expect Lambda.Term.eq(Lambda.Term.instantiate.Term(App(Lambda.Term.var(0), Lambda.Term.var(0)), Const("c", Base("e"))), App(Const("c", Base("e")), Const("c", Base("e"))))
+#!     expect Lambda.Term.occurs(Lam(Lambda.Term.var(1)), 0)
+#!     expect not Lambda.Term.occurs(Lam(Lambda.Term.var(0)), 0)
+export syntax Lambda
+    sorts
+        Term : object
+        Type : object
+        Name : data
+    constructors
+        Const : Name, Type -> Term
+        Lam : (x : Term).Term -> Term
+        App : Term, Term -> Term
+        Pair : Term, Term -> Term
+        Fst : Term -> Term
+        Snd : Term -> Term
+        Return : Term -> Term
+        Bind : Term, (x : Term).Term -> Term
+        Base : Name -> Type
+        Arrow : Type, Type -> Type
+        Product : Type, Type -> Type
+        Monadic : Type -> Type
+        Unknown : Name -> Type
+    equations [strategy=innermost]
+        beta : App(Lam(x. M[x]), N) ~> M[N]
+        first : Fst(Pair(A, B)) ~> A
+        second : Snd(Pair(A, B)) ~> B
+        left_unit : Bind(Return(A), x. M[x]) ~> M[A]
+        right_unit : Bind(M, x. Return(x)) ~> M
+        associativity : Bind(Bind(M, x. N[x]), y. P[y]) ~> Bind(M, x. Bind(N[x], y. P[y]))
+        assume terminating
+
+#! The paper notation of the calculus's terms and types.
+export notation LambdaNotation for Lambda
+    lam : "λ" x ". " M => Lam(x. M)
+    app : M " " N [assoc=left] => App(M, N)
+    pair : "⟨" A ", " B "⟩" => Pair(A, B)
+    fst : "π₁ " A => Fst(A)
+    snd : "π₂ " A => Snd(A)
+    ret : "η " A => Return(A)
+    bind : M " >>= " "λ" x ". " N [assoc=right] => Bind(M, x. N)
+    const : n " : " A => Const(n, A)
+    arrow : A " → " B [assoc=right] => Arrow(A, B)
+    product : A " × " B [assoc=left] => Product(A, B)
+    monadic : "T " A => Monadic(A)
+    base : "ι" n => Base(n)
+    app > lam
+    lam = bind
+    fst > lam
+    fst = snd
+    fst = ret
+    app > fst
+    product > arrow
+    monadic > product
+
+open notation LambdaNotation
