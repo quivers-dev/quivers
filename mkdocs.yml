@@ -380,6 +380,16 @@ nav:
       - Bayesian Semantics Case Study: examples/bayesian-semantics-case-study.md
   - API:
     - Overview: api/index.md
+    - Standard library:
+      - Overview: reference/stdlib/index.md
+      - std.data: reference/stdlib/data.qvr.md
+      - std.fn: reference/stdlib/fn.qvr.md
+      - std.semiring: reference/stdlib/semiring.qvr.md
+      - std.syntax.lambda: reference/stdlib/syntax/lambda.qvr.md
+      - std.syntax.types: reference/stdlib/syntax/types.qvr.md
+      - std.grammar.ccg: reference/stdlib/grammar/ccg.qvr.md
+      - std.grammar.ccg.semantics: reference/stdlib/grammar/ccg/semantics.qvr.md
+      - std.grammar.lambek: reference/stdlib/grammar/lambek.qvr.md
     - Core:
       - Overview: api/core/objects.md
       - Algebras: api/core/algebras.md
