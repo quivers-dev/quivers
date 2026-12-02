@@ -581,7 +581,7 @@ class _StructuralMixin:
         raise NotImplementedError
 
     def _compile_signature(self, decl: SyntaxDecl) -> None:
-        """Register a signature declaration.
+        """Register a ``syntax`` declaration.
 
         Builds a runtime [`quivers.structural.Signature`][quivers.structural.Signature] from
         the AST node, stashes it on ``self._signatures`` keyed by

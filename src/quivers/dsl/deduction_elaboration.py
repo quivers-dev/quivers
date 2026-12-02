@@ -2174,9 +2174,9 @@ class _DeductionElaboration:
             self._fail(declaration, str(missing), code="qiec-program")
         # An ``axioms`` morphism produces the axioms the agenda engine
         # starts from; on the reference machine the caller supplies them,
-        # as for any system without a lexicon. A ``signature`` or an
-        # ``encoder`` attaches item embeddings for structural losses and
-        # leaves the weights alone, so neither concerns the elaboration.
+        # as for any system without a lexicon. An ``encoder`` over the
+        # items attaches item embeddings for structural losses and leaves
+        # the weights alone, so it does not concern the elaboration.
         depth_entry = find_option(declaration.options, "depth")
         depth: int | None = None
         if depth_entry is not None:
