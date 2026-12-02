@@ -72,7 +72,7 @@ from pathlib import Path
 import pytest
 
 from quivers.dsl.literate import is_literate_path
-from quivers.dsl.literate.blocks import marker_before
+from quivers.dsl.literate.blocks import marker_before, scan_blocks
 from quivers.literate import DocumentUnit, check_document, compile_unit, document_units
 from quivers.testing import run_module
 
@@ -211,6 +211,20 @@ def test_the_document_gate_covers_every_block() -> None:
     covered = {(path, line) for path, unit in _UNITS for line in unit.blocks}
     assert covered == _per_block_gate_lines()
     assert len(covered) > 250
+
+
+def test_every_fragment_states_why_it_is_not_a_module() -> None:
+    """A ``compile: false`` block says why it is not a module, so a reviewer
+    can accept the reason or make the block compile."""
+    unexplained = [
+        f"{md.relative_to(_REPO_ROOT)}:{block.line}"
+        for md in _iter_md_files()
+        for block in scan_blocks(md.read_text(), literate=is_literate_path(md))
+        if block.mode == "false" and not block.reason
+    ]
+    assert not unexplained, "compile: false without a reason:\n" + "\n".join(
+        unexplained
+    )
 
 
 @pytest.mark.parametrize(
