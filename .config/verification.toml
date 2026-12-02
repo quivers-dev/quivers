@@ -127,7 +127,8 @@ reads = [
     "tests/benchmarks/models/*",
     "tests/transpile/fixtures/*",
 ]
-jobs = 2
+workers = 2
+jobs = 4
 
 [[gate]]
 name = "grammar mutation"
@@ -296,6 +297,12 @@ jobs = 2
 [[sequence]]
 tests = "tests/test_doc_blocks.py"
 key = '\[([^\]:]+):'
+
+# Each migration hop or feature is checked over the complete corpus. Shard
+# their parametrized cases independently, including before timings exist.
+[[sequence]]
+tests = "tests/cli/test_migration_hash_invariance.py"
+key = '\[([^\]]+)\]'
 
 # A change to one of these affects every gate.
 
