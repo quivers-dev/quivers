@@ -24,19 +24,142 @@ base and given its forgetful map.
 * `quivers.dsl.lexical.expand`: the expansion of a module.
 """
 
-from quivers.dsl.lexical.errors import LexicalError
+from quivers.dsl.lexical.categories import (
+    CategorySets,
+    binder_sets,
+    empty_sets,
+)
+from quivers.dsl.lexical.entries import (
+    ENTRY_OPTIONS,
+    Instance,
+    Schema,
+    family_of_entry,
+    instances,
+    schemas,
+    synthesis_calls,
+)
+from quivers.dsl.lexical.errors import (
+    LexicalError,
+)
 from quivers.dsl.lexical.expand import (
     LexicalExpansion,
     expand_lexical,
     uses_lexical_surface,
 )
-from quivers.dsl.lexical.refinement import Derivation, Refinement
+from quivers.dsl.lexical.features import (
+    Features,
+    featured_name,
+    instantiate_rules,
+    read_features,
+)
+from quivers.dsl.lexical.lazy import (
+    placeholder,
+    specialize,
+)
+from quivers.dsl.lexical.lexical_rules import (
+    LIFT,
+    MODES,
+    ReadRule,
+    WRAPPER,
+    chart_rules,
+    compile_lexical_rules,
+    family_of_rule,
+    wrap,
+)
+from quivers.dsl.lexical.refinement import (
+    Derivation,
+    Refinement,
+    check_restriction,
+    inherit,
+)
+from quivers.dsl.lexical.semantics import to_syntax
+from quivers.dsl.lexical.synthesis import (
+    SynthesisCall,
+    synthesize,
+)
+from quivers.dsl.lexical.terms import (
+    Node,
+    Term,
+    Variable,
+    apply,
+    atom,
+    depth,
+    from_meaning,
+    from_object,
+    match,
+    rename,
+    render,
+    substitute,
+    to_meaning,
+    to_object,
+    unify,
+    variables_of,
+)
+from quivers.dsl.lexical.universe import (
+    CategoryRule,
+    SPAN_HEAD,
+    attested_categories,
+    category_of,
+    category_rule,
+    subterms,
+)
 
 __all__ = [
+    "CategoryRule",
+    "CategorySets",
     "Derivation",
+    "ENTRY_OPTIONS",
+    "Features",
+    "Instance",
+    "LIFT",
     "LexicalError",
     "LexicalExpansion",
+    "MODES",
+    "Node",
+    "ReadRule",
     "Refinement",
+    "SPAN_HEAD",
+    "Schema",
+    "SynthesisCall",
+    "Term",
+    "Variable",
+    "WRAPPER",
+    "apply",
+    "atom",
+    "attested_categories",
+    "binder_sets",
+    "category_of",
+    "category_rule",
+    "chart_rules",
+    "check_restriction",
+    "compile_lexical_rules",
+    "depth",
+    "empty_sets",
     "expand_lexical",
+    "family_of_entry",
+    "family_of_rule",
+    "featured_name",
+    "from_meaning",
+    "from_object",
+    "inherit",
+    "instances",
+    "instantiate_rules",
+    "match",
+    "placeholder",
+    "read_features",
+    "rename",
+    "render",
+    "schemas",
+    "specialize",
+    "substitute",
+    "subterms",
+    "synthesis_calls",
+    "synthesize",
+    "to_meaning",
+    "to_object",
+    "to_syntax",
+    "unify",
     "uses_lexical_surface",
+    "variables_of",
+    "wrap",
 ]

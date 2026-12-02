@@ -89,6 +89,11 @@ from quivers.dsl.parser.axes import (
     walk_tabulation,
     walk_tensor_type,
 )
+from quivers.dsl.parser.lexical import (
+    LexicalBody,
+    walk_lexical_body,
+    walk_polymorphic_category,
+)
 from quivers.dsl.parser.deduction_modules import (
     DeductionBody,
     walk_deduction_body,
@@ -117,6 +122,9 @@ from quivers.dsl.parser.theories import (
 )
 
 __all__ = [
+    "LexicalBody",
+    "walk_lexical_body",
+    "walk_polymorphic_category",
     "BINDER_POSITIONS",
     "CLOSED_KINDS",
     "DECLARATION_POSITIONS",

@@ -270,4 +270,4 @@ def _pattern_variables(term: Term) -> frozenset[str]:
     return frozenset(name for a in term.args for name in _pattern_variables(a))
 
 
-__all__ = ["SemanticTypes", "judgment_systems", "to_syntax"]
+__all__ = ["to_syntax"]
