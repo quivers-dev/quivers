@@ -27,13 +27,13 @@
 ---
 
 Quivers is a Python library for constructing and fitting models from typed,
-composable components. It provides weighted relations, Markov kernels, and
+composable components. It provides weighted relations, [Markov kernels](https://en.wikipedia.org/wiki/Markov_kernel), and
 probabilistic programs backed by PyTorch tensors and automatic differentiation.
 The Python API exposes these components directly, while QVR, its typed
 functional probabilistic programming language, lets you describe models in
 source files that can be checked, executed, and translated to other languages.
 
-The library draws on category theory: components have explicit input and output
+The library draws on [category theory](https://ncatlab.org/nlab/show/category): components have explicit input and output
 types, and composition connects compatible components. A choice of algebra
 specifies how weights combine, supporting probabilistic, Boolean, fuzzy, and
 optimization-based interpretations. Applications include Bayesian regression,
