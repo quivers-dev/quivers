@@ -211,86 +211,99 @@ nav:
         - Missing Data and Measurement Error: guides/formula-missing-data.md
         - Priors, Formula Options, and Fitting Controls: guides/formula-priors-and-options.md
         - "Analysis: Fitting and Diagnostics": guides/analysis-fitting-and-diagnostics.md
+    - Modules and packages:
+      - Files as modules: reference/qvr/modules.md
+      - Signatures, functors, and module parameters: reference/qvr/signatures-and-functors.md
+      - Mixins, holes, linking, and sites: reference/qvr/linking-and-sites.md
+      - Packages, lockfiles, and versions: reference/qvr/packages.md
+      - Experiments: reference/qvr/experiments.md
+      - Literate modules: reference/qvr/literate-modules.md
     - Language reference:
       - Overview: reference/qvr/index.md
-      - Types and computations:
+      - Families, values, and types:
         - Types and indexed families: reference/qvr/types-and-indexed-families.md
-        - Computations: reference/qvr/computations.md
-        - Finite collection expressions: reference/qvr/collection-expressions.md
-        - Tensors indexed by finite types: reference/qvr/finite-axes.md
         - Records, variants, and function values: reference/qvr/records-variants-and-functions.md
-      - Probabilistic programs and effects:
-        - Probabilistic programs: reference/qvr/probabilistic-programs.md
+        - Tensors indexed by finite types: reference/qvr/finite-axes.md
+        - Finite collection expressions: reference/qvr/collection-expressions.md
+      - Computations, effects, and programs:
+        - Computations: reference/qvr/computations.md
         - Effects and handlers: reference/qvr/effects-and-handlers.md
+        - Probabilistic programs: reference/qvr/probabilistic-programs.md
         - Generated computation graphs: reference/qvr/generated-computations.md
-        - "Object languages: syntax, equations, and judgments": reference/qvr/object-languages.md
-        - The meta phase and deriving: reference/qvr/meta-and-deriving.md
+      - Object languages:
+        - "Syntax, equations, and judgments": reference/qvr/object-languages.md
         - Notation and quotation: reference/qvr/notation.md
-        - "Lexicons: polymorphic entries, lexical rules, and refinements": reference/qvr/lexical-entries.md
+        - The meta phase and deriving: reference/qvr/meta-and-deriving.md
+      - Deductions:
         - Composable deductions and rule schemata: reference/qvr/composable-deductions.md
-      - Modules:
-        - Modules, imports, and visibility: reference/qvr/modules.md
-        - Signatures, functors, and module parameters: reference/qvr/signatures-and-functors.md
-        - Holes, linking, and sites: reference/qvr/linking-and-sites.md
-        - Theories, views, and models: reference/qvr/theories.md
+        - "Lexicons: polymorphic entries, lexical rules, and refinements": reference/qvr/lexical-entries.md
         - Semirings: reference/qvr/semirings.md
-        - Packages, lockfiles, and versions: reference/qvr/packages.md
-      - Execution and targets:
-        - Execution and tooling: reference/qvr/execution-and-tooling.md
+      - Theories:
+        - Theories, views, and models: reference/qvr/theories.md
+      - Tests and holes:
         - Tests, properties, and examples: reference/qvr/testing.md
         - Typed holes: reference/qvr/typed-holes.md
-        - Experiments: reference/qvr/experiments.md
-        - Literate modules: reference/qvr/literate-modules.md
+      - Execution and targets:
+        - Execution and tooling: reference/qvr/execution-and-tooling.md
         - Transpilation support: transpile-support.md
   - Semantics:
     - Overview: semantics/index.md
     - Setting and notation: semantics/setting.md
-    - Semirings, t-norms, and change of base: semantics/algebras.md
-    - Composition rules: semantics/composition-rules.md
-    - Types and spaces: semantics/types-and-spaces.md
-    - Morphisms: semantics/morphisms.md
-    - Expressions: semantics/expressions.md
-    - Programs as kernels: semantics/programs.md
-    - Weighted deduction: semantics/grammar.md
-    - Categorial types, rules, schemas, and bundles: semantics/schemas.md
-    - Tree and graph autoencoders: semantics/structural.md
-    - Equations and normalization: semantics/equations.md
-    - Judgments: semantics/judgments.md
-    - Effects and type classes: semantics/effects.md
-    - Rows and functions: semantics/rows-and-functions.md
-    - Finite axes: semantics/finite-axes.md
-    - The program-shape protocol: semantics/program-theory.md
-    - Typing and checking: semantics/typing.md
-    - Modules and static interpretation: semantics/modules.md
-    - Signatures, functors, and their static interpretation: semantics/functors.md
-    - Linking and sites: semantics/linking.md
-    - Packages and dependency lenses: semantics/packages.md
-    - Theories, views, and models: semantics/theories.md
-    - Semirings as theory parameters: semantics/semirings.md
-    - The meta phase and deriving: semantics/meta.md
-    - Notation and quotation: semantics/notation.md
-    - "Lexicons: polymorphic entries, lexical rules, and refinements": semantics/lexical-entries.md
-    - Composable deductions and rule schemata: semantics/composable-deductions.md
-    - Tests and exact evaluation: semantics/testing.md
-    - Typed holes: semantics/typed-holes.md
-    - Content identity: semantics/content-identity.md
-    - Experiments: semantics/experiments.md
-    - Literate modules: semantics/literate-modules.md
-    - Implementation correspondence and limits: semantics/adequacy.md
-    - Transpilation architecture: semantics/transpile-architecture.md
-    - Transpilation correctness:
-      - Contract and evidence: semantics/transpile-correctness/index.md
-      - BUGS: semantics/transpile-correctness/bugs.md
-      - Church: semantics/transpile-correctness/church.md
-      - Edward2: semantics/transpile-correctness/edward2.md
-      - Gen.jl: semantics/transpile-correctness/gen.md
-      - JAGS: semantics/transpile-correctness/jags.md
-      - NumPyro: semantics/transpile-correctness/numpyro.md
-      - PyMC: semantics/transpile-correctness/pymc.md
-      - Pyro: semantics/transpile-correctness/pyro.md
-      - Stan: semantics/transpile-correctness/stan.md
-      - Turing.jl: semantics/transpile-correctness/turing.md
-      - WebPPL: semantics/transpile-correctness/webppl.md
+    - Foundations:
+      - Semirings, t-norms, and change of base: semantics/algebras.md
+      - Composition rules: semantics/composition-rules.md
+      - Types and spaces: semantics/types-and-spaces.md
+      - Morphisms: semantics/morphisms.md
+      - Expressions: semantics/expressions.md
+      - Programs as kernels: semantics/programs.md
+      - Effects and type classes: semantics/effects.md
+      - Rows and functions: semantics/rows-and-functions.md
+      - Finite axes: semantics/finite-axes.md
+      - Typing and checking: semantics/typing.md
+      - The program-shape protocol: semantics/program-theory.md
+    - Deduction:
+      - Weighted deduction: semantics/grammar.md
+      - Categorial types, rules, schemas, and bundles: semantics/schemas.md
+      - Composable deductions and rule schemata: semantics/composable-deductions.md
+      - "Lexicons: polymorphic entries, lexical rules, and refinements": semantics/lexical-entries.md
+    - Object languages:
+      - Overview: semantics/object-languages.md
+      - Binding signatures and tree and graph autoencoders: semantics/structural.md
+      - Equations and normalization: semantics/equations.md
+      - Judgments: semantics/judgments.md
+      - Notation and quotation: semantics/notation.md
+      - The meta phase and deriving: semantics/meta.md
+    - The module calculus:
+      - Overview: semantics/module-calculus.md
+      - Modules and static interpretation: semantics/modules.md
+      - Signatures, functors, and their static interpretation: semantics/functors.md
+      - Linking and sites: semantics/linking.md
+      - Packages and dependency lenses: semantics/packages.md
+      - Content identity: semantics/content-identity.md
+    - Theories:
+      - Theories, views, and models: semantics/theories.md
+      - Semirings as theory parameters: semantics/semirings.md
+    - Tests, holes, and experiments:
+      - Tests and exact evaluation: semantics/testing.md
+      - Typed holes: semantics/typed-holes.md
+      - Experiments: semantics/experiments.md
+      - Literate modules: semantics/literate-modules.md
+    - Implementation:
+      - Implementation correspondence and limits: semantics/adequacy.md
+      - Transpilation architecture: semantics/transpile-architecture.md
+      - Transpilation correctness:
+        - Contract and evidence: semantics/transpile-correctness/index.md
+        - BUGS: semantics/transpile-correctness/bugs.md
+        - Church: semantics/transpile-correctness/church.md
+        - Edward2: semantics/transpile-correctness/edward2.md
+        - Gen.jl: semantics/transpile-correctness/gen.md
+        - JAGS: semantics/transpile-correctness/jags.md
+        - NumPyro: semantics/transpile-correctness/numpyro.md
+        - PyMC: semantics/transpile-correctness/pymc.md
+        - Pyro: semantics/transpile-correctness/pyro.md
+        - Stan: semantics/transpile-correctness/stan.md
+        - Turing.jl: semantics/transpile-correctness/turing.md
+        - WebPPL: semantics/transpile-correctness/webppl.md
   - Examples:
     - Overview: examples/index.md
     - Regressions and A/B tests:
@@ -465,6 +478,7 @@ nav:
     - DSL:
       - Overview: api/dsl/index.md
       - Parser: api/dsl/parser.md
+      - Patterns: api/dsl/patterns.md
       - Modules: api/dsl/modules.md
       - Theories: api/dsl/theories.md
       - Semirings: api/dsl/semirings.md
@@ -673,6 +687,7 @@ nav:
     - Public API and Exports: developer/public-api.md
     - Model Interface Capability Audit: developer/model-interface-roadmap.md
     - Quivers Indexed Effect Core: developer/qiec.md
+    - Changing the QVR language: developer/language-changes.md
     - Grammar Assets and Migration: developer/grammar-assets.md
     - Changelog: developer/changelog.md
     - Inference benchmark results: developer/inference-benchmarks.md

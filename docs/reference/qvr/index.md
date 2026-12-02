@@ -21,26 +21,67 @@ and diagnostic codes.
 
 ## Pages
 
-| To | Read |
+The reference is organized by declaration kind: each page gives the surface of the declarations
+named in its row, with examples that compile.
+
+### Families, values, and types
+
+| Declarations | Page |
 | --- | --- |
-| declare closed index sorts, [indexed families](types-and-indexed-families.md#family-declarations), constructors, or case analyses | [Types and indexed families](types-and-indexed-families.md) |
-| declare an effect, create effect instances, write rows, or handle requests | [Effects and handlers](effects-and-handlers.md) |
-| write `define`, call a computation, recurse, branch, or distinguish pure and effectful binding | [Computations](computations.md) |
-| map, traverse, fold, or normalize a tensor of fixed shape | [Finite collection expressions](collection-expressions.md) |
-| index a tensor by a finite type, tabulate, reduce over it, or bind labeled data | [Tensors indexed by finite types](finite-axes.md) |
-| write a model with draws, observations, calls, [marginalization](probabilistic-programs.md#exact-marginalization), groups, or scans | [Probabilistic programs](probabilistic-programs.md) |
-| see what parsers, deductions, and structural models elaborate to | [Generated computation graphs](generated-computations.md) |
-| declare a language of terms with binding, its equations and normal forms, or a typing judgment over it | [Object languages: syntax, equations, and judgments](object-languages.md) |
-| give a lexicon polymorphic entries, synthesized meanings, templates, or lexical rules, or refine a deduction with features | [Lexicons: polymorphic entries, lexical rules, and refinements](lexical-entries.md) |
-| assemble a deduction from signatures and lexicon modules, state rules as schemata, share weights across instances, or write code generic over every extension of a signature | [Composable deductions and rule schemata](composable-deductions.md) |
-| split a program across files, import, open, export, or name a generated declaration | [Modules](modules.md) |
-| declare an algebraic theory, compose theories, map one into another with a view, or check a model of one | [Theories, views, and models](theories.md) |
-| depend on other packages, lock and build a package, compute its next version, publish it to an index, or migrate dependents across a dependency change | [Packages, lockfiles, and versions](packages.md) |
-| list and run entry points, attach providers, inspect [execution traces](../../guides/inference-foundations.md#trace-and-sample-sites), use the language server, or check a target | [Execution and tooling](execution-and-tooling.md) |
-| state tests, properties, and examples beside the code, check values exactly, or find the mutants a suite misses | [Tests, properties, and examples](testing.md) |
-| leave part of a module unwritten, see each hole's goal, run around holes, and fill them | [Typed holes](typed-holes.md) |
-| bind a program to pinned data, fixed values, an inference method, a seed, and sweeps as one hashable run; cache, check, and export its records | [Experiments](experiments.md) |
-| write a module as a Markdown document, check its examples and references to declarations, and weave experiment results into it | [Literate modules](literate-modules.md) |
+| `index`, `family` with its constructors, `pattern`; constructor values and `case` | [Types and indexed families](types-and-indexed-families.md) |
+| `record`, record and variant values, row-polymorphic computations, function values, `where` | [Records, variants, and function values](records-variants-and-functions.md) |
+| tensor types over finite types, `for` tabulations, selection by value, typed reductions, labeled data | [Tensors indexed by finite types](finite-axes.md) |
+| `map`, `fold`, `traverse`, and normalization over tensors of fixed shape | [Finite collection expressions](collection-expressions.md) |
+
+### Computations, effects, and programs
+
+| Declarations | Page |
+| --- | --- |
+| `define`, calls, recursion, branching, pure and effectful binding | [Computations](computations.md) |
+| `effect`, `instance`, `handler`, `effect_law`, effect rows | [Effects and handlers](effects-and-handlers.md) |
+| `program` with draws, observations, calls, [marginalization](probabilistic-programs.md#exact-marginalization), groups, and scans | [Probabilistic programs](probabilistic-programs.md) |
+| what parsers, deductions, and structural models elaborate to | [Generated computation graphs](generated-computations.md) |
+
+### Object languages
+
+| Declarations | Page |
+| --- | --- |
+| `syntax` with its `equations`, `judgment` | [Object languages: syntax, equations, and judgments](object-languages.md) |
+| `notation`, `open notation`, quotations `[| ... |]` | [Notation and quotation](notation.md) |
+| `meta define`, `meta import`, `static assert`, splices, `deriving` | [The meta phase and deriving](meta-and-deriving.md) |
+
+### Deductions
+
+| Declarations | Page |
+| --- | --- |
+| `deduction signature`, `deduction ... extends`, `rule` schemata and `rules` instantiations, generic code over extensions | [Composable deductions and rule schemata](composable-deductions.md) |
+| `lexicon`, `categories`, polymorphic entries, `template`, `lexical rule`, `refines` | [Lexicons: polymorphic entries, lexical rules, and refinements](lexical-entries.md) |
+| `semiring`, a deduction's semiring parameter `[S = I]` or `[S : T]` | [Semirings](semirings.md) |
+
+### Modules and packages
+
+| Declarations | Page |
+| --- | --- |
+| `import`, `open`, `export`, qualified and generated names | [Modules](modules.md) |
+| `signature`, `module`, functors and their application, `:`, `:>`, `with`, module parameters, `implicit module` | [Signatures, functors, and module parameters](signatures-and-functors.md) |
+| `hole`, `link`, `share`, and sites across instances | [Holes, linking, and sites](linking-and-sites.md) |
+| `qvr.toml`, lockfiles, versions, indexes, dependency lenses | [Packages, lockfiles, and versions](packages.md) |
+| `experiment` with its data pins, inference method, seed, and sweeps | [Experiments](experiments.md) |
+| `.qvr.md` documents, `qvr example` fences, prose references, woven results | [Literate modules](literate-modules.md) |
+
+### Theories
+
+| Declarations | Page |
+| --- | --- |
+| `theory`, `include`, sums, `renaming`, `hiding`, instantiation, `view`, `model`, `reduct`, `free` | [Theories, views, and models](theories.md) |
+
+### Tests, holes, and tools
+
+| Declarations | Page |
+| --- | --- |
+| `test`, `property`, `example`, exact evaluation, mutation runs | [Tests, properties, and examples](testing.md) |
+| typed holes `?name`, goals, runs around holes | [Typed holes](typed-holes.md) |
+| entry points, runtime providers, [execution traces](../../guides/inference-foundations.md#trace-and-sample-sites), the language server, targets | [Execution and tooling](execution-and-tooling.md) |
 
 The production rules of the grammar are summarized in the
 [QIEC fragment of the grammar](../../semantics/grammar.md#11-qiec-fragment).
