@@ -421,7 +421,11 @@ class _StructuralElaboration:
             runtime = _signature_from_declaration(declaration)
             families = signature_families(runtime, self.source.module_name)
             families.registry
-        except (CompileError, SignatureFamilyError, ValueError) as error:
+        except CompileError as error:
+            self._fail(
+                error if error.line else declaration, error.message, code="qiec-kind"
+            )
+        except (SignatureFamilyError, ValueError) as error:
             self._fail(declaration, str(error), code="qiec-kind")
         for family in families.families.values():
             if family.name in self.families:

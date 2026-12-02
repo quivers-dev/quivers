@@ -13,6 +13,7 @@ import pytest
 import torch
 
 from quivers.dsl import CompileError, loads
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.structural import (
     Term,
     bound_var,
@@ -242,8 +243,10 @@ def test_undeclared_sort_in_constructor_domain_raises():
         constructors
             Const : Name -> Term
     """
-    with pytest.raises(CompileError, match="undeclared sort 'Name'"):
+    with pytest.raises(QiecDiagnosticError, match="undeclared sort 'Name'") as caught:
         loads(textwrap.dedent(src))
+    assert caught.value.code == "qiec-kind"
+    assert (caught.value.line, caught.value.column) == (6, 8)
 
 
 def test_undeclared_binder_var_sort_raises():
@@ -256,8 +259,12 @@ def test_undeclared_binder_var_sort_raises():
         constructors
             Lam : (x : Unknown).Term -> Term
     """
-    with pytest.raises(CompileError, match="undeclared sort"):
+    with pytest.raises(
+        QiecDiagnosticError, match="undeclared sort 'Unknown'"
+    ) as caught:
         loads(textwrap.dedent(src))
+    assert caught.value.code == "qiec-kind"
+    assert (caught.value.line, caught.value.column) == (6, 8)
 
 
 def test_data_sort_vocab_declared_in_signature_block():
@@ -325,8 +332,12 @@ def test_vocab_clause_only_valid_on_data_sorts():
         sorts
             Term : object [dim=8, vocab=["x"]]
     """
-    with pytest.raises(CompileError, match="vocab clause is only valid"):
+    with pytest.raises(
+        QiecDiagnosticError, match="vocab clause is only valid"
+    ) as caught:
         loads(textwrap.dedent(src))
+    assert caught.value.code == "qiec-kind"
+    assert (caught.value.line, caught.value.column) == (4, 8)
 
 
 def test_duplicate_vocab_entry_rejected():
@@ -335,8 +346,10 @@ def test_duplicate_vocab_entry_rejected():
         sorts
             Tok : data [dim=8, vocab=["a", "b", "a"]]
     """
-    with pytest.raises(CompileError, match="duplicate entry"):
+    with pytest.raises(QiecDiagnosticError, match="duplicate entry 'a'") as caught:
         loads(textwrap.dedent(src))
+    assert caught.value.code == "qiec-kind"
+    assert (caught.value.line, caught.value.column) == (4, 8)
 
 
 def test_reserved_op_name_rejected():
@@ -348,8 +361,10 @@ def test_reserved_op_name_rejected():
         constructors
             BoundVar : -> Term
     """
-    with pytest.raises(CompileError, match="reserved"):
+    with pytest.raises(QiecDiagnosticError, match="'BoundVar' is reserved") as caught:
         loads(textwrap.dedent(src))
+    assert caught.value.code == "qiec-kind"
+    assert (caught.value.line, caught.value.column) == (6, 8)
 
 
 def test_recurrent_mode_binds_state_to_recursive_child():
