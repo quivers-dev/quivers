@@ -18,7 +18,8 @@ def _migrate(source: bytes) -> bytes:
     return compose_migration("explicit-model-bindings", "HEAD")(source)
 
 
-def test_migrated_policies_keep_the_frozen_checked_module_and_order():
+def test_migrated_policies_keep_the_verified_v3_module_and_order():
+    """Check the v3 wire audited against the frozen predecessor output."""
     fixture = (
         Path(__file__).parents[1]
         / "fixtures/explicit_model_bindings_site_policies.json"
@@ -29,11 +30,13 @@ def test_migrated_policies_keep_the_frozen_checked_module_and_order():
     compiler = Compiler(module, module_name=corpus["module_name"])
     checked = compiler.qiec_module
     assert checked is not None
-    assert sha256(dumps(checked).encode()).hexdigest() == corpus["checked_wire_sha256"]
+    wire = dumps(checked)
+    assert json.loads(wire)["$schema"] == "qiec-json/v3"
+    assert sha256(wire.encode()).hexdigest() == corpus["migrated_v3_wire_sha256"]
     policies = compiler.authored_site_estimators("objective")
     assert [
         sha256(dumps(policy).encode()).hexdigest() for policy in policies
-    ] == corpus["ordered_policy_wire_sha256"]
+    ] == corpus["ordered_policy_v3_wire_sha256"]
     (owner,) = [
         row for row in module.statements if isinstance(row, QiecSiteEstimatorsDecl)
     ]
@@ -88,17 +91,19 @@ effect_law implicit [primal=solution, residual=residual]
 effect_law derivative [primal=solution, jvp=advance, vjp=[pull, pull]]
 effect_law completion [completion=trial, sites=["left", "right"], probabilities=[0.5, 0.5]]
 """
-    assert _migrate(source) == source
-    assert [(type(item).__name__, item.name) for item in parse(source).statements] == [
-        ("QiecEffectLawDecl", "for"),
+    target = _migrate(source)
+    assert target == source.replace(b"effect_law for [", b"effect_law for_ [")
+    assert [(type(item).__name__, item.name) for item in parse(target).statements] == [
+        ("QiecEffectLawDecl", "for_"),
         ("QiecHandlerInterchangeDecl", "witness"),
         ("QiecCheckpointDerivativeDecl", "checkpoint"),
         ("QiecImplicitDerivativeDecl", "implicit"),
         ("QiecRationalDerivativeDecl", "derivative"),
         ("QiecBernoulliCompletionDecl", "completion"),
     ]
-    grouped = parse(b'effect_law for for\n    estimator at at "coin" = score\n')
-    assert grouped.statements[0].computation == "for"
+    grouped_source = b'effect_law for for\n    estimator at at "coin" = score\n'
+    grouped = parse(_migrate(grouped_source))
+    assert grouped.statements[0].computation == "for_"
     assert grouped.statements[0].estimators[0].name == "at"
     assert module_to_source(parse(module_to_source(grouped))) == module_to_source(
         grouped
@@ -122,7 +127,7 @@ def test_comments_docs_mixed_source_escapes_and_unterminated_crlf():
     assert b"    #{ inline }#\r\n" in target
     assert b"#! First policy.\r\neffect_law for objective\r\n" in target
     assert b"#! Separate documented policy.\r\neffect_law for objective\r\n" in target
-    assert b"effect_law for [primal=f, jvp=g]\r\n" in target
+    assert b"effect_law for_ [primal=f, jvp=g]\r\n" in target
     assert b'    estimator third at "quoted \\" label" = measure' in target
     groups = [
         item
