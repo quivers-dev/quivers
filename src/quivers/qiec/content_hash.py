@@ -1552,6 +1552,31 @@ class _Encoder:
             "type": self.encode(value.local.type),
         }
 
+    def _rigid_variable(
+        self, value: IndexVariable | TypeVariable | EffectVariable
+    ) -> CoreJson:
+        """The core form of a rigid static variable.
+
+        Parameters
+        ----------
+        value : IndexVariable or TypeVariable or EffectVariable
+            A variable with an identity: a skolem a case branch introduces.
+
+        Returns
+        -------
+        CoreJson
+            Its fields with the name left out. The kernel resolves a rigid
+            variable by its identity; its name is the display name of the
+            constructor binder it was introduced for, which may coincide with
+            an unrelated binder of the declaration, so hashing it by spelling
+            would merge two distinct variables.
+        """
+        encoded: dict[str, CoreJson] = {"$type": _node_tag(value)}
+        for name, field in _fields(value):
+            if name != "name":
+                encoded[name] = self.encode(field)
+        return encoded
+
     def _identifier_node(self, value: TermNode) -> CoreJson:
         """The core form of a structure term record holding identifiers.
 
@@ -1625,6 +1650,11 @@ class _Encoder:
             return self._local(value)
         if isinstance(value, TermNode) and value.head in _CORE_IDENTIFIER_FIELDS:
             return self._identifier_node(value)
+        if (
+            isinstance(value, IndexVariable | TypeVariable | EffectVariable)
+            and value.identity is not None
+        ):
+            return self._rigid_variable(value)
         if isinstance(value, Local):
             raise ContentHashError(
                 f"local {value.name!r} appears outside a binder or an occurrence"

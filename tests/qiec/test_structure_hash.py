@@ -183,3 +183,34 @@ def test_renaming_a_scan_cells_free_name_with_the_binding_it_reads_keeps_hashes(
 def test_renaming_a_scanning_programs_local_alone_keeps_hashes() -> None:
     renamed = SCAN.replace("let b : Hid", "let w : Hid")
     assert module_hashes(checked(renamed)).module == module_hashes(checked(SCAN)).module
+
+
+INDEXED = """\
+index Nat = Z | S(Nat)
+
+family Vec[A : Type](n : Nat) : Type
+    constructor Nil : Vec[A](Z)
+    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+
+define length[A : Type, n : Nat](xs : Vec[A](n)) : Int !{} =
+    case xs motive (m : Nat) => Int
+        Nil =>
+            return 0
+        Cons[k](head, tail) =>
+            let rest <- length[A, k](tail)
+            return 1 + rest
+"""
+
+
+def test_a_motive_binder_named_like_a_constructor_binder_renames_freely() -> None:
+    renamed = INDEXED.replace("motive (m : Nat)", "motive (j : Nat)")
+    assert (
+        module_hashes(checked(renamed)).module == module_hashes(checked(INDEXED)).module
+    )
+
+
+def test_a_branch_skolem_is_distinguished_by_its_identity() -> None:
+    other = INDEXED.replace("return 1 + rest", "return 2 + rest")
+    assert (
+        module_hashes(checked(other)).module != module_hashes(checked(INDEXED)).module
+    )
