@@ -293,10 +293,12 @@ from quivers.dsl import loads
 from quivers.qiec import run_program
 
 source = """
+import std.semiring
+
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Prefix : Token -> Token [semiring=LogProb, start=S]
+deduction Prefix[S = std.semiring.LogProb] : Token -> Token [start=S]
     atoms span, A, B, S, Wrap, lex
     rule combine : span(I, K, Wrap(A), lex), span(K, J, Wrap(B), lex) |- span(I, J, Wrap(S), lex)
     rule unprefix : span(I, J, Wrap(S), lex) |- span(I, J, S, lex)

@@ -216,11 +216,13 @@ BAYESIAN_SOURCE = """
 # densities plus the corpus log-likelihood, the density a sampler of the
 # posterior over the grammar targets.
 
+import std.semiring
+
 object Term : FinSet 16
 object Weight : Real 1
 object Sentence : FinSet 60
 
-deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=4, normalize=lhs]
+deduction PCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=4, normalize=lhs]
     atoms S, NP, VP, Det, N, V, span, the, a, cat, dog, sleeps, runs
     rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S)
     rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP)

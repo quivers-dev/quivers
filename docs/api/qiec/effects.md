@@ -1208,9 +1208,9 @@ instance errors : Throw
 
 handler tag for Throw : Real -> Outcome [coverage=total, forwards=none, implementation=authored]
     return value =>
-        return construct Succeeded(value) as Outcome
+        return (Succeeded(value) : Outcome)
     raise_error(problem : Real) resumes 0 =>
-        return construct Failed(problem) as Outcome
+        return (Failed(problem) : Outcome)
 
 define protected(problem : Real) : Real !{errors} =
     perform errors.raise_error(problem)
@@ -3634,9 +3634,9 @@ family Route : Type
 
 define route(x : Real) : Route !{} =
     if x > 0.0 then
-        return construct Upper(x) as Route
+        return (Upper(x) : Route)
     else
-        return construct Lower(x) as Route
+        return (Lower(x) : Route)
 
 define toss(p : Real) : Bool !{random} =
     perform random.sample[Bool](site("toss"), Bernoulli(probs=p))

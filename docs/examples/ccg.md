@@ -140,7 +140,7 @@ Each `rule` is a sequent: premises on the left of `|-`, conclusion on the right.
 
 Every rule and lexical entry carries `#[learnable]`. A learnable rule's log-weight is keyed by the binding of its category variables, not by the span positions ([Weighted Deduction Fragment §2.1](../semantics/grammar.md#21-learnable-rule-weights-learnable)), and is allocated the first time that binding fires.
 
-The header's option block sets the remaining knobs: the `semiring=LogProb` option selects log-space inside scores, the `start=S` option declares the goal category for a successful parse, and the `depth=6` option bounds the constructor depth of derived categories to keep the agenda finite.
+The header's parameter `[S = std.semiring.LogProb]` names the [semiring instance](../reference/qvr/semirings.md) the chart runs in, log-space inside scores, and its option block sets the remaining knobs: the `start=S` option declares the goal category for a successful parse, and the `depth=6` option bounds the constructor depth of derived categories to keep the agenda finite.
 
 The `score_sentence` program connects the grammar to a probabilistic program: `parse(CCG, sentence)` runs the deduction on an observed sentence, and `score log_Z = chart.goal_weight()` adds $\log Z(s)$ to the program's log-joint. That is an unnormalized factor. The fit below divides by the length-$n$ total explicitly.
 

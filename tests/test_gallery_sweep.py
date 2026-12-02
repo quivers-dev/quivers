@@ -35,8 +35,6 @@ import pytest
 import torch
 
 from quivers.dsl import load
-from quivers.dsl.parser import parse_file
-from quivers.dsl.compiler import Compiler
 from quivers.inference import MCMC, NUTSKernel
 from quivers.stochastic.deduction import (
     adam_fit_deduction,
@@ -99,11 +97,9 @@ def _all_example_stems() -> list[str]:
 
 @pytest.mark.parametrize("stem", _all_example_stems())
 def test_gallery_example_compiles(stem: str) -> None:
-    """Every gallery example parses and compiles, and every deduction it
-    declares has a registered corpus."""
+    """Every gallery example parses and compiles through its module graph,
+    and every deduction it declares has a registered corpus."""
     path = Path(f"docs/examples/source/{stem}.qvr")
-    mod = parse_file(str(path))
-    Compiler(mod).compile_env()
     prog = load(str(path))
     if prog.deductions:
         assert stem in _DEDUCTION_CORPORA, (

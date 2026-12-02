@@ -199,7 +199,7 @@ The second block counts derivations in the Counting semiring and interprets the 
 # a spurious duplicate derivation.
 grammar_only = open(SOURCE).read().split("# The program scores")[0]
 unweighted = re.sub(r"\s*#\[learnable\]", "", grammar_only)
-count = loads(unweighted.replace("semiring=LogProb", "semiring=Counting")).deductions["QScope"]
+count = loads(unweighted.replace("std.semiring.LogProb", "std.semiring.Counting")).deductions["QScope"]
 for sentence, n_readings in [
     ("every linguist admires some model", 2),
     ("some model admires every linguist", 2),

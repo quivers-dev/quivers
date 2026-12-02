@@ -269,7 +269,7 @@ import re
 
 grammar_only = open(SOURCE).read().split("# The program scores")[0]
 unweighted = re.sub(r"\s*#\[learnable\]", "", grammar_only)
-counting = loads(unweighted.replace("semiring=LogProb", "semiring=Counting"))
+counting = loads(unweighted.replace("std.semiring.LogProb", "std.semiring.Counting"))
 count = counting.deductions["Lambek"]
 for sentence, expected in [("Kim sleeps", 2), ("Kim admires Lee", 3), ("Kim gives Lee books", 7)]:
     n = int(count(sentence.split()).goal_weight())
