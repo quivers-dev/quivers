@@ -265,6 +265,7 @@ class Compiler(
             raise CompileError(error.message, error.line, error.col) from error
         module = lexical.module
         self._refinements = lexical.refinements
+        self._agenda_plans = lexical.plans
         try:
             module = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
         except LatentWeightsError as error:

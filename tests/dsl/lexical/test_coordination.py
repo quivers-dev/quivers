@@ -189,34 +189,6 @@ def test_the_reference_machine_agrees_on_goal_weights(programs) -> None:
         assert float(found) == pytest.approx(float(expected), abs=1e-12), sentence
 
 
-def _derived(items: dict) -> dict:
-    """The items of a chart that are neither an instance of "and" nor a placeholder.
-
-    Parameters
-    ----------
-    items : dict
-        Item to weight.
-
-    Returns
-    -------
-    dict
-        The items a rule derives or a monomorphic entry gives.
-    """
-    kept = {}
-    for item, weight in items.items():
-        category = item[3]
-        instance = (
-            item[2] == item[1] + 1
-            and isinstance(category, tuple)
-            and len(category) == 3
-            and category[0] == "Fwd"
-            and category[1] == ("Bwd", category[2], category[2])
-        )
-        if not instance and "__lazy_" not in repr(item):
-            kept[item] = weight
-    return kept
-
-
 def test_lazy_synthesized_coordination_agrees_with_bounded(programs) -> None:
     _, bounded = programs
     lazy = loads(
@@ -225,8 +197,8 @@ def test_lazy_synthesized_coordination_agrees_with_bounded(programs) -> None:
         )
     )
     for sentence in SENTENCES[:6]:
-        expected = _derived(_chart(bounded, sentence))
-        found = _derived(_chart(lazy, sentence))
+        expected = _chart(bounded, sentence)
+        found = _chart(lazy, sentence)
         assert found.keys() == expected.keys(), sentence
         for item, weight in expected.items():
             assert found[item] == pytest.approx(weight, abs=1e-12), (sentence, item)

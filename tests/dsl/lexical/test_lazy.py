@@ -1,16 +1,18 @@
 """Lazy instantiation agrees with bounded instantiation within the bound.
 
-A lazily instantiated entry puts one uninstantiated item per token in the
-chart, and the rules that can take it are specialized, so an instance is
-built only where a rule uses it. The tests pin that every item the lazy
-chart derives has the bounded chart's weight, that the bounded chart holds
-nothing else but the instances themselves, before and after a gradient
-step (a specialized rule reads its source rule's weight on the source's
-bindings), that the reference machine agrees, and what lazy instantiation
-refuses.
+A lazily instantiated entry is the bounded entry in the deduction every
+reader sees; the agenda runs it with one uninstantiated item per token and
+rules specialized to take it, so an instance is built only where a rule
+uses it, and reads the run back as the deduction. The tests pin that the
+lazy run's chart, derivations, axiom occurrences, and goal items are the
+bounded run's, before and after a gradient step (a specialized rule reads
+its source rule's weight on the source's bindings), that the reference
+machine agrees, and what lazy instantiation refuses.
 """
 
 from __future__ import annotations
+
+from collections import Counter
 
 import pytest
 import torch
@@ -52,25 +54,32 @@ def _grammar(mode: str) -> str:
     return GRAMMAR.replace("MODE", mode)
 
 
-def _items(program, sentence: str) -> dict:
+def _run(program, sentence: str) -> tuple:
+    """A run's items with their weights, derivations, axioms, and goal items.
+
+    Parameters
+    ----------
+    program : Program
+        The program.
+    sentence : str
+        The sentence.
+
+    Returns
+    -------
+    tuple
+        The chart's weights, its applications, its axiom occurrences, and
+        its goal items.
+    """
     chart = program.deductions["Coord"](sentence.split())
-    return {item: float(weight.detach()) for item, weight in chart.chart.items()}
-
-
-def _instance_axiom(item) -> bool:
-    """Whether a chart item is an instance of "and" over one token."""
-    category = item[3]
-    return (
-        item[2] == item[1] + 1
-        and isinstance(category, tuple)
-        and len(category) == 3
-        and category[0] == "Fwd"
-        and category[1] == ("Bwd", category[2], category[2])
+    items = {item: float(weight.detach()) for item, weight in chart.chart.items()}
+    applications = Counter(
+        (rule, premises, item)
+        for item in items
+        for _, rule, premises in chart.derivations(item)
     )
-
-
-def _placeholder(item) -> bool:
-    return "__lazy_" in repr(item)
+    axioms = Counter(chart._result.axiom_occurrences)
+    goals = sorted(map(repr, (item for item, _ in chart.goal_items)))
+    return items, applications, axioms, goals
 
 
 def _step(program) -> None:
@@ -86,23 +95,35 @@ def _step(program) -> None:
 
 def _agree(bounded, lazy) -> None:
     for sentence in SENTENCES:
-        expected = _items(bounded, sentence)
-        found = _items(lazy, sentence)
-        derived = {i: w for i, w in found.items() if not _placeholder(i)}
-        kept = {i: w for i, w in expected.items() if not _instance_axiom(i)}
-        assert derived.keys() == kept.keys(), sentence
-        for item, weight in kept.items():
-            assert derived[item] == pytest.approx(weight, abs=1e-9), (sentence, item)
+        expected = _run(bounded, sentence)
+        found = _run(lazy, sentence)
+        assert found[0].keys() == expected[0].keys(), sentence
+        for item, weight in expected[0].items():
+            assert found[0][item] == pytest.approx(weight, abs=1e-9), (sentence, item)
+        assert found[1:] == expected[1:], sentence
+        assert not any("__" in repr(item) for item in found[0]), sentence
 
 
-def test_lazy_specializes_rules_and_adds_one_item_per_token() -> None:
-    module = expand_lexical(parse(_grammar("lazy")), module_name="t", file_path="t.qvr")
-    (deduction,) = [s for s in module.module.statements if hasattr(s, "rules")]
-    ands = [e for e in deduction.lexicon if "and" in e.words]
-    assert len(ands) == 1
-    specialized = [r for r in deduction.rules if r.weight_source is not None]
+def test_the_deduction_is_bounded_and_its_plan_specializes_rules() -> None:
+    lazy = expand_lexical(parse(_grammar("lazy")), module_name="t", file_path="t.qvr")
+    bounded = expand_lexical(
+        parse(_grammar("bounded")), module_name="t", file_path="t.qvr"
+    )
+    (deduction,) = [s for s in lazy.module.statements if hasattr(s, "rules")]
+    (written,) = [s for s in bounded.module.statements if hasattr(s, "rules")]
+    assert deduction.atoms == written.atoms
+    assert deduction.rules == written.rules
+    assert [e.category for e in deduction.lexicon] == [
+        e.category for e in written.lexicon
+    ]
+    plan = lazy.plans["Coord"]
+    specialized = [r for r in plan.deduction.rules if r.weight_source is not None]
     assert specialized
     assert {r.weight_source.rule for r in specialized} == {"fwd", "bwd"}
+    assert set(plan.sources.values()) == {"fwd", "bwd"}
+    (placeholder,) = plan.placeholders
+    assert placeholder.startswith("__lazy_")
+    assert len(plan.placeholders[placeholder]) == 3
 
 
 def test_lazy_and_bounded_charts_agree_within_the_bound() -> None:

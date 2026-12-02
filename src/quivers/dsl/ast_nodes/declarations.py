@@ -530,10 +530,16 @@ class LexiconEntry(dx.Model):
     family and an entry a lexical rule derives the rule's family.
 
     ``stands_for`` names, for an instance of a lazily instantiated entry
-    in a grammar normalized per left-hand side, the placeholder atom whose
-    item stands for it in the chart: such an entry is a production of its
-    category, read by the rules specialized to the placeholder, and no
-    axiom, and the placeholder's own entry is an axiom and no production.
+    in the deduction the agenda engine runs (an agenda plan), the
+    placeholder atom whose item stands for it in the chart: such an entry
+    is no axiom, and under ``normalize=lhs`` it is a production of its
+    category, read by the rules specialized to the placeholder, while the
+    placeholder's own entry is an axiom and no production.
+
+    ``derived_by`` names, for an entry a lexical rule in chart mode derives
+    from a lexical item, that rule: the agenda engine derives the entry's
+    item from the lexical item by the rule, and reads the rule's conclusion
+    back as an axiom occurrence of the entry.
     """
 
     words: tuple[str, ...]
@@ -544,6 +550,7 @@ class LexiconEntry(dx.Model):
     col: int = 0
     weights: tuple[str, ...] = ()
     stands_for: str = ""
+    derived_by: str = ""
 
 
 class DeductionDecl(Statement):

@@ -46,17 +46,26 @@ semantic type of §5, computed in the module's meta phase ([The meta phase](meta
 
 ## 4. Lazy instantiation
 
-Lazy instantiation gives the same derivations without the instances as axioms. Each token of the
-entry's word is an axiom $\mathrm{span}(i, i{+}1, \lambda_w)$ with a fresh atom $\lambda_w$. For
-every rule $r : p_1, \dots, p_m \vdash q$, every nonempty set $P$ of its premise positions, and
-every choice of instances $\theta_k$ for $k \in P$ such that the premises $p_k$ and the instances'
-items have a joint most general unifier $\sigma$, the specialized rule
+Lazy instantiation is a way of running the deduction of §3, not a different deduction: the
+deduction, its item family $\mathrm{Item}_D$, and every reader of either have the bounded
+instances as entries. The agenda engine runs a *plan* instead. Each token of the entry's word is
+an axiom $\mathrm{span}(i, i{+}1, \lambda_w)$ with a fresh atom $\lambda_w$. For every rule
+$r : p_1, \dots, p_m \vdash q$, every nonempty set $P$ of its premise positions, and every choice
+of instances $\theta_k$ for $k \in P$ such that the premises $p_k$ and the instances' items have a
+joint most general unifier $\sigma$, the specialized rule
 $r_\sigma : p'_1, \dots, p'_m \vdash q\sigma$ has $p'_k = \mathrm{span}(I_k\sigma, J_k\sigma, \lambda_w)$
 for $k \in P$ and $p'_k = p_k\sigma$ otherwise. Its weight is $r$'s weight on the binding
-$\beta \cup \sigma|_{\mathrm{vars}(r)}$, where $\beta$ is the specialized rule's own match, so
-every derived item has the weight the bounded chart gives it. Since $\lambda_w$ occurs in no rule
-but the specialized ones, the lazy chart is the bounded chart without the instances' axioms, as
-long as no rule takes $\lambda_w$ through a bare variable premise, which is refused.
+$\beta \cup \sigma|_{\mathrm{vars}(r)}$, where $\beta$ is the specialized rule's own match.
+
+The plan's run is read back through the *reveal* $\rho$, a map from the plan's items and
+applications to the deduction's: $\rho$ sends $\mathrm{span}(i, i{+}1, \lambda_w)$ to the items
+$\mathrm{span}(i, i{+}1, C\theta)$ of every instance $\theta$, each with the placeholder's weight,
+and an application of $r_\sigma$ to the application of $r$ whose premise $k \in P$ is the instance
+$\theta_k$'s item. The engine applies $\rho$ to every result before it leaves the engine. Since
+$\lambda_w$ occurs in no rule but the specialized ones, $\rho$ of the lazy chart is the bounded
+chart, its hyperedges, axiom occurrences, and goal items included, as long as no rule takes
+$\lambda_w$ through a bare variable premise, which is refused. No value of $\mathrm{Item}_D$ is
+built from $\lambda_w$, so a fold or `case` over $\mathrm{Item}_D$ is total without a clause for it.
 
 ## 5. Semantic types and the typing check
 
@@ -76,8 +85,11 @@ In the chart, every entry's item is wrapped as $\mathrm{span}(i, i{+}1, \iota(C)
 $\mathrm{span}(I, J, \iota(X), F) \vdash \mathrm{span}(I, J, X, F)$ of unit weight unwraps it, and
 $\ell$ becomes $\mathrm{span}(I, J, \iota(C_p), M_p) \vdash \mathrm{span}(I, J, C_c, M_c)$ of weight
 $\omega_\ell$. In both, each lexical derivation through $\ell$ weighs $\omega \otimes \omega_\ell$,
-so the two give the same item weights for non-chaining rules, and both differentiate
-$\omega_\ell$.
+so the two give the same item weights, and both differentiate $\omega_\ell$. The chart reading,
+like lazy instantiation, is a plan of the deduction the compiled reading gives with a bound of
+one: its reveal sends a wrapped item to nothing and makes the conclusion of the unwrapping rule and
+of $\ell$ an axiom occurrence, of the lexical item and of the derived entry, so the revealed chart
+is the compiled one and $\iota$ is no constructor of $\mathrm{Item}_D$.
 
 ## 7. Refinements as ornaments
 

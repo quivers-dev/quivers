@@ -5,13 +5,16 @@ lexical item from a lexical item over the same span. A rule in ``compile``
 mode (the default) closes the lexicon when the deduction is expanded: each
 entry the premise matches yields a new entry, and entries derived this way
 are closed again, up to the rule's ``bound`` (one application by default).
-A rule in ``chart`` mode is a weighted unary rule of the chart instead: the
-lexicon's items are wrapped as ``__lexical_item(C)``, the generated rule
-``__lexical_lift`` unwraps them, and the lexical rule takes a wrapped item to
-an ordinary one, so it applies to lexical items and to nothing a rule
-derives. Either way a ``learnable`` lexical rule has one learned weight, the
-family ``__lexical_rule_<r>``: a compiled entry multiplies it into its own weight,
-and the chart rule reads it.
+A rule in ``chart`` mode is a weighted unary rule over lexical items
+instead: it applies once, to the lexicon's items and to nothing a rule
+derives, so the deduction is the one compile mode gives with a bound of one.
+The deduction every reader sees has the entries it derives, each naming the
+rule (`chart_lexicon`); the agenda engine applies it in the chart (`quivers.dsl.ast_nodes.plans`), where the lexicon's items are wrapped as
+``__lexical_item(C)``, the generated rule ``__lexical_lift`` unwraps them,
+and the lexical rule takes a wrapped item to an ordinary one. Either way a
+``learnable`` lexical rule has one learned weight, the family
+``__lexical_rule_<r>``: an entry it derives multiplies it into its source
+entry's weight, and the chart rule reads it.
 """
 
 from __future__ import annotations
@@ -129,6 +132,14 @@ class ReadRule:
                         option.col or rule.col,
                     )
                 self.bound = int(value.value)
+        if self.mode == "chart" and any(o.key == "bound" for o in rule.options):
+            raise LexicalError(
+                f"{where}: a lexical rule in chart mode applies once, to lexical "
+                "items, since its conclusion is no lexical item; bound counts the "
+                "applications of a compiled lexical rule",
+                rule.line,
+                rule.col,
+            )
         self.premise = from_object(rule.premise, is_atom, owner=where)
         self.conclusion = from_object(rule.conclusion, is_atom, owner=where)
         for item in (self.premise, self.conclusion):
@@ -257,15 +268,7 @@ def compile_lexical_rules(
     """
     if not rules:
         return tuple(found)
-    entries = [
-        instance.with_(
-            learnable=False,
-            weights=(*instance.weights, family_of_entry(instance.source)),
-        )
-        if instance.learnable
-        else instance
-        for instance in found
-    ]
+    entries = list(share_weights(found))
     frontier = list(entries)
     for _ in range(max(rule.bound for rule in rules)):
         derived: list[Instance] = []
@@ -279,6 +282,65 @@ def compile_lexical_rules(
         if not frontier:
             break
     return tuple(entries)
+
+
+def share_weights(found: Sequence[Instance]) -> tuple[Instance, ...]:
+    """Give every entry with a learned weight of its own its written entry's family.
+
+    An entry a lexical rule derives reads its source entry's weight, so the
+    source's own weight becomes the family of its written entry, which both
+    read.
+
+    Parameters
+    ----------
+    found : Sequence[Instance]
+        The lexicon's entries.
+
+    Returns
+    -------
+    tuple[Instance, ...]
+        The entries, each learnable one reading its written entry's family
+        instead of a weight of its own.
+    """
+    return tuple(
+        instance.with_(
+            learnable=False,
+            weights=(*instance.weights, family_of_entry(instance.source)),
+        )
+        if instance.learnable
+        else instance
+        for instance in found
+    )
+
+
+def chart_lexicon(
+    found: Sequence[Instance], rules: Sequence[ReadRule]
+) -> tuple[tuple[Instance, str], ...]:
+    """The entries lexical rules in chart mode derive from a lexicon.
+
+    A chart lexical rule takes a lexical item to an item no lexical rule
+    reads, so it applies once, to each entry its premise matches.
+
+    Parameters
+    ----------
+    found : Sequence[Instance]
+        The lexicon's entries, their weights shared (`share_weights`).
+    rules : Sequence[ReadRule]
+        The lexical rules in ``chart`` mode.
+
+    Returns
+    -------
+    tuple[tuple[Instance, str], ...]
+        Each derived entry, reading its source's weights and the rule's,
+        and the rule deriving it.
+    """
+    derived: list[tuple[Instance, str]] = []
+    for instance in found:
+        for rule in rules:
+            result = rule.apply(instance)
+            if result is not None:
+                derived.append((result, rule.rule.name))
+    return tuple(derived)
 
 
 def chart_rules(rules: Sequence[ReadRule]) -> tuple[SequentRule, ...]:
@@ -376,8 +438,10 @@ __all__ = [
     "MODES",
     "WRAPPER",
     "ReadRule",
+    "chart_lexicon",
     "chart_rules",
     "compile_lexical_rules",
     "family_of_rule",
+    "share_weights",
     "wrap",
 ]

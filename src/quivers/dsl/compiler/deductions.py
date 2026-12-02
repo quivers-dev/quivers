@@ -62,6 +62,7 @@ from quivers.dsl.compiler._deduction_terms import (
     TERM_ATOM_TAG,
     TERM_LEAF_TAGS,
     atom_term,
+    canonical,
     variable_name,
     variable_term,
 )
@@ -80,6 +81,7 @@ from quivers.stochastic.agenda import (
     Bindings,
     DeductionSystem,
     InferenceRule,
+    Item,
     Wildcard,
     cky_agenda,
     depth_first_agenda,
@@ -99,9 +101,12 @@ from quivers.dsl.semirings.instances import (
     deduction_semiring,
 )
 from quivers.dsl.compiler._lexicon_files import load_lexicon_tsv
+from quivers.dsl.compiler._deduction_reveal import lexical_reveal
+from quivers.dsl.ast_nodes.plans import AgendaPlan
 from quivers.qiec.identifiers import FamilyId
 from quivers.qiec.kinds import NAT, IndexBinder
-from quivers.qiec.rules import ComputedRuleWeight
+from quivers.qiec.rules import ComputedRuleWeight, Judgment
+from quivers.qiec.types import IndexConstructor, IndexTerm, IndexVariable
 from quivers.dsl.compiler._deduction_presentation import (
     DeductionPresentationError,
     chart_category,
@@ -178,6 +183,94 @@ def _require_checked_rule_weight(*_arguments: object) -> torch.Tensor:
 def _require_checked_rule_guards(*_arguments: object) -> Never:
     """Refuse the legacy agenda when the presentation has checked guards."""
     raise ValueError("rule guards require checked QVR execution")
+
+
+def _binds_over_matches(term: IndexTerm, binders: frozenset[str]) -> bool:
+    """Whether a term places a binder over a matched term.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        An argument of a rule's conclusion.
+    binders : frozenset[str]
+        The deduction's binder constructors.
+
+    Returns
+    -------
+    bool
+        Whether some binder of the term has a pattern variable under it.
+    """
+
+    def variables(item: IndexTerm) -> bool:
+        """Whether a subterm holds a pattern variable.
+
+        Parameters
+        ----------
+        item : IndexTerm
+            The subterm.
+
+        Returns
+        -------
+        bool
+            Whether a variable occurs in it.
+        """
+        if isinstance(item, IndexVariable):
+            return True
+        return isinstance(item, IndexConstructor) and any(
+            variables(argument) for argument in item.arguments
+        )
+
+    if not isinstance(term, IndexConstructor):
+        return False
+    if term.name in binders and variables(term):
+        return True
+    return any(_binds_over_matches(argument, binders) for argument in term.arguments)
+
+
+def _canonical_conclusion(
+    conclusion: Judgment, binders: frozenset[str]
+) -> Callable[[Item], Item] | None:
+    """The map putting a rule's conclusions in level-canonical form.
+
+    A matched term holds its bound variables at the levels of the item it
+    was matched in; a conclusion that places it under a binder must rename
+    them to the levels they have there, so that alpha-equivalent items are
+    one item.
+
+    Parameters
+    ----------
+    conclusion : Judgment
+        The rule's conclusion.
+    binders : frozenset[str]
+        The deduction's binder constructors.
+
+    Returns
+    -------
+    Callable[[Item], Item] or None
+        The renaming, or ``None`` for a conclusion that places no binder
+        over a matched term, whose instances are already canonical.
+    """
+    if not any(_binds_over_matches(term, binders) for term in conclusion.arguments):
+        return None
+
+    def rename(item: Item) -> Item:
+        """Rename an instantiated conclusion's bound variables to their levels.
+
+        Parameters
+        ----------
+        item : Item
+            The conclusion.
+
+        Returns
+        -------
+        Item
+            The level-canonical conclusion.
+        """
+        renamed = canonical(item, binders)
+        assert isinstance(renamed, tuple)
+        return renamed
+
+    return rename
 
 
 def _words_display(entry: _LexiconEntryAst) -> str:
@@ -870,6 +963,7 @@ class _DeductionsMixin:
     _deductions: dict
     _signatures: dict
     _encoders: dict
+    _agenda_plans: Mapping[str, AgendaPlan]
 
     def _lex_globals_for_structural(self) -> dict:
         """Provided by `_StructuralMixin`."""
@@ -916,6 +1010,12 @@ class _DeductionsMixin:
         """
         if not hasattr(self, "_deductions"):
             self._deductions = {}
+        # A deduction with a lazily instantiated entry or a lexical rule
+        # applied in the chart runs as its agenda plan, whose items the
+        # system's reveal reads back as the deduction's.
+        plan = self._agenda_plans.get(decl.name)
+        if plan is not None:
+            decl = plan.deduction
 
         globals_ = dict(getattr(self, "_deductions", {}))
         # The deduction's declared atomic + complex constructor
@@ -1347,6 +1447,9 @@ class _DeductionsMixin:
                         if presented_rule.rule.side_condition is not None
                         else None
                     ),
+                    canonical=_canonical_conclusion(
+                        presented_rule.rule.conclusion, frozenset(decl.binders)
+                    ),
                 )
             )
         # A rule binding no non-position variable has exactly one weight
@@ -1433,9 +1536,10 @@ class _DeductionsMixin:
             # polymorphic entry, or entries a compiled lexical rule
             # derives, read one parameter per family.
             entry_families: list[tuple[str, ...]] = []
-            # An instance of a lazily instantiated entry in a normalized
-            # grammar is a production and no axiom; the placeholder entry
-            # it stands behind is an axiom and no production.
+            # An agenda plan's instance of a lazily instantiated entry is
+            # no axiom, its placeholder entry entering the chart for it;
+            # under normalize=lhs the instance is a production and the
+            # placeholder none.
             entry_roles: list[str] = []
             placeholder_atoms = frozenset(e.stands_for for e in decl.lexicon) - {""}
             binders_set = frozenset(decl.binders)
@@ -1858,6 +1962,11 @@ class _DeductionsMixin:
                 analysis.refusals[0].message if analysis.refusals else None
             ),
             presentation=presented.presentation,
+            reveal=(
+                lexical_reveal(plan, presented, analysis.entries, productions)
+                if plan is not None
+                else None
+            ),
         )
         # Stash the axiom-module on the system so Programs that
         # reach it (via `parse(NAME, …)`) can include its

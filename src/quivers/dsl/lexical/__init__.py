@@ -9,7 +9,10 @@ one before any engine reads it, so the reference machine, the compiled
 runtime, and every transpile target see only atoms, rules, and monomorphic
 entries; meanings synthesized by meta computations are checked by the
 deduction's typing judgment, and a refinement is checked to restrict its
-base and given its forgetful map.
+base and given its forgetful map. A deduction with a lazily instantiated
+entry or a lexical rule in chart mode also gets an agenda plan
+(`quivers.dsl.ast_nodes.plans`), which the agenda engine runs in its place
+and reads back as the deduction before its items leave the engine.
 
 * `quivers.dsl.lexical.terms`: categories and meanings as first-order terms.
 * `quivers.dsl.lexical.categories`: category sets.
@@ -57,17 +60,17 @@ from quivers.dsl.lexical.lazy import (
     Specialization,
     placeholder,
     specialize,
-    specialize_guard,
-    specialize_weight,
 )
 from quivers.dsl.lexical.lexical_rules import (
     LIFT,
     MODES,
     ReadRule,
     WRAPPER,
+    chart_lexicon,
     chart_rules,
     compile_lexical_rules,
     family_of_rule,
+    share_weights,
     wrap,
 )
 from quivers.dsl.lexical.refinement import (
@@ -136,6 +139,7 @@ __all__ = [
     "binder_sets",
     "category_of",
     "category_rule",
+    "chart_lexicon",
     "chart_rules",
     "check_restriction",
     "compile_lexical_rules",
@@ -161,8 +165,7 @@ __all__ = [
     "render",
     "schemas",
     "specialize",
-    "specialize_guard",
-    "specialize_weight",
+    "share_weights",
     "substitute",
     "subterms",
     "synthesis_calls",

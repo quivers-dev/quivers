@@ -16,10 +16,16 @@ does, expansion:
 4. closes the lexicon under its compiled lexical rules;
 5. instantiates its rules over feature variables, and writes every
    featured atom as the atom it stands for;
-6. specializes the rules to its lazily instantiated entries, and adds the
-   chart rules of its lexical rules in chart mode;
+6. adds the entries its lexical rules in chart mode derive, each naming
+   its rule;
 7. for a refinement, checks that it only restricts its base and generates
-   its forgetful map and the transport of the base's derived instances.
+   its forgetful map and the transport of the base's derived instances;
+8. for a deduction with a lazily instantiated entry or a lexical rule in
+   chart mode, builds the agenda plan the agenda engine runs in its place
+   (`quivers.dsl.ast_nodes.plans`): the placeholders and the rules
+   specialized to them, and the wrapped lexical items with the lift and
+   the chart rules. The plan's atoms and rules never leave the engine, so
+   the deduction every other reader sees has every instance as an entry.
 """
 
 from __future__ import annotations
@@ -52,20 +58,18 @@ from quivers.dsl.lexical.categories import CategorySets
 from quivers.dsl.lexical.entries import Instance, instances, schemas
 from quivers.dsl.lexical.errors import LexicalError
 from quivers.dsl.lexical.features import Features, instantiate_rules, read_features
-from quivers.dsl.lexical.lazy import (
-    OPERATION_OPTIONS,
-    specialize,
-    specialize_guard,
-    specialize_weight,
-)
+from quivers.dsl.lexical.lazy import specialize
 from quivers.dsl.lexical.lexical_rules import (
     LIFT,
     WRAPPER,
     ReadRule,
+    chart_lexicon,
     chart_rules,
     compile_lexical_rules,
+    share_weights,
     wrap,
 )
+from quivers.dsl.ast_nodes.plans import AgendaPlan
 from quivers.dsl.lexical.refinement import (
     Refinement,
     check_restriction,
@@ -75,7 +79,7 @@ from quivers.dsl.lexical.refinement import (
 )
 from quivers.dsl.lexical.semantics import SemanticTypes, judgment_systems
 from quivers.dsl.lexical.synthesis import SynthesisCall, synthesize
-from quivers.dsl.lexical.terms import Node, Term, Variable, from_object, render
+from quivers.dsl.lexical.terms import Node, Term, from_object, render, to_object
 from quivers.dsl.lexical.universe import (
     attested_categories,
     category_rule,
@@ -89,7 +93,7 @@ NORMALIZE_OPTION = "normalize"
 
 
 class LexicalExpansion(dx.Model):
-    """A module with plain deductions, and the refinements it declares.
+    """A module with plain deductions, the refinements it declares, and agenda plans.
 
     Parameters
     ----------
@@ -97,10 +101,15 @@ class LexicalExpansion(dx.Model):
         The module.
     refinements
         The forgetful map of each refined deduction, by name.
+    plans
+        The deduction the agenda engine runs in place of each deduction
+        with a lazily instantiated entry or a lexical rule in chart mode,
+        by name.
     """
 
     module: Module = dx.field(opaque=True)
     refinements: Mapping[str, Refinement] = dx.field(opaque=True, default_factory=dict)
+    plans: Mapping[str, AgendaPlan] = dx.field(opaque=True, default_factory=dict)
 
 
 def uses_lexical_surface(declaration: DeductionDecl) -> bool:
@@ -151,8 +160,8 @@ def expand_lexical(
     -------
     LexicalExpansion
         The module, each deduction that used lexical surface replaced by
-        its expansion and followed by what its refinement generates, and
-        the refinements' forgetful maps.
+        its expansion and followed by what its refinement generates, the
+        refinements' forgetful maps, and the agenda plans.
 
     Raises
     ------
@@ -197,6 +206,11 @@ def expand_lexical(
     return LexicalExpansion(
         module=module.with_(statements=tuple(statements), tests=tuple(tests)),
         refinements=dict(expander.refinements),
+        plans={
+            name: done.plan
+            for name, done in expander.done.items()
+            if done.plan is not None
+        },
     )
 
 
@@ -212,26 +226,19 @@ class _Expanded(dx.Model):
     tests
         The tests its refinement generates.
     logical
-        The deduction before lazy specialization: its rules (with the chart
-        rules of its lexical rules) and every instance of its entries, the
-        grammar a refinement of it is checked against.
-    specializations
-        Each specialized rule's source rule and the instance category at
-        each position that takes a placeholder.
-    lazy_instances
-        Each placeholder atom's instances, as words and categories.
+        The deduction a refinement of it is checked against: its rules with
+        the chart rules of its lexical rules, and every instance of its
+        entries.
+    plan
+        The deduction the agenda engine runs in its place, when it has a
+        lazily instantiated entry or a lexical rule in chart mode.
     """
 
     declaration: DeductionDecl = dx.field(opaque=True)
     generated: tuple[Statement, ...] = dx.field(opaque=True, default=())
     tests: tuple[TestDecl, ...] = dx.field(opaque=True, default=())
     logical: DeductionDecl | None = dx.field(opaque=True, default=None)
-    specializations: Mapping[str, tuple[str, Mapping[int, Term]]] = dx.field(
-        opaque=True, default_factory=dict
-    )
-    lazy_instances: Mapping[str, frozenset[tuple[str, Term]]] = dx.field(
-        opaque=True, default_factory=dict
-    )
+    plan: AgendaPlan | None = dx.field(opaque=True, default=None)
 
 
 class _Expander:
@@ -307,104 +314,11 @@ class _Expander:
             )
         self._active.append(name)
         try:
-            result = self._specialize_operations(self._expand(declaration))
+            result = self._expand(declaration)
         finally:
             self._active.pop()
         self.done[name] = result
         return result
-
-    def _specialize_operations(self, result: _Expanded) -> _Expanded:
-        """Give each rule specialized to a lazy entry its source's guard and weight.
-
-        A guard or computed weight takes the source rule's variables, some of
-        which the specialization fixed to ground categories; the specialized
-        rule reads the source rule's operation as it now stands (in a
-        refinement, transported to refined items) with those variables
-        fixed (`specialize_guard`, `specialize_weight`).
-
-        Parameters
-        ----------
-        result : _Expanded
-            A deduction's expansion.
-
-        Returns
-        -------
-        _Expanded
-            The expansion with the specialized operations generated and named
-            by the specialized rules.
-
-        Raises
-        ------
-        LexicalError
-            If an operation is not a computation of the module, or cannot be
-            read with its variables fixed.
-        """
-        declaration = result.declaration
-        by_name = {rule.name: rule for rule in declaration.rules}
-        computations = {
-            s.name: s
-            for s in (*self.module.statements, *result.generated)
-            if isinstance(s, QiecComputationDecl)
-        }
-        atoms = frozenset(declaration.atoms)
-        generated: list[Statement] = []
-        rules: list[SequentRule] = []
-        changed = False
-        for rule in declaration.rules:
-            source = rule.weight_source
-            if (
-                source is None
-                or source.rule == rule.name
-                or not any(o.key in OPERATION_OPTIONS for o in rule.options)
-            ):
-                rules.append(rule)
-                continue
-            changed = True
-            origin = by_name[source.rule]
-            telescope = _telescope(origin, atoms)
-            fixed = {
-                binding.name: from_object(
-                    binding.value, lambda n: n in atoms, owner=declaration.name
-                )
-                for binding in source.bindings
-            }
-            options: list[OptionEntry] = []
-            for option in rule.options:
-                if option.key not in OPERATION_OPTIONS:
-                    options.append(option)
-                    continue
-                current = find_option(origin.options, option.key)
-                assert current is not None and isinstance(current.value, OptionName)
-                operation = computations.get(current.value.value)
-                if operation is None:
-                    raise LexicalError(
-                        f"rule {origin.name!r}'s {option.key} "
-                        f"{current.value.value!r} is not a computation of the module",
-                        origin.line,
-                        origin.col,
-                    )
-                target = f"__lexical_{rule.name}_{option.key}_{operation.name}"
-                if option.key == "guard":
-                    generated.append(
-                        specialize_guard(
-                            operation, target, telescope, fixed, declaration.name
-                        )
-                    )
-                else:
-                    text = specialize_weight(
-                        operation, target, telescope, fixed, declaration.name
-                    )
-                    generated.extend(
-                        parse("\n" * max(operation.line - 1, 0) + text).statements
-                    )
-                options.append(option.with_(value=OptionName(value=target)))
-            rules.append(rule.with_(options=tuple(options)))
-        if not changed:
-            return result
-        return result.with_(
-            declaration=declaration.with_(rules=tuple(rules)),
-            generated=(*result.generated, *generated),
-        )
 
     def _expand(self, written: DeductionDecl) -> _Expanded:
         """Expand one deduction.
@@ -640,12 +554,6 @@ class _Expander:
                 )
         rules, sources = instantiate_rules(declaration.rules, features, is_atom, owner)
         generated_atoms: list[str] = list(features.instances())
-        # An instance at the start category is a goal by itself, which no
-        # rule's premise reaches, so it enters the chart as an axiom; the
-        # placeholder stands for the entry's other instances only.
-        start = get_option_name(declaration.options, "start")
-        lazy = [i for i in found if i.lazy and not _is_start(i.category, start)]
-        eager = [i for i in found if not i.lazy or _is_start(i.category, start)]
         clashes = sorted(atoms & frozenset(generated_atoms))
         if clashes:
             raise LexicalError(
@@ -655,100 +563,31 @@ class _Expander:
                 declaration.col,
             )
         all_atoms = atoms | frozenset(generated_atoms)
-        extra: tuple[SequentRule, ...] = ()
-        if charted:
-            _check_charted(rules, lambda n: n in all_atoms, owner)
-            if lazy:
-                _check_charted(_unwrapped(charted), lambda n: n in all_atoms, owner)
-            extra = chart_rules(charted)
-            generated_atoms.append(WRAPPER)
-            for rule in extra:
-                sources[rule.name] = rule.name
-        logical_rules = (*rules, *extra)
-        logical_entries = tuple((wrap(i) if charted else i).entry() for i in found)
-        # A grammar normalized per left-hand side reads each consumed
-        # instance's production, which is its word's, so each word has a
-        # placeholder of its own.
         normalized = _normalized(declaration)
-        ordinary = specialize(
-            lazy, rules, lambda n: n in all_atoms, owner, per_word=normalized
-        )
-        lexical_wrapped = specialize(
-            lazy,
-            [r for r in extra if r.name != LIFT],
-            lambda n: n in all_atoms,
-            owner,
-            wrapper=WRAPPER,
-            suffix="lazy_lexical",
-            per_word=normalized,
-        )
-        specialized = (*ordinary.rules, *lexical_wrapped.rules)
-        specializations = {
-            rule.name: (
-                rule.weight_source.rule if rule.weight_source is not None else "",
-                {
-                    **ordinary.instances,
-                    **lexical_wrapped.instances,
-                }[rule.name],
+        if charted and normalized:
+            raise LexicalError(
+                f"{owner}: applies lexical rule {charted[0].rule.name!r} in the chart "
+                "and normalizes its weights per left-hand side; the chart reads a "
+                f"lexical item through {LIFT}, a rule whose category is a variable, "
+                "so its left-hand side's group is not fixed when the deduction "
+                "compiles; compile the lexical rule (mode=compile)",
+                charted[0].rule.line,
+                charted[0].rule.col,
             )
-            for rule in specialized
-        }
-        for rule in specialized:
-            sources[rule.name] = sources.get(
-                getattr(rule.weight_source, "rule", rule.name), rule.name
-            )
-        placeholders = ordinary.placeholders
-        lazy_instances: dict[str, set[tuple[str, Term]]] = {}
-        for instance in lazy:
-            for found_placeholder in placeholders:
-                if (
-                    found_placeholder.source == instance.source
-                    and found_placeholder.word == instance.word
-                    and found_placeholder.weights == instance.weights
-                    and found_placeholder.meaning == instance.meaning
-                ):
-                    head = getattr(found_placeholder.category, "head", "")
-                    lazy_instances.setdefault(head, set()).add(
-                        (instance.word, instance.category)
-                    )
-        generated_atoms.extend(
-            getattr(p.category, "head", "")
-            for p in placeholders
-            if isinstance(p.category, Node)
-        )
-        lexicon = [*eager, *placeholders]
+        lazy_any = any(i.lazy for i in found)
+        # An entry a chart lexical rule derives reads its source entry's
+        # weight, and a placeholder reads the weight its instances share, so
+        # an entry with a weight of its own reads its written entry's family
+        # instead, in the deduction and in its agenda plan alike.
         if charted:
-            lexicon = [wrap(i) for i in lexicon]
-        entries = [i.entry() for i in lexicon]
-        if normalized and lazy:
-            # Each instance is a production of its category, which the
-            # rules that consume its placeholder read; it is no axiom.
-            positions: dict[tuple[str, str, str], int] = {}
-            for instance, name in zip(lazy, ordinary.names, strict=True):
-                positions[(name, instance.word, render(instance.category))] = len(
-                    entries
-                )
-                entries.append(
-                    (wrap(instance) if charted else instance)
-                    .entry()
-                    .with_(stands_for=name)
-                )
-            consumed = {**ordinary.consumed, **lexical_wrapped.consumed}
-            specialized = tuple(
-                rule.with_(
-                    weight_source=rule.weight_source.with_(
-                        entries=tuple(
-                            positions[(name, word, render(category))]
-                            for name, word, category in consumed[rule.name]
-                        )
-                    )
-                )
-                if rule.weight_source is not None
-                else rule
-                for rule in specialized
-            )
-        rules = (*rules, *extra, *specialized)
-        entries = tuple(entries)
+            found = list(share_weights(found))
+        if lazy_any:
+            found = [share_weights((i,))[0] if i.lazy else i for i in found]
+        derived = chart_lexicon(found, charted)
+        language_entries = (
+            *(i.entry() for i in found),
+            *(i.entry().with_(derived_by=rule) for i, rule in derived),
+        )
         # A feature value names a feature of an atom and nothing else, so it
         # is no atom of the expanded deduction unless a rule or a meaning
         # still mentions it.
@@ -756,7 +595,7 @@ class _Expander:
         for rule in rules:
             for expr in (*rule.premises, rule.conclusion):
                 _symbols(expr, mentioned)
-        for entry in entries:
+        for entry in language_entries:
             _symbols(entry.category.category, mentioned)
             _meaning_symbols(entry.lf, mentioned)
         values = {
@@ -770,7 +609,7 @@ class _Expander:
         plain = declaration.with_(
             atoms=tuple(plain_atoms),
             rules=tuple(rules),
-            lexicon=entries,
+            lexicon=language_entries,
             category_sets=(),
             semantics=None,
             templates=(),
@@ -778,15 +617,28 @@ class _Expander:
             features=(),
             refines="",
         )
-        logical = plain.with_(rules=logical_rules, lexicon=logical_entries)
-        frozen_instances = {k: frozenset(v) for k, v in lazy_instances.items()}
+        extra: tuple[SequentRule, ...] = ()
+        if charted:
+            _check_charted(rules, lambda n: n in all_atoms, owner)
+            extra = chart_rules(charted)
+            for rule in extra:
+                sources[rule.name] = rule.name
+        # The deduction a refinement is checked against: its rules with the
+        # chart rules of its lexical rules, which a refinement restates or
+        # inherits like rules, and every instance of its entries.
+        checked_atoms = frozenset((*plain_atoms, *((WRAPPER,) if charted else ())))
+        logical = plain.with_(
+            atoms=tuple(checked_atoms),
+            rules=(*rules, *extra),
+            lexicon=tuple((wrap(i) if charted else i).entry() for i in found),
+        )
+        plan = (
+            self._plan(plain, found, rules, extra, charted, owner, normalized)
+            if charted or lazy_any
+            else None
+        )
         if refinement is None or base is None:
-            return _Expanded(
-                declaration=plain,
-                logical=logical,
-                specializations=specializations,
-                lazy_instances=frozen_instances,
-            )
+            return _Expanded(declaration=plain, logical=logical, plan=plan)
         base_expanded = (
             self.expanded(base.name)
             if base_written is not None and uses_lexical_surface(base_written)
@@ -795,29 +647,12 @@ class _Expander:
         base_logical = base_expanded.logical or base
         images = check_restriction(
             refinement,
-            logical_rules,
-            logical_entries,
+            logical.rules,
+            logical.lexicon,
             base_logical,
-            lambda n: n in plain_atoms,
+            lambda n: n in checked_atoms,
             lambda n, a=frozenset(base_logical.atoms): n in a,
             sources,
-        )
-        refinement = refinement.with_(
-            atom_images={
-                **refinement.atom_images,
-                **_placeholder_images(
-                    frozen_instances, base_expanded.lazy_instances, refinement, owner
-                ),
-            }
-        )
-        images.update(
-            _specialized_images(
-                specializations,
-                base_expanded.specializations,
-                images,
-                refinement,
-                owner,
-            )
         )
         refinement = refinement.with_(rule_images=images)
         self.refinements[plain.name] = refinement
@@ -831,8 +666,151 @@ class _Expander:
         return expanded.with_(
             generated=(*transported, *expanded.generated),
             logical=logical,
-            specializations=specializations,
-            lazy_instances=frozen_instances,
+            plan=_inherit_plan(plan, plain) if plan is not None else None,
+        )
+
+    def _plan(
+        self,
+        plain: DeductionDecl,
+        found: Sequence[Instance],
+        rules: Sequence[SequentRule],
+        extra: Sequence[SequentRule],
+        charted: Sequence[ReadRule],
+        owner: str,
+        normalized: bool,
+    ) -> AgendaPlan:
+        """The deduction the agenda engine runs for one with lazy entries or chart rules.
+
+        The plan lists the deduction's entries at the deduction's own
+        positions, so an entry's learned weight has one name in both: a
+        lazily instantiated instance is an entry that stands behind its
+        placeholder and is no axiom. The placeholder entries follow, and
+        the rules specialized to them follow the deduction's rules and the
+        chart rules of its lexical rules.
+
+        Parameters
+        ----------
+        plain : DeductionDecl
+            The expanded deduction.
+        found : Sequence[Instance]
+            Every instance of its entries, in lexicon order.
+        rules : Sequence[SequentRule]
+            Its rules.
+        extra : Sequence[SequentRule]
+            The lift and the chart rules of its chart lexical rules.
+        charted : Sequence[ReadRule]
+            Its lexical rules in chart mode.
+        owner : str
+            The deduction, for diagnostics.
+        normalized : bool
+            Whether it normalizes its weights per left-hand side, so each
+            word of a lazy entry has a placeholder of its own.
+
+        Returns
+        -------
+        AgendaPlan
+            The plan and what its atoms and rules stand for.
+
+        Raises
+        ------
+        LexicalError
+            If a rule would take a placeholder or a wrapped item whole.
+        """
+        lazy = [i for i in found if i.lazy]
+        atoms = frozenset((*plain.atoms, *((WRAPPER,) if charted else ())))
+        if charted and lazy:
+            _check_charted(_unwrapped(charted), lambda n: n in atoms, owner)
+        ordinary = specialize(
+            lazy, rules, lambda n: n in atoms, owner, per_word=normalized
+        )
+        lexical_wrapped = specialize(
+            lazy,
+            [r for r in extra if r.name != LIFT],
+            lambda n: n in atoms,
+            owner,
+            wrapper=WRAPPER,
+            suffix="lazy_lexical",
+            per_word=normalized,
+        )
+        names = dict(zip((id(i) for i in lazy), ordinary.names, strict=True))
+        entries = []
+        positions: dict[tuple[str, str, str], int] = {}
+        for instance in found:
+            item = wrap(instance) if charted else instance
+            if instance.lazy:
+                name = names[id(instance)]
+                positions.setdefault(
+                    (name, instance.word, render(instance.category)), len(entries)
+                )
+                entries.append(item.entry().with_(stands_for=name))
+            else:
+                entries.append(item.entry())
+        entries.extend(
+            (wrap(p) if charted else p).entry() for p in ordinary.placeholders
+        )
+        consumed = {**ordinary.consumed, **lexical_wrapped.consumed}
+        specialized = tuple(
+            rule.with_(
+                weight_source=rule.weight_source.with_(
+                    entries=tuple(
+                        positions[(name, word, render(category))]
+                        for name, word, category in consumed[rule.name]
+                    )
+                )
+            )
+            if normalized and rule.weight_source is not None
+            else rule
+            for rule in (*ordinary.rules, *lexical_wrapped.rules)
+        )
+        placeholders: dict[str, dict[str, tuple[ObjectExpr, int]]] = {}
+        for instance in lazy:
+            name = names[id(instance)]
+            rendered = render(instance.category)
+            placeholders.setdefault(name, {}).setdefault(
+                rendered,
+                (
+                    to_object(instance.category, instance.line, instance.col),
+                    positions[(name, instance.word, rendered)],
+                ),
+            )
+        placeholder_atoms = tuple(
+            getattr(p.category, "head", "") for p in ordinary.placeholders
+        )
+        return AgendaPlan(
+            deduction=plain.with_(
+                atoms=tuple(
+                    dict.fromkeys(
+                        (
+                            *plain.atoms,
+                            *((WRAPPER,) if charted else ()),
+                            *placeholder_atoms,
+                        )
+                    )
+                ),
+                rules=(*rules, *extra, *specialized),
+                lexicon=tuple(entries),
+            ),
+            sources={
+                rule.name: rule.weight_source.rule
+                for rule in specialized
+                if rule.weight_source is not None
+            },
+            instances={
+                rule: {
+                    position: to_object(category, plain.line, plain.col)
+                    for position, category in held.items()
+                }
+                for rule, held in {
+                    **ordinary.instances,
+                    **lexical_wrapped.instances,
+                }.items()
+            },
+            placeholders={
+                name: tuple(held.values()) for name, held in placeholders.items()
+            },
+            wrapper=WRAPPER if charted else "",
+            lift=LIFT if charted else "",
+            lexical=tuple(rule.name for rule in extra if rule.name != LIFT),
         )
 
     def _transport_inherited(
@@ -895,7 +873,6 @@ class _Expander:
         generated: list[Statement] = []
         made: dict[str, str] = {}
         rewritten: list[SequentRule] = []
-        weighted: set[str] = set()
         for rule in plain.rules:
             if rule.name not in inherited:
                 rewritten.append(rule)
@@ -942,8 +919,6 @@ class _Expander:
                     options.append(option.with_(value=OptionName(value=target)))
                     continue
                 options.append(option)
-            if reads:
-                weighted.add(rule.name)
             rewritten.append(
                 rule.with_(
                     options=tuple(options),
@@ -956,15 +931,7 @@ class _Expander:
                     ),
                 )
             )
-        final: list[SequentRule] = []
-        for rule in rewritten:
-            source = rule.weight_source
-            if source is not None and not source.deduction and source.rule in weighted:
-                rule = rule.with_(
-                    weight_source=source.with_(deduction=base.name, images=images)
-                )
-            final.append(rule)
-        return plain.with_(rules=tuple(final)), tuple(generated)
+        return plain.with_(rules=tuple(rewritten)), tuple(generated)
 
     def _ornament(
         self,
@@ -1089,116 +1056,6 @@ class _Expander:
             if isinstance(statement, QiecComputationDecl) and statement.name == method:
                 return True
         return False
-
-
-def _placeholder_images(
-    refined: Mapping[str, frozenset[tuple[str, Term]]],
-    base: Mapping[str, frozenset[tuple[str, Term]]],
-    refinement: Refinement,
-    owner: str,
-) -> dict[str, str]:
-    """The base placeholder each placeholder of a refinement forgets to.
-
-    A placeholder stands for its instances, so it forgets to the base
-    placeholder that stands for their images. When the base instantiates
-    the corresponding entry bounded, no base item stands for the instances
-    at once, and the forgetful map has no image for the placeholder.
-
-    Parameters
-    ----------
-    refined : Mapping[str, frozenset[tuple[str, Term]]]
-        Each placeholder of the refinement and its instances.
-    base : Mapping[str, frozenset[tuple[str, Term]]]
-        Each placeholder of the base and its instances.
-    refinement : Refinement
-        The forgetful map on atoms.
-    owner : str
-        The refinement, for diagnostics.
-
-    Returns
-    -------
-    dict[str, str]
-        Each refined placeholder's image.
-
-    Raises
-    ------
-    LexicalError
-        If no base placeholder stands for a placeholder's instances.
-    """
-    images: dict[str, str] = {}
-    for name, held_instances in sorted(refined.items()):
-        forgotten = {
-            (word, refinement.forget(category)) for word, category in held_instances
-        }
-        candidates = sorted(q for q, held in base.items() if forgotten <= held)
-        if not candidates:
-            word = sorted(held_instances, key=lambda item: item[0])[0][0]
-            raise LexicalError(
-                f"{owner}: instantiates the entry for {word!r} lazily, and "
-                f"{refinement.base!r} instantiates the entry it refines bounded: no "
-                "item of the base stands for the uninstantiated instances at once, "
-                "so the forgetful map has no image for the refinement's placeholder; "
-                "instantiate the two entries alike"
-            )
-        images[name] = candidates[0]
-    return images
-
-
-def _specialized_images(
-    refined: Mapping[str, tuple[str, Mapping[int, Term]]],
-    base: Mapping[str, tuple[str, Mapping[int, Term]]],
-    images: Mapping[str, str],
-    refinement: Refinement,
-    owner: str,
-) -> dict[str, str]:
-    """The base rule each specialized rule of a refinement forgets to.
-
-    A rule specialized at instances forgets to the base's specialization of
-    its source's image at the images of those instances.
-
-    Parameters
-    ----------
-    refined : Mapping[str, tuple[str, Mapping[int, Term]]]
-        Each specialized rule of the refinement, its source, and its
-        instances by position.
-    base : Mapping[str, tuple[str, Mapping[int, Term]]]
-        The same for the base.
-    images : Mapping[str, str]
-        Each refined rule's base rule.
-    refinement : Refinement
-        The forgetful map on atoms.
-    owner : str
-        The refinement, for diagnostics.
-
-    Returns
-    -------
-    dict[str, str]
-        Each specialized rule's base rule.
-
-    Raises
-    ------
-    LexicalError
-        If the base has no such specialization.
-    """
-    found: dict[str, str] = {}
-    for name, (source, at) in refined.items():
-        target = (
-            images.get(source, source),
-            {position: refinement.forget(c) for position, c in at.items()},
-        )
-        matches = [
-            rule
-            for rule, (base_source, held) in sorted(base.items())
-            if (base_source, dict(held)) == target
-        ]
-        if not matches:
-            raise LexicalError(
-                f"{owner}: rule {name!r}, rule {source!r} specialized to lazily "
-                f"instantiated instances, has no counterpart among "
-                f"{refinement.base!r}'s specializations of {target[0]!r}"
-            )
-        found[name] = matches[0]
-    return found
 
 
 _WEIGHTING = frozenset({"learnable", "parent", "bounded", "shared"})
@@ -1416,6 +1273,44 @@ def _erase_features_syntax(term: Term) -> Term:
     return term.with_(args=tuple(_erase_features_syntax(a) for a in term.args))
 
 
+def _inherit_plan(plan: AgendaPlan, plain: DeductionDecl) -> AgendaPlan:
+    """Give a refinement's agenda plan the refinement's inherited rules.
+
+    Each rule of the plan that the refinement has is the refinement's rule,
+    with its transported guard and weight and its reading of the base's
+    weight; a rule the plan specializes from an inherited rule that reads
+    the base's weight reads it too, from the same base and along the same
+    forgetful map.
+
+    Parameters
+    ----------
+    plan : AgendaPlan
+        The refinement's plan, built before its inherited rules were read.
+    plain : DeductionDecl
+        The refinement, its inherited rules rewritten.
+
+    Returns
+    -------
+    AgendaPlan
+        The plan reading the base's weights as the refinement does.
+    """
+    rewritten = {rule.name: rule for rule in plain.rules}
+    rules: list[SequentRule] = []
+    for rule in plan.deduction.rules:
+        if rule.name in rewritten:
+            rules.append(rewritten[rule.name])
+            continue
+        source = rule.weight_source
+        origin = rewritten.get(source.rule) if source is not None else None
+        read = origin.weight_source if origin is not None else None
+        if source is not None and read is not None and read.deduction:
+            rule = rule.with_(
+                weight_source=source.with_(deduction=read.deduction, images=read.images)
+            )
+        rules.append(rule)
+    return plan.with_(deduction=plan.deduction.with_(rules=tuple(rules)))
+
+
 def _unwrapped(charted: Sequence[ReadRule]) -> tuple[SequentRule, ...]:
     """Lexical rules in chart mode read as ordinary rules, for the universe.
 
@@ -1486,59 +1381,6 @@ def _check_charted(
                     rule.line,
                     rule.col,
                 )
-
-
-def _telescope(rule: SequentRule, atoms: frozenset[str]) -> tuple[str, ...]:
-    """A rule's variables in the order its operations take them.
-
-    Parameters
-    ----------
-    rule : SequentRule
-        The rule.
-    atoms : frozenset[str]
-        The deduction's atoms.
-
-    Returns
-    -------
-    tuple[str, ...]
-        Each variable at its first occurrence, premises first, left to right.
-    """
-    order: dict[str, None] = {}
-
-    def walk(term: Term) -> None:
-        if isinstance(term, Variable):
-            order.setdefault(term.name, None)
-            return
-        assert isinstance(term, Node)
-        for argument in term.args:
-            walk(argument)
-
-    for expr in (*rule.premises, rule.conclusion):
-        walk(from_object(expr, lambda n: n in atoms, owner=rule.name))
-    return tuple(order)
-
-
-def _is_start(category: Term, start: str | None) -> bool:
-    """Whether a category is a deduction's start atom.
-
-    Parameters
-    ----------
-    category : Term
-        A ground category.
-    start : str | None
-        The deduction's ``start``, if declared.
-
-    Returns
-    -------
-    bool
-        Whether the category is that atom.
-    """
-    return (
-        start is not None
-        and isinstance(category, Node)
-        and category.head == start
-        and not category.args
-    )
 
 
 def _normalized(declaration: DeductionDecl) -> bool:

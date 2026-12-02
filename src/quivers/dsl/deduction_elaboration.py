@@ -333,12 +333,16 @@ class _Lit(dx.Model):
 
 
 class _Bound(dx.Model):
-    """A bound variable of a logical form, canonically numbered.
+    """A bound variable of a logical form, by de Bruijn index.
+
+    A binder's own slot holds index zero; an occurrence holds the number
+    of binders between it and its own, so a closed term means the same
+    under any binders and alpha-equivalent forms are equal.
 
     Parameters
     ----------
     index
-        The variable's number within its term, from one.
+        The variable's de Bruijn index.
     """
 
     index: int
@@ -428,12 +432,13 @@ class _Rule(QiecModel):
 
     @property
     def weight_source(self) -> SpecializedWeight | None:
-        """The rule a lazily specialized rule reads its weight from.
+        """The base rule a rule a refinement inherits reads its weight from.
 
         Returns
         -------
         SpecializedWeight or None
-            The source rule and the bindings the specialization fixed.
+            The base deduction's rule and the forgetful map, or ``None``
+            for a rule reading its own weight.
         """
         return self.source.weight_source
 
@@ -444,7 +449,7 @@ class _Rule(QiecModel):
         Returns
         -------
         bool
-            Whether it is learnable, has a parent, or is specialized.
+            Whether it is learnable, has a parent, or reads a base rule's.
         """
         return (
             self.learnable or self.parent is not None or self.weight_source is not None
@@ -497,11 +502,6 @@ class _Entry(QiecModel):
         The shared weight families the entry also reads
         (`LexiconEntry.weights`), each one learned weight under the member
         ``family.<F>``.
-    role
-        ``"instance"`` for an instance of a lazily instantiated entry in a
-        normalized grammar, a production and no axiom; ``"placeholder"`` for
-        the entry it stands behind, an axiom and no production; otherwise
-        ``"axiom"``.
     """
 
     word: str
@@ -509,7 +509,6 @@ class _Entry(QiecModel):
     form: Pattern | None = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     learnable: bool
     families: tuple[str, ...] = ()
-    role: Literal["axiom", "instance", "placeholder"] = "axiom"
 
 
 class _Group(QiecModel):
@@ -658,11 +657,6 @@ class _System(QiecModel):
     fresh_cell
         Owned one-element cell.
         The count of fresh locals minted so far.
-    entry_productions_cell
-        Owned one-element cell.
-        For a normalized system, each inline lexicon entry's expanded
-        entries' indices, which a rule specialized to a lazily
-        instantiated entry reads the consumed instance's production by.
     """
 
     decl: DeductionDecl = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
@@ -752,9 +746,6 @@ class _System(QiecModel):
     )
     fresh_cell: list[int] = dx.field(
         default_factory=lambda: [0], opaque=True, extras=OPAQUE_BY_IDENTITY
-    )
-    entry_productions_cell: list[tuple[tuple[int, ...], ...]] = dx.field(
-        default_factory=lambda: [()], opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
     @property
@@ -2281,7 +2272,6 @@ class _DeductionElaboration:
                 )
             system.normalized_cell[0] = True
             system.groups_cell[0] = analysis.groups
-            system.entry_productions_cell[0] = analysis.entries
             system.table.update(
                 {
                     production.key: position
@@ -2589,10 +2579,8 @@ class _DeductionElaboration:
                 bool,
                 tuple[str, ...],
                 tuple[str, ...],
-                Literal["axiom", "instance", "placeholder"],
             ]
         ] = []
-        placeholders = frozenset(e.stands_for for e in declaration.lexicon) - {""}
         for entry in declaration.lexicon:
             learnable = get_option_flag(entry.options, "learnable")
             if isinstance(entry.category, LexiconCategoryFixed):
@@ -2621,17 +2609,9 @@ class _DeductionElaboration:
                 if isinstance(entry.category, LexiconCategoryFixed)
                 else None
             )
-            role: Literal["axiom", "instance", "placeholder"] = (
-                "instance"
-                if entry.stands_for
-                else "placeholder"
-                if fixed is not None
-                and getattr(fixed.category, "name", None) in placeholders
-                else "axiom"
-            )
             for word in entry.words:
                 raw.append(
-                    (word, fixed, entry.lf, learnable, candidates, entry.weights, role)
+                    (word, fixed, entry.lf, learnable, candidates, entry.weights)
                 )
         if declaration.lexicon_from_file is not None:
             learnable = get_option_flag(
@@ -2648,11 +2628,10 @@ class _DeductionElaboration:
                         learnable,
                         (),
                         (),
-                        "axiom",
                     )
                 )
         binders = frozenset(declaration.binders)
-        for word, fixed, form_expr, learnable, candidates, families, role in raw:
+        for word, fixed, form_expr, learnable, candidates, families in raw:
             form = (
                 self._form_pattern(form_expr, atoms, binders, system, declaration)
                 if system.uses_forms_cell[0] and form_expr is not None
@@ -2671,7 +2650,6 @@ class _DeductionElaboration:
                         form=form,
                         learnable=learnable,
                         families=families,
-                        role=role,
                     )
                 )
             else:
@@ -2683,7 +2661,6 @@ class _DeductionElaboration:
                             form=form,
                             learnable=True,
                             families=families,
-                            role=role,
                         )
                     )
         if system.entries:
@@ -2716,8 +2693,8 @@ class _DeductionElaboration:
         Returns
         -------
         Pattern
-            The pattern, with bound variables numbered from one in
-            binding order so alpha-equivalent forms are equal.
+            The pattern, with bound variables by de Bruijn index so
+            alpha-equivalent forms are equal.
 
         Raises
         ------
@@ -2725,20 +2702,19 @@ class _DeductionElaboration:
             If the form uses an expression that is not a constructor
             application, an atom, a bound variable, or an integer.
         """
-        counter = [0]
         presented = system.presentation_cell[0]
         assert presented is not None
         lexical_arities = presented.lexical_arities
 
-        def visit(node: LetExprNode, scope: dict[str, int]) -> Pattern:
+        def visit(node: LetExprNode, scope: tuple[str, ...]) -> Pattern:
             """Convert one subterm.
 
             Parameters
             ----------
             node : LetExprNode
                 The subterm.
-            scope : dict[str, int]
-                The bound variables in scope, by number.
+            scope : tuple[str, ...]
+                The names the binders around it bind, innermost last.
 
             Returns
             -------
@@ -2748,7 +2724,7 @@ class _DeductionElaboration:
             if isinstance(node, LetExprVar):
                 if node.name in scope:
                     self._note_symbol(system, BOUND, 1)
-                    return _Bound(index=scope[node.name])
+                    return _Bound(index=scope[::-1].index(node.name))
                 if node.name in atoms:
                     self._note_atom(system, node.name)
                     return _Atom(name=node.name)
@@ -2783,11 +2759,10 @@ class _DeductionElaboration:
                             "binds a name in its first argument",
                             code="qiec-program",
                         )
-                    counter[0] += 1
-                    inner = {**scope, first.name: counter[0]}
+                    inner = (*scope, first.name)
                     self._note_symbol(system, BOUND, 1)
                     args = (
-                        _Bound(index=counter[0]),
+                        _Bound(index=0),
                         *(visit(item, inner) for item in node.args[1:]),
                     )
                 else:
@@ -2809,7 +2784,7 @@ class _DeductionElaboration:
                 code="qiec-program",
             )
 
-        return visit(expr, {})
+        return visit(expr, ())
 
     def _infer_sorts(self: _Elaborator, system: _System) -> None:
         """Fix each constructor slot's sort from how the system uses it.
@@ -4533,10 +4508,6 @@ class _Context:
             learned log weight of a learnable entry under a log semiring,
             or the unit.
         """
-        if self.system.normalized_cell[0] and entry.role == "placeholder":
-            # The instances' production weights are read by the rules that
-            # consume the placeholder.
-            return then(self.weight_of(None))
         if self.system.normalized_cell[0]:
             return self.production_weight(("lexicon", index), then)
         if not self.system.semiring.log_weights:
@@ -4604,11 +4575,7 @@ class _Context:
         tokens = Local(name="tokens", type=signature.parameters[1])
         entries = self.system.entries
         token = self.system.local("token", STRING)
-        # An instance of a lazily instantiated entry enters the chart
-        # through its placeholder, so it is no axiom.
-        axioms = tuple(
-            index for index, entry in enumerate(entries) if entry.role != "instance"
-        )
+        axioms = tuple(range(len(entries)))
         alternatives = TensorValue(
             items=tuple(_int(index) for index in axioms),
             result_type=tensor_type(INT, (IndexLiteral(value=len(axioms), sort=NAT),)),
@@ -5609,26 +5576,6 @@ class _Context:
                 ),
             )
         if self.system.normalized_cell[0]:
-            specialized = rule.source.weight_source
-            if specialized is not None and not specialized.deduction:
-                # A rule specialized to a lazily instantiated entry stands
-                # for its source rule applied to the instance it consumes.
-                source_rule = next(
-                    item
-                    for item in self.system.rules
-                    if item.source.name == specialized.rule
-                )
-                return self.production_weights(
-                    (
-                        ("rule", source_rule.presented.index),
-                        *(
-                            ("lexicon", index)
-                            for entry in specialized.entries
-                            for index in self.system.entry_productions_cell[0][entry]
-                        ),
-                    ),
-                    then,
-                )
             return self.production_weight(("rule", rule.presented.index), then)
         if self.system.semiring.log_weights and rule.reads_weight:
             return self.rule_weight(rule, index, bindings, then)
@@ -7019,36 +6966,20 @@ class _Context:
             The reads, innermost the continuation.
         """
         positions = set(self.position_variables(rule))
-        # A rule specialized to a lazily instantiated entry reads its
-        # source rule's weight, on the source's bindings: its own and the
-        # ones the specialization fixed. A rule a refinement inherits reads
-        # its base rule's weight, on the forgetful images of its bindings,
-        # under the base's parameter names.
-        specialized = rule.source.weight_source
+        # A rule a refinement inherits reads its base rule's weight, on the
+        # forgetful images of its bindings, under the base's parameter
+        # names.
+        inherited = rule.source.weight_source
         source_system = (
-            self.elaborator._deductions[specialized.deduction]
-            if specialized is not None and specialized.deduction
+            self.elaborator._deductions[inherited.deduction]
+            if inherited is not None and inherited.deduction
             else self.system
         )
         crossing = source_system is not self.system
         by_name = {item.source.name: item for item in source_system.rules}
-        target = by_name[specialized.rule] if specialized is not None else rule
+        target = by_name[inherited.rule] if inherited is not None else rule
         forget = member_name(member_name(self.system.decl.name, "Item"), "forget")
-        presented = self.system.presentation_cell[0]
-        fixed: dict[str, Value] = {}
-        if specialized is not None:
-            assert presented is not None
-            fixed = {
-                binding.name: self.ground(
-                    self.elaborator._term_pattern(
-                        category_term(presented, binding.value), self.system
-                    )
-                )
-                for binding in specialized.bindings
-            }
-        names = sorted(
-            {name for name in bindings if name not in positions} | set(fixed)
-        )
+        names = sorted(name for name in bindings if name not in positions)
 
         def render(
             position: int, rendered: list[Value], then: Callable[[Value], Computation]
@@ -7076,10 +7007,7 @@ class _Context:
                         suffix = self.primitive("concat", suffix, _string("|"))
                     suffix = self.primitive("concat", suffix, part)
                 return then(suffix)
-            name = names[position]
-            value: Value = (
-                fixed[name] if name in fixed else Var(local=bindings[name])
-            )
+            value: Value = Var(local=bindings[names[position]])
             if not crossing:
                 return self.bind(
                     "text",
@@ -7244,58 +7172,9 @@ class _Context:
         Computation
             The reads, innermost the continuation.
         """
-        return self.production_weights((key,), continue_with)
-
-    def production_weights(
-        self,
-        keys: tuple[ProductionKey, ...],
-        continue_with: Callable[[Value], Computation],
-    ) -> Computation:
-        """Read several productions' weights, multiplied, then continue.
-
-        A rule specialized to a lazily instantiated entry reads its source
-        rule's production and the consumed instance's.
-
-        Parameters
-        ----------
-        keys : tuple[ProductionKey, ...]
-            The productions' addresses, at least one.
-        continue_with : Callable[[Value], Computation]
-            What to run with the product, an element of the carrier.
-
-        Returns
-        -------
-        Computation
-            The reads, innermost the continuation.
-        """
-
-        def step(position: int, total: Value | None) -> Computation:
-            """Read the log-probabilities from a production on, summed.
-
-            Parameters
-            ----------
-            position : int
-                The next production.
-            total : Value | None
-                The log-probabilities read so far, summed.
-
-            Returns
-            -------
-            Computation
-                The reads, innermost the continuation.
-            """
-            if position == len(keys):
-                assert total is not None
-                return continue_with(self.weight_of(total))
-            return self.production_log_probability(
-                keys[position],
-                lambda real: step(
-                    position + 1,
-                    real if total is None else self.primitive("add_real", total, real),
-                ),
-            )
-
-        return step(0, None)
+        return self.production_log_probability(
+            key, lambda real: continue_with(self.weight_of(real))
+        )
 
     def production_log_probability(
         self,
