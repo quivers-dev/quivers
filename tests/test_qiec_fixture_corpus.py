@@ -25,10 +25,11 @@ import pytest
 import torch
 
 from quivers.continuous import MonadicProgram
-from quivers.dsl import loads, parse
+from quivers.dsl import loads, lower_flat_to_qiec, parse
+from quivers.dsl.ast_nodes import Module
+from quivers.dsl.modules import interpret_source
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.effects.checked_program import CheckedProgram
 from quivers.qiec import (
     ExecutionFailure,
@@ -140,6 +141,22 @@ def _source(letter: str) -> str:
     return (_FIXTURES / f"{_CORPUS[letter]}.qvr").read_text()
 
 
+def _program(letter: str) -> Module:
+    """A fixture's flat program, its imports interpreted.
+
+    Parameters
+    ----------
+    letter : str
+        The fixture's letter.
+
+    Returns
+    -------
+    Module
+        The flat program of the fixture's module graph.
+    """
+    return interpret_source(_source(letter)).module
+
+
 def _module(letter: str, source: str | None = None) -> QiecModule:
     """A fixture's checked module.
 
@@ -156,8 +173,8 @@ def _module(letter: str, source: str | None = None) -> QiecModule:
         The lowered and validated module.
     """
     text = _source(letter) if source is None else source
-    module = lower_qvr_to_qiec(
-        parse(text), module_name=_CORPUS[letter], file_path=f"{letter}.qvr"
+    module = lower_flat_to_qiec(
+        interpret_source(text), module_name=_CORPUS[letter], file_path=f"{letter}.qvr"
     )
     validate_module(module)
     return module
@@ -282,7 +299,7 @@ def test_fixture_lowers_validates_serializes_and_projects(letter: str) -> None:
 
 @pytest.mark.parametrize("letter", sorted(_CORPUS))
 def test_fixture_transpiles_or_is_refused_under_its_kind(letter: str) -> None:
-    module = parse(_source(letter))
+    module = _program(letter)
     for target in available_targets():
         if target in _ADMITTING[letter]:
             emitted = transpile(module, target=target)
@@ -302,7 +319,7 @@ def test_fixture_emissions_pass_the_target_compilers(
     letter: str, tmp_path: pathlib.Path
 ) -> None:
     """Every emitted program parses under its language's own tool."""
-    module = parse(_source(letter))
+    module = _program(letter)
     for target in sorted(_ADMITTING[letter] & set(_SYNTAX_CHECKS)):
         binary, argv, suffix = _SYNTAX_CHECKS[target]
         require_tool(binary)
@@ -346,7 +363,7 @@ def test_a_recursion_over_vec_refines_the_tail_and_is_called() -> None:
 
 
 def test_a_python_targets_run_the_recursion() -> None:
-    module = parse(_source("A"))
+    module = _program("A")
     for target in ("pyro", "pymc"):
         namespace: dict[str, Callable[[float, float, float], float]] = {}
         exec(transpile(module, target=target).decode("utf-8"), namespace)  # noqa: S102
@@ -453,7 +470,7 @@ def test_c_compiles_to_a_checked_program_that_scores_the_reference() -> None:
 
 @pytest.mark.parametrize("target", ["pyro", "pymc"])
 def test_c_python_targets_score_the_reference_joint(target: str) -> None:
-    module = parse(_source("C"))
+    module = _program("C")
     emitted = transpile(module, target=target)
     for point in _C_POINTS:
         if target == "pyro":
@@ -570,7 +587,7 @@ def test_d_elaborates_the_block_to_an_enumerated_helper() -> None:
 
 @pytest.mark.parametrize("target", ["pyro", "pymc"])
 def test_d_python_targets_score_the_oracle_up_to_a_constant(target: str) -> None:
-    emitted = transpile(parse(_source("D")), target=target)
+    emitted = transpile(_program("D"), target=target)
     offsets: list[float] = []
     for point in _D_POINTS:
         if target == "pyro":
@@ -585,7 +602,7 @@ def test_d_python_targets_score_the_oracle_up_to_a_constant(target: str) -> None
 
 def test_d_stan_lowers_the_marginal_statically() -> None:
     require_tool("stanc")
-    emitted = transpile(parse(_source("D")), target="stan")
+    emitted = transpile(_program("D"), target="stan")
     text = emitted.decode("utf-8")
     assert "log_sum_exp" in text
     completed = subprocess.run(
@@ -659,7 +676,7 @@ def test_e_the_program_adds_the_converted_weight_to_its_score() -> None:
 def test_e_every_target_refuses_the_search() -> None:
     """The deduction's search has no target form, so every target refuses
     the program under the search capability of the deduction's entry."""
-    module = parse(_source("E"))
+    module = _program("E")
     for target in available_targets():
         with pytest.raises(UnsupportedConstruct) as caught:
             transpile(module, target=target)
@@ -719,7 +736,7 @@ def test_f_backpropagates_to_the_decoder_and_matches_the_reference() -> None:
 
 
 def test_f_every_target_refuses_the_network_under_its_kind() -> None:
-    module = parse(_source("F"))
+    module = _program("F")
     for target in available_targets():
         with pytest.raises(UnsupportedConstruct) as caught:
             transpile(module, target=target)
@@ -788,7 +805,7 @@ def test_g_reference_compiled_and_oracle_agree(point: int) -> None:
 
 @pytest.mark.parametrize("target", ["pyro", "pymc"])
 def test_g_python_targets_score_the_oracle(target: str) -> None:
-    emitted = transpile(parse(_source("G")), target=target)
+    emitted = transpile(_program("G"), target=target)
     score = pyro_log_density if target == "pyro" else pymc_log_density
     for point in _G_POINTS:
         assert score(emitted, _G_DATA, point) == pytest.approx(
@@ -798,5 +815,5 @@ def test_g_python_targets_score_the_oracle(target: str) -> None:
 
 def test_g_the_static_targets_state_no_handler() -> None:
     for target in ("stan", "jags", "bugs"):
-        emitted = transpile(parse(_source("G")), target=target).decode()
+        emitted = transpile(_program("G"), target=target).decode()
         assert "resume" not in emitted and "handle" not in emitted
