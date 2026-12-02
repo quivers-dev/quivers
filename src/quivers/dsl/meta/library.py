@@ -12,6 +12,7 @@ from pathlib import Path
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.ast_nodes import Module, Statement
 from quivers.dsl.ast_nodes.qiec import (
     QiecComputationDecl,
@@ -30,7 +31,7 @@ LIBRARY_FILES: tuple[str, ...] = ("prelude.qvr", "deriving.qvr", "ornaments.qvr"
 """The library sources, in the order their declarations enter the meta phase."""
 
 
-class MetaLibrary(dx.Model):
+class MetaLibrary(ValueModel):
     """The parsed meta-phase library.
 
     Parameters
@@ -48,9 +49,9 @@ class MetaLibrary(dx.Model):
         declaration the meta phase generates.
     """
 
-    statements: tuple[Statement, ...] = dx.field(opaque=True)
-    names: frozenset[str] = dx.field(opaque=True)
-    computations: frozenset[str] = dx.field(opaque=True)
+    statements: tuple[Statement, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    names: frozenset[str] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    computations: frozenset[str] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     digest: str
 
 

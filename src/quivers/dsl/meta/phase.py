@@ -34,7 +34,7 @@ import didactic.api as dx
 import torch
 
 import quivers.dsl.qiec_lowering as lowering
-from quivers._values import HeldValue
+from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.dsl.ast_nodes import Module, Statement
 from quivers.dsl.ast_nodes.declarations import DeductionDecl, SyntaxDecl
 from quivers.dsl.ast_nodes.rows import QiecRecordDecl
@@ -132,7 +132,7 @@ _DECLARATION_RESULT = "SynDecl"
 _SEQUENCE = "Seq"
 
 
-class GeneratedDeclaration(dx.Model):
+class GeneratedDeclaration(ValueModel):
     """One declaration the meta phase generated and spliced.
 
     Parameters
@@ -147,7 +147,7 @@ class GeneratedDeclaration(dx.Model):
     """
 
     name: str
-    statement: Statement | TestDecl = dx.field(opaque=True)
+    statement: Statement | TestDecl = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     provenance: MetaProvenance
 
 
@@ -172,7 +172,7 @@ class StaticAssertion(dx.Model):
     holds: bool
 
 
-class MetaExpansion(dx.Model):
+class MetaExpansion(ValueModel):
     """The run-time module that remains once the meta phase has run.
 
     Parameters
@@ -187,7 +187,7 @@ class MetaExpansion(dx.Model):
         Every static assertion, each of which held.
     """
 
-    module: Module = dx.field(opaque=True)
+    module: Module = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     generated: tuple[GeneratedDeclaration, ...] = ()
     assertions: tuple[StaticAssertion, ...] = ()
 
@@ -261,7 +261,7 @@ class _DerivingRequest(dx.Model):
     anchor: int
 
 
-class _Families(dx.Model):
+class _Families(ValueModel):
     """The families of the run-time declarations, for describing them.
 
     Parameters
@@ -276,10 +276,10 @@ class _Families(dx.Model):
     """
 
     families: Mapping[str, tuple[FamilyDecl, tuple[ConstructorDecl, ...]]] = dx.field(
-        opaque=True
+        opaque=True, extras=OPAQUE_BY_VALUE
     )
-    deduction_items: Mapping[str, str] = dx.field(opaque=True)
-    computations: frozenset[str] = dx.field(opaque=True)
+    deduction_items: Mapping[str, str] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    computations: frozenset[str] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
 def has_meta_surface(module: Module) -> bool:
