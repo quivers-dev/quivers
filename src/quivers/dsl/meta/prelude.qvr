@@ -45,6 +45,8 @@ family SynType : Type
     constructor TypeProduct : Seq[SynType] -> SynType
     constructor TypeFunction : SynType * SynType -> SynType
     constructor TypeEffectful : SynType * SynType * SynRow -> SynType
+    constructor TypeFin : SynIndex -> SynType
+    constructor TypeTensor : SynType * Seq[SynType] -> SynType
 
 #! A static argument: a type, or an index term.
 family SynStatic : Type
@@ -66,6 +68,9 @@ family SynValue : Type
     constructor ValueProject : SynValue * Int -> SynValue
     constructor ValueConstruct : String * Seq[SynStatic] * Seq[SynValue] * SynType -> SynValue
     constructor ValueLambda : String * SynValue -> SynValue
+    constructor ValueIndex : SynValue * Seq[SynValue] -> SynValue
+    constructor ValueReduce : String * Seq[SynParam] * SynValue -> SynValue
+    constructor ValueTabulate : Seq[SynParam] * SynValue -> SynValue
 
 #! A pattern of a case branch.
 family SynPattern : Type
@@ -347,6 +352,12 @@ define type_head(t : SynType) : String !{refusal} =
         TypeEffectful(_, _, _) =>
             let refused <- refuse[String]("a function type has no instances")
             return refused
+        TypeFin(_) =>
+            let refused <- refuse[String]("a positional index set has no instances")
+            return refused
+        TypeTensor(_, _) =>
+            let refused <- refuse[String]("a tensor type has no instances")
+            return refused
 
 #! The bracketed static arguments of a type.
 define type_statics(t : SynType) : Seq[SynStatic] !{} =
@@ -401,6 +412,13 @@ define rename_type(t : SynType, olds : Seq[String], news : Seq[String]) : SynTyp
             let parameter2 <- rename_type(parameter, olds, news)
             let result2 <- rename_type(result, olds, news)
             return TypeEffectful(parameter2, result2, row)
+        TypeFin(extent) =>
+            let extent2 <- rename_index(extent, olds, news)
+            return TypeFin(extent2)
+        TypeTensor(element, axes) =>
+            let element2 <- rename_type(element, olds, news)
+            let axes2 <- rename_types(axes, olds, news)
+            return TypeTensor(element2, axes2)
 
 define rename_types(ts : Seq[SynType], olds : Seq[String], news : Seq[String]) : Seq[SynType] !{} =
     case ts

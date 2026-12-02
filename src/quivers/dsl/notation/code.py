@@ -83,6 +83,13 @@ from quivers.dsl.ast_nodes import (
     TestDecl,
     TestExpect,
 )
+from quivers.dsl.ast_nodes.axes import (
+    LetAxisBinder,
+    LetExprReduction,
+    LetExprTabulation,
+    QiecFinType,
+    QiecTensorType,
+)
 from quivers.dsl.ast_nodes.notation import (
     NotationAntiquote,
     NotationGroup,
@@ -365,10 +372,28 @@ class _Writer:
                 "ValueTuple", self.seq(tuple(self.value(i) for i in node.items))
             )
         if isinstance(node, LetExprIndex):
-            (index,) = node.indices
-            if not isinstance(index, LetExprLiteral) or not index.integral:
-                raise self.refuse("a projection by a computed position")
-            return self.node("ValueProject", self.value(node.array), index)
+            match node.indices:
+                case (LetExprLiteral(integral=True) as position,):
+                    return self.node("ValueProject", self.value(node.array), position)
+                case indices:
+                    return self.node(
+                        "ValueIndex",
+                        self.value(node.array),
+                        self.seq(tuple(self.value(index) for index in indices)),
+                    )
+        if isinstance(node, LetExprReduction):
+            return self.node(
+                "ValueReduce",
+                self.string(node.operator),
+                self.axis_binders(node.binders),
+                self.value(node.body),
+            )
+        if isinstance(node, LetExprTabulation):
+            return self.node(
+                "ValueTabulate",
+                self.axis_binders(node.binders),
+                self.value(node.body),
+            )
         if isinstance(node, QiecAnnotatedValue) and isinstance(
             node.value, QiecConstructorValue
         ):
@@ -416,7 +441,35 @@ class _Writer:
                 self.type_(node.result),
                 self.row(node.row),
             )
+        if isinstance(node, QiecFinType):
+            return self.node("TypeFin", self.index(node.extent))
+        if isinstance(node, QiecTensorType):
+            return self.node(
+                "TypeTensor",
+                self.type_(node.element),
+                self.seq(tuple(self.type_(axis) for axis in node.axes)),
+            )
         raise self.refuse(f"the type form {node.kind}")
+
+    def axis_binders(self, binders: tuple[LetAxisBinder, ...]) -> LetExprNode:
+        """Quote the binders of a tabulation or a reduction as parameters.
+
+        Parameters
+        ----------
+        binders : tuple[LetAxisBinder, ...]
+            The binders, each named and typed by its axis.
+
+        Returns
+        -------
+        LetExprNode
+            The ``Seq[SynParam]`` value.
+        """
+        return self.seq(
+            tuple(
+                self.node("Param", self.string(b.name), self.type_(b.axis))
+                for b in binders
+            )
+        )
 
     def row(self, row: QiecEffectRow) -> LetExprNode:
         instances = self.seq(

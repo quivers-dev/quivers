@@ -139,10 +139,55 @@ define eq_fields(instances : Seq[String], names : Seq[String], owner : String, f
             let rest <- eq_fields(instances, names, owner, ftail, xtail, ytail, txtail, tytail)
             let result = "same_" + x
             let then = CompIf(ValueVar(result), rest, CompReturn(ValueBool(false)))
-            let comparison <- apply_instance(instances, "eq", 2, names, owner, field, SeqCons(tx, SeqCons(ty, SeqNil)), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)), result, then)
-            return comparison
+            case tx
+                TypeTensor(element, axes) =>
+                    let same <- tensor_equality(owner, field, element, axes, x, y)
+                    return CompLet(result, same, then)
+                _ =>
+                    let comparison <- apply_instance(instances, "eq", 2, names, owner, field, SeqCons(tx, SeqCons(ty, SeqNil)), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)), result, then)
+                    return comparison
         _ =>
             return CompReturn(ValueBool(true))
+
+#! Two tensors of one type are equal when every pair of entries at the same
+#! element of their axes is: the least of the indicators of entry equality
+#! over every axis element is one. Entries compare with the primitive `==`,
+#! so the element type is `Int`, `Real`, or `Bool`.
+define tensor_equality(owner : String, field : String, element : SynType, axes : Seq[SynType], x : String, y : String) : SynValue !{refusal} =
+    let comparable <- primitive_comparable(element)
+    if comparable then
+        let binders <- axis_binders(x + "_axis", axes, 0)
+        let at <- axis_variables(binders)
+        let entry_equal = ValueBinary("==", ValueIndex(ValueVar(x), at), ValueIndex(ValueVar(y), at))
+        let indicator = ValueCall("select", SeqCons(entry_equal, SeqCons(ValueReal(1.0), SeqCons(ValueReal(0.0), SeqNil))))
+        return ValueBinary("==", ValueReduce("min", binders, indicator), ValueReal(1.0))
+    else
+        let refused <- refuse[SynValue]("field " + field + " of constructor " + owner + " is a tensor whose entries have no primitive equality; only tensors of Int, Real, or Bool derive eq")
+        return refused
+
+define primitive_comparable(t : SynType) : Bool !{} =
+    case t
+        TypeName(name) =>
+            return name == "Int" || name == "Real" || name == "Bool"
+        _ =>
+            return false
+
+#! One binder per axis, each ranging over its axis.
+define axis_binders(prefix : String, axes : Seq[SynType], position : Int) : Seq[SynParam] !{} =
+    case axes
+        SeqNil =>
+            return SeqNil
+        SeqCons(axis, tail) =>
+            let rest <- axis_binders(prefix, tail, position + 1)
+            return SeqCons(Param(prefix + string(position), axis), rest)
+
+define axis_variables(binders : Seq[SynParam]) : Seq[SynValue] !{} =
+    case binders
+        SeqNil =>
+            return SeqNil
+        SeqCons(Param(name, _), tail) =>
+            let rest <- axis_variables(tail)
+            return SeqCons(ValueVar(name), rest)
 
 # ----------------------------------------------------------------------
 # Ord: lexicographic order, `F.ord(x, y) : Int`
@@ -451,6 +496,13 @@ define type_mentions(t : SynType, name : String) : Bool !{} =
             let left <- type_mentions(parameter, name)
             let right <- type_mentions(result, name)
             return left || right
+        TypeFin(extent) =>
+            let found <- indices_mention(SeqCons(extent, SeqNil), name)
+            return found
+        TypeTensor(element, axes) =>
+            let in_element <- type_mentions(element, name)
+            let in_axes <- types_mention(axes, name)
+            return in_element || in_axes
 
 define types_mention(ts : Seq[SynType], name : String) : Bool !{} =
     case ts

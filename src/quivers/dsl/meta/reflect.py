@@ -35,6 +35,13 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprUnit,
     LetExprVar,
 )
+from quivers.dsl.ast_nodes.axes import (
+    LetAxisBinder,
+    LetExprReduction,
+    LetExprTabulation,
+    QiecFinType,
+    QiecTensorType,
+)
 from quivers.dsl.ast_nodes.qiec import (
     QiecAnnotatedValue,
     QiecBindComputation,
@@ -112,11 +119,13 @@ from quivers.qiec.types import (
     IndexVariable,
     ShapeIndex,
     StaticArgument,
+    AxisExtent,
     TypeApplication,
     TypeExpr,
     TypeVariable,
     product_type,
 )
+from quivers.qiec.canonical import TENSOR_CONSTRUCTOR
 
 
 class ReflectionError(ValueError):
@@ -376,6 +385,11 @@ def syn_type_of_kernel(universe: MetaUniverse, type_: TypeExpr) -> RuntimeConstr
             )
         quoted_row = universe.make("RowOpen", (universe.strings(()), row.tail.name))
         return universe.make("TypeEffectful", (parameter, result, quoted_row))
+    if (
+        isinstance(type_, TypeApplication)
+        and type_.constructor.id == TENSOR_CONSTRUCTOR.id
+    ):
+        return _syn_tensor_of_kernel(universe, type_)
     if isinstance(type_, TypeApplication):
         constructor = type_.constructor
         components = tuple(
@@ -420,6 +434,56 @@ def syn_type_of_kernel(universe: MetaUniverse, type_: TypeExpr) -> RuntimeConstr
             ),
         )
     raise ReflectionError(f"type {type_!r} has no quoted form")
+
+
+def _syn_tensor_of_kernel(
+    universe: MetaUniverse, type_: TypeApplication
+) -> RuntimeConstructor:
+    """Quote a checked tensor type as ``TypeTensor``.
+
+    Each dimension becomes an axis: a dimension named by a finite type or
+    index sort is that type, and a positional one is ``Fin n``.
+
+    Parameters
+    ----------
+    universe : MetaUniverse
+        The meta universe.
+    type_ : TypeApplication
+        ``Tensor[element](shape)``.
+
+    Returns
+    -------
+    RuntimeConstructor
+        ``TypeTensor(element, axes)``.
+
+    Raises
+    ------
+    ReflectionError
+        If the shape is not a list of dimensions.
+    """
+    element, shape = type_.arguments
+    if not isinstance(shape, ShapeIndex):
+        raise ReflectionError(f"a tensor of shape {shape!r} has no quoted form")
+    axes: list[RuntimeConstructor] = []
+    for dimension in shape.dimensions:
+        if isinstance(dimension, AxisExtent):
+            axis = dimension.axis
+            axes.append(
+                universe.make("TypeName", (axis.name,))
+                if isinstance(axis, UserIndexSort)
+                else syn_type_of_kernel(universe, axis)
+            )
+        else:
+            axes.append(
+                universe.make("TypeFin", (_syn_index_of_kernel(universe, dimension),))
+            )
+    return universe.make(
+        "TypeTensor",
+        (
+            syn_type_of_kernel(universe, _as_type(element)),
+            universe.seq(tuple(axes), universe.family_type("SynType")),
+        ),
+    )
 
 
 def _syn_static_of_kernel(
@@ -602,6 +666,19 @@ def syn_type(universe: MetaUniverse, type_: QiecTypeExpr) -> RuntimeConstructor:
             else universe.make("RowOpen", (entries, type_.row.tail))
         )
         return universe.make("TypeEffectful", (parameter, result, quoted_row))
+    if isinstance(type_, QiecFinType):
+        return universe.make("TypeFin", (_syn_index(universe, type_.extent),))
+    if isinstance(type_, QiecTensorType):
+        return universe.make(
+            "TypeTensor",
+            (
+                syn_type(universe, type_.element),
+                universe.seq(
+                    tuple(syn_type(universe, axis) for axis in type_.axes),
+                    universe.family_type("SynType"),
+                ),
+            ),
+        )
     raise ReflectionError(f"type {type_!r} has no quoted form")
 
 
@@ -1078,6 +1155,23 @@ class _Reader:
                 line=self.line,
                 col=self.col,
             )
+        if name == "TypeFin":
+            return QiecFinType(
+                extent=self.index(fields[0]), line=self.line, col=self.col
+            )
+        if name == "TypeTensor":
+            element = self.type_(fields[0])
+            axes = tuple(self.type_(axis) for axis in self.seq(fields[1]))
+            if isinstance(element, QiecTypeName):
+                return QiecTypeApplication(
+                    constructor=element.name,
+                    static_arguments=axes,
+                    line=self.line,
+                    col=self.col,
+                )
+            return QiecTensorType(
+                element=element, axes=axes, line=self.line, col=self.col
+            )
         raise ReflectionError(f"{name} is not a type")
 
     def static(self, value: object) -> QiecStaticArgument:
@@ -1220,7 +1314,52 @@ class _Reader:
                 line=self.line,
                 col=self.col,
             )
+        if name == "ValueIndex":
+            return LetExprIndex(
+                array=self.value(fields[0]),
+                indices=tuple(self.value(item) for item in self.seq(fields[1])),
+                line=self.line,
+                col=self.col,
+            )
+        if name == "ValueReduce":
+            return LetExprReduction(
+                operator=read_string(fields[0]),
+                binders=self.axis_binders(fields[1]),
+                body=self.value(fields[2]),
+                line=self.line,
+                col=self.col,
+            )
+        if name == "ValueTabulate":
+            return LetExprTabulation(
+                binders=self.axis_binders(fields[0]),
+                body=self.value(fields[1]),
+                line=self.line,
+                col=self.col,
+            )
         raise ReflectionError(f"{name} is not a value")
+
+    def axis_binders(self, value: object) -> tuple[LetAxisBinder, ...]:
+        """Read the binders of a tabulation or a reduction.
+
+        Parameters
+        ----------
+        value : object
+            A ``Seq[SynParam]``, each binder named and typed by its axis.
+
+        Returns
+        -------
+        tuple[LetAxisBinder, ...]
+            The binders.
+        """
+        return tuple(
+            LetAxisBinder(
+                name=parameter.name,
+                axis=parameter.type_expr,
+                line=self.line,
+                col=self.col,
+            )
+            for parameter in (self.parameter(item) for item in self.seq(value))
+        )
 
     def pattern(self, value: object) -> QiecPattern:
         """Read one ``SynPattern``.
