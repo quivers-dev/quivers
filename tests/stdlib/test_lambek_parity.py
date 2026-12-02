@@ -115,8 +115,13 @@ SENTENCES = (
 MACHINE_SENTENCES = tuple(
     sentence for sentence in SENTENCES if len(sentence.split()) <= 5
 )
-"""The sentences the reference machine runs: its run time grows steeply with
-the sentence's length, and one of seven words takes minutes there."""
+"""The sentences the reference machine runs in the default tier."""
+
+LONG_SENTENCES = tuple(sentence for sentence in SENTENCES if len(sentence.split()) > 5)
+"""The sentences the reference machine runs in the slow tier. Its run time on
+this grammar grows steeply with the sentence's length (measured: 0.5 s at four
+words, 4.5 s at five, 20 s at six, 154 s at seven), so they are checked in
+the slow tier rather than dropped."""
 
 
 def _result_first(category: object) -> object:
@@ -168,18 +173,31 @@ def test_the_compiled_charts_are_the_gallery_charts(
         )
 
 
-def test_the_reference_machine_gives_the_gallery_goal_weights(
-    pair: tuple[Program, Program],
-) -> None:
+def _machine_parity(pair: tuple[Program, Program], sentences: tuple[str, ...]) -> None:
+    """Both grammars' goal weights on the reference machine agree on each sentence."""
     gallery, library = pair
     assert gallery.qiec is not None and library.qiec is not None
-    for sentence in MACHINE_SENTENCES:
+    for sentence in sentences:
         words = sentence.split(" ")
         expected = run_deduction(gallery.qiec, "Lambek", tokens=words).weight
         actual = run_deduction(library.qiec, "Lambek", tokens=words).weight
         assert isinstance(expected, torch.Tensor | float | int)
         assert isinstance(actual, torch.Tensor | float | int)
         assert float(actual) == float(expected), sentence
+
+
+def test_the_reference_machine_gives_the_gallery_goal_weights(
+    pair: tuple[Program, Program],
+) -> None:
+    _machine_parity(pair, MACHINE_SENTENCES)
+
+
+@pytest.mark.slow
+def test_the_reference_machine_gives_the_gallery_goal_weights_on_long_sentences(
+    pair: tuple[Program, Program],
+) -> None:
+    assert len(LONG_SENTENCES) == 3
+    _machine_parity(pair, LONG_SENTENCES)
 
 
 def test_the_proof_counts_are_the_gallery_counts() -> None:
