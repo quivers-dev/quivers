@@ -72,14 +72,14 @@ define inner[G : Type](body : {_PROOF}[Real, {_FRAME}[G, Real]] * G) : Real !{{}
     return left + 2.0 * right
 
 define evaluate() : Real !{{}} =
-    let first = construct {_PREFIX}Here_Expr[Real, {_EMPTY}]() as {_MEMBER}[Real, {_ONE}]
-    let older = construct {_PREFIX}There_Expr_Expr[Real, {_ONE}](first) as {_MEMBER}[Real, {_TWO}]
-    let recent = construct {_PREFIX}Here_Expr[Real, {_ONE}]() as {_MEMBER}[Real, {_TWO}]
-    let x = construct {_PREFIX}Hypothesis_Expr[Real, {_TWO}](older) as {_PROOF}[Real, {_TWO}]
-    let y = construct {_PREFIX}Hypothesis_Expr[Real, {_TWO}](recent) as {_PROOF}[Real, {_TWO}]
-    let body = construct {_PREFIX}Rule_Pair[Real, {_TWO}](x, y) as {_PROOF}[Real, {_TWO}]
-    let inner = construct {_PREFIX}Rule_Inner[Real, {_ONE}](body) as {_PROOF}[Real, {_ONE}]
-    let proof = construct {_PREFIX}Rule_Outer[Real, {_EMPTY}](inner) as {_PROOF}[Real, {_EMPTY}]
+    let first = ({_PREFIX}Here_Expr[Real, {_EMPTY}]() : {_MEMBER}[Real, {_ONE}])
+    let older = ({_PREFIX}There_Expr_Expr[Real, {_ONE}](first) : {_MEMBER}[Real, {_TWO}])
+    let recent = ({_PREFIX}Here_Expr[Real, {_ONE}]() : {_MEMBER}[Real, {_TWO}])
+    let x = ({_PREFIX}Hypothesis_Expr[Real, {_TWO}](older) : {_PROOF}[Real, {_TWO}])
+    let y = ({_PREFIX}Hypothesis_Expr[Real, {_TWO}](recent) : {_PROOF}[Real, {_TWO}])
+    let body = ({_PREFIX}Rule_Pair[Real, {_TWO}](x, y) : {_PROOF}[Real, {_TWO}])
+    let inner = ({_PREFIX}Rule_Inner[Real, {_ONE}](body) : {_PROOF}[Real, {_ONE}])
+    let proof = ({_PREFIX}Rule_Outer[Real, {_EMPTY}](inner) : {_PROOF}[Real, {_EMPTY}])
     meaning(proof)
 """
 
@@ -112,7 +112,7 @@ def test_authored_scope_runs_through_the_checked_entry_and_serialization() -> No
         ("inner", "meaning.apply_Inner_0", ("G",), 2),
     ]
 
-    shadowed = loads(SOURCE.replace("(older) as", "(recent) as"))
+    shadowed = loads(SOURCE.replace("(older) :", "(recent) :"))
     assert float(shadowed.run("evaluate").value) != expected
 
 
@@ -144,8 +144,8 @@ def test_source_scope_rejects_incorrect_operation_argument() -> None:
 
 def test_source_scope_rejects_a_witness_at_another_context() -> None:
     wrong = SOURCE.replace(
-        f"Here_Expr[Real, {_ONE}]() as {_MEMBER}[Real, {_TWO}]",
-        f"Here_Expr[Real, {_EMPTY}]() as {_MEMBER}[Real, {_TWO}]",
+        f"Here_Expr[Real, {_ONE}]() : {_MEMBER}[Real, {_TWO}]",
+        f"Here_Expr[Real, {_EMPTY}]() : {_MEMBER}[Real, {_TWO}]",
         1,
     )
     with pytest.raises(QiecDiagnosticError, match="constructor"):

@@ -6,7 +6,7 @@ import didactic.api as dx
 import pytest
 import torch
 
-from quivers.dsl import CompileError, loads as load_source
+from quivers.dsl import loads as load_source
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.parser import parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -201,7 +201,7 @@ def test_an_authored_nullable_grammar_uses_the_same_checked_query() -> None:
     )
 
     invalid = source.replace("span(0, 0, E, lex)\n", "span(I, I, E, lex)\n", 1)
-    with pytest.raises(CompileError, match="which no premise binds"):
+    with pytest.raises(QiecDiagnosticError, match="which no premise binds"):
         load_source(invalid + "\n" + PROGRAM)
     with pytest.raises(QiecDiagnosticError, match="which no premise binds"):
         lower_qvr_to_qiec(parse(invalid + "\n" + PROGRAM))
