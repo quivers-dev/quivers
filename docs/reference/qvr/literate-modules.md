@@ -33,10 +33,18 @@ line, and an edit to the prose changes no declaration and no [content
 hash](../../semantics/content-identity.md).
 
 Unmarked blocks, and blocks marked `<!-- compile: cumulative -->` or
-`<!-- compile: qiec-cumulative -->` on the line before the fence, are code. A block marked
-`<!-- compile: false -->` is an illustrative fragment, and one marked `standalone` or `qiec` is a
-separate example; neither is code of the module. A block whose body includes a corpus file with
-`--8<--` shows that file and is not code either; import the file's module to use it.
+`<!-- compile: qiec-cumulative -->` on the line before the fence, are code. The other markers
+make a block something other than code of the module:
+
+| Marker | The block is | The documentation gate |
+| --- | --- | --- |
+| `standalone`, `qiec` | a separate module | compiles it (`qiec` also lowers it through QIEC) |
+| `file PATH` | the file `PATH` of the document's package | writes every file block below one root and checks each file as `qvr check` does, so the files may import each other, declare holes, and link them |
+| `refused "TEXT"` | a module shown for its diagnostic | requires the compiler to refuse it with a message containing `TEXT` |
+| `false, because REASON` | an illustrative fragment | requires the reason, which says why the fragment cannot be a module |
+
+A block whose body includes a corpus file with `--8<--` shows that file and is not code either;
+import the file's module to use it.
 
 A module path names a `.qvr.md` file as it names a `.qvr` file: `pkg.arith` is
 `<root>/pkg/arith.qvr` or `<root>/pkg/arith.qvr.md`. A root that provides both is refused as

@@ -6,11 +6,22 @@ possibly indented inside a tabbed section, and closes with three backticks at
 the same indentation. An HTML comment on the line before the opening fence
 sets the block's compile mode:
 
-* ``<!-- compile: false -->``: an illustrative fragment, not code.
+* ``<!-- compile: false, because REASON -->``: an illustrative fragment,
+  not code. The reason says why the fragment cannot be a module (a lone
+  statement shown outside the declaration that would hold it, say); the
+  documentation gate requires one on every such fragment.
 * ``<!-- compile: cumulative -->`` and ``<!-- compile: qiec-cumulative -->``:
   the block continues every earlier cumulative block of the document.
 * ``<!-- compile: qiec -->``, ``<!-- compile: standalone -->``: a complete
   module on its own.
+* ``<!-- compile: refused "TEXT" -->``: a complete module that is refused,
+  shown to illustrate a diagnostic. The documentation gate compiles it and
+  requires an error whose message contains ``TEXT``.
+* ``<!-- compile: file PATH -->``: the file ``PATH`` (``sigs.qvr``,
+  ``worlds/boolean.qvr``) of the document's package. A document's file
+  blocks are the modules of one package, and each is checked as a module of
+  that package, so the blocks may import each other, declare holes, and
+  link them.
 * no marker: a complete module on its own in an ordinary document; in a
   literate ``.qvr.md`` module, part of the module the document tangles to,
   so the mode is ``cumulative``.
@@ -39,15 +50,29 @@ FENCE = re.compile(
 """A fenced QVR block: its indentation, whether it is an example, and its body."""
 
 MARKER = re.compile(
-    r"<!--\s*compile:\s*(false|standalone|cumulative|qiec|qiec-cumulative)\s*-->"
+    r"<!--\s*compile:\s*"
+    r"(?:(false|standalone|cumulative|qiec|qiec-cumulative)"
+    r"|file\s+(?P<path>[A-Za-z0-9_][A-Za-z0-9_./-]*\.qvr)"
+    r'|refused\s+"(?P<refusal>[^"]+)")'
+    r"(?:\s*,\s*because\s+(?P<reason>.*?))?\s*-->"
 )
-"""The compile-mode marker on the line before a fence."""
+"""The compile-mode marker on the line before a fence: a mode, ``file`` and
+the package path of the file the block is, or ``refused`` and the text its
+diagnostic contains, with the reason a ``false`` marker gives after
+``because``."""
 
 INCLUDE = re.compile(r'--8<-- "(docs/examples/[a-zA-Z0-9_/-]+\.qvr)"')
 """A block whose whole body includes a corpus file."""
 
 type Mode = Literal[
-    "false", "standalone", "cumulative", "qiec", "qiec-cumulative", "example"
+    "false",
+    "standalone",
+    "cumulative",
+    "qiec",
+    "qiec-cumulative",
+    "example",
+    "file",
+    "refused",
 ]
 """A block's compile mode."""
 
@@ -82,6 +107,12 @@ class FencedBlock(dx.Model):
         The body with the indentation removed.
     include : str
         The included corpus path, or empty.
+    reason : str
+        The reason its ``compile: false`` marker gives, or empty.
+    path : str
+        The package path of a ``file`` block, or empty.
+    refusal : str
+        The text a ``refused`` block's diagnostic contains, or empty.
     """
 
     line: int
@@ -91,6 +122,9 @@ class FencedBlock(dx.Model):
     end: int
     body: str
     include: str = ""
+    reason: str = ""
+    path: str = ""
+    refusal: str = ""
 
     @property
     def first_body_line(self) -> int:
@@ -152,6 +186,11 @@ def indent_body(indent: str, body: str) -> str:
     )
 
 
+def _marker_match(text: str, fence_start: int) -> re.Match[str] | None:
+    line_start = text.rfind("\n", 0, max(fence_start - 1, 0))
+    return MARKER.search(text[line_start + 1 : fence_start].strip())
+
+
 def marker_before(text: str, fence_start: int) -> Mode | None:
     """The compile-mode marker on the line before a fence, if any.
 
@@ -167,12 +206,74 @@ def marker_before(text: str, fence_start: int) -> Mode | None:
     Mode | None
         The marked mode, or None for an unmarked block.
     """
-    line_start = text.rfind("\n", 0, max(fence_start - 1, 0))
-    previous = text[line_start + 1 : fence_start].strip()
-    match = MARKER.search(previous)
+    match = _marker_match(text, fence_start)
     if match is None:
         return None
+    if match.group("path") is not None:
+        return "file"
+    if match.group("refusal") is not None:
+        return "refused"
     return next(mode for mode in _MARKED if mode == match.group(1))
+
+
+def marker_refusal_before(text: str, fence_start: int) -> str:
+    """The diagnostic text a ``refused`` marker before a fence names.
+
+    Parameters
+    ----------
+    text : str
+        The document.
+    fence_start : int
+        The offset of the fence's line.
+
+    Returns
+    -------
+    str
+        The text, or empty when the block is not marked ``refused``.
+    """
+    match = _marker_match(text, fence_start)
+    return "" if match is None else match.group("refusal") or ""
+
+
+def marker_path_before(text: str, fence_start: int) -> str:
+    """The package path a ``file`` marker before a fence names.
+
+    Parameters
+    ----------
+    text : str
+        The document.
+    fence_start : int
+        The offset of the fence's line.
+
+    Returns
+    -------
+    str
+        The path, or empty when the block is not marked ``file``.
+    """
+    match = _marker_match(text, fence_start)
+    return "" if match is None else match.group("path") or ""
+
+
+def marker_reason_before(text: str, fence_start: int) -> str:
+    """The reason a ``compile: false`` marker before a fence gives.
+
+    Parameters
+    ----------
+    text : str
+        The document.
+    fence_start : int
+        The offset of the fence's line.
+
+    Returns
+    -------
+    str
+        The text after ``because`` in a ``false`` marker, or empty when the
+        block is unmarked, marked with another mode, or gives no reason.
+    """
+    match = _marker_match(text, fence_start)
+    if match is None or match.group(1) != "false":
+        return ""
+    return (match.group("reason") or "").strip()
 
 
 def scan_blocks(text: str, *, literate: bool) -> tuple[FencedBlock, ...]:
@@ -211,6 +312,13 @@ def scan_blocks(text: str, *, literate: bool) -> tuple[FencedBlock, ...]:
                 end=match.end("body"),
                 body=body,
                 include="" if include is None else include.group(1),
+                reason=marker_reason_before(text, match.start())
+                if mode == "false"
+                else "",
+                path=marker_path_before(text, match.start()) if mode == "file" else "",
+                refusal=marker_refusal_before(text, match.start())
+                if mode == "refused"
+                else "",
             )
         )
     return tuple(blocks)
@@ -226,5 +334,8 @@ __all__ = [
     "dedent",
     "indent_body",
     "marker_before",
+    "marker_path_before",
+    "marker_refusal_before",
+    "marker_reason_before",
     "scan_blocks",
 ]

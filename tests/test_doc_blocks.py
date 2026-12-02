@@ -9,14 +9,21 @@ the modules it contains (`quivers.literate.document_units`). An uppercase
 closest available syntax-highlighting fallback for QVR. An HTML comment on
 the line before a fence sets the block's *compile mode*:
 
-* ``<!-- compile: false -->``      : not code; the block is illustrative
-  prose (e.g. a bind step shown outside any program body).
+* ``<!-- compile: false, because REASON -->`` : not code; the block is an
+  illustrative fragment (e.g. a bind step shown outside any program body),
+  and the marker says why it cannot be a module.
 * ``<!-- compile: cumulative -->`` : the block continues the document's
   earlier cumulative blocks. The document's cumulative blocks are one
   module, its tangle. Use when a guide walks the reader through one model
   in incrementally elaborated fragments.
 * ``<!-- compile: qiec -->``       : the block is a module of its own,
   lowered through the exact QVR to QIEC route.
+* ``<!-- compile: file PATH -->``  : the block is the file ``PATH`` of the
+  document's package; the document's file blocks are written below one
+  root and each is checked as ``qvr check`` checks a file.
+* ``<!-- compile: refused "TEXT" -->`` : the block is a module shown for the
+  diagnostic it is refused with; it must be refused, with a message that
+  contains ``TEXT``.
 * ``<!-- compile: qiec-cumulative -->`` : a cumulative block whose module
   is also lowered through the QIEC route.
 * (no marker)                      : ``standalone``: the block is a module of
@@ -27,7 +34,9 @@ the line before a fence sets the block's *compile mode*:
 
 Every unit keeps its blocks on their document lines, so a failure names the
 document's line. `test_the_document_gate_covers_every_block` pins that the
-units cover exactly the blocks that the per-block gate compiled.
+units cover exactly the blocks that the per-block gate compiled. The
+```` ```qvr example ```` fences of a literate document are tests of its
+module, and `test_literate_document_examples_pass` runs them.
 
 Python blocks
 -------------
@@ -63,7 +72,9 @@ from pathlib import Path
 import pytest
 
 from quivers.dsl.literate import is_literate_path
+from quivers.dsl.literate.blocks import marker_before
 from quivers.literate import DocumentUnit, check_document, compile_unit, document_units
+from quivers.testing import run_module
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DOC_ROOTS = (_REPO_ROOT / "docs", _REPO_ROOT / "README.md")
@@ -96,19 +107,12 @@ def _dedent_fence_body(indent: str, body: str) -> str:
     return "".join(out_lines)
 
 
-_QVR_MARKER_RE = re.compile(
-    r"<!--\s*compile:\s*"
-    r"(false|standalone|cumulative|qiec|qiec-cumulative)\s*-->"
-)
 _PY_MARKER_RE = re.compile(r"<!--\s*python:\s*(skip|run)\s*-->")
 
 
 def _qvr_marker_before(text: str, fence_start: int) -> str:
     """Return the compile-mode marker on the line preceding ``fence_start``."""
-    line_start = text.rfind("\n", 0, fence_start - 1)
-    prev_line = text[line_start + 1 : fence_start].strip()
-    m = _QVR_MARKER_RE.search(prev_line)
-    return m.group(1) if m else "standalone"
+    return marker_before(text, fence_start) or "standalone"
 
 
 def _py_marker_before(text: str, fence_start: int, *, default: str = "run") -> str:
@@ -207,6 +211,24 @@ def test_the_document_gate_covers_every_block() -> None:
     covered = {(path, line) for path, unit in _UNITS for line in unit.blocks}
     assert covered == _per_block_gate_lines()
     assert len(covered) > 250
+
+
+@pytest.mark.parametrize(
+    "document",
+    _LITERATE,
+    ids=[str(md.relative_to(_REPO_ROOT)) for md in _LITERATE],
+)
+def test_literate_document_examples_pass(document: Path) -> None:
+    """Every example fence of a literate document passes as a test of its
+    module."""
+    report = run_module(document)
+    assert not report.error, report.error
+    failures = [
+        f"{document.relative_to(_REPO_ROOT)}:{result.line}: {result.message}"
+        for result in report.results
+        if result.status != "passed"
+    ]
+    assert not failures, "\n".join(failures)
 
 
 def test_literate_documents_check() -> None:

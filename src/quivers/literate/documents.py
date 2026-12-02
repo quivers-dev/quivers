@@ -11,6 +11,11 @@ modules it contains, as `document_units` reads them from its fenced blocks
   an ordinary document, is a module of its own;
 * a block that includes a corpus file compiles that file, its imports
   found as that file's own package finds them;
+* the blocks marked ``file PATH`` are the files of one package, written
+  to their paths below a fresh root and each checked as a module of that
+  package, the way ``qvr check`` checks a file;
+* a block marked ``refused "TEXT"`` is a module that must be refused, with
+  a diagnostic whose message contains ``TEXT``;
 * ``compile: false`` fragments and example fences are not modules (an
   example is a test of the document's module, run by ``qvr test``).
 
@@ -24,19 +29,36 @@ its flat program lowered through the exact QVR to QIEC route.
 from __future__ import annotations
 
 from pathlib import Path
+import tempfile
 from typing import Literal
 
 import didactic.api as dx
 
-from quivers.dsl import loads, lower_flat_to_qiec
+from quivers.dsl import Compiler, check_module_language, loads, lower_flat_to_qiec
 from quivers.dsl.literate.blocks import CUMULATIVE_MODES, FencedBlock, scan_blocks
 from quivers.dsl.literate.tangle import is_literate_path, module_stem
-from quivers.dsl.modules import interpret_source
+from quivers.dsl.modules import interpret, interpret_source, load_file_graph
 from quivers.packages.manifest import find_package_root, read_manifest
 
-type UnitRoute = Literal["module", "qiec"]
-"""How a unit is compiled: as a module through the categorical compiler, or
-lowered through the exact QVR to QIEC route."""
+type UnitRoute = Literal["module", "qiec", "package", "refused"]
+"""How a unit is compiled: as a module through the categorical compiler,
+lowered through the exact QVR to QIEC route, as the files of a package, or
+as a module the compiler must refuse."""
+
+
+class PackageFile(dx.Model):
+    """One file of a document's package.
+
+    Parameters
+    ----------
+    path : str
+        Its path below the package root, such as ``worlds/boolean.qvr``.
+    source : str
+        Its source, with its block's lines on their document lines.
+    """
+
+    path: str
+    source: str
 
 
 class DocumentUnit(dx.Model):
@@ -56,6 +78,10 @@ class DocumentUnit(dx.Model):
         The unit's QVR source.
     include : str
         The corpus file an include block compiles, or empty.
+    files : tuple[PackageFile, ...]
+        The files of a package unit, or empty.
+    refusal : str
+        The text the diagnostic of a refused unit contains, or empty.
     """
 
     document: str
@@ -64,6 +90,8 @@ class DocumentUnit(dx.Model):
     routes: tuple[UnitRoute, ...]
     source: str
     include: str = ""
+    files: tuple[PackageFile, ...] = ()
+    refusal: str = ""
 
     @property
     def label(self) -> str:
@@ -132,6 +160,8 @@ def _import_root(unit: DocumentUnit) -> Path:
 
 
 def _route(mode: str) -> UnitRoute:
+    if mode == "refused":
+        return "refused"
     return "qiec" if mode in ("qiec", "qiec-cumulative") else "module"
 
 
@@ -152,12 +182,15 @@ def document_units(
     -------
     tuple[DocumentUnit, ...]
         Its cumulative module first (when it has cumulative blocks), then
-        its other units in document order.
+        its package (when it has file blocks), then its other units in
+        document order.
 
     Raises
     ------
     OSError
         If the document or an included file cannot be read.
+    ValueError
+        If two file blocks name one path.
     """
     document = Path(path)
     if text is None:
@@ -190,8 +223,31 @@ def document_units(
                 source=source,
             )
         )
+    package = tuple(block for block in blocks if block.mode == "file")
+    if package:
+        paths = [block.path for block in package]
+        repeated = sorted({path for path in paths if paths.count(path) > 1})
+        if repeated:
+            raise ValueError(
+                f"{label}: file blocks name one path twice: {', '.join(repeated)}"
+            )
+        units.append(
+            DocumentUnit(
+                document=label,
+                line=package[0].line,
+                blocks=tuple(block.line for block in package),
+                routes=("package",),
+                source="",
+                files=tuple(
+                    PackageFile(
+                        path=block.path, source=_line_preserving(text, (block,))
+                    )
+                    for block in package
+                ),
+            )
+        )
     for block in blocks:
-        if block.mode in CUMULATIVE_MODES or block.mode in ("false", "example"):
+        if block.mode in CUMULATIVE_MODES or block.mode in ("false", "example", "file"):
             continue
         units.append(
             DocumentUnit(
@@ -203,6 +259,7 @@ def document_units(
                 if block.include
                 else _line_preserving(text, (block,)),
                 include=block.include,
+                refusal=block.refusal,
             )
         )
     return tuple(units)
@@ -210,6 +267,84 @@ def document_units(
 
 class DocumentError(ValueError):
     """A unit of a document that does not compile, located at its document."""
+
+
+class _NotRefused(Exception):
+    """A unit marked refused that the compiler accepted."""
+
+
+def _check_refused(unit: DocumentUnit, root: Path) -> None:
+    """Compile a unit that must be refused, and check its diagnostic.
+
+    Parameters
+    ----------
+    unit : DocumentUnit
+        A unit whose route is ``refused``.
+    root : Path
+        The directory its imports are found below.
+
+    Raises
+    ------
+    _NotRefused
+        If the unit compiles.
+    DocumentError
+        If it is refused with a diagnostic that does not contain the text
+        its marker names.
+    """
+    try:
+        loads(unit.source, roots=(root,))
+        check_module_language(
+            interpret_source(unit.source, label=unit.document, roots=(root,)),
+            module_name=module_stem(unit.document),
+            file_path=unit.document,
+        )
+    except Exception as error:  # noqa: BLE001 - any refusal is the unit's verdict
+        message = f"{type(error).__name__}: {error}"
+        if unit.refusal not in str(error):
+            raise DocumentError(
+                f"{unit.label}: refused with {message!r}, which does not contain "
+                f"{unit.refusal!r}"
+            ) from error
+        return
+    raise _NotRefused(
+        f"the block compiles, but its marker says it is refused with {unit.refusal!r}"
+    )
+
+
+def _check_package(unit: DocumentUnit) -> None:
+    """Write a package unit's files below a fresh root and check each one.
+
+    Each file is the root of its own module graph, as ``qvr check FILE``
+    reads it: its module layer is checked through its checking program, and
+    a file whose holes are all filled is compiled. A file that needs a hole
+    no link fills is checked only, since it is not compiled for running.
+
+    Parameters
+    ----------
+    unit : DocumentUnit
+        A unit whose route is ``package``.
+
+    Raises
+    ------
+    ModuleError, CompileError, ParseError
+        The first failure, located at its file and document line.
+    """
+    with tempfile.TemporaryDirectory(prefix="qvr-doc-package-") as directory:
+        root = Path(directory)
+        for file in unit.files:
+            target = root / file.path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(file.source, encoding="utf-8")
+        for file in unit.files:
+            flat = interpret(load_file_graph(root / file.path, roots=(root,)))
+            label = f"{unit.document}[{file.path}]"
+            check_module_language(
+                flat, module_name=module_stem(file.path), file_path=label
+            )
+            if not flat.unfilled:
+                Compiler(
+                    flat.module, module_name=module_stem(file.path), file_path=label
+                )
 
 
 def compile_unit(unit: DocumentUnit) -> None:
@@ -230,7 +365,11 @@ def compile_unit(unit: DocumentUnit) -> None:
     root = _import_root(unit)
     for route in unit.routes:
         try:
-            if route == "module":
+            if route == "package":
+                _check_package(unit)
+            elif route == "refused":
+                _check_refused(unit, root)
+            elif route == "module":
                 loads(unit.source, roots=(root,))
             else:
                 lower_flat_to_qiec(
@@ -247,6 +386,7 @@ def compile_unit(unit: DocumentUnit) -> None:
 __all__ = [
     "DocumentError",
     "DocumentUnit",
+    "PackageFile",
     "UnitRoute",
     "compile_unit",
     "document_units",

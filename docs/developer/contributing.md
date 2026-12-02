@@ -431,12 +431,16 @@ under `docs/tutorials/`. Outside tutorials, `<!-- python: run -->`
 opts a Python block into execution, including API pages, guides, and `README.md`.
 Blocks in the same file share an execution namespace in document order. An HTML
 comment on the line before a fence chooses the mode:
-`<!-- compile: false -->` and `<!-- python: skip -->` exclude a block,
 `<!-- compile: cumulative -->` joins it to the document's module of cumulative blocks (every
 unmarked block of a `.qvr.md` page is part of that module), an unmarked block of an ordinary page
-is a module of its own, and `<!-- compile: qiec -->` lowers a block through QIEC as well. A
-diagnostic names the document's line. A change to a documented behavior thus
-changes its documentation in the same commit.
+is a module of its own, `<!-- compile: qiec -->` lowers a block through QIEC as well,
+`<!-- compile: file PATH -->` makes it a file of the document's package,
+`<!-- compile: refused "TEXT" -->` requires the compiler to refuse it with that text, and
+`<!-- python: skip -->` excludes a Python block. A QVR block that cannot be any of these is
+marked `<!-- compile: false, because REASON -->`, and the gate refuses the marker without a
+reason. The ```` ```qvr example ```` fences of a `.qvr.md` page run as its tests. A diagnostic
+names the document's line. A change to a documented behavior thus changes its documentation in
+the same commit.
 
 ## Commits and pull requests
 

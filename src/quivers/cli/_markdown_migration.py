@@ -6,14 +6,18 @@ indented inside a tabbed section, and closes with three backticks at the same
 indentation. An HTML comment on the line before the opening fence sets the
 block's compile mode, the vocabulary the documentation tests use:
 
-* ``<!-- compile: false -->``: an illustrative fragment. It is migrated on
+* ``<!-- compile: false, because REASON -->``: an illustrative fragment. It is migrated on
   its own when it parses, and listed for review whether or not it does.
 * ``<!-- compile: cumulative -->`` and ``<!-- compile: qiec-cumulative -->``:
   the block continues every earlier cumulative block of the file. It is
   migrated as part of that accumulated source, so a rewrite that reads a
   declaration from an earlier block sees it.
-* ``<!-- compile: qiec -->``, ``<!-- compile: standalone -->``, or no marker:
-  a complete file on its own.
+* ``<!-- compile: qiec -->``, ``<!-- compile: standalone -->``,
+  ``<!-- compile: file PATH -->``, or no marker: a complete file on its own.
+* ``<!-- compile: refused "TEXT" -->``: a module shown for the diagnostic it
+  is refused with. It is migrated like a fragment and listed for review,
+  since its refusal may be one the source grammar reports and the target
+  grammar does not.
 
 In a literate ``.qvr.md`` module every unmarked block is part of the tangled
 module, so it is migrated cumulatively. A block whose body is a single
@@ -216,7 +220,7 @@ def migrate_markdown(
             migrated = output[len(migrated_prefix) :]
             accumulated = combined + "\n"
             migrated_prefix = output + "\n"
-        elif block.mode == "false":
+        elif block.mode in ("false", "refused"):
             try:
                 migrated = _run(migrate, source)
             except (MigrationError, HistoricalGrammarUnavailable) as error:

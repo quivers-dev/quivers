@@ -14,6 +14,7 @@ from __future__ import annotations
 from quivers.literate.documents import (
     DocumentError,
     DocumentUnit,
+    PackageFile,
     UnitRoute,
     compile_unit,
     document_units,
@@ -37,6 +38,7 @@ __all__ = [
     "DocumentError",
     "DocumentProblem",
     "DocumentUnit",
+    "PackageFile",
     "ProblemCode",
     "ReferenceProblem",
     "UnitRoute",
