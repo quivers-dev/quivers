@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import pytest
 
-from quivers.dsl.parser import parse
+from quivers.dsl.ast_nodes import Module
 from quivers.transpile import (
     UnsupportedConstruct,
     available_targets,
@@ -41,8 +41,16 @@ from quivers.transpile._api import (
     STAN_LIKE,
     STRUCTURAL_QIEC,
 )
+from quivers.transpile._support import (
+    JUDGMENT_LAYER,
+    META_LAYER,
+    NOTATION_LAYER,
+    SEMIRING_LAYER,
+    THEORY_LAYER,
+)
 from tests.transpile.fixtures import _load
 from tests.transpile.fixtures._capabilities import PARAMETERIZATION_REFUSALS
+from tests.transpile.support_matrix import fixture_module
 
 
 _BACKENDS = sorted(available_targets())
@@ -69,9 +77,9 @@ _SUPPORT_TIER: dict[str, frozenset[str]] = {
 # Some categorical fixtures introduce a non-supported statement
 # alongside the program_decl. The construct test for those fixtures
 # expects `UnsupportedConstruct`.
-def _expected_unsupported_kinds(fixture: _load.Fixture, backend: str) -> set[str]:
+def _expected_unsupported_kinds(module: Module, backend: str) -> set[str]:
     """Return the set of kinds the backend should report as
-    unsupported for ``fixture``.
+    unsupported for ``module``.
 
     Walks the parsed module and collects every statement discriminator
     that falls outside the backend's support tier.
@@ -80,11 +88,18 @@ def _expected_unsupported_kinds(fixture: _load.Fixture, backend: str) -> set[str
     [`unsupported_for`][quivers.transpile.unsupported_for] contract,
     so they're not flagged when a program is present.
     """
-    module = parse(fixture.source)
     tier = _SUPPORT_TIER[backend]
     kinds = {str(stmt.kind) for stmt in module.statements}
     has_program = "program_decl" in kinds
-    effective_tier = tier | QIEC_SURFACE
+    effective_tier = (
+        tier
+        | QIEC_SURFACE
+        | THEORY_LAYER
+        | SEMIRING_LAYER
+        | NOTATION_LAYER
+        | META_LAYER
+        | JUDGMENT_LAYER
+    )
     if has_program:
         effective_tier |= CATEGORICAL_METADATA_IGNORABLE
     if "syntax_decl" in kinds and kinds & {"encoder_decl", "decoder_decl"}:
@@ -655,8 +670,8 @@ def _transpile_with_tier_check(module, *, target: str) -> bytes:
 @pytest.mark.parametrize("backend", _BACKENDS)
 def test_construct_backend_cell(fixture: _load.Fixture, backend: str) -> None:
     """One cell of the (construct × backend) matrix."""
-    expected_bad = _expected_unsupported_kinds(fixture, backend)
-    module = parse(fixture.source)
+    module = fixture_module(fixture)
+    expected_bad = _expected_unsupported_kinds(module, backend)
 
     if expected_bad:
         with pytest.raises(UnsupportedConstruct) as exc_info:

@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import pytest
 
-from quivers.dsl import parse
 from quivers.dsl.ast_nodes import THEORY_STATEMENT_TYPES
+from quivers.dsl.modules import interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.transpile import available_targets, transpile
 from tests.dsl.theories._sources import BOOLEANS, SEMIRING
@@ -26,12 +26,13 @@ export model
 
 @pytest.mark.parametrize("target", available_targets())
 def test_every_target_renders_a_module_with_theories_as_without(target: str) -> None:
-    with_theories = parse(
+    with_theories = interpret_source(
         BOOLEANS
         + "\nview additive : Monoid -> Semiring\n    unit => zero\n    mul => plus\n"
         + "\nmodel Disjunction = reduct Booleans along additive\n\n"
-        + _PROGRAM
-    )
+        + _PROGRAM,
+        label="<source>",
+    ).module
     without = with_theories.with_(
         statements=tuple(
             s
@@ -47,13 +48,13 @@ def test_every_target_renders_a_module_with_theories_as_without(target: str) -> 
 def test_every_target_refuses_a_module_whose_view_is_not_established(
     target: str,
 ) -> None:
-    module = parse(
+    source = (
         SEMIRING
         + "\nview broken : Monoid -> Semiring\n    unit => one\n"
         + "    mul(x, y) => plus(x, y)\n\n"
         + _PROGRAM
     )
     with pytest.raises(QiecDiagnosticError) as caught:
-        transpile(module, target=target)
+        transpile(interpret_source(source, label="<source>").module, target=target)
     assert caught.value.code == "qiec-theory"
     assert "view 'broken' does not establish the equation" in caught.value.message
