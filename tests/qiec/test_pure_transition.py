@@ -341,10 +341,11 @@ def test_target_stages_keep_legacy_small_artifacts_and_execute_the_pyro_source()
     assert pyro.projection == "source"
     assert pyro.stages[0].stage == "source-handler"
     pyro_artifact = transpile(parsed, target="pyro")
+    # Pyro embeds the runtime's mask routing even for this unmasked source.
     assert (
         pyro.artifact_digest
         == sha256(pyro_artifact).hexdigest()
-        == "e307195d2e4908f4aa48d8e6496a87a34faae8fffe5eafc489584213a6d51236"
+        == "5215e1f2ae1c5cab52533b544ff57584853b7c80a7878ea22b774b1936d3cdec"
     )
     namespace = {}
     exec(pyro_artifact, namespace)

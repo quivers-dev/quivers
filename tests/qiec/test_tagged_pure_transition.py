@@ -288,10 +288,11 @@ def test_actual_target_falls_back_to_the_legacy_source_artifact():
     (stage,) = pyro.stages
     assert stage.stage == "source-handler" and stage.companions == ()
     code = transpile(parsed, target="pyro")
+    # The digest includes the embedded Pyro runtime's mask routing.
     assert (
         pyro.artifact_digest
         == sha256(code).hexdigest()
-        == "065cbf85895c233e79de6913f74b635d2775dfc3d6a121520f416434d9b8748d"
+        == "f605c7e7e2b9841e551c397269ac956f15c26f9bcfce4b9d46f58c2613694bf5"
     )
     scope = {}
     exec(code, scope)
