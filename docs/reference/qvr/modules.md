@@ -138,6 +138,12 @@ qvr doc arith.basic --root .
 qvr doc main.qvr --imports --format json
 ```
 
+The Markdown gives one section per public name with its declaring line and doc comment. The names
+a declaration declares with it (a family's constructors, a syntax's constructors) are listed under
+that declaration, and each `example` of a doc comment becomes a ```` ```qvr example ```` fence, so
+a [literate module](literate-modules.md) that imports and opens the module runs the examples it
+shows. The [standard library reference](../stdlib/index.md) is generated this way.
+
 ## In Python
 
 [`quivers.dsl.loads`][quivers.dsl.loads] takes the imported modules' sources by path, and
