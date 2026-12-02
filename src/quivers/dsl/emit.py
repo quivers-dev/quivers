@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import math
 
+from quivers.dsl._grammar_introspection import DECLARATION_KEYWORDS
 from quivers.dsl.ast_nodes.axes import (
     LetAxisBinder,
     LetExprReduction,
@@ -1596,7 +1597,11 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
     if isinstance(stmt, DefineDecl):
         return _emit_define(stmt, indent)
     if isinstance(stmt, ExportDecl):
-        return _with_docs(stmt.docs, indent, f"export {_emit_expr(stmt.expr)}")
+        exported = _emit_expr(stmt.expr)
+        if isinstance(stmt.expr, ExprIdent) and stmt.expr.name in DECLARATION_KEYWORDS:
+            # ``export WORD`` would start an exported declaration.
+            exported = f"({exported})"
+        return _with_docs(stmt.docs, indent, f"export {exported}")
     if isinstance(stmt, DeductionDecl):
         return _emit_deduction(stmt, indent)
     if isinstance(stmt, DeductionSignatureDecl):

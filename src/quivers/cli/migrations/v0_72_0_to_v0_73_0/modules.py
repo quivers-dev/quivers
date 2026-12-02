@@ -57,13 +57,11 @@ reparse as the dotted forms above with no edit, which is why
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterable
-from functools import cache
-from pathlib import Path
 
 from quivers.cli.migrations._common import SchemaView
+from quivers.dsl._grammar_introspection import DECLARATION_KEYWORDS
 from quivers.cli.migrations._features import (
     Cut,
     Edit,
@@ -77,77 +75,20 @@ from quivers.cli.migrations._features import (
 
 _MANGLED = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*?)__([A-Za-z0-9][A-Za-z0-9_]*)$")
 
-_PACKAGED_GRAMMAR = (
-    Path(__file__).resolve().parents[3] / "dsl" / "_grammar_data" / "grammar.json"
-)
 
-type _GrammarRule = dict[str, "_GrammarRule"] | list["_GrammarRule"] | str
-
-
-@cache
 def declaration_keywords() -> frozenset[str]:
     """The words that start a declaration in the target grammar.
 
-    They are the leading string tokens of the rules of ``_declaration``,
-    read from the packaged grammar, so a declaration added by any feature
-    is covered.
+    They are the leading words of the rules of ``_declaration``, read from
+    the grammar, less the words the grammar still reads as an exported
+    name after ``export``, so a declaration added by any feature is covered.
 
     Returns
     -------
     frozenset[str]
         The words.
     """
-    grammar = json.loads(_PACKAGED_GRAMMAR.read_text(encoding="utf-8"))
-    rules: dict[str, dict] = grammar["rules"]
-
-    def first(rule: dict, seen: frozenset[str]) -> tuple[frozenset[str], bool]:
-        kind = rule["type"]
-        if kind == "STRING":
-            return frozenset({rule["value"]}), False
-        if kind == "BLANK":
-            return frozenset(), True
-        if kind == "SYMBOL":
-            name = rule["name"]
-            if name in seen or name not in rules or name == "doc_comment_group":
-                return frozenset(), name == "doc_comment_group"
-            return first(rules[name], seen | {name})
-        if kind in (
-            "FIELD",
-            "PREC",
-            "PREC_LEFT",
-            "PREC_RIGHT",
-            "PREC_DYNAMIC",
-            "ALIAS",
-        ):
-            return first(rule["content"], seen)
-        if kind == "CHOICE":
-            words: set[str] = set()
-            nullable = False
-            for member in rule["members"]:
-                found, empty = first(member, seen)
-                words |= found
-                nullable = nullable or empty
-            return frozenset(words), nullable
-        if kind == "SEQ":
-            words = set()
-            for member in rule["members"]:
-                found, empty = first(member, seen)
-                words |= found
-                if not empty:
-                    return frozenset(words), False
-            return frozenset(words), True
-        if kind in ("REPEAT", "REPEAT1"):
-            found, _ = first(rule["content"], seen)
-            return found, kind == "REPEAT"
-        return frozenset(), False
-
-    words, _ = first(rules["_declaration"], frozenset({"_declaration"}))
-    # Words the grammar still reads as an exported name after ``export``
-    # need no parentheses.
-    if "_declaration_word" in rules:
-        exported_names, _ = first(rules["_declaration_word"], frozenset())
-        words = words - exported_names
-    return frozenset(word for word in words if re.fullmatch(r"[A-Za-z_]\w*", word))
+    return DECLARATION_KEYWORDS
 
 
 def _deduction_names(view: SchemaView) -> frozenset[str]:

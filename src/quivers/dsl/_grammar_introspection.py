@@ -213,6 +213,110 @@ def _functional_builtins_from(rules: dict[str, object]) -> set[str]:
     return seen
 
 
+type _GrammarNode = dict[str, "_GrammarNode"] | list["_GrammarNode"] | str
+
+
+def _first_words(
+    rules: dict[str, _GrammarNode], rule: _GrammarNode, seen: frozenset[str]
+) -> tuple[frozenset[str], bool]:
+    """The string tokens a grammar rule can start with, and its nullability.
+
+    Parameters
+    ----------
+    rules : dict
+        The grammar's rules by name.
+    rule : dict
+        A rule body.
+    seen : frozenset[str]
+        The rule names already being expanded, so recursion stops.
+
+    Returns
+    -------
+    tuple[frozenset[str], bool]
+        The leading string tokens, and whether the rule can match nothing.
+        A doc-comment group counts as matching nothing, since it precedes
+        the declaration keyword.
+    """
+    if not isinstance(rule, dict):
+        return frozenset(), False
+    kind = rule.get("type")
+    if kind == "STRING":
+        value = rule.get("value")
+        return (frozenset({value}) if isinstance(value, str) else frozenset()), False
+    if kind == "BLANK":
+        return frozenset(), True
+    if kind == "SYMBOL":
+        name = rule.get("name")
+        if name == "doc_comment_group":
+            return frozenset(), True
+        if not isinstance(name, str) or name in seen or name not in rules:
+            return frozenset(), False
+        return _first_words(rules, rules[name], seen | {name})
+    if kind in ("FIELD", "PREC", "PREC_LEFT", "PREC_RIGHT", "PREC_DYNAMIC", "ALIAS"):
+        content = rule.get("content")
+        return (
+            _first_words(rules, content, seen)
+            if content is not None
+            else (
+                frozenset(),
+                False,
+            )
+        )
+    members = rule.get("members")
+    if kind == "CHOICE" and isinstance(members, list):
+        words: set[str] = set()
+        nullable = False
+        for member in members:
+            found, empty = _first_words(rules, member, seen)
+            words |= found
+            nullable = nullable or empty
+        return frozenset(words), nullable
+    if kind == "SEQ" and isinstance(members, list):
+        words = set()
+        for member in members:
+            found, empty = _first_words(rules, member, seen)
+            words |= found
+            if not empty:
+                return frozenset(words), False
+        return frozenset(words), True
+    if kind in ("REPEAT", "REPEAT1"):
+        content = rule.get("content")
+        found, _ = (
+            _first_words(rules, content, seen)
+            if content is not None
+            else (frozenset(), False)
+        )
+        return found, kind == "REPEAT"
+    return frozenset(), False
+
+
+def _declaration_keywords() -> frozenset[str]:
+    """The words after which ``export`` reads a declaration, not a name.
+
+    They are the leading words of the ``_declaration`` rules, less the
+    words the grammar still reads as an exported name after ``export``
+    (``_declaration_word``), so a declaration any rule adds is covered.
+
+    Returns
+    -------
+    frozenset[str]
+        The words.
+
+    Raises
+    ------
+    RuntimeError
+        If the packaged grammar has no ``_declaration`` rule.
+    """
+    rules = _load().get("rules", {})
+    if not isinstance(rules, dict) or "_declaration" not in rules:
+        raise RuntimeError("the packaged QVR grammar has no _declaration rule")
+    words, _ = _first_words(rules, rules["_declaration"], frozenset({"_declaration"}))
+    if "_declaration_word" in rules:
+        names, _ = _first_words(rules, rules["_declaration_word"], frozenset())
+        words = words - names
+    return frozenset(word for word in words if _WORD_RE.match(word))
+
+
 _SETS: dict[str, frozenset[str]] = _collect()
 
 KEYWORDS: frozenset[str] = _SETS["keywords"]
@@ -223,3 +327,7 @@ SORT_KINDS: frozenset[str] = _SETS["sort_kinds"]
 
 
 BUILTIN_FUNCTIONS: frozenset[str] = _SETS["builtin_functions"]
+
+DECLARATION_KEYWORDS: frozenset[str] = _declaration_keywords()
+"""The words a name after ``export`` must be parenthesized for, since
+``export WORD`` there starts an exported declaration."""
