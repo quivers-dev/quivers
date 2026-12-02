@@ -104,6 +104,7 @@ from quivers.dsl.ast_nodes.declarations import (
     ExportDecl,
     LexiconCategory,
     LexiconCategoryFixed,
+    LexiconCategoryPolymorphic,
     LexiconCategoryRestricted,
     LexiconCategoryWildcard,
     LexiconEntry,
@@ -201,6 +202,7 @@ from quivers.dsl.ast_nodes.notation import (
 from quivers.structural.patterns import PatternSyntax
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet
+from quivers.dsl.ast_nodes.lexical import AtomFeatures, CategoryBinder
 from quivers.dsl.ast_nodes.objects import (
     ContinuousConstructor,
     DiscreteConstructor,
@@ -210,6 +212,7 @@ from quivers.dsl.ast_nodes.objects import (
     ObjectProduct,
     ObjectSlash,
     ObjectSpine,
+    ObjectFeatures,
     TypeName,
 )
 from quivers.dsl.ast_nodes.program_steps import (
@@ -631,6 +634,9 @@ def _emit_object_expr(t: ObjectExpr) -> str:
     if isinstance(t, ObjectSpine):
         head = _emit_object_child(t.head, _OBJECT_PREC_SLASH)
         return f"{head} |{t.slash} {t.argument} ... {t.length}"
+    if isinstance(t, ObjectFeatures):
+        features = ", ".join(_emit_object_expr(f) for f in t.features)
+        return f"{t.atom}[{features}]"
     if isinstance(t, ObjectEffectApply):
         if not t.args:
             raise EmitError(f"emit: effect apply {t.effect!r} with no arguments")
@@ -2741,6 +2747,13 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
             f"emit: deduction {decl.name!r} is a composed deduction; emit the "
             "declarations it was composed from"
         )
+    if any(entry.weights for entry in decl.lexicon) or any(
+        rule.weight_source is not None for rule in decl.rules
+    ):
+        raise EmitError(
+            f"emit: deduction {decl.name!r} is an expanded deduction; emit the "
+            "declaration it was expanded from"
+        )
     lines = _doc_lines(decl.docs, indent)
     lines.append(
         f"{_pad(indent)}deduction {decl.name}{_emit_deduction_semiring(decl.semiring)} : "
@@ -2749,10 +2762,42 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
     )
     body_start = len(lines)
     pad1 = _pad(indent + 1)
+    if decl.refines:
+        lines.append(f"{pad1}refines {decl.refines}")
     if decl.atoms:
-        lines.append(f"{pad1}atoms " + ", ".join(decl.atoms))
+        featured = {item.atom: item for item in decl.features}
+        lines.append(
+            f"{pad1}atoms "
+            + ", ".join(
+                _emit_atom_features(featured[atom]) if atom in featured else atom
+                for atom in decl.atoms
+            )
+        )
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))
+    for category_set in decl.category_sets:
+        members = ", ".join(_emit_object_expr(m) for m in category_set.members)
+        lines.append(f"{pad1}categories {category_set.name} = {members}")
+    if decl.semantics is not None:
+        lines.append(f"{pad1}semantics {decl.semantics.judgment}")
+        for clause in decl.semantics.clauses:
+            lines.append(
+                f"{_pad(indent + 2)}{_emit_object_expr(clause.category)} => "
+                f"{_emit_object_expr(clause.type_expr)}"
+            )
+    for template in decl.templates:
+        category = _emit_category_schema(template.binders, template.category)
+        lines.append(
+            f"{pad1}template {template.name}({template.parameter}) : {category} = "
+            f"{_emit_let_expr(template.lf)}{_emit_pragma(template.options)}"
+        )
+    for lexical_rule in decl.lexical_rules:
+        lines.append(
+            f"{pad1}lexical rule {lexical_rule.name} : "
+            f"{_emit_object_expr(lexical_rule.premise)} |- "
+            f"{_emit_object_expr(lexical_rule.conclusion)}"
+            f"{_emit_pragma(lexical_rule.options)}"
+        )
     if decl.extends:
         lines.append(_emit_extends(decl.extends, indent + 1))
     if decl.lexicons:
@@ -2879,7 +2924,25 @@ def _emit_lexicon_category(category: LexiconCategory) -> str:
         return "{" + ", ".join(category.atoms) + "}"
     if isinstance(category, LexiconCategoryFixed):
         return _emit_object_expr(category.category)
+    if isinstance(category, LexiconCategoryPolymorphic):
+        return _emit_category_schema(category.binders, category.category)
     raise EmitError(f"emit: unknown LexiconCategory kind {type(category).__name__!r}")
+
+
+def _emit_category_schema(
+    binders: tuple[CategoryBinder, ...], category: ObjectExpr
+) -> str:
+    if not binders:
+        return _emit_object_expr(category)
+    bound = ", ".join(f"{b.name} in {b.set_name}" for b in binders)
+    return f"∀ {bound}. {_emit_object_expr(category)}"
+
+
+def _emit_atom_features(item: AtomFeatures) -> str:
+    features = ", ".join(
+        f"{f.name} : {f.set_name}" if f.name else f.set_name for f in item.features
+    )
+    return f"{item.atom}[{features}]"
 
 
 # ---------------------------------------------------------------------------
