@@ -132,8 +132,9 @@ parameterized by the sorts of its open slot classes (section 5), and a fold read
 one type, so $S.\mathrm{Item}$ is instantiated at each sort assignment $\sigma$ its extensions
 give, $S.\mathrm{Item}_\sigma$, with the core's algebra and $\iota_G : S.\mathrm{Item}_{\sigma(G)}
 \to G.\mathrm{Item}$ for each extension at its own assignment. Binding items are no
-exception: a bound variable is the item $\mathrm{bound}(k)$ with $k$ its canonical number in
-binding order, so the item term algebra is first-order, alpha-equivalent terms are equal items,
+exception: a bound variable is the item $\mathrm{bound}(k)$ with $k$ its
+[de Bruijn index](https://en.wikipedia.org/wiki/De_Bruijn_index), the number of binders between
+an occurrence and its own, so the item term algebra is first-order, alpha-equivalent terms are equal items,
 $\iota_G$ keeps every number and hence every binding, and a binder's clause receives the
 abstraction as its bound-variable item and its body. Each extension's law is
 generated as a property over $S.\mathrm{Item}$ and checked by `qvr test`; it fails exactly when

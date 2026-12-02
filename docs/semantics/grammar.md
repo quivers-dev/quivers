@@ -235,6 +235,28 @@ bound variables are named by level, different forms reuse the same names, and
 [`subst(t, v, w)`](#93-let-expression-builtins) thus renames binders apart wherever a name would
 otherwise be captured (§9.3).
 
+A rule's patterns may use binders too, in a premise or in a conclusion. The name a binder binds in
+a rule is no pattern variable: it is bound by the binder and scoped over the binder's other
+arguments, so a conclusion may introduce an abstraction no premise matches, as composition does:
+
+```
+rule fc : span(I, K, Fwd(X, Y), F), span(K, J, Fwd(Y, Z), G)
+       |- span(I, J, Fwd(X, Z), Lam(z, App(F, App(G, Var(z)))))
+```
+
+Each application builds its own abstraction. The matched terms $F$ and $G$ are closed, and placing
+them under the new binder moves their own binders one level in, so the conclusion is renamed to
+level-canonical form when it is built: composing twice gives the same item as the
+alpha-equivalent form written by hand, and no variable of $F$ or $G$ is captured. The reference
+machine keeps bound variables as de Bruijn indices, the number of binders between an occurrence
+and its own, which a closed term keeps under any binder, so it builds the conclusion as written;
+both engines identify exactly the alpha-equivalent items. A term matched under $k$ binders refers
+to them by number, so the rule must use it under $k$ binders, or outside every binder, where its
+references to them are free: the contraction `App(Lam(V, B), A) |- B` drops the abstraction and
+leaves the occurrences of its variable in $B$ free, alike in both engines. One matched outside
+every binder holds a closed term and may be used anywhere. A bound name that the rule also uses as a pattern
+variable outside its binder is refused, as is a binder whose first argument is not a name.
+
 ### 4.2 The shape of span items {#3b-item-shape-and-pattern-arity}
 
 A lexicon produces axioms with the lexical category in the fourth slot, and with the logical form

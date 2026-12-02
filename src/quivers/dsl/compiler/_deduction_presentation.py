@@ -22,6 +22,20 @@ written in, which says how the chart representation of
 `quivers.dsl.compiler._deduction_terms` spells it: an atom, a numeral, a
 slash, a product, or an application.
 
+A deduction's ``binders`` bind a name in their first argument, scoped
+over their other arguments, in a premise or a conclusion alike. A bound
+name is no pattern variable: its occurrences are the de Bruijn terms
+``bound(k)``, ``k`` the number of binders between an occurrence and its
+own, and a binder's first slot is ``bound(0)``. A conclusion may thus
+introduce a binder no premise matches, as composition's
+``Lam(z, App(F, App(G, Var(z))))`` does, and alpha-equivalent rules are
+one rule. A pattern variable matched under binders refers to them by
+number, so it is used under as many binders as it is matched under, or
+outside every binder, where those references are free (a contraction
+``App(Lam(V, B), A) |- B`` drops the abstraction and leaves ``B``'s
+references to it free in both engines); one matched outside every binder
+holds a closed term and may go anywhere.
+
 Reading costs time linear in the size of the declaration, after the
 fixed point of `position_slots`, and the presentation is then validated
 once by `RulePresentation`; spelling a judgment costs the size of its
@@ -53,6 +67,7 @@ from quivers.dsl.ast_nodes import (
     TypeName,
 )
 from quivers.dsl.compiler._deduction_positions import (
+    BOUND_SYMBOL,
     SPAN_SYMBOL,
     PositionSlots,
     has_lexicon,
@@ -62,7 +77,7 @@ from quivers.dsl.compiler._deduction_positions import (
     pattern_symbol,
     position_slots,
 )
-from quivers.dsl.compiler._deduction_terms import atom_term
+from quivers.dsl.compiler._deduction_terms import atom_term, variable_term
 from quivers.dsl.compiler._lexicon_files import load_lexicon_tsv
 from quivers.dsl.compiler._options import find_option, get_option_flag
 from quivers.dsl.deduction_schemata import (
@@ -104,6 +119,7 @@ from quivers.qiec.types import (
     IndexVariable,
 )
 from quivers.stochastic.agenda import Pattern, Wildcard
+from quivers.structural.binding import level_name
 from quivers.qiec.names import MEMBER_SEPARATOR
 
 TERM_SORT = "Term"
@@ -229,6 +245,8 @@ class DeductionPresentation(QiecModel):
         The declared atoms; every other identifier is a variable.
     lexical_arities : Mapping of str to int
         The checked arities supplied by closed lexical forms.
+    binders : frozenset of str
+        The constructors whose first argument binds a name.
     """
 
     presentation: RulePresentation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -239,6 +257,9 @@ class DeductionPresentation(QiecModel):
     atoms: frozenset[str] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     lexical_arities: Mapping[str, int] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    binders: frozenset[str] = dx.field(
+        default=frozenset(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
     @property
@@ -276,13 +297,21 @@ class DeductionPresentation(QiecModel):
             head, tuple(self.chart_term(term) for term in judgment.arguments)
         )
 
-    def chart_term(self, term: IndexTerm) -> Pattern | int:
+    def chart_term(self, term: IndexTerm, depth: int = 0) -> Pattern | int:
         """The chart representation of an index term.
+
+        The chart names a bound variable by its level
+        (`quivers.structural.binding.level_name`), the number of binders
+        outside its own, so a binder's slot is named by the binders
+        around it and a ``bound(k)`` occurrence by the level ``k``
+        binders out.
 
         Parameters
         ----------
         term : IndexTerm
             A rule's argument.
+        depth : int
+            The number of binders around the term within its item.
 
         Returns
         -------
@@ -301,8 +330,22 @@ class DeductionPresentation(QiecModel):
                 return term.value
             return self._spelled(term.value, ())
         if isinstance(term, IndexConstructor):
+            if term.name == BOUND_SYMBOL:
+                (index,) = term.arguments
+                assert isinstance(index, IndexLiteral)
+                return variable_term(level_name(depth - 1 - int(index.value)))
+            if term.name in self.binders:
+                _slot, *body = term.arguments
+                return self._spelled(
+                    term.name,
+                    (
+                        variable_term(level_name(depth)),
+                        *(self.chart_term(item, depth + 1) for item in body),
+                    ),
+                )
             return self._spelled(
-                term.name, tuple(self.chart_term(item) for item in term.arguments)
+                term.name,
+                tuple(self.chart_term(item, depth) for item in term.arguments),
             )
         raise TypeError(f"a deduction writes no index term {term!r}")
 
@@ -358,6 +401,96 @@ class _Reader:
             for pattern in (*rule.premises, rule.conclusion)
         )
         self.fresh = 0
+        self.binders = frozenset(decl.binders)
+        self.bound_names: set[str] = set()
+        self.depths: dict[str, list[tuple[bool, int]]] = {}
+        self.concluding = False
+
+    def start_rule(self) -> None:
+        """Forget the bound names and binder depths of the previous rule."""
+        self.bound_names = set()
+        self.depths = {}
+        self.concluding = False
+
+    def bound(self, index: int, node: SequentRule | DeductionDecl) -> _Read:
+        """The occurrence of a bound name, by de Bruijn index.
+
+        Parameters
+        ----------
+        index : int
+            The number of binders between the occurrence and its own.
+        node : SequentRule or DeductionDecl
+            The rule.
+
+        Returns
+        -------
+        _Read
+            ``bound(index)``.
+        """
+        numeral = str(index)
+        self.form(BOUND_SYMBOL, TermForm(kind="application", text=BOUND_SYMBOL), node)
+        self._arity(BOUND_SYMBOL, 1, node)
+        self.form(numeral, TermForm(kind="numeral", text=numeral), node)
+        self._arity(numeral, 0, node)
+        return _Read(
+            kind="application",
+            name=BOUND_SYMBOL,
+            arguments=(_Read(kind="constant", name=numeral),),
+        )
+
+    def check_binding(self, rule: SequentRule, variables: dict[str, bool]) -> None:
+        """Refuse a rule whose bound names and binder depths do not agree.
+
+        Parameters
+        ----------
+        rule : SequentRule
+            The rule just read.
+        variables : dict of str to bool
+            Its pattern variables.
+
+        Raises
+        ------
+        DeductionPresentationError
+            If a name is both bound and a pattern variable, a pattern
+            variable is matched under two numbers of binders, or one
+            matched under binders is used under a different nonzero
+            number.
+        """
+        both = sorted(self.bound_names & set(variables))
+        if both:
+            self.fail(
+                f"rule {rule.name!r} binds {', '.join(both)!r} and also uses it "
+                "as a pattern variable outside its binder",
+                rule,
+            )
+        for name, occurrences in self.depths.items():
+            matched = sorted(
+                {depth for concluding, depth in occurrences if not concluding}
+            )
+            if len(matched) > 1:
+                self.fail(
+                    f"rule {rule.name!r} matches {name!r} under {matched[0]} and "
+                    f"under {matched[-1]} binders; a matched term refers to the "
+                    "binders around it by number, so it is matched under one",
+                    rule,
+                )
+            if not matched or not matched[0]:
+                continue
+            moved = sorted(
+                {
+                    depth
+                    for concluding, depth in occurrences
+                    if concluding and depth not in (0, matched[0])
+                }
+            )
+            if moved:
+                self.fail(
+                    f"rule {rule.name!r} matches {name!r} under {matched[0]} "
+                    f"binders and uses it under {moved[0]}; a matched term "
+                    "refers to the binders around it by number, so it is used "
+                    "under as many or outside every binder",
+                    rule,
+                )
 
     def fail(self, message: str, node: SequentRule | DeductionDecl) -> None:
         """Refuse the declaration.
@@ -447,6 +580,7 @@ class _Reader:
         position: bool,
         variables: dict[str, bool],
         node: SequentRule | DeductionDecl,
+        scope: tuple[str, ...] = (),
     ) -> _Read:
         """The argument as read.
 
@@ -460,6 +594,8 @@ class _Reader:
             Whether each of the rule's variables is a position, extended in place.
         node : SequentRule or DeductionDecl
             The rule, or the declaration for a lexicon category.
+        scope : tuple of str
+            The names the binders around the argument bind, innermost last.
 
         Returns
         -------
@@ -474,6 +610,9 @@ class _Reader:
         """
         if is_pattern_variable(expr, self.atoms):
             assert isinstance(expr, TypeName)
+            if expr.name in scope:
+                return self.bound(scope[::-1].index(expr.name), node)
+            self.depths.setdefault(expr.name, []).append((self.concluding, len(scope)))
             known = variables.setdefault(expr.name, position)
             if known != position:
                 self.fail(
@@ -498,7 +637,33 @@ class _Reader:
             )
         assert symbol is not None
         self.form(symbol, _form_of(expr), node)
-        arguments = self.arguments(symbol, expr, variables, node)
+        # A term's arguments are terms: positions index judgments, so an
+        # integer a term holds (a schema index the instance fills in, as
+        # in ``Comp(1, F, G)``) is a ``Term`` numeral, typed Int by the
+        # item family's slot like any integer field.
+        written = pattern_arguments(expr)
+        if symbol in self.binders:
+            name = written[0] if written else None
+            if name is None or not is_pattern_variable(name, self.atoms):
+                self.fail(
+                    f"rule {node.name!r}: binder {symbol!r} binds a name in its "
+                    "first argument",
+                    node,
+                )
+            assert isinstance(name, TypeName)
+            self.bound_names.add(name.name)
+            arguments = (
+                self.bound(0, node),
+                *(
+                    self.term(argument, False, variables, node, (*scope, name.name))
+                    for argument in written[1:]
+                ),
+            )
+        else:
+            arguments = tuple(
+                self.term(argument, False, variables, node, scope)
+                for argument in written
+            )
         self._arity(symbol, len(arguments), node)
         return _Read(kind="application", name=symbol, arguments=arguments)
 
@@ -866,9 +1031,12 @@ def deduction_presentation(
     ] = []
     for rule in decl.rules:
         variables: dict[str, bool] = {}
+        reader.start_rule()
         premises = [reader.judgment(item, variables, rule) for item in rule.premises]
         bound = set(variables) | _bare_names(premises)
+        reader.concluding = True
         conclusion = reader.judgment(rule.conclusion, variables, rule)
+        reader.check_binding(rule, variables)
         bare = _bare_names([*premises, conclusion])
         positions = sorted(name for name in bare if variables.get(name, False))
         if positions:
@@ -998,7 +1166,9 @@ def deduction_presentation(
         try:
             shared = shared_weight_key(rule)
         except SchemaError as error:
-            raise DeductionPresentationError(str(error), error.line, error.col) from error
+            raise DeductionPresentationError(
+                str(error), error.line, error.col
+            ) from error
         learnable = get_option_flag(rule.options, "learnable") or shared is not None
         parent = find_option(rule.options, "parent")
         parent_name = (
@@ -1113,6 +1283,7 @@ def deduction_presentation(
         uses_forms=reader.uses_forms,
         atoms=reader.atoms,
         lexical_arities=reader.lexical_arities,
+        binders=reader.binders,
     )
 
     return (
@@ -1186,7 +1357,9 @@ def bind_deduction_guards(
                 else:
                     if item_type is not None and any(
                         isinstance(parameter.type, TypeApplication)
-                        and parameter.type.constructor.name.endswith(f"{MEMBER_SEPARATOR}Item")
+                        and parameter.type.constructor.name.endswith(
+                            f"{MEMBER_SEPARATOR}Item"
+                        )
                         for parameter in body.parameters
                     ):
                         raise RuleError(

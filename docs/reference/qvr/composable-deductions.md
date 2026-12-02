@@ -72,6 +72,9 @@ Parts are identified by where they are declared, never by spelling:
   signature, or a deduction and a signature it extends) are refused, naming both;
 - two rules of one name from different declarations are refused;
 - every symbol a signature's rule applies is an atom of the signature or of one it extends;
+- a rule's identifiers are resolved where the rule is written, so an atom a deduction or a
+  signature declares downstream never captures a variable of a rule it inherits: a grammar may
+  name a category `A` or `X` while extending rules whose variables are spelled `A` and `X`;
 - every atom of an entry's category in `lexicon L for S` is an atom of `S` or of a signature `S`
   extends, and a deduction taking `L` extends `S`.
 
@@ -249,8 +252,9 @@ introduces it: `the fold Quote[Category] over CCG.Item has no algebra for constr
 which lexicon module Nominals introduces`. There is no default clause.
 
 Binders take part like any other constructor. A term's bound variables are items
-`S.bound(k)`, numbered canonically in binding order, so alpha-equivalent terms are one item and a
-binder's first slot holds the variable it binds. `S.Item` then has the binders `S` declares and
+`S.bound(k)`, with `k` the variable's [de Bruijn index](https://en.wikipedia.org/wiki/De_Bruijn_index),
+the number of binders between an occurrence and its own, so alpha-equivalent terms are one item and
+a binder's first slot holds `S.bound(0)`. `S.Item` then has the binders `S` declares and
 `S.bound`; the inclusion keeps every number and so preserves binding; a fold's clause for a
 binder receives the abstraction, the bound variable (`arg0`, folded by the clause for `S.bound`)
 and the body (`arg1`); and the naturality law is checked over binding items as over first-order

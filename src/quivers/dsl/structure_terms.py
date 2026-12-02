@@ -25,8 +25,9 @@ enters the term and so its content identity:
   which is metadata, except for the kinds in `NOMINAL_KINDS`, whose name is
   content;
 - **binder**: a name the declaration binds (a deduction's atoms and rule
-  names, a rule's schematic variables, a program's locals and parameters,
-  an encoder rule's variables), which scopes over the whole declaration;
+  names, a rule's schematic variables, the names its logical forms'
+  binders bind, a program's locals and parameters, an encoder rule's
+  variables), which scopes over the whole declaration;
 - **literal**: a string literal, a field label, or a keyword argument name,
   always content;
 - **identifier**: any other name. An identifier bound in the declaration is
@@ -62,6 +63,8 @@ from quivers.dsl.ast_nodes import (
     DefineDecl,
     EncoderDecl,
     ExportDecl,
+    LetExprCall,
+    LetExprVar,
     LossDecl,
     Module,
     MorphismDecl,
@@ -442,6 +445,26 @@ def _is_default(record: type[dx.Model], field: str, value: HeldValue) -> bool:
     return type(default) is type(value) and default == value
 
 
+def _form_binders(form: LetExprCall, binders: frozenset[str]) -> set[str]:
+    """The name a deduction's logical form binds at one application.
+
+    Parameters
+    ----------
+    form : LetExprCall
+        An application in a lexicon entry's logical form.
+    binders : frozenset[str]
+        The deduction's binder constructors.
+
+    Returns
+    -------
+    set[str]
+        The name in the first argument of a binder, else nothing.
+    """
+    if form.func in binders and form.args and isinstance(form.args[0], LetExprVar):
+        return {form.args[0].name}
+    return set()
+
+
 def _equation_variables(equation: EquationDecl) -> set[str]:
     """The variables of one equation of a syntax declaration.
 
@@ -661,11 +684,16 @@ class _Encoder:
         atoms = (
             frozenset(root.atoms) if isinstance(root, DeductionDecl) else frozenset()
         )
+        binders = (
+            frozenset(root.binders) if isinstance(root, DeductionDecl) else frozenset()
+        )
         pending: list[tuple[HeldValue, bool]] = [(root, True)]
         while pending:
             value, top = pending.pop()
             if isinstance(value, SequentRule):
                 found |= _rule_variables(value, atoms)
+            if isinstance(value, LetExprCall):
+                found |= _form_binders(value, binders)
             if isinstance(root, SyntaxDecl) and isinstance(value, EquationDecl):
                 found |= _equation_variables(value)
             if isinstance(root, TheoryDecl) and isinstance(value, EquationDecl):
