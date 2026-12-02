@@ -157,6 +157,8 @@ nav:
       - 12. Tree autoencoders: tutorials/qvr/12-structural-autoencoders.md
       - 13. Check, inspect, and transpile a module: tutorials/qvr/13-release-workflow.md
       - 14. Exact Bayes with finite collection expressions: tutorials/qvr/14-collection-programs.md
+      - 15. Object languages: tutorials/qvr/15-object-languages.qvr.md
+      - 16. Composing a grammar: tutorials/qvr/16-grammar-composition.md
     - Python API tutorials:
       - 1. Your first quiver: tutorials/python/01-first-quiver.md
       - 2. Stochastic relations: tutorials/python/02-stochastic-relations.md
@@ -224,7 +226,7 @@ nav:
         - Types and indexed families: reference/qvr/types-and-indexed-families.md
         - Records, variants, and function values: reference/qvr/records-variants-and-functions.qvr.md
         - Tensors indexed by finite types: reference/qvr/finite-axes.md
-        - Finite collection expressions: reference/qvr/collection-expressions.md
+        - Finite collection expressions: reference/qvr/collection-expressions.qvr.md
       - Computations, effects, and programs:
         - Computations: reference/qvr/computations.md
         - Effects and handlers: reference/qvr/effects-and-handlers.md
