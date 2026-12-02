@@ -60,7 +60,10 @@ def _run(module, tokens, logs, *, observer=None):
 def test_executed_chart_and_scalar_goal_have_distinct_exact_contracts(
     start, dtype, monkeypatch
 ):
-    text = TWO_CATEGORIES if start else TWO_CATEGORIES.replace(", start=S", "", 1)
+    text = TWO_CATEGORIES
+    if start is None:
+        assert "[start=S, " in text
+        text = text.replace("[start=S, ", "[", 1)
     module = _module(text + CALL)
     (handler,) = [
         item
