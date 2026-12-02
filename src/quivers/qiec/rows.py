@@ -199,6 +199,13 @@ class RowTheory(QiecModel):
             absent.setdefault(entry.variable, set()).update(entry.labels)
 
         def note(row: TypeRow) -> None:
+            """Record that the tail of a row excludes its explicit labels.
+
+            Parameters
+            ----------
+            row : TypeRow
+                The row whose labels give evidence of absence.
+            """
             if row.tail is not None:
                 absent.setdefault(row.tail.name, set()).update(row.labels)
 

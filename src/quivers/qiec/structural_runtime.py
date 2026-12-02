@@ -818,6 +818,11 @@ def _component_function(
             -------
             object
                 The decoded value.
+
+            Raises
+            ------
+            TypeError
+                If the code is not a tensor.
             """
             if not isinstance(argument, torch.Tensor):
                 raise TypeError(f"decoder {owner!r} takes a tensor code")

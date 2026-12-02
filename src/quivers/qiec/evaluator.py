@@ -3722,6 +3722,11 @@ class Evaluator:
         -------
         HeldValue
             The value, possibly holding hole closures.
+
+        Raises
+        ------
+        EvaluationError
+            If a variable has no binding in the environment.
         """
         if isinstance(value, HoleValue):
             return self._closure(value, environment)
@@ -5361,11 +5366,12 @@ class Evaluator:
         delimiter: _DelimiterFrame,
     ) -> object:
         """Evaluate a local computation and finalize only frames it installs.
+
         Parameters
         ----------
         computation : Computation
             The body to run.
-        environment : Mapping[Local, object]
+        environment : Scope[Local, HeldValue]
             Values in scope.
         stack : list[_Frame]
             The stack to run against, ending in a delimiter.
@@ -5385,6 +5391,13 @@ class Evaluator:
             What the body produced. The delimiter stops normal completion from consuming
             the continuation outside the handled expression, which is what makes these
             deep handlers rather than shallow ones.
+
+        Raises
+        ------
+        _HostUnwind
+            If the unwind is addressed to another delimiter.
+        _HoleNeededInHost
+            If evaluating the body needs to inspect an open hole.
         """
         try:
             return self._run(

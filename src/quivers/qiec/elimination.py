@@ -636,6 +636,20 @@ class _Specializer:
         """
 
         def rule(original: object, node: object) -> object:
+            """Specialize a call whose callee is a template.
+
+            Parameters
+            ----------
+            original : object
+                The node before its children were rewritten.
+            node : object
+                The node after its children were rewritten.
+
+            Returns
+            -------
+            object
+                The call of the specialization or the incoming node.
+            """
             if isinstance(node, Call) and node.callee in self.templates:
                 return self._call(node, computation.name, chain)
             return node
@@ -940,6 +954,20 @@ class _ClosureConverter:
         }
 
         def rule(original: object, node: object) -> object:
+            """Lift a function value or a group of recursive functions.
+
+            Parameters
+            ----------
+            original : object
+                The node before its children were rewritten.
+            node : object
+                The node after its children were rewritten.
+
+            Returns
+            -------
+            object
+                The closure, the converted group, or the incoming node.
+            """
             if isinstance(node, Lambda) and id(original) not in grouped:
                 captures = free_locals(node)
                 constructor, _ = self.lift(owner, node, captures)
@@ -1000,6 +1028,18 @@ class _ClosureConverter:
             )
 
         def substitute(term: Computation) -> Computation:
+            """Replace references to the recursive group with their closures.
+
+            Parameters
+            ----------
+            term : Computation
+                The body of a function or of the group.
+
+            Returns
+            -------
+            Computation
+                The body with reads of the recursive names replaced.
+            """
             return substitute_locals(term, closures)
 
         for binding in group.bindings:
@@ -1028,6 +1068,20 @@ class _ClosureConverter:
         serial = 0
 
         def rule(original: object, node: object) -> object:
+            """Replace an application with dispatch on its closure.
+
+            Parameters
+            ----------
+            original : object
+                The node before its children were rewritten.
+            node : object
+                The node after its children were rewritten.
+
+            Returns
+            -------
+            object
+                The dispatch computation or the incoming node.
+            """
             nonlocal serial
             if not isinstance(node, Apply):
                 return node
@@ -1146,6 +1200,20 @@ def substitute_locals(
         return term
 
     def rule(original: object, node: object) -> object:
+        """Replace a read of a local that has a replacement.
+
+        Parameters
+        ----------
+        original : object
+            The node before its children were rewritten.
+        node : object
+            The node after its children were rewritten.
+
+        Returns
+        -------
+        object
+            The replacement value or the incoming node.
+        """
         if isinstance(node, Var) and node.local in replacements:
             return replacements[node.local]
         return node
@@ -1415,6 +1483,20 @@ class _RowDesugarer:
             replacements[id(embed)] = Var(local=local)
 
         def rule(original: object, inner: object) -> object:
+            """Replace each collected widening with its assigned local.
+
+            Parameters
+            ----------
+            original : object
+                The node whose identity indexes the replacements.
+            inner : object
+                The node after its children were rewritten.
+
+            Returns
+            -------
+            object
+                The local read for a collected widening or the incoming node.
+            """
             return replacements.get(id(original), inner)
 
         result = cast(Computation, rewrite(node, rule, opaque=_COMPUTATIONS))

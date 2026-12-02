@@ -436,6 +436,18 @@ def _reaches(
         return True
 
     def resumed_with(result: _Abstract) -> bool:
+        """Check whether the next pending continuation reaches a resumption.
+
+        Parameters
+        ----------
+        result : _Abstract
+            The abstract value bound by that continuation.
+
+        Returns
+        -------
+        bool
+            Whether a path through the continuation reaches a resumption.
+        """
         if not pending:
             return False
         binder, then = pending[-1]

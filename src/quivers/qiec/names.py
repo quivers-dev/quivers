@@ -305,10 +305,34 @@ _HEX_DIGITS = frozenset("0123456789ABCDEF")
 
 
 def _word_char(char: str) -> bool:
+    """Test whether an identifier character can be copied as written.
+
+    Parameters
+    ----------
+    char : str
+        The character in the source name.
+
+    Returns
+    -------
+    bool
+        Whether the character is an ASCII letter or digit.
+    """
     return char.isascii() and char.isalnum()
 
 
 def _escape(run: str) -> str:
+    """Encode a run of punctuation or non-ASCII characters.
+
+    Parameters
+    ----------
+    run : str
+        The contiguous source characters to encode.
+
+    Returns
+    -------
+    str
+        The escape delimiters and the code for each character between them.
+    """
     codes: list[str] = []
     for char in run:
         code = _ESCAPE_CODES.get(char)
@@ -389,6 +413,25 @@ def target_identifier(name: str) -> str:
 
 
 def _decode_escape(identifier: str, start: int) -> tuple[str, int]:
+    """Read one encoded run of a target identifier.
+
+    Parameters
+    ----------
+    identifier : str
+        The encoded identifier.
+    start : int
+        The position immediately after the opening delimiter.
+
+    Returns
+    -------
+    tuple[str, int]
+        The decoded run and the position after the closing delimiter.
+
+    Raises
+    ------
+    ValueError
+        If the run has no content or closing delimiter, or a code is invalid.
+    """
     close = identifier.find(TARGET_ESCAPE, start)
     if close <= start:
         raise ValueError(f"{identifier!r} has an unterminated or empty escape")

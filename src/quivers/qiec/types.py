@@ -683,10 +683,9 @@ type AxisType = TypeExpr | UserIndexSort
 class AxisExtent(IndexLiteral):
     """The extent of a tensor axis named by a finite type.
 
-    A tensor dimension is a natural number, its extent. A dimension that
-    is an `AxisExtent` is also named: it ranges over the elements of
-    `axis` in that type's canonical order, so its extent is the type's
-    cardinality. Positional dimensions are plain literals and variables,
+    The inherited `value` gives the axis's cardinality and `sort` is
+    always `Nat`. The dimension ranges over the elements of `axis` in
+    their canonical order. Positional dimensions are plain literals and variables,
     which is the ``Fin n`` case. Because the name is part of the
     dimension, every computation on shapes (slicing, broadcasting, a
     comprehension's extent, a plate's size) carries it unchanged, and two
@@ -701,10 +700,6 @@ class AxisExtent(IndexLiteral):
 
     Parameters
     ----------
-    value
-        The axis's cardinality.
-    sort
-        Always the `Nat` sort: the dimension is an extent.
     axis
         The finite type or index sort the axis ranges over.
     label

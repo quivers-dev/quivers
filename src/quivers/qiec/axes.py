@@ -782,6 +782,15 @@ def registration_order(
         grouped.setdefault(constructor.family, []).append(constructor)
 
     def reach(type_: AxisType, seen: dict[FamilyId, None]) -> None:
+        """Record families reached by the finite type, in discovery order.
+
+        Parameters
+        ----------
+        type_ : AxisType
+            The type or index sort being enumerated.
+        seen : dict[FamilyId, None]
+            Receives each family once, including those in its fields.
+        """
         if isinstance(type_, UserIndexSort):
             return
         components = product_components(type_)
@@ -804,6 +813,18 @@ def registration_order(
                 reach(field, seen)
 
     def dependencies(family: FamilyId) -> tuple[FamilyId, ...]:
+        """Find the families a constructor's tensor axes enumerate.
+
+        Parameters
+        ----------
+        family : FamilyId
+            The owner of the constructors whose fields are inspected.
+
+        Returns
+        -------
+        tuple[FamilyId, ...]
+            The families reached from the owner's named axes.
+        """
         seen: dict[FamilyId, None] = {}
         for constructor in grouped[family]:
             for field in constructor.fields:
@@ -818,6 +839,18 @@ def registration_order(
     open_: set[FamilyId] = set()
 
     def visit(family: FamilyId) -> None:
+        """Append a family's constructors after those of its axis dependencies.
+
+        Parameters
+        ----------
+        family : FamilyId
+            The family being ordered.
+
+        Raises
+        ------
+        FiniteAxisError
+            If a tensor axis dependency returns to an open family.
+        """
         if family in finished:
             return
         if family in open_:

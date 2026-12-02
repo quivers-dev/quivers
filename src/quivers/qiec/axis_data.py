@@ -100,7 +100,18 @@ class ColumnarTable(Protocol):
         ...
 
     def __getitem__(self, name: str, /) -> object:
-        """One column by name."""
+        """Read one column by name.
+
+        Parameters
+        ----------
+        name : str
+            The column's name.
+
+        Returns
+        -------
+        object
+            The column in the table's native representation.
+        """
         ...
 
 
@@ -182,6 +193,11 @@ def _items(column: object) -> list[Scalar]:
     -------
     list[Scalar]
         Its items, in order.
+
+    Raises
+    ------
+    AxisDataError
+        If the column cannot be read as a sequence of scalar entries.
     """
     data = getattr(column, "values", column)
     convert = getattr(data, "tolist", None)
@@ -308,6 +324,18 @@ def _from_cells(
     """
 
     def build(prefix: tuple[int, ...]) -> Entries:
+        """Build the nested entries below a sequence of axis positions.
+
+        Parameters
+        ----------
+        prefix : tuple[int, ...]
+            The canonical positions selected so far.
+
+        Returns
+        -------
+        Entries
+            The entry at a complete position or the entries along the next axis.
+        """
         if len(prefix) == len(extents):
             return cells[prefix]
         return tuple(build((*prefix, index)) for index in range(extents[len(prefix)]))

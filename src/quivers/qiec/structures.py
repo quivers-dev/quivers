@@ -209,7 +209,13 @@ class TermBool(QiecModel):
 
 
 class TermNone(QiecModel):
-    """The absent value of an optional field."""
+    """The absent value of an optional field.
+
+    Parameters
+    ----------
+    tag : Literal["none"]
+        The serialization discriminator.
+    """
 
     tag: Literal["none"] = "none"
 
@@ -283,7 +289,13 @@ class TermRef(QiecModel):
 
 
 class TermSelf(QiecModel):
-    """The declaration's own name."""
+    """The declaration's own name.
+
+    Parameters
+    ----------
+    tag : Literal["self"]
+        The serialization discriminator.
+    """
 
     tag: Literal["self"] = "self"
 
