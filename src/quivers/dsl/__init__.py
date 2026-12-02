@@ -93,6 +93,32 @@ from quivers.dsl.theories import (
 )
 from quivers.dsl.theories.carriers import CarrierError
 from quivers.dsl.parser import ParseError, parse, parse_file
+from quivers.dsl.deduction_composition import CompositionError, compose_deductions
+from quivers.dsl.deduction_conservativity import (
+    MAX_LENGTH,
+    MAX_SENTENCES,
+    ExtensionVerdict,
+    classify_extension,
+    classify_extensions,
+    extension_notes,
+)
+from quivers.dsl.deduction_reification import ReificationError, reify_cores, slot_sorts
+from quivers.dsl.deduction_schemata import (
+    SHARED_OPTION,
+    SchemaError,
+    SchemaValue,
+    assignments,
+    canonical_rule,
+    constraint_location,
+    constraint_names,
+    evaluate_condition,
+    family_parameter_key,
+    index_values,
+    instantiate,
+    render_value,
+    schema_parameters,
+    shared_weight_key,
+)
 from quivers.dsl.program_theory import (
     QVR_DEDUCTION_PROTOCOL,
     QVR_PROGRAM_PROTOCOL,
@@ -564,4 +590,31 @@ __all__ += [
     "split_statement",
     "structure_layer",
     "structured_module",
+]
+__all__ += [
+    "CompositionError",
+    "ExtensionVerdict",
+    "MAX_LENGTH",
+    "MAX_SENTENCES",
+    "ReificationError",
+    "SHARED_OPTION",
+    "SchemaError",
+    "SchemaValue",
+    "assignments",
+    "canonical_rule",
+    "classify_extension",
+    "classify_extensions",
+    "compose_deductions",
+    "constraint_location",
+    "constraint_names",
+    "evaluate_condition",
+    "extension_notes",
+    "family_parameter_key",
+    "index_values",
+    "instantiate",
+    "reify_cores",
+    "render_value",
+    "schema_parameters",
+    "shared_weight_key",
+    "slot_sorts",
 ]

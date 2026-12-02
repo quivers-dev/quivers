@@ -89,6 +89,13 @@ from quivers.dsl.parser.axes import (
     walk_tabulation,
     walk_tensor_type,
 )
+from quivers.dsl.parser.deduction_modules import (
+    DeductionBody,
+    walk_deduction_body,
+    walk_deduction_signature_decl,
+    walk_lexicon_decl,
+    walk_rule_pattern,
+)
 from quivers.dsl.parser.notation import (
     NOTATION_STATEMENT_KINDS,
     walk_notation_items,
@@ -179,4 +186,11 @@ __all__ += [
     "walk_theory_decl",
     "walk_theory_expression",
     "walk_view_decl",
+]
+__all__ += [
+    "DeductionBody",
+    "walk_deduction_body",
+    "walk_deduction_signature_decl",
+    "walk_lexicon_decl",
+    "walk_rule_pattern",
 ]

@@ -140,7 +140,9 @@ def schema_parameters(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
     return tuple(parameters)
 
 
-def located(constraint: SchemaConstraint, line: int, col: int) -> tuple[int, int]:
+def constraint_location(
+    constraint: SchemaConstraint, line: int, col: int
+) -> tuple[int, int]:
     """Where a constraint is written, or the given location if unknown.
 
     Parameters
@@ -394,7 +396,7 @@ def assignments(
             raise SchemaError(
                 f"rules {instantiation.schema}: schema {rule.name!r} has no "
                 f"parameter {unknown[0]!r}; its parameters are {', '.join(names)}",
-                *located(constraint, instantiation.line, instantiation.col),
+                *constraint_location(constraint, instantiation.line, instantiation.col),
             )
     applicable = tuple(
         constraint
@@ -846,7 +848,7 @@ __all__ = [
     "family_parameter_key",
     "index_values",
     "instantiate",
-    "located",
+    "constraint_location",
     "render_value",
     "schema_parameters",
     "shared_weight_key",

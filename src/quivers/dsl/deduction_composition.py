@@ -78,7 +78,7 @@ from quivers.dsl.deduction_schemata import (
     constraint_names,
     index_values,
     instantiate,
-    located,
+    constraint_location,
     schema_parameters,
     shared_weight_key,
 )
@@ -608,7 +608,7 @@ def _compose(
                     f"deduction {deduction.name}: `extends {constrained}[...]` "
                     f"constrains {', '.join(sorted(mentioned))}, which no rule schema "
                     f"of {constrained} has as a parameter",
-                    *located(constraint, deduction.line, deduction.col),
+                    *constraint_location(constraint, deduction.line, deduction.col),
                 )
     for reference in deduction.lexicons:
         composition.take_lexicon(reference.name, reference.line, reference.col)
