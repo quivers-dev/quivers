@@ -1,4 +1,4 @@
-# The Lambek calculus over a chart: rules that are theorems of the
+# The [Lambek calculus](https://ncatlab.org/nlab/show/Lambek+calculus) over a chart: rules that are theorems of the
 # associative Lambek calculus L, under the categorial interface of
 # std.grammar.ccg.
 #

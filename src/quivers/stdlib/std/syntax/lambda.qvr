@@ -1,7 +1,8 @@
-# The simply typed lambda calculus with products and a monad.
+# The simply typed lambda calculus with products and a
+# [monad](https://en.wikipedia.org/wiki/Monad_(functional_programming)).
 #
-# `Lambda` is a syntax with binding: its terms are stored with de Bruijn
-# indices, so alpha-equivalent terms are one value, and its declaration
+# `Lambda` is a syntax with binding: its terms are stored with
+# [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index), so alpha-equivalent terms are one value, and its declaration
 # generates substitution, shifting, equality, hashing, and printing for
 # each sort (`Lambda.Term.subst.Term`, `Lambda.Term.eq`, ...). Its
 # equations orient the computation rules of the calculus: beta for

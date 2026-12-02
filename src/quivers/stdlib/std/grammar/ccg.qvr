@@ -1,4 +1,4 @@
-# Combinatory categorial grammar: its combinators as deduction signatures.
+# [Combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar): its combinators as deduction signatures.
 #
 # Categories are built from a grammar's own atoms with two slashes, written
 # result first: `Fwd(X, Y)` is X/Y, which takes a Y on its right, and
