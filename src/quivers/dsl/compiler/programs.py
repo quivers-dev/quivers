@@ -43,7 +43,7 @@ from quivers.continuous.morphisms import (
 from quivers.core.algebras import CompositionRule
 from quivers.core.morphisms import Morphism, ObservedMorphism
 from quivers.dsl._deduction_outcomes import NATIVE_DEDUCTION_CALLS
-from quivers.dsl.latent_weights import latent_weight_layout
+from quivers.dsl.latent_weights import latent_kernel_draw_refusal, latent_weight_layout
 from quivers.dsl.program_elaboration import (
     LATENT_WEIGHT_HEADS,
     _bound_names,
@@ -218,6 +218,7 @@ from quivers.dsl.step_resolution import (
     _expr_ident_names,
     morphism_table,
     build_let_table,
+    prior_draw_refusal,
     resolve_step_dist,
 )
 from quivers.dsl.family_schemas import FAMILY_ALIASES, PARAMETER_ALIASES
@@ -5630,19 +5631,14 @@ class _ProgramsMixin:
             if network is None:
                 rewritten.append(step)
                 continue
+            refusal = latent_kernel_draw_refusal(step.morphism, step.args)
+            if refusal is not None:
+                raise CompileError(refusal, step.line, step.col)
             names = [
                 argument.text
                 for argument in (step.args or ())
                 if isinstance(argument, DrawArgName)
             ]
-            if not names or len(names) != len(step.args or ()):
-                raise CompileError(
-                    f"the latent-weight kernel {step.morphism!r} is drawn from "
-                    f"with its inputs named, as in `{step.morphism}(x)`; each "
-                    f"argument is a binding or a host datum",
-                    step.line,
-                    step.col,
-                )
             assert network_name is not None
             raw = raw_network(network_name, tuple(names))
             rewritten.append(
@@ -6969,14 +6965,9 @@ class _ProgramsMixin:
         if prior is not None:
             # A latent morphism declared `~ Family(args)` is drawn from as
             # that family, whose arguments the declaration fixes.
-            if draw.args:
-                raise CompileError(
-                    f"latent morphism {draw.morphism!r} is drawn from as its "
-                    f"prior `{prior.family}(...)`, whose arguments its "
-                    f"declaration fixes; draw from it without arguments",
-                    draw.line,
-                    draw.col,
-                )
+            refusal = prior_draw_refusal(draw.morphism, prior, draw.args)
+            if refusal is not None:
+                raise CompileError(refusal, draw.line, draw.col)
             return self._resolve_draw_morphism(
                 draw.with_(morphism=prior.family, args=prior.args),
                 bound_vars,

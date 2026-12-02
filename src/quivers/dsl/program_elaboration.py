@@ -278,7 +278,9 @@ from quivers.dsl.step_resolution import (
     StepResolutionError,
     _step_value_names,
     build_let_table,
+    latent_prior,
     morphism_table,
+    prior_draw_refusal,
     resolve_step_dist,
 )
 from quivers.qiec.names import member_name
@@ -8461,6 +8463,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._fail(
                 step, learned_function_draw_message(step.morphism), code="qiec-program"
             )
+        declared = self._program_morphisms.get(step.morphism)
+        if declared is not None:
+            refusal = prior_draw_refusal(
+                step.morphism, latent_prior(declared), step.args
+            )
+            if refusal is not None:
+                self._fail(step, refusal, code="qiec-program")
         if (
             step.morphism in self.distribution_families
             or step.morphism in OPERATOR_ALIASES

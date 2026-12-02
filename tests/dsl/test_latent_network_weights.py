@@ -26,6 +26,7 @@ from quivers.dsl.latent_weights import expand_latent_weights
 from quivers.dsl.parser import parse
 from quivers.dsl.program_elaboration import LATENT_WEIGHT_HEADS
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.inference import MCMC, NUTSKernel, trace
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 
@@ -318,9 +319,20 @@ def test_a_latent_network_composed_outside_a_scan_is_refused() -> None:
 
 
 def test_a_latent_kernel_drawn_without_named_inputs_is_refused() -> None:
+    """The draw is refused at the step, by the check the module language
+    runs before either the compiled runtime or the checked elaboration
+    reads a program step."""
     source = REGRESSION.replace("observe y : Row <- net(x)", "observe y : Row <- net")
-    with pytest.raises(CompileError, match="drawn from with its inputs named"):
+    with pytest.raises(
+        CompileError, match="drawn from with its inputs named"
+    ) as raised:
         loads(source)
+    assert (raised.value.line, raised.value.col) == (6, 4)
+    with pytest.raises(
+        QiecDiagnosticError, match="drawn from with its inputs named"
+    ) as checked:
+        lower_qvr_to_qiec(parse(source), module_name="m", file_path="m.qvr")
+    assert (checked.value.line, checked.value.column) == (6, 4)
 
 
 @pytest.mark.parametrize("network", ["", "param_source=mlp(3), "])
