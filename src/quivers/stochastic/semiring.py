@@ -241,7 +241,7 @@ TROPICAL = TropicalSemiring()
 GODEL = GodelSemiring()
 """The Gödel (max-min) semiring singleton."""
 
-MARKOV = MarkovSemiring()
+SUM_PRODUCT = MarkovSemiring()
 """The probability (sum-product over the nonnegative reals) semiring singleton."""
 
 CHART_SEMIRINGS: tuple[ChartSemiring, ...] = (
@@ -251,7 +251,7 @@ CHART_SEMIRINGS: tuple[ChartSemiring, ...] = (
     COUNTING,
     TROPICAL,
     GODEL,
-    MARKOV,
+    SUM_PRODUCT,
 )
 """The chart semirings, one per shipped algebra a deduction may run in."""
 
@@ -285,8 +285,8 @@ __all__ = [
     "ChartSemiring",
     "GODEL",
     "GodelSemiring",
-    "MARKOV",
     "MarkovSemiring",
+    "SUM_PRODUCT",
     "TROPICAL",
     "TropicalSemiring",
     "chart_semiring",

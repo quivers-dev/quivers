@@ -113,6 +113,7 @@ from quivers.dsl.parser.object_terms import (
     walk_object_term,
     walk_syntax_equations,
 )
+from quivers.dsl.parser.semirings import walk_deduction_semiring, walk_semiring_decl
 from quivers.dsl.parser.theories import (
     THEORY_WALKERS,
     walk_model_decl,
@@ -122,9 +123,6 @@ from quivers.dsl.parser.theories import (
 )
 
 __all__ = [
-    "LexicalBody",
-    "walk_lexical_body",
-    "walk_polymorphic_category",
     "BINDER_POSITIONS",
     "CLOSED_KINDS",
     "DECLARATION_POSITIONS",
@@ -133,6 +131,7 @@ __all__ = [
     "FileNames",
     "ImportedName",
     "LABEL_POSITIONS",
+    "LexicalBody",
     "MODULE_POSITIONS",
     "ModuleImport",
     "ModuleOpen",
@@ -161,6 +160,10 @@ __all__ = [
     "split_member_path",
     "split_request_target",
     "top_level_statements",
+    "walk_deduction_semiring",
+    "walk_lexical_body",
+    "walk_polymorphic_category",
+    "walk_semiring_decl",
     "walk_tree",
 ]
 __all__ += [
