@@ -18,7 +18,13 @@ import re
 
 import pytest
 
-from quivers.qiec.names import source_name, target_identifier, target_names
+from quivers.qiec.names import (
+    member_name,
+    member_path,
+    source_name,
+    target_identifier,
+    target_names,
+)
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -115,6 +121,13 @@ def test_generated_site_paths_never_share_a_target_identifier() -> None:
 def test_names_spell_as_documented(name: str, identifier: str) -> None:
     assert target_identifier(name) == identifier
     assert source_name(identifier) == name
+
+
+@pytest.mark.parametrize("symbol", ["◇", "□"], ids=["diamond", "box"])
+def test_modal_item_members_keep_the_ground_symbol(symbol: str) -> None:
+    name = member_name("chart", symbol)
+    assert member_path(name, "chart") == (symbol,)
+    assert source_name(target_identifier(name)) == name
 
 
 def test_the_spellings_the_separators_used_to_share_are_now_distinct() -> None:

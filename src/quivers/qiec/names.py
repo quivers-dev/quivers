@@ -4,8 +4,9 @@ A QVR declaration may generate further declarations: a ``deduction G``
 generates its item family ``G.Item``, its run computation ``G.run``, and,
 for a selector ``read_goal``, the outcome family ``G.read_goal.Outcomes``.
 A generated declaration is named by its parent's name followed by a dotted
-member path, so source names it the way it names any qualified declaration
-and the name records which declaration it came from.
+member path, which records the declaration it came from. Identifier members
+use the usual qualified notation in source. The generated deduction item
+constructors for the two modal categories keep their category symbols.
 
 A declaration of an imported module is named, in the single flat program
 that static interpretation of the module graph produces, by its module path
@@ -29,6 +30,7 @@ MODULE_SEPARATOR = ":"
 """Separates a module path from a declaration name in a flat program."""
 
 _SEGMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_MODAL_CATEGORY_SYMBOLS = frozenset({"◇", "□"})
 
 
 def member_name(parent: str, *members: str) -> str:
@@ -49,15 +51,15 @@ def member_name(parent: str, *members: str) -> str:
     Raises
     ------
     ValueError
-        If no member is given, the parent is empty, or a member is not a
-        single identifier segment.
+        If no member is given, the parent is empty, or a member is neither a
+        single identifier segment nor a built-in modal category symbol.
     """
     if not parent:
         raise ValueError("a generated name needs a non-empty parent name")
     if not members:
         raise ValueError(f"a generated name below {parent!r} needs a member")
     for member in members:
-        if not _SEGMENT.fullmatch(member):
+        if not _SEGMENT.fullmatch(member) and member not in _MODAL_CATEGORY_SYMBOLS:
             raise ValueError(
                 f"member {member!r} of {parent!r} is not an identifier segment"
             )
