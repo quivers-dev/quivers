@@ -16,6 +16,7 @@ from itertools import product
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.ast_nodes import SequentRule
 from quivers.dsl.ast_nodes.lexical import AtomFeatures
 from quivers.dsl.lexical.categories import CategorySets
@@ -49,7 +50,7 @@ def featured_name(atom: str, values: Sequence[str]) -> str:
     return "__".join((atom, *values))
 
 
-class Features(dx.Model):
+class Features(ValueModel):
     """The featured atoms of one deduction.
 
     Parameters
@@ -60,8 +61,10 @@ class Features(dx.Model):
         Each featured atom's admissible values at each feature.
     """
 
-    sets: Mapping[str, tuple[str, ...]] = dx.field(opaque=True)
-    values: Mapping[str, tuple[tuple[str, ...], ...]] = dx.field(opaque=True)
+    sets: Mapping[str, tuple[str, ...]] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    values: Mapping[str, tuple[tuple[str, ...], ...]] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     @property
     def atoms(self) -> frozenset[str]:

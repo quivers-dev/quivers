@@ -11,16 +11,33 @@ the forgotten item.
 
 from __future__ import annotations
 
+import pickle
+
 import pytest
 
 from quivers.dsl import CompileError, loads, parse
 from quivers.dsl.lexical import Derivation, LexicalError, expand_lexical
+from quivers.dsl.lexical.features import Features
 
 from tests.dsl.lexical._refinement import AGREE, BASE, GRAMMATICAL, UNGRAMMATICAL
 from tests.dsl.meta._support import ValueSampler, compile_source, plain, run
 
 SAMPLES = 120
 """Random refined items the transport law is checked on."""
+
+
+def test_feature_maps_keep_their_values_in_equality_and_pickle() -> None:
+    values = {"NP": (("sg",),)}
+    singular = Features(sets={"NP": ("Number",)}, values=values)
+    same = pickle.loads(pickle.dumps(singular))
+    values["NP"] = (("pl",),)
+    plural = Features(sets={"NP": ("Number",)}, values=values)
+
+    assert singular == same
+    assert hash(singular) == hash(same)
+    assert singular != plural
+    assert singular.instances() == same.instances() == {"NP__sg": "NP"}
+    assert plural.instances() == {"NP__pl": "NP"}
 
 
 @pytest.fixture(scope="module")

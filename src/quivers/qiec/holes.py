@@ -21,7 +21,7 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers._values import HeldValue
+from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.qiec.declarations import FamilyDecl
 from quivers.qiec.identifiers import SourceOrigin
@@ -66,7 +66,7 @@ def is_type_hole(family: FamilyDecl) -> bool:
     return split_module(family.name)[1].startswith(HOLE_SIGIL)
 
 
-class HoleSite(dx.Model):
+class HoleSite(ValueModel):
     """One typed hole of a module, as an export refusal lists it.
 
     Parameters
@@ -85,7 +85,9 @@ class HoleSite(dx.Model):
     name: str
     kind: Literal["value", "type"]
     goal: str
-    origin: SourceOrigin | None = dx.field(default=None, opaque=True)
+    origin: SourceOrigin | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     def render(self) -> str:
         """Render the hole as one line of a refusal.

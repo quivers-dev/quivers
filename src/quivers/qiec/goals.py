@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec.checking import (
     HOLE_OBSERVER,
     CheckContext,
@@ -34,7 +35,7 @@ from quivers.qiec.terms import HoleValue, Local, Value
 from quivers.qiec.types import TypeExpr, render_static
 
 
-class HoleGoal(dx.Model):
+class HoleGoal(ValueModel):
     """What a typed hole must be, and what is in scope where it stands.
 
     Parameters
@@ -57,11 +58,11 @@ class HoleGoal(dx.Model):
     """
 
     name: str
-    type: TypeExpr = dx.field(opaque=True)
-    bindings: tuple[Local, ...] = dx.field(opaque=True)
+    type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    bindings: tuple[Local, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     declaration: str
-    origin: SourceOrigin = dx.field(opaque=True)
-    context: CheckContext = dx.field(opaque=True)
+    origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    context: CheckContext = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
     def render(self) -> str:
         """Render the goal as a check report shows it.

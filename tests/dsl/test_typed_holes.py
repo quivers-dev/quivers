@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from argparse import Namespace
 import json
+import pickle
 from pathlib import Path
 
 import pytest
@@ -121,6 +122,18 @@ def test_a_goal_comes_from_the_annotation_or_from_the_position() -> None:
     assert _goal("factor").type == REAL
     assert _goal("fallback").type == INT
     assert render_static(_goal("colour").type) == "Light"
+
+
+def test_goal_equality_and_pickle_keep_the_checking_context() -> None:
+    goal = _goal("fallback")
+    same = pickle.loads(pickle.dumps(goal))
+    extended = goal.with_(context=goal.context.extend(Local(name="extra", type=BOOL)))
+
+    assert goal == same
+    assert hash(goal) == hash(same)
+    assert goal.context == same.context
+    assert goal.render() == same.render()
+    assert goal != extended
 
 
 def test_a_hole_whose_position_fixes_no_goal_is_refused() -> None:
@@ -337,6 +350,19 @@ def test_hole_sites_list_every_hole_with_its_position() -> None:
     sites = hole_sites(_module())
     assert [site.render().split(" at ")[0] for site in sites] == list(EVERY_HOLE)
     assert sites[1].render() == "?fallback : Int at holed.qvr:9:15"
+
+
+def test_hole_site_equality_and_pickle_keep_the_origin() -> None:
+    site = hole_sites(_module())[1]
+    assert site.origin is not None
+    same = pickle.loads(pickle.dumps(site))
+    moved = site.with_(origin=site.origin.with_(line=10))
+
+    assert site == same
+    assert hash(site) == hash(same)
+    assert site.render() == same.render()
+    assert moved.render() == "?fallback : Int at holed.qvr:10:15"
+    assert site != moved
 
 
 def test_the_export_hook_refuses_and_lists_every_hole() -> None:
