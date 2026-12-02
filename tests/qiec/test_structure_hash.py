@@ -113,3 +113,73 @@ def test_the_codomain_is_hashed_with_the_structure() -> None:
     first, second = checked(source), checked(other)
     assert core_without_structures(first) == core_without_structures(second)
     assert structure(module_hashes(first)) != structure(module_hashes(second))
+
+
+EXPORTED = """\
+define first(w : Real, ell : Real) : Real !{} =
+    return w + ell
+
+define second(w : Real, ell : Real) : Real !{} =
+    return w * ell
+
+export first
+"""
+
+
+def test_renaming_an_exported_computation_keeps_the_export_hash() -> None:
+    renamed = EXPORTED.replace("first", "primary")
+    before, after = module_hashes(checked(EXPORTED)), module_hashes(checked(renamed))
+    assert structure(after, "export", "0") == structure(before, "export", "0")
+    assert after.module == before.module
+
+
+def test_exporting_another_computation_changes_the_export_hash() -> None:
+    other = EXPORTED.replace("export first", "export second")
+    assert structure(module_hashes(checked(other)), "export", "0") != structure(
+        module_hashes(checked(EXPORTED)), "export", "0"
+    )
+
+
+SCAN = """\
+object In : Real 2
+object Hid : FinSet 2
+object State : Real 2
+
+program cell(x_t, h_prev) : In * State -> State
+    let m = b * h_prev + x_t
+    let s <- sample Normal(loc=m, scale=0.5)
+    observe o <- Normal(loc=s, scale=0.3)
+    return s
+
+define run_all = scan(cell)
+
+program prog : In -> State
+    let b : Hid <- sample Normal(loc=0.0, scale=0.5)
+    let h <- apply run_all
+    return h
+export prog
+"""
+
+
+def test_renaming_a_scan_cells_free_name_with_the_binding_it_reads_keeps_hashes() -> (
+    None
+):
+    renamed = SCAN.replace("let b : Hid", "let w : Hid").replace(
+        "b * h_prev", "w * h_prev"
+    )
+    assert module_hashes(checked(renamed)).module == module_hashes(checked(SCAN)).module
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "a scan cell reads a name it does not bind from the scanning program's "
+        "locals by spelling (program_elaboration._specialized_scan_step), so the "
+        "scanning program's local binder is observable; making the capture "
+        "hygienic needs an explicit capture form in the surface and a rewriting "
+        "migration of the scanning programs in the corpus"
+    ),
+)
+def test_renaming_a_scanning_programs_local_alone_keeps_hashes() -> None:
+    renamed = SCAN.replace("let b : Hid", "let w : Hid")
+    assert module_hashes(checked(renamed)).module == module_hashes(checked(SCAN)).module

@@ -101,7 +101,14 @@ from quivers.qiec.kinds import EffectBinder, IndexBinder, TypeBinder, UserIndexS
 from quivers.qiec.module import NamedComputation, NamedEffectInstance, QiecModule
 from quivers.qiec.programs import ProgramEntry, ProgramParameter, ProgramSite
 from quivers.qiec.serialization import _ENUMS, _IDS, _NODES, _class_tag
-from quivers.qiec.structures import StructureDecl, TermBinder, TermName, TermNode
+from quivers.qiec.structures import (
+    StructureDecl,
+    TermBinder,
+    TermField,
+    TermName,
+    TermNode,
+    TermText,
+)
 from quivers.qiec.substitution import StaticSubstitution
 from quivers.qiec.terms import (
     Bind,
@@ -474,6 +481,19 @@ computation the entry names. A structure that has an elaboration is hashed by
 a reference to that declaration and its remaining fields, so its hash does not
 depend on how the elaborated fields are spelled (a type written with or
 without parentheses, keyword arguments in either order)."""
+
+_CORE_IDENTIFIER_FIELDS: dict[str, frozenset[str]] = {
+    "ExprIdent": frozenset({"name"}),
+}
+"""The fields of a structure term record that hold an identifier expression.
+A structure term refers to another structure by identity, but to a kernel
+declaration (a computation) by its spelling, as text; in these positions a
+text that names a computation of the module is that computation's hash, so
+renaming the computation and its uses together keeps the hash."""
+
+_CORE_IDENTIFIER_KINDS: tuple[DeclarationKind, ...] = ("computation",)
+"""The kernel declaration kinds an identifier expression of a structure term
+may name."""
 
 _ELABORATIONS: dict[str, DeclarationKind] = {"program": "entry"}
 """The kernel declaration a structure kind elaborates to, which carries the
@@ -903,6 +923,35 @@ def _elaborations(declarations: tuple[_Declaration, ...]) -> dict[int, int]:
     return found
 
 
+def _core_identifier(
+    node: TermNode, field: TermField, names: Mapping[str, int]
+) -> int | None:
+    """The kernel declaration an identifier field of a structure term names.
+
+    Parameters
+    ----------
+    node : TermNode
+        The record holding the field.
+    field : TermField
+        The field.
+    names : Mapping[str, int]
+        The module's computations by name.
+
+    Returns
+    -------
+    int or None
+        The index of the computation the field's text names, when the field
+        is listed in `_CORE_IDENTIFIER_FIELDS`; otherwise None, and the text
+        is content.
+    """
+    labels = _CORE_IDENTIFIER_FIELDS.get(node.head)
+    if labels is None or field.label not in labels:
+        return None
+    if not isinstance(field.value, TermText):
+        return None
+    return names.get(field.value.value)
+
+
 def _without_elaborated_fields(part: QiecDatum) -> QiecDatum:
     """A structure declaration with its elaborated fields made metadata.
 
@@ -937,6 +986,7 @@ def _dependencies(
     targets: Mapping[StableId, _Target],
     distributions: Mapping[str, int],
     elaborations: Mapping[int, int],
+    core_names: Mapping[str, int],
 ) -> tuple[tuple[int, ...], ...]:
     """The declarations each declaration refers to.
 
@@ -950,6 +1000,8 @@ def _dependencies(
         The declared custom distribution families by name.
     elaborations : Mapping[int, int]
         The declaration each elaborated structure declaration elaborates to.
+    core_names : Mapping[str, int]
+        The computations an identifier field of a structure term may name.
 
     Returns
     -------
@@ -966,6 +1018,11 @@ def _dependencies(
             found.add(elaboration)
             parts = tuple(_without_elaborated_fields(part) for part in parts)
         for value in _walk(parts):
+            if isinstance(value, TermNode):
+                for field in value.fields:
+                    named = _core_identifier(value, field, core_names)
+                    if named is not None:
+                        found.add(named)
             if isinstance(value, StableId):
                 target = targets.get(value)
                 if target is not None:
@@ -1057,6 +1114,8 @@ class _Encoder:
     elaborations : Mapping[int, int]
         For each structure declaration that has an elaboration, the index of
         the declaration it elaborates to.
+    core_names : Mapping[str, int]
+        The computations an identifier field of a structure term may name.
     """
 
     def __init__(
@@ -1068,7 +1127,9 @@ class _Encoder:
         positions: Mapping[int, int] | None,
         members: frozenset[int],
         elaborations: Mapping[int, int],
+        core_names: Mapping[str, int],
     ) -> None:
+        self._core_names = core_names
         self._elaborations = elaborations
         self._declarations = declarations
         self._targets = targets
@@ -1491,6 +1552,36 @@ class _Encoder:
             "type": self.encode(value.local.type),
         }
 
+    def _identifier_node(self, value: TermNode) -> CoreJson:
+        """The core form of a structure term record holding identifiers.
+
+        Parameters
+        ----------
+        value : TermNode
+            A record whose head is listed in `_CORE_IDENTIFIER_FIELDS`.
+
+        Returns
+        -------
+        CoreJson
+            The record's core form, as for any record, except that an
+            identifier field whose text names a computation of the module is
+            that computation's reference instead of the text.
+        """
+        fields: list[CoreJson] = []
+        for field in value.fields:
+            named = _core_identifier(value, field, self._core_names)
+            if named is None:
+                fields.append(self.encode(field))
+            else:
+                fields.append(
+                    {
+                        "$type": _node_tag(field),
+                        "label": field.label,
+                        "value": self._reference(_Target(declaration=named)),
+                    }
+                )
+        return {"$type": _node_tag(value), "head": value.head, "fields": fields}
+
     def encode(self, value: QiecDatum) -> CoreJson:
         """The core form of any value of a declaration.
 
@@ -1532,6 +1623,8 @@ class _Encoder:
             return {"$origin": self._token(("site", value.site_id().digest))}
         if isinstance(value, Var):
             return self._local(value)
+        if isinstance(value, TermNode) and value.head in _CORE_IDENTIFIER_FIELDS:
+            return self._identifier_node(value)
         if isinstance(value, Local):
             raise ContentHashError(
                 f"local {value.name!r} appears outside a binder or an occurrence"
@@ -1577,8 +1670,17 @@ class _ModuleHasher:
         }
         self.units: dict[int, _Unit] = {}
         self.elaborations = _elaborations(self.declarations)
+        self.core_names = {
+            declaration.name: index
+            for index, declaration in enumerate(self.declarations)
+            if declaration.kind in _CORE_IDENTIFIER_KINDS
+        }
         self._edges = _dependencies(
-            self.declarations, self.targets, self.distributions, self.elaborations
+            self.declarations,
+            self.targets,
+            self.distributions,
+            self.elaborations,
+            self.core_names,
         )
 
     def run(self) -> tuple[_Unit, ...]:
@@ -1622,6 +1724,7 @@ class _ModuleHasher:
             positions,
             frozenset(members),
             self.elaborations,
+            self.core_names,
         )
 
     def _serialize(self, order: list[int]) -> tuple[str, _Encoder]:
@@ -1925,6 +2028,7 @@ class ModuleContent:
             None,
             frozenset(),
             self._hasher.elaborations,
+            self._hasher.core_names,
         )
         form = encoder.standalone(value)
         return tagged_digest(
