@@ -274,8 +274,11 @@ program's row ([finite collection expressions](collection-expressions.qvr.md)).
 
 A morphism whose family arguments are all literals does not depend on its input:
 
-<!-- compile: false -->
+<!-- compile: qiec -->
 ```qvr
+object A : FinSet 2
+object R : Real 1
+
 morphism prior : A -> R ~ Normal(loc=0.0, scale=1.0)
 ```
 
@@ -294,9 +297,14 @@ computations and morphisms stay positional.
 A family with several parameterizations is called with the names of one. `Categorical` takes
 either `Categorical(probs=weights)` or `Categorical(logits=scores)`, never both:
 
-<!-- compile: false -->
+<!-- compile: qiec -->
 ```qvr
-observe choice : Trial <- Categorical(logits=choice_logits)
+object Item : FinSet 4
+object Trial : FinSet 3
+
+program choose(choice_logits : Real[Fin 3]) : Item -> Trial
+    observe choice : Trial <- Categorical(logits=choice_logits)
+    return choice
 ```
 
 A positional family argument in a program step is refused, even where only one parameterization
@@ -579,8 +587,14 @@ would change the finite sum the block states.
 position. It expands to a step program for one position and a recursive helper over the sequence's
 open extent:
 
-<!-- compile: false -->
+<!-- compile: qiec -->
 ```qvr
+object Token : FinSet 10
+object State : Real 4
+
+morphism token_embedding : Token -> State ~ Normal
+morphism cell : State * State -> State ~ Normal
+
 define recurrent = token_embedding >> scan(cell)
 
 program encode : Token -> State
@@ -636,9 +650,21 @@ names of its cells (the names a program cell reads without binding them, such as
 binds every input label in a bracket block, each to a name of the applying program's scope or to a
 number:
 
-<!-- compile: false -->
+<!-- compile: qiec -->
 ```qvr
-let h <- apply run_all [W = weights, q = 0.4, h0 = start]
+object In : Real 1
+object Val : Real 1
+
+program noisy_step(u_t, h_prev) : In * Val -> Val
+    let m = W * h_prev + u_t
+    let h <- sample Normal(loc=m, scale=q)
+    return h
+
+define run_all = scan(noisy_step, init=h0)
+
+program run(weights : Real, start : Real) : In -> Val
+    let h <- apply run_all [W = weights, q = 0.4, h0 = start]
+    return h
 ```
 
 A bare label is a pun, so `[W, h0]` is `[W = W, h0 = h0]`. The right side of a binding resolves as
@@ -938,8 +964,11 @@ as a network kernel's are, so the reference machine runs the call with the compi
 weights given as data. The value is `Real` for a codomain of width one and
 `Real[Fin width]` otherwise, and it is bound before the expression that reads it.
 
-<!-- compile: false -->
+<!-- compile: qiec -->
 ```qvr
+object Feature : Real 2
+object Score : Real 1
+
 morphism proj : Feature * Feature -> Score [role=function, param_source=mlp(4), output=tanh]
 
 program p : Feature -> Score
@@ -968,8 +997,10 @@ whose row width $d$ is the width of its domain and whose length $T$ is any exten
 data input passed straight to it is a table `Real[Fin <name>_extent, Fin d]`. The value is the
 table `Real[Fin T, Fin m]` for a codomain of width $m$.
 
-<!-- compile: false -->
+<!-- compile: qiec -->
 ```qvr
+object Model : Real 8
+
 morphism attn : Model -> Model [role=function, param_source=self_attention, heads=2, causal=true]
 morphism positions : Model -> Model [role=function, param_source=positions(32)]
 ```
@@ -1017,7 +1048,7 @@ network's weights as sites, which places a prior on every weight, as in a Bayesi
 morphism (through a draw, a `let` call, a `define` with a scan, a scan's cell, or a called program)
 gains one draw per layer at the head of its body:
 
-<!-- compile: false -->
+<!-- compile: false, because it shows the draws the elaboration adds to a program, over the layer objects net__w<k>_rows and net__w<k>_cols that it generates and source does not declare -->
 ```qvr
 let net_param_layer0_weight : net__w0_rows <- sample Normal(loc=0.0, scale=s) [over=net__w0_cols, iid_over=net__w0_rows]
 let net_param_layer0_bias <- sample Normal(loc=0.0, scale=s) [over=net__w0_rows]
