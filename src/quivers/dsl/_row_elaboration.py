@@ -3629,9 +3629,15 @@ class _NormalForm:
                 return True
             if authored.func in _UNROLLED and self._expands(authored, bound):
                 return True
-            if (macro := self.elaborator._lambda_macros.get(authored.func)) is not None:
-                if self._applies(macro.body, bound | {macro.param}):
-                    return True
+            macro = self.elaborator._lambda_macros.get(authored.func)
+            if (
+                macro is not None
+                and not authored.arg_names
+                and authored.func not in bound
+            ):
+                with self.elaborator._lambda_definition_scope(macro):
+                    if self._applies(macro.body, bound | {macro.param}):
+                        return True
             return any(self._applies(item, bound) for item in authored.args)
         if isinstance(authored, surface.LetExprLambda | LetExprCaseValue):
             return False
@@ -3722,7 +3728,7 @@ class _NormalForm:
                     authored,
                 )
             macro = self.elaborator._lambda_macros.get(authored.func)
-            if macro is not None and len(arguments) == 1:
+            if macro is not None and not authored.arg_names and len(arguments) == 1:
                 return self.expression(
                     substitute_let_expr(macro.body, {macro.param: arguments[0]})
                 )

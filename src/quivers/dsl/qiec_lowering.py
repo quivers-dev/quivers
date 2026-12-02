@@ -8,7 +8,8 @@ responsibilities.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Container, Mapping, Sequence
+from collections.abc import Callable, Container, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NoReturn, cast
 
@@ -2060,6 +2061,7 @@ class _Elaborator(
         self.closed_interpretations: list[ClosedInterpretationBinding] = []
         self.packed_interpretations: list[PackedBooleanInterpretationBinding] = []
         self._lambda_macros: dict[str, surface.LetExprLambda] = {}
+        self._lambda_macro_scopes: dict[int, dict[str, surface.LetExprLambda]] = {}
         # Numbers the locals a lowering introduces to share a value, so
         # each such binder is unique across the module.
         self._shared_serial = 0
@@ -7598,8 +7600,10 @@ class _Elaborator(
                         "a lambda macro cannot carry a first-order value type",
                         code="qiec-primitive",
                     )
-                previous = self._lambda_macros.get(authored.binder.name)
-                self._lambda_macros[authored.binder.name] = authored.value
+                previous = self._lambda_macros
+                key = id(authored.value)
+                self._lambda_macro_scopes[key] = previous
+                self._lambda_macros = {**previous, authored.binder.name: authored.value}
                 try:
                     return self._lower_computation(
                         authored.then,
@@ -7609,10 +7613,8 @@ class _Elaborator(
                         static_bindings,
                     )
                 finally:
-                    if previous is None:
-                        del self._lambda_macros[authored.binder.name]
-                    else:
-                        self._lambda_macros[authored.binder.name] = previous
+                    self._lambda_macros = previous
+                    del self._lambda_macro_scopes[key]
             # A pure binding is a bind of a returned value. The core has
             # one sequencing form, and keeping it that way means every
             # later pass sees one shape rather than two that behave the
@@ -8052,6 +8054,18 @@ class _Elaborator(
             ),
         )
 
+    @contextmanager
+    def _lambda_definition_scope(
+        self, function: surface.LetExprLambda
+    ) -> Iterator[None]:
+        """Resolve a macro body in the lambda environment of its definition."""
+        previous = self._lambda_macros
+        self._lambda_macros = self._lambda_macro_scopes.get(id(function), previous)
+        try:
+            yield
+        finally:
+            self._lambda_macros = previous
+
     def _lower_traverse(
         self,
         authored: surface.QiecCallComputation,
@@ -8221,13 +8235,14 @@ class _Elaborator(
                     line=applied.line,
                     col=applied.col,
                 )
-            call = self._lower_computation(
-                call_surface,
-                scope,
-                context,
-                (*path, "items", position),
-                static_bindings,
-            )
+            with self._lambda_definition_scope(function):
+                call = self._lower_computation(
+                    call_surface,
+                    scope,
+                    context,
+                    (*path, "items", position),
+                    static_bindings,
+                )
             try:
                 inferred = infer_computation(call, self.registry, context)
             except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
