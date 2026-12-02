@@ -287,6 +287,13 @@ primitive `==` and `<` (`false` before `true`); those of a `Hash` or `Show` fiel
 Deriving `Hash` or `Show` over a `Real` tensor is refused for the reason a `Real` field is, which
 the refusal names.
 
+For a closed record, `Eq` compares every field and `Ord` considers the fields in their
+declared order. For a closed variant, `Eq` compares the alternative and its payload, and `Ord`
+uses the declaration order of alternatives before comparing payloads. `Hash` uses label order for
+both types, and `Show` writes record and variant literals. These instances recurse into nested
+records and variants. Deriving these methods for an open row is refused because its remaining
+fields or alternatives are unknown when the method is generated.
+
 ## Writing a handler
 
 A handler is a meta computation named by its class. It takes the description and the names of the

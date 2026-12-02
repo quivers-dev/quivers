@@ -37,6 +37,7 @@ import quivers.dsl.qiec_lowering as lowering
 from quivers._values import HeldValue
 from quivers.dsl.ast_nodes import Module, Statement
 from quivers.dsl.ast_nodes.declarations import DeductionDecl, SyntaxDecl
+from quivers.dsl.ast_nodes.rows import QiecRecordDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprCall,
@@ -1459,6 +1460,28 @@ class _MetaPhase:
             code="qiec-splice",
         )
 
+    def _written_fields(self, family: str) -> dict[str, tuple[QiecTypeExpr, ...]]:
+        """The field types a family's source declaration writes.
+
+        Parameters
+        ----------
+        family : str
+            The family's name.
+
+        Returns
+        -------
+        dict[str, tuple[QiecTypeExpr, ...]]
+            Each constructor's written field types, by its name; empty for
+            a family a declaration generates, which has no source
+            declaration of its own.
+        """
+        return {
+            constructor.name: constructor.arguments
+            for statement in self.runtime
+            if isinstance(statement, QiecFamilyDecl) and statement.name == family
+            for constructor in statement.constructors
+        }
+
     def _derive(
         self,
         checked: QiecModule,
@@ -1512,7 +1535,17 @@ class _MetaPhase:
                 col=col,
             )
         try:
-            description = describe_family(universe, family, constructors)
+            description = describe_family(
+                universe,
+                family,
+                constructors,
+                self._written_fields(target),
+                {
+                    statement.name: statement
+                    for statement in self.runtime
+                    if isinstance(statement, QiecRecordDecl)
+                },
+            )
             statics = tuple(
                 syn_type(universe, _as_type(argument, line, col, self))
                 for argument in request.item.static_arguments

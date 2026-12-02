@@ -16,7 +16,7 @@ antiquotation is a value of the same families.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from quivers.dsl.ast_nodes import Statement
 from quivers.dsl.ast_nodes.testing import TestBinder, TestDecl, TestExpect
@@ -42,7 +42,13 @@ from quivers.dsl.ast_nodes.axes import (
     QiecFinType,
     QiecTensorType,
 )
-from quivers.dsl.ast_nodes.rows import QiecRecordType, QiecRowField, QiecVariantType
+from quivers.dsl.ast_nodes.rows import (
+    LetExprProjection,
+    QiecRecordDecl,
+    QiecRecordType,
+    QiecRowField,
+    QiecVariantType,
+)
 from quivers.dsl.ast_nodes.qiec import (
     QiecAnnotatedValue,
     QiecBindComputation,
@@ -146,8 +152,15 @@ def describe_family(
     universe: MetaUniverse,
     family: FamilyDecl,
     constructors: Sequence[ConstructorDecl],
+    written: Mapping[str, tuple[QiecTypeExpr, ...]],
+    records: Mapping[str, QiecRecordDecl],
 ) -> RuntimeConstructor:
     """The description of a checked family, as a ``Desc`` value.
+
+    A checked row lists its labels in alphabetical order, so a record or
+    variant field type is quoted with its entries in the order its source
+    writes them: the order of the record type written in the field, or of
+    the ``record`` declaration the field names.
 
     Parameters
     ----------
@@ -158,6 +171,12 @@ def describe_family(
     constructors : Sequence[ConstructorDecl]
         Its constructors, in any order; they are described in the order
         the family lists them.
+    written : Mapping[str, tuple[QiecTypeExpr, ...]]
+        The field types each constructor's source declaration writes, by
+        the constructor's declared name; empty for a family a declaration
+        generates, whose checked fields are its declaration.
+    records : Mapping[str, QiecRecordDecl]
+        The ``record`` declarations of the program, by name.
 
     Returns
     -------
@@ -180,7 +199,14 @@ def describe_family(
     }
     binder_type = universe.family_type("SynBinder")
     described = tuple(
-        _describe_constructor(universe, family, by_id[identity], parameters)
+        _describe_constructor(
+            universe,
+            family,
+            by_id[identity],
+            parameters,
+            written.get(split_module(by_id[identity].name)[1], ()),
+            records,
+        )
         for identity in family.constructors
     )
     return universe.make(
@@ -199,6 +225,8 @@ def _describe_constructor(
     family: FamilyDecl,
     constructor: ConstructorDecl,
     parameters: set[str],
+    written: tuple[QiecTypeExpr, ...],
+    records: Mapping[str, QiecRecordDecl],
 ) -> RuntimeConstructor:
     """Describe one constructor of a family.
 
@@ -212,6 +240,11 @@ def _describe_constructor(
         The constructor.
     parameters : set[str]
         The names of the family's type parameters.
+    written : tuple[QiecTypeExpr, ...]
+        The field types its source declaration writes, one per field, or
+        none for a generated constructor.
+    records : Mapping[str, QiecRecordDecl]
+        The ``record`` declarations of the program, by name.
 
     Returns
     -------
@@ -220,16 +253,23 @@ def _describe_constructor(
         the name as the program refers to the constructor, and the name its
         own module declares it under, which renderings print.
     """
+    if written and len(written) != len(constructor.fields):
+        raise ReflectionError(
+            f"constructor {constructor.name!r} writes {len(written)} fields but "
+            f"has {len(constructor.fields)}"
+        )
     fields = tuple(
         universe.make(
             "FieldDesc",
             (
                 field.name,
-                syn_type_of_kernel(universe, field.type),
+                _syn_written_type(universe, field.type, written[position], records, {})
+                if written
+                else syn_type_of_kernel(universe, field.type),
                 _field_role(universe, family, field.type, parameters),
             ),
         )
-        for field in constructor.fields
+        for position, field in enumerate(constructor.fields)
     )
     return universe.make(
         "CtorDesc",
@@ -250,6 +290,200 @@ def _describe_constructor(
             split_module(constructor.name)[1],
         ),
     )
+
+
+def _syn_written_type(
+    universe: MetaUniverse,
+    type_: TypeExpr,
+    written: QiecTypeExpr,
+    records: Mapping[str, QiecRecordDecl],
+    bindings: Mapping[str, QiecTypeExpr],
+) -> RuntimeConstructor:
+    """Quote a checked type with each row in the order its source writes it.
+
+    The checked type and the written one are walked together through
+    records, variants, and products: a written record or variant type, or a
+    ``record`` declaration's name, gives its row's order, and the type
+    parameters of a declaration stand for the static arguments written with
+    its name. Any other written form fixes no row order of its own, so the
+    checked type is quoted as it is.
+
+    Parameters
+    ----------
+    universe : MetaUniverse
+        The meta universe.
+    type_ : TypeExpr
+        The checked type.
+    written : QiecTypeExpr
+        The type as the source writes it.
+    records : Mapping[str, QiecRecordDecl]
+        The ``record`` declarations of the program, by name.
+    bindings : Mapping[str, QiecTypeExpr]
+        The written static arguments a record declaration's type
+        parameters stand for, while walking its row.
+
+    Returns
+    -------
+    RuntimeConstructor
+        The quoted type.
+
+    Raises
+    ------
+    ReflectionError
+        If the written type is a record, variant, or product and the
+        checked one is not the same kind of type, or their labels differ.
+    """
+    if isinstance(written, QiecTypeName) and written.name in bindings:
+        return _syn_written_type(universe, type_, bindings[written.name], records, {})
+    named = (
+        written.name
+        if isinstance(written, QiecTypeName)
+        else written.constructor
+        if isinstance(written, QiecTypeApplication)
+        else None
+    )
+    if named is not None and named in records:
+        if not isinstance(type_, RecordType):
+            raise ReflectionError(f"the record {named!r} checks as {type_!r}")
+        declaration = records[named]
+        arguments = (
+            written.static_arguments if isinstance(written, QiecTypeApplication) else ()
+        )
+        parameters = tuple(
+            binder.name
+            for binder in declaration.binders
+            if isinstance(binder, QiecTypeBinder)
+        )
+        inner = {
+            parameter: bindings.get(argument.name, argument)
+            if isinstance(argument, QiecTypeName)
+            else argument
+            for parameter, argument in zip(parameters, arguments, strict=False)
+            if not isinstance(argument, QiecIndexLiteral)
+        }
+        return universe.make(
+            "TypeRecord",
+            (_syn_written_row(universe, type_.row, declaration.type, records, inner),),
+        )
+    if isinstance(written, QiecRecordType | QiecVariantType):
+        if isinstance(written, QiecRecordType) and isinstance(type_, RecordType):
+            row = _syn_written_row(universe, type_.row, written, records, bindings)
+            return universe.make("TypeRecord", (row,))
+        if isinstance(written, QiecVariantType) and isinstance(type_, VariantType):
+            row = _syn_written_row(universe, type_.row, written, records, bindings)
+            return universe.make("TypeVariant", (row,))
+        raise ReflectionError(f"the written {written.kind} checks as {type_!r}")
+    if isinstance(written, QiecProductType):
+        components = _product_components(type_)
+        if components is None or len(components) != len(written.components):
+            raise ReflectionError(f"the written product checks as {type_!r}")
+        return universe.make(
+            "TypeProduct",
+            (
+                universe.seq(
+                    tuple(
+                        _syn_written_type(universe, checked, part, records, bindings)
+                        for checked, part in zip(
+                            components, written.components, strict=True
+                        )
+                    ),
+                    universe.family_type("SynType"),
+                ),
+            ),
+        )
+    return syn_type_of_kernel(universe, type_)
+
+
+def _syn_written_row(
+    universe: MetaUniverse,
+    row: TypeRow,
+    written: QiecRecordType | QiecVariantType,
+    records: Mapping[str, QiecRecordDecl],
+    bindings: Mapping[str, QiecTypeExpr],
+) -> RuntimeConstructor:
+    """Quote a checked row with its entries in the order the source writes.
+
+    Parameters
+    ----------
+    universe : MetaUniverse
+        The meta universe.
+    row : TypeRow
+        The checked row.
+    written : QiecRecordType | QiecVariantType
+        The row as the source writes it; a bare label carries ``Unit``.
+    records : Mapping[str, QiecRecordDecl]
+        The ``record`` declarations of the program, by name.
+    bindings : Mapping[str, QiecTypeExpr]
+        The written static arguments of an enclosing record declaration.
+
+    Returns
+    -------
+    RuntimeConstructor
+        ``TypeRowClosed(entries)`` or ``TypeRowOpen(entries, tail)``.
+
+    Raises
+    ------
+    ReflectionError
+        If the written labels are not the checked row's.
+    """
+    checked = {field.label: field.type for field in row.fields}
+    labels = [field.label for field in written.fields]
+    if sorted(labels) != sorted(checked):
+        raise ReflectionError(
+            f"the written row {labels} checks with the labels {sorted(checked)}"
+        )
+    entries = universe.seq(
+        tuple(
+            universe.make(
+                "LabeledType",
+                (
+                    field.label,
+                    syn_type_of_kernel(universe, checked[field.label])
+                    if field.type is None
+                    else _syn_written_type(
+                        universe, checked[field.label], field.type, records, bindings
+                    ),
+                ),
+            )
+            for field in written.fields
+        ),
+        universe.family_type("SynLabeled"),
+    )
+    if row.tail is None:
+        return universe.make("TypeRowClosed", (entries,))
+    return universe.make("TypeRowOpen", (entries, row.tail.name))
+
+
+def _product_components(type_: TypeExpr) -> tuple[TypeExpr, ...] | None:
+    """The components of a checked product type, or None for another type.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The checked type.
+
+    Returns
+    -------
+    tuple[TypeExpr, ...] or None
+        The components in order, when the type applies the product
+        constructor of its own arity.
+    """
+    if not isinstance(type_, TypeApplication):
+        return None
+    components = tuple(
+        argument
+        for argument in type_.arguments
+        if isinstance(
+            argument,
+            TypeVariable | TypeApplication | FunctionType | RecordType | VariantType,
+        )
+    )
+    if (
+        len(components) == len(type_.arguments)
+        and type_.constructor.id == product_type(*components).constructor.id
+    ):
+        return components
+    return None
 
 
 def _field_role(
@@ -404,22 +638,8 @@ def syn_type_of_kernel(universe: MetaUniverse, type_: TypeExpr) -> RuntimeConstr
         return _syn_tensor_of_kernel(universe, type_)
     if isinstance(type_, TypeApplication):
         constructor = type_.constructor
-        components = tuple(
-            argument
-            for argument in type_.arguments
-            if isinstance(
-                argument,
-                TypeVariable
-                | TypeApplication
-                | FunctionType
-                | RecordType
-                | VariantType,
-            )
-        )
-        if (
-            len(components) == len(type_.arguments)
-            and constructor.id == product_type(*components).constructor.id
-        ):
+        components = _product_components(type_)
+        if components is not None:
             return universe.make(
                 "TypeProduct",
                 (
@@ -1433,6 +1653,13 @@ class _Reader:
         if name == "ValueTuple":
             return LetExprTuple(
                 items=tuple(self.value(item) for item in self.seq(fields[0])),
+                line=self.line,
+                col=self.col,
+            )
+        if name == "ValueField":
+            return LetExprProjection(
+                record=self.value(fields[0]),
+                label=read_string(fields[1]),
                 line=self.line,
                 col=self.col,
             )

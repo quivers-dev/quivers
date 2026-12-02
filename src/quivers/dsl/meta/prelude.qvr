@@ -78,6 +78,7 @@ family SynValue : Type
     constructor ValueCall : String * Seq[SynValue] -> SynValue
     constructor ValueTuple : Seq[SynValue] -> SynValue
     constructor ValueProject : SynValue * Int -> SynValue
+    constructor ValueField : SynValue * String -> SynValue
     constructor ValueConstruct : String * Seq[SynStatic] * Seq[SynValue] * SynType -> SynValue
     constructor ValueLambda : String * SynValue -> SynValue
     constructor ValueIndex : SynValue * Seq[SynValue] -> SynValue
@@ -613,6 +614,38 @@ define type_arguments(t : SynType) : Seq[SynType] !{} =
     let types <- static_types(statics)
     return types
 
+#! The types a type's instance is built from: its type arguments, and the
+#! entry types of a record or variant, whose instances derived methods
+#! build field by field.
+define type_components(t : SynType) : Seq[SynType] !{} =
+    case t
+        TypeRecord(row) =>
+            let types <- type_row_types(row)
+            return types
+        TypeVariant(row) =>
+            let types <- type_row_types(row)
+            return types
+        _ =>
+            let types <- type_arguments(t)
+            return types
+
+define type_row_types(row : SynTypeRow) : Seq[SynType] !{} =
+    case row
+        TypeRowClosed(entries) =>
+            let types <- labeled_types(entries)
+            return types
+        TypeRowOpen(entries, _) =>
+            let types <- labeled_types(entries)
+            return types
+
+define labeled_types(entries : Seq[SynLabeled]) : Seq[SynType] !{} =
+    case entries
+        SeqNil =>
+            return SeqNil
+        SeqCons(LabeledType(_, t), tail) =>
+            let rest <- labeled_types(tail)
+            return SeqCons(t, rest)
+
 define static_types(statics : Seq[SynStatic]) : Seq[SynType] !{} =
     case statics
         SeqNil =>
@@ -780,7 +813,7 @@ define type_builtin_instances(method : String, owner : String, field : String, t
         SeqNil =>
             return found
         SeqCons(t, tail) =>
-            let arguments <- type_arguments(t)
+            let arguments <- type_components(t)
             let inner <- type_builtin_instances(method, owner, field, arguments, found)
             let here <- builtin_instance_of(method, owner, field, t, inner)
             let rest <- type_builtin_instances(method, owner, field, tail, here)

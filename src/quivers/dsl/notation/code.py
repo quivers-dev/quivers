@@ -90,7 +90,11 @@ from quivers.dsl.ast_nodes.axes import (
     QiecFinType,
     QiecTensorType,
 )
-from quivers.dsl.ast_nodes.rows import QiecRecordType, QiecVariantType
+from quivers.dsl.ast_nodes.rows import (
+    LetExprProjection,
+    QiecRecordType,
+    QiecVariantType,
+)
 from quivers.dsl.ast_nodes.notation import (
     NotationAntiquote,
     NotationGroup,
@@ -382,6 +386,10 @@ class _Writer:
                         self.value(node.array),
                         self.seq(tuple(self.value(index) for index in indices)),
                     )
+        if isinstance(node, LetExprProjection):
+            return self.node(
+                "ValueField", self.value(node.record), self.string(node.label)
+            )
         if isinstance(node, LetExprReduction):
             return self.node(
                 "ValueReduce",

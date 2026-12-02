@@ -113,7 +113,7 @@ define Eq(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
             let count <- seq_length[CtorDesc](constructors)
             let name <- instance_name(family, "eq")
             let branches <- eq_branches(instances, names, name, parameters, constructors, count, 0)
-            let helpers <- tensor_helpers("eq", name, parameters, constructors, 0)
+            let helpers <- structural_helpers(instances, names, "eq", name, parameters, constructors, 0)
             let main : SynDecl = DeclComputation(name, binders, params, TypeName("Bool"), RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
             let builtins <- builtin_instances("eq", d)
             let generated <- seq_append[SynDecl](helpers, builtins)
@@ -142,13 +142,8 @@ define eq_fields(instances : Seq[String], names : Seq[String], base : String, sc
             let rest <- eq_fields(instances, names, base, scope, owner, ftail, xtail, ytail, txtail, tytail)
             let result = "same_" + x
             let then = CompIf(ValueVar(result), rest, CompReturn(ValueBool(false)))
-            case tx
-                TypeTensor(_, _) =>
-                    let call <- tensor_helper_call(base + "_" + x + "_eq", scope, TypeProduct(SeqCons(tx, SeqCons(ty, SeqNil))), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)))
-                    return CompBind(result, call, then)
-                _ =>
-                    let comparison <- apply_instance(instances, "eq", 2, names, owner, field, SeqCons(tx, SeqCons(ty, SeqNil)), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)), result, then)
-                    return comparison
+            let comparison <- component(instances, names, "eq", base + "_" + x, scope, owner, field, SeqCons(tx, SeqCons(ty, SeqNil)), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)), result, then)
+            return comparison
         _ =>
             return CompReturn(ValueBool(true))
 
@@ -509,7 +504,7 @@ define Ord(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
             let count <- seq_length[CtorDesc](constructors)
             let instance <- instance_name(family, "ord")
             let branches <- ord_branches(instances, names, instance, parameters, constructors, count, 0)
-            let helpers <- tensor_helpers("ord", instance, parameters, constructors, 0)
+            let helpers <- structural_helpers(instances, names, "ord", instance, parameters, constructors, 0)
             let differ = CompReturn(ValueCall("select", SeqCons(ValueBinary("<", ValueVar("index_x"), ValueVar("index_y")), SeqCons(ValueInt(-1), SeqCons(ValueInt(1), SeqNil)))))
             let body = CompBind("index_x", CompCall(index_name, sx, SeqCons(ValueVar("x"), SeqNil)), CompBind("index_y", CompCall(index_name, sy, SeqCons(ValueVar("y"), SeqNil)), CompIf(ValueBinary("!=", ValueVar("index_x"), ValueVar("index_y")), differ, CompMatch(ValueVar("x"), branches))))
             let name <- instance_name(family, "ord")
@@ -570,13 +565,8 @@ define ord_fields(instances : Seq[String], names : Seq[String], base : String, s
             let rest <- ord_fields(instances, names, base, scope, owner, ftail, xtail, ytail, txtail, tytail)
             let result = "order_" + x
             let then = CompIf(ValueBinary("!=", ValueVar(result), ValueInt(0)), CompReturn(ValueVar(result)), rest)
-            case tx
-                TypeTensor(_, _) =>
-                    let call <- tensor_helper_call(base + "_" + x + "_ord", scope, TypeProduct(SeqCons(tx, SeqCons(ty, SeqNil))), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)))
-                    return CompBind(result, call, then)
-                _ =>
-                    let comparison <- apply_instance(instances, "ord", 2, names, owner, field, SeqCons(tx, SeqCons(ty, SeqNil)), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)), result, then)
-                    return comparison
+            let comparison <- component(instances, names, "ord", base + "_" + x, scope, owner, field, SeqCons(tx, SeqCons(ty, SeqNil)), SeqCons(ValueVar(x), SeqCons(ValueVar(y), SeqNil)), result, then)
+            return comparison
         _ =>
             return CompReturn(ValueInt(0))
 
@@ -596,7 +586,7 @@ define Hash(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
             let names <- type_parameter_names(parameters)
             let name <- instance_name(family, "hash")
             let branches <- hash_branches(instances, names, name, parameters, constructors, 0)
-            let helpers <- tensor_helpers("hash", name, parameters, constructors, 0)
+            let helpers <- structural_helpers(instances, names, "hash", name, parameters, constructors, 0)
             let main : SynDecl = DeclComputation(name, binders, params, TypeName("Int"), RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
             let builtins <- builtin_instances("hash", d)
             let generated <- seq_append[SynDecl](helpers, builtins)
@@ -621,13 +611,8 @@ define hash_fields(instances : Seq[String], names : Seq[String], base : String, 
             let result = "hash_" + x
             let combined = ValueBinary("%", ValueBinary("+", ValueBinary("*", accumulated, ValueInt(31)), ValueVar(result)), ValueInt(2147483647))
             let rest <- hash_fields(instances, names, base, scope, owner, ftail, xtail, txtail, combined)
-            case tx
-                TypeTensor(_, _) =>
-                    let call <- tensor_helper_call(base + "_" + x + "_hash", scope, tx, SeqCons(ValueVar(x), SeqNil))
-                    return CompBind(result, call, rest)
-                _ =>
-                    let hashed <- apply_instance(instances, "hash", 1, names, owner, field, SeqCons(tx, SeqNil), SeqCons(ValueVar(x), SeqNil), result, rest)
-                    return hashed
+            let hashed <- component(instances, names, "hash", base + "_" + x, scope, owner, field, SeqCons(tx, SeqNil), SeqCons(ValueVar(x), SeqNil), result, rest)
+            return hashed
         _ =>
             return CompReturn(accumulated)
 
@@ -638,9 +623,9 @@ define hash_fields(instances : Seq[String], names : Seq[String], base : String, 
 #! Derive a rendering: a nullary constructor's declared name, or its declared
 #! name followed by its rendered fields in parentheses, separated by commas.
 #! The declared name is the one the constructor's own module gives it, so a
-#! value prints the same whichever module runs it. A tensor field prints as
-#! a tensor literal, `[[1, 2], [3, 4]]`, through generated helpers
-#! (`tensor_show_decls`).
+#! value prints the same whichever module runs it. A tensor, record, or
+#! variant field prints as its literal, `[[1, 2], [3, 4]]`, `{a = 1}`, or
+#! `<slider = 3>`, through generated helpers (`structural_decls`).
 define Show(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
     case d
         Desc(family, parameters, indices, constructors) =>
@@ -650,7 +635,7 @@ define Show(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
             let names <- type_parameter_names(parameters)
             let name <- instance_name(family, "show")
             let branches <- show_branches(instances, names, name, parameters, constructors, 0)
-            let helpers <- tensor_helpers("show", name, parameters, constructors, 0)
+            let helpers <- structural_helpers(instances, names, "show", name, parameters, constructors, 0)
             let main : SynDecl = DeclComputation(name, binders, params, TypeName("String"), RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
             let builtins <- builtin_instances("show", d)
             let generated <- seq_append[SynDecl](helpers, builtins)
@@ -681,80 +666,10 @@ define show_fields(instances : Seq[String], names : Seq[String], base : String, 
             let separated <- show_separator(accumulated, first)
             let extended = ValueBinary("+", separated, ValueVar(result))
             let rest <- show_fields(instances, names, base, scope, owner, ftail, xtail, txtail, extended, false)
-            case tx
-                TypeTensor(_, _) =>
-                    let raw = "inner_" + x
-                    let bracketed = ValueBinary("+", ValueString("["), ValueBinary("+", ValueVar(raw), ValueString("]")))
-                    let call <- tensor_helper_call(base + "_" + x + "_level0", scope, tx, SeqCons(ValueVar(x), SeqCons(ValueInt(0), SeqCons(ValueInt(0), SeqNil))))
-                    return CompBind(raw, call, CompLet(result, bracketed, rest))
-                _ =>
-                    let shown <- apply_instance(instances, "show", 1, names, owner, field, SeqCons(tx, SeqNil), SeqCons(ValueVar(x), SeqNil), result, rest)
-                    return shown
+            let shown <- component(instances, names, "show", base + "_" + x, scope, owner, field, SeqCons(tx, SeqNil), SeqCons(ValueVar(x), SeqNil), result, rest)
+            return shown
         _ =>
             return CompReturn(ValueBinary("+", accumulated, ValueString(")")))
-
-#! The helpers a derived method calls for the tensor fields of each
-#! constructor. Each takes the field's tensor and binds the statics its
-#! type mentions, so a tensor over `Fin n` for a family's `n` is handled
-#! like any other.
-define tensor_helpers(method : String, instance : String, parameters : Seq[SynBinder], constructors : Seq[CtorDesc], position : Int) : Seq[SynDecl] !{refusal} =
-    case constructors
-        SeqNil =>
-            return SeqNil
-        SeqCons(CtorDesc(name, telescope, fields, _, _), tail) =>
-            let xs <- field_locals("x", fields)
-            let txs <- branch_field_types(telescope, "_cx", fields)
-            let tys <- branch_field_types(telescope, "_cy", fields)
-            let scope <- branch_binders(parameters, telescope)
-            let here <- field_tensor_helpers(method, instance + "_" + string(position), scope, name, fields, xs, txs, tys)
-            let rest <- tensor_helpers(method, instance, parameters, tail, position + 1)
-            let both <- seq_append[SynDecl](here, rest)
-            return both
-
-define field_tensor_helpers(method : String, base : String, scope : Seq[SynBinder], owner : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], tys : Seq[SynType]) : Seq[SynDecl] !{refusal} =
-    case (fields, xs, txs, tys)
-        (SeqCons(FieldDesc(field, _, _), ftail), SeqCons(x, xtail), SeqCons(tx, txtail), SeqCons(ty, tytail)) =>
-            let rest <- field_tensor_helpers(method, base, scope, owner, ftail, xtail, txtail, tytail)
-            case (tx, ty)
-                (TypeTensor(element, axes_t), TypeTensor(_, axes_u)) =>
-                    let here <- tensor_method_decls(method, base + "_" + x, scope, tx, ty, owner, field, element, axes_t, axes_u)
-                    let both <- seq_append[SynDecl](here, rest)
-                    return both
-                _ =>
-                    return rest
-        _ =>
-            return SeqNil
-
-#! The helpers of one method for one tensor field: `_eq(t, u)` and
-#! `_ord(t, u)` over the field of either operand, whose types differ in
-#! the constructor's statics; `_hash(t)`; or the rendering helpers of
-#! `tensor_show_decls`. Each binds the statics its parameters mention.
-define tensor_method_decls(method : String, base : String, scope : Seq[SynBinder], t : SynType, u : SynType, owner : String, field : String, element : SynType, axes_t : Seq[SynType], axes_u : Seq[SynType]) : Seq[SynDecl] !{refusal} =
-    let pair = SeqCons(Param("t", t), SeqCons(Param("u", u), SeqNil))
-    let paired <- mentioned_binders(scope, TypeProduct(SeqCons(t, SeqCons(u, SeqNil))))
-    let binders <- mentioned_binders(scope, t)
-    if method == "eq" then
-        let body <- tensor_equality(owner, field, element, axes_t, axes_u)
-        return SeqCons(DeclComputation(base + "_eq", paired, pair, TypeName("Bool"), RowClosed(SeqNil), body), SeqNil)
-    else
-        if method == "ord" then
-            let body <- tensor_order(owner, field, element, axes_t, axes_u)
-            return SeqCons(DeclComputation(base + "_ord", paired, pair, TypeName("Int"), RowClosed(SeqNil), body), SeqNil)
-        else
-            if method == "hash" then
-                let body <- tensor_hash(owner, field, element, axes_t, "t")
-                let params = SeqCons(Param("t", t), SeqNil)
-                return SeqCons(DeclComputation(base + "_hash", binders, params, TypeName("Int"), RowClosed(SeqNil), body), SeqNil)
-            else
-                let decls <- tensor_show_decls(base, binders, t, owner, field, element, axes_t)
-                return decls
-
-#! A call of a tensor field's helper, passing on the statics its type
-#! mentions under their own names.
-define tensor_helper_call(name : String, scope : Seq[SynBinder], t : SynType, arguments : Seq[SynValue]) : SynComp !{} =
-    let binders <- mentioned_binders(scope, t)
-    let statics <- binder_statics(binders)
-    return CompCall(name, statics, arguments)
 
 #! The statics a branch may name: the family's parameters and the
 #! constructor's own telescope, renamed as the pattern of each operand
@@ -779,6 +694,426 @@ define mentioned_binders(binders : Seq[SynBinder], t : SynType) : Seq[SynBinder]
                 return SeqCons(binder, rest)
             else
                 return rest
+
+#! The helpers a derived method calls for the fields of each constructor
+#! whose type is a tensor, a record, or a variant (`structural_decls`).
+define structural_helpers(instances : Seq[String], names : Seq[String], method : String, instance : String, parameters : Seq[SynBinder], constructors : Seq[CtorDesc], position : Int) : Seq[SynDecl] !{refusal} =
+    case constructors
+        SeqNil =>
+            return SeqNil
+        SeqCons(CtorDesc(name, telescope, fields, _, _), tail) =>
+            let xs <- field_locals("x", fields)
+            let txs <- branch_field_types(telescope, "_cx", fields)
+            let tys <- branch_field_types(telescope, "_cy", fields)
+            let scope <- branch_binders(parameters, telescope)
+            let here <- field_structural_helpers(instances, names, method, instance + "_" + string(position), scope, name, fields, xs, txs, tys)
+            let rest <- structural_helpers(instances, names, method, instance, parameters, tail, position + 1)
+            let both <- seq_append[SynDecl](here, rest)
+            return both
+
+define field_structural_helpers(instances : Seq[String], names : Seq[String], method : String, base : String, scope : Seq[SynBinder], owner : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], tys : Seq[SynType]) : Seq[SynDecl] !{refusal} =
+    case (fields, xs, txs, tys)
+        (SeqCons(FieldDesc(field, _, _), ftail), SeqCons(x, xtail), SeqCons(tx, txtail), SeqCons(ty, tytail)) =>
+            let rest <- field_structural_helpers(instances, names, method, base, scope, owner, ftail, xtail, txtail, tytail)
+            let types <- operand_types(method, tx, ty)
+            let here <- structural_decls(instances, names, method, base + "_" + x, scope, owner, field, tx, ty, types)
+            let both <- seq_append[SynDecl](here, rest)
+            return both
+        _ =>
+            return SeqNil
+
+#! The number of operands a derived method compares: two for `eq` and
+#! `ord`, one for `hash` and `show`.
+define method_arity(method : String) : Int !{} =
+    if method == "eq" || method == "ord" then
+        return 2
+    else
+        return 1
+
+#! The result type of a derived method.
+define method_result(method : String) : SynType !{} =
+    if method == "eq" then
+        return TypeName("Bool")
+    else
+        if method == "show" then
+            return TypeName("String")
+        else
+            return TypeName("Int")
+
+#! The types of a method's operands at a field: the field of each operand
+#! for `eq` and `ord`, whose types differ in the constructor's statics, and
+#! the field of the one operand otherwise.
+define operand_types(method : String, tx : SynType, ty : SynType) : Seq[SynType] !{} =
+    let arity <- method_arity(method)
+    if arity == 2 then
+        return SeqCons(tx, SeqCons(ty, SeqNil))
+    else
+        return SeqCons(tx, SeqNil)
+
+#! Whether a type is compared through generated helpers: a tensor, a
+#! record, or a variant, none of which has an instance of its own.
+define structural(t : SynType) : Bool !{} =
+    case t
+        TypeTensor(_, _) =>
+            return true
+        TypeRecord(_) =>
+            return true
+        TypeVariant(_) =>
+            return true
+        _ =>
+            return false
+
+#! Bind `result` to a method at operands of the given types, then continue:
+#! the helper named by `base` at a tensor, record, or variant, and the
+#! type's instance otherwise (`apply_instance`).
+define component(instances : Seq[String], names : Seq[String], method : String, base : String, scope : Seq[SynBinder], owner : String, field : String, types : Seq[SynType], operands : Seq[SynValue], result : String, then : SynComp) : SynComp !{refusal} =
+    case types
+        SeqCons(t, _) =>
+            let is_structural <- structural(t)
+            if is_structural then
+                let call <- helper_call(method, base + "_" + method, scope, types, operands)
+                return CompBind(result, call, then)
+            else
+                let arity <- method_arity(method)
+                let applied <- apply_instance(instances, method, arity, names, owner, field, types, operands, result, then)
+                return applied
+        SeqNil =>
+            let refused <- refuse[SynComp]("a method needs an operand")
+            return refused
+
+#! A helper of a method over operands of the given types: it binds the
+#! statics the types mention, the instance function of each type parameter
+#! among them, and the operands `t` and `u`.
+define helper_decl(method : String, name : String, scope : Seq[SynBinder], types : Seq[SynType], body : SynComp) : SynDecl !{} =
+    let binders <- mentioned_binders(scope, TypeProduct(types))
+    let arity <- method_arity(method)
+    let result <- method_result(method)
+    let functions <- instance_parameters(method, arity, result, binders)
+    let operands <- operand_params(types, SeqCons("t", SeqCons("u", SeqNil)))
+    let params <- seq_append[SynParam](functions, operands)
+    return DeclComputation(name, binders, params, result, RowClosed(SeqNil), body)
+
+define operand_params(types : Seq[SynType], locals : Seq[String]) : Seq[SynParam] !{} =
+    case (types, locals)
+        (SeqCons(t, ttail), SeqCons(local, ltail)) =>
+            let rest <- operand_params(ttail, ltail)
+            return SeqCons(Param(local, t), rest)
+        _ =>
+            return SeqNil
+
+#! A call of a helper, passing on the statics the operand types mention
+#! and the instance functions of the type parameters among them.
+define helper_call(method : String, name : String, scope : Seq[SynBinder], types : Seq[SynType], operands : Seq[SynValue]) : SynComp !{} =
+    let binders <- mentioned_binders(scope, TypeProduct(types))
+    let statics <- binder_statics(binders)
+    let functions <- instance_function_values(method, binders)
+    let arguments <- seq_append[SynValue](functions, operands)
+    return CompCall(name, statics, arguments)
+
+define instance_function_values(method : String, binders : Seq[SynBinder]) : Seq[SynValue] !{} =
+    case binders
+        SeqNil =>
+            return SeqNil
+        SeqCons(BindType(name), tail) =>
+            let local <- parameter_instance(method, name)
+            let rest <- instance_function_values(method, tail)
+            return SeqCons(ValueVar(local), rest)
+        SeqCons(_, tail) =>
+            let rest <- instance_function_values(method, tail)
+            return rest
+
+#! The helpers of one method at a tensor, record, or variant type, the
+#! first named `base` followed by the method, and nothing at another type.
+#! The type is `t` in the first operand and `u` in the second, which is
+#! `t` again for a method of one operand.
+define structural_decls(instances : Seq[String], names : Seq[String], method : String, base : String, scope : Seq[SynBinder], owner : String, field : String, t : SynType, u : SynType, types : Seq[SynType]) : Seq[SynDecl] !{refusal} =
+    case (t, u)
+        (TypeTensor(element, axes_t), TypeTensor(_, axes_u)) =>
+            let decls <- tensor_method_decls(method, base, scope, t, types, owner, field, element, axes_t, axes_u)
+            return decls
+        (TypeRecord(row_t), TypeRecord(row_u)) =>
+            let decls <- record_decls(instances, names, method, base, scope, owner, field, types, row_t, row_u)
+            return decls
+        (TypeVariant(row_t), TypeVariant(row_u)) =>
+            let decls <- variant_decls(instances, names, method, base, scope, owner, field, types, row_t, row_u)
+            return decls
+        _ =>
+            return SeqNil
+
+#! The helpers of one method for one tensor field: `_eq(t, u)` and
+#! `_ord(t, u)` over the field of either operand, whose types differ in
+#! the constructor's statics; `_hash(t)`; or `_show(t)`, which brackets
+#! the rendering of `tensor_show_decls`.
+define tensor_method_decls(method : String, base : String, scope : Seq[SynBinder], t : SynType, types : Seq[SynType], owner : String, field : String, element : SynType, axes_t : Seq[SynType], axes_u : Seq[SynType]) : Seq[SynDecl] !{refusal} =
+    let name = base + "_" + method
+    if method == "eq" then
+        let body <- tensor_equality(owner, field, element, axes_t, axes_u)
+        let decl <- helper_decl(method, name, scope, types, body)
+        return SeqCons(decl, SeqNil)
+    else
+        if method == "ord" then
+            let body <- tensor_order(owner, field, element, axes_t, axes_u)
+            let decl <- helper_decl(method, name, scope, types, body)
+            return SeqCons(decl, SeqNil)
+        else
+            if method == "hash" then
+                let body <- tensor_hash(owner, field, element, axes_t, "t")
+                let decl <- helper_decl(method, name, scope, types, body)
+                return SeqCons(decl, SeqNil)
+            else
+                let binders <- mentioned_binders(scope, TypeProduct(types))
+                let statics <- binder_statics(binders)
+                let levels <- tensor_show_decls(base, binders, t, owner, field, element, axes_t)
+                let inner = CompCall(base + "_level0", statics, SeqCons(ValueVar("t"), SeqCons(ValueInt(0), SeqCons(ValueInt(0), SeqNil))))
+                let bracketed = ValueBinary("+", ValueString("["), ValueBinary("+", ValueVar("inner"), ValueString("]")))
+                let decl <- helper_decl(method, name, scope, types, CompBind("inner", inner, CompReturn(bracketed)))
+                return SeqCons(decl, levels)
+
+# ----------------------------------------------------------------------
+# records and variants
+# ----------------------------------------------------------------------
+
+#! The entries of a closed row. An open row is refused: the method would
+#! have to reach the entries its row variable stands for.
+define closed_entries(owner : String, field : String, row : SynTypeRow) : Seq[SynLabeled] !{refusal} =
+    case row
+        TypeRowClosed(entries) =>
+            return entries
+        TypeRowOpen(_, tail) =>
+            let refused <- refuse[Seq[SynLabeled]]("field " + field + " of constructor " + owner + " has a row open in " + tail + ", whose entries no derived method reaches")
+            return refused
+
+#! The helpers of a method at a record type: `_eq` and `_ord` compare the
+#! fields in the order the record is written, `_hash` folds the fields'
+#! hashes in label order as `h * 31 + field` modulo 2147483647, so the hash
+#! does not depend on the order a declaration writes them in, and `_show`
+#! prints a record literal, `{a = 1, b = true}`, in the written order. A
+#! field of a tensor, record, or variant type has helpers of its own.
+define record_decls(instances : Seq[String], names : Seq[String], method : String, base : String, scope : Seq[SynBinder], owner : String, field : String, types : Seq[SynType], row_t : SynTypeRow, row_u : SynTypeRow) : Seq[SynDecl] !{refusal} =
+    let entries_t <- closed_entries(owner, field, row_t)
+    let entries_u <- closed_entries(owner, field, row_u)
+    let nested <- entry_decls(instances, names, method, base, scope, owner, field, entries_t, entries_u)
+    let body <- record_body(instances, names, method, base, scope, owner, field, entries_t, entries_u)
+    let decl <- helper_decl(method, base + "_" + method, scope, types, body)
+    return SeqCons(decl, nested)
+
+#! The helpers of the entries of a row whose types are tensors, records,
+#! or variants, each named by its label.
+define entry_decls(instances : Seq[String], names : Seq[String], method : String, base : String, scope : Seq[SynBinder], owner : String, field : String, entries_t : Seq[SynLabeled], entries_u : Seq[SynLabeled]) : Seq[SynDecl] !{refusal} =
+    case (entries_t, entries_u)
+        (SeqCons(LabeledType(label, ct), ttail), SeqCons(LabeledType(_, cu), utail)) =>
+            let rest <- entry_decls(instances, names, method, base, scope, owner, field, ttail, utail)
+            let types <- operand_types(method, ct, cu)
+            let here <- structural_decls(instances, names, method, base + "_" + label, scope, owner, field + "." + label, ct, cu, types)
+            let both <- seq_append[SynDecl](here, rest)
+            return both
+        _ =>
+            return SeqNil
+
+define record_body(instances : Seq[String], names : Seq[String], method : String, base : String, scope : Seq[SynBinder], owner : String, field : String, entries_t : Seq[SynLabeled], entries_u : Seq[SynLabeled]) : SynComp !{refusal} =
+    if method == "hash" then
+        let sorted <- sorted_entries(entries_t)
+        let body <- record_fields(instances, names, method, base, scope, owner, field, sorted, sorted, ValueInt(0), true)
+        return body
+    else
+        let body <- record_fields(instances, names, method, base, scope, owner, field, entries_t, entries_u, ValueString("{"), true)
+        return body
+
+#! The method over a record's fields in turn: equality stops at the first
+#! unequal field, the order at the first field that differs, the hash
+#! folds each field into `accumulated`, and the rendering appends
+#! `label = value` to `accumulated`.
+define record_fields(instances : Seq[String], names : Seq[String], method : String, base : String, scope : Seq[SynBinder], owner : String, field : String, entries_t : Seq[SynLabeled], entries_u : Seq[SynLabeled], accumulated : SynValue, first : Bool) : SynComp !{refusal} =
+    case (entries_t, entries_u)
+        (SeqCons(LabeledType(label, ct), ttail), SeqCons(LabeledType(_, cu), utail)) =>
+            let result = "field_" + label
+            let types <- operand_types(method, ct, cu)
+            let arity <- method_arity(method)
+            let operands <- field_operands(arity, label)
+            let next <- record_accumulated(method, accumulated, label, result, first)
+            let rest <- record_fields(instances, names, method, base, scope, owner, field, ttail, utail, next, false)
+            let then <- record_step(method, result, rest)
+            let step <- component(instances, names, method, base + "_" + label, scope, owner, field + "." + label, types, operands, result, then)
+            return step
+        _ =>
+            let finished <- record_finish(method, accumulated)
+            return finished
+
+define field_operands(arity : Int, label : String) : Seq[SynValue] !{} =
+    let t = ValueField(ValueVar("t"), label)
+    if arity == 2 then
+        return SeqCons(t, SeqCons(ValueField(ValueVar("u"), label), SeqNil))
+    else
+        return SeqCons(t, SeqNil)
+
+define record_step(method : String, result : String, rest : SynComp) : SynComp !{} =
+    if method == "eq" then
+        return CompIf(ValueVar(result), rest, CompReturn(ValueBool(false)))
+    else
+        if method == "ord" then
+            return CompIf(ValueBinary("!=", ValueVar(result), ValueInt(0)), CompReturn(ValueVar(result)), rest)
+        else
+            return rest
+
+define record_accumulated(method : String, accumulated : SynValue, label : String, result : String, first : Bool) : SynValue !{} =
+    if method == "hash" then
+        return ValueBinary("%", ValueBinary("+", ValueBinary("*", accumulated, ValueInt(31)), ValueVar(result)), ValueInt(2147483647))
+    else
+        if method == "show" then
+            let separated <- show_separator(accumulated, first)
+            return ValueBinary("+", separated, ValueBinary("+", ValueString(label + " = "), ValueVar(result)))
+        else
+            return accumulated
+
+define record_finish(method : String, accumulated : SynValue) : SynComp !{} =
+    if method == "eq" then
+        return CompReturn(ValueBool(true))
+    else
+        if method == "ord" then
+            return CompReturn(ValueInt(0))
+        else
+            if method == "hash" then
+                return CompReturn(accumulated)
+            else
+                return CompReturn(ValueBinary("+", accumulated, ValueString("}")))
+
+#! A row's entries in label order.
+define sorted_entries(entries : Seq[SynLabeled]) : Seq[SynLabeled] !{} =
+    case entries
+        SeqNil =>
+            return SeqNil
+        SeqCons(entry, tail) =>
+            let rest <- sorted_entries(tail)
+            let inserted <- insert_entry(entry, rest)
+            return inserted
+
+define insert_entry(entry : SynLabeled, sorted : Seq[SynLabeled]) : Seq[SynLabeled] !{} =
+    case sorted
+        SeqNil =>
+            return SeqCons(entry, SeqNil)
+        SeqCons(head, tail) =>
+            case (entry, head)
+                (LabeledType(label, _), LabeledType(other, _)) =>
+                    if string_compare(label, other) <= 0 then
+                        return SeqCons(entry, sorted)
+                    else
+                        let rest <- insert_entry(entry, tail)
+                        return SeqCons(head, rest)
+
+#! The position of a label among a row's entries.
+define entry_position(entries : Seq[SynLabeled], label : String, position : Int) : Int !{} =
+    case entries
+        SeqNil =>
+            return position
+        SeqCons(LabeledType(other, _), tail) =>
+            if other == label then
+                return position
+            else
+                let rest <- entry_position(tail, label, position + 1)
+                return rest
+
+#! Whether an alternative carries no payload: its type is `Unit`, written
+#! as a bare label.
+define bare(t : SynType) : Bool !{} =
+    case t
+        TypeName(name) =>
+            return name == "Unit"
+        _ =>
+            return false
+
+#! The helpers of a method at a variant type: `_eq` and `_ord` compare the
+#! alternatives first, in the order the variant is written, then the
+#! payloads of equal alternatives; `_hash` folds the payload's hash into
+#! the alternative's position in label order, so the hash does not depend
+#! on the order a declaration writes the alternatives in; and `_show`
+#! prints an injection, `<slider = 3>`, or `<event>` for a bare
+#! alternative. A payload of a tensor, record, or variant type has helpers
+#! of its own.
+define variant_decls(instances : Seq[String], names : Seq[String], method : String, base : String, scope : Seq[SynBinder], owner : String, field : String, types : Seq[SynType], row_t : SynTypeRow, row_u : SynTypeRow) : Seq[SynDecl] !{refusal} =
+    let entries_t <- closed_entries(owner, field, row_t)
+    let entries_u <- closed_entries(owner, field, row_u)
+    let nested <- entry_decls(instances, names, method, base, scope, owner, field, entries_t, entries_u)
+    let arity <- method_arity(method)
+    let sorted <- sorted_entries(entries_t)
+    let branches <- variant_branches(instances, names, method, base, scope, owner, field, entries_t, entries_u, entries_u, sorted, arity, 0)
+    let decl <- helper_decl(method, base + "_" + method, scope, types, CompMatch(ValueVar("t"), branches))
+    return SeqCons(decl, nested)
+
+#! One branch per alternative of the first operand.
+define variant_branches(instances : Seq[String], names : Seq[String], method : String, base : String, scope : Seq[SynBinder], owner : String, field : String, entries_t : Seq[SynLabeled], entries_u : Seq[SynLabeled], all_u : Seq[SynLabeled], sorted : Seq[SynLabeled], arity : Int, position : Int) : Seq[SynBranch] !{refusal} =
+    case (entries_t, entries_u)
+        (SeqCons(LabeledType(label, ct), ttail), SeqCons(LabeledType(_, cu), utail)) =>
+            let rest <- variant_branches(instances, names, method, base, scope, owner, field, ttail, utail, all_u, sorted, arity, position + 1)
+            let is_bare <- bare(ct)
+            let pattern <- alternative_pattern(label, is_bare, "p")
+            let types <- operand_types(method, ct, cu)
+            if arity == 2 then
+                let inner <- second_alternatives(instances, names, method, base, scope, owner, field, label, is_bare, types, all_u, position, 0)
+                return SeqCons(Branch(pattern, CompMatch(ValueVar("u"), inner)), rest)
+            else
+                let body <- single_alternative(instances, names, method, base, scope, owner, field, label, is_bare, types, sorted)
+                return SeqCons(Branch(pattern, body), rest)
+        _ =>
+            return SeqNil
+
+define alternative_pattern(label : String, is_bare : Bool, local : String) : SynPattern !{} =
+    if is_bare then
+        return PatternConstructor(label, SeqNil, SeqNil)
+    else
+        return PatternConstructor(label, SeqNil, SeqCons(PatternName(local), SeqNil))
+
+#! The branches over the second operand's alternatives inside the branch
+#! of the first's alternative at `position`: the payloads compared at the
+#! same alternative, and the alternatives' order otherwise.
+define second_alternatives(instances : Seq[String], names : Seq[String], method : String, base : String, scope : Seq[SynBinder], owner : String, field : String, label : String, is_bare : Bool, types : Seq[SynType], entries : Seq[SynLabeled], position : Int, other : Int) : Seq[SynBranch] !{refusal} =
+    case entries
+        SeqNil =>
+            return SeqNil
+        SeqCons(LabeledType(second, cu), tail) =>
+            let rest <- second_alternatives(instances, names, method, base, scope, owner, field, label, is_bare, types, tail, position, other + 1)
+            let second_bare <- bare(cu)
+            let pattern <- alternative_pattern(second, second_bare, "q")
+            if other == position then
+                let body <- same_alternative(instances, names, method, base, scope, owner, field, label, is_bare, types)
+                return SeqCons(Branch(pattern, body), rest)
+            else
+                if method == "eq" then
+                    return SeqCons(Branch(pattern, CompReturn(ValueBool(false))), rest)
+                else
+                    if position < other then
+                        return SeqCons(Branch(pattern, CompReturn(ValueInt(-1))), rest)
+                    else
+                        return SeqCons(Branch(pattern, CompReturn(ValueInt(1))), rest)
+
+define same_alternative(instances : Seq[String], names : Seq[String], method : String, base : String, scope : Seq[SynBinder], owner : String, field : String, label : String, is_bare : Bool, types : Seq[SynType]) : SynComp !{refusal} =
+    if is_bare then
+        if method == "eq" then
+            return CompReturn(ValueBool(true))
+        else
+            return CompReturn(ValueInt(0))
+    else
+        let operands = SeqCons(ValueVar("p"), SeqCons(ValueVar("q"), SeqNil))
+        let compared <- component(instances, names, method, base + "_" + label, scope, owner, field + "." + label, types, operands, "payload", CompReturn(ValueVar("payload")))
+        return compared
+
+#! The hash or rendering of the alternative a variant holds.
+define single_alternative(instances : Seq[String], names : Seq[String], method : String, base : String, scope : Seq[SynBinder], owner : String, field : String, label : String, is_bare : Bool, types : Seq[SynType], sorted : Seq[SynLabeled]) : SynComp !{refusal} =
+    if method == "hash" then
+        let index <- entry_position(sorted, label, 0)
+        let seed = ValueBinary("*", ValueInt(index), ValueInt(31))
+        if is_bare then
+            return CompReturn(ValueBinary("%", seed, ValueInt(2147483647)))
+        else
+            let combined = ValueBinary("%", ValueBinary("+", seed, ValueVar("payload")), ValueInt(2147483647))
+            let hashed <- component(instances, names, method, base + "_" + label, scope, owner, field + "." + label, types, SeqCons(ValueVar("p"), SeqNil), "payload", CompReturn(combined))
+            return hashed
+    else
+        if is_bare then
+            return CompReturn(ValueString("<" + label + ">"))
+        else
+            let shown = ValueBinary("+", ValueString("<" + label + " = "), ValueBinary("+", ValueVar("payload"), ValueString(">")))
+            let rendered <- component(instances, names, method, base + "_" + label, scope, owner, field + "." + label, types, SeqCons(ValueVar("p"), SeqNil), "payload", CompReturn(shown))
+            return rendered
 
 #! The helpers that render a tensor `t` as a literal. The entry helper
 #! renders the entry at a position (`tensor_layout`), read by summing the
