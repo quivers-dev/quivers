@@ -181,6 +181,12 @@ export define ord_real(a : Real, b : Real) : Int !{} =
 # ---------------------------------------------------------------------------
 
 #! A finite sequence: `Nil`, or an element `Cons`ed onto a list.
+#! example "the derived classes":
+#!     expect List.eq(A=Int, eq_A=eq_int, x=Cons(1, Cons(2, Nil)), y=Cons(1, Cons(2, Nil)))
+#!     expect not List.eq(A=Int, eq_A=eq_int, x=Cons(1, Nil), y=Cons(2, Nil))
+#!     expect List.ord(A=Int, ord_A=ord_int, x=Cons(1, Nil), y=Cons(2, Nil)) == -1
+#!     expect List.show(A=Int, show_A=show_int, x=Cons(1, Nil)) == "Cons(1, Nil)"
+#!     expect List.map(A=Int, A_to=Option[Int], f=Some, x=Cons(1, Cons(2, Nil))) == Cons(Some(1), Cons(Some(2), Nil))
 export family List[A : Type] : Type deriving (Eq, Ord, Hash, Show, Fold, Map, Traverse)
     constructor Nil : List[A]
     constructor Cons : A * List[A] -> List[A]
@@ -514,6 +520,10 @@ export define maximum[A : Type](ord_A : A * A -> Int !{}, xs : List[A]) : Option
 # ---------------------------------------------------------------------------
 
 #! A list with at least one element: its first element and the rest.
+#! example "the derived classes":
+#!     expect NonEmpty.eq(A=Int, eq_A=eq_int, x=NonEmpty(1, Nil), y=NonEmpty(1, Nil))
+#!     expect NonEmpty.ord(A=Int, ord_A=ord_int, x=NonEmpty(2, Nil), y=NonEmpty(1, Cons(5, Nil))) == 1
+#!     expect NonEmpty.show(A=Int, show_A=show_int, x=NonEmpty(1, Nil)) == "NonEmpty(1, Nil)"
 export family NonEmpty[A : Type] : Type deriving (Eq, Ord, Hash, Show, Fold, Map, Traverse)
     constructor NonEmpty : A * List[A] -> NonEmpty[A]
 
@@ -573,6 +583,11 @@ where
 # ---------------------------------------------------------------------------
 
 #! An optional value: `None`, or `Some` value.
+#! example "the derived classes":
+#!     expect Option.eq(A=Int, eq_A=eq_int, x=Some(1), y=Some(1))
+#!     expect Option.ord(A=Int, ord_A=ord_int, x=None, y=Some(1)) == -1
+#!     expect Option.show(A=Int, show_A=show_int, x=Some(3)) == "Some(3)"
+#!     expect Option.map(A=Int, A_to=Option[Int], f=Some, x=Some(3)) == Some(Some(3))
 export family Option[A : Type] : Type deriving (Eq, Ord, Hash, Show, Fold, Map, Traverse)
     constructor None : Option[A]
     constructor Some : A -> Option[A]
@@ -634,6 +649,10 @@ export define option_to_list[A : Type](o : Option[A]) : List[A] !{} =
             return Cons(x, Nil)
 
 #! A value, or an error that says why there is none.
+#! example "the derived classes":
+#!     expect Result.eq(E=Bool, A=Int, eq_E=eq_bool, eq_A=eq_int, x=Ok(1), y=Ok(1))
+#!     expect not Result.eq(E=Bool, A=Int, eq_E=eq_bool, eq_A=eq_int, x=Ok(1), y=Err(true))
+#!     expect Result.show(E=Bool, A=Int, show_E=show_bool, show_A=show_int, x=Err(false)) == "Err(false)"
 export family Result[E : Type, A : Type] : Type deriving (Eq, Ord, Hash, Show, Fold, Map, Traverse)
     constructor Err : E -> Result[E, A]
     constructor Ok : A -> Result[E, A]
@@ -702,6 +721,10 @@ export define option_to_result[E : Type, A : Type](error : E, o : Option[A]) : R
 
 #! A finite map from keys to values: its entries in strictly increasing
 #! order of their keys.
+#! example "the derived classes":
+#!     expect FiniteMap.eq(K=Int, V=Bool, eq_K=eq_int, eq_V=eq_bool, x=MapCons(1, true, MapNil), y=MapCons(1, true, MapNil))
+#!     expect FiniteMap.ord(K=Int, V=Bool, ord_K=ord_int, ord_V=ord_bool, x=MapNil, y=MapCons(1, true, MapNil)) == -1
+#!     expect FiniteMap.show(K=Int, V=Bool, show_K=show_int, show_V=show_bool, x=MapCons(1, true, MapNil)) == "MapCons(1, true, MapNil)"
 export family FiniteMap[K : Type, V : Type] : Type deriving (Eq, Ord, Hash, Show, Fold, Map, Traverse)
     constructor MapNil : FiniteMap[K, V]
     constructor MapCons : K * V * FiniteMap[K, V] -> FiniteMap[K, V]
@@ -895,6 +918,10 @@ export define map_filter[K : Type, V : Type](keep : K * V -> Bool !{| rho}, m : 
 # ---------------------------------------------------------------------------
 
 #! A finite set: its elements in strictly increasing order.
+#! example "the derived classes":
+#!     expect Set.eq(K=Int, eq_K=eq_int, x=SetCons(1, SetNil), y=SetCons(1, SetNil))
+#!     expect Set.ord(K=Int, ord_K=ord_int, x=SetCons(1, SetNil), y=SetCons(2, SetNil)) == -1
+#!     expect Set.show(K=Int, show_K=show_int, x=SetCons(1, SetNil)) == "SetCons(1, SetNil)"
 export family Set[K : Type] : Type deriving (Eq, Ord, Hash, Show, Fold)
     constructor SetNil : Set[K]
     constructor SetCons : K * Set[K] -> Set[K]
