@@ -3250,6 +3250,8 @@ class ModuleSystem:
         mode: Mode,
         statements: tuple[tuple[int, str], ...],
         uses: tuple[NameUse, ...] = (),
+        *,
+        collect: bool = False,
     ) -> tuple[Statement, ...]:
         """Walk some statements of a region instance into flat statements.
 
@@ -3263,6 +3265,12 @@ class ModuleSystem:
             The statements, each with its index in the region.
         uses : tuple[NameUse, ...]
             Further token readings (a template's own name).
+        collect : bool
+            Whether the walk is the run-time program's emission of the
+            statements, the one walk whose tests and experiments the root
+            contributes; every other walk (the checking program's, and the
+            walks that read one declaration's type) collects nothing, so
+            each test is run once.
 
         Returns
         -------
@@ -3280,12 +3288,12 @@ class ModuleSystem:
             statements,
             self.graph.loaded[context.region.file].source.label,
         )
-        if context.identity == self.root and walked.tests:
+        if collect and context.identity == self.root and walked.tests:
             self.tests = (*self.tests, *walked.tests)
         # An experiment runs the run-time program, so it reads the names of
         # the root's run-time walk (the root linked with its fillings is
         # still the root), never the checking walk's skolems.
-        if mode == "runtime" and walked.experiments and self._is_root(context.identity):
+        if collect and walked.experiments and self._is_root(context.identity):
             self.experiments = (*self.experiments, *walked.experiments)
         return tuple(self.expand(statement) for statement in walked.statements)
 
@@ -3478,7 +3486,9 @@ class ModuleSystem:
         if not chunk:
             return active
         is_root = context.identity == self.root
-        for statement in self.walk_region(context, mode, chunk):
+        for statement in self.walk_region(
+            context, mode, chunk, collect=mode == "runtime"
+        ):
             if isinstance(statement, MODULE_STATEMENT_TYPES):
                 continue
             if isinstance(statement, ExportDecl) and not is_root:
