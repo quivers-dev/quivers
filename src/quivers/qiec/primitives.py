@@ -35,7 +35,7 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.identifiers import PrimitiveId
 from quivers.qiec.canonical import LOG_WEIGHT
 from quivers.qiec.numbers import NumberDomain, host_index
-from quivers.qiec.types import BOOL, INT, REAL, STRING, TypeExpr
+from quivers.qiec.types import BOOL, INT, REAL, STRING, TypeExpr, TypeVariable
 
 type PrimitiveCapability = Literal[
     "arithmetic",
@@ -52,6 +52,7 @@ type PrimitiveCapability = Literal[
     "probability",
     "rule-log-weight",
     "bounded-index",
+    "structural-equality",
 ]
 """The feature a target must support to render a primitive."""
 
@@ -1260,6 +1261,22 @@ def _sign(value: torch.Tensor) -> torch.Tensor:
     return torch.sign(value)
 
 
+def _structural_equal(
+    domain: NumberDomain, left: object, right: object
+) -> torch.Tensor:
+    """Compare values of a checked closed regular algebraic data type."""
+    from quivers.qiec.evaluator import RuntimeConstructor
+
+    if not isinstance(left, RuntimeConstructor) or not isinstance(
+        right, RuntimeConstructor
+    ):
+        raise ValueError("structural equality requires constructor values")
+    return domain.number("truth", left == right)
+
+
+_STRUCTURAL_TYPE = TypeVariable(name="A")
+
+
 def _signature(
     name: str,
     parameters: tuple[TypeExpr, ...],
@@ -1457,6 +1474,14 @@ _ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
         _require_rule_log_weight,
     ),
     _signature("weight_value", (LOG_WEIGHT,), REAL, "weight", _total(torch.clone)),
+    _signature(
+        "structural_equal",
+        (_STRUCTURAL_TYPE, _STRUCTURAL_TYPE),
+        BOOL,
+        "structural-equality",
+        _structural_equal,
+        total=True,
+    ),
     _signature(
         "add_weight",
         (LOG_WEIGHT, LOG_WEIGHT),

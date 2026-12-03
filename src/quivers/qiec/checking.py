@@ -2835,6 +2835,26 @@ def infer_value(
                 f"argument(s), got {len(value.arguments)}",
                 "qiec-primitive",
             )
+        if value.name == "structural_equal":
+            from quivers.qiec.deduction_outcomes import validate_outcome_key
+
+            left, right = (
+                infer_value(argument, registry, context) for argument in value.arguments
+            )
+            if left != right or not isinstance(left, TypeApplication):
+                raise KernelError(
+                    "structural equality requires two values of the same closed family",
+                    "qiec-primitive",
+                )
+            registry.family_for_type(left)
+            validate_outcome_key(
+                left,
+                registry,
+                requirement="structural equality requires exact discrete types",
+            )
+            if value.result_type != BOOL:
+                raise KernelError("structural equality produces Bool", "qiec-primitive")
+            return BOOL
         broadcast: tuple[IndexTerm, ...] | None = None
         for position, (argument, expected) in enumerate(
             zip(value.arguments, signature.parameters, strict=True)

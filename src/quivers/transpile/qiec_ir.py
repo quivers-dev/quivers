@@ -3110,6 +3110,7 @@ type QiecFeature = Literal[
     "arithmetic",
     "comparison",
     "strict-scalar-comparison",
+    "structural-equality",
     "strict-scalar-division",
     "boolean",
     "string",

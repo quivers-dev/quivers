@@ -4483,6 +4483,23 @@ class _Elaborator(
                 # Unit has one value, so its two operands, which are pure,
                 # are always equal.
                 return LiteralValue(value=authored.op == "==", type=BOOL)
+            if (
+                authored.op in ("==", "!=")
+                and left_type == right_type
+                and isinstance(element, TypeApplication)
+                and shape is None
+                and element not in _BINARY_PRIMITIVES[authored.op]
+                and any(
+                    family.type_constructor == element.constructor
+                    for family in self.registry.families.values()
+                )
+            ):
+                equal = self._primitive(
+                    "structural_equal", (left, right), authored, path
+                )
+                if authored.op == "==":
+                    return equal
+                return self._primitive("not", (equal,), authored, path)
             table = _BINARY_PRIMITIVES.get(authored.op)
             if table is None:
                 self._fail(
