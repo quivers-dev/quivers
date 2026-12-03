@@ -1264,7 +1264,25 @@ def _sign(value: torch.Tensor) -> torch.Tensor:
 def _structural_equal(
     domain: NumberDomain, left: object, right: object
 ) -> torch.Tensor:
-    """Compare values of a checked closed regular algebraic data type."""
+    """Compare values of a checked closed regular algebraic data type.
+
+    Parameters
+    ----------
+    domain
+        The number domain carrying the result as a scalar truth value.
+    left, right
+        Constructor values of the same checked type.
+
+    Returns
+    -------
+    torch.Tensor
+        Whether the values have the same constructors and fields.
+
+    Raises
+    ------
+    ValueError
+        If either host value fails to represent a constructor.
+    """
     from quivers.qiec.evaluator import RuntimeConstructor
 
     if not isinstance(left, RuntimeConstructor) or not isinstance(
