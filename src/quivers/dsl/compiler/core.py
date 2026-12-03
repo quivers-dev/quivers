@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fractions import Fraction
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
 import torch.nn as nn
@@ -149,6 +149,9 @@ from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.string_graphs import StringFactorGraphSpec
 from quivers.qiec.names import target_identifier
 
+if TYPE_CHECKING:
+    from quivers.dsl.meta.phase import GeneratedDeclaration
+
 
 def _plate_axes(
     batch: tuple[PlateAxis, ...],
@@ -232,6 +235,7 @@ class Compiler(
         self._packed_interpretations: tuple[
             PackedBooleanInterpretationBinding, ...
         ] = ()
+        self._qiec_generated_declarations: tuple[GeneratedDeclaration, ...] = ()
         self._deferred_statements: tuple[Statement, ...] = ()
         # The QIEC projection is lowered on first use, after the
         # statements' own checks when `compile` drives it, so a source
@@ -456,7 +460,13 @@ class Compiler(
             self._qiec_module = checked.module
             self._closed_interpretations = checked.closed_interpretations
             self._packed_interpretations = checked.packed_interpretations
+            self._qiec_generated_declarations = checked.generated_declarations
         return self._qiec_module
+
+    @property
+    def qiec_generated_declarations(self) -> tuple[GeneratedDeclaration, ...]:
+        """Return generated declarations retained by the cached QIEC check."""
+        return self._qiec_generated_declarations
 
     @property
     def relation_specs(self) -> dict[str, RationalRelationSpec]:
@@ -1161,6 +1171,7 @@ class Compiler(
         self._qiec_module = None
         self._closed_interpretations = ()
         self._packed_interpretations = ()
+        self._qiec_generated_declarations = ()
         if self._qiec_source is not None:
             self._qiec_source = resolved
             self._module = non_qiec_projection(self._read_structures(resolved))
@@ -1218,6 +1229,7 @@ class Compiler(
         self._qiec_module = checked
         self._closed_interpretations = closed_interpretations
         self._packed_interpretations = packed_interpretations
+        self._qiec_generated_declarations = ()
         return True
 
     def _attach_host_data_types(self, module: QiecModule) -> None:

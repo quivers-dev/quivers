@@ -254,7 +254,7 @@ selection within each render; a later render checks its own module again.
 The QVR language server (LSP) uses the compiler's typed source model. It provides:
 
 - parser, checker, QIEC, and target capability diagnostics, each with a source range;
-- hovers for declarations, calls, operations, instances, and inferred rows;
+- hovers for declarations, spliced definitions, calls, operations, instances, and inferred rows;
 - definitions, references, and renaming for symbols the QVR source declares, across the
   [modules](modules.md) below the workspace folders, with open buffers read over the files on
   disk;

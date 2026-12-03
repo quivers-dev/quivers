@@ -80,7 +80,6 @@ from quivers.cli.repl_session import (
     ReplSession,
 )
 from quivers.dsl.pygments_lexer import _load_parser
-from quivers.dsl.qiec_tooling import qiec_bindings
 
 
 _HISTORY_PATH = (
@@ -643,7 +642,7 @@ def _build_tui_app(session: ReplSession) -> object:
                     count = sum(ref.kind == kind for ref in refs)
                     if count:
                         parts.append(f"{count} {label}")
-                qiec_count = len(qiec_bindings(self.session.module))
+                qiec_count = len(self.session._qiec_bindings())  # noqa: SLF001
                 if qiec_count:
                     parts.append(f"{qiec_count} qiec")
                 counts = " · ".join(parts) if parts else "empty env"
@@ -963,7 +962,7 @@ def _populate_scope_tree(root, session, keep, *, filter_text):  # type: ignore[n
             _add_ref_node(cat_node, session, ref)
 
     grouped: dict[str, list] = {}
-    for binding in qiec_bindings(session.module):
+    for binding in session._qiec_bindings():  # noqa: SLF001
         if keep(binding.qualified_name):
             grouped.setdefault(binding.kind, []).append(binding)
     headings = {
@@ -972,6 +971,7 @@ def _populate_scope_tree(root, session, keep, *, filter_text):  # type: ignore[n
         "index-constructor": "qiec index constructors",
         "family": "qiec families",
         "constructor": "qiec constructors",
+        "pattern": "qiec patterns",
         "effect": "qiec effects",
         "operation": "qiec operations",
         "instance": "qiec instances",

@@ -77,7 +77,7 @@ from quivers.qiec.scoped_elaboration import (
 )
 from quivers.qiec.types import render_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.dsl.meta.phase import expand_meta
+from quivers.dsl.meta.phase import GeneratedDeclaration, expand_meta
 from quivers.dsl.ast_nodes.notation import NameSpelling
 from quivers.dsl.notation.elaborate import expand_notation, name_spellings
 from quivers.transpile._pure_calls import (
@@ -394,6 +394,8 @@ class CheckedQvrQiec(QiecModel):
         Source companions retained through checked model schema extraction.
     packed_interpretations : tuple of PackedBooleanInterpretationBinding
         Each verified invocation of a closed interpretation's packed form.
+    generated_declarations : tuple of GeneratedDeclaration
+        Source declarations and their provenance from the checked meta expansion.
     """
 
     module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -401,6 +403,9 @@ class CheckedQvrQiec(QiecModel):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     packed_interpretations: tuple[PackedBooleanInterpretationBinding, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    generated_declarations: tuple[GeneratedDeclaration, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
@@ -1368,7 +1373,7 @@ def _lower_qvr_with_companions(
         if located is error:
             raise
         raise located from error
-    return lowerer.result
+    return lowerer.result.with_(generated_declarations=expansion.generated)
 
 
 def _checked_structure_layer(

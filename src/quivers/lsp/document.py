@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from quivers.cli.repl_session import Diagnostic
 from quivers.dsl import Compiler, ParseError, parse
@@ -75,6 +75,9 @@ from quivers.qiec import QiecModule
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.module import validate_module
 from quivers.qiec.names import source_spelling
+
+if TYPE_CHECKING:
+    from quivers.dsl.meta.phase import GeneratedDeclaration
 
 
 class EnvBinding(Protocol):
@@ -424,12 +427,50 @@ class DocumentState:
         )
         if origin is None or origin.file != self.uri:
             return None
+        return self.splice_at(origin.line, origin.column)
+
+    @property
+    def generated_declarations(self) -> tuple[GeneratedDeclaration, ...]:
+        """The checked declarations produced by this document's splices.
+
+        Returns
+        -------
+        tuple[GeneratedDeclaration, ...]
+            The generated statements in the document's own scope. A flat
+            module locates imported splices outside the root document.
+        """
+        if self.compiler is None:
+            return ()
+        positions = {
+            (item.line, item.col)
+            for item in self.module.statements
+            if isinstance(item, SpliceDecl)
+        }
+        return tuple(
+            item
+            for item in self.compiler.qiec_generated_declarations
+            if (item.provenance.site_line, item.provenance.site_col) in positions
+        )
+
+    def splice_at(self, line: int, col: int) -> SpliceDecl | None:
+        """Find an authored splice by its one-based line and byte column.
+
+        Parameters
+        ----------
+        line, col
+            The source location recorded for the splice during checking.
+
+        Returns
+        -------
+        SpliceDecl or None
+            The matching invocation, when it belongs to this document.
+        """
         return next(
             (
                 statement
                 for statement in self.module.statements
                 if isinstance(statement, SpliceDecl)
-                and (statement.line, statement.col) == (origin.line, origin.column)
+                and (statement.line, statement.col) == (line, col)
             ),
             None,
         )

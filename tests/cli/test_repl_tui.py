@@ -411,7 +411,7 @@ def test_real_textual_app_executes_qiec_run_end_to_end(tmp_path: Path) -> None:
     asyncio.run(exercise())
 
 
-def test_real_textual_app_exposes_reindexed_ccg_index_map() -> None:
+def test_real_textual_app_exposes_reindexed_ccg_bindings() -> None:
     from textual.widgets import TextArea, Tree
 
     from quivers.cli.repl_complete import all_completions
@@ -435,6 +435,31 @@ def test_real_textual_app_exposes_reindexed_ccg_index_map() -> None:
     assert session.type_of("Sem").body == header
     candidates = {item.text: item for item in all_completions(session, "Se")}
     assert candidates["Sem"].detail == header
+    generated = {
+        "Ty": ("indices", "index Ty", "type"),
+        "Bound": ("families", "family Bound", "type"),
+        "Term": ("families", "family Term", "type"),
+        "V0": ("patterns", "pattern V0 = Here", "function"),
+        "V1": ("patterns", "pattern V1 = There(Here)", "function"),
+        "V2": ("patterns", "pattern V2 = There(There(Here))", "function"),
+    }
+    env = session.env
+    kinds = session.env_kinds()
+    for name, (group, declaration, kind) in generated.items():
+        assert name in env
+        assert kinds[name] == kind
+        assert declaration in session.browse(group).body
+        info = session.dispatch(f":info {name}")
+        assert info.ok
+        assert declaration in info.body
+        assert f"-- generated at {path}:" in info.body
+        assert any(
+            item.text == name and item.kind == kind
+            for item in all_completions(session, name[:-1])
+        )
+    assert "Extend(Ty, Ty)" in session.info("Ty").body
+    assert "constructor There" in session.info("Bound").body
+    assert "constructor App" in session.info("Term").body
 
     async def exercise() -> None:
         app = _build_tui_app(session)
@@ -448,6 +473,11 @@ def test_real_textual_app_exposes_reindexed_ccg_index_map() -> None:
             assert [(child.data, str(child.label)) for child in group.children] == [
                 ("Sem", header)
             ]
+            groups = {str(node.label): node for node in tree.root.children}
+            for name, (group_name, declaration, _) in generated.items():
+                group = groups[f"qiec {group_name}"]
+                child = next(child for child in group.children if child.data == name)
+                assert str(child.label).startswith(declaration)
             input_widget = app.query_one("#input", TextArea)  # type: ignore[attr-defined]
             assert input_widget.language == "qvr"
             input_widget.text = source
@@ -471,6 +501,12 @@ def test_real_textual_app_exposes_reindexed_ccg_index_map() -> None:
             input_widget.move_cursor((0, len(input_widget.text)))
             await pilot.press("tab")
             assert input_widget.text == ":info Sem"
+            input_widget.text = ":info V"
+            input_widget.move_cursor((0, len(input_widget.text)))
+            await pilot.press("tab")
+            assert input_widget.text == ":info V0"
+            await pilot.press("tab")
+            assert input_widget.text == ":info V1"
 
     asyncio.run(exercise())
     assert forward_clause in session.info("Sem").body

@@ -14,11 +14,12 @@ server's command/feature registry.
 
 from __future__ import annotations
 
+from itertools import batched
 from pathlib import Path
 
 from lsprotocol import types as lsp
 
-from quivers.cli.repl_highlight import tokenize
+from quivers.cli.repl_highlight import SEMANTIC_TOKEN_TYPES, tokenize
 from quivers.lsp import build_server
 from quivers.lsp.document import DocumentState
 from quivers.lsp.server import (
@@ -480,7 +481,7 @@ def test_reindexed_ccg_index_map_has_outline_hover_and_completion() -> None:
     splice_line = max(
         index
         for index, line in enumerate(source.splitlines()[:quote_line])
-        if line.startswith("$Named.define_named")
+        if line.startswith("$Terms.define_named")
     )
     generated = features[lsp.TEXT_DOCUMENT_DEFINITION](
         lsp.DefinitionParams(text_document=document, position=operation)
@@ -492,7 +493,83 @@ def test_reindexed_ccg_index_map_has_outline_hover_and_completion() -> None:
     )
     assert generated_hover is not None
     assert "computation jo_meaning() : Expr" in generated_hover.contents.value
-    assert "$Named.define_named" in generated_hover.contents.value
+    assert "$Terms.define_named" in generated_hover.contents.value
+
+    types_splice_line, _ = _find(source, "$Terms.declare_terms")
+    generated_tokens = features[lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL](
+        lsp.SemanticTokensParams(text_document=document)
+    )
+    token_kinds = {}
+    token_line = token_col = 0
+    for by_line, by_col, width, token_kind, _ in batched(
+        generated_tokens.data, 5, strict=True
+    ):
+        token_line += by_line
+        token_col = by_col if by_line else token_col + by_col
+        token_kinds[token_line, token_col, width] = SEMANTIC_TOKEN_TYPES[token_kind]
+
+    for context, name, generated_kind, signature, completion_kind, semantic_kind in (
+        (
+            "V1()",
+            "V1",
+            "pattern synonym",
+            "pattern V1 = There(Here)",
+            lsp.CompletionItemKind.Function,
+            "function",
+        ),
+        (
+            "NP => Entity",
+            "Entity",
+            "index constructor",
+            "index Ty = Entity",
+            lsp.CompletionItemKind.Function,
+            "function",
+        ),
+        (
+            "Expr(t : Ty)",
+            "Ty",
+            "index",
+            "index Ty = Entity",
+            lsp.CompletionItemKind.Class,
+            "type",
+        ),
+        (
+            "Term(Empty, a)",
+            "Term",
+            "family",
+            "family Term(g : Ty, t : Ty)",
+            lsp.CompletionItemKind.Class,
+            "type",
+        ),
+    ):
+        line, col = _find(source, context)
+        col += context.index(name)
+        at = lsp.Position(line=line, character=col + 1)
+
+        generated_hover = features[lsp.TEXT_DOCUMENT_HOVER](
+            lsp.HoverParams(text_document=document, position=at)
+        )
+        assert generated_hover is not None, name
+        assert f"**Generated {generated_kind}**" in generated_hover.contents.value
+        assert signature in generated_hover.contents.value
+        assert "$Terms.declare_terms" in generated_hover.contents.value
+
+        generated_definition = features[lsp.TEXT_DOCUMENT_DEFINITION](
+            lsp.DefinitionParams(text_document=document, position=at)
+        )
+        assert generated_definition and generated_definition[0].uri == uri, name
+        assert generated_definition[0].range.start == lsp.Position(
+            line=types_splice_line, character=0
+        )
+
+        generated_completion = features[lsp.TEXT_DOCUMENT_COMPLETION](
+            lsp.CompletionParams(text_document=document, position=at)
+        )
+        (suggestion,) = [
+            item for item in generated_completion.items if item.label == name
+        ]
+        assert suggestion.kind == completion_kind
+        assert token_kinds[line, col, len(name)] == semantic_kind
 
 
 def test_rename_edits_every_reference_of_a_call_target() -> None:
