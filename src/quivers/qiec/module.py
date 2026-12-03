@@ -897,10 +897,15 @@ def validate_module(module: QiecModule) -> KernelRegistry:
                 from quivers.qiec.deduction_outcomes import validate_outcome_adapter
 
                 validate_outcome_adapter(handler, handler.foreign, registry)
-                if isinstance(handler.foreign, DeductionOutcomes):
+                if isinstance(handler.foreign, DeductionOutcomes | DeductionProofs):
                     from quivers.qiec.rules import RulePresentation
 
-                    presentation = handler.foreign.presentation
+                    chart = (
+                        handler.foreign.chart
+                        if isinstance(handler.foreign, DeductionProofs)
+                        else handler.foreign
+                    )
+                    presentation = chart.presentation
                     assert isinstance(presentation, RulePresentation)
                     if presentation.conditions:
                         if guard_bodies is None:

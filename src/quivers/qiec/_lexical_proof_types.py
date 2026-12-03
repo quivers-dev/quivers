@@ -19,6 +19,10 @@ def export_lexical_proofs(
     their term constructors differ. Every static index occurrence is
     transported along the same sort renaming.
 
+    The exported constructors describe structural derivations. Rule
+    conditions remain on the search presentation, where they decide
+    which matched rule occurrences can produce one of these values.
+
     Parameters
     ----------
     presentation
@@ -34,12 +38,10 @@ def export_lexical_proofs(
     Raises
     ------
     ValueError
-        If the presentation has several judgments, side conditions, or equations.
+        If the presentation has several judgments or proof equations.
     """
-    if presentation.conditions or presentation.equations:
-        raise ValueError(
-            "lexical proof queries require unconditional rules without equations"
-        )
+    if presentation.equations:
+        raise ValueError("lexical proof queries require rules without equations")
     if len(presentation.judgments) != 1:
         raise ValueError("lexical proof queries require one span judgment")
     (span,) = presentation.judgments
@@ -137,6 +139,7 @@ def export_lexical_proofs(
                 name=member_name(deduction, f"rule_{rule.name}"),
                 conclusion=judgment(rule.conclusion),
                 telescope=telescope(rule.telescope),
+                side_condition=None,
                 premises=tuple(
                     premise.with_(
                         judgment=judgment(premise.judgment),
@@ -148,4 +151,5 @@ def export_lexical_proofs(
             )
             for rule in presentation.rules
         ),
+        conditions=(),
     )

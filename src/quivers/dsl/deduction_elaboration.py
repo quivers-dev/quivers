@@ -1582,15 +1582,13 @@ class _DeductionElaboration:
                 guarded_queries = (
                     linear_calls.get(declaration.name),
                     boolean_calls.get(declaration.name),
-                    proof_calls.get(declaration.name),
-                    interpretations.get(declaration.name),
                 )
                 for guarded in guarded_queries:
                     if guarded is not None:
                         self._fail(
                             guarded,
                             "this deduction query requires unconditional rules; "
-                            "use checked scalar parse or item outcomes with guards",
+                            "use checked scalar parse, item outcomes, or proof queries with guards",
                             code="qiec-deduction-rule-guard",
                         )
             if any(item[0] is declaration for item in schema_parsers):

@@ -1106,6 +1106,9 @@ about sharing requests across derivations or replacing proof observations
 with item weights. The closed fold accepts unconditional rules without proof
 equations or hypotheses introduced under a premise. It produces the usual
 serializable QIEC terms and requires no additional execution provider.
+For lexical proof queries, the chart keeps the source guard bodies and runs
+them before recording edges. The exported proof constructors describe the
+structural derivations of that chart. The fold uses those constructors.
 
 ## Integration contract
 

@@ -1455,6 +1455,7 @@ def deduction_proofs_handler(
                 limit,
                 node_limit,
                 normalized,
+                forest.work.conditions,
             ),
         )
         return TailResume(value=result)

@@ -126,6 +126,74 @@ def test_authored_ir_translation_preserves_source_type_distinctions(positional, 
     assert float(refuses.value) == 0.0
 
 
+def test_guards_keep_only_admitted_rule_occurrences_in_an_indexed_fold():
+    source = (EXAMPLES / "reindexed_ir.qvr").read_text()
+    declaration = (
+        "deduction Expressions[W = std.semiring.LogProb] : Token -> Token "
+        "[start=SrcInt]"
+    )
+    rule = "    rule invoke : span(I, K, Fn(A, B)), span(K, J, A) |- span(I, J, B)"
+    source = (
+        source.replace(declaration, "deduction signature ExpressionRules")
+        .replace(
+            rule,
+            f"{rule} #[guard=admitted]\n"
+            f"{rule.replace('rule invoke', 'rule rejected')} #[guard=excluded]",
+        )
+        .replace(
+            "    lexicon\n",
+            "\n"
+            + declaration.replace("[start=SrcInt]", "[start=SrcInt, proof_nodes=3]")
+            + "\n    extends ExpressionRules\n    lexicon\n",
+        )
+        .replace(
+            "    rule invoke = emit_invoke\n",
+            "    rule invoke = emit_invoke\n    rule rejected = emit_invoke\n",
+        )
+        + """
+define admitted(i : Int, k : Int, argument : Expressions.Item, result : Expressions.Item, j : Int) : Bool !{} =
+    case argument motive => Bool
+        Expressions.SrcBool =>
+            return j == 2
+        _ =>
+            return false
+
+define excluded(i : Int, k : Int, argument : Expressions.Item, result : Expressions.Item, j : Int) : Bool !{} =
+    return false
+
+program normalized : Token -> Mass
+    let proofs = parse_normalized_proofs(Expressions, sentence, 1, emit_code)
+    let mass <- code_mass(proofs)
+    return mass
+
+export normalized
+"""
+    )
+    loaded = load_source(source).qiec
+    module = loads(dumps(loaded))
+    assert module == loaded
+    for entry in ("example", "normalized"):
+        result = run_program(module, entry, data={"sentence": ("f", "bool")}, sites={})
+        assert float(result.value) == 1.0
+        (trace,) = (
+            event.detail
+            for event in result.result.trace
+            if event.event == "deduction.proofs"
+        )
+        assert trace["checked_rule_guards"] == 2
+        assert trace["structural_goal_proofs"] == trace["positive_rows"] == 1
+        assert trace["proof_node_budget"] == 3
+        assert [
+            event.detail["computation"]
+            for event in result.result.trace
+            if event.event == "call.entered"
+            and event.detail["computation"] == "emit_invoke"
+        ] == ["emit_invoke"]
+    guarded = load_source(source.replace("return j == 2", "return j == 3"))
+    result = guarded.run("example", data={"sentence": ("f", "bool")})
+    assert float(result.value) == 0.0
+
+
 def test_reindexed_proof_query_retains_the_target_refusal():
     with pytest.raises(UnsupportedConstruct, match="deduction-outcomes"):
         transpile(interpret_source(CCG).module, target="stan")

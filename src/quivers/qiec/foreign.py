@@ -848,7 +848,8 @@ class DeductionProofs(QiecModel):
     Each result entry binds its proof's indexed family arguments. The
     entry holds that proof, its log weight, and the next entry. The
     operation accepts a structural proof limit and a normalization
-    choice. Different derivations keep their own weights.
+    choice. Different derivations keep their own weights. The chart
+    evaluates checked guards before recording derivation edges.
 
     Parameters
     ----------
@@ -859,22 +860,6 @@ class DeductionProofs(QiecModel):
 
     chart: DeductionOutcomes = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["deduction-proofs"] = "deduction-proofs"
-
-    @dx.model_validator()
-    def _unconditional_lexical_proofs(self) -> None:
-        """Require proof constructors whose types entail their admissibility.
-
-        Raises
-        ------
-        ValueError
-            If a proof constructor needs an extra guard witness.
-        """
-        from quivers.qiec.rules import RulePresentation
-
-        presentation = self.chart.presentation
-        assert isinstance(presentation, RulePresentation)
-        if presentation.conditions:
-            raise ValueError("deduction proof outcomes require unconditional rules")
 
     @cached_property
     def proof_presentation(self) -> RulePresentation:
