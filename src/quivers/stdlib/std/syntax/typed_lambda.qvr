@@ -3,6 +3,9 @@
 # binder of type `t` in that context. `Empty` is the empty context.
 # `Extend(t, g)` adds an innermost binder of type `t`.
 
+import std.syntax.typed_lambda.derive as D
+import std.syntax.typed_lambda.named as N
+
 #! Function types use `Arr`. The base type codes `Base`, `Next(Base)`,
 #! and so on can stand for different primitive types in each application.
 export index Ty = Base | Next(Ty) | Arr(Ty, Ty) | Empty | Extend(Ty, Ty)
@@ -29,3 +32,12 @@ export pattern V1() = There(Here)
 
 #! The third binder out.
 export pattern V2() = There(There(Here))
+
+#! Declare the typed lambda families and aliases from a local index's
+#! primitive types. The splice adds `Arr`, `Empty`, and `Extend`.
+export meta define declare_terms(base_types : SynDecl) : Seq[SynDecl] !{refusal} =
+    D.declare_terms(base_types)
+
+#! Splice a local definition written with named lambda binders.
+export meta define define_named(declaration : SynDecl) : SynDecl !{refusal} =
+    N.define_named(declaration)

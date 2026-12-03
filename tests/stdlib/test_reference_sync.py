@@ -107,6 +107,11 @@ WITHOUT_EXAMPLES: dict[str, dict[str, str]] = {
         "V0",
         "V1",
         "V2",
+    ) | _reasons(
+        "a declaration splice is checked by {spec}",
+        "docs/reference/qvr/object-languages.md",
+        "declare_terms",
+        "define_named",
     ),
     "std.syntax.typed_lambda.derive": {
         "declare_terms": "the declaration splice builds families over the caller's index; "

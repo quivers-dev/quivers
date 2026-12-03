@@ -1302,10 +1302,10 @@ source types to a single target representation. The
 uses one semantic operation per combinatory rule and distinguishes two
 weighted lexical readings of the same token. Its lexical operations
 build lambda terms over the example's own `Ty` index, using the
-[standard-library term builder](../reference/stdlib/syntax/typed_lambda/derive.qvr.md).
-The example declares `Entity`, `Deg`, and `Proposition` as constructors of
-that local index.
-The [named lambda splice](../reference/stdlib/syntax/typed_lambda/named.qvr.md)
+[standard-library term builder](../reference/stdlib/syntax/typed_lambda.qvr.md).
+The example declares `Entity`, `Deg`, and `Proposition`. `declare_terms` adds
+`Arr`, `Empty`, `Extend`, the typed term families, and the variable aliases.
+The `define_named` splice
 turns `property -> property("Jo")` into `Lam(App(Var(Here), Const("Jo")))` before
 the compiler checks the term. When writing the term with constructors, `V0()`
 stands for `Here`, the innermost binder.

@@ -65,19 +65,18 @@ define first() : Term(Empty, Arr(Base, Arr(Next(Base), Base))) !{} =
 This builds $\lambda x.\,\lambda y.\,x$. The type of `x` is `Base`, and the
 type of the skipped binder `y` is `Next(Base)`.
 
-[`std.syntax.typed_lambda.named`](../stdlib/syntax/typed_lambda/named.qvr.md)
-uses a declaration splice to resolve named binders before checking the term.
+[`std.syntax.typed_lambda`](../stdlib/syntax/typed_lambda.qvr.md) provides
+`define_named`, a declaration splice that resolves named binders before
+checking the term.
 Here is the same definition written with names and a locally declared index.
 
 <!-- compile: qiec -->
 ```qvr
-import std.syntax.typed_lambda.derive as Terms
-import std.syntax.typed_lambda.named as N
+import std.syntax.typed_lambda as Terms
 
-index Ty = Base | Next(Ty) | Arr(Ty, Ty) | Empty | Extend(Ty, Ty)
-$Terms.declare_terms()
+$Terms.declare_terms(([| index TypeCode = Base | Next(TypeCode) |] : SynDecl))
 
-$N.define_named(([|
+$Terms.define_named(([|
     define first() : Term(Empty, Arr(Base, Arr(Next(Base), Base))) !{} =
         return x -> y -> x
 |] : SynDecl))

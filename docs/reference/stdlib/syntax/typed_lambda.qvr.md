@@ -7,12 +7,16 @@ Intrinsically typed terms of the simply typed lambda calculus.
 binder of type `t` in that context. `Empty` is the empty context.
 `Extend(t, g)` adds an innermost binder of type `t`.
 
-The examples on this page run in this module, which opens `std.syntax.typed_lambda`:
+The examples on this page run in this module, which opens `std.syntax.typed_lambda` with the imports and opens the module itself makes:
 
 ```qvr
 import std.syntax.typed_lambda
 open std.syntax.typed_lambda
+import std.syntax.typed_lambda.derive as D
+import std.syntax.typed_lambda.named as N
 ```
+
+Imports: [`std.syntax.typed_lambda.derive`](../syntax/typed_lambda/derive.qvr.md), [`std.syntax.typed_lambda.named`](../syntax/typed_lambda/named.qvr.md)
 
 ## `Bound` (family)
 
@@ -72,3 +76,16 @@ The next binder out.
 `pattern V2() = There(There(Here))`
 
 The third binder out.
+
+## `declare_terms` (computation)
+
+`meta define declare_terms(base_types : SynDecl) : Seq[SynDecl] !{refusal}`
+
+Declare the typed lambda families and aliases from a local index's
+primitive types. The splice adds `Arr`, `Empty`, and `Extend`.
+
+## `define_named` (computation)
+
+`meta define define_named(declaration : SynDecl) : SynDecl !{refusal}`
+
+Splice a local definition written with named lambda binders.

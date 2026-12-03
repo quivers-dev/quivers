@@ -13,9 +13,8 @@ open std.syntax.typed_lambda.derive
 
 ## `declare_terms` (computation)
 
-`meta define declare_terms() : Seq[SynDecl] !{}`
+`meta define declare_terms(base_types : SynDecl) : Seq[SynDecl] !{refusal}`
 
-Declare `Bound(g, t)` and `Term(g, t)` over the caller's `Ty` sort.
-The sort uses `Arr(a, b)` for a function type and `Extend(a, g)` to
-extend a context. The caller chooses the primitive types and can use
-`Empty` for a context with no binders.
+Declare an index from the caller's primitive types, adding `Arr`,
+`Empty`, and `Extend`. Generate `Bound(g, t)`, `Term(g, t)`, and the
+three variable aliases `V0()`, `V1()`, and `V2()` over that index.
