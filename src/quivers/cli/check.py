@@ -468,7 +468,7 @@ def check_file(
                     f"{verdict.signature} only"
                 ),
             )
-            for verdict in extension_notes(module)
+            for verdict in extension_notes(module, checked_env=analysis.env)
         )
 
     if target is not None and analysis.qiec_module is not None:

@@ -15,6 +15,7 @@ from pathlib import Path
 import didactic.api as dx
 import pytest
 
+from quivers.cli.check import check_file
 from quivers.cli.doc import main as doc_main
 from quivers.cli.repl_session import ReplSession
 from quivers.dsl import (
@@ -275,6 +276,62 @@ export define same(item : AB.Item) : Bool !{} =
     } <= names
     families = {family.name for family in program.qiec.families}
     assert "grammars.ab:AB.Item" in families
+
+
+def test_imported_rules_keep_their_private_and_qualified_guards(tmp_path: Path) -> None:
+    (tmp_path / "predicates.qvr").write_text("""\
+export define same_width(i : Int, j : Int) : Bool !{} =
+    return j - i == 1
+""")
+    (tmp_path / "core.qvr").write_text("""\
+import predicates as P
+
+export deduction signature Core
+    atoms span, A, B, C, S, letter
+    rule base : span(I, J, A) |- span(I, J, B) #[guard=permit]
+    rule next : span(I, J, B) |- span(I, J, C) #[guard=P.same_width]
+
+define permit(i : Int, j : Int) : Bool !{} =
+    return j - i == 1
+""")
+    client = tmp_path / "client.qvr"
+    client.write_text("""\
+import core as G
+import std.semiring
+
+object Token : FinSet 2
+object Result : Real 1
+
+deduction D[W = std.semiring.LogProb] : Token -> Token [start=S]
+    extends G.Core
+    rule finish : span(I, J, C) |- span(I, J, S)
+    rule blocked : span(I, J, A) |- span(I, J, S) #[guard=permit]
+    lexicon
+        "x" : A = letter
+
+define permit(i : Int, j : Int) : Bool !{} =
+    return false
+
+define count(rows : D.Proofs) : Real !{} =
+    case rows
+        D.proof_end =>
+            return 0.0
+        D.proof_entry[i, j, c](proof, weight, tail) =>
+            let rest <- count(tail)
+            return rest + 1.0
+
+program count_proofs : Token -> Result
+    let proofs = parse_proofs(D, sentence, 2)
+    let observed <- count(proofs)
+    return observed
+
+export count_proofs
+""")
+    errors = [item for item in check_file(client) if item.severity == "error"]
+    assert errors == []
+    assert (
+        float(load(client).run("count_proofs", data={"sentence": ("x",)}).value) == 1.0
+    )
 
 
 def test_root_only_source_compiles_as_before() -> None:

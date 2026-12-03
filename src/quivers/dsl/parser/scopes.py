@@ -1306,8 +1306,14 @@ class _Walk:
             if (kind, field) == ("option_entry", "value")
             else None
         )
-        if self.closed_depth or (
-            (kind, field) in LABEL_POSITIONS and option not in {"reindex", "mapped"}
+        is_guard = (kind, field) == ("pragma_entry", "value") and self.is_rule_guard(
+            vid
+        )
+        if not is_guard and (
+            self.closed_depth
+            or (
+                (kind, field) in LABEL_POSITIONS and option not in {"reindex", "mapped"}
+            )
         ):
             self.occurrences.append(Occurrence(role="label", **common))
             return
@@ -1367,6 +1373,15 @@ class _Walk:
             return None
         key = self.tree.field(entry, "key")
         return None if key is None else self.tree.text(key)
+
+    def is_rule_guard(self, vid: str) -> bool:
+        """Whether a deduction pragma names a computation in the rule's scope."""
+        entry, _ = self.parents[vid]
+        block, _ = self.parents[entry]
+        if self.position_of(block) != ("deduction_rule", "pragma"):
+            return False
+        key = self.tree.field(entry, "key")
+        return key is not None and self.tree.text(key) == "guard"
 
     def is_pun(self, vid: str, kind: str, field: str) -> bool:
         """Whether a token is a pun of a step's bindings.
