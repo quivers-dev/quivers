@@ -25,6 +25,8 @@ from quivers.dsl.ast_nodes import ObjectDecl, ProgramDecl, SampleStep
 from quivers.dsl.latent_weights import expand_latent_weights
 from quivers.dsl.parser import parse
 from quivers.dsl.program_elaboration import LATENT_WEIGHT_HEADS
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.inference import MCMC, NUTSKernel, trace
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 
@@ -289,11 +291,20 @@ def test_latent_networks_in_a_scan_cell_are_drawn_once_per_run() -> None:
 def test_malformed_latent_weight_options_are_refused(
     options: str, message: str
 ) -> None:
+    """A malformed declaration is refused before any step that uses it.
+
+    The checked elaboration refuses the declaration's options before it
+    reads a program step, at the option that has the defect, with the
+    check the declaration compiler runs; a latent-weight kernel without a
+    family is refused when the module language sizes its network, before
+    elaboration.
+    """
     source = REGRESSION.replace(
         "[param_source=mlp(3), weights=latent, prior_scale=0.5] ~ Normal", options
     )
-    with pytest.raises(CompileError, match=message):
+    with pytest.raises((CompileError, QiecDiagnosticError), match=message) as raised:
         loads(source)
+    assert raised.value.line == 4
 
 
 def test_a_latent_network_composed_outside_a_scan_is_refused() -> None:
@@ -308,9 +319,20 @@ def test_a_latent_network_composed_outside_a_scan_is_refused() -> None:
 
 
 def test_a_latent_kernel_drawn_without_named_inputs_is_refused() -> None:
+    """The draw is refused at the step, by the check the module language
+    runs before either the compiled runtime or the checked elaboration
+    reads a program step."""
     source = REGRESSION.replace("observe y : Row <- net(x)", "observe y : Row <- net")
-    with pytest.raises(CompileError, match="drawn from with its inputs named"):
+    with pytest.raises(
+        CompileError, match="drawn from with its inputs named"
+    ) as raised:
         loads(source)
+    assert (raised.value.line, raised.value.col) == (6, 4)
+    with pytest.raises(
+        QiecDiagnosticError, match="drawn from with its inputs named"
+    ) as checked:
+        lower_qvr_to_qiec(parse(source), module_name="m", file_path="m.qvr")
+    assert (checked.value.line, checked.value.column) == (6, 4)
 
 
 @pytest.mark.parametrize("network", ["", "param_source=mlp(3), "])
@@ -394,3 +416,26 @@ def test_nuts_over_latent_weights_matches_a_quadrature_of_the_posterior() -> Non
         if abs(float(draws.mean())) > tolerance:
             rejected += 1
     assert rejected >= 1
+
+
+def test_a_malformed_declaration_is_refused_before_a_draw_through_it() -> None:
+    """The declaration's defect wins over the defect of a step that uses it.
+
+    ``weights=latent`` on an attention source is malformed whatever draws
+    through the morphism, so it is refused at the ``weights`` option, ahead
+    of the refusal of the program step that draws through an attention
+    source.
+    """
+    malformed = REGRESSION.replace(
+        "[param_source=mlp(3), weights=latent, prior_scale=0.5]",
+        "[param_source=attention, weights=latent]",
+    )
+    with pytest.raises(QiecDiagnosticError) as raised:
+        loads(malformed)
+    message = str(raised.value)
+    assert "weights=latent draws the weights of a linear or mlp network" in message
+    assert "a program step hands a kernel" not in message
+    assert (raised.value.line, raised.value.column) == (
+        4,
+        REGRESSION.splitlines()[3].index("[") + 1 + len("param_source=attention, "),
+    )

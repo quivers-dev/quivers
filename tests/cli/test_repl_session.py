@@ -386,3 +386,33 @@ def test_short_aliases_work() -> None:
     assert s.dispatch(":t X").body == s.dispatch(":type X").body
     assert s.dispatch(":i f").body == s.dispatch(":info f").body
     assert s.dispatch(":b").body == s.dispatch(":browse").body
+
+
+def test_reload_replaces_generated_names_from_root_splices(tmp_path) -> None:
+    def source(name: str) -> str:
+        return f"""meta define make() : SynDecl !{{}} =
+    return ([|
+        family {name} : Type
+            constructor Value : {name}
+    |] : SynDecl)
+
+$make()
+"""
+
+    (tmp_path / "library.qvr").write_text(source("Imported").replace("Value", "Item"))
+    root = tmp_path / "root.qvr"
+    root.write_text("import library\n\n" + source("Local"))
+    session = ReplSession()
+    loaded = session.load_file(root)
+    assert loaded.ok, loaded.diagnostics
+    assert "Local" in session.env
+    assert all("Imported" not in name for name in session.env)
+    assert session.info("Local").body.endswith(f"-- generated at {root}:9:0")
+
+    root.write_text("import library\n\n" + source("Replacement"))
+    reloaded = session.reload()
+    assert reloaded.ok, reloaded.diagnostics
+    assert "added: Replacement" in reloaded.body
+    assert "removed: Local" in reloaded.body
+    assert "Replacement" in session.env
+    assert not session.info("Local").ok

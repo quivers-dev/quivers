@@ -1,0 +1,89 @@
+# The meta-phase library's ornament handlers: the forgetful map of a
+# refined deduction and the transport of signature morphisms along it.
+#
+# A refinement adds features to atoms of a base deduction, so each
+# constructor of the refinement's item family has one constructor of the
+# base's as its image, with the same fields. The image of every
+# constructor is given by a table, a Morph whose clause for a refined
+# constructor is the base constructor's name as a ValueVar.
+
+# ----------------------------------------------------------------------
+# Forget[T via table]: the forgetful map, `F.forget(x) : T`
+# ----------------------------------------------------------------------
+
+#! Derive the forgetful map of an ornament: the fold sending each
+#! constructor to its image under the table, with the same fields, each
+#! recursive field forgotten in turn.
+define Forget(d : Desc, instances : Seq[String], target : SynType, table : Morph) : Seq[SynDecl] !{refusal} =
+    case (d, table)
+        (Desc(_, _, _, constructors), Morph(images)) =>
+            let clauses <- ornament_clauses(constructors, images, target)
+            let declarations <- induced_fold(d, "forget", target, Morph(clauses))
+            return declarations
+
+#! The clause of each constructor: its image applied to its own fields.
+define ornament_clauses(constructors : Seq[CtorDesc], images : Seq[MorphClause], target : SynType) : Seq[MorphClause] !{refusal} =
+    case constructors
+        SeqNil =>
+            return SeqNil
+        SeqCons(CtorDesc(name, _, fields, _, _), tail) =>
+            let image <- clause_for(images, name)
+            let base <- ornament_image(image, name)
+            let arguments <- ornament_fields(fields)
+            let rest <- ornament_clauses(tail, images, target)
+            return SeqCons(MorphClause(name, ValueConstruct(base, SeqNil, arguments, target)), rest)
+
+#! The base constructor a table clause names.
+define ornament_image(image : SynValue, name : String) : String !{refusal} =
+    case image
+        ValueVar(base) =>
+            return base
+        _ =>
+            let refused <- refuse[String]("the ornament gives constructor " + name + " no base constructor")
+            return refused
+
+#! A constructor's fields, as the names its clause refers to.
+define ornament_fields(fields : Seq[FieldDesc]) : Seq[SynValue] !{} =
+    case fields
+        SeqNil =>
+            return SeqNil
+        SeqCons(FieldDesc(name, _, _), tail) =>
+            let rest <- ornament_fields(tail)
+            return SeqCons(ValueVar(name), rest)
+
+# ----------------------------------------------------------------------
+# TransportQuote[T via q, table], TransportInclude[T via q, table]
+# ----------------------------------------------------------------------
+
+#! Derive `F.quote` by transporting the base's signature morphism along
+#! the ornament: each refined constructor takes the clause of its image,
+#! so the fold keeps the base's algebra and recurs over the refined
+#! family (Dagand and McBride's transport of a fold).
+define TransportQuote(d : Desc, instances : Seq[String], target : SynType, q : Morph, table : Morph) : Seq[SynDecl] !{refusal} =
+    let morphism <- transported_morphism(d, q, table)
+    let declarations <- induced_fold(d, "quote", target, morphism)
+    return declarations
+
+#! Derive `F.include` by transporting the base's inclusion the same way.
+define TransportInclude(d : Desc, instances : Seq[String], target : SynType, q : Morph, table : Morph) : Seq[SynDecl] !{refusal} =
+    let morphism <- transported_morphism(d, q, table)
+    let declarations <- induced_fold(d, "include", target, morphism)
+    return declarations
+
+#! The base's morphism with a clause for each refined constructor.
+define transported_morphism(d : Desc, q : Morph, table : Morph) : Morph !{refusal} =
+    case (d, q, table)
+        (Desc(_, _, _, constructors), Morph(clauses), Morph(images)) =>
+            let transported <- transported_clauses(constructors, clauses, images)
+            return Morph(transported)
+
+define transported_clauses(constructors : Seq[CtorDesc], clauses : Seq[MorphClause], images : Seq[MorphClause]) : Seq[MorphClause] !{refusal} =
+    case constructors
+        SeqNil =>
+            return SeqNil
+        SeqCons(CtorDesc(name, _, _, _, _), tail) =>
+            let image <- clause_for(images, name)
+            let base <- ornament_image(image, name)
+            let template <- clause_for(clauses, base)
+            let rest <- transported_clauses(tail, clauses, images)
+            return SeqCons(MorphClause(name, template), rest)

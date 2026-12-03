@@ -1,0 +1,54 @@
+import std.semiring
+
+# A weighted CCG whose combinators are the deduction's own rules.
+#
+# The REPL and scope-analysis tests browse a deduction's rules by name
+# (CCG::fwd_app, CCG::bwd_app, ...), so this fixture declares its six
+# combinators in the deduction itself rather than taking them from
+# std.grammar.ccg:
+#
+#   fwd_app    : X/Y, Y       |- X
+#   bwd_app    : Y,   X\Y     |- X
+#   fwd_comp   : X/Y, Y/Z     |- X/Z
+#   bwd_comp   : Y\Z, X\Y     |- X\Z
+#   fwd_xcomp  : X/Y, Y\Z     |- X\Z
+#   bwd_xcomp  : Y/Z, X\Y     |- X/Z
+
+object Term : FinSet 16
+
+object LogWeight : Real 1
+
+deduction CCG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6]
+    atoms NP, S, N, Fwd, Bwd, span, the, cat, dog, mary, saw, sleeps, purrs, whom, that, probably, today, yesterday
+    rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
+    rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]
+    rule fwd_comp : span(I, K, Fwd(X, Y)), span(K, J, Fwd(Y, Z)) |- span(I, J, Fwd(X, Z)) #[learnable]
+    rule bwd_comp : span(I, K, Bwd(Y, Z)), span(K, J, Bwd(X, Y)) |- span(I, J, Bwd(X, Z)) #[learnable]
+    rule fwd_xcomp : span(I, K, Fwd(X, Y)), span(K, J, Bwd(Y, Z)) |- span(I, J, Bwd(X, Z)) #[learnable]
+    rule bwd_xcomp : span(I, K, Fwd(Y, Z)), span(K, J, Bwd(X, Y)) |- span(I, J, Fwd(X, Z)) #[learnable]
+    lexicon
+        "the" : Fwd(NP, N) = the #[learnable]
+        "cat" : N = cat #[learnable]
+        "dog" : N = dog #[learnable]
+        "Mary" : NP = mary #[learnable]
+        "Mary" : Fwd(S, Bwd(S, NP)) = mary #[learnable]
+        "saw" : Fwd(Bwd(S, NP), NP) = saw #[learnable]
+        "sleeps" : Bwd(S, NP) = sleeps #[learnable]
+        "purrs" : Bwd(S, NP) = purrs #[learnable]
+        "whom" : Fwd(Bwd(N, N), Fwd(S, NP)) = whom #[learnable]
+        "that" : Fwd(Bwd(N, N), Bwd(S, NP)) = that #[learnable]
+        "probably" : Fwd(S, S) = probably #[learnable]
+        "today" : Bwd(S, S) = today #[learnable]
+        "yesterday" : Bwd(Bwd(S, NP), Bwd(S, NP)) = yesterday #[learnable]
+
+# The grammar's contribution to a probabilistic program: parsing an
+# observed sentence and scoring the chart's goal weight adds the
+# inside log-weight log Z(s), summed over every derivation of S, to
+# the program's log-joint. The program returns that one real number,
+# so its codomain is LogWeight : Real 1.
+program score_sentence : Term -> LogWeight
+    let chart = parse(CCG, sentence)
+    score log_Z = chart.goal_weight()
+    return log_Z
+
+export score_sentence

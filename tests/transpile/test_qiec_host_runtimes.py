@@ -482,7 +482,7 @@ def test_scheme_expressions_and_branches(tmp_path: pathlib.Path) -> None:
 TENSORS = """\
 object K : FinSet 3
 
-define stats(v : Tensor[Real]([3])) : Real !{} =
+define stats(v : Real[Fin 3]) : Real !{} =
     let scaled = tanh(v) * 2.0 + sigmoid(0.0)
     let weights = softmax(v)
     let squares = factor k : K in real(k) * real(k)

@@ -9,20 +9,28 @@ machine* is the library's interpreter for QIEC, the Quivers Indexed Effect Core
 
 ## Check before you run
 
-`qvr check` parses, compiles, and validates one or more files:
+`qvr check` parses, compiles, and validates one or more files, each with the
+[modules](modules.md) it imports:
 
 ```bash
 qvr check model.qvr
 qvr check model.qvr other.qvr
 qvr check --target stan model.qvr
+qvr check pkg.experiments.boolean --root .
 ```
+
+A dotted module path is resolved below the `--root` directories (the working directory by
+default), and a file's imports below its own directory unless `--root` is given. A diagnostic in
+an imported module names that module's file and line.
 
 Without `--target`, it reports parser, constraint, compiler, and QIEC diagnostics. With a target,
 it also analyzes the reachable QIEC computation graph and reports each feature the target lacks as
 `qiec:capability:*` or as a more specific QIEC code. `qvr transpile --to TARGET` then runs the
 renderer and writes target source, and it can report restrictions particular to that renderer.
 Running the generated source tests it with the target's own toolchain. `qvr check --json` emits the
-diagnostics as JSON. Posterior inference is run through the
+diagnostics as JSON. A [typed hole](typed-holes.md) is reported as a `note` with code `qiec-hole`,
+giving its goal type and the bindings in scope; notes are not errors, so a module with holes
+checks. Posterior inference is run through the
 [inference drivers](../../guides/inference-foundations.md), not through `qvr run`.
 
 The [language server](../../guides/repl-and-lsp.md#the-language-server) and the REPL take the same
@@ -50,7 +58,12 @@ An *entry point* is a named computation or program that a module exposes to `qvr
 
 ```bash
 qvr run model.qvr --list
+qvr run pkg.experiments.boolean:fit '[0.5]' --root .
 ```
+
+`qvr run` takes a file or a dotted module path, optionally with the entry after a colon. The
+entries are the module's own computations and programs, exported or not; an imported module's
+entries are listed by running that module. `qvr doc` renders a module's public interface.
 
 The listing marks each entry as a `computation` (declared with `define`) or a `program`, and shows
 its value parameters, static binders, residual effects, result type, and, for a program, its sample
@@ -84,6 +97,26 @@ qvr run vectors.qvr total 1.0 2.0 3.0 --static n=3
 A static value is a closed type, index, effect application, or, for a `Nat` binder, an integer. No
 source variable may remain free in it.
 
+`--exact` runs a computation over the rationals instead of `float64`. A float argument is the
+decimal it spells, and the result is exact:
+
+```bash
+qvr run --exact model.qvr posterior 0.25 0.6 0.2
+# posterior = 1/2 : Real
+```
+
+An operation whose result is in general irrational, such as `exp`, `log`, `sqrt`, or `sigmoid`,
+stops an exact run with an error that names it ([exact evaluation](../../semantics/testing.md#the-exact-number-domain)).
+
+`qvr run` refuses a module with [typed holes](typed-holes.md), listing every hole. `--holes` runs
+a computation of such a module on the reference machine instead; a result that needs a hole's
+value is reported as indeterminate, and a program run is still refused:
+
+```bash
+qvr run --holes holed.qvr use 4
+# use = indeterminate, stopped where ?helper is needed : Int
+```
+
 ### Program data and sites
 
 A program's parameters are given as positional JSON arguments or as named `--data` bindings. Each
@@ -99,6 +132,12 @@ qvr run model.qvr regression \
   --seed 7 \
   --json
 ```
+
+A parameter whose type has an axis named by a finite type, such as `Real[Subject, Item]`, takes
+labeled data: an array in xarray's dictionary form, `{"dims": [...], "coords": {...}, "data": [...]}`,
+or a table, `{"columns": {...}}`. The labels are checked against the type's axes and coordinates and
+put in the order the type fixes; a missing or unknown coordinate fails the run with `qiec-run-data`
+([Programs and data](finite-axes.md#programs-and-data)).
 
 Each invocation owns its data, observations, sites, generator state, parameter store, score
 accumulator, and [execution trace](../../guides/inference-foundations.md#trace-and-sample-sites),
@@ -119,6 +158,17 @@ print(run.value, run.log_joint)
 It returns an [`EntryRun`][quivers.qiec.entries.EntryRun]. Numeric values and the log joint
 remain tensors. The trace holds the events that `qvr run --trace` prints. The `to_data()` method
 converts the tensors to plain data for the payload that `qvr run --json` prints.
+
+## Test a module
+
+`qvr test` runs the [`test`, `property` and `example` declarations](testing.md) a module states
+beside its code, by default exactly over the rationals:
+
+```bash
+qvr test model.qvr
+qvr test --json models/
+qvr test --mutate grammar.qvr
+```
 
 ## Execution controls
 
@@ -179,6 +229,7 @@ commands that run entry points are:
 | `:runtime FILE.json` | load a provider configuration |
 | `:detach` | detach every runtime provider |
 | `:effects NAME` | show the declared and inferred effects |
+| `:browse index_maps` | list the module's declared index maps |
 | `:dump NAME --json` | print the declaration's syntax tree as JSON |
 
 The TUI status bar shows the active runtime and the last result. Every command and key binding is
@@ -203,9 +254,11 @@ selection within each render; a later render checks its own module again.
 The QVR language server (LSP) uses the compiler's typed source model. It provides:
 
 - parser, checker, QIEC, and target capability diagnostics, each with a source range;
-- hovers for declarations, calls, operations, instances, and inferred rows;
-- definitions, references, and renaming for symbols the QVR source declares;
-- nested document symbols for handler clauses, locals, calls, and program scopes;
+- hovers for declarations, spliced definitions, calls, operations, instances, and inferred rows;
+- definitions, references, and renaming for symbols the QVR source declares, across the
+  [modules](modules.md) below the workspace folders, with open buffers read over the files on
+  disk;
+- nested document symbols for handler clauses, locals, calls, program scopes, and index maps with their clauses;
 - completion of operations, names, keywords, built-ins, and paths by context;
 - semantic tokens classified by the rules of the Pygments lexer; and
 - formatting through the QVR emitter.
@@ -218,7 +271,9 @@ stdio. [Editor support](../../getting-started/highlighting.md) gives the install
 
 `qvr transpile --list-targets` prints the targets, and `qvr transpile --help` prints the options:
 `--to TARGET` for one target, `--to-all` for every target, `-o FILE` for the output of one target,
-and `-d DIR` for the files of `--to-all`. Check the target first, then transpile:
+`-d DIR` for the files of `--to-all`, and `--index-map FILE` for the layout of every tensor-typed
+parameter as JSON, each axis with its name, extent, and coordinates in position order
+([Transpilation](finite-axes.md#transpilation)). Check the target first, then transpile:
 
 ```bash
 qvr check --target pyro model.qvr
@@ -291,8 +346,8 @@ Three identifiers name three formats, and each can change without the others:
 | Identifier | Names |
 | --- | --- |
 | `qvr-source/v0.22` | the source grammar and its elaboration to QIEC |
-| `qiec-core/v1alpha1` | the typed core that checked modules are written in |
-| `qiec-json/v2` | the deterministic JSON serialization of a checked module |
+| `qiec-core/v1alpha2` | the typed core that checked modules are written in |
+| `qiec-json/v3` | the deterministic JSON serialization of a checked module |
 
 New syntax that elaborates to existing core terms changes the first identifier and not the second,
 and a new serialization changes the third without changing how `.qvr` files parse. Code that

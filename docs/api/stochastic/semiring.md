@@ -21,5 +21,9 @@ derivations. In log space, multiplication is addition and summation is
         - VITERBI
         - BOOLEAN
         - COUNTING
+        - TROPICAL
+        - GODEL
+        - SUM_PRODUCT
+        - CHART_SEMIRINGS
       show_root_heading: false
       show_root_toc_entry: false

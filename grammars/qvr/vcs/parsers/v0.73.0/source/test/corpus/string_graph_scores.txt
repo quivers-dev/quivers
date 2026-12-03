@@ -1,0 +1,23 @@
+===================
+Checked string graph scores
+===================
+
+#! A query over a runtime string graph.
+define evidence : LogWeight = tree_partition()
+define reading : LogWeight = tree_log_prob()
+
+---
+
+(source_file
+  (score_binding_decl
+    (doc_comment_group
+      (doc_comment))
+    (identifier)
+    (qiec_type_name
+      (identifier))
+    (string_graph_score_operation))
+  (score_binding_decl
+    (identifier)
+    (qiec_type_name
+      (identifier))
+    (string_graph_score_operation)))

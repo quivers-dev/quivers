@@ -557,6 +557,7 @@ class CompileError(Exception):
     """
 
     def __init__(self, message: str, line: int = 0, col: int = 0) -> None:
+        self.message = message
         self.line = line
         self.col = col
         loc = f"line {line}, col {col}: " if line else ""
@@ -579,7 +580,7 @@ def _decode_vocab_literal(
         raw = lit.text
         if not (len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"'):
             raise CompileError(
-                f"signature {sig_name!r}: sort {sort_name!r} vocab entry "
+                f"syntax {sig_name!r}: sort {sort_name!r} vocab entry "
                 f"{raw!r} is not a well-formed string literal"
             )
         inner = raw[1:-1]
@@ -589,6 +590,6 @@ def _decode_vocab_literal(
     if lit.kind == "float":
         return float(lit.text)
     raise CompileError(
-        f"signature {sig_name!r}: sort {sort_name!r} unknown vocab literal "
+        f"syntax {sig_name!r}: sort {sort_name!r} unknown vocab literal "
         f"kind {lit.kind!r}"
     )

@@ -94,7 +94,7 @@ edges with several premises inside it. In an algebra with a
 [`MarkovAlgebra`][quivers.core.algebras.MarkovAlgebra] or
 [`LogProbAlgebra`][quivers.core.algebras.LogProbAlgebra], each item's real value is then a
 polynomial with nonnegative coefficients in the component's items, $x = f(x)$, whose coefficients
-carry the values of the components below. Its least fixed point $\mu$ lies in $[0, \infty]^n$
+carry the values of the components below. Its [least fixed point](https://en.wikipedia.org/wiki/Least_fixed_point) $\mu$ lies in $[0, \infty]^n$
 (Etessami and Yannakakis 2009). [`solve_polynomial`][quivers.stochastic.recursion.solve_polynomial]
 solves the components one after another by Newton's method, the decomposed method of Etessami and
 Yannakakis (2009, section 6), whose convergence Esparza, Kiefer and Luttenberger (2010) bound.
@@ -137,7 +137,7 @@ product commutes and which has a [`Star`][quivers.core.algebras.Star], such as
 [`MaxPlusAlgebra`][quivers.core.algebras.MaxPlusAlgebra], the Newton sequence is
 $\nu^{(0)} = f(0)$ and $\nu^{(i+1)} = Df|_{\nu^{(i)}}^*\,(f(\nu^{(i)}))$ (Esparza, Kiefer and
 Luttenberger 2010, *Newtonian program analysis*, Proposition 7.1), and for a system of $n$
-variables $\nu^{(n)} = \mu f$ (their Theorem 7.7), in the omega-continuous completion of the
+variables $\nu^{(n)} = \mu f$ (their Theorem 7.7), in the [omega-continuous](https://en.wikipedia.org/wiki/Semiring#Continuous_semirings) completion of the
 weights. With a commutative product $Df|_v$ is the matrix $J(v)$ of formal derivatives, whose
 repeated occurrences add to one occurrence, so each step is $J(v)^* f(v)$ by the algebra's star on
 its declared domain; a star outside it is refused, so a returned value is the completion's least

@@ -32,32 +32,32 @@ SOURCE = (
 handler integrate for Random : LogWeight -> LogWeight [coverage=total, implementation=foreign]
     sample resumes omega
 
-define score_one(code : Tensor[Real]([2]), y : Real) : LogWeight !{random} =
+define score_one(code : Real[Fin 2], y : Real) : LogWeight !{random} =
     let point <- draw(code)
-    let encoded <- E__encode_value(point)
+    let encoded <- E(point)
     return log_prob(Normal(loc=encoded[0], scale=1.0), y)
 
-define score_two(code : Tensor[Real]([2]), y : Real) : LogWeight !{random} =
+define score_two(code : Real[Fin 2], y : Real) : LogWeight !{random} =
     let first <- draw(code)
     let second <- draw(code)
-    let first_code <- E__encode_value(first)
-    let second_code <- E__encode_value(second)
+    let first_code <- E(first)
+    let second_code <- E(second)
     return log_prob(Normal(loc=first_code[0] + second_code[0], scale=1.0), y)
 
-define integrate_one(code : Tensor[Real]([2]), y : Real) : LogWeight !{} =
+define integrate_one(code : Real[Fin 2], y : Real) : LogWeight !{} =
     handle random with integrate in
         score_one(code, y)
 
-define integrate_two(code : Tensor[Real]([2]), y : Real) : LogWeight !{} =
+define integrate_two(code : Real[Fin 2], y : Real) : LogWeight !{} =
     handle random with integrate in
         score_two(code, y)
 
-define score_external(law : Sampleable[Tiny__TermValue], y : Real) : LogWeight !{random} =
-    let point <- perform random.sample[Tiny__TermValue](site("given"), law)
-    let encoded <- E__encode_value(point)
+define score_external(law : Sampleable[Tiny.Term], y : Real) : LogWeight !{random} =
+    let point <- perform random.sample[Tiny.Term](site("given"), law)
+    let encoded <- E(point)
     return log_prob(Normal(loc=encoded[0], scale=1.0), y)
 
-define integrate_external(law : Sampleable[Tiny__TermValue], y : Real) : LogWeight !{} =
+define integrate_external(law : Sampleable[Tiny.Term], y : Real) : LogWeight !{} =
     handle random with integrate in
         score_external(law, y)
 """
@@ -132,7 +132,7 @@ def test_native_decoder_enumeration_matches_replay_and_exact_joint_oracles(
     code = head.weight.new_tensor([0.4, -0.6], requires_grad=True)
     y = code.new_tensor(1.2, requires_grad=True)
 
-    law = run_named(restored, "D__law", (code,), runtime=runtime).value
+    law = run_named(restored, "D.law", (code,), runtime=runtime).value
     support = tuple(point for point, _ in law.weighted_support())
     replay = torch.stack(
         [
@@ -181,10 +181,10 @@ def test_native_decoder_enumeration_matches_replay_and_exact_joint_oracles(
             for event in result.trace
         )
 
-    assert call_count(single, "D__law") == 1
-    assert call_count(single, "E__encode_value") == 2
-    assert call_count(double, "D__law") == 3
-    assert call_count(double, "E__encode_value") == 8
+    assert call_count(single, "D.law") == 1
+    assert call_count(single, "E") == 2
+    assert call_count(double, "D.law") == 3
+    assert call_count(double, "E") == 8
 
     custom = _CustomLaw(law)
     cloned = law.with_(log_weights=law.log_weights.clone())

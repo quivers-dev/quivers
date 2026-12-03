@@ -143,7 +143,7 @@ def test_promoted_component_vectors_retain_scalar_support(family, arguments, bou
     source = f"""
 object Obs : FinSet 3
 object Comp : FinSet 2
-program components(concentration: Tensor[Real]([Comp])) : Obs -> Obs
+program components(concentration: Real[Fin Comp]) : Obs -> Obs
     let weights <- sample Dirichlet(concentration=concentration) [over=Comp]
     let loc <- sample {family}({arguments}) [over=Comp]
     let scale <- sample HalfNormal(scale=1.0) [over=Comp]

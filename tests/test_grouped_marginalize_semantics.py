@@ -254,7 +254,7 @@ def test_nested_plate_of_another_extent_is_refused() -> None:
     """An inner plate that is neither the outer plate's extent nor a
     product with the outer plate as a factor is a compile error."""
     from quivers.dsl import loads
-    from quivers.dsl.compiler import CompileError
+    from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
     src = """
     composition log_prob [level=algebra]
@@ -274,8 +274,15 @@ def test_nested_plate_of_another_extent_is_refused() -> None:
         return probs_outer
     export demo
     """
-    with pytest.raises(CompileError, match="extent"):
+    with pytest.raises(
+        QiecDiagnosticError, match="inner group must be of the outer's extent"
+    ) as raised:
         loads(textwrap.dedent(src))
+    assert (raised.value.code, raised.value.line, raised.value.column) == (
+        "qiec-program",
+        14,
+        8,
+    )
 
 
 # ---------------------------------------------------------------------------

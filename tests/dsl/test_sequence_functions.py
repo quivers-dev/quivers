@@ -535,17 +535,17 @@ def test_the_checked_program_reads_a_sequence_functions_weights_as_inputs() -> N
         for parameter in program.entry("p").parameters
     }
     assert types == {
-        "val": ("Tensor[Real]([1])", "domain"),
-        "seq": ("Tensor[Real]([seq_extent, 4])", "data"),
-        "pos_param_positions": ("Tensor[Real]([8, 4])", "weight"),
-        "attn_param_query_weight": ("Tensor[Real]([4, 4])", "weight"),
-        "attn_param_query_bias": ("Tensor[Real]([4])", "bias"),
-        "attn_param_key_weight": ("Tensor[Real]([4, 4])", "weight"),
-        "attn_param_key_bias": ("Tensor[Real]([4])", "bias"),
-        "attn_param_value_weight": ("Tensor[Real]([4, 4])", "weight"),
-        "attn_param_value_bias": ("Tensor[Real]([4])", "bias"),
-        "attn_param_weight": ("Tensor[Real]([4, 4])", "weight"),
-        "attn_param_bias": ("Tensor[Real]([4])", "bias"),
+        "val": ("Real[Fin 1]", "domain"),
+        "seq": ("Real[Fin seq_extent, Fin 4]", "data"),
+        "pos_param_positions": ("Real[Fin 8, Fin 4]", "weight"),
+        "attn_param_query_weight": ("Real[Fin 4, Fin 4]", "weight"),
+        "attn_param_query_bias": ("Real[Fin 4]", "bias"),
+        "attn_param_key_weight": ("Real[Fin 4, Fin 4]", "weight"),
+        "attn_param_key_bias": ("Real[Fin 4]", "bias"),
+        "attn_param_value_weight": ("Real[Fin 4, Fin 4]", "weight"),
+        "attn_param_value_bias": ("Real[Fin 4]", "bias"),
+        "attn_param_weight": ("Real[Fin 4, Fin 4]", "weight"),
+        "attn_param_bias": ("Real[Fin 4]", "bias"),
         "y": ("Real", "observation"),
     }
 
@@ -554,7 +554,10 @@ def test_the_checked_program_reads_a_sequence_functions_weights_as_inputs() -> N
     ("let", "message"),
     [
         ("let h = attn(x[0])", "reads a sequence of 4-wide real rows"),
-        ("let h = attn(x, x)", "'attn': expected 1 positional argument\\(s\\), got 2"),
+        (
+            "let h = attn(x, x)",
+            r"the learned function 'attn' takes 1 argument\(s\).*is called with 2",
+        ),
         ("let h = factor i : K in attn(x)", "called inside a factor or lambda body"),
     ],
 )
@@ -698,7 +701,7 @@ def test_a_sequence_function_in_a_chain_is_refused() -> None:
         "define chained = scan(embed_step, outputs=all) >> attn >> "
         "scan(head_step, outputs=all)",
     ).replace("    let out <- apply scored(h)", "    let out <- apply chained")
-    with pytest.raises(CompileError, match="chain:sequence-function:attn"):
+    with pytest.raises(QiecDiagnosticError, match="chain:sequence-function:attn"):
         loads(source)
 
 

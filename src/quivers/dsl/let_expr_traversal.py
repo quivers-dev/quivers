@@ -12,6 +12,14 @@ from collections.abc import Callable, Iterator, Mapping
 from typing import Protocol
 
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl.ast_nodes.axes import LetExprReduction, LetExprTabulation
+from quivers.dsl.ast_nodes.holes import LetExprHole
+from quivers.dsl.ast_nodes.rows import (
+    LetExprCaseValue,
+    LetExprInjection,
+    LetExprProjection,
+    LetExprRecord,
+)
 
 
 class LetExprExtension(Protocol):
@@ -90,7 +98,8 @@ def let_expr_children(
         | surface.LetExprBool
         | surface.LetExprUnit
         | surface.LetExprVar
-        | surface.LetExprString,
+        | surface.LetExprString
+        | LetExprHole,
     ):
         return ()
     if isinstance(expr, surface.LetExprBinOp):
@@ -112,6 +121,19 @@ def let_expr_children(
         return (expr.receiver, *expr.args)
     if isinstance(expr, surface.QiecConstructorValue):
         return expr.fields
+    if isinstance(expr, surface.QiecAnnotatedValue):
+        return (expr.value,)
+    if isinstance(expr, LetExprRecord):
+        base = () if expr.base is None else (expr.base,)
+        return (*base, *(field.value for field in expr.fields))
+    if isinstance(expr, LetExprInjection):
+        return () if expr.payload is None else (expr.payload,)
+    if isinstance(expr, LetExprProjection):
+        return (expr.record,)
+    if isinstance(expr, LetExprCaseValue):
+        return tuple(branch.body for branch in expr.branches)
+    if isinstance(expr, LetExprTabulation | LetExprReduction):
+        return (expr.body,)
     if extension is not None and (children := extension.children(expr)) is not None:
         return children
     raise TypeError(
@@ -206,7 +228,8 @@ def map_let_expr(
             | surface.LetExprBool
             | surface.LetExprUnit
             | surface.LetExprVar
-            | surface.LetExprString,
+            | surface.LetExprString
+            | LetExprHole,
         ):
             return transform(node)
         if isinstance(node, surface.LetExprBinOp):
@@ -246,6 +269,36 @@ def map_let_expr(
             )
         if isinstance(node, surface.QiecConstructorValue):
             return transform(node.with_(fields=tuple(map(rebuild, node.fields))))
+        if isinstance(node, surface.QiecAnnotatedValue):
+            return transform(node.with_(value=rebuild(node.value)))
+        if isinstance(node, LetExprRecord):
+            return transform(
+                node.with_(
+                    base=None if node.base is None else rebuild(node.base),
+                    fields=tuple(
+                        field.with_(value=rebuild(field.value)) for field in node.fields
+                    ),
+                )
+            )
+        if isinstance(node, LetExprInjection):
+            return transform(
+                node.with_(
+                    payload=None if node.payload is None else rebuild(node.payload)
+                )
+            )
+        if isinstance(node, LetExprProjection):
+            return transform(node.with_(record=rebuild(node.record)))
+        if isinstance(node, LetExprCaseValue):
+            return transform(
+                node.with_(
+                    branches=tuple(
+                        branch.with_(body=rebuild(branch.body))
+                        for branch in node.branches
+                    )
+                )
+            )
+        if isinstance(node, LetExprTabulation | LetExprReduction):
+            return transform(node.with_(body=rebuild(node.body)))
         if extension is not None and (children := extension.children(node)) is not None:
             return transform(extension.rebuild(node, tuple(map(rebuild, children))))
         raise TypeError(
@@ -316,6 +369,18 @@ def free_let_names(
             for case in node.cases:
                 visit(case.value, inner)
             return
+        if isinstance(node, LetExprTabulation | LetExprReduction):
+            visit(node.body, local_bound | {binder.name for binder in node.binders})
+            return
+        if isinstance(node, LetExprCaseValue):
+            for branch in node.branches:
+                visit(
+                    branch.body,
+                    local_bound
+                    if branch.binder is None
+                    else local_bound | {branch.binder},
+                )
+            return
         for child in let_expr_children(node, extension=extension):
             visit(child, local_bound)
 
@@ -366,6 +431,18 @@ def free_let_callees(
             inner = local_bound | {binder.var for binder in node.binders}
             for child in let_expr_children(node, extension=extension):
                 visit(child, inner)
+            return
+        elif isinstance(node, LetExprTabulation | LetExprReduction):
+            visit(node.body, local_bound | {binder.name for binder in node.binders})
+            return
+        elif isinstance(node, LetExprCaseValue):
+            for branch in node.branches:
+                visit(
+                    branch.body,
+                    local_bound
+                    if branch.binder is None
+                    else local_bound | {branch.binder},
+                )
             return
         for child in let_expr_children(node, extension=extension):
             visit(child, local_bound)
@@ -444,6 +521,12 @@ def substitute_let_expr(
             occupied.add(node.param)
         elif isinstance(node, surface.LetExprFactor):
             occupied.update(binder.var for binder in node.binders)
+        elif isinstance(node, LetExprTabulation | LetExprReduction):
+            occupied.update(binder.name for binder in node.binders)
+        elif isinstance(node, LetExprCaseValue):
+            occupied.update(
+                branch.binder for branch in node.branches if branch.binder is not None
+            )
 
     def fresh(base: str) -> str:
         suffix = 1
@@ -485,7 +568,14 @@ def substitute_let_expr(
         in_index_slot: bool = False,
     ) -> surface.LetExprNode:
         if isinstance(node, surface.LetExprVar):
-            return (active_indices if in_index_slot else active).get(node.name, node)
+            table = active_indices if in_index_slot else active
+            replaced = table.get(node.name)
+            if replaced is not None:
+                return replaced
+            head, _, members = node.name.partition(".")
+            if members and head in table:
+                return _member_access(table[head], members, node)
+            return node
 
         def rewrite(child: surface.LetExprNode) -> surface.LetExprNode:
             """Recurse into an ordinary value position, retaining active scopes."""
@@ -496,7 +586,8 @@ def substitute_let_expr(
             surface.LetExprLiteral
             | surface.LetExprBool
             | surface.LetExprUnit
-            | surface.LetExprString,
+            | surface.LetExprString
+            | LetExprHole,
         ):
             return node
         if isinstance(node, surface.LetExprBinOp):
@@ -614,6 +705,39 @@ def substitute_let_expr(
                     for case in cases
                 ),
             )
+        if isinstance(node, LetExprTabulation | LetExprReduction):
+            bound = {binder.name for binder in node.binders}
+            inner = {key: value for key, value in active.items() if key not in bound}
+            inner_indices = (
+                inner
+                if active_indices is active
+                else {
+                    key: value
+                    for key, value in active_indices.items()
+                    if key not in bound
+                }
+            )
+            inner_callees = {
+                key: value for key, value in active_callees.items() if key not in bound
+            }
+            captures = replacement_names(inner, inner_indices, inner_callees, node.body)
+            axis_binders = list(node.binders)
+            body = node.body
+            for position, binder in enumerate(axis_binders):
+                if binder.name not in captures:
+                    continue
+                renamed = fresh(binder.name)
+                alpha = {
+                    binder.name: surface.LetExprVar(
+                        name=renamed, line=binder.line, col=binder.col
+                    )
+                }
+                body = replace(body, alpha, {binder.name: renamed}, alpha)
+                axis_binders[position] = binder.with_(name=renamed)
+            return node.with_(
+                binders=tuple(axis_binders),
+                body=replace(body, inner, inner_callees, inner_indices),
+            )
         if isinstance(node, surface.LetExprMethodCall):
             return node.with_(
                 receiver=rewrite(node.receiver),
@@ -621,6 +745,60 @@ def substitute_let_expr(
             )
         if isinstance(node, surface.QiecConstructorValue):
             return node.with_(fields=tuple(map(rewrite, node.fields)))
+        if isinstance(node, surface.QiecAnnotatedValue):
+            return node.with_(value=rewrite(node.value))
+        if isinstance(node, LetExprRecord):
+            return node.with_(
+                base=None if node.base is None else rewrite(node.base),
+                fields=tuple(
+                    field.with_(value=rewrite(field.value)) for field in node.fields
+                ),
+            )
+        if isinstance(node, LetExprInjection):
+            return node.with_(
+                payload=None if node.payload is None else rewrite(node.payload)
+            )
+        if isinstance(node, LetExprProjection):
+            return node.with_(record=rewrite(node.record))
+        if isinstance(node, LetExprCaseValue):
+            branches = []
+            for branch in node.branches:
+                if branch.binder is None:
+                    branches.append(branch.with_(body=rewrite(branch.body)))
+                    continue
+                binder = branch.binder
+                inner = {key: value for key, value in active.items() if key != binder}
+                inner_indices = (
+                    inner
+                    if active_indices is active
+                    else {
+                        key: value
+                        for key, value in active_indices.items()
+                        if key != binder
+                    }
+                )
+                inner_callees = {
+                    key: value for key, value in active_callees.items() if key != binder
+                }
+                body = branch.body
+                if binder in replacement_names(
+                    inner, inner_indices, inner_callees, body
+                ):
+                    renamed = fresh(binder)
+                    alpha = {
+                        binder: surface.LetExprVar(
+                            name=renamed, line=branch.line, col=branch.col
+                        )
+                    }
+                    body = replace(body, alpha, {binder: renamed}, alpha)
+                    binder = renamed
+                branches.append(
+                    branch.with_(
+                        binder=binder,
+                        body=replace(body, inner, inner_callees, inner_indices),
+                    )
+                )
+            return node.with_(branches=tuple(branches))
         if extension is not None and (children := extension.children(node)) is not None:
             return extension.rebuild(node, tuple(map(rewrite, children)))
         raise TypeError(
@@ -629,6 +807,34 @@ def substitute_let_expr(
         )
 
     return replace(expr, substitution, callee_map, index_map)
+
+
+def _member_access(
+    record: surface.LetExprNode, members: str, at: surface.LetExprVar
+) -> surface.LetExprNode:
+    """Read dotted fields of an expression substituted for a name.
+
+    Parameters
+    ----------
+    record : LetExprNode
+        The expression replacing the head of a dotted name ``x.l.m``.
+    members : str
+        The field path after the head, ``l.m``.
+    at : LetExprVar
+        The dotted name, for its position.
+
+    Returns
+    -------
+    LetExprNode
+        A dotted name when the replacement is a name, else one projection
+        per field.
+    """
+    if isinstance(record, surface.LetExprVar):
+        return record.with_(name=f"{record.name}.{members}")
+    result = record
+    for label in members.split("."):
+        result = LetExprProjection(record=result, label=label, line=at.line, col=at.col)
+    return result
 
 
 __all__ = [

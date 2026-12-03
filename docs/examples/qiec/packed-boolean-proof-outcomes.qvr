@@ -1,7 +1,9 @@
+import std.semiring
+
 object Token : FinSet 64
 object Result : Real 1
 
-deduction Parity : Token -> Token [semiring=LogProb, start=S]
+deduction Parity[S = std.semiring.LogProb] : Token -> Token [start=S]
     atoms span, A, B, T, S, word
     rule no : span(I, J, A, word) |- span(I, J, T, word)
     rule yes : span(I, J, B, word) |- span(I, J, T, word)
@@ -36,11 +38,11 @@ define xor(left : Bool, right : Bool) : Bool !{} =
     else
         return true
 
-define truth_mass(rows : Parity__BooleanOutcomes) : Real !{} =
+define truth_mass(rows : Parity.BooleanOutcomes) : Real !{} =
     case rows motive => Real
-        Parity__boolean_outcome_end =>
+        Parity.boolean_outcome_end =>
             return 0.0
-        Parity__boolean_outcome_entry(key, weight, tail) =>
+        Parity.boolean_outcome_entry(key, weight, tail) =>
             if key then
                 return exp(weight)
             else

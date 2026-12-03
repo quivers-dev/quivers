@@ -14,18 +14,21 @@ from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.parser import parse
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.execution import ExecutionFailure, run_named
-from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.module import QiecModule
 from quivers.qiec.program_runtime import run_program, sample_program
 from quivers.qiec.serialization import dumps, loads
-from quivers.qiec.structural_runtime import structural_runtime_configuration
+from quivers.qiec.structural_runtime import (
+    prepared_support,
+    structural_runtime_configuration,
+)
 from quivers.qiec.terms import Handle, LiteralValue, Perform, TupleValue
 from quivers.structural import make_term
+from quivers.structural.families import signature_families
 from quivers.transpile import UnsupportedConstruct, transpile
 
 
 SOURCE = """\
-signature Tiny
+syntax Tiny
     sorts
         Term : object [dim=2]
     constructors
@@ -37,25 +40,25 @@ decoder D : Tiny [depth=1, max_candidates=2]
 
 instance random : Random
 
-define draw(code : Tensor[Real]([2])) : Tiny__TermValue !{random} =
-    let law <- D__law(code)
-    perform random.sample[Tiny__TermValue](site("decoded"), law)
+define draw(code : Real[Fin 2]) : Tiny.Term !{random} =
+    let law <- D.law(code)
+    perform random.sample[Tiny.Term](site("decoded"), law)
 
-define encode(point : Tiny__TermValue) : Real !{} =
+define encode(point : Tiny.Term) : Real !{} =
     case point motive => Real
-        Tiny__Red =>
+        Red =>
             return 2.0
-        Tiny__Blue =>
+        Blue =>
             return 4.0
 
-define density(code : Tensor[Real]([2]), point : Tiny__TermValue) : LogWeight !{} =
-    let law <- D__law(code)
+define density(code : Real[Fin 2], point : Tiny.Term) : LogWeight !{} =
+    let law <- D.law(code)
     return log_prob(law, point)
 
 object Input : FinSet 1
 object Out : Real 1
 
-program measure(code : Tensor[Real]([2])) : Input -> Out
+program measure(code : Real[Fin 2]) : Input -> Out
     let term <- draw(code)
     let response <- encode(term)
     observe y <- Normal(loc=response, scale=1.0)
@@ -86,11 +89,11 @@ def test_authored_law_draws_replays_and_scores_through_checked_term() -> None:
         head.bias.zero_()
     code = torch.tensor([0.7, -0.2], dtype=torch.float64, requires_grad=True)
     runtime = structural_runtime_configuration(restored, compiled)
-    law = run_named(restored, "D__law", (code,), runtime=runtime).value
+    law = run_named(restored, "D.law", (code,), runtime=runtime).value
     (red, _), (blue, _) = law.weighted_support()
     assert isinstance(red, RuntimeConstructor) and isinstance(blue, RuntimeConstructor)
     assert red.result_type == blue.result_type == law.element
-    assert law.element.constructor.name == "Tiny__TermValue"
+    assert law.element.constructor.name == "Tiny.Term"
     observed = 1.75
     forward = compiled.run(
         "measure",
@@ -131,7 +134,7 @@ def test_authored_decoder_support_refuses_a_cap_below_its_exact_size() -> None:
 def test_prepared_authored_decoder_support_can_be_copied() -> None:
     decoder = load_source(SOURCE).decoders["D"]
     clone = deepcopy(decoder)
-    support = clone._qiec_finite_support
+    support = prepared_support(clone, "source")
     law = support.distribution(clone, torch.zeros(2))
     assert len(law.weighted_support()) == 2
 
@@ -145,15 +148,14 @@ def test_authored_decoder_laws_share_the_signature_carrier() -> None:
     )
     module = load_source(source).qiec
     assert isinstance(module, QiecModule)
-    assert sum(family.name == "Tiny__TermValue" for family in module.families) == 1
-    assert sum(family.name == "Tiny__Term" for family in module.families) == 1
+    assert sum(family.name == "Tiny.Term" for family in module.families) == 1
     result = {item.name: item.type.result for item in module.computations}
-    assert result["D__law"] == result["Other__law"]
+    assert result["D.law"] == result["Other.law"]
 
 
 def test_authored_decoder_law_names_its_target_capability() -> None:
     with pytest.raises(
-        UnsupportedConstruct, match=r"`D__law` requires the `neural-attachment`"
+        UnsupportedConstruct, match=r"`D.law` requires the `neural-attachment`"
     ):
         transpile(parse(SOURCE), target="stan")
 
@@ -162,7 +164,7 @@ def test_serialized_decoder_law_checks_the_original_limit() -> None:
     compiled = load_source(SOURCE)
     module = compiled.qiec
     assert isinstance(module, QiecModule)
-    law = next(item for item in module.computations if item.name == "D__law")
+    law = next(item for item in module.computations if item.name == "D.law")
     assert isinstance(law.body, Handle) and isinstance(law.body.computation, Perform)
     request = law.body.computation.request
     (argument,) = request.arguments
@@ -187,7 +189,7 @@ def test_serialized_decoder_law_checks_the_original_limit() -> None:
     ):
         run_named(
             restored,
-            "D__law",
+            "D.law",
             (torch.zeros(2),),
             runtime=structural_runtime_configuration(restored, compiled),
         )
@@ -198,7 +200,7 @@ _ENCODE_SOURCE = SOURCE.replace(
     "encoder E : Tiny\n\ndecoder D : Tiny",
 ).replace(
     "    let response <- encode(term)",
-    "    let encoded <- E__encode_value(term)\n    let response = encoded[0]",
+    "    let encoded <- E(term)\n    let response = encoded[0]",
 )
 
 
@@ -224,12 +226,11 @@ def test_sampled_structural_terms_feed_the_encoder_and_observation() -> None:
         blue.copy_(blue.new_tensor([3.0, -8.0]))
     code = head.weight.new_tensor([0.7, -0.2], requires_grad=True)
     observed = 1.75
-    law = run_named(restored, "D__law", (code,), runtime=runtime).value
+    law = run_named(restored, "D.law", (code,), runtime=runtime).value
     values = {point.constructor: point for point, _ in law.weighted_support()}
-    known = {
-        ConstructorId.derive("signature", "Tiny", name) for name in ("Red", "Blue")
-    }
-    assert values.keys() == known
+    families = signature_families(compiled.syntaxes["Tiny"], restored.module)
+    ids = {name: families.constructors[name].id for name in ("Red", "Blue")}
+    assert values.keys() == set(ids.values())
 
     with pytest.raises(ExecutionFailure, match="differentiable backend"):
         compiled.run("measure", data={"code": code.detach(), "y": observed}, seed=0)
@@ -265,10 +266,8 @@ def test_sampled_structural_terms_feed_the_encoder_and_observation() -> None:
     expected = logits - 0.5 * ((means - observed).square() + math.log(2.0 * math.pi))
     replayed = []
     for position, name in enumerate(("Red", "Blue")):
-        point = values[ConstructorId.derive("signature", "Tiny", name)]
-        encoded = run_named(
-            restored, "E__encode_value", (point,), runtime=runtime
-        ).value
+        point = values[ids[name]]
+        encoded = run_named(restored, "E", (point,), runtime=runtime).value
         torch.testing.assert_close(encoded, encoder(make_term(name)))
         replay = run_program(
             restored,
@@ -283,7 +282,7 @@ def test_sampled_structural_terms_feed_the_encoder_and_observation() -> None:
         replayed.append(replay.log_joint)
     with pytest.raises(
         UnsupportedConstruct,
-        match=r"`E__encode_value` requires the `neural-attachment`",
+        match=r"`E` requires the `neural-attachment`",
     ):
         transpile(parse(_ENCODE_SOURCE), target="stan")
     evidence = torch.stack(replayed).logsumexp(dim=0)
@@ -297,11 +296,11 @@ def test_sampled_structural_terms_feed_the_encoder_and_observation() -> None:
         assert torch.count_nonzero(gradient)
 
 
-def test_nominal_encoder_inverse_restores_interleaved_fields_and_refuses_forgery() -> (
+def test_family_values_reach_the_encoder_in_source_order_and_forgery_is_refused() -> (
     None
 ):
     source = """\
-signature Mixed
+syntax Mixed
     sorts
         Term : object [dim=2]
         Atom : object [dim=2]
@@ -320,27 +319,25 @@ decoder D : Mixed [depth=2, max_candidates=2]
     runtime = structural_runtime_configuration(module, compiled)
     compiled.decoders["D"].double()
     law = run_named(
-        module, "D__law", (torch.zeros(2, dtype=torch.float64),), runtime=runtime
+        module, "D.law", (torch.zeros(2, dtype=torch.float64),), runtime=runtime
     ).value
     (first, _), (second, _) = law.weighted_support()
     assert isinstance(first, RuntimeConstructor)
     assert isinstance(second, RuntimeConstructor)
-    assert (
-        first.constructor
-        == second.constructor
-        == ConstructorId.derive("signature", "Mixed", "Tagged")
-    )
-    child, count, word = first.fields
+    families = signature_families(compiled.syntaxes["Mixed"], module.module)
+    assert first.constructor == second.constructor == families.constructors["Tagged"].id
+    count, child, word = first.fields
     assert isinstance(child, RuntimeConstructor)
-    assert child.constructor == ConstructorId.derive("signature", "Mixed", "Leaf")
+    assert child.constructor == families.constructors["Leaf"].id
     assert int(count) == -1 and word == "tag"
     encoder = compiled.encoders["E"]
     for point, scalar in ((first, -1), (second, 7)):
-        actual = run_named(module, "E__encode_value", (point,), runtime=runtime).value
+        actual = run_named(module, "E", (point,), runtime=runtime).value
         expected = encoder(make_term("Tagged", scalar, make_term("Leaf"), "tag"))
         torch.testing.assert_close(actual, expected)
-    wrong = first.with_(fields=(first, count, word))
+    wrong = first.with_(fields=(count, first, word))
     with pytest.raises(
-        ExecutionFailure, match="invalid finite sampleable constructor point"
+        ExecutionFailure,
+        match="constructor 'Tagged' of sort 'Term' stands where sort 'Atom'",
     ):
-        run_named(module, "E__encode_value", (wrong,), runtime=runtime)
+        run_named(module, "E", (wrong,), runtime=runtime)

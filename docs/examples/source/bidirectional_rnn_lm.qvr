@@ -52,7 +52,7 @@ program bidirectional_rnn_lm : Token -> Context
     let Ub : Token <- sample Normal(loc=0.0, scale=1.0) [over=Hid, iid_over=Token]
     let Wb : Hid <- sample Normal(loc=0.0, scale=0.5) [over=Hid, iid_over=Hid]
     let Vb : Token <- sample Normal(loc=0.0, scale=1.0) [over=Hid, iid_over=Token]
-    let context <- apply contextual
+    let context <- apply contextual [Wf, Uf, Vf, Wb, Ub, Vb]
     return context
 
 export bidirectional_rnn_lm

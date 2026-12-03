@@ -5,12 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from quivers.dsl import loads, module_to_source, parse
+from quivers.dsl import ParseError, loads, module_to_source, parse
 from quivers.dsl.ast_nodes import LetExprCall, LetExprVar
 from quivers.dsl.composite_lets import POSITIONS_BUNDLE, positions_let_call
 from quivers.dsl.qiec_lowering import QiecDiagnosticError, lower_qvr_to_qiec
 from quivers.qiec import Evaluator
-from quivers.transpile import transpile
 
 
 def _evaluate_weight(expression: str) -> float:
@@ -99,7 +98,7 @@ define law() : Sampleable[Real] !{} =
         lower_qvr_to_qiec(parse(positional_family))
 
 
-def test_scan_does_not_discard_argument_names_before_expansion():
+def test_scan_rejects_unrecognized_argument_names_before_expansion():
     path = (
         Path(__file__).resolve().parents[2]
         / "docs/examples/source/stochastic_volatility.qvr"
@@ -110,14 +109,11 @@ def test_scan_does_not_discard_argument_names_before_expansion():
         "let h_last <- apply run_all",
         "let h_last = scan(unknown=sv_step, wrong=val, ignored=h0)",
     )
-    parsed = parse(source)
-    for compile_source in (
-        lambda: lower_qvr_to_qiec(parsed),
-        lambda: loads(source),
-        lambda: transpile(parsed, target="pyro"),
-    ):
-        with pytest.raises(QiecDiagnosticError, match=r"named arguments.*'scan'"):
-            compile_source()
+    for read in (parse, loads):
+        with pytest.raises(
+            ParseError, match=r"line 43, col 17: 'scan\(unknown=sv_step"
+        ):
+            read(source)
 
 
 def test_internal_position_bundles_do_not_discard_argument_names():
@@ -144,7 +140,7 @@ def test_internal_position_bundles_do_not_discard_argument_names():
         ),
         (
             "map",
-            "define f() : Tensor[Real]([1]) !{} =\n"
+            "define f() : Real[Fin 1] !{} =\n"
             "    return map(values=[1.0], transform=x -> x)\n",
         ),
     ],

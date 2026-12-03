@@ -1,0 +1,65 @@
+# Weighted Combinatory Categorial Grammar
+#
+# A learnable weighted CCG over the combinators of std.grammar.ccg.
+# The grammar names the combinators it uses instead of writing them:
+# `C.Composition[n <= 1]` is application together with harmonic and
+# crossed composition of degree one,
+#
+#   forward_application      X/Y, Y    |- X      (>)
+#   backward_application     Y, X\Y    |- X      (<)
+#   forward_harmonic_1_Fwd   X/Y, Y/Z  |- X/Z    (B>)
+#   backward_harmonic_1_Bwd  Y\Z, X\Y  |- X\Z    (B<)
+#   forward_crossed_1_Bwd    X/Y, Y\Z  |- X\Z    (Bx>)
+#   backward_crossed_1_Fwd   Y/Z, X\Y  |- X/Z    (Bx<)
+#
+# and the module ccg.lexicon supplies the words. Each combinator is
+# needed by one sentence of the lexicon:
+#
+#   the cat sleeps                  application only
+#   the dog whom Mary saw sleeps    B>: Mary : S/(S\NP) with
+#                                   saw : (S\NP)/NP gives S/NP
+#   the cat that sleeps today purrs B<: sleeps : S\NP with
+#                                   today : S\S gives S\NP
+#   Mary probably sleeps            Bx>: probably : S/S with
+#                                   sleeps : S\NP gives S\NP
+#   Mary saw yesterday the cat      Bx<: saw : (S\NP)/NP with
+#                                   yesterday : (S\NP)\(S\NP)
+#                                   gives (S\NP)/NP
+#
+# A CCG is lexicalized: the combinators are the library's and carry
+# no weight of their own, and the learned weights are the lexicon's.
+# The grammar runs in the log semiring, so a sentence's goal weight is
+# its differentiable inside log-weight. Every chart item reifies as the
+# `C.Category` it spans, through the quotation clauses the two modules
+# export.
+
+import std.grammar.ccg as C
+import ccg.english (English, english_categories)
+import ccg.lexicon (Words, word_constants)
+
+object Term : FinSet 16
+
+object LogWeight : Real 1
+
+meta define fragment_quote : Morph !{} =
+    let categories <- english_categories()
+    let words <- word_constants()
+    let clauses <- seq_append[MorphClause](categories, words)
+    return Morph(clauses)
+
+#! The grammar: the fragment's categories, application and degree-one
+#! composition, and the fragment's words.
+deduction CCG : Term -> Term [start=S, depth=6] deriving (Quote[C.Category via fragment_quote])
+    extends English, C.Reified, C.Composition[n <= 1]
+    lexicon Words
+
+#! The grammar's contribution to a probabilistic program: parsing an
+#! observed sentence and scoring the chart's goal weight adds the inside
+#! log-weight log Z(s), summed over every derivation of S, to the
+#! program's log-joint.
+program score_sentence : Term -> LogWeight
+    let chart = parse(CCG, sentence)
+    score log_Z = chart.goal_weight()
+    return log_Z
+
+export score_sentence

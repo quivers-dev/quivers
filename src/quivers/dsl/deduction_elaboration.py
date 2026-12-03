@@ -55,7 +55,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import math
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
 import didactic.api as dx
@@ -67,6 +66,13 @@ from quivers.dsl._schema_prefix import (
     _SchemaPrefix,
     _ground_schema_prefix,
     _schema_prefix_option,
+)
+from quivers.dsl._reindexed_interpretations import (
+    ReindexedSource,
+    declare_index_maps,
+    declare_reindexed_source,
+    declares_reindexing,
+    proof_selector,
 )
 from quivers.dsl._deduction_chart import declare_chart, elaborate_chart
 from quivers.dsl._deduction_outcomes import (
@@ -114,12 +120,14 @@ from quivers.dsl.ast_nodes import (
     ProgramDecl,
     QiecComputationDecl,
     QiecInterpretationDecl,
+    QiecIndexMapDecl,
     SchemaDecl,
     SequentRule,
     TypeEnumSet,
     TypeFreeResiduated,
     TypeName,
 )
+from quivers.dsl.ast_nodes.lexical import SpecializedWeight
 from quivers.dsl.compiler._options import (
     find_option,
     get_option_flag,
@@ -127,6 +135,7 @@ from quivers.dsl.compiler._options import (
     get_option_name,
 )
 from quivers.dsl.compiler._deduction_positions import (
+    BOUND_SYMBOL,
     misplaced_positions,
     position_slots,
 )
@@ -144,7 +153,13 @@ from quivers.dsl.compiler._deduction_presentation import (
     category_term,
     deduction_presentation,
 )
-from quivers.qiec.rules import ComputedRuleWeight, Judgment, RulePresentation
+from quivers.qiec.rules import (
+    ComputedRuleWeight,
+    Ground,
+    Judgment,
+    RulePresentation,
+    evaluate_index,
+)
 from quivers.stochastic.categories import (
     AtomicCategory,
     Category,
@@ -161,7 +176,7 @@ from quivers.stochastic.schema import (
     PatternUnarySchema,
     RuleSchema,
 )
-from quivers.core.algebras import BOOLEAN, COUNTING, LOG_PROB, MAX_PLUS
+from quivers.core.algebras import LOG_PROB
 from quivers.core.laws import DISTRIBUTIVE, ZERO_ANNIHILATES, ZERO_SUM_FREE, Law
 from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
 from quivers.qiec.foreign import (
@@ -224,6 +239,7 @@ from quivers.qiec.terms import (
     Perform,
     Projection,
     Reduction,
+    ParameterName,
     Return,
     TensorValue,
     Value,
@@ -246,6 +262,12 @@ from quivers.qiec.types import (
     TypeVariable,
     product_type,
 )
+from quivers.qiec.names import member_name
+from quivers.dsl.semirings.instances import (
+    SemiringError,
+    declared_instances,
+    deduction_semiring,
+)
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -264,17 +286,6 @@ PARAMS_INSTANCE = "params"
 SETTLE_EFFECT = "Settle"
 #: The operation of that effect.
 SETTLE_STOP = "stop"
-#: The semirings a deduction may declare: each a member of the algebra
-#: hierarchy on the kernel type of its elements. Everything the
-#: elaboration does with weights reads this record.
-DEDUCTION_SEMIRINGS: Mapping[str, KernelSemiring] = MappingProxyType(
-    {
-        "LogProb": KernelSemiring.of(LOG_PROB, LOG_WEIGHT),
-        "Viterbi": KernelSemiring.of(MAX_PLUS, LOG_WEIGHT),
-        "Boolean": KernelSemiring.of(BOOLEAN, BOOL),
-        "Counting": KernelSemiring.of(COUNTING, INT),
-    }
-)
 #: What the elaborated computations rely on beyond their handlers: a
 #: round of a chart evaluates the rule equations, which sums over
 #: derivations by distributivity; a chart drops a contribution whose
@@ -294,7 +305,7 @@ SPAN = "span"
 THREADED: tuple[str, ...] = ("axiom", "derive", "close", "inside", "converge", "run")
 #: The constructor holding a canonically numbered bound variable of a
 #: lexicon's logical forms.
-BOUND = "bound"
+BOUND = BOUND_SYMBOL
 
 type Sort = Literal["int", "item"]
 
@@ -336,12 +347,16 @@ class _Lit(dx.Model):
 
 
 class _Bound(dx.Model):
-    """A bound variable of a logical form, canonically numbered.
+    """A bound variable of a logical form, by de Bruijn index.
+
+    A binder's own slot holds index zero; an occurrence holds the number
+    of binders between it and its own, so a closed term means the same
+    under any binders and alpha-equivalent forms are equal.
 
     Parameters
     ----------
     index
-        The variable's number within its term, from one.
+        The variable's de Bruijn index.
     """
 
     index: int
@@ -430,6 +445,31 @@ class _Rule(QiecModel):
         return self.presented.bounded
 
     @property
+    def weight_source(self) -> SpecializedWeight | None:
+        """The base rule a rule a refinement inherits reads its weight from.
+
+        Returns
+        -------
+        SpecializedWeight or None
+            The base deduction's rule and the forgetful map, or ``None``
+            for a rule reading its own weight.
+        """
+        return self.source.weight_source
+
+    @property
+    def reads_weight(self) -> bool:
+        """Whether the rule reads a learned weight.
+
+        Returns
+        -------
+        bool
+            Whether it is learnable, has a parent, or reads a base rule's.
+        """
+        return (
+            self.learnable or self.parent is not None or self.weight_source is not None
+        )
+
+    @property
     def parent(self) -> str | None:
         """The rule whose weight on the same bindings is added, if any.
 
@@ -439,6 +479,23 @@ class _Rule(QiecModel):
             The parent's name.
         """
         return self.presented.parent
+
+    @property
+    def weight_member(self) -> str:
+        """The member name of the learned weight the rule reads.
+
+        Returns
+        -------
+        str
+            ``family.F[a,b]`` for a rule reading a shared weight family,
+            whose one weight every rule naming that family and index
+            reads; else ``rule.<name>:``, which the rule's rendered
+            bindings complete.
+        """
+        shared = self.presented.shared
+        if shared is not None:
+            return f"family.{shared}"
+        return f"rule.{self.source.name}:"
 
 
 class _Entry(QiecModel):
@@ -454,13 +511,26 @@ class _Entry(QiecModel):
         The logical form pattern, ground, or ``None`` when the system
         carries no forms.
     learnable
-        Whether the entry reads a learned weight.
+        Whether the entry reads a learned weight of its own.
+    families
+        The shared weight families the entry also reads
+        (`LexiconEntry.weights`), each one learned weight under the member
+        ``family.<F>``.
+    entry_name
+        The optional local name used to assign a typed axiom operation.
+    category_ground
+        The source chart index of a fixed lexical production.
     """
 
     word: str
     category: Pattern = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     form: Pattern | None = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     learnable: bool
+    families: tuple[str, ...] = ()
+    entry_name: str = ""
+    category_ground: Ground | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
 
 class _Group(QiecModel):
@@ -806,9 +876,9 @@ class _System(QiecModel):
         Returns
         -------
         str
-            ``<deduction>__<suffix>``.
+            ``<deduction>.<suffix>``.
         """
-        return f"{self.decl.name}__{suffix}"
+        return member_name(self.decl.name, suffix)
 
     def local(self, hint: str, type_: TypeExpr) -> Local:
         """A fresh local.
@@ -1433,17 +1503,23 @@ class _DeductionElaboration:
         self._linear_goal_queries: dict[str, LinearGoalQuery] = {}
         self._proof_queries: dict[str, OutcomeQuery] = {}
         self._lexical_proofs: dict[str, RulePresentation] = {}
+        self._reindexed_sources: dict[str, ReindexedSource] = {}
+        self._reindexed_queries: dict[tuple[str, str], OutcomeQuery] = {}
         self._outcome_keys: dict[tuple[str, str], OutcomeKey] = {}
+        # A deduction generic over a semiring theory runs in no instance;
+        # its charts are computed in the free instance and specialized.
         declarations = [
             statement
             for statement in self.source.syntax.statements
             if isinstance(statement, DeductionDecl)
+            and not (statement.semiring is not None and statement.semiring.theory)
         ]
         self._schema_unary_chain: dict[str, int] = {}
         self._schema_prefixes: dict[str, _SchemaPrefix] = {}
         schema_parsers = self._schema_parser_declarations()
         declarations.extend(declaration for declaration, _ in schema_parsers)
         if not declarations:
+            declare_index_maps(self)
             return
         calls = outcome_call_sites(self)
         linear_calls = {
@@ -1460,7 +1536,9 @@ class _DeductionElaboration:
         proof_calls = {
             call.args[0].name: call
             for call in calls
-            if call.func in PROOF_CALLS and isinstance(call.args[0], LetExprVar)
+            if call.func in PROOF_CALLS
+            and isinstance(call.args[0], LetExprVar)
+            and proof_selector(call) is None
         }
         boolean_calls = {
             call.args[0].name: call
@@ -1472,6 +1550,12 @@ class _DeductionElaboration:
             statement.deduction: statement
             for statement in self.source.syntax.statements
             if isinstance(statement, QiecInterpretationDecl)
+        }
+        map_sort_names = {
+            sort.name
+            for statement in self.source.syntax.statements
+            if isinstance(statement, QiecIndexMapDecl)
+            for sort in (statement.source, statement.target)
         }
         self._declare_deduction_effects()
         self._program_instance(PARAMS_INSTANCE, "Param")
@@ -1553,6 +1637,8 @@ class _DeductionElaboration:
                 )
             proof = proof_calls.get(declaration.name)
             proof_declaration = interpretations.get(declaration.name, proof)
+            if proof_declaration is None and system.name("Term") in map_sort_names:
+                proof_declaration = declaration
             if proof_declaration is not None:
                 self._lexical_proofs[declaration.name] = declare_lexical_proofs(
                     self, system, proof_declaration
@@ -1567,6 +1653,58 @@ class _DeductionElaboration:
                 self._declare_chain_family(system)
             self._declare_deduction_instances(system)
             self._deductions[declaration.name] = system
+        maps = declare_index_maps(self)
+        for statement in self.source.syntax.statements:
+            if not isinstance(
+                statement, QiecInterpretationDecl
+            ) or not declares_reindexing(statement):
+                continue
+            system = self._deductions.get(statement.deduction)
+            if system is None:
+                self._fail(
+                    statement,
+                    "reindexing requires a lexical deduction",
+                    code="qiec-reindexed-proof",
+                )
+            self._reindexed_sources[statement.name] = declare_reindexed_source(
+                self,
+                system,
+                statement,
+                maps,
+            )
+        reindexed_deductions = {
+            statement.name: statement.deduction
+            for statement in self.source.syntax.statements
+            if isinstance(statement, QiecInterpretationDecl)
+        }
+        for call in calls:
+            selector = proof_selector(call)
+            if selector is None:
+                continue
+            target = call.args[0]
+            assert isinstance(target, LetExprVar)
+            source = self._reindexed_sources.get(selector.name)
+            if source is None:
+                self._fail(
+                    selector,
+                    f"{call.func} requires a reindexed proof interpretation of {target.name!r}",
+                    code="qiec-reindexed-proof",
+                )
+            if target.name != reindexed_deductions[selector.name]:
+                self._fail(
+                    selector,
+                    "proof interpretation belongs to a different deduction",
+                    code="qiec-reindexed-proof",
+                )
+            name = target.name, selector.name
+            if name not in self._reindexed_queries:
+                self._reindexed_queries[name] = declare_outcomes(
+                    self,
+                    self._deductions[target.name],
+                    call,
+                    proofs=True,
+                    reindexed=(selector.name, source),
+                )
         self._outcome_keys = declare_outcome_key_types(
             self, tuple(call for call in calls if call.func in OUTCOME_CALLS)
         )
@@ -1904,7 +2042,6 @@ class _DeductionElaboration:
         )
         start = parser.start if isinstance(parser.start, str) else "S"
         options = (
-            OptionEntry(key="semiring", value=OptionName(value="LogProb")),
             OptionEntry(key="start", value=OptionName(value=start)),
             # `_read_deduction` requires a bound for unary rules. It is
             # replaced by dynamic span fuel after validation.
@@ -2028,7 +2165,7 @@ class _DeductionElaboration:
         """Declare the ``Search`` and ``Settle`` effects and register them.
 
         The one operation of ``Search``, ``choose[a : Type, n : Nat] :
-        Tensor[a]([n]) -> a``, is answered by resuming once per entry of
+        a[Fin n] -> a``, is answered by resuming once per entry of
         the tensor. The one operation of ``Settle``, ``stop[a : Type] :
         (a, Bool, Real) -> a``, carries the value an iteration stopped
         at, whether the stop certifies it, and the residual of its last
@@ -2110,28 +2247,23 @@ class _DeductionElaboration:
             term, or a rule's conclusion mentions a variable no premise
             binds.
         """
-        semiring = get_option_name(
-            declaration.options, "semiring", line=declaration.line, col=declaration.col
-        )
-        if semiring is None:
-            semiring = "LogProb"
-        if semiring not in DEDUCTION_SEMIRINGS:
-            self._fail(
-                declaration,
-                f"deduction {declaration.name!r} names the semiring {semiring!r}; "
-                f"the semirings are {', '.join(DEDUCTION_SEMIRINGS)}",
-                code="qiec-program",
+        try:
+            choice = deduction_semiring(
+                declaration, declared_instances(self.source.syntax.statements)
             )
-        declared = DEDUCTION_SEMIRINGS[semiring]
+        except SemiringError as error:
+            self._fail(error, error.message, code="qiec-semiring")
+        assert choice.kernel is not None
+        declared = choice.kernel
         try:
             declared.require(DEDUCTION_LAWS, f"deduction {declaration.name!r}")
         except MissingLaw as missing:
             self._fail(declaration, str(missing), code="qiec-program")
         # An ``axioms`` morphism produces the axioms the agenda engine
         # starts from; on the reference machine the caller supplies them,
-        # as for any system without a lexicon. A ``signature`` or an
-        # ``encoder`` attaches item embeddings for structural losses and
-        # leaves the weights alone, so neither concerns the elaboration.
+        # as for any system without a lexicon. An ``encoder`` over the
+        # items attaches item embeddings for structural losses and leaves
+        # the weights alone, so it does not concern the elaboration.
         depth_entry = find_option(declaration.options, "depth")
         depth: int | None = None
         if depth_entry is not None:
@@ -2213,7 +2345,10 @@ class _DeductionElaboration:
                 else ()
             )
             analysis = production_groups(
-                declaration, position_slots(declaration), file_rows
+                declaration,
+                position_slots(declaration),
+                file_rows,
+                semiring=declared,
             )
             if analysis.refusals:
                 first = analysis.refusals[0]
@@ -2530,10 +2665,40 @@ class _DeductionElaboration:
                 LetExprNode | None,
                 bool,
                 tuple[str, ...],
+                tuple[str, ...],
+                str,
             ]
         ] = []
+        entry_names: set[str] = set()
         for entry in declaration.lexicon:
             learnable = get_option_flag(entry.options, "learnable")
+            entry_name = ""
+            entry_options = tuple(
+                option for option in entry.options if option.key == "entry"
+            )
+            if entry_options:
+                value = entry_options[0].value
+                if len(entry_options) != 1 or not isinstance(value, OptionName):
+                    self._fail(
+                        entry,
+                        "lexical entry requires one name in #[entry=NAME]",
+                        code="qiec-reindexed-proof",
+                    )
+                entry_name = value.value
+                if entry_name in entry_names:
+                    self._fail(
+                        entry,
+                        f"duplicate lexical entry {entry_name!r}",
+                        code="qiec-reindexed-proof",
+                    )
+                entry_names.add(entry_name)
+            if entry.lf is None and (not entry_name or system.uses_forms_cell[0]):
+                self._fail(
+                    entry,
+                    "a lexical entry without a logical form needs #[entry=NAME] "
+                    "and a deduction whose spans have no logical-form slot",
+                    code="qiec-reindexed-proof",
+                )
             if isinstance(entry.category, LexiconCategoryFixed):
                 candidates: tuple[str, ...] = ()
             elif isinstance(entry.category, LexiconCategoryWildcard):
@@ -2560,8 +2725,24 @@ class _DeductionElaboration:
                 if isinstance(entry.category, LexiconCategoryFixed)
                 else None
             )
+            if entry_name and fixed is None:
+                self._fail(
+                    entry,
+                    "named typed lexical entries require fixed categories",
+                    code="qiec-reindexed-proof",
+                )
             for word in entry.words:
-                raw.append((word, fixed, entry.lf, learnable, candidates))
+                raw.append(
+                    (
+                        word,
+                        fixed,
+                        entry.lf,
+                        learnable,
+                        candidates,
+                        entry.weights,
+                        entry_name,
+                    )
+                )
         if declaration.lexicon_from_file is not None:
             learnable = get_option_flag(
                 declaration.lexicon_from_file_options, "learnable"
@@ -2570,10 +2751,18 @@ class _DeductionElaboration:
                 declaration.lexicon_from_file, declaration
             ):
                 raw.append(
-                    (word, LexiconCategoryFixed(category=category), form, learnable, ())
+                    (
+                        word,
+                        LexiconCategoryFixed(category=category),
+                        form,
+                        learnable,
+                        (),
+                        (),
+                        "",
+                    )
                 )
         binders = frozenset(declaration.binders)
-        for word, fixed, form_expr, learnable, candidates in raw:
+        for word, fixed, form_expr, learnable, candidates, families, entry_name in raw:
             form = (
                 self._form_pattern(form_expr, atoms, binders, system, declaration)
                 if system.uses_forms_cell[0] and form_expr is not None
@@ -2582,11 +2771,20 @@ class _DeductionElaboration:
             if fixed is not None:
                 presented = system.presentation_cell[0]
                 assert presented is not None
-                category = self._term_pattern(
-                    category_term(presented, fixed.category), system
-                )
+                term = category_term(presented, fixed.category)
+                category = self._term_pattern(term, system)
                 system.entries.append(
-                    _Entry(word=word, category=category, form=form, learnable=learnable)
+                    _Entry(
+                        word=word,
+                        category=category,
+                        form=form,
+                        learnable=learnable,
+                        families=families,
+                        entry_name=entry_name,
+                        category_ground=evaluate_index(term, {})
+                        if entry_name
+                        else None,
+                    )
                 )
             else:
                 for atom in candidates:
@@ -2596,6 +2794,7 @@ class _DeductionElaboration:
                             category=_Atom(name=atom),
                             form=form,
                             learnable=True,
+                            families=families,
                         )
                     )
         if system.entries:
@@ -2628,8 +2827,8 @@ class _DeductionElaboration:
         Returns
         -------
         Pattern
-            The pattern, with bound variables numbered from one in
-            binding order so alpha-equivalent forms are equal.
+            The pattern, with bound variables by de Bruijn index so
+            alpha-equivalent forms are equal.
 
         Raises
         ------
@@ -2637,20 +2836,19 @@ class _DeductionElaboration:
             If the form uses an expression that is not a constructor
             application, an atom, a bound variable, or an integer.
         """
-        counter = [0]
         presented = system.presentation_cell[0]
         assert presented is not None
         lexical_arities = presented.lexical_arities
 
-        def visit(node: LetExprNode, scope: dict[str, int]) -> Pattern:
+        def visit(node: LetExprNode, scope: tuple[str, ...]) -> Pattern:
             """Convert one subterm.
 
             Parameters
             ----------
             node : LetExprNode
                 The subterm.
-            scope : dict[str, int]
-                The bound variables in scope, by number.
+            scope : tuple[str, ...]
+                The names the binders around it bind, innermost last.
 
             Returns
             -------
@@ -2660,12 +2858,12 @@ class _DeductionElaboration:
             if isinstance(node, LetExprVar):
                 if node.name in scope:
                     self._note_symbol(system, BOUND, 1)
-                    return _Bound(index=scope[node.name])
+                    return _Bound(index=scope[::-1].index(node.name))
                 if node.name in atoms:
                     self._note_atom(system, node.name)
                     return _Atom(name=node.name)
                 self._fail(
-                    declaration,
+                    node,
                     f"deduction {declaration.name!r}: logical form names "
                     f"{node.name!r}, which is neither an atom nor bound",
                     code="qiec-program",
@@ -2695,11 +2893,10 @@ class _DeductionElaboration:
                             "binds a name in its first argument",
                             code="qiec-program",
                         )
-                    counter[0] += 1
-                    inner = {**scope, first.name: counter[0]}
+                    inner = (*scope, first.name)
                     self._note_symbol(system, BOUND, 1)
                     args = (
-                        _Bound(index=counter[0]),
+                        _Bound(index=0),
                         *(visit(item, inner) for item in node.args[1:]),
                     )
                 else:
@@ -2721,7 +2918,7 @@ class _DeductionElaboration:
                 code="qiec-program",
             )
 
-        return visit(expr, {})
+        return visit(expr, ())
 
     def _infer_sorts(self: _Elaborator, system: _System) -> None:
         """Fix each constructor slot's sort from how the system uses it.
@@ -2737,7 +2934,10 @@ class _DeductionElaboration:
         system : _System
             The system, whose symbol table is updated in place.
         """
-        if BOUND in system.symbols:
+        # A deduction with binders has bound-variable items in its language
+        # whether or not an entry uses one, so every deduction extending
+        # the same signature has the same item constructors.
+        if system.decl.binders or BOUND in system.symbols:
             system.symbols[BOUND] = ["int"]
         for symbol, flags in position_slots(system.decl).items():
             sorts = system.symbols.get(symbol)
@@ -2746,6 +2946,22 @@ class _DeductionElaboration:
             for index, positional in enumerate(flags[: len(sorts)]):
                 if positional:
                     sorts[index] = "int"
+
+    def deduction_item_families(self: _Elaborator) -> dict[str, str]:
+        """Each declared deduction's name mapped to its item family's name.
+
+        Returns
+        -------
+        dict[str, str]
+            One entry per deduction whose item family is declared, in
+            declaration order; empty before the deduction pass runs.
+        """
+        systems: Mapping[str, _System] = getattr(self, "_deductions", {})
+        return {
+            name: family.name
+            for name, system in systems.items()
+            if (family := system.family_cell[0]) is not None
+        }
 
     def _declare_item_family(self: _Elaborator, system: _System) -> None:
         """Declare the deduction's item family and register it.
@@ -3043,7 +3259,7 @@ class _DeductionElaboration:
         closure, and the entry with its convergence) take one more
         argument, the table of the log-probabilities of every production
         in a group of several, and read their weights from it instead of
-        the ``Param`` store. They are named ``<D>__weighted_<suffix>``
+        the ``Param`` store. They are named ``<D>.weighted_<suffix>``
         and share the item family, the instances, the handlers, and the
         pure computations of the deduction.
 
@@ -3066,11 +3282,13 @@ class _DeductionElaboration:
         # computations whose entries or rules declare one perform on
         # the parameter store.
         logged = system.semiring.log_weights
-        lexical_learned = logged and any(entry.learnable for entry in system.entries)
+        lexical_learned = logged and any(
+            entry.learnable or entry.families for entry in system.entries
+        )
         rule_reads = {
             index
             for index, rule in enumerate(system.rules)
-            if logged and (rule.learnable or rule.parent is not None)
+            if logged and rule.reads_weight
         }
         if system.normalized_cell[0]:
             # A normalized production's weight reads the learnable free
@@ -3079,7 +3297,7 @@ class _DeductionElaboration:
                 production.key
                 for group in system.groups_cell[0]
                 if len(group.productions) > 1
-                and any(member.learnable for member in group.productions)
+                and any(member.free for member in group.productions)
                 for production in group.productions
             }
             lexical_learned = any(
@@ -3130,6 +3348,12 @@ class _DeductionElaboration:
             if weighted
             else {}
         )
+        if weighted:
+            for deduction, interpretation in self._reindexed_queries:
+                if deduction == system.decl.name:
+                    threaded[member_name(interpretation, "proofs")] = member_name(
+                        interpretation, "weighted_proofs"
+                    )
 
         if weighted and not system.searched:
             for suffix in (
@@ -3347,18 +3571,33 @@ class _DeductionElaboration:
             declare(system.name("depth"), (), (item,), INT, pure)
         normalizers: list[tuple[ComputationSignature, ProductionGroup]] = []
         queries: tuple[tuple[str, OutcomeQuery | None, TypeExpr], ...] = (
-            ("outcomes", self._outcome_queries.get(system.decl.name), STRING),
-            ("proofs", self._proof_queries.get(system.decl.name), INT),
+            (
+                system.name("outcomes"),
+                self._outcome_queries.get(system.decl.name),
+                STRING,
+            ),
+            (system.name("proofs"), self._proof_queries.get(system.decl.name), INT),
+            *(
+                (member_name(interpretation, "proofs"), query, INT)
+                for (
+                    deduction,
+                    interpretation,
+                ), query in self._reindexed_queries.items()
+                if deduction == system.decl.name
+            ),
         )
         boolean = self._boolean_outcome_queries.get(system.decl.name)
         if boolean is not None:
             assert boolean.boolean_table is not None
-            queries = (*queries, ("boolean_outcomes", boolean, boolean.boolean_table))
+            queries = (
+                *queries,
+                (system.name("boolean_outcomes"), boolean, boolean.boolean_table),
+            )
         query_entries = tuple(
             (
                 query,
                 declare(
-                    system.name(suffix),
+                    suffix,
                     (extent,),
                     (tokens_type, control, BOOL),
                     query.handler.output_type,
@@ -3383,7 +3622,7 @@ class _DeductionElaboration:
         if system.normalized_cell[0] and not weighted:
             for index, group in enumerate(system.groups_cell[0]):
                 if len(group.productions) > 1 and any(
-                    member.learnable for member in group.productions
+                    member.free for member in group.productions
                 ):
                     normalizers.append(
                         (
@@ -3730,7 +3969,7 @@ class _Context:
         Parameters
         ----------
         alternatives : Value
-            A ``Tensor[element]([count])``.
+            A ``element[Fin count]``.
         element : TypeExpr
             The entry type.
         count : IndexLiteral | IndexVariable
@@ -3829,7 +4068,8 @@ class _Context:
         Parameters
         ----------
         name : Value
-            The parameter's name, a ``String``.
+            The parameter's name, a ``String``: a `parameter_name`, or one
+            concatenated with a suffix the run computes.
         *path : str | int
             The request's path.
 
@@ -3839,6 +4079,74 @@ class _Context:
             The request, answered with a ``Real``.
         """
         return self.request(self.params, "get", (REAL,), (name,), REAL, *path)
+
+    def parameter_name_of(self, system: _System, member: str) -> ParameterName:
+        """The name of one of a deduction's learned parameters.
+
+        Parameters
+        ----------
+        system : _System
+            The deduction: this one, or the base whose rule weights a
+            refinement's inherited rules read.
+        member : str
+            The parameter's path below the deduction.
+
+        Returns
+        -------
+        ParameterName
+            The name, owned by the deduction or by the deduction a ``share``
+            ties it to.
+        """
+        owner = self.elaborator.site_ties().owner(system.decl.name)
+        return ParameterName(owner=owner, member=member)
+
+    def call_computation(self, name: str, arguments: tuple[Value, ...]) -> Call:
+        """Call a computation of the module by name.
+
+        Parameters
+        ----------
+        name : str
+            The computation, declared before the deduction's bodies: a
+            derived instance, or another deduction's generated computation.
+        arguments : tuple[Value, ...]
+            The arguments.
+
+        Returns
+        -------
+        Call
+            The call.
+        """
+        signature = self.elaborator.computation_signatures[name]
+        return Call(
+            callee=signature.id,
+            name=name,
+            static_arguments=(),
+            arguments=arguments,
+            result_type=signature.result,
+            effects=signature.effects,
+            origin=self.elaborator._origin(
+                self.system.decl, (*self.path, "calls", name), "call"
+            ),
+        )
+
+    def parameter_name(self, member: str) -> ParameterName:
+        """The name of one of the deduction's learned parameters.
+
+        Parameters
+        ----------
+        member : str
+            The parameter's path below the deduction (``lex.0``,
+            ``rule.app:``).
+
+        Returns
+        -------
+        ParameterName
+            The name, owned by the deduction (or by the deduction a
+            ``share`` ties it to), so the owner's spelling is a name of the
+            core rather than data.
+        """
+        owner = self.elaborator.site_ties().owner(self.system.decl.name)
+        return ParameterName(owner=owner, member=member)
 
     def constructor(self, symbol: str, fields: tuple[Value, ...]) -> ConstructorValue:
         """Apply one of the item family's constructors.
@@ -4357,19 +4665,50 @@ class _Context:
         """
         if self.system.normalized_cell[0]:
             return self.production_weight(("lexicon", index), then)
-        if entry.learnable and self.system.semiring.log_weights:
+        if not self.system.semiring.log_weights:
+            return then(self.weight_of(None))
+        members = [f"lex.{index}"] if entry.learnable else []
+        members.extend(f"family.{family}" for family in entry.families)
+        if not members:
+            return then(self.weight_of(None))
+
+        def read(position: int, total: Value | None) -> Computation:
+            """Read the entry's learned weights from a position on, summed.
+
+            Parameters
+            ----------
+            position : int
+                The next weight to read.
+            total : Value | None
+                The log weights read so far, summed.
+
+            Returns
+            -------
+            Computation
+                The reads, innermost the continuation with the total.
+            """
+            if position == len(members):
+                assert total is not None
+                return then(self.weight_of(total))
             return self.bind(
                 "weight",
                 REAL,
                 self.parameter(
-                    _string(f"{self.system.decl.name}.lex.{index}"),
+                    self.parameter_name(members[position]),
                     "lexicon",
                     index,
                     "parameter",
+                    *((position,) if position else ()),
                 ),
-                lambda real: then(self.weight_of(Var(local=real))),
+                lambda real: read(
+                    position + 1,
+                    Var(local=real)
+                    if total is None
+                    else self.primitive("add_real", total, Var(local=real)),
+                ),
             )
-        return then(self.weight_of(None))
+
+        return read(0, None)
 
     def axiom(self, signature: ComputationSignature) -> NamedComputation:
         """The lexical items a token yields at a position.
@@ -4391,9 +4730,10 @@ class _Context:
         tokens = Local(name="tokens", type=signature.parameters[1])
         entries = self.system.entries
         token = self.system.local("token", STRING)
+        axioms = tuple(range(len(entries)))
         alternatives = TensorValue(
-            items=tuple(_int(index) for index in range(len(entries))),
-            result_type=tensor_type(INT, (IndexLiteral(value=len(entries), sort=NAT),)),
+            items=tuple(_int(index) for index in axioms),
+            result_type=tensor_type(INT, (IndexLiteral(value=len(axioms), sort=NAT),)),
         )
 
         def entry_body(index: int, entry: _Entry) -> Computation:
@@ -4459,7 +4799,7 @@ class _Context:
                 self.choose(
                     alternatives,
                     INT,
-                    IndexLiteral(value=len(entries), sort=NAT),
+                    IndexLiteral(value=len(axioms), sort=NAT),
                     "lexicon",
                     "choose",
                 ),
@@ -4522,7 +4862,7 @@ class _Context:
                 "weight",
                 REAL,
                 self.parameter(
-                    _string(f"{system.decl.name}.lex.{flat_index}"),
+                    self.parameter_name(f"lex.{flat_index}"),
                     "lexicon",
                     flat_index,
                     "parameter",
@@ -5057,7 +5397,7 @@ class _Context:
                 "raw",
                 REAL,
                 self.parameter(
-                    _string(f"{system.decl.name}.rule.{rule.source.name}:"),
+                    self.parameter_name(rule.weight_member),
                     "derive",
                     "rule",
                     index,
@@ -5392,9 +5732,7 @@ class _Context:
             )
         if self.system.normalized_cell[0]:
             return self.production_weight(("rule", rule.presented.index), then)
-        if self.system.semiring.log_weights and (
-            rule.learnable or rule.parent is not None
-        ):
+        if self.system.semiring.log_weights and rule.reads_weight:
             return self.rule_weight(rule, index, bindings, then)
         return then(self.weight_of(None))
 
@@ -6783,6 +7121,19 @@ class _Context:
             The reads, innermost the continuation.
         """
         positions = set(self.position_variables(rule))
+        # A rule a refinement inherits reads its base rule's weight, on the
+        # forgetful images of its bindings, under the base's parameter
+        # names.
+        inherited = rule.source.weight_source
+        source_system = (
+            self.elaborator._deductions[inherited.deduction]
+            if inherited is not None and inherited.deduction
+            else self.system
+        )
+        crossing = source_system is not self.system
+        by_name = {item.source.name: item for item in source_system.rules}
+        target = by_name[inherited.rule] if inherited is not None else rule
+        forget = member_name(member_name(self.system.decl.name, "Item"), "forget")
         names = sorted(name for name in bindings if name not in positions)
 
         def render(
@@ -6811,17 +7162,35 @@ class _Context:
                         suffix = self.primitive("concat", suffix, _string("|"))
                     suffix = self.primitive("concat", suffix, part)
                 return then(suffix)
-            local = bindings[names[position]]
+            value: Value = Var(local=bindings[names[position]])
+            if not crossing:
+                return self.bind(
+                    "text",
+                    STRING,
+                    self.call(self.system.name("show"), (value,)),
+                    lambda text: render(
+                        position + 1, [*rendered, Var(local=text)], then
+                    ),
+                )
             return self.bind(
-                "text",
-                STRING,
-                self.call(self.system.name("show"), (Var(local=local),)),
-                lambda text: render(position + 1, [*rendered, Var(local=text)], then),
+                "forgotten",
+                source_system.item,
+                self.call_computation(forget, (value,)),
+                lambda forgotten: self.bind(
+                    "text",
+                    STRING,
+                    self.call_computation(
+                        source_system.name("show"), (Var(local=forgotten),)
+                    ),
+                    lambda text: render(
+                        position + 1, [*rendered, Var(local=text)], then
+                    ),
+                ),
             )
 
         bounded = [
             item
-            for item in self.system.rules
+            for item in source_system.rules
             if item.bounded and (item.learnable or item.parent is not None)
         ]
         cap = math.log(len(bounded)) if len(bounded) > 1 else 0.0
@@ -6847,10 +7216,11 @@ class _Context:
             """
             if not chain.learnable:
                 return then(LiteralValue(value=0.0, type=REAL))
-            key = self.primitive(
-                "concat",
-                _string(f"{self.system.decl.name}.rule.{chain.source.name}:"),
-                suffix,
+            member = self.parameter_name_of(source_system, chain.weight_member)
+            key: Value = (
+                member
+                if chain.presented.shared is not None
+                else self.primitive("concat", member, suffix)
             )
 
             def bounded_or_raw(raw: Local) -> Value:
@@ -6885,8 +7255,6 @@ class _Context:
                 ),
                 lambda raw: then(bounded_or_raw(raw)),
             )
-
-        by_name = {item.source.name: item for item in self.system.rules}
 
         def chain(
             current: _Rule, suffix: Value, total: Value, seen: set[str]
@@ -6934,13 +7302,36 @@ class _Context:
             0,
             [],
             lambda suffix: own(
-                rule,
+                target,
                 suffix,
-                lambda weight: chain(rule, suffix, weight, {rule.source.name}),
+                lambda weight: chain(target, suffix, weight, {target.source.name}),
             ),
         )
 
     def production_weight(
+        self,
+        key: ProductionKey,
+        continue_with: Callable[[Value], Computation],
+    ) -> Computation:
+        """Read a production's weight, an element of the carrier, then continue.
+
+        Parameters
+        ----------
+        key : ProductionKey
+            The production's address.
+        continue_with : Callable[[Value], Computation]
+            What to run with the weight.
+
+        Returns
+        -------
+        Computation
+            The reads, innermost the continuation.
+        """
+        return self.production_log_probability(
+            key, lambda real: continue_with(self.weight_of(real))
+        )
+
+    def production_log_probability(
         self,
         key: ProductionKey,
         continue_with: Callable[[Value], Computation],
@@ -6962,7 +7353,7 @@ class _Context:
         key : ProductionKey
             The production's address.
         continue_with : Callable[[Value], Computation]
-            What to run with the weight, a carrier value.
+            What to run with the log-probability, a ``Real``.
 
         Returns
         -------
@@ -6977,21 +7368,19 @@ class _Context:
         )
         if len(group.productions) == 1:
             # A production alone in its group has probability one.
-            return continue_with(self.weight_of(LiteralValue(value=0.0, type=REAL)))
+            return continue_with(LiteralValue(value=0.0, type=REAL))
         if self.table is not None:
             entry = Gather(
                 value=Var(local=self.table),
                 index=_int(system.table[key]),
                 result_type=REAL,
             )
-            return continue_with(self.weight_of(entry))
+            return continue_with(entry)
         production = next(item for item in group.productions if item.key == key)
-        if not any(member.learnable for member in group.productions):
+        if not any(member.free for member in group.productions):
             # Every member has free log-weight zero: a uniform group.
             return continue_with(
-                self.weight_of(
-                    LiteralValue(value=-math.log(len(group.productions)), type=REAL)
-                )
+                LiteralValue(value=-math.log(len(group.productions)), type=REAL)
             )
 
         def normalized(own: Value) -> Computation:
@@ -7012,28 +7401,86 @@ class _Context:
                 REAL,
                 self.call(system.name(f"lhs{index}"), ()),
                 lambda normalizer: continue_with(
-                    self.weight_of(
-                        self.primitive("sub_real", own, Var(local=normalizer))
-                    )
+                    self.primitive("sub_real", own, Var(local=normalizer))
                 ),
             )
 
-        if not production.learnable:
-            return normalized(LiteralValue(value=0.0, type=REAL))
-        return self.bind(
-            "free",
-            REAL,
-            self.parameter(
-                _string(self.parameter_name(production)),
-                "productions",
-                group.label,
-                "parameter",
-            ),
-            lambda free: normalized(Var(local=free)),
+        return self.free_weight(
+            production,
+            normalized,
+            "productions",
+            group.label,
+            "parameter",
         )
 
-    def parameter_name(self, production: Production) -> str:
-        """The ``Param`` name of a learnable production's free weight.
+    def free_weight(
+        self,
+        production: Production,
+        then: Callable[[Value], Computation],
+        *path: str | int,
+    ) -> Computation:
+        """Read a production's free log-weight, then continue.
+
+        The free log-weight is the sum of the production's own learned
+        weight and the families it reads, zero for a production with
+        neither. A rule a refinement inherits reads its base rule's.
+
+        Parameters
+        ----------
+        production : Production
+            The production.
+        then : Callable[[Value], Computation]
+            What to run with the free log-weight, a ``Real``.
+        *path : str | int
+            The reads' origin below the computation.
+
+        Returns
+        -------
+        Computation
+            The reads, innermost the continuation.
+        """
+        names = self.production_parameters(production)
+        if not names:
+            return then(LiteralValue(value=0.0, type=REAL))
+
+        def read(position: int, total: Value | None) -> Computation:
+            """Read the free log-weights from one name on, summed.
+
+            Parameters
+            ----------
+            position : int
+                The next name.
+            total : Value | None
+                The weights read so far, summed.
+
+            Returns
+            -------
+            Computation
+                The reads, innermost the continuation.
+            """
+            if position == len(names):
+                assert total is not None
+                return then(total)
+            return self.bind(
+                "free",
+                REAL,
+                self.parameter(
+                    names[position], *path, *((position,) if position else ())
+                ),
+                lambda free: read(
+                    position + 1,
+                    Var(local=free)
+                    if total is None
+                    else self.primitive("add_real", total, Var(local=free)),
+                ),
+            )
+
+        return read(0, None)
+
+    def production_parameters(
+        self, production: Production
+    ) -> tuple[ParameterName, ...]:
+        """The ``Param`` names a production's free log-weight sums.
 
         Parameters
         ----------
@@ -7042,15 +7489,31 @@ class _Context:
 
         Returns
         -------
-        str
-            ``<D>.rule.<r>:`` for a rule, ``<D>.lex.<i>`` for an entry.
+        tuple[ParameterName, ...]
+            ``<D>.rule.<r>:`` for a learnable rule (its base's, for a rule a
+            refinement inherits), ``<D>.lex.<i>`` for a learnable entry,
+            then ``<D>.family.<F>`` for each family an entry reads.
         """
         system = self.system
         if production.kind == "rule":
-            return (
-                f"{system.decl.name}.rule.{system.decl.rules[production.index].name}:"
+            rule = next(
+                rule
+                for rule in system.rules
+                if rule.presented.index == production.index
             )
-        return f"{system.decl.name}.lex.{production.index}"
+            source = rule.source.weight_source
+            if source is not None and source.deduction:
+                base = self.elaborator._deductions[source.deduction]
+                target = next(r for r in base.rules if r.source.name == source.rule)
+                if not target.learnable:
+                    return ()
+                return (self.parameter_name_of(base, target.weight_member),)
+            if not production.learnable:
+                return ()
+            return (self.parameter_name(rule.weight_member),)
+        names = [f"lex.{production.index}"] if production.learnable else []
+        names.extend(f"family.{family}" for family in production.families)
+        return tuple(self.parameter_name(name) for name in names)
 
     def normalizer(
         self, signature: ComputationSignature, group: ProductionGroup
@@ -7091,18 +7554,12 @@ class _Context:
             if position == len(group.productions):
                 return Return(value=self.log_sum_exp(values))
             production = group.productions[position]
-            if not production.learnable:
-                return read(position + 1, [*values, LiteralValue(value=0.0, type=REAL)])
-            return self.bind(
-                "free",
-                REAL,
-                self.parameter(
-                    _string(self.parameter_name(production)),
-                    "normalizers",
-                    group.label,
-                    position,
-                ),
-                lambda free: read(position + 1, [*values, Var(local=free)]),
+            return self.free_weight(
+                production,
+                lambda free: read(position + 1, [*values, free]),
+                "normalizers",
+                group.label,
+                position,
             )
 
         return self.computation(signature, (), read(0, []))

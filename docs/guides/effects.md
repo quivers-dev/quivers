@@ -10,7 +10,7 @@ simulation or replay a given value during scoring, as in Pyro's effect handlers
 
 Linguistic meanings can carry similar extra structure: several alternatives, a
 discourse update, or a scope-taking operation. Effect-driven interpretation composes
-such meanings with the functor, applicative, and monad interfaces of functional
+such meanings with the [functor](https://ncatlab.org/nlab/show/functor), applicative, and [monad](https://ncatlab.org/nlab/show/monad) interfaces of functional
 programming [@bumford2026effect]. quivers provides these interfaces as Python
 abstract classes, a function that lifts grammar rules through them, and a free-monad
 construction for effects given by a signature. QVR programs declare effects and
@@ -60,9 +60,9 @@ than a symmetric monoidal one [@jacobs2009categorical].
 | `ArrowZero` / `ArrowPlus` | `zero_arr`, `alt_arr` | failure and choice between arrows |
 
 `Function` and `Stochastic` do not implement `ArrowLoop`: diagonal contraction
-can return several fixed points, no fixed point, or weights whose rows do not sum to one.
+can return several [fixed points](https://en.wikipedia.org/wiki/Fixed_point_(mathematics)), no fixed point, or weights whose rows do not sum to one.
 `VRel` exposes this contraction for weighted relations; the trace laws require an
-appropriate algebra, such as a commutative semiring.
+appropriate algebra, such as a commutative [semiring](https://en.wikipedia.org/wiki/Semiring).
 
 ## Stdlib effect instances
 
@@ -81,10 +81,10 @@ classes through `ABC.register`. The linguistic uses follow Bumford and Charlow
 | `Reader(env)` | `Monad` | assignment functions, indexicals |
 | `Writer(monoid)` | `Monad` | appositives, nonrestrictive relative clauses |
 
-`Alternative_` is the powerset monad, presented by its Kleisli category $\mathbf{Rel}$, so its morphisms
+`Alternative_` is the powerset monad, presented by its [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) $\mathbf{Rel}$, so its morphisms
 are over `BOOLEAN`. `State`, `Reader`, `Writer`, and `Continuation` are monads on finite sets and
 functions: their operations act on morphisms whose rows have exactly one nonzero entry and raise
-`ValueError` on any other morphism. `Writer` checks at construction that its monoid is associative
+`ValueError` on any other morphism. `Writer` checks at construction that its [monoid](https://en.wikipedia.org/wiki/Monoid) is associative
 with a two-sided unit.
 
 Every `Monad` is also an `Applicative` and a `Functor`, since the classes are
@@ -163,12 +163,14 @@ explore all of them, while the operation's type stays the same.
 
 - `Operation(name, parameter, result)`: one operation;
 - `EffectSignature(name, operations)`: a signature, whose `to_theory()` returns it as
-  a [panproto](https://github.com/panproto/panproto) theory;
+  a [panproto](https://github.com/panproto/panproto) theory with one operation per
+  operation of the signature and no equations;
 - `FreeMonad(signature)`: the free monad over the signature, an instance of `Monad`;
 - `Handler(signature, target, return_clause, operation_clauses)`: an interpretation
-  of `FreeMonad` computations in the monad `target`, whose `as_theory_morphism()`
-  returns a panproto theory with one operation for the return clause and one for each
-  operation clause.
+  of `FreeMonad` computations in the monad `target`. Its `clause_theory()` has one
+  operation for the return clause and one for each operation clause, and its
+  `as_theory_morphism()` is the [theory morphism](../semantics/theories.md#the-category-of-presentations) from the signature's theory into it,
+  sending each operation to its clause, as panproto checks it.
 
 ## QIEC effect interfaces and rows
 
@@ -195,6 +197,84 @@ times it may resume the computation.
 source forms, and [Transpiler support](../transpile-support.md) lists which targets
 accept which effects.
 
+## Effects as module boundaries
+
+A part of a model that varies between experiments, such as the world model that decides which
+facts hold or the readout that turns a truth value into a response, can be an effect interface
+rather than a value that generic code branches on. The generic module declares the interface and
+an instance, and performs on the instance; each experiment module exports a handler for it; the
+module that runs an experiment installs that handler around the generic code
+([effects across modules](../reference/qvr/effects-and-handlers.md#effects-across-modules)).
+The generic module `discourse` declares the sentences, the world interface and its instance, and
+the truth of a sentence:
+
+<!-- compile: file discourse.qvr -->
+```qvr
+export family Sentence : Type
+    constructor Fact : Int -> Sentence
+    constructor Not : Sentence -> Sentence
+    constructor And : Sentence * Sentence -> Sentence
+
+export effect World
+    holds : Int -> Bool
+
+export instance world : World
+
+export define truth(s : Sentence) : Bool !{world} =
+    case s motive => Bool
+        Fact(n) =>
+            perform world.holds(n)
+        Not(p) =>
+            let b <- truth(p)
+            return not b
+        And(p, q) =>
+            let a <- truth(p)
+            let b <- truth(q)
+            return a && b
+```
+
+An experiment module exports a world model as a handler for `World`, here one in which the facts
+numbered below three hold:
+
+<!-- compile: file worlds/small.qvr -->
+```qvr
+import discourse as D
+
+export handler small for D.World : Bool -> Bool [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    holds(n : Int) resumes 1 =>
+        resume(n < 3)
+```
+
+and the module that runs the experiment installs it on the instance `world`:
+
+<!-- compile: file experiment.qvr -->
+```qvr
+import discourse as D
+import worlds.small as W
+
+export define judge(n : Int) : Bool !{} =
+    handle D.world with W.small in
+        D.truth(D.And(D.Fact(n), D.Not(D.Fact(n + 1))))
+```
+
+Three properties make this safe and cheap.
+
+- Generic code cannot handle an instance it was not given. A request that reaches it through an
+  open row tunnels past the handlers it installs
+  ([generic code and open rows](../reference/qvr/effects-and-handlers.md#generic-code-and-open-rows)).
+- The equations the generic code relies on are declared once, as a
+  [local theory](../reference/qvr/effects-and-handlers.md#laws-as-local-theories) of the instance,
+  and every handler an experiment installs is checked against them.
+- A world model that answers a lookup by computing a reply and resuming is tail-resumptive, so it
+  is compiled by evidence passing: the compiled `truth` calls the lookup's code directly, captures
+  no continuation, and is fit and exported like any first-order computation
+  ([discharged handlers](../reference/qvr/effects-and-handlers.md#discharged-handlers)).
+
+A downstream module adds a readout by exporting one more handler for the readout interface, without
+editing the generic module.
+
 ## Bridges between monads and arrows {#bridges-between-the-two-towers}
 
 `quivers.monadic.bridges` converts between the two kinds of interface:
@@ -208,7 +288,7 @@ arrow without `ArrowApply` has no monad counterpart.
 
 ## Worked example: scope-taking via Continuation
 
-The gallery grammar `docs/examples/source/quantifier_scope.qvr` derives quantifier
+The gallery grammar `docs/examples/source/quantifier_scope/quantifier_scope.qvr` derives quantifier
 scope with categories of continuations [@bumford2026effect]. Its rules write
 categories in Steedman notation, with the result leftmost: `Fwd(A, B)` is `A/B`,
 which takes a `B` on its right to give `A`, and `Bwd(A, B)` is `A\B`, which takes a
@@ -216,9 +296,11 @@ which takes a `B` on its right to give `A`, and `Bwd(A, B)` is `A\B`, which take
 continuation type.
 
 ```qvr
+import std.semiring
+
 object Term : FinSet 16
 
-deduction QScope : Term -> Term [semiring=LogProb, start=S, depth=4, tolerance=1e-5]
+deduction QScope[S = std.semiring.LogProb] : Term -> Term [start=S, depth=4, tolerance=1e-5]
     atoms S, NP, N, Fwd, Bwd, Cont, span, every, dog, barks
     rule fwd_app : span(I, K, Fwd(A, B)), span(K, J, B) |- span(I, J, A) #[learnable]
     rule bwd_app : span(I, K, B), span(K, J, Bwd(A, B)) |- span(I, J, A) #[learnable]

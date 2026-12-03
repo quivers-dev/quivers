@@ -1,6 +1,6 @@
 object Reading : FinSet 5
 
-program calibration(x : Tensor[Real]([Reading])) : Reading -> Reading
+program calibration(x : Real[Fin Reading]) : Reading -> Reading
     let intercept <- sample Normal(loc=0.0, scale=1.0)
     let slope <- sample Normal(loc=0.0, scale=2.0)
     let expected = intercept + slope * x

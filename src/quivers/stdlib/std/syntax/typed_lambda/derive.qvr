@@ -1,0 +1,69 @@
+# Generate intrinsically typed lambda terms over a local index sort.
+
+meta define binders_over(binders : Seq[SynBinder], sort : SynSort) : Seq[SynBinder] !{} =
+    case binders
+        SeqNil =>
+            return SeqNil
+        SeqCons(BindIndex(name, _), tail) =>
+            let rest <- binders_over(tail, sort)
+            return SeqCons(BindIndex(name, sort), rest)
+        SeqCons(binder, tail) =>
+            let rest <- binders_over(tail, sort)
+            return SeqCons(binder, rest)
+
+meta define constructors_over(constructors : Seq[SynConstructor], sort : SynSort) : Seq[SynConstructor] !{} =
+    case constructors
+        SeqNil =>
+            return SeqNil
+        SeqCons(ConstructorSig(name, binders, fields, result), tail) =>
+            let local <- binders_over(binders, sort)
+            let rest <- constructors_over(tail, sort)
+            return SeqCons(ConstructorSig(name, local, fields, result), rest)
+
+meta define family_over(template : SynDecl, sort : SynSort) : SynDecl !{refusal} =
+    case template
+        DeclFamily(name, parameters, indices, constructors) =>
+            let rebound <- binders_over(indices, sort)
+            let local <- constructors_over(constructors, sort)
+            return DeclFamily(name, parameters, rebound, local)
+        _ =>
+            let invalid <- refuse[SynDecl]("expected an indexed family")
+            return invalid
+
+meta define terms_over(sort : SynSort) : Seq[SynDecl] !{refusal} =
+    let bound = ([|
+        family Bound(g : Ty, t : Ty) : Type
+            constructor Here[c : Ty, a : Ty] : Bound(Extend(a, c), a)
+            constructor There[c : Ty, a : Ty, b : Ty] : Bound(c, a) -> Bound(Extend(b, c), a)
+    |] : SynDecl)
+    let term = ([|
+        family Term(g : Ty, t : Ty) : Type
+            constructor Const[c : Ty, a : Ty] : String -> Term(c, a)
+            constructor Var[c : Ty, a : Ty] : Bound(c, a) -> Term(c, a)
+            constructor Lam[c : Ty, a : Ty, b : Ty] : Term(Extend(a, c), b) -> Term(c, Arr(a, b))
+            constructor App[c : Ty, a : Ty, b : Ty] : Term(c, Arr(a, b)) * Term(c, a) -> Term(c, b)
+    |] : SynDecl)
+    let vars <- family_over(bound, sort)
+    let terms <- family_over(term, sort)
+    let zero = ([| pattern V0() = Here |] : SynDecl)
+    let one = ([| pattern V1() = There(Here) |] : SynDecl)
+    let two = ([| pattern V2() = There(There(Here)) |] : SynDecl)
+    return SeqCons(vars, SeqCons(terms, SeqCons(zero, SeqCons(one, SeqCons(two, SeqNil)))))
+
+#! Declare an index from the caller's primitive types, adding `Arr`,
+#! `Empty`, and `Extend`. Generate `Bound(g, t)`, `Term(g, t)`, and the
+#! three variable aliases `V0()`, `V1()`, and `V2()` over that index.
+export meta define declare_terms(base_types : SynDecl) : Seq[SynDecl] !{refusal} =
+    case base_types
+        DeclIndex(name, bases) =>
+            let sort = SortNamed(name)
+            let pair = SeqCons(sort, SeqCons(sort, SeqNil))
+            let arrow = IndexConstructorSig("Arr", pair)
+            let empty = IndexConstructorSig("Empty", SeqNil)
+            let extend = IndexConstructorSig("Extend", pair)
+            let constructors <- seq_append[SynIndexConstructor](bases, SeqCons(arrow, SeqCons(empty, SeqCons(extend, SeqNil))))
+            let terms <- terms_over(sort)
+            return SeqCons(DeclIndex(name, constructors), terms)
+        _ =>
+            let invalid <- refuse[Seq[SynDecl]]("declare_terms expects an index declaration of primitive types")
+            return invalid

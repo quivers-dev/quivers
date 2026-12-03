@@ -1,0 +1,160 @@
+"""`meta import`: a module available to the meta phase and not at run time.
+
+A module is meta-only when the root reaches it only through meta imports;
+the filler of a hole no module imports is not reached at all and is
+run-time code, checked against its hole's signature like any filler.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from quivers.dsl import check_module_language, loads
+from quivers.dsl.modules import (
+    MappingLoader,
+    ModuleGraph,
+    ModuleSource,
+    SourceModule,
+    interpret,
+    load_graph,
+    meta_only_modules,
+)
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
+
+from tests.dsl.meta._support import as_int
+
+HELPERS = {
+    "tools.arith": """export define double(x : Int) : Int !{} =
+    let y <- tools.base.twice(x)
+    return y
+""",
+    "tools.base": """export define twice(x : Int) : Int !{} =
+    return x + x
+""",
+}
+
+HELPERS["tools.arith"] = "import tools.base\n\n" + HELPERS["tools.arith"]
+
+META_USE = """meta import tools.arith
+
+meta define quad(x : Int) : Int !{} =
+    let y <- tools.arith.double(x)
+    let z <- tools.arith.double(y)
+    return z
+
+static assert quad(3) == 12
+
+define uses(x : Int) : Int !{} =
+    return x + 1
+"""
+
+
+def test_meta_imported_code_runs_in_the_meta_phase_only() -> None:
+    program = loads(META_USE, modules=HELPERS)
+    assert program.qiec is not None
+    names = {item.name for item in program.qiec.computations}
+    assert "uses" in names
+    assert not any(
+        "double" in name or "twice" in name or name == "quad" for name in names
+    )
+
+
+def test_a_false_assertion_over_meta_imported_code_fails() -> None:
+    with pytest.raises(
+        QiecDiagnosticError, match="quad\\(3\\) == 13 evaluated to false"
+    ):
+        loads(META_USE.replace("== 12", "== 13"), modules=HELPERS)
+
+
+def test_run_time_code_cannot_use_a_meta_imported_name() -> None:
+    source = """meta import tools.arith
+
+define uses(x : Int) : Int !{} =
+    let y <- tools.arith.double(x)
+    return y
+"""
+    with pytest.raises(QiecDiagnosticError) as raised:
+        loads(source, modules=HELPERS)
+    error = raised.value
+    assert error.code == "qiec-phase"
+    assert error.line == 4
+    assert "'double' of module tools.arith is reached only through a meta import" in (
+        error.message
+    )
+
+
+def test_an_ordinary_import_keeps_a_module_at_run_time() -> None:
+    source = """import tools.arith
+
+define uses(x : Int) : Int !{} =
+    let y <- tools.arith.double(x)
+    return y
+"""
+    program = loads(source, modules=HELPERS)
+    assert as_int(program.run("uses", 5).value) == 10
+
+
+SIGNATURES = """export signature WorldModel
+    define weight(n : Int) : Real !{}
+
+hole Worlds : WorldModel
+"""
+
+WORLD = """export define weight(n : Int) : Real !{} =
+    return 1.0
+"""
+
+
+def _graph(root: str) -> ModuleGraph:
+    source = ModuleSource(
+        identity=SourceModule(path=("main",)), label="main.qvr", text=root
+    )
+    return load_graph(
+        source, MappingLoader({"sigs": SIGNATURES, "worlds.boolean": WORLD})
+    )
+
+
+FILLER = SourceModule(path=("worlds", "boolean"))
+
+
+def test_the_filler_of_a_hole_no_module_imports_is_run_time_code() -> None:
+    root = """import sigs
+
+link Worlds = worlds.boolean
+
+define main() : Int !{} =
+    return 1
+"""
+    graph = _graph(root)
+    assert meta_only_modules(graph) == frozenset()
+    flat = interpret(graph)
+    check_module_language(flat)
+    module = lower_qvr_to_qiec(flat.module, module_name="main", file_path="main.qvr")
+    assert any(item.name.endswith("weight") for item in module.computations)
+
+
+def test_the_filler_of_a_meta_imported_hole_serves_the_meta_phase() -> None:
+    root = """import sigs
+meta import Worlds
+
+link Worlds = worlds.boolean
+
+define main() : Int !{} =
+    return 1
+"""
+    assert meta_only_modules(_graph(root)) == frozenset({FILLER})
+
+
+def test_the_filler_of_an_imported_hole_is_run_time_code() -> None:
+    root = """import sigs
+import Worlds
+meta import Worlds
+
+link Worlds = worlds.boolean
+
+define main() : Real !{} =
+    let w <- Worlds.weight(1)
+    return w
+"""
+    assert meta_only_modules(_graph(root)) == frozenset()

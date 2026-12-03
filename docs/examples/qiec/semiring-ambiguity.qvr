@@ -1,0 +1,37 @@
+import std.semiring as SR
+
+object Word : FinSet 2
+
+deduction signature Fragment
+    atoms S, Noun, Subject, Verb, span, birds, fly
+    rule noun_subject : span(I, K, Noun), span(K, J, Verb) |- span(I, J, S)
+    rule lexical_subject : span(I, K, Subject), span(K, J, Verb) |- span(I, J, S)
+
+lexicon Words for Fragment
+    "birds" : Noun = birds
+    "birds" : Subject = birds
+    "fly" : Verb = fly
+
+deduction Count[S = SR.Counting] : Word -> Word [start=S, depth=4]
+    extends Fragment
+    lexicon Words
+
+deduction Recognize[S = SR.Boolean] : Word -> Word [start=S, depth=4]
+    extends Fragment
+    lexicon Words
+
+deduction Total[S = SR.LogProb] : Word -> Word [start=S, depth=4]
+    extends Fragment
+    lexicon Words
+
+deduction Best[S = SR.Viterbi] : Word -> Word [start=S, depth=4]
+    extends Fragment
+    lexicon Words
+
+deduction Cheapest[S = SR.Tropical] : Word -> Word [start=S, depth=4]
+    extends Fragment
+    lexicon Words
+
+deduction Strongest[S = SR.Godel] : Word -> Word [start=S, depth=4]
+    extends Fragment
+    lexicon Words

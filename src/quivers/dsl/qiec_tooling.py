@@ -36,7 +36,20 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecHandlerReturnClause,
     QiecHandlerOperationClause,
     QiecHandleComputation,
+    QiecAsPattern,
+    QiecBinderPattern,
     QiecCaseComputation,
+    QiecConstructorPattern,
+    QiecLocalBinding,
+    QiecNamePattern,
+    QiecOrPattern,
+    QiecPattern,
+    QiecPatternBind,
+    QiecPatternBinding,
+    QiecPatternSynonymDecl,
+    QiecRecordPattern,
+    QiecTuplePattern,
+    QiecTypeName,
     QiecIfComputation,
     QiecBindComputation,
     QiecEffectDecl,
@@ -45,10 +58,14 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecHandlerDecl,
     QiecScopedOperationDecl,
     QiecIndexDecl,
+    QiecIndexMapDecl,
 )
 from quivers.dsl.compiler import Compiler, CompileError
 from quivers.dsl._data_inference import has_inferred_objects
+from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.emit import module_to_source, static_argument_to_source
+from quivers.dsl.meta.phase import GeneratedDeclaration
+from quivers.dsl.meta.provenance import MetaProvenance
 from quivers.dsl.qiec_lowering import (
     QIEC_STATEMENT_TYPES,
     _call_operand,
@@ -66,9 +83,11 @@ from quivers.qiec.types import render_static
 
 type QiecBindingKind = Literal[
     "index",
+    "index-map",
     "index-constructor",
     "family",
     "constructor",
+    "pattern",
     "effect",
     "operation",
     "instance",
@@ -106,10 +125,22 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-program-gap",
         "qiec-deduction-outcomes",
         "qiec-interpretation",
+        "qiec-reindexed-proof",
         "qiec-relation-score",
         "qiec-relation-declaration",
         "qiec-string-graph-declaration",
         "qiec-string-graph-score",
+        "qiec-static-assert",
+        "qiec-splice",
+        "qiec-deriving",
+        "qiec-phase",
+        "qiec-meta",
+        "qiec-meta-name",
+        "qiec-hole",
+        "qiec-hole-goal",
+        "qiec-hole-fill",
+        "qiec-axis",
+        "qiec-theory",
     }
 )
 
@@ -140,6 +171,8 @@ class QiecBinding(QiecModel):
     so a tool can offer it at a position inside that region and nowhere
     else.
     """
+    provenance: MetaProvenance | None = None
+    """The checked splice or deriving site for a generated name."""
 
     @property
     def is_local(self) -> bool:
@@ -212,9 +245,9 @@ class QiecBinding(QiecModel):
             return "type"
         if self.kind == "instance":
             return "variable"
-        if self.kind in {"index-constructor", "constructor", "operation"}:
+        if self.kind in {"index-constructor", "constructor", "pattern", "operation"}:
             return "function"
-        if self.kind in {"handler", "computation"}:
+        if self.kind in {"handler", "computation", "index-map"}:
             return "function"
         if self.kind == "branch-binder":
             return "variable"
@@ -314,7 +347,16 @@ def analyze_module(
         if not has_qiec_surface(module):
             raise
         qiec_diags.append(qiec_diagnostic(error))
-        compiler = Compiler(non_qiec_module, lower_qiec=False)
+        # Composing deductions generates QIEC declarations of its own (a
+        # signature's item family, inclusions, and folds), so the ordinary
+        # declarations are those of the composed program.
+        try:
+            composed = compose_deductions(module)
+        except CompositionError as composition:
+            raise CompileError(
+                str(composition), composition.line, composition.col
+            ) from composition
+        compiler = Compiler(non_qiec_projection(composed), lower_qiec=False)
     compile_error: CompileError | None = None
     try:
         env = (
@@ -462,26 +504,38 @@ def _infer_code(error: Exception) -> str:
     return "qiec-kind"
 
 
-def qiec_bindings(module: Module) -> tuple[QiecBinding, ...]:
-    """Return top-level and signature-member names in source order.
+def qiec_bindings(
+    module: Module, *, generated: tuple[GeneratedDeclaration, ...] = ()
+) -> tuple[QiecBinding, ...]:
+    """Return authored and generated top-level names and signature members.
 
     Parameters
     ----------
     module : Module
         The parsed module to read.
+    generated : tuple of GeneratedDeclaration
+        The checked generated declarations visible in this source.
 
     Returns
     -------
     tuple[QiecBinding, ...]
-        Every module-level QIEC name, and the members each declaration
-        owns. These carry no scope, being visible throughout. Names local
-        to a body come from
+        Authored names in source order, followed by generated names in
+        splice order. Each declaration appears with the members it owns.
+        Names local to a body come from
         [`qiec_local_bindings`][quivers.dsl.qiec_tooling.qiec_local_bindings]
         instead.
     """
 
+    declarations: list[tuple[Statement, MetaProvenance | None]] = [
+        (statement, None) for statement in module.statements
+    ]
+    declarations.extend(
+        (item.statement, item.provenance)
+        for item in generated
+        if isinstance(item.statement, Statement)
+    )
     out: list[QiecBinding] = []
-    for statement in module.statements:
+    for statement, provenance in declarations:
         if isinstance(statement, QiecIndexDecl):
             out.append(
                 QiecBinding(
@@ -489,6 +543,7 @@ def qiec_bindings(module: Module) -> tuple[QiecBinding, ...]:
                     kind="index",
                     declaration=statement,
                     owner=statement,
+                    provenance=provenance,
                 )
             )
             out.extend(
@@ -497,8 +552,19 @@ def qiec_bindings(module: Module) -> tuple[QiecBinding, ...]:
                     kind="index-constructor",
                     declaration=constructor,
                     owner=statement,
+                    provenance=provenance,
                 )
                 for constructor in statement.constructors
+            )
+        elif isinstance(statement, QiecIndexMapDecl):
+            out.append(
+                QiecBinding(
+                    name=statement.name,
+                    kind="index-map",
+                    declaration=statement,
+                    owner=statement,
+                    provenance=provenance,
+                )
             )
         elif isinstance(statement, QiecFamilyDecl):
             out.append(
@@ -507,6 +573,7 @@ def qiec_bindings(module: Module) -> tuple[QiecBinding, ...]:
                     kind="family",
                     declaration=statement,
                     owner=statement,
+                    provenance=provenance,
                 )
             )
             out.extend(
@@ -515,8 +582,19 @@ def qiec_bindings(module: Module) -> tuple[QiecBinding, ...]:
                     kind="constructor",
                     declaration=constructor,
                     owner=statement,
+                    provenance=provenance,
                 )
                 for constructor in statement.constructors
+            )
+        elif isinstance(statement, QiecPatternSynonymDecl):
+            out.append(
+                QiecBinding(
+                    name=statement.name,
+                    kind="pattern",
+                    declaration=statement,
+                    owner=statement,
+                    provenance=provenance,
+                )
             )
         elif isinstance(statement, QiecEffectDecl):
             out.append(
@@ -525,6 +603,7 @@ def qiec_bindings(module: Module) -> tuple[QiecBinding, ...]:
                     kind="effect",
                     declaration=statement,
                     owner=statement,
+                    provenance=provenance,
                 )
             )
             out.extend(
@@ -533,6 +612,7 @@ def qiec_bindings(module: Module) -> tuple[QiecBinding, ...]:
                     kind="operation",
                     declaration=operation,
                     owner=statement,
+                    provenance=provenance,
                 )
                 for operation in statement.operations
             )
@@ -543,6 +623,7 @@ def qiec_bindings(module: Module) -> tuple[QiecBinding, ...]:
                     kind="instance",
                     declaration=statement,
                     owner=statement,
+                    provenance=provenance,
                 )
             )
         elif isinstance(statement, QiecHandlerDecl | QiecScopedOperationDecl):
@@ -552,6 +633,7 @@ def qiec_bindings(module: Module) -> tuple[QiecBinding, ...]:
                     kind="handler",
                     declaration=statement,
                     owner=statement,
+                    provenance=provenance,
                 )
             )
         elif isinstance(
@@ -564,6 +646,7 @@ def qiec_bindings(module: Module) -> tuple[QiecBinding, ...]:
                     kind="relation",
                     declaration=statement,
                     owner=statement,
+                    provenance=provenance,
                 )
             )
         elif isinstance(statement, QiecStringGraphDecl):
@@ -573,6 +656,7 @@ def qiec_bindings(module: Module) -> tuple[QiecBinding, ...]:
                     kind="string-graph",
                     declaration=statement,
                     owner=statement,
+                    provenance=provenance,
                 )
             )
         elif isinstance(
@@ -588,6 +672,7 @@ def qiec_bindings(module: Module) -> tuple[QiecBinding, ...]:
                     kind="computation",
                     declaration=statement,
                     owner=statement,
+                    provenance=provenance,
                 )
             )
     return tuple(out)
@@ -716,10 +801,93 @@ def _walk_computation_bindings(
                     owner=owner,
                     scope=span,
                 )
-                for field in branch.fields
+                for field in pattern_bound_names(branch.pattern)
+                if isinstance(field, QiecLocalBinding)
             )
             _walk_computation_bindings(branch.body, owner, out)
         return
+    if isinstance(computation, QiecPatternBinding | QiecPatternBind):
+        out.extend(
+            QiecBinding(
+                name=field.name,
+                kind="local",
+                declaration=field,
+                owner=owner,
+                scope=_computation_span(computation.then),
+            )
+            for field in pattern_bound_names(computation.pattern)
+            if isinstance(field, QiecLocalBinding)
+        )
+        if isinstance(computation, QiecPatternBind):
+            _walk_computation_bindings(computation.first, owner, out)
+        _walk_computation_bindings(computation.then, owner, out)
+        return
+
+
+def pattern_bound_names(
+    pattern: QiecPattern,
+) -> tuple[QiecLocalBinding | QiecTypeName, ...]:
+    """The names a pattern may bind, as the parser sees them.
+
+    A bare name in a pattern is a variable unless the matched type
+    declares a nullary constructor of that name, which only elaboration
+    can tell; tools offer every bare name as a possible binder.
+
+    Parameters
+    ----------
+    pattern : QiecPattern
+        The pattern.
+
+    Returns
+    -------
+    tuple[QiecLocalBinding | QiecTypeName, ...]
+        The value names as local bindings (with their annotations) and the
+        static names as type names, in source order.
+    """
+    if isinstance(pattern, QiecNamePattern):
+        return (
+            QiecLocalBinding(
+                name=pattern.name,
+                type_expr=pattern.type_expr,
+                line=pattern.line,
+                col=pattern.col,
+            ),
+        )
+    if isinstance(pattern, QiecConstructorPattern):
+        return (
+            *pattern.static_binders,
+            *(name for item in pattern.arguments for name in pattern_bound_names(item)),
+        )
+    if isinstance(pattern, QiecBinderPattern):
+        return (
+            *(
+                QiecLocalBinding(name=name, line=pattern.line, col=pattern.col)
+                for name in pattern.binders
+            ),
+            *pattern_bound_names(pattern.body),
+        )
+    if isinstance(pattern, QiecTuplePattern):
+        return tuple(
+            name for item in pattern.items for name in pattern_bound_names(item)
+        )
+    if isinstance(pattern, QiecRecordPattern):
+        names: list[QiecLocalBinding | QiecTypeName] = []
+        for field in pattern.fields:
+            if field.pattern is None:
+                names.append(
+                    QiecLocalBinding(name=field.label, line=field.line, col=field.col)
+                )
+            else:
+                names.extend(pattern_bound_names(field.pattern))
+        return tuple(names)
+    if isinstance(pattern, QiecOrPattern):
+        return pattern_bound_names(pattern.alternatives[0])
+    if isinstance(pattern, QiecAsPattern):
+        return (
+            *pattern_bound_names(pattern.pattern),
+            QiecLocalBinding(name=pattern.name, line=pattern.line, col=pattern.col),
+        )
+    return ()
 
 
 def qiec_local_bindings(module: Module) -> tuple[QiecBinding, ...]:
@@ -800,7 +968,9 @@ def qiec_local_bindings(module: Module) -> tuple[QiecBinding, ...]:
     return tuple(out)
 
 
-def qiec_binding_map(module: Module) -> dict[str, QiecBinding]:
+def qiec_binding_map(
+    module: Module, *, generated: tuple[GeneratedDeclaration, ...] = ()
+) -> dict[str, QiecBinding]:
     """Return unambiguous source identities for QIEC bindings.
 
     Every signature member is available through ``Owner.member``. A bare
@@ -813,6 +983,8 @@ def qiec_binding_map(module: Module) -> dict[str, QiecBinding]:
     ----------
     module : Module
         The parsed module to read.
+    generated : tuple of GeneratedDeclaration
+        The checked generated declarations visible in this source.
 
     Returns
     -------
@@ -822,7 +994,7 @@ def qiec_binding_map(module: Module) -> dict[str, QiecBinding]:
         resolves to one of two equally good answers.
     """
 
-    bindings = qiec_bindings(module)
+    bindings = qiec_bindings(module, generated=generated)
     out = {
         binding.name: binding
         for binding in bindings
@@ -840,7 +1012,9 @@ def qiec_binding_map(module: Module) -> dict[str, QiecBinding]:
     return out
 
 
-def qiec_binding_candidates(module: Module, name: str) -> tuple[QiecBinding, ...]:
+def qiec_binding_candidates(
+    module: Module, name: str, *, generated: tuple[GeneratedDeclaration, ...] = ()
+) -> tuple[QiecBinding, ...]:
     """Return every binding matching an authored or qualified spelling.
 
     Parameters
@@ -849,6 +1023,8 @@ def qiec_binding_candidates(module: Module, name: str) -> tuple[QiecBinding, ...
         The parsed module to search.
     name : str
         A bare member name or a qualified ``Owner.member`` spelling.
+    generated : tuple of GeneratedDeclaration
+        The checked generated declarations visible in this source.
 
     Returns
     -------
@@ -860,18 +1036,26 @@ def qiec_binding_candidates(module: Module, name: str) -> tuple[QiecBinding, ...
     """
 
     if "." in name:
-        exact = qiec_binding_map(module).get(name)
+        exact = qiec_binding_map(module, generated=generated).get(name)
         return (exact,) if exact is not None else ()
-    return tuple(binding for binding in qiec_bindings(module) if binding.name == name)
+    return tuple(
+        binding
+        for binding in qiec_bindings(module, generated=generated)
+        if binding.name == name
+    )
 
 
-def qiec_env_kinds(module: Module) -> dict[str, str]:
+def qiec_env_kinds(
+    module: Module, *, generated: tuple[GeneratedDeclaration, ...] = ()
+) -> dict[str, str]:
     """Return semantic-token classifications for QIEC names.
 
     Parameters
     ----------
     module : Module
         The parsed module to classify.
+    generated : tuple of GeneratedDeclaration
+        The checked generated declarations visible in this source.
 
     Returns
     -------
@@ -883,28 +1067,31 @@ def qiec_env_kinds(module: Module) -> dict[str, str]:
 
     return {
         name: binding.semantic_kind
-        for name, binding in qiec_binding_map(module).items()
+        for name, binding in qiec_binding_map(module, generated=generated).items()
     }
 
 
-def qiec_surface_values(module: Module) -> dict[str, object]:
-    """Expose authored QIEC declarations in the shared inspection environment.
+def qiec_surface_values(
+    module: Module, *, generated: tuple[GeneratedDeclaration, ...] = ()
+) -> dict[str, object]:
+    """Expose QIEC declarations in the shared inspection environment.
 
     Parameters
     ----------
     module : Module
         The parsed module to expose.
+    generated : tuple of GeneratedDeclaration
+        The checked generated declarations visible in this source.
 
     Returns
     -------
     dict[str, object]
-        Spelling to the authored declaration node. These are source AST
-        nodes rather than lowered or compiled objects, so inspecting a
-        name in the REPL shows what the user wrote.
+        Spelling to the authored or generated declaration's source AST node.
     """
 
     return {
-        name: binding.declaration for name, binding in qiec_binding_map(module).items()
+        name: binding.declaration
+        for name, binding in qiec_binding_map(module, generated=generated).items()
     }
 
 
@@ -1198,6 +1385,13 @@ def _collect_calls(
     if isinstance(node, QiecIfComputation):
         _collect_calls(node.then, owner, out, computations, macros)
         _collect_calls(node.otherwise, owner, out, computations, macros)
+        return
+    if isinstance(node, QiecPatternBinding):
+        _collect_calls(node.then, owner, out, computations, macros)
+        return
+    if isinstance(node, QiecPatternBind):
+        _collect_calls(node.first, owner, out, computations, macros)
+        _collect_calls(node.then, owner, out, computations, macros)
         return
     if isinstance(node, QiecCaseComputation):
         for branch in node.branches:

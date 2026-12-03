@@ -2,7 +2,7 @@
 
 A `morphism` declaration denotes a morphism in one of the three fragments of
 [Setting §5](setting.md#5-fragments): a $\mathcal V$-matrix in $\mathbf{Mat}(\mathcal V)$, a
-stochastic matrix in $\mathbf{FinStoch}$, or a Markov kernel in $\mathbf{BorelStoch}$. Throughout,
+stochastic matrix in $\mathbf{FinStoch}$, or a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) in $\mathbf{BorelStoch}$. Throughout,
 $\mathcal V$ is the module's composition rule ([Composition rules](composition-rules.md)).
 Composition, tensor product, and marginalization are interpreted in the fragment of their
 operands, and `discretize` and `embed` declarations move between the finite and the continuous
@@ -71,7 +71,7 @@ Composition $;$, tensor product $\boxtimes$, and identities $1_X$ are those of
 | `f @ g` | $\llbracket f \rrbracket \boxtimes \llbracket g \rrbracket$ | $(f \boxtimes g)((x_1, x_2), (y_1, y_2)) = f(x_1, y_1) \otimes g(x_2, y_2)$ |
 | `identity(X)` | $1_{\llbracket X \rrbracket}$ | $1_X(x, x') = \mathbf 1$ if $x = x'$, and $\mathbf 0$ otherwise |
 
-**Proposition.** If $\mathcal V$ is a commutative semiring, then $\mathbf{Mat}(\mathcal V)$ with
+**Proposition.** If $\mathcal V$ is a commutative [semiring](https://en.wikipedia.org/wiki/Semiring), then $\mathbf{Mat}(\mathcal V)$ with
 these operations is a symmetric monoidal category, with the one-element set as monoidal unit and
 the swap $\sigma_{X, Y}((x, y), (y', x')) = \mathbf 1$ if $(y', x') = (y, x)$ and $\mathbf 0$
 otherwise.

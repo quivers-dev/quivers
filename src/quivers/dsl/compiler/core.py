@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fractions import Fraction
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
 import torch.nn as nn
@@ -26,22 +26,49 @@ from quivers.dsl.ast_nodes import (
     DefineDecl,
     EncoderDecl,
     ExportDecl,
+    ImportDecl,
+    OpenDecl,
     Expr,
     ExprIdent,
     LossDecl,
     Module,
+    ModelDecl,
     MorphismDecl,
     MorphismInitFamily,
     ProgramDecl,
     QiecComputationDecl,
     RuleDecl,
     SchemaDecl,
-    SignatureDecl,
+    SemiringDecl,
+    SyntaxDecl,
+    JudgmentDecl,
     Statement,
+    TheoryDecl,
+    ViewDecl,
     ObjectDecl,
     ObjectExpr,
 )
+from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
+from quivers.dsl.theories import TheoryError, TheoryLayer
+from quivers.dsl.compiler._deduction_positions import position_slots
+from quivers.dsl.semirings import (
+    SEMIRING_THEORY,
+    CheckedSemiring,
+    SemiringError,
+    check_instance,
+    convergent,
+    declared_instances,
+    deduction_semiring,
+    require_convergence,
+)
+from quivers.dsl.structure_terms import (
+    StructureEncodingError,
+    StructureLayer,
+    module_structure_layer,
+    structure_layer,
+    structured_module,
+)
 from quivers.dsl.program_elaboration import LATENT_WEIGHT_HEADS
 from quivers.dsl.compiler._prelude import (
     CompileError,
@@ -65,6 +92,8 @@ from quivers.dsl._effect_law_declarations import (
     _authored_implicit_derivatives,
 )
 from quivers.dsl._site_estimator_declarations import _authored_site_estimators
+from quivers.dsl.ast_nodes.linking import ShareDecl
+from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.qiec_lowering import (
     CheckedQvrQiec,
     QiecDiagnosticError,
@@ -74,6 +103,7 @@ from quivers.dsl.qiec_lowering import (
     non_qiec_projection,
     _module_name,
 )
+from quivers.dsl.lexical import LexicalError, expand_lexical
 from quivers.qiec import (
     ClosedInterpretationBinding,
     PackedBooleanInterpretationBinding,
@@ -99,6 +129,7 @@ from quivers.qiec.effect_law_schema import (
     EffectLawObligation,
 )
 from quivers.qiec.effect_plan import EffectPlan, checked_effect_plan
+from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.families import FAMILIES
@@ -116,6 +147,10 @@ from quivers.qiec.relation_transforms import (
 )
 from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.string_graphs import StringFactorGraphSpec
+from quivers.qiec.names import target_identifier
+
+if TYPE_CHECKING:
+    from quivers.dsl.meta.phase import GeneratedDeclaration
 
 
 def _plate_axes(
@@ -200,6 +235,7 @@ class Compiler(
         self._packed_interpretations: tuple[
             PackedBooleanInterpretationBinding, ...
         ] = ()
+        self._qiec_generated_declarations: tuple[GeneratedDeclaration, ...] = ()
         self._deferred_statements: tuple[Statement, ...] = ()
         # The QIEC projection is lowered on first use, after the
         # statements' own checks when `compile` drives it, so a source
@@ -207,14 +243,48 @@ class Compiler(
         self._qiec_source: Module | None = None
         self._qiec_module_name = module_name
         self._qiec_file_path = file_path
+        self._structures = StructureLayer()
+        self._theory_layer = TheoryLayer()
+        self._semirings: dict[str, CheckedSemiring] = {}
+        for statement in module.statements:
+            if isinstance(statement, ImportDecl | OpenDecl):
+                raise CompileError(
+                    "this source imports other modules; interpret its module "
+                    "graph with quivers.dsl.modules (quivers.dsl.load and "
+                    "quivers.dsl.loads do) and compile the flat program",
+                    statement.line,
+                    statement.col,
+                )
+        try:
+            module = compose_deductions(module)
+        except CompositionError as error:
+            raise CompileError(str(error), error.line, error.col) from error
+        try:
+            lexical = expand_lexical(
+                module,
+                module_name=module_name or _module_name(file_path),
+                file_path=file_path,
+            )
+        except LexicalError as error:
+            raise CompileError(error.message, error.line, error.col) from error
+        module = lexical.module
+        self._refinements = lexical.refinements
+        self._agenda_plans = lexical.plans
+        self._chart_item_readers = {}
         try:
             module = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
         except LatentWeightsError as error:
             raise CompileError(str(error), error.line, error.col) from error
+        self._shares = module
+        structured = self._read_structures(module)
         if lower_qiec and has_qiec_surface(module):
             self._qiec_source = module
-            module = non_qiec_projection(module)
+            module = non_qiec_projection(structured)
+        else:
+            module = structured
         self._module = module
+        self._site_ties: SiteTies | None = None
+        self._drawn_sites: dict[tuple[str, str], tuple[str, tuple[str, str]]] = {}
         self._algebra: Algebra = PRODUCT_FUZZY
         self._categories: list[str] = []
         self._rules: dict = {}
@@ -328,8 +398,8 @@ class Compiler(
         return dict(getattr(self, "_deductions", {}))
 
     @property
-    def signatures(self) -> dict:
-        """Declared signatures (``signature NAME``)."""
+    def syntaxes(self) -> dict:
+        """Declared binding signatures (``syntax NAME``)."""
         return dict(getattr(self, "_signatures", {}))
 
     @property
@@ -390,7 +460,13 @@ class Compiler(
             self._qiec_module = checked.module
             self._closed_interpretations = checked.closed_interpretations
             self._packed_interpretations = checked.packed_interpretations
+            self._qiec_generated_declarations = checked.generated_declarations
         return self._qiec_module
+
+    @property
+    def qiec_generated_declarations(self) -> tuple[GeneratedDeclaration, ...]:
+        """Return generated declarations retained by the cached QIEC check."""
+        return self._qiec_generated_declarations
 
     @property
     def relation_specs(self) -> dict[str, RationalRelationSpec]:
@@ -458,11 +534,36 @@ class Compiler(
         """
         from quivers.dsl._string_graph_specs import authored_string_graph_specs
 
-        if self._qiec_source is None:
+        source = self._checked_structures()
+        if source is None:
             return {}
         return authored_string_graph_specs(
-            self._qiec_source, self._authored_relation_specs(), self._qiec_file_path
+            source, self._authored_relation_specs(), self._qiec_file_path
         )
+
+    def _checked_structures(self) -> Module | None:
+        """The source with its structure statements read from the checked module.
+
+        Returns
+        -------
+        Module or None
+            The source whose relations, objects, and other structure
+            statements are those the checked module records, or None when
+            the source has no checked module.
+
+        Raises
+        ------
+        CompileError
+            If the checked module's structure terms do not decode to the
+            source's structure statements.
+        """
+        module = self.qiec_module
+        if self._qiec_source is None or module is None:
+            return None
+        try:
+            return structured_module(self._qiec_source, module_structure_layer(module))
+        except StructureEncodingError as error:
+            raise CompileError(str(error), 0, 0) from error
 
     def _authored_relation_specs(
         self,
@@ -476,14 +577,13 @@ class Compiler(
     ]:
         from quivers.dsl._relation_specs import authored_relation_specs
 
-        if self._qiec_source is None:
+        source = self._checked_structures()
+        if source is None:
             return {}
         module_name = self._qiec_module_name
         if module_name is None:
             module_name = _module_name(self._qiec_file_path)
-        return authored_relation_specs(
-            self._qiec_source, module_name, self._qiec_file_path
-        )
+        return authored_relation_specs(source, module_name, self._qiec_file_path)
 
     def entry_points(self) -> tuple[EntryPoint, ...]:
         """The executable entry points of the checked module.
@@ -902,19 +1002,83 @@ class Compiler(
         Raises
         ------
         CompileError
-            On semantic errors (undefined names, type mismatches, etc.).
+            On semantic errors (undefined names, type mismatches, etc.), and
+            for a module with typed holes, which has no compiled form; the
+            message lists every hole.
         """
         self._specialize_data_objects()
+        checked = self.qiec_module
+        if checked is not None:
+            try:
+                refuse_holes(checked, action="compilation to PyTorch")
+            except HoleError as error:
+                first = next(
+                    (hole.origin for hole in error.holes if hole.origin is not None),
+                    None,
+                )
+                line = 0 if first is None else first.line or 0
+                column = 0 if first is None else first.column or 0
+                raise CompileError(str(error), line, column) from error
+        return self._build_program()
+
+    def check(self) -> None:
+        """Compile the module to check it, without keeping a Program.
+
+        Every check `compile` makes is made, but no compiled program
+        leaves the call, so a module with typed holes is checked around
+        them: a hole is well typed at its goal, and only a compiled form
+        has nowhere to put it.
+
+        Raises
+        ------
+        CompileError
+            On semantic errors, as `compile` raises them.
+        """
+        self._specialize_data_objects()
+        self._build_program()
+
+    def _build_program(self) -> Program:
+        """Compile every statement and assemble the Program.
+
+        Returns
+        -------
+        Program
+            The compiled program.
+
+        Raises
+        ------
+        CompileError
+            On semantic errors.
+        """
         for stmt in self._module.statements:
             self._compile_statement(stmt)
+        self._finish_object_languages(tuple(self._module.statements))
+        self._finish_theories()
+        self._finish_semirings()
         qiec_module = self.qiec_module
+        if (
+            qiec_module is not None
+            and qiec_module.structures != self._structures.structures
+        ):
+            raise CompileError(
+                "the compiled structure declarations differ from the checked "
+                "module's: the runtime must be built from the checked core",
+                0,
+                0,
+            )
         program = self._compile_exports()
         # Attach the compiler's deduction and posterior registries to
         # the Program so downstream callers can reach them after
         # `quivers.dsl.load(...)`.
         program.deductions = getattr(self, "_deductions", {})
+        program._chart_item_readers = dict(self._chart_item_readers)
         program.posteriors = getattr(self, "_posteriors", {})
-        program.signatures = getattr(self, "_signatures", {})
+        program.syntaxes = getattr(self, "_signatures", {})
+        program.theories = getattr(self, "_theories", {})
+        program.judgments = getattr(self, "_judgments", {})
+        program.refinements = dict(self._refinements)
+        program.theory_layer = self._theory_layer
+        program.semirings = dict(self._semirings)
         program.encoders = getattr(self, "_encoders", {})
         program.decoders = getattr(self, "_decoders", {})
         program.losses = getattr(self, "_loss_registry", None)
@@ -928,7 +1092,9 @@ class Compiler(
         ):
             for name, component in components.items():
                 if isinstance(component, nn.Module):
-                    program.add_module(f"_qvr_{role}_{name}", component)
+                    program.add_module(
+                        f"_qvr_{role}_{target_identifier(name)}", component
+                    )
         # Preserve the checked projection on the compiled container.  A
         # QIEC-only source thus becomes an inspection/evaluation container;
         # its computation graph is never misrepresented as a PyTorch morphism.
@@ -1005,11 +1171,45 @@ class Compiler(
         self._qiec_module = None
         self._closed_interpretations = ()
         self._packed_interpretations = ()
+        self._qiec_generated_declarations = ()
         if self._qiec_source is not None:
             self._qiec_source = resolved
-            self._module = non_qiec_projection(resolved)
+            self._module = non_qiec_projection(self._read_structures(resolved))
         else:
-            self._module = resolved
+            self._module = self._read_structures(resolved)
+
+    def _read_structures(self, module: Module) -> Module:
+        """Read a module's structure statements through their structure terms.
+
+        The runtime is built from the statements the structure layer
+        decodes to, which is the layer the checked module records, so every
+        object, program, deduction, relation, and loss the runtime builds
+        is a function of the checked core.
+
+        Parameters
+        ----------
+        module : Module
+            The module, with its latent-weight heads expanded.
+
+        Returns
+        -------
+        Module
+            The module with each structure statement replaced by its decoded
+            structure declarations.
+
+        Raises
+        ------
+        CompileError
+            If a statement holds a value no structure term represents.
+        """
+        module_name = self._qiec_module_name
+        if module_name is None:
+            module_name = _module_name(self._qiec_file_path)
+        try:
+            self._structures = structure_layer(module, module_name=module_name)
+            return structured_module(module, self._structures)
+        except StructureEncodingError as error:
+            raise CompileError(str(error), 0, 0) from error
 
     def _reuse_checked_source(
         self,
@@ -1029,6 +1229,7 @@ class Compiler(
         self._qiec_module = checked
         self._closed_interpretations = closed_interpretations
         self._packed_interpretations = packed_interpretations
+        self._qiec_generated_declarations = ()
         return True
 
     def _attach_host_data_types(self, module: QiecModule) -> None:
@@ -1264,6 +1465,8 @@ class Compiler(
                     self._program_decls[stmt.name] = stmt
                 continue
             self._compile_statement(stmt)
+        self._finish_theories()
+        self._finish_semirings()
         env: dict = {}
         env["__algebra__"] = self._algebra
         qiec_module = self.qiec_module
@@ -1304,6 +1507,88 @@ class Compiler(
                 env.setdefault(name, statement)
         return env
 
+    def _finish_semirings(self) -> None:
+        """Check the semiring instances and what each deduction's semiring owes.
+
+        Every ``semiring`` instance is checked against the laws of its
+        theory. A deduction whose rules may derive an item from itself must
+        run in an instance whose theory guarantees the fixpoint, be generic
+        over such a theory, or declare how its iteration stops.
+
+        Raises
+        ------
+        CompileError
+            At the first instance or deduction refused.
+        """
+        statements = self._module.statements
+        instances = declared_instances(statements)
+        try:
+            for decl in instances.values():
+                theory = self._theory_layer.theories.get(decl.theory)
+                if theory is None:
+                    raise SemiringError(
+                        f"semiring {decl.name!r} instantiates {decl.theory!r}, "
+                        "which is not a theory in scope",
+                        decl.line,
+                        decl.col,
+                    )
+                self._semirings[decl.name] = check_instance(decl, theory)
+            for stmt in statements:
+                if not isinstance(stmt, DeductionDecl):
+                    continue
+                system = getattr(self, "_deductions", {}).get(stmt.name)
+                if system is None:
+                    continue
+                choice = deduction_semiring(stmt, instances)
+                if choice.theory is not None:
+                    value = self._theory_layer.theories.get(choice.theory)
+                    if value is None or SEMIRING_THEORY not in (
+                        value.name,
+                        *value.closure,
+                    ):
+                        assert stmt.semiring is not None
+                        raise SemiringError(
+                            f"deduction {stmt.name!r} is generic over "
+                            f"{choice.theory!r}, which is not a theory that "
+                            f"includes {SEMIRING_THEORY}",
+                            stmt.semiring.line,
+                            stmt.semiring.col,
+                        )
+                    guaranteed, label = convergent(value), choice.theory
+                elif choice.instance is not None:
+                    checked = self._semirings[choice.instance]
+                    guaranteed = checked.convergent
+                    label = f"{choice.instance} (an instance of {checked.theory})"
+                else:
+                    guaranteed, label = False, "the log semiring"
+                require_convergence(
+                    stmt,
+                    position_slots(stmt),
+                    convergent=guaranteed,
+                    semiring=label,
+                )
+        except SemiringError as error:
+            raise CompileError(error.message, error.line, error.col) from error
+
+    def _finish_theories(self) -> None:
+        """Check the module's theories, views, and models.
+
+        Runs once every statement is compiled, against the checked QIEC
+        core, whose types and computations interpret the models.
+
+        Raises
+        ------
+        CompileError
+            At the first theory, view, model, or inclusion the theory layer
+            refuses.
+        """
+        if not self._theory_layer.declarations:
+            return
+        try:
+            self._theory_layer.check(self.qiec_module)
+        except TheoryError as error:
+            raise CompileError(error.message, error.line, error.col) from error
+
     def _compile_statement(self, stmt: Statement) -> None:
         """Dispatch to the appropriate statement compiler."""
         if isinstance(stmt, CompositionDecl):
@@ -1335,14 +1620,26 @@ class Compiler(
             self._compile_export(stmt)
         elif isinstance(stmt, DeductionDecl):
             self._compile_deduction(stmt)
-        elif isinstance(stmt, SignatureDecl):
+        elif isinstance(stmt, SyntaxDecl):
             self._compile_signature(stmt)
+        elif isinstance(stmt, JudgmentDecl):
+            self._compile_judgment(stmt)
         elif isinstance(stmt, EncoderDecl):
             self._compile_encoder(stmt)
         elif isinstance(stmt, DecoderDecl):
             self._compile_decoder(stmt)
         elif isinstance(stmt, LossDecl):
             self._compile_loss(stmt)
+        elif isinstance(stmt, TheoryDecl | ViewDecl | ModelDecl):
+            self._theory_layer.add(stmt)
+        elif isinstance(stmt, SemiringDecl):
+            # An instance is checked against its theory once the theory
+            # layer is (`_finish_semirings`).
+            pass
+        elif isinstance(stmt, ShareDecl):
+            # A share ties sites and parameters where programs draw from
+            # programs; checking it here reports a mismatch at the share.
+            self._declared_site_ties()
         else:
             raise CompileError(f"unknown statement type: {type(stmt).__name__}")
 

@@ -1,0 +1,32 @@
+#! The lambda calculus with pairs, let, and a monad.
+export syntax Lambda
+    sorts
+        Term : object [dim=8]
+        Name : data
+    constructors
+        Const : Name -> Term
+        Lam : (x : Term).Term -> Term
+        App : Term, Term -> Term
+        Let : Term, (x : Term).Term -> Term
+        Pair : Term, Term -> Term
+        Fst : Term -> Term
+        Snd : Term -> Term
+        Ret : Term -> Term
+        Bind : Term, (x : Term).Term -> Term
+
+#! Lambda terms as they are written on paper.
+export notation LambdaNotation for Lambda
+    lam : "λ" x ". " M => Lam(x. M)
+    app : M " " N [assoc=left] => App(M, N)
+    let_ : "let " x " = " A " in " B => Let(A, x. B)
+    pair : "⟨" A ", " B "⟩" => Pair(A, B)
+    fst : "fst " M => Fst(M)
+    snd : "snd " M => Snd(M)
+    ret : "⌈" M "⌉" => Ret(M)
+    bind : M " >>= " x ". " N [assoc=right] => Bind(M, x. N)
+    const : n => Const(n)
+    app > fst
+    fst = snd
+    fst > lam
+    lam = let_
+    lam = bind

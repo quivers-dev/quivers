@@ -2,9 +2,9 @@
 
 `[param_source=attention]` pools a sequence of rows into one parameter
 vector, and a program step hands a kernel one row per draw, so no draw
-reads it as attention. The compiled runtime (`loads`) and the checked
-elaboration both refuse such a step with a diagnostic located at the
-step; the kernel outside a program still compiles. A program over a
+reads it as attention. Loading (`loads`) and the checked elaboration
+both refuse such a step with the elaboration's diagnostic, located at
+the step; the kernel outside a program still compiles. A program over a
 finite domain also refuses an input that is not one element index per
 run, naming the shape it expects and the shape it got, rather than
 failing inside a network.
@@ -19,7 +19,6 @@ import torch
 
 from quivers.cli.check import check_file
 from quivers.dsl import loads, parse
-from quivers.dsl.compiler import CompileError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.inference import trace
@@ -61,12 +60,11 @@ _PLAIN = _LAYER.replace(" [param_source=attention]", "")
     [(_LAYER, 9, 4), (_DIRECT, 5, 4)],
     ids=["through-a-define", "direct"],
 )
-def test_the_compiled_runtime_refuses_the_step(
-    source: str, line: int, col: int
-) -> None:
-    with pytest.raises(CompileError, match="param_source=attention") as caught:
+def test_loading_refuses_the_step(source: str, line: int, col: int) -> None:
+    with pytest.raises(QiecDiagnosticError, match="param_source=attention") as caught:
         loads(source)
-    assert (caught.value.line, caught.value.col) == (line, col)
+    assert caught.value.code == "qiec-program"
+    assert (caught.value.line, caught.value.column) == (line, col)
 
 
 @pytest.mark.parametrize(

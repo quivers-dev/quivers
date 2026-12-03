@@ -42,6 +42,7 @@ import pandas as pd
 import torch
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
+from quivers.dsl.ast_nodes.axes import fin_tensor
 from quivers.dsl.ast_nodes import (
     DrawArgName,
     DrawArgNamed,
@@ -54,8 +55,6 @@ from quivers.dsl.ast_nodes import (
     ProgramDecl,
     ProgramStep,
     QiecIndexName,
-    QiecShapeIndex,
-    QiecTypeApplication,
     QiecTypeName,
     QiecValueParameter,
     SampleStep,
@@ -1077,12 +1076,8 @@ def _declare_row_inputs(
             parameters.append(
                 QiecValueParameter(
                     name=name,
-                    type_expr=QiecTypeApplication(
-                        constructor="Tensor",
-                        static_arguments=(QiecTypeName(name="Real"),),
-                        indices=(
-                            QiecShapeIndex(dimensions=(QiecIndexName(name=axis),)),
-                        ),
+                    type_expr=fin_tensor(
+                        QiecTypeName(name="Real"), (QiecIndexName(name=axis),)
                     ),
                 )
             )

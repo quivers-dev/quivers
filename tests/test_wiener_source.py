@@ -9,6 +9,7 @@ from quivers.continuous import Wiener
 from quivers.continuous.families import ConditionalWiener
 from quivers.continuous.spaces import Euclidean
 from quivers.dsl import loads, module_to_source, parse
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.inference.trace import trace
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 from tests.continuous.test_wiener import oracle
@@ -23,7 +24,7 @@ def test_joint_signed_source_likelihood_and_all_runtime_parameter_gradients(synt
         else "boundary=a, ndt=delay, bias=bias, drift=drift"
     )
     header = (
-        "(a:Real, delay:Real, bias:Real, drift:Real, y:Tensor[Real]([Row]))"
+        "(a:Real, delay:Real, bias:Real, drift:Real, y:Real[Fin Row])"
         if syntax == "typed"
         else ""
     )
@@ -101,12 +102,15 @@ def test_conditional_native_family_scores_its_actual_joint_distribution():
 
 
 def test_positional_wiener_source_arguments_follow_keyword_only_family_convention():
-    from quivers.dsl.compiler import CompileError
-
-    with pytest.raises(CompileError, match="keyword-only"):
+    with pytest.raises(QiecDiagnosticError, match="keyword-only") as caught:
         loads("""object X: Real 1
 program model: X -> X
     observe y <- Wiener(1.2,0.1,0.4,0.7)
     return y
 export model
 """)
+    assert (caught.value.code, caught.value.line, caught.value.column) == (
+        "qiec-program",
+        3,
+        4,
+    )

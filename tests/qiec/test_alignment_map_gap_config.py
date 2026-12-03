@@ -260,7 +260,7 @@ def test_gap_settings_cannot_claim_an_achieved_bound_or_change_the_old_wire():
     solver = _solver()
     old_digest = sha256(dumps(solver).encode()).hexdigest()
     assert (
-        old_digest == "329fb5a3e486e0188eed86886680d334dfc11cb96027a5a9e5930d00a08c4d2b"
+        old_digest == "d0da994cc2585d6c149e7bfeb8d536704dec0e95c7294ba9167876adc0fdeeb6"
     )
     with pytest.raises(dx.ValidationError, match="at least one target"):
         JointAlignmentMapGapConfig(solver=solver)

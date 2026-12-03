@@ -28,9 +28,14 @@ from quivers.qiec.entries import (
     entry_points,
     invoke_entry,
 )
+from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.execution import ExecutionDiagnostic, ExecutionFailure
 from quivers.qiec.module import QiecModule
-from quivers.qiec.structural_runtime import structural_runtime_configuration
+from quivers.qiec.structural_runtime import (
+    host_arguments,
+    host_result,
+    structural_runtime_configuration,
+)
 
 
 class Program(nn.Module):
@@ -70,6 +75,9 @@ class Program(nn.Module):
         # invoker instantiates the template at concrete arguments
         # and returns the resulting Program.
         self.templates: dict[str, Callable[..., Program]] = {}
+        self._chart_item_readers: dict[
+            str, Callable[[QiecModule, tuple[object, ...]], RuntimeConstructor]
+        ] = {}
         #: The checked projection of the compiled module, or ``None``
         #: for a Program built directly around a morphism.
         self.qiec: QiecModule | None = None
@@ -95,6 +103,40 @@ class Program(nn.Module):
             self._root = morphism
         else:
             self._root = cast(Morphism, morphism).module()
+
+    def chart_item(
+        self, deduction: str, item: tuple[object, ...]
+    ) -> RuntimeConstructor:
+        """Read a chart item as a value of a deduction's Item family.
+
+        Pass the result to a computation that takes the deduction's Item,
+        such as a computation that quotes the item and normalizes its
+        meaning. A bound occurrence is read at its depth in the item.
+
+        Parameters
+        ----------
+        deduction : str
+            The name of the deduction that produced the chart.
+        item : tuple[object, ...]
+            A chart item, such as one of the chart's goal items.
+
+        Returns
+        -------
+        RuntimeConstructor
+            A checked-family value to pass to `run`.
+
+        Raises
+        ------
+        ExecutionFailure
+            If the program has no checked module.
+        KeyError
+            If no deduction of this name has a chart in the program.
+        ValueError
+            If the deduction has no checked Item family or the item does
+            not spell one of its values.
+        """
+        read = self._chart_item_readers[deduction]
+        return read(self._checked_module(), item)
 
     def _checked_module(self) -> QiecModule:
         """The checked module the Program's entry points live in.
@@ -173,7 +215,11 @@ class Program(nn.Module):
 
         The invocation is the one ``qvr run`` and the REPL's ``:run``
         make, through [`invoke_entry`][quivers.qiec.entries.invoke_entry],
-        with the same validation, providers, trace, and error codes.
+        with the same validation, providers, trace, and error codes. A
+        value of a signature's sort family is a structural
+        [`Term`][quivers.structural.Term] on this side: a term given for a
+        family parameter is converted to the family's value, and a family
+        value returned is converted back to a term.
 
         Parameters
         ----------
@@ -205,17 +251,19 @@ class Program(nn.Module):
             module, and otherwise as
             [`invoke_entry`][quivers.qiec.entries.invoke_entry] raises.
         """
-        return invoke_entry(
-            self._checked_module(),
+        module = self._checked_module()
+        run = invoke_entry(
+            module,
             name,
-            arguments,
+            host_arguments(module, self, name, arguments),
             data=data,
             sites=sites,
             static_arguments=static_arguments,
-            runtime=structural_runtime_configuration(self._checked_module(), self),
+            runtime=structural_runtime_configuration(module, self),
             fuel=fuel,
             seed=seed,
         )
+        return run.with_(value=host_result(module, self, run.value))
 
     @property
     def morphism(self) -> Morphism | ContinuousMorphism | nn.Module | None:

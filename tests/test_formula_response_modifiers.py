@@ -129,8 +129,8 @@ def test_wiener_requires_decisions_and_uses_visible_compiler_owned_input_aliases
     from quivers.dsl import module_to_source, loads
 
     source = module_to_source(module)
-    assert "formula_decision : Tensor[Bool]([Resp])" in source
-    assert "formula_response : Tensor[Real]([Resp])" in source
+    assert "formula_decision : Bool[Fin Resp]" in source
+    assert "formula_response : Real[Fin Resp]" in source
     assert "let rt = formula_response * (2.0 * real(formula_decision) - 1.0)" in source
     assert "weights=formula_weights" in source
     loads(source)

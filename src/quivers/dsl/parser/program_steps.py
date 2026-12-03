@@ -7,7 +7,9 @@ from typing import Literal, cast
 from quivers.dsl.ast_nodes import (
     AxisSpec,
     CallStep,
+    LetExprLiteral,
     LetExprNode,
+    LetExprVar,
     LetStep,
     MarginalizeStep,
     MorphismParam,
@@ -17,18 +19,21 @@ from quivers.dsl.ast_nodes import (
     OptionName,
     ProgramParam,
     ProgramStep,
-    QiecCallComputation,
     ReturnStep,
     SampleStep,
     ScalarParam,
     ScoreStep,
 )
-from quivers.dsl.ast_nodes.program_steps import MODEL_BIND_OPERATIONS
+from quivers.dsl.ast_nodes.program_steps import MODEL_BIND_OPERATIONS, ApplyBinding
 from quivers.dsl.parser._helpers import _walk_draw_arg
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_let_arith, _walk_type
 from quivers.dsl.parser.options import _walk_option_block
-from quivers.dsl.parser.qiec import _walk_binding_head, _walk_computation, _walk_value
+from quivers.dsl.parser.qiec import (
+    _walk_binding_head,
+    _walk_call_computation,
+    _walk_value,
+)
 
 # ---------------------------------------------------------------------------
 # program step dispatch
@@ -74,7 +79,15 @@ def _walk_sample_step(t: _Tree, vid: str) -> SampleStep:
     args_vids = t.fields(vid, "args")
     args = tuple(_walk_draw_arg(t, av) for av in args_vids) if args_vids else None
     options_vid = t.field(vid, "options")
-    options = _walk_option_block(t, options_vid) if options_vid else ()
+    if operation in ("apply", "program"):
+        # The bracket block of an apply step or of a draw from a program
+        # binds the input labels of the definition or the program; it
+        # carries no draw options.
+        bindings = _walk_apply_bindings(t, options_vid) if options_vid else ()
+        options: tuple = ()
+    else:
+        bindings = ()
+        options = _walk_option_block(t, options_vid) if options_vid else ()
     axes = _extract_axes(options)
     return SampleStep(
         vars=vars_t,
@@ -87,9 +100,78 @@ def _walk_sample_step(t: _Tree, vid: str) -> SampleStep:
         index=index,
         axes=axes,
         options=options,
+        bindings=bindings,
         line=line,
         col=col,
     )
+
+
+def _walk_apply_bindings(t: _Tree, vid: str) -> tuple[ApplyBinding, ...]:
+    """Walk the bracket block of an apply step, a program draw, or a call.
+
+    Each entry ``label = value`` binds an input label of the applied
+    definition or the program to a name or a number; a bare ``label``
+    is the pun ``label = label``. The label is read as written, and the
+    value through the name view, so a pun whose name resolution renames
+    the name it reads keeps its label.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``option_block`` vertex.
+
+    Returns
+    -------
+    tuple[ApplyBinding, ...]
+        The bindings, in source order.
+
+    Raises
+    ------
+    ParseError
+        If a label is bound twice, or an entry's value is neither a name
+        nor a number.
+    """
+    bindings: list[ApplyBinding] = []
+    for entry in t.positional(vid):
+        if t.kind(entry) != "option_entry":
+            continue
+        key = t.field(entry, "key")
+        if key is None:
+            raise ParseError(f"option_entry missing key at {entry}")
+        consts = t.consts(key)
+        label = t.source[int(consts["start-byte"]) : int(consts["end-byte"])].decode(
+            "utf-8"
+        )
+        line, col = t.line_col(entry)
+        if any(binding.label == label for binding in bindings):
+            raise ParseError(
+                f"line {line}, column {col}: the step binds {label!r} twice"
+            )
+        value_vid = t.field(entry, "value")
+        value: LetExprNode
+        if value_vid is None:
+            value = LetExprVar(name=t.text(key), line=line, col=col)
+        elif t.kind(value_vid) == "identifier":
+            value = LetExprVar(name=t.text(value_vid), line=line, col=col)
+        elif t.kind(value_vid) == "signed_number":
+            text = t.text(value_vid)
+            integral = all(character in "-0123456789" for character in text)
+            value = LetExprLiteral(
+                value=int(text) if integral else float(text),
+                integral=integral,
+                line=line,
+                col=col,
+            )
+        else:
+            raise ParseError(
+                f"line {line}, column {col}: the binding {label!r} is "
+                f"bound to {t.text(value_vid)!r}; bind a name or a number, and "
+                f"compute any other value with a `let` before the step"
+            )
+        bindings.append(ApplyBinding(label=label, value=value, line=line, col=col))
+    return tuple(bindings)
 
 
 def _extract_axes(options: tuple):
@@ -253,10 +335,13 @@ def _walk_let_step(t: _Tree, vid: str) -> LetStep:
 def _walk_call_step(t: _Tree, vid: str) -> CallStep:
     line, col = t.line_col(vid)
     binder, call_vid = _walk_binding_head(t, vid, "call")
-    call = _walk_computation(t, call_vid)
-    if not isinstance(call, QiecCallComputation):
+    if t.kind(call_vid) != "qiec_call_computation":
         raise ParseError(f"call_step binds a non-call at {vid}")
-    return CallStep(name=binder.name, call=call, line=line, col=col)
+    call = _walk_call_computation(t, call_vid)
+    # The call's bracket block binds the called program's input labels.
+    bindings_vid = t.field(call_vid, "bindings")
+    bindings = _walk_apply_bindings(t, bindings_vid) if bindings_vid else ()
+    return CallStep(name=binder.name, call=call, bindings=bindings, line=line, col=col)
 
 
 def _walk_score_step(t: _Tree, vid: str) -> ScoreStep:

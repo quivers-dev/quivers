@@ -11,7 +11,9 @@ The package re-exports every public name of its modules:
 - `morphisms`: the `Morphism` hierarchy and its factory functions;
 - `elimination`: plans of contractions by variable elimination;
 - `wiring`: einsum wiring rules for contractions;
-- `tensor_ops`: noisy-OR contraction and componentwise lifting.
+- `tensor_ops`: noisy-OR contraction and componentwise lifting;
+- `exact`: tensors of exact rationals, and the operations they admit;
+- `rationals`: the field of rationals as an exact algebra.
 """
 
 from quivers.core._util import (
@@ -241,6 +243,22 @@ from quivers.core.carriers import (
     SecondOrderExpectationSemiring,
 )
 from quivers.core.signed_log import SignedLogDualSemiring
+from quivers.core.exact import (
+    NOMINAL_DTYPE,
+    NOT_CLOSED,
+    Entries,
+    ExactInput,
+    ExactScalar,
+    HostRational,
+    InexactOperation,
+    RationalTensor,
+    decimal_fraction,
+    entries_of,
+    exact_scalar,
+    exact_value,
+    rational,
+)
+from quivers.core.rationals import RATIONAL, RationalAlgebra, as_rational
 from quivers.core.spanning import (
     DirectedTrees,
     directed_tree,
@@ -469,4 +487,21 @@ __all__ = [
     "directed_tree",
     "tree_marginals",
     "tree_partition",
+    # exact rationals
+    "NOMINAL_DTYPE",
+    "NOT_CLOSED",
+    "Entries",
+    "ExactInput",
+    "ExactScalar",
+    "HostRational",
+    "InexactOperation",
+    "RationalTensor",
+    "decimal_fraction",
+    "entries_of",
+    "exact_scalar",
+    "exact_value",
+    "rational",
+    "RATIONAL",
+    "RationalAlgebra",
+    "as_rational",
 ]

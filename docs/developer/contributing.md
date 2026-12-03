@@ -424,15 +424,23 @@ exercises the installed native/reference runtimes, dependent input binding,
 exact integer literals, normalized count scores and gradients, and count
 representation limits. It also checks every bundled migration parser.
 
-`tests/test_doc_blocks.py` compiles every `qvr` block under `docs/` and in `README.md`, and runs
-every Python block under `docs/tutorials/`. Outside tutorials, `<!-- python: run -->`
+`tests/test_doc_blocks.py` compiles every Markdown document under `docs/` and `README.md` as the
+modules it contains ([`document_units`][quivers.literate.documents.document_units]), checks the
+prose references and woven results of every literate `.qvr.md` page, and runs every Python block
+under `docs/tutorials/`. Outside tutorials, `<!-- python: run -->`
 opts a Python block into execution, including API pages, guides, and `README.md`.
 Blocks in the same file share an execution namespace in document order. An HTML
 comment on the line before a fence chooses the mode:
-`<!-- compile: false -->` and `<!-- python: skip -->` exclude a block,
-`<!-- compile: cumulative -->` joins it to the earlier cumulative blocks of the file, and
-`<!-- compile: qiec -->` lowers it through QIEC as well. A change to a documented behavior thus
-changes its documentation in the same commit.
+`<!-- compile: cumulative -->` joins it to the document's module of cumulative blocks (every
+unmarked block of a `.qvr.md` page is part of that module), an unmarked block of an ordinary page
+is a module of its own, `<!-- compile: qiec -->` lowers a block through QIEC as well,
+`<!-- compile: file PATH -->` makes it a file of the document's package,
+`<!-- compile: refused "TEXT" -->` requires the compiler to refuse it with that text, and
+`<!-- python: skip -->` excludes a Python block. A QVR block that cannot be any of these is
+marked `<!-- compile: false, because REASON -->`, and the gate refuses the marker without a
+reason. The ```` ```qvr example ```` fences of a `.qvr.md` page run as its tests. A diagnostic
+names the document's line. A change to a documented behavior thus changes its documentation in
+the same commit.
 
 ## Commits and pull requests
 
@@ -452,8 +460,10 @@ Grammar changes prepare their untagged HEAD snapshots during development.
 Use `python grammars/qvr/vcs/build_schemas.py --revision HEAD` to append the
 current schema without rebuilding tagged history. Historical schema identities
 and `SCHEMA_COMMITS` entries are immutable; a feature branch must not reset them.
-The [migration guide](../guides/migration.md#maintaining-the-migration-chain)
-describes that preparation and the later tagged historical snapshots.
+[Changing the QVR language](language-changes.md) gives the whole procedure for a
+language change, and the
+[migration guide](../guides/migration.md#maintaining-the-migration-chain) describes the
+migration chain it extends.
 
 ## Questions and Issues
 

@@ -2,92 +2,34 @@
 
 ## Overview
 
-Combinatory Categorial Grammar (CCG) is expressed as an agenda-based [weighted deduction](../guides/deduction.md) whose items are chart spans `span(I, J, X)` (token range `[I, J)` carrying category `X`). Steedman's combinators, forward and backward application, harmonic composition, and crossed composition [@steedman2000syntactic], each become one sequent rule. The lexicon is chosen so that each of the six rules is needed by at least one sentence, and removing each rule in turn tests its contribution. The [semiring](https://ncatlab.org/nlab/show/rig) is `LogProb`, so inside scores flow as differentiable tensors back to the learnable rule and lexicon weights.
+Combinatory Categorial Grammar (CCG) is expressed as an agenda-based [weighted deduction](../guides/deduction.md) whose items are chart spans `span(I, J, X)` (token range `[I, J)` carrying category `X`). Steedman's combinators, forward and backward application, harmonic composition, and crossed composition [@steedman2000syntactic], are not written in the grammar: the standard library's module [`std.grammar.ccg`](../reference/stdlib/grammar/ccg.qvr.md) declares them as [deduction signatures](../reference/qvr/composable-deductions.md), and the grammar extends the ones it uses. The example is a package of three modules: one declares the fragment's categories, one its lexicon, and the root module composes them with the library's combinators into a learnable deduction. The lexicon is chosen so that each of the six combinators is needed by at least one sentence, and removing each rule in turn tests its contribution. The [semiring](https://ncatlab.org/nlab/show/rig) is the log semiring, so inside scores flow as differentiable tensors back to the learnable lexicon weights.
 
 The categories use Steedman notation: `Fwd(X, Y)` denotes `X/Y` and `Bwd(X, Y)` denotes `X\Y`, with the result first in both [@steedman2000syntactic].
 
 ## QVR source
 
+The package's manifest names it and exposes its root module:
+
+```toml
+--8<-- "docs/examples/source/ccg/qvr.toml"
+```
+
+`ccg.english` adds the fragment's atoms to the library's categorial core:
+
 ```qvr
-# Weighted Combinatory Categorial Grammar
-#
-# A learnable weighted CCG parser declared as an agenda-based
-# weighted deduction over chart items. Categories carry slash
-# constructors Fwd(X, Y) = X/Y and Bwd(X, Y) = X\Y (result first,
-# slash direction marking where the argument is sought); chart
-# items are span(I, J, X) triples; the semiring is LogProb for
-# differentiable inside scores.
-#
-# Deduction (Steedman's combinators):
-#
-#   fwd_app    : X/Y, Y       |- X           forward application
-#   bwd_app    : Y,   X\Y     |- X           backward application
-#   fwd_comp   : X/Y, Y/Z     |- X/Z         forward composition
-#   bwd_comp   : Y\Z, X\Y     |- X\Z         backward composition
-#   fwd_xcomp  : X/Y, Y\Z     |- X\Z         forward crossed composition
-#   bwd_xcomp  : Y/Z, X\Y     |- X/Z         backward crossed composition
-#
-# Each combinator is needed by one sentence of the lexicon below:
-#
-#   the cat sleeps                  application only
-#   the dog whom Mary saw sleeps    fwd_comp: Mary : S/(S\NP) with
-#                                   saw : (S\NP)/NP gives S/NP
-#   the cat that sleeps today purrs bwd_comp: sleeps : S\NP with
-#                                   today : S\S gives S\NP
-#   Mary probably sleeps            fwd_xcomp: probably : S/S with
-#                                   sleeps : S\NP gives S\NP
-#   Mary saw yesterday the cat      bwd_xcomp: saw : (S\NP)/NP with
-#                                   yesterday : (S\NP)\(S\NP)
-#                                   gives (S\NP)/NP
-#
-# Application and harmonic composition are theorems of the
-# Lambek calculus, whose models are biclosed monoidal categories:
-# the slashes are the two internal homs, application is
-# evaluation, and harmonic composition is composition of internal
-# homs. The crossed rules are not Lambek theorems; they hold only
-# once the tensor is symmetric, as in the commutative calculus LP.
-# The full rule set is thus an extension of the Lambek fragment
-# rather than the internal language of a biclosed monoidal
-# category.
+--8<-- "docs/examples/source/ccg/ccg/english.qvr"
+```
 
-object Term : FinSet 16
+`ccg.lexicon` is a [lexicon module](../reference/qvr/composable-deductions.md#deduction-signatures-and-lexicon-modules) typed against that signature:
 
-object LogWeight : Real 1
+```qvr
+--8<-- "docs/examples/source/ccg/ccg/lexicon.qvr"
+```
 
-deduction CCG : Term -> Term [semiring=LogProb, start=S, depth=6]
-    atoms NP, S, N, Fwd, Bwd, span, the, cat, dog, mary, saw, sleeps, purrs, whom, that, probably, today, yesterday
-    rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
-    rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]
-    rule fwd_comp : span(I, K, Fwd(X, Y)), span(K, J, Fwd(Y, Z)) |- span(I, J, Fwd(X, Z)) #[learnable]
-    rule bwd_comp : span(I, K, Bwd(Y, Z)), span(K, J, Bwd(X, Y)) |- span(I, J, Bwd(X, Z)) #[learnable]
-    rule fwd_xcomp : span(I, K, Fwd(X, Y)), span(K, J, Bwd(Y, Z)) |- span(I, J, Bwd(X, Z)) #[learnable]
-    rule bwd_xcomp : span(I, K, Fwd(Y, Z)), span(K, J, Bwd(X, Y)) |- span(I, J, Fwd(X, Z)) #[learnable]
-    lexicon
-        "the" : Fwd(NP, N) = the #[learnable]
-        "cat" : N = cat #[learnable]
-        "dog" : N = dog #[learnable]
-        "Mary" : NP = mary #[learnable]
-        "Mary" : Fwd(S, Bwd(S, NP)) = mary #[learnable]
-        "saw" : Fwd(Bwd(S, NP), NP) = saw #[learnable]
-        "sleeps" : Bwd(S, NP) = sleeps #[learnable]
-        "purrs" : Bwd(S, NP) = purrs #[learnable]
-        "whom" : Fwd(Bwd(N, N), Fwd(S, NP)) = whom #[learnable]
-        "that" : Fwd(Bwd(N, N), Bwd(S, NP)) = that #[learnable]
-        "probably" : Fwd(S, S) = probably #[learnable]
-        "today" : Bwd(S, S) = today #[learnable]
-        "yesterday" : Bwd(Bwd(S, NP), Bwd(S, NP)) = yesterday #[learnable]
+The root module `ccg` composes the grammar and scores sentences with it:
 
-# The grammar's contribution to a probabilistic program: parsing an
-# observed sentence and scoring the chart's goal weight adds the
-# inside log-weight log Z(s), summed over every derivation of S, to
-# the program's log-joint. The program returns that one real number,
-# so its codomain is LogWeight : Real 1.
-program score_sentence : Term -> LogWeight
-    let chart = parse(CCG, sentence)
-    score log_Z = chart.goal_weight()
-    return log_Z
-
-export score_sentence
+```qvr
+--8<-- "docs/examples/source/ccg/ccg.qvr"
 ```
 
 ## Understanding the model
@@ -116,11 +58,11 @@ Unrestricted crossed composition also permits orders English does not: with
 the same lexicon, `the sleeps cat` parses, because backward crossed
 composition of `the : NP/N` with `sleeps : S\NP` yields `S/N`. Steedman
 restricts the crossed rules to particular categories for this reason. The
-deduction here keeps them unrestricted, and the enumeration below lists such
-strings among the grammatical ones.
+library's `CrossedComposition` keeps them unrestricted, and the enumeration
+below lists such strings among the grammatical ones.
 
-Rule weights score derivations. Alternatives leading to the same goal are
-combined by the chosen [semiring](../getting-started/concepts.md#3-an-algebra-chooses-how-weights-combine). Under `LogProb`, weights add along a
+Lexical weights score derivations. Alternatives leading to the same goal are
+combined by the chosen [semiring](../getting-started/concepts.md#3-an-algebra-chooses-how-weights-combine). In the log semiring, weights add along a
 single derivation and `logsumexp` combines alternatives. The goal weight
 $Z(s)$ is thus a sum of exponentiated derivation weights, not a probability.
 Over the finitely many strings of a fixed length $n$ it normalizes into the
@@ -130,29 +72,38 @@ recovers.
 
 ## Walkthrough
 
-`object Term : FinSet 16` declares a finite carrier for chart items. The concrete cardinality is irrelevant because the deduction reasons symbolically over constructor-tagged tuples, not over enumerated elements of `Term`.
+`ccg.english` imports `std.grammar.ccg` as `C`. Its signature `English` extends `C.Categorial`, which declares the sentence category `S`, the slash constructors `Fwd` and `Bwd`, and the chart-item constructor `span`, and adds the atoms `NP` and `N`. The meta computation `english_categories` returns the clauses that quote those two atoms as values of the library's family `C.Category`, built with the library's `C.atoms`.
 
-`atoms NAME, NAME, ...` lists every identifier the rules may match literally: category atoms (`NP`, `S`, `N`), slash constructors (`Fwd`, `Bwd`), the chart-item constructor (`span`), and the lexical logical-form constants. Identifiers not listed here that appear in a rule pattern are bound as wildcards. The convention is single uppercase letters (`X`, `Y`, `Z`, `I`, `J`, `K`).
+`ccg.lexicon` declares `lexicon Words for English`. Every category an entry names is checked against the atoms of `English` and the signatures it extends, so a misspelled atom is refused at the entry. The lexicon's own `atoms` line declares the logical-form constants its entries mean (`the`, `cat`, ...), and every entry carries `#[learnable]`: its log weight is a parameter the fit trains. `Mary` has two entries, the plain `NP` and the type-raised `S/(S\NP)` that forward composition needs, and the chart sums over both.
 
-Each `rule` is a sequent: premises on the left of `|-`, conclusion on the right. `Fwd(X, Y)` constructs the forward-slash category `X/Y`. `Bwd(X, Y)` constructs the backward-slash category `X\Y`, with the result first in both. Adjacent spans whose end / start indices agree fire whichever rule's pattern matches their categories. `Mary` has two lexical entries, the plain `NP` and the type-raised `S/(S\NP)` that forward composition needs. The chart sums over both.
+The root module's deduction `CCG` names its parts instead of restating them. `extends English, C.Composition[n <= 1]` takes the fragment's atoms and the library's application rules, together with every instance of its harmonic and crossed composition schemata whose degree `n` is at most one; `lexicon Words` takes the lexicon module's entries. The six rules that result are named after their schema and parameters:
 
-Every rule and lexical entry carries `#[learnable]`. A learnable rule's log-weight is keyed by the binding of its category variables, not by the span positions ([Weighted Deduction Fragment §2.1](../semantics/grammar.md#21-learnable-rule-weights-learnable)), and is allocated the first time that binding fires.
+| Rule | Sequent | Combinator |
+| --- | --- | --- |
+| `forward_application` | `X/Y, Y ⊢ X` | `>` |
+| `backward_application` | `Y, X\Y ⊢ X` | `<` |
+| `forward_harmonic_1_Fwd` | `X/Y, Y/Z ⊢ X/Z` | `B>` |
+| `backward_harmonic_1_Bwd` | `Y\Z, X\Y ⊢ X\Z` | `B<` |
+| `forward_crossed_1_Bwd` | `X/Y, Y\Z ⊢ X\Z` | `B×>` |
+| `backward_crossed_1_Fwd` | `Y/Z, X\Y ⊢ X/Z` | `B×<` |
 
-The header's option block sets the remaining knobs: the `semiring=LogProb` option selects log-space inside scores, the `start=S` option declares the goal category for a successful parse, and the `depth=6` option bounds the constructor depth of derived categories to keep the agenda finite.
+The library's rules carry no weight of their own. A CCG is lexicalized: what distinguishes one grammar from another is its lexicon, so the learned weights are the lexicon's, and a combinator's contribution to a derivation is the semiring's unit.
+
+Extending `C.Reified` makes the deduction reify its chart items as `C.Category` values: the signature quotes `S`, the two slashes, and an item as the category it spans, and the deduction supplies the clauses for the atoms it adds, its lexicon's included, by `deriving (Quote[C.Category via fragment_quote])`, where `fragment_quote` joins the clauses the two modules export. The compiler then generates `CCG.Item.quote`, the inclusion of the library's items into `CCG.Item`, and the property that quoting an included item gives the library's quotation of it, which `qvr test` checks. The deduction runs in the log semiring because its header names no instance.
 
 The `score_sentence` program connects the grammar to a probabilistic program: `parse(CCG, sentence)` runs the deduction on an observed sentence, and `score log_Z = chart.goal_weight()` adds $\log Z(s)$ to the program's log-joint. That is an unnormalized factor. The fit below divides by the length-$n$ total explicitly.
 
 ### DSL features
 
-- **`deduction Name : Dom -> Cod [options]` header plus indented body**: declares the agenda-based weighted deduction in a single construct. The header's option block sets the semiring, the start symbol, and the depth bound. The body provides the item algebra (via `atoms`), the rule set, and the lexicon that serves as the axiom source.
-- **`atoms NAME, NAME, ...`**: closes the constructor universe. Identifiers listed here match literally in rule patterns. Any identifier not listed is bound as a wildcard, with single uppercase letters (`X`, `Y`, `Z`, `I`, `J`, `K`) as the convention.
-- **Sequent rules**: arbitrary-arity premises on the left of `|-`, single conclusion on the right. Rules with one premise are unary chart rules, with two are binary, and so on.
-- **Slash constructors**: `Fwd(X, Y)` and `Bwd(X, Y)` are user-declared atoms, not built-in syntax. The combinators are ordinary rules over them.
+- **A package**: the directory's `qvr.toml` names the package and the module it exposes, and every module path starts with the package's name (`ccg.english` is `ccg/english.qvr`).
+- **`deduction signature`** and **`lexicon L for S`**: a grammar's categories and its words are separate modules, each checked on its own.
+- **`extends S, T[n <= 1]`**: a deduction takes the rules of library signatures, restricted to the schema instances it wants.
+- **`extends C.Reified` with `deriving (Quote[C.Category via q])`**: chart items reify as library values, with a generated naturality property.
 - **`parse(D, sentence)` in a program**: a program body can run a deduction and score its goal weight.
 
 ## Try it
 
-Every `#[learnable]` lexicon entry and every `#[learnable]` rule
+Every `#[learnable]` lexicon entry
 exposes a real `nn.Parameter` on the compiled
 [`DeductionSystem`](../api/stochastic/agenda.md#quivers.stochastic.agenda.DeductionSystem). The
 system is callable: `ded(sentence)` returns a
@@ -173,7 +124,7 @@ without the rule it is meant to exercise.
 import torch
 from quivers.dsl import load
 
-prog = load("docs/examples/source/ccg.qvr")
+prog = load("docs/examples/source/ccg/ccg.qvr")
 ded = prog.deductions["CCG"]
 
 
@@ -188,21 +139,22 @@ def without(system, rule_name):
 
 
 needs = {
-    "fwd_app": "the cat sleeps",
-    "bwd_app": "the cat sleeps",
-    "fwd_comp": "the dog whom Mary saw sleeps",
-    "bwd_comp": "the cat that sleeps today purrs",
-    "fwd_xcomp": "Mary probably sleeps",
-    "bwd_xcomp": "Mary saw yesterday the cat",
+    "forward_application": "the cat sleeps",
+    "backward_application": "the cat sleeps",
+    "forward_harmonic_1_Fwd": "the dog whom Mary saw sleeps",
+    "backward_harmonic_1_Bwd": "the cat that sleeps today purrs",
+    "forward_crossed_1_Bwd": "Mary probably sleeps",
+    "backward_crossed_1_Fwd": "Mary saw yesterday the cat",
 }
+assert set(needs) == {rule.name for rule in ded.rules}
 for rule_name, sentence in needs.items():
     assert parses(ded, sentence), sentence
     assert not parses(without(ded, rule_name), sentence), (rule_name, sentence)
-    print(f"{rule_name:9s} is needed for {sentence!r}")
+    print(f"{rule_name:24s} is needed for {sentence!r}")
 
 # Unrestricted backward crossed composition scrambles the noun phrase.
 assert parses(ded, "the sleeps cat")
-assert not parses(without(ded, "bwd_xcomp"), "the sleeps cat")
+assert not parses(without(ded, "backward_crossed_1_Fwd"), "the sleeps cat")
 ```
 
 ### Recovering a length-conditional distribution
@@ -226,8 +178,8 @@ VOCAB = [
     "the", "cat", "dog", "Mary", "saw", "sleeps", "purrs",
     "whom", "that", "probably", "today", "yesterday",
 ]
-truth = load("docs/examples/source/ccg.qvr").deductions["CCG"]
-model = load("docs/examples/source/ccg.qvr").deductions["CCG"]
+truth = load("docs/examples/source/ccg/ccg.qvr").deductions["CCG"]
+model = load("docs/examples/source/ccg/ccg.qvr").deductions["CCG"]
 
 strings = [
     list(words)
@@ -292,8 +244,8 @@ mass along one derivation, so the check is on the distribution over strings.
 
 ## Categorical perspective
 
-Application and harmonic composition are theorems of the [Lambek calculus](https://doi.org/10.2307/2310058) [@lambek1958mathematics], whose models are [biclosed monoidal categories](https://ncatlab.org/nlab/show/closed+monoidal+category): `X/Y` and `X\Y` are internal function types accepting a `Y` on opposite sides. Application evaluates such a function at its argument, formally the [counit](https://ncatlab.org/nlab/show/adjunction) of a tensor-hom [adjunction](https://ncatlab.org/nlab/show/adjunction). Harmonic composition composes these internal functions. Crossed composition is not a Lambek theorem. It becomes derivable once the tensor is symmetric, as in the commutative calculus LP, which is also why it licenses `the sleeps cat`: a symmetric tensor forgets word order. The six rules thus extend the Lambek fragment rather than present the internal language of a biclosed monoidal category, and the implementation uses exactly the six sequent rules shown in the source.
+Application and harmonic composition are theorems of the [Lambek calculus](https://doi.org/10.2307/2310058) [@lambek1958mathematics], whose models are [biclosed monoidal categories](https://ncatlab.org/nlab/show/closed+monoidal+category): `X/Y` and `X\Y` are internal function types accepting a `Y` on opposite sides. Application evaluates such a function at its argument, formally the [counit](https://ncatlab.org/nlab/show/adjunction) of a tensor-hom [adjunction](https://ncatlab.org/nlab/show/adjunction). Harmonic composition composes these internal functions. Crossed composition is not a Lambek theorem. It becomes derivable once the tensor is symmetric, as in the commutative calculus LP, which is also why it licenses `the sleeps cat`: a symmetric tensor forgets word order. The six rules thus extend the Lambek fragment rather than present the internal language of a biclosed monoidal category. The library draws the same line: `std.grammar.lambek`'s signature `Associative` extends `HarmonicComposition` alone, so a grammar written over it is a sound fragment of the Lambek calculus.
 
 ## Semiring selection
 
-The choice of semiring affects the parser's behavior: `LogProb` accumulates inside log-weights (numerically stable, differentiable). `Viterbi` returns the highest-weight derivation. `Counting` counts distinct derivations. `Boolean` checks membership without weights. The same deduction block serves all four objectives via the `semiring` option.
+The choice of semiring affects the parser's behavior: `LogProb`, the default, accumulates inside log-weights (numerically stable, differentiable). `Viterbi` returns the highest-weight derivation. `Counting` counts distinct derivations. `Boolean` checks membership without weights. The same deduction serves all four objectives through its header parameter, `deduction CCG[S = std.semiring.Counting]`, which names an [instance](../reference/qvr/semirings.md) of `std.semiring`.

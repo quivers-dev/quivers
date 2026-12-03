@@ -2,7 +2,7 @@ object Vowel : FinSet 4
 object Prototype : FinSet 3
 object Result : Real 1
 
-program vowel_inventory(formants : Tensor[Real]([Vowel, 2]), centers : Tensor[Real]([Prototype, 2]), membership : Tensor[Bool]([Vowel])) : Vowel -> Result
+program vowel_inventory(formants : Real[Fin Vowel, Fin 2], centers : Real[Fin Prototype, Fin 2], membership : Bool[Fin Vowel]) : Vowel -> Result
     let log_scale <- sample Normal(loc=0.0, scale=0.5)
     let features = map(formants, x -> map(centers, center -> exp(log_scale - 0.5 * sum((x - center) * (x - center)))))
     score inventory_mass = dpp_log_prob(features, membership)

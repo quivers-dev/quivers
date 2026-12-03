@@ -37,7 +37,7 @@ SOURCE = """\
 object Token : FinSet 8
 object Result : Real 1
 
-deduction Guarded : Token -> Token [semiring=LogProb, start=S, normalize=lhs]
+deduction Guarded : Token -> Token [start=S, normalize=lhs]
     atoms span, A, S, word
     rule grow : span(I, K, A), span(K, J, A) |- span(I, J, A)
     rule first : span(I, K, A), span(K, J, A) |- span(I, J, S) #[guard=forward]
@@ -57,11 +57,11 @@ define forward(i : Int, k : Int, j : Int) : Bool !{} =
 define never(i : Int, k : Int, j : Int) : Bool !{} =
     return i > j
 
-define mass(rows : Guarded__Outcomes) : Real !{} =
+define mass(rows : Guarded.Outcomes) : Real !{} =
     case rows motive => Real
-        Guarded__outcome_end =>
+        Guarded.outcome_end =>
             return 0.0
-        Guarded__outcome_entry(key, weight, tail) =>
+        Guarded.outcome_entry(key, weight, tail) =>
             return exp(weight)
 
 program scalar : Token -> Result
@@ -213,7 +213,7 @@ define both(i : Int, k : Int, j : Int) : Bool !{} =
             logits_s.add_(0.2 * expected_gradient[1])
 
 
-def test_guarded_presentation_survives_schema_and_refuses_legacy_runtime(compiled):
+def test_guarded_presentation_survives_schema_and_runs_on_the_agenda(compiled):
     compiler = Compiler(parse(SOURCE + "\nexport scalar\n"))
     compiler.compile()
     schema = extract_deduction_schema(compiler)
@@ -227,12 +227,22 @@ def test_guarded_presentation_survives_schema_and_refuses_legacy_runtime(compile
         "1:K",
         "2:J",
     }
+    # The agenda evaluates each guard when its rule fires, so its goal
+    # weight is the reference machine's, and the goal's only hyperedges are
+    # the two guarded rules at the split the guard admits.
     deduction = compiled.deductions["Guarded"]
     for sentence in (("x", "x", "x"), ("missing",)):
-        with pytest.raises(
-            ValueError, match="rule guards require checked QVR execution"
-        ):
-            deduction.run(sentence)
+        chart = deduction(list(sentence))
+        expected = run_deduction(compiled.qiec, "Guarded", tokens=sentence).weight
+        assert float(chart.goal_weight().detach()) == pytest.approx(
+            float(expected), abs=1e-6
+        )
+    chart = deduction(["x", "x", "x"])
+    (goal,) = (item for item, _ in chart.goal_items)
+    left, right = ("span", 0, 1, ("atom", "A")), ("span", 1, 3, ("atom", "A"))
+    assert sorted(
+        (rule, tuple(premises)) for _, rule, premises in chart.derivations(goal)
+    ) == [("first", (left, right)), ("second", (left, right))]
 
 
 def test_guard_binding_refuses_a_different_body_with_the_same_identity(compiled):
@@ -367,7 +377,7 @@ def test_unsupported_guard_evaluation_fails_the_query():
 CHART = """\
 object Term : FinSet 2
 
-deduction Chart : Term -> Term [semiring=LogProb, start=S]
+deduction Chart : Term -> Term [start=S]
     atoms A, B, S
     rule keep : A |- S #[guard=admit]
     rule skip : B |- S #[guard=deny,weight=unreachable]

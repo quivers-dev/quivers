@@ -18,7 +18,7 @@ def _matrix_program(rows, cols):
 object R : FinSet {rows}
 object C : FinSet {cols}
 object Out : Real 1
-program p(loc:Tensor[Real]([R,C]), U:Tensor[Real]([R,R]), V:Tensor[Real]([C,C])) : Plate -> Out
+program p(loc:Real[Fin R, Fin C], U:Real[Fin R, Fin R], V:Real[Fin C, Fin C]) : Plate -> Out
     let M : Plate <- sample MatrixNormal(loc=loc,row_covariance=U,col_covariance=V) [over=[R,C]]
     return M
 export p

@@ -22,6 +22,8 @@ The numbered chapters then explain the modeling and inference components.
 12. **[Tree autoencoders](qvr/12-structural-autoencoders.md)**. Autoencoders over typed terms, attachments, and gradients through a run of the loss.
 13. **[Check, inspect, and transpile a module](qvr/13-release-workflow.md)**. Target checks, entry points, traces, the language server, and transpiling before a release.
 14. **[Exact Bayes with finite collection expressions](qvr/14-collection-programs.md)**. `traverse`, `map`, and `logsumexp_over` in a posterior computed by enumeration.
+15. **[Object languages](qvr/15-object-languages.qvr.md)**. A typed lambda calculus with binding, a generated normalizer, a typing judgment, notation, and a derived translation, tested by exact normal forms.
+16. **[Composing a grammar](qvr/16-grammar-composition.md)**. A categorial grammar assembled from a core, lexicon modules, and a polymorphic entry, read by generic code and specialized to semirings.
 
 
 ## Python track

@@ -1,0 +1,21 @@
+import rsa.literal (literal_listener)
+
+#! Speaker utility, equation (35).
+export define utterance_utility(listeners : Real[Fin 3, Fin 2], costs : Real[Fin 3], world : Int, utterance : Int, alpha : Real) : Real !{} =
+    let listener = listeners[utterance]
+    return alpha * (log(listener[world]) - costs[utterance])
+
+export define speaker_at_world(listeners : Real[Fin 3, Fin 2], costs : Real[Fin 3], world : Int, alpha : Real) : Real[Fin 3] !{} =
+    let utilities <- traverse(
+        [0, 1, 2],
+        utterance -> utterance_utility(listeners, costs, world, utterance, alpha),
+    )
+    let log_normalizer = logsumexp_over(utilities, utility -> utility)
+    return map(utilities, utility -> exp(utility - log_normalizer))
+
+export define pragmatic_speaker(some_meaning : Real[Fin 2], all_meaning : Real[Fin 2], world_prior : Real[Fin 2], alpha : Real) : Real[Fin 2, Fin 3] !{} =
+    let meanings = [some_meaning, all_meaning, [1.0, 1.0]]
+    let costs = [1.0, 1.0, 5.0]
+    let listeners <- traverse(meanings, meaning -> literal_listener(meaning, world_prior))
+    let speaker <- traverse([0, 1], world -> speaker_at_world(listeners, costs, world, alpha))
+    return speaker

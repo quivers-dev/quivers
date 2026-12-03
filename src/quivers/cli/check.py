@@ -3,16 +3,24 @@
 Implementation
 --------------
 
-For each input file:
+Each input is a ``.qvr`` file or a dotted module path resolved below the
+``--root`` directories. For each:
 
-1. ``parse(source)`` is invoked; ``ParseError`` produces a
-   ``code="parse"`` diagnostic.
+1. The module graph it roots is loaded and interpreted into one flat
+   program (`quivers.dsl.modules`); ``ParseError`` produces a
+   ``code="parse"`` diagnostic and a refused import or name a diagnostic
+   with the module system's code (``module-cycle``, ``name-private``...).
 2. ``Compiler(module).compile()`` is invoked; ``CompileError``
    produces a ``code="compile"`` diagnostic.
 3. The constraint solver in [`quivers.dsl.constraints`][quivers.dsl.constraints] walks the
    parsed AST for residuated-universe and effect-typed-application
    well-formedness violations; each emits a ``code="residuated_constraint"``
    or ``code="effect_constraint"`` diagnostic.
+
+4. Every typed hole of the checked module is reported as a ``note`` with
+   code ``qiec-hole``: a type hole as ``?A : Type``, and a value hole with
+   its goal type and the bindings in scope where it stands. Notes are not
+   errors, so a module with holes checks.
 
 Successful files emit no diagnostics; on success the human-readable
 mode prints ``"OK file.qvr"``.
@@ -34,11 +42,19 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers.cli._targets import interpret_target, parse_target
+from quivers.dsl.deduction_conservativity import extension_notes
 from quivers.dsl import (
+    CompileError,
     ParseError,
+    check_module_language,
     non_qiec_projection,
-    parse,
 )
+from quivers.dsl._hole_elaboration import surface_holes
+from quivers.dsl.ast_nodes import Module
+from quivers.dsl.ast_nodes.holes import QiecTypeHole
+from quivers.dsl.modules import FlatProgram, ModuleError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.compiler._validate import validate_family_arg_shapes
 from quivers.dsl.constraints import check_constraints
 from quivers.dsl.qiec_tooling import (
@@ -46,6 +62,9 @@ from quivers.dsl.qiec_tooling import (
     qiec_module_name,
     target_diagnostics,
 )
+from quivers.qiec.goals import hole_goals, type_hole_names
+from quivers.qiec.module import QiecModule
+from quivers.qiec.names import split_module
 
 type CheckSeverity = Literal["error", "warning", "note"]
 """The severity of a `CheckDiagnostic`."""
@@ -96,8 +115,166 @@ def _normalize_severity(value: str) -> CheckSeverity:
     raise ValueError(f"unknown severity {value!r}")
 
 
-def check_file(path: Path, *, target: str | None = None) -> list[CheckDiagnostic]:
-    """Parse, constraint-check, and compile one ``.qvr`` file.
+def _located(flat: FlatProgram, diagnostic: CheckDiagnostic) -> CheckDiagnostic:
+    """Point a diagnostic of the flat program at its module's file and line.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The program the diagnostic is about.
+    diagnostic : CheckDiagnostic
+        A diagnostic whose line is a flat-program line.
+
+    Returns
+    -------
+    CheckDiagnostic
+        The diagnostic at the file and line the flat line comes from; a
+        root-module line keeps its file and line.
+    """
+    location = flat.source_map.locate(diagnostic.line, diagnostic.col)
+    if location is None or flat.source_map.module_at(diagnostic.line) == flat.root:
+        return diagnostic
+    return diagnostic.with_(file=location.file, line=location.line)
+
+
+def hole_notes(
+    qiec_module: QiecModule, module: Module, file: str
+) -> list[CheckDiagnostic]:
+    """Report every typed hole of a checked module as a goal.
+
+    A module with holes checks; what its author needs back is each hole's
+    goal type and the bindings in scope there, which these notes carry.
+
+    Parameters
+    ----------
+    qiec_module : QiecModule
+        The checked module.
+    module : Module
+        The parsed source, which locates type holes.
+    file : str
+        The checked file, named in each note.
+
+    Returns
+    -------
+    list[CheckDiagnostic]
+        One ``qiec-hole`` note per type hole and per value hole occurrence.
+    """
+    notes: list[CheckDiagnostic] = []
+    written = [
+        hole
+        for hole in surface_holes(module.statements)
+        if isinstance(hole, QiecTypeHole)
+    ]
+    for name in type_hole_names(qiec_module):
+        local = split_module(name)[1]
+        site = next(
+            (hole for hole in written if split_module(hole.name)[1] == local), None
+        )
+        notes.append(
+            CheckDiagnostic(
+                file=file,
+                line=site.line if site is not None else 0,
+                col=site.col if site is not None else 0,
+                severity="note",
+                code="qiec-hole",
+                message=f"type hole ?{name} : Type",
+            )
+        )
+    for goal in hole_goals(qiec_module):
+        notes.append(
+            CheckDiagnostic(
+                file=file,
+                line=goal.origin.line or 0,
+                col=goal.origin.column or 0,
+                severity="note",
+                code="qiec-hole",
+                message=f"goal {goal.render()} in {goal.declaration}",
+            )
+        )
+    return notes
+
+
+def _generic_hole_notes(
+    flat: FlatProgram, path: Path | str, reported: list[CheckDiagnostic]
+) -> list[CheckDiagnostic]:
+    """Report the holes of generic code that no application instantiates.
+
+    A functor's body is in the checking program, checked once at its
+    parameters' signatures, whether or not the run-time program applies
+    it; its holes are reported from there.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    path : Path | str
+        The checked file.
+    reported : list[CheckDiagnostic]
+        The diagnostics already reported, whose hole notes are not repeated.
+
+    Returns
+    -------
+    list[CheckDiagnostic]
+        One ``qiec-hole`` note per hole of the checking program not already
+        reported, or one error when the checking program does not check.
+    """
+    if flat.checking is None:
+        return []
+    try:
+        checking = check_module_language(
+            flat, module_name=qiec_module_name(path), file_path=str(path)
+        )
+    except ModuleError as error:
+        location = error.diagnostic.location
+        return [
+            CheckDiagnostic(
+                file=location.file,
+                line=location.line,
+                col=location.column,
+                severity="error",
+                code=error.code,
+                message=error.diagnostic.message,
+            )
+        ]
+    except QiecDiagnosticError as error:
+        return [
+            CheckDiagnostic(
+                file=str(path),
+                line=error.line or 0,
+                col=error.column or 0,
+                severity="error",
+                code=error.code,
+                message=error.message,
+            )
+        ]
+    except CompileError as error:
+        return [
+            CheckDiagnostic(
+                file=str(path),
+                line=error.line,
+                col=error.col,
+                severity="error",
+                code="compile",
+                message=str(error),
+            )
+        ]
+    if checking is None:
+        return []
+    seen = {(note.line, note.col) for note in reported if note.code == "qiec-hole"}
+    return [
+        note
+        for note in hole_notes(checking, flat.checking, str(path))
+        if note.message.startswith("goal ") and (note.line, note.col) not in seen
+    ]
+
+
+def check_file(
+    path: Path | str,
+    *,
+    target: str | None = None,
+    roots: tuple[Path, ...] | None = None,
+) -> list[CheckDiagnostic]:
+    """Parse, resolve, constraint-check, and compile one module and its imports.
 
     This is the per-file pipeline behind ``qvr check``. It reports
     failures as diagnostics rather than raising, so an unreadable file
@@ -105,11 +282,16 @@ def check_file(path: Path, *, target: str | None = None) -> list[CheckDiagnostic
 
     Parameters
     ----------
-    path : Path
-        The ``.qvr`` file to check.
+    path : Path | str
+        The ``.qvr`` file to check, or a dotted module path below
+        ``roots``.
     target : str or None
         A transpile target whose missing capabilities are also
         reported, as ``qvr check --target`` does; ``None`` for none.
+    roots : tuple[Path, ...] | None
+        The directories module paths are relative to; for a file, its
+        own directory when omitted, and for a module path the working
+        directory.
 
     Returns
     -------
@@ -117,9 +299,11 @@ def check_file(path: Path, *, target: str | None = None) -> list[CheckDiagnostic
         Every diagnostic the file produces, empty when it checks
         cleanly.
     """
+    program = parse_target(str(path))
+    diags: list[CheckDiagnostic] = []
     try:
-        source = path.read_bytes()
-    except OSError as e:
+        flat = interpret_target(program, roots)
+    except (OSError, ValueError) as e:
         return [
             CheckDiagnostic(
                 file=str(path),
@@ -130,11 +314,6 @@ def check_file(path: Path, *, target: str | None = None) -> list[CheckDiagnostic
                 message=f"could not read file: {e}",
             )
         ]
-
-    diags: list[CheckDiagnostic] = []
-
-    try:
-        module = parse(source, file_path=str(path))
     except ParseError as e:
         match = _PARSE_POSITION.search(str(e))
         line = int(match.group(1)) if match is not None else 0
@@ -150,6 +329,57 @@ def check_file(path: Path, *, target: str | None = None) -> list[CheckDiagnostic
             )
         )
         return diags
+    except ModuleError as e:
+        location = e.diagnostic.location
+        suggestions = e.diagnostic.suggestions
+        hint = (
+            "; did you mean " + " or ".join(repr(name) for name in suggestions) + "?"
+            if suggestions
+            else ""
+        )
+        return [
+            CheckDiagnostic(
+                file=location.file,
+                line=location.line,
+                col=location.column,
+                severity="error",
+                code=e.code,
+                message=e.diagnostic.message + hint,
+            )
+        ]
+    try:
+        check_module_language(
+            flat, module_name=qiec_module_name(path), file_path=str(path)
+        )
+    except ModuleError as e:
+        location = e.diagnostic.location
+        return [
+            CheckDiagnostic(
+                file=location.file,
+                line=location.line,
+                col=location.column,
+                severity="error",
+                code=e.code,
+                message=e.diagnostic.message,
+            )
+        ]
+    except (CompileError, QiecDiagnosticError) as e:
+        line = e.line
+        col = e.column if isinstance(e, QiecDiagnosticError) else e.col
+        return [
+            _located(
+                flat,
+                CheckDiagnostic(
+                    file=str(path),
+                    line=line,
+                    col=col,
+                    severity="error",
+                    code="compile" if isinstance(e, CompileError) else e.code,
+                    message=str(e),
+                ),
+            )
+        ]
+    module = flat.module
 
     compiler_module = non_qiec_projection(module)
     # Constraint solver runs before compile so users see structural
@@ -220,6 +450,27 @@ def check_file(path: Path, *, target: str | None = None) -> list[CheckDiagnostic
             )
         )
 
+    if analysis.qiec_module is not None:
+        diags.extend(hole_notes(analysis.qiec_module, module, str(path)))
+    diags.extend(_generic_hole_notes(flat, path, diags))
+    if analysis.compile_error is None:
+        diags.extend(
+            CheckDiagnostic(
+                file=str(path),
+                line=verdict.line,
+                col=verdict.col,
+                severity="note",
+                code="deduction-extension",
+                message=(
+                    f"deduction {verdict.deduction} extends {verdict.signature}: "
+                    f"{verdict.classification}, since {verdict.reason}; results of "
+                    f"generic code over {verdict.signature} hold for "
+                    f"{verdict.signature} only"
+                ),
+            )
+            for verdict in extension_notes(module)
+        )
+
     if target is not None and analysis.qiec_module is not None:
         diags.extend(
             CheckDiagnostic(
@@ -233,7 +484,7 @@ def check_file(path: Path, *, target: str | None = None) -> list[CheckDiagnostic
             for diagnostic in target_diagnostics(analysis.qiec_module, module, target)
         )
 
-    return diags
+    return [_located(flat, diagnostic) for diagnostic in diags]
 
 
 def main(
@@ -241,17 +492,22 @@ def main(
     *,
     json_output: bool = False,
     target: str | None = None,
+    roots: tuple[Path, ...] | None = None,
 ) -> int:
     """Run ``qvr check`` on a list of paths.
 
     Parameters
     ----------
     files : list of str
-        Paths to ``.qvr`` files.
+        ``.qvr`` files or dotted module paths.
     json_output : bool
         When True, emit a single JSON document on stdout containing
         the full diagnostic list. When False (default), emit
         human-readable lines.
+    target : str | None
+        A transpile target whose missing capabilities are also reported.
+    roots : tuple[Path, ...] | None
+        The directories module paths are relative to.
 
     Returns
     -------
@@ -261,7 +517,7 @@ def main(
     paths = [Path(f) for f in files]
     all_diags: list[CheckDiagnostic] = []
     for p in paths:
-        all_diags.extend(check_file(p, target=target))
+        all_diags.extend(check_file(p, target=target, roots=roots))
 
     has_error = any(d.severity == "error" for d in all_diags)
 
@@ -291,4 +547,4 @@ def main(
     return 1 if has_error else 0
 
 
-__all__ = ["CheckDiagnostic", "CheckSeverity", "check_file"]
+__all__ = ["CheckDiagnostic", "CheckSeverity", "check_file", "hole_notes"]

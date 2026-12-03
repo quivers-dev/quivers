@@ -26,7 +26,7 @@ from quivers.stochastic.deduction import (
 
 POSITIONAL = """
 object Term : FinSet 4
-deduction G : Term -> Term [semiring=LogProb, start=NP, depth=4]
+deduction G : Term -> Term [start=NP, depth=4]
     atoms NP, A, span, a
     rule np_a : span(I, K, A), span(K, J, A) |- span(I, J, NP) #[learnable]
     rule np_r : span(I, K, NP), span(K, J, A) |- span(I, J, NP) #[learnable]
@@ -36,7 +36,7 @@ deduction G : Term -> Term [semiring=LogProb, start=NP, depth=4]
 
 CATEGORIAL = """
 object Term : FinSet 16
-deduction AB : Term -> Term [semiring=LogProb, start=S, depth=6]
+deduction AB : Term -> Term [start=S, depth=6]
     atoms S, NP, N, Fwd, Bwd, span, the, big, dog, runs
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]
@@ -49,7 +49,7 @@ deduction AB : Term -> Term [semiring=LogProb, start=S, depth=6]
 
 CHAINED = """
 object Term : FinSet 4
-deduction G : Term -> Term [semiring=LogProb, start=S, depth=4]
+deduction G : Term -> Term [start=S, depth=4]
     atoms S, NP, A, span, a
     rule np_a : span(I, K, A), span(K, J, A) |- span(I, J, NP) #[learnable, bounded]
     rule relay : span(I, K, NP), span(K, J, A) |- span(I, J, S) #[parent=np_a]

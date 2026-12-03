@@ -18,7 +18,7 @@ from pathlib import Path
 import panproto
 
 from quivers.cli.migrations._assets import candidate_vcs_roots, is_packaged_vcs_path
-from quivers.cli.migrations._manifest import (
+from quivers._grammar_manifest import (
     GRAMMAR_ASSETS,
     REVISION_SNAPSHOTS,
     GrammarAsset,

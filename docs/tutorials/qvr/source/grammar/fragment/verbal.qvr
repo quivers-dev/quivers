@@ -1,0 +1,7 @@
+import fragment.core (English)
+
+#! An intransitive verb and a transitive verb.
+export lexicon Verbal for English
+    atoms sleeps, sees
+    "sleeps" : Bwd(S, NP) = sleeps
+    "sees" : Fwd(Bwd(S, NP), NP) = sees

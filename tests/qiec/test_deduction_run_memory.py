@@ -21,9 +21,11 @@ from quivers.qiec.evaluator import Evaluator
 from quivers.qiec.execution import ExecutionTraceEvent
 from quivers.qiec.program_runtime import DeductionRun, run_deduction
 
-COPY = """
+COPY = """import std.semiring
+
+
 object Term : FinSet 8
-deduction Copy : Term -> Term [semiring=SEMIRING, start=S]
+deduction Copy[S = std.semiring.SEMIRING] : Term -> Term [start=S]
     atoms S, A, B, p, span, a, b
     rule pair_a : span(I1, J1, A), span(I2, J2, A) |- p(I1, J1, I2, J2) #[learnable]
     rule pair_b : span(I2, J2, B), span(I1, J1, B) |- p(I1, J1, I2, J2) #[learnable]

@@ -2,7 +2,7 @@
 
 Effects enter QVR in two places. A chart parser may type expressions with effects, such as a
 continuation for a quantifier or a set of alternatives for an indefinite, and lift its rules to
-these types by the operations of a functor, an applicative functor, or a monad, as in
+these types by the operations of a [functor](https://ncatlab.org/nlab/show/functor), an applicative functor, or a [monad](https://ncatlab.org/nlab/show/monad), as in
 effect-driven interpretation [@bumford2026effect; @charlow2025scope]. The Quivers Indexed Effect
 Core (QIEC) checks every computation of a module against an effect row and runs it with
 [effect handlers](https://en.wikipedia.org/wiki/Effect_system) [@plotkin2009handlers] (§8). The
@@ -47,18 +47,31 @@ difference between combining independent draws and choosing the next distributio
 draw.
 
 Each class in [`quivers.monadic.typeclasses`](../api/monadic/typeclasses.md) is an abstract Python
-class. Beside each, [`quivers.monadic.theories`](../api/monadic/theories.md) has a record
-(`TypeclassTheory`) that lists the sorts, operations, and laws of the class as text, with the class
-it extends:
+class. Beside each, [`quivers.monadic.theories`](../api/monadic/theories.md) has a theory
+(`TypeclassTheory`) that declares the operations and laws the class introduces and the classes it
+extends. The class's theory is the [colimit](https://ncatlab.org/nlab/show/colimit) of a diagram with
+one node per class it extends, directly or not, and one theory inclusion per extension, computed by
+panproto through the [theory engine](../api/gat/engine.md). A class shares its ancestors' symbols
+because the inclusions relate them, never because names coincide, and the colimit's provenance names
+the class that declared each law. `ThMonadPlus`, for instance, is `ThMonad` and `ThAlternative` glued
+along `ThApplicative`. The laws are equations in one universe sort, stated with the combinators of
+`ThCombinators` (application `app`, `id`, curried composition `dot`, and the section `applyto`), so
+that a law with a bound variable is stated first-order:
 
-| Record | Extends | Operations | Laws |
+| Theory | Extends | Operations | Laws |
 |---------------------------|-------|------------|-----------|
-| `ThFunctor` | | `fmap` | identity, composition |
-| `ThApplicative` | `ThFunctor` | `pure`, `apply` | identity, homomorphism, interchange, composition |
-| `ThMonad` | `ThApplicative` | `join` | left unit, right unit, associativity |
+| `ThCombinators` | | `app`, `id`, `dot`, `applyto` | their defining equations |
+| `ThFunctor` | `ThCombinators` | `fmap` | identity, composition |
+| `ThApplicative` | `ThFunctor` | `pure`, `apply` | identity, homomorphism, interchange, composition, `fmap` coherence |
+| `ThMonad` | `ThApplicative` | `bind`, `join`, `unit`, `kleisli` | left unit, right unit, associativity |
 | `ThAlternative` | `ThApplicative` | `empty`, `alt` | identity, associativity |
 | `ThMonadPlus` | `ThMonad`, `ThAlternative` | | left zero |
-| `ThTraversable` | `ThFunctor`, `ThFoldable` | `traverse` | naturality, identity, composition |
+| `ThMonadTrans` | `ThCombinators` | `lift` | `lift` of `pure`, `lift` of `bind` |
+| `ThFoldable` | `ThCombinators` | `foldr` | |
+| `ThTraversable` | `ThFunctor`, `ThFoldable` | `traverse` | identity, `fmap` coherence |
+
+The naturality and composition laws of `Traversable` quantify over applicative transformations and
+composite applicatives, which a one-sorted signature cannot range over, and are not stated.
 
 An instance of a class is a Python object that implements its methods, with its carrier a finite set
 and its operations morphisms of [Morphisms](morphisms.md). The library does not check the laws when
@@ -83,7 +96,7 @@ for all categorial types $X$ and $Y$. `pure_T` and `apply_T` are the unit and th
 of an applicative functor, the lifting of function application that effect-driven interpretation uses
 [@mcbride2008applicative; @bumford2026effect]. `bind_T` is monadic bind, whose second premise
 $T(Y) / X$ is the categorial type of a function from $X$ to $T(Y)$. It is the bind of $T$, not a
-morphism of the Kleisli category of $T$. A `MonadPlus` instance gets the lifts of `Monad` and of
+morphism of the [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of $T$. A `MonadPlus` instance gets the lifts of `Monad` and of
 `Alternative`. A bare `Functor`, `ArrowApply`, and `ArrowLoop` add no schemata. The base
 schema contributes the generated names, while the four displayed shapes remain fixed.
 
@@ -134,7 +147,7 @@ of the two cells against $\pi_1$ and $\pi_2$. $\textsc{Lift}_T$ is the firing of
 §3, and since every monad is an applicative functor it covers monadic effects. $\textsc{Swap}_{T, U}$
 fires the schema `swap_TU : T(U(X)) -> U(T(X))` that
 [`make_swap_schema`](../api/stochastic/effect_lifts.md) builds from a registered
-[distributive law](https://ncatlab.org/nlab/show/distributive+law) $\lambda$, a natural transformation
+[distributive law](https://ncatlab.org/nlab/show/distributive+law) $\lambda$, a [natural transformation](https://ncatlab.org/nlab/show/natural+transformation)
 that exchanges the two monads compatibly with both [@beck1969distributive]. The chart sums the weights
 of all derivations built from these firings under the conditions of
 [Weighted deduction §7](grammar.md#7-strategy-independence).
@@ -155,7 +168,7 @@ preprint [@bumford2026effect].
 ## 5. When lifting preserves the base grammar
 
 Let $r$ be a rule and $T$ an effect instance of the classes $\mathfrak C_1, \dots, \mathfrak C_k$. If the
-instance satisfies the laws of these classes and the chart's semiring and convergence conditions hold
+instance satisfies the laws of these classes and the chart's [semiring](https://en.wikipedia.org/wiki/Semiring) and convergence conditions hold
 ([Weighted deduction §5](grammar.md#5-goal-depth-and-convergence)), then the weight the chart assigns to
 an entry whose category has an effect type is the sum, over its derivations, of the composites of base rules with the
 operations of $T$ that the derivation uses. The order of chart updates may vary under the strategy
@@ -517,7 +530,7 @@ multi-shot choice. There, the first shot can update a store shared with
 the second, while separate captured stores retain their initial state.
 [Finite handler interchange](../api/qiec/effects.md#finite-handler-interchange)
 
-The pure context operations use the cartesian adjunction
+The pure context operations use the cartesian [adjunction](https://ncatlab.org/nlab/show/adjunction)
 $E\times(-)\dashv(E\to-)$ on the admitted ordinary values. Currying sends
 $f:E\times A\to B$ to $a\mapsto(e\mapsto f(e,a))$, and uncurrying
 applies this function at a pair $(e,a)$. The two substitutions cancel
@@ -834,7 +847,135 @@ versions [@ackerman2019computability]. For an explicit finite table and
 a positive normalizer, the checked conditional calculation in §8.6 uses
 finite summation and division.
 
-### 8.11 Open proof obligations
+### 8.11 Evidence passing
+
+A clause $\mathsf{op}(\bar x) \Rightarrow c_{\mathsf{op}}$ of a handler $h$ with parameters
+$\bar p$ is *tail-resumptive* when $c_{\mathsf{op}}$ has grade $1$, performs no request, and every
+path through it ends in $\mathsf{resume}(u)$ with the parameters unchanged; write
+$\hat c_{\mathsf{op}}$ for $c_{\mathsf{op}}$ with each such $\mathsf{resume}(u)$ replaced by
+$\mathsf{return}\ u$. A handler is tail-resumptive when all its clauses are and its return clause
+makes no request [@xie2020evidently; @xie2021generalized].
+
+**Proposition.** Let $h$ be tail-resumptive, and let $\mathcal{E}$ contain no handler of $i$ with a
+clause for $\mathsf{op}$. Then
+
+$$
+\mathsf{handle}\ i\ \mathsf{with}\ h(\bar v)\ \mathsf{in}\ \mathcal{E}[\mathsf{perform}\ i.\mathsf{op}(\bar w)]
+= \mathsf{handle}\ i\ \mathsf{with}\ h(\bar v)\ \mathsf{in}\ \mathcal{E}[\hat c_{\mathsf{op}}[\bar v/\bar p,\ \bar w/\bar x]].
+$$
+
+*Proof sketch.* By the second rule of §8.2 the left side reduces to
+$c_{\mathsf{op}}[\bar v/\bar p, \bar w/\bar x]$ with the resumption bound to
+$\mathsf{handle}\ i\ \mathsf{with}\ h(\bar v)\ \mathsf{in}\ \mathcal{E}[\mathsf{return}\ -]$. The clause
+performs no request, so it reduces to a value $u$ by pure steps that do not depend on where it runs,
+and it then resumes exactly once in tail position with $\bar v$, which yields
+$\mathsf{handle}\ i\ \mathsf{with}\ h(\bar v)\ \mathsf{in}\ \mathcal{E}[\mathsf{return}\ u]$. The right
+side reaches the same term by the same pure steps inside $\mathcal{E}$. $\square$
+
+Applying the proposition at every request the handler answers, including the requests in the
+bodies of called computations, gives a computation with no request to $i$; the installation then
+reduces to binding $\bar p$ and applying the return clause. A called computation is specialized to
+the handler: its copy takes $\bar v$ as extra arguments, so the rewriting needs no unrolling and
+terminates on recursive and data-dependent control. No continuation is captured. The inlined code
+allocates no call address, as a clause activation allocates none, and its calls advance the call
+counter as the clause's own calls do, so the outward requests of the installing computation keep
+their addresses. A specialized copy is entered under its own name, so the rewriting specializes only
+computations that make no outward request.
+
+### 8.12 Lexically scoped instances and tunneling
+
+Let $g$ be a computation whose row has a tail $\rho$ not declared to lack $i$, and let $g$ install a
+handler of $i$ around a call or application $c$ whose row reaches $i$ only through $\rho$. Under the
+rules of §8.2 that handler would answer a request $c$ makes when a caller instantiates $\rho$ with
+$i$, so $g$ would intercept a request it was not given. QIEC adds a term
+$\mathsf{mask}\ i\ \mathsf{in}\ c$, under which a request to $i$ skips the innermost handler of $i$
+installed outside the mask [@biernacki2020binders; @zhang2019abstraction]:
+
+$$
+\mathsf{handle}\ i\ \mathsf{with}\ h\ \mathsf{in}\ \mathcal{E}[\mathsf{mask}\ i\ \mathsf{in}\ \mathcal{E}'[\mathsf{perform}\ i.\mathsf{op}(\bar w)]]
+$$
+
+is stuck at $h$ and passes the request to the next handler of $i$ outside, where $\mathcal{E}'$
+contains no mask of $i$. Elaboration wraps $c$ in one mask of $i$ per handler of $i$ that $g$
+installs around it. A mask's row records the explicit requests of its body under a derived
+identity $i^{\uparrow}$, which the handler it skips does not discharge and which that handler's
+installation renames back to $i$; a request through the tail stays in the tail.
+
+**Proposition (abstraction safety).** Let $g$ be well typed with masks inserted as above, and let
+two callers instantiate $\rho$ with rows that differ only in requests to $i$. Then no handler that
+$g$ installs answers a request that reaches $g$ through $\rho$.
+
+*Proof sketch.* A request reaching $g$ through $\rho$ is made inside some call or application $c$
+whose row reaches $i$ only through $\rho$. Every handler of $i$ that $g$ installs around $c$ is
+matched by one mask of $i$ around $c$ inside it, and each mask skips exactly one handler, so the
+search from the request passes all of them. $\square$
+
+The kernel rejects a body in which a handler of $i$ surrounds such a $c$ without a matching mask,
+and a call whose row names $i$ explicitly and also reaches it through a tail that does not lack
+$i$, where the two requests cannot be separated. Evidence passing pops one evidence frame per mask,
+so a mask over a tail-resumptive handler compiles away.
+
+### 8.13 Local theories
+
+An equation $c_1 = c_2$ over an instance $i$ declared without handlers is a *local theory* of $i$
+[@luksic2020local]: it is a premise of the code that performs on $i$, and every handler installed
+for $i$ in the program must satisfy it. Each installed handler is checked by the method of §8.3.
+A counterexample refutes the handler at compile time; an equation outside the decidable fragment,
+or a check that exhausts its budget, is recorded as assumed for that handler. Handler correctness
+is undecidable in general [@plotkin2013handling], so an assumed law is a claim and not a result of
+the checker.
+
+### 8.14 Control-flow linearity
+
+A clause of grade $1$ or $\mathsf{aff}$ holds a one-shot resumption from the request it answers
+until it resumes. If, in that interval, it makes a request that a clause of grade $\omega$ (or an
+interval with upper bound at least two) answers, each shot of that clause runs the rest of the
+one-shot clause, and every copy holds the same resumption [@tang2024soundly]. The kernel refuses a
+module in which two shots on one path of a multi-shot clause can each reach the one-shot clause's
+resumption.
+
+The check follows the one-shot clause from each such request once per value the multi-shot clause
+resumes with. Values are evaluated where their operands are known constants; a branch whose
+condition is decided is followed alone, and an undecided branch is followed both ways. A request the
+continuation makes is followed into the clause that answers it, when that clause is known from the
+handlers installed around the one-shot handler (lexically or around the call that reaches it): a
+clause of grade $0$ abandons the continuation, and any other clause continues it once per value it
+resumes with. A request whose answering clause is not known continues with an unknown value.
+
+**Proposition (soundness).** If the kernel accepts a module, no run of it resumes a one-shot
+resumption more than once through a multi-shot handler.
+
+*Proof sketch.* A one-shot resumption is resumed twice only if two copies of the rest of its clause
+reach the resumption, and copies arise only from the shots of a multi-shot clause answering a
+request made before the resumption. The analysis over-approximates the set of paths from that
+request: it follows every branch it cannot decide, treats every unknown value as possibly
+resuming, and drops a path only at a clause of grade $0$, which never resumes, or at a branch decided
+by constants the run computes identically. So if two shots can reach the resumption in a run, the
+analysis counts both. $\square$
+
+The check is incomplete: a value the analysis cannot evaluate may in fact send one shot away from
+the resumption, and such a module is refused.
+
+### 8.15 Hefty elaboration
+
+A higher-order operation takes computations as arguments, as `local` takes a function that changes
+an environment and a computation to run under the changed one. If such an operation were handled
+algebraically, its clause would run those computations where the handler is installed, outside the
+handlers between the request and the handler. Following Bach Poulsen and van der Rest
+[@poulsen2023hefty], a higher-order operation is instead elaborated before anything is handled: an
+elaborator is an authored handler whose clauses each compute the result of one operation, may
+perform the effects they introduce and apply the function arguments, and end by resuming once with
+the result. Elaboration replaces every request $\mathsf{perform}\ i.\mathsf{op}(\bar w)$ by the
+clause's code with $\bar w$ for its parameters and $\mathsf{return}$ for its final
+$\mathsf{resume}$, at the request; in every row, $i$ is replaced by the row the elaborator
+introduces. The kernel types a request to an elaborated instance by that row, so handlers that a
+computation installs for the introduced effects check before elaboration.
+
+Elaborations are modular: each instance has its own elaborator, an elaborator's code may request
+another elaborated instance, whose request is elaborated in turn, and elaborations that introduce
+each other without end are refused. An elaborated instance is not handled.
+
+### 8.16 Open proof obligations
 
 The following claims remain open for the implemented system.
 

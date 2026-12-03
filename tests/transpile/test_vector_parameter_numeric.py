@@ -378,7 +378,7 @@ def test_a_datum_of_neither_admissible_shape_is_refused() -> None:
         ValueError,
         match=(
             r"host datum 'cuts' has shape \(2, 3\), but the checked program reads "
-            r"it at type Tensor\[Real\]\(\[6, cuts_extent\]\), of shape "
+            r"it at type Real\[Fin 6, Fin cuts_extent\], of shape "
             r"\(6, cuts_extent\) or \(cuts_extent,\), the second a value every "
             r"row of the plate shares"
         ),

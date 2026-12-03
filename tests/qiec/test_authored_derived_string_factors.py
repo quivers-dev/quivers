@@ -256,8 +256,8 @@ def test_primitive_graph_and_exact_request_keep_legacy_wire_and_owner_digest():
     request = TreeStringGraphRequest(
         graph=graph, variable="left", max_states=60, max_work=180
     )
-    graph_digest = "3fe4c2fd6d6fc6d2d5cec75c4a440b28b62045568fd696edd76b63d0aa1c2319"
-    request_digest = "aad1829aeae8b4a5b49ed34e282d2255dde8015a68e1c3e2d1d4f58aaadd8765"
+    graph_digest = "8ebb6cdcc14492a4f4cd4abe0921caafb858d80fc5be057fab6c03e51aedaf81"
+    request_digest = "00875a23f454804acc03f3c5c168eca745f7cfb82df64f4a954c58d33e8bbf7c"
     for value, expected in ((graph, graph_digest), (request, request_digest)):
         wire = dumps(value)
         assert sha256(wire.encode()).hexdigest() == expected

@@ -1,0 +1,47 @@
+# The [Lambek calculus](https://ncatlab.org/nlab/show/Lambek+calculus) over a chart: rules that are theorems of the
+# associative Lambek calculus L, under the categorial interface of
+# std.grammar.ccg.
+#
+# A grammar that extends these signatures shares its categories, items,
+# and lexicons with a CCG over std.grammar.ccg: `Fwd(X, Y)` is X/Y,
+# `Bwd(X, Y)` is X\Y (result first), and `Tns(A, B)` is the product A*B.
+# Every rule here licenses a sequent provable in L without cut, and every
+# rule keeps its premises in order and uses each once, so a chart over
+# adjacent spans derives only L-theorems: it is a sound fragment of L.
+# It is not complete: L also proves sequents that need hypothetical
+# reasoning, which no finite rule set over spans performs.
+#
+# Type raising, A |- B/(A\B), leaves B free in its conclusion, so it is
+# not a chart rule; a grammar states the instances it needs, such as
+# `span(I, J, NP) |- span(I, J, Fwd(S, Bwd(S, NP)))`, in its own body.
+#
+# A deduction extending `Product` and `C.Reified` quotes `Tns(A, B)` as
+# `Times(A, B)` by adding `product_clause` to the clauses std.grammar.ccg
+# asks of it.
+
+import std.grammar.ccg as C
+
+#! Application and harmonic composition of degree one to three, every one
+#! an L-theorem: X/Y, Y/Z |- X/Z holds by /L twice and /R. Crossed
+#! composition is not, so it is absent.
+export deduction signature Associative
+    extends C.HarmonicComposition
+
+#! The product of L: two adjacent spans form their product, and a functor
+#! over a product is curried into one over its components, `C/(A*B) |-
+#! (C/B)/A` and `(A*B)\C |- B\(A\C)`, written here result first.
+export deduction signature Product
+    extends C.Categorial
+    atoms Tns
+    rule product_introduction : span(I, K, A), span(K, J, B) |- span(I, J, Tns(A, B))
+    rule curry_forward : span(I, J, Fwd(X, Tns(A, B))) |- span(I, J, Fwd(Fwd(X, B), A))
+    rule curry_backward : span(I, J, Bwd(X, Tns(A, B))) |- span(I, J, Bwd(Bwd(X, A), B))
+
+#! The clause quoting the product `Tns(A, B)` as `C.Times(A, B)`.
+export meta define product_clause : MorphClause !{} =
+    return MorphClause("Product.Tns", ValueCall("C.Times", SeqCons(ValueVar("arg0"), SeqCons(ValueVar("arg1"), SeqNil))))
+
+#! The chart fragment of L: application, harmonic composition, and the
+#! product.
+export deduction signature Lambek
+    extends Associative, Product

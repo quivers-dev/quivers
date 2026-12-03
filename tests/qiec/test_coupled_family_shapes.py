@@ -64,8 +64,8 @@ def coupled_family(monkeypatch, request):
 @pytest.mark.parametrize(
     "headers",
     [
-        "a:Tensor[Real]([5]),b:Tensor[Real]([8])",
-        "b:Tensor[Real]([8]),a:Tensor[Real]([5])",
+        "a:Real[Fin 5],b:Real[Fin 8]",
+        "b:Real[Fin 8],a:Real[Fin 5]",
     ],
 )
 def test_typed_coupled_arguments_check_in_every_order_and_source_roundtrip(
@@ -107,7 +107,7 @@ def test_negative_natural_solutions_fail_at_the_source_application(
     coupled_family, first, second
 ):
     source = f"""object Out:Real 1
-program model(a:Tensor[Real]([{first}]),b:Tensor[Real]([{second}])):Out->Out
+program model(a:Real[Fin {first}],b:Real[Fin {second}]):Out->Out
     let y <- sample CoupledShapeTest(a=a,b=b)
     return y
 """
@@ -117,7 +117,7 @@ program model(a:Tensor[Real]([{first}]),b:Tensor[Real]([{second}])):Out->Out
 
 def test_underdetermined_family_evidence_is_not_guessed(coupled_family):
     source = """object Out:Real 1
-program model(a:Tensor[Real]([5])):Out->Out
+program model(a:Real[Fin 5]):Out->Out
     let y <- sample CoupledShapeTest(a=a,b=b)
     return y
 """
@@ -129,7 +129,7 @@ def test_declared_caller_indices_are_not_solved_from_coupled_family_constraints(
     coupled_family,
 ):
     source = """object Out:Real 1
-program model[k:Nat](a:Tensor[Real]([k]),b:Tensor[Real]([8])):Out->Out
+program model[k:Nat](a:Real[Fin k],b:Real[Fin 8]):Out->Out
     let y <- sample CoupledShapeTest(a=a,b=b)
     return y
 """
@@ -138,12 +138,12 @@ program model[k:Nat](a:Tensor[Real]([k]),b:Tensor[Real]([8])):Out->Out
 
 
 def test_ordinary_computation_uses_the_same_affine_sample_signature():
-    source = """define law[d:Nat](loc:Tensor[Real]([d]),chol:Tensor[Real]([d,d])) : Sampleable[Tensor[Real]([nat_add(d,1)])] !{} =
+    source = """define law[d:Nat](loc:Real[Fin d],chol:Real[Fin d, Fin d]) : Sampleable[Real[Fin nat_add(d,1)]] !{} =
     return AdditiveLogRatioNormal(loc=loc, scale_tril=chol)
 """
     Compiler(parse(source)).qiec_module
     with pytest.raises(QiecDiagnosticError, match="returns.*nat_add.*expected"):
-        Compiler(parse(source.replace("[nat_add(d,1)]", "[d]"))).qiec_module
+        Compiler(parse(source.replace("[Fin nat_add(d,1)]", "[Fin d]"))).qiec_module
 
 
 def test_fractional_joint_solutions_are_refused(coupled_family, monkeypatch):
@@ -160,7 +160,7 @@ def test_fractional_joint_solutions_are_refused(coupled_family, monkeypatch):
     for module in (programs, lowering, checking):
         monkeypatch.setattr(module, "FAMILIES", registry)
     source = """object Out:Real 1
-program model(a:Tensor[Real]([5]),b:Tensor[Real]([8])):Out->Out
+program model(a:Real[Fin 5],b:Real[Fin 8]):Out->Out
     let y <- sample CoupledShapeTest(a=a,b=b)
     return y
 """
@@ -192,7 +192,7 @@ def test_observation_axes_use_the_same_semantic_registry_as_the_source_checker(
     coupled_family,
 ):
     source = """object Out:Real 1
-program model(a:Tensor[Real]([5]),b:Tensor[Real]([8])):Out->Out
+program model(a:Real[Fin 5],b:Real[Fin 8]):Out->Out
     observe y <- CoupledShapeTest(a=a,b=b)
     return y
 export model

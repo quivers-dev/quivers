@@ -1,7 +1,7 @@
 # Term Autoencoder
 #
 # A stochastic autoencoder on simply typed lambda terms: a
-# multi-sorted signature fixes the term algebra, an encoder folds
+# multi-sorted syntax fixes the term algebra, an encoder folds
 # each term bottom-up into one fixed-width code vector, a decoder
 # corecursively expands a code back into a term, and a loss head
 # scores the round trip by reconstruction negative log-likelihood.
@@ -9,7 +9,7 @@
 #! Simply typed lambda terms: Term and Type are the recursively
 #! decoded object sorts; Name is a data sort with a closed
 #! vocabulary that the decoder samples and scores leaves from.
-signature STLC
+syntax STLC
     sorts
         Term : object
         Type : object [dim=24]
@@ -18,8 +18,8 @@ signature STLC
         Const : Name -> Term
         App   : Term, Term -> Term
         Base  : Name -> Type
-    binders
-        Lam : binds (x : Term : ty : Type) in (body : Term) -> Term
+    constructors
+        Lam : (ty : Type), (x : Term : ty).Term -> Term
 
 #! Fold a term bottom-up into one code vector. App carries an
 #! explicit op rule; every other operator keeps its learned

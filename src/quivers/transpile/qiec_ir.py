@@ -17,6 +17,7 @@ from typing import Literal, cast
 
 import didactic.api as dx
 
+from quivers.qiec.elimination import first_order_module
 from quivers.qiec import QiecModule
 from quivers.qiec.discharge import (
     DischargedModule,
@@ -40,6 +41,7 @@ from quivers.qiec.identifiers import SourceOrigin, StableId
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.transpile._api import UnsupportedConstruct
+from quivers.qiec.names import deduction_of, is_generated_by
 
 
 type IRScalar = None | bool | int | float | str
@@ -1716,6 +1718,24 @@ class IRQiecNewInstance(IRQiecComputation):
     kind: Literal["new_instance"] = "new_instance"
 
 
+class IRQiecMask(IRQiecComputation):
+    """Route one instance's requests past the innermost handler of it.
+
+    Parameters
+    ----------
+    instance
+        The masked instance.
+    body
+        The computation whose requests to the instance skip one handler.
+    kind
+        The discriminator; always ``"mask"``.
+    """
+
+    instance: IRQiecId
+    body: IRQiecComputation
+    kind: Literal["mask"] = "mask"
+
+
 class IRQiecFieldDef(dx.Model):
     """One named, typed field of a constructor.
 
@@ -2178,7 +2198,10 @@ class IRQiecObstacle(dx.Model):
 
 
 class IRQiecModule(dx.Model):
-    """Lossless structural projection of one checked :class:`QiecModule`.
+    """Lossless structural projection of the kernel of one checked :class:`QiecModule`.
+
+    The module's structure declarations are not mirrored: a target's plan
+    reads the statements they decode to.
 
     ``obstacles`` records, for a target that renders no handler, why each
     computation that still installs one does.
@@ -2243,7 +2266,7 @@ def _callees(node: IRQiecComputation) -> list[str]:
         elif isinstance(item, IRQiecIf):
             visit(item.then)
             visit(item.otherwise)
-        elif isinstance(item, IRQiecNewInstance):
+        elif isinstance(item, IRQiecNewInstance | IRQiecMask):
             visit(item.body)
 
     visit(node)
@@ -2445,6 +2468,12 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
     if isinstance(value, tm.LiteralValue):
         return IRQiecLiteralValue(
             value=_literal(value.value), type=cast(IRQiecStatic, _convert(value.type))
+        )
+    if isinstance(value, tm.ParameterName):
+        # A target reads a learned parameter under its spelled name.
+        return IRQiecLiteralValue(
+            value=_literal(value.spelled()),
+            type=cast(IRQiecStatic, _convert(ty.STRING)),
         )
     if isinstance(value, tm.ConstructorValue):
         return IRQiecConstructorValue(
@@ -2722,6 +2751,11 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             origin=cast(IRQiecSourceOrigin, _convert(value.origin)),
             arguments=cast(tuple[IRQiecValue, ...], _convert(value.arguments)),
         )
+    if isinstance(value, tm.Mask):
+        return IRQiecMask(
+            instance=_id(value.instance),
+            body=cast(IRQiecComputation, _convert(value.body)),
+        )
     if isinstance(value, tm.NewInstance):
         return IRQiecNewInstance(
             instance=_id(value.instance),
@@ -2762,10 +2796,15 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
     model = model_map.get(record)
     if model is None:
         raise TypeError(f"unsupported QIEC kernel record {type(value).__qualname__}")
+    if isinstance(value, m.NamedComputation) and value.predicates:
+        raise TypeError(
+            f"computation {value.name!r} states row predicates; a target reads "
+            "the first-order module, which has none"
+        )
     values = {
         name: _convert(getattr(value, name))
         for name in record.__field_specs__
-        if name != "tag"
+        if name not in ("tag", "predicates")
     }
     if weakened:
         values["type"] = _convert(value.type.with_(effects=value.body_effects))
@@ -2795,16 +2834,17 @@ def lower_qiec_ir(module: QiecModule) -> IRQiecModule:
         {
             computation.id
             for computation in module.computations
-            if _is_deduction_origin(computation.origin)
-            and computation.name.endswith("__run")
+            if _is_search_entry(computation.name, computation.origin)
         }
         if not module.entries
         else set()
     )
+    # The structure declarations reach a target through its plan, which
+    # reads the statements they decode to; the mirror holds the kernel.
     values = {
         name: _convert(getattr(module, name))
         for name in type(module).__field_specs__
-        if name not in ("tag", "computations")
+        if name not in ("tag", "computations", "structures")
     }
     # A deduction's computations serve the reference machine; a target
     # carries them only when a program the module transpiles calls one,
@@ -2861,13 +2901,19 @@ def project_for_target(
     ------
     UnsupportedConstruct
         If the selected graph needs a native pure application with no target
-        representation, or an unsupported outcome operation.
+        representation, a mask that evidence passing did not compile away
+        on a target without handler frames, or an unsupported outcome
+        operation.
     """
     supported = capabilities or capabilities_for_target(target)
+    module = first_order_module(module)
     _refuse_outcome_projection(module, target)
     selected = _target_discharge(module, discharged, target, supported)
     projected = module if selected is None else selected.module
-    unsupported = _pure_application_refusals(projected)
+    unsupported = [
+        *_pure_application_refusals(projected),
+        *_tunnel_refusals(projected, supported),
+    ]
     if unsupported:
         raise UnsupportedConstruct(f"qvr-{target.removeprefix('qvr-')}", unsupported)
     if selected is None:
@@ -2893,6 +2939,39 @@ def _pure_application_refusals(module: QiecModule) -> list[str]:
         f"qiec:capability:pure-application:{name}"
         for name, body in bodies
         if any(isinstance(term, tm.ApplyPure) for term in _subterms(body))
+    ]
+
+
+def _tunnel_refusals(
+    module: QiecModule, capabilities: QiecTargetCapabilities
+) -> list[str]:
+    """Name the computations of a target projection that keep a mask it cannot render.
+
+    A mask routes a request past the innermost handler of its instance.
+    Evidence passing compiles a mask over a tail-resumptive handler away.
+    A target whose runtime renders handler frames renders a remaining mask
+    as a frame that skips one handler (the ``tunnel`` capability); a target
+    without handler frames cannot.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The projection.
+    capabilities : QiecTargetCapabilities
+        The target's feature set.
+
+    Returns
+    -------
+    list[str]
+        One ``qiec:capability:tunnel:<computation>`` kind per computation
+        whose body keeps a mask.
+    """
+    if capabilities.supports("tunnel"):
+        return []
+    return [
+        f"qiec:capability:tunnel:{item.name}"
+        for item in module.computations
+        if any(isinstance(term, tm.Mask) for term in _subterms(item.body))
     ]
 
 
@@ -2994,6 +3073,26 @@ def _is_deduction_origin(origin: SourceOrigin | IRQiecSourceOrigin) -> bool:
     return bool(path) and path[0] == "deductions"
 
 
+def _is_search_entry(name: str, origin: SourceOrigin | IRQiecSourceOrigin) -> bool:
+    """Whether a computation is the search entry a deduction generates.
+
+    Parameters
+    ----------
+    name : str
+        The computation's name.
+    origin : SourceOrigin | IRQiecSourceOrigin
+        Its origin.
+
+    Returns
+    -------
+    bool
+        ``True`` when the origin lies under a deduction and the name is
+        exactly that deduction's generated ``run`` member.
+    """
+    deduction = deduction_of(origin.structural_path)
+    return deduction is not None and is_generated_by(name, deduction, "run")
+
+
 type QiecFeature = Literal[
     "declarations",
     "return",
@@ -3006,6 +3105,7 @@ type QiecFeature = Literal[
     "recursion",
     "resume",
     "local-instance",
+    "tunnel",
     "authored-handler",
     "arithmetic",
     "comparison",
@@ -3175,6 +3275,7 @@ _GENERIC_RUNTIME = QiecTargetCapabilities(
             "recursion",
             "resume",
             "local-instance",
+            "tunnel",
             "authored-handler",
             "arithmetic",
             "comparison",
@@ -3489,6 +3590,9 @@ def _body_features(node: IRQiecComputation) -> set[QiecFeature]:
         elif isinstance(item, IRQiecNewInstance):
             required.add("local-instance")
             visit(item.body)
+        elif isinstance(item, IRQiecMask):
+            required.add("tunnel")
+            visit(item.body)
 
     visit(node)
     return required
@@ -3542,7 +3646,7 @@ def _callees(node: IRQiecComputation) -> set[str]:
     elif isinstance(node, IRQiecIf):
         out.update(_callees(node.then))
         out.update(_callees(node.otherwise))
-    elif isinstance(node, IRQiecNewInstance):
+    elif isinstance(node, IRQiecNewInstance | IRQiecMask):
         out.update(_callees(node.body))
     return out
 
@@ -3657,6 +3761,7 @@ def analyze_qiec_capabilities(
     if module_or_ir is None:
         return ()
     if isinstance(module_or_ir, QiecModule):
+        module_or_ir = first_order_module(module_or_ir)
         if native := outcome_capability_diagnostics(module_or_ir, target):
             return native
     module = (
@@ -3783,7 +3888,7 @@ def _host_runtime_root_ids(module: IRQiecModule) -> frozenset[str]:
     Program modules retain every structural declaration because those
     declarations are independently executable. Standalone structural modules
     diagnose their loss entries, falling back to their components when no loss
-    exists. Standalone deductions diagnose only their public ``__run`` entry.
+    exists. Standalone deductions diagnose only their public ``.run`` entry.
     """
 
     structural = {
@@ -3798,8 +3903,7 @@ def _host_runtime_root_ids(module: IRQiecModule) -> frozenset[str]:
     deduction_roots = {
         computation.id.text
         for computation in module.computations
-        if _is_deduction_origin(computation.origin)
-        and computation.name.endswith("__run")
+        if _is_search_entry(computation.name, computation.origin)
     }
     structural_losses = {
         computation.id.text
@@ -3824,8 +3928,7 @@ def _core_host_runtime_root_ids(module: QiecModule) -> frozenset[StableId]:
     deduction_roots = {
         computation.id
         for computation in module.computations
-        if _is_deduction_origin(computation.origin)
-        and computation.name.endswith("__run")
+        if _is_search_entry(computation.name, computation.origin)
     }
     structural_losses = {
         computation.id
@@ -4184,6 +4287,7 @@ def host_runtime_capability_diagnostics(
 
     supported = capabilities or capabilities_for_target(target)
     if isinstance(module_or_ir, QiecModule):
+        module_or_ir = first_order_module(module_or_ir)
         diagnostics = list(outcome_capability_diagnostics(module_or_ir, target))
         candidates = tuple(
             computation
@@ -4199,9 +4303,7 @@ def host_runtime_capability_diagnostics(
                 continue
             feature: QiecFeature | None = None
             detail = "has no semantics-preserving lowering for that feature"
-            if _is_deduction_origin(computation.origin) and computation.name.endswith(
-                "__run"
-            ):
+            if _is_search_entry(computation.name, computation.origin):
                 feature = "search"
                 detail = "has no search runtime to enumerate its derivations"
             elif _is_structural_origin(computation.origin):
@@ -4239,9 +4341,7 @@ def host_runtime_capability_diagnostics(
             continue
         feature: QiecFeature | None = None
         detail = "has no semantics-preserving lowering for that feature"
-        if _is_deduction_origin(computation.origin) and computation.name.endswith(
-            "__run"
-        ):
+        if _is_search_entry(computation.name, computation.origin):
             feature = "search"
             detail = "has no search runtime to enumerate its derivations"
         elif _is_structural_origin(computation.origin):
@@ -4275,7 +4375,7 @@ def _handled_ids(node: IRQiecComputation) -> set[str]:
     elif isinstance(node, IRQiecIf):
         out.update(_handled_ids(node.then))
         out.update(_handled_ids(node.otherwise))
-    elif isinstance(node, IRQiecNewInstance):
+    elif isinstance(node, IRQiecNewInstance | IRQiecMask):
         out.update(_handled_ids(node.body))
     return out
 
@@ -4372,6 +4472,7 @@ __all__ = [
     "IRQiecIf",
     "IRQiecCall",
     "IRQiecResume",
+    "IRQiecMask",
     "IRQiecNewInstance",
     "IRQiecFieldDef",
     "IRQiecFamilyDecl",

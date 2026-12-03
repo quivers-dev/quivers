@@ -10,8 +10,14 @@ from typing import TYPE_CHECKING
 
 from didactic.codegen._emitter import lookup_emitter
 
-from quivers.dsl.parser import parse
-from quivers.transpile import UnsupportedConstruct, available_targets, transpile
+from quivers.cli._targets import interpret_target, parse_target, search_roots
+from quivers.dsl import Compiler
+from quivers.transpile import (
+    UnsupportedConstruct,
+    available_targets,
+    index_map,
+    transpile,
+)
 
 if TYPE_CHECKING:
     import argparse
@@ -24,16 +30,29 @@ def main(args: argparse.Namespace) -> int:
             print(target)
         return 0
 
-    file_path = Path(args.file)
-    if not file_path.is_file():
+    program = parse_target(str(args.file))
+    file_path = Path(program.text)
+    if program.is_file and not file_path.is_file():
         print(f"qvr transpile: {file_path}: no such file", flush=True)
         return 2
 
     try:
-        module = parse(file_path.read_text())
+        module = interpret_target(
+            program, search_roots(getattr(args, "root", None))
+        ).module
     except Exception as e:  # noqa: BLE001
         print(f"qvr transpile: parse failed: {e}", flush=True)
         return 1
+
+    layout_path = getattr(args, "index_map", None)
+    if layout_path is not None:
+        try:
+            checked = Compiler(module).qiec_module
+        except Exception as e:  # noqa: BLE001
+            print(f"qvr transpile: check failed: {e}", flush=True)
+            return 1
+        Path(layout_path).write_text(index_map(checked).to_json() + "\n")
+        print(f"qvr transpile: wrote the index map {layout_path}", flush=True)
 
     targets: list[str]
     if args.to_all:

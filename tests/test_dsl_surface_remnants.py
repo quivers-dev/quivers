@@ -28,6 +28,7 @@ from typing import cast
 import torch
 import torch.nn as nn
 
+from quivers.dsl.modules import interpret_source
 from quivers.core.morphisms import CurriedMorphism, Morphism
 from quivers.core.objects import FinSet
 from quivers.dsl import loads
@@ -63,7 +64,7 @@ def test_lexicon_from_file_compiles_and_parses_toy_string() -> None:
     src = f"""
     object Term : FinSet 8
 
-    deduction ToyFile : Term -> Term [semiring=LogProb, start=S]
+    deduction ToyFile : Term -> Term [start=S]
         atoms S, Det, N
         rule combine : span(I, K, Det), span(K, J, N) |- span(I, J, S)
         lexicon from "{_LEXICON_TSV}"
@@ -93,15 +94,17 @@ def test_file_lexicon_normalizes_constants_and_binders(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     src = f"""
+    import std.semiring
+
     object Term : FinSet 8
 
-    deduction FileLF : Term -> Term [semiring=Boolean, start=Accepted]
+    deduction FileLF[S = std.semiring.Boolean] : Term -> Term [start=Accepted]
         atoms S, Accepted, span, Claim, forall_t, App, Var, dog_p
         binders Lam
         rule accept : span(I, J, S, Claim(forall_t, P)) |- Accepted
         lexicon from "{lexicon}"
     """
-    prog = Compiler(parse(textwrap.dedent(src))).compile()
+    prog = Compiler(interpret_source(textwrap.dedent(src)).module).compile()
     ded = _deduction(prog, "FileLF")
 
     axioms = list(ded.axiom_injector(["every-dog"]))
@@ -126,14 +129,14 @@ def test_file_lexicon_normalizes_constants_and_binders(tmp_path: Path) -> None:
 _PLURAL_VS_SEPARATE_SRC = """
 object Term : FinSet 8
 
-deduction Plural : Term -> Term [semiring=LogProb, start=S]
+deduction Plural : Term -> Term [start=S]
     atoms S, Det, N, a_lf, dog_lf
     rule combine : span(I, K, Det), span(K, J, N) |- span(I, J, S)
     lexicon
         "a", "an" : Det = a_lf #[learnable]
         "dog"     : N   = dog_lf #[learnable]
 
-deduction Separate : Term -> Term [semiring=LogProb, start=S]
+deduction Separate : Term -> Term [start=S]
     atoms S, Det, N, a_lf, dog_lf
     rule combine : span(I, K, Det), span(K, J, N) |- span(I, J, S)
     lexicon

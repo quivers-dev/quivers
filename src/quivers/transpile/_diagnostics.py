@@ -227,7 +227,7 @@ _DECLARATION_KEYWORD: dict[str, str] = {
     "relation_score_decl": "define",
     "string_graph_decl": "string_graph",
     "string_graph_score_decl": "define",
-    "signature_decl": "signature",
+    "syntax_decl": "syntax",
     "encoder_decl": "encoder",
     "decoder_decl": "decoder",
     "loss_decl": "loss",
@@ -304,17 +304,17 @@ _DECLARATION_MEANING: dict[str, str] = {
         "declares a checked string-graph scoring operation, whose "
         "fixed request and weights are supplied by a runtime provider"
     ),
-    "signature_decl": (
+    "syntax_decl": (
         "declares a term signature: the sorts, constructors and "
         "binders of an algebraic term language"
     ),
     "encoder_decl": (
-        "declares a neural encoder over a `signature`. Its weights "
+        "declares a neural encoder over a `syntax` declaration. Its weights "
         "are model-internal: they appear in neither the wire form "
         "nor the sample sites"
     ),
     "decoder_decl": (
-        "declares a neural decoder over a `signature`. Its weights "
+        "declares a neural decoder over a `syntax` declaration. Its weights "
         "are model-internal: they appear in neither the wire form "
         "nor the sample sites"
     ),
@@ -360,7 +360,7 @@ _DECLARATION_GAP: dict[str, str] = {
     "relation_score_decl": "this relation score and its runtime provider",
     "string_graph_decl": "this finite-state string factor graph",
     "string_graph_score_decl": "this string-graph score and its runtime provider",
-    "signature_decl": (
+    "syntax_decl": (
         "an algebraic term signature: sorts and constructors are not "
         "things its model block can declare"
     ),
@@ -438,7 +438,7 @@ _DECLARATION_REMEDY: dict[str, str] = {
     "string_graph_score_decl": (
         "Run the checked score in Quivers with its string-graph runtime provider."
     ),
-    "signature_decl": (
+    "syntax_decl": (
         "A term signature has no counterpart to emit. Encode the "
         "terms you need as indices into a declared finite object and "
         "score those with an ordinary family."
@@ -744,6 +744,29 @@ def _render_node_kind(backend: str, tail: str, explained: bool) -> str:
     return f"{_cannot(backend, f'emit {surface}')}: {detail}"
 
 
+def _render_hole_kind(backend: str, tail: str) -> str:
+    """Render one typed hole that keeps a module from any target.
+
+    Parameters
+    ----------
+    backend : str
+        The display name of the refusing backend.
+    tail : str
+        The hole's name.
+
+    Returns
+    -------
+    str
+        Why no target can render the hole and what to do.
+    """
+    return (
+        f"the module has the typed hole `?{tail}`, which is a stuck term with "
+        f"no compiled form, so {_language(backend)} cannot render it (no target "
+        "can). Fill the hole; the reference machine runs the module around it "
+        "meanwhile"
+    )
+
+
 def _render_qiec_kind(backend: str, tail: str) -> str:
     """Render one selected-target QIEC capability mismatch."""
     reason, _, name = tail.partition(":")
@@ -840,6 +863,22 @@ def _render_qiec_kind(backend: str, tail: str) -> str:
             f"with the module that provoked it."
         )
     return f"{_cannot(backend, 'transpile this checked QIEC construct')}: {tail}"
+
+
+def _render_apply_kind(backend: str, tail: str) -> str:
+    """Explain a missing or unused scan input."""
+    reason, _, label = tail.partition(":")
+    if reason == "unbound" and label:
+        return (
+            f"the application leaves the scan's initial-state input `{label}` "
+            f"unbound, so there is no initial state to pass to {_language(backend)}"
+        )
+    if reason == "unused" and label:
+        return (
+            f"the application binds `{label}`, but the step has no scan "
+            "that reads an initial state"
+        )
+    return f"{_cannot(backend, 'transpile this application')}: {tail}"
 
 
 def _render_call_kind(backend: str, tail: str) -> str:
@@ -2152,6 +2191,16 @@ def _render_head(
         return _render_node_kind(backend, tail, explained)
     if head == "qiec":
         return _render_qiec_kind(backend, tail)
+    if head == "hole":
+        return _render_hole_kind(backend, tail)
+    if head == "apply":
+        return _render_apply_kind(backend, tail)
+    if head == "first-order":
+        return (
+            f"the computation `{tail}` could not be reduced to first-order QIEC, "
+            f"which {_language(backend)} requires. Specialize its row parameters "
+            "and function arguments before transpiling."
+        )
     if head == "call":
         return _render_call_kind(backend, tail)
     if head == "declare":
@@ -2256,7 +2305,30 @@ def _render_head(
         return _render_draw_arg_kind(backend, tail)
     if head == "data":
         return _render_data_kind(backend, tail)
+    if head == "name":
+        return _render_name_kind(backend, tail)
     raise UnregisteredRefusalKind(structured)
+
+
+def _render_name_kind(backend: str, tail: str) -> str:
+    """`name:target-collision:<detail>` -- two declarations share a spelling.
+
+    A target spells a generated declaration's ``.`` and an imported
+    declaration's ``:`` with underscores, so an authored name with the
+    same underscores would denote two declarations at once.
+
+    Raises
+    ------
+    UnregisteredRefusalKind
+        If the tail is not a target-identifier collision.
+    """
+    reason, _, detail = tail.partition(":")
+    if reason != "target-collision" or not detail:
+        raise UnregisteredRefusalKind(f"name:{tail}")
+    return (
+        f"{_language(backend)} identifiers admit only letters, digits, and "
+        f"underscores, and {detail}"
+    )
 
 
 def user_facing_message(

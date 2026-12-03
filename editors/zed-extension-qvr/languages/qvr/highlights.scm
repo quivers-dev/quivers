@@ -17,10 +17,14 @@
 ; ---------------------------------------------------------------------------
 
 [
+  "Fin"
   "aff"
   "algebra"
+  "along"
   "arc"
   "as"
+  "assert"
+  "assume"
   "at"
   "atoms"
   "attention"
@@ -30,7 +34,6 @@
   "binary"
   "binder_select"
   "binders"
-  "binds"
   "body"
   "bundle"
   "case"
@@ -44,7 +47,6 @@
   "concatenate"
   "condition"
   "conditional_log_prob"
-  "construct"
   "constructor"
   "constructors"
   "contraction"
@@ -56,6 +58,7 @@
   "deduction"
   "define"
   "depth"
+  "deriving"
   "dim"
   "edge_kinds"
   "effect"
@@ -64,23 +67,37 @@
   "else"
   "encoder"
   "eps"
+  "equations"
   "estimator"
+  "example"
+  "expect"
   "expected_path_cost"
+  "experiment"
   "export"
+  "extends"
   "factor"
   "false"
   "family"
   "final"
+  "fix"
   "for"
+  "forall"
   "foreign"
   "forwards"
+  "free"
   "freeze"
   "from"
   "handle"
   "handler"
+  "hiding"
+  "hole"
   "if"
   "implementation"
+  "implicit"
+  "import"
   "in"
+  "include"
+  "infer"
   "init"
   "initial"
   "input"
@@ -91,41 +108,63 @@
   "invert"
   "iterations"
   "join"
+  "judgment"
   "keep_shared"
   "labels"
   "lacks"
   "lambek"
   "let"
   "lex"
+  "lexical"
   "lexicon"
+  "link"
   "logprob"
   "loss"
+  "map"
   "marginalize"
   "markov"
   "max_length"
   "message"
+  "meta"
+  "model"
+  "module"
   "morphism"
   "motive"
   "none"
   "not"
+  "notation"
   "observe"
   "observed"
+  "of"
   "omega"
+  "on"
   "op"
+  "open"
+  "operations"
   "ops"
+  "out"
   "output"
   "outputs"
+  "over"
   "pair_weight"
   "partial"
   "path_entropy"
+  "pattern"
+  "per"
   "perform"
   "primitive"
   "program"
   "project"
+  "property"
   "readout"
+  "record"
   "recurrent"
   "recursive"
+  "reduct"
+  "reference"
+  "refines"
   "relation"
+  "renaming"
   "resume"
   "resumes"
   "return"
@@ -135,14 +174,27 @@
   "schema"
   "scoped_operation"
   "score"
+  "seed"
+  "semantics"
+  "semiring"
+  "share"
+  "shared"
   "signature"
   "sorts"
   "start"
   "states"
+  "static"
   "string_graph"
   "structure"
+  "sweep"
+  "syntax"
+  "template"
   "terminal"
+  "terminating"
+  "test"
   "then"
+  "theory"
+  "tolerance"
   "total"
   "trace"
   "tree_log_prob"
@@ -157,9 +209,12 @@
   "var_init"
   "variable"
   "vertex_kinds"
+  "via"
+  "view"
   "weight"
   "where"
   "with"
+  "within"
 ] @keyword
 
 ; Sort kinds in structural-compression signatures.
@@ -286,6 +341,7 @@
 ; ---------------------------------------------------------------------------
 
 [
+  "Deduction"
   "FreeMonoid"
   "FreeResiduated"
   "cap"
@@ -382,6 +438,9 @@
     "sort"
     "sqrt"
     "square"
+    "string"
+    "string_compare"
+    "string_hash"
     "sum"
     "tan"
     "tanh"
@@ -400,12 +459,16 @@
   "&&"
   "*"
   "+"
+  "++"
   "-"
   "--"
   "->"
   "."
+  "..."
   "/"
   ":"
+  ":="
+  ":>"
   "<"
   "<-"
   "<<"
@@ -417,6 +480,7 @@
   ">="
   ">>"
   ">>>"
+  "?"
   "@"
   "\\"
   "|"
@@ -424,6 +488,7 @@
   "|->"
   "||"
   "~"
+  "~>"
   "⊢"
 ] @operator
 
@@ -433,6 +498,7 @@
 
 (object_decl "object" @keyword)
 (index_decl "index" @keyword)
+(index_map_decl ["index" "map"] @keyword)
 (category_decl    names: (identifier) @type)
 (object_decl      names: (identifier) @type)
 (rule_decl        name: (identifier) @function)
@@ -451,11 +517,23 @@
 (composition_rule_entry key: (identifier) @function)
 (composition_rule_entry params: (identifier) @variable.parameter)
 (enum_set_literal elements: (identifier) @constant)
+
+; Modules: imports, opens, and qualified paths.
+(import_decl path: (identifier) @module)
+(import_decl alias: (identifier) @module)
+(open_decl module: (identifier) @module)
+(import_list names: (identifier) @variable)
 (free_residuated_expr generators: (identifier) @type)
 (free_monoid_expr generators: (identifier) @type)
 
 ; QIEC indexed families and effects.
 (index_decl name: (identifier) @type)
+(index_map_decl name: (identifier) @function)
+(index_map_decl source: (qiec_user_index_sort name: (identifier) @type))
+(index_map_decl target: (qiec_user_index_sort name: (identifier) @type))
+(qiec_index_map_clause constructor: (identifier) @constructor)
+(qiec_index_map_clause "(" (identifier) @variable.parameter
+  ("," (identifier) @variable.parameter)* ")")
 (qiec_index_constructor name: (identifier) @constructor)
 (indexed_family_decl name: (identifier) @type)
 (qiec_constructor_decl name: (identifier) @constructor)
@@ -511,6 +589,12 @@
 (score_binding_decl graph: (identifier) @type)
 (interpretation_decl name: (identifier) @function)
 (interpretation_decl deduction: (identifier) @function)
+((interpretation_decl options: (option_block
+   (option_entry key: (identifier) @attribute value: (identifier) @function)))
+  (#eq? @attribute "reindex"))
+((interpretation_decl options: (option_block
+   (option_entry key: (identifier) @attribute value: (identifier) @variable.parameter)))
+  (#eq? @attribute "mapped"))
 (interpretation_clause constructor: (identifier) @constructor)
 (interpretation_clause operation: (identifier) @function.call)
 (qiec_call_computation callee: (identifier) @function.call)
@@ -522,16 +606,28 @@
 (qiec_effect_binder name: (identifier) @type.parameter)
 (qiec_type_name name: (identifier) @type)
 (qiec_type_application constructor: (identifier) @type)
+((qiec_index_application constructor: (identifier) @constructor)
+  (#not-eq? @constructor "nat_add"))
+((qiec_index_application constructor: (identifier) @function.builtin)
+  (#eq? @function.builtin "nat_add"))
+(qiec_index_name name: (identifier) @variable)
+(qiec_index_map_clause !parameters body: (qiec_index_name name: (identifier) @constructor))
 (qiec_effect_ref name: (identifier) @type)
 (qiec_row_entry name: (identifier) @variable)
 (qiec_effect_row_literal tail: (identifier) @variable)
 (qiec_effect_row_literal lacks: (identifier) @variable)
 (qiec_value_parameter name: (identifier) @variable.parameter)
 (qiec_local_binding name: (identifier) @variable)
-(qiec_effect_request instance: (identifier) @variable)
-(qiec_effect_request operation: (identifier) @function.method)
+(qiec_effect_request target: (identifier) @function.method)
 (qiec_handler_application name: (identifier) @function)
-(qiec_case_branch constructor: (identifier) @constructor)
+(qiec_constructor_pattern constructor: (identifier) @constructor)
+(qiec_name_pattern name: (identifier) @variable)
+(qiec_binder_pattern binders: (identifier) @variable.parameter)
+(qiec_as_pattern name: (identifier) @variable)
+(qiec_record_field_pattern label: (identifier) @property)
+(qiec_wildcard_pattern) @variable.builtin
+(pattern_synonym_decl name: (identifier) @function)
+(pattern_synonym_decl parameters: (identifier) @variable.parameter)
 (qiec_case_static_binder name: (identifier) @variable.parameter)
 (qiec_constructor_value constructor: (identifier) @constructor)
 
@@ -570,18 +666,58 @@
 (lexicon_entry    words: (string) @string)
 
 ; Structural-compression declarations.
-(signature_decl   name: (identifier) @type)
-(signature_decl   params: (identifier) @type.parameter)
+(syntax_decl      name: (identifier) @type)
+(syntax_decl      params: (identifier) @type.parameter)
 (sort_decl        name: (identifier) @type)
 (constructor_decl name: (identifier) @constructor)
-(constructor_decl domain: (identifier) @type)
 (constructor_decl codomain: (identifier) @type)
-(binder_decl      name: (identifier) @constructor)
-(binder_decl      codomain: (identifier) @type)
-(binder_var_decl  var: (identifier) @variable.parameter)
-(binder_var_decl  sort: (identifier) @type)
-(binder_arg_decl  arg: (identifier) @variable.parameter)
-(binder_arg_decl  sort: (identifier) @type)
+(constructor_argument sort: (identifier) @type)
+(argument_variable name: (identifier) @variable.parameter)
+(argument_variable sort: (identifier) @type)
+(argument_variable annotation: (identifier) @variable.parameter)
+(equation_decl    name: (identifier) @function)
+(object_term_application head: (identifier) @constructor)
+(object_term_instantiation head: (identifier) @variable)
+(object_term_abstraction names: (identifier) @variable.parameter)
+(context_entry    name: (identifier) @variable.parameter)
+(judgment_decl    name: (identifier) @function)
+(judgment_argument name: (identifier) @variable.parameter)
+(judgment_sort    name: (identifier) @type)
+(judgment_sort    argument: (identifier) @type)
+(judgment_rule    name: (identifier) @function)
+; Typed holes.
+(let_hole         name: (identifier) @variable.special)
+(qiec_type_hole   name: (identifier) @type)
+(typed_hole_decl  name: (identifier) @function)
+; Theories, views, and models.
+(theory_decl      name: (identifier) @type)
+(theory_parameter name: (identifier) @variable.parameter)
+(theory_parameter theory: (identifier) @type)
+(theory_sort      name: (identifier) @type)
+(theory_binder    names: (identifier) @variable.parameter)
+(theory_operation name: (identifier) @function)
+(theory_operation inputs: (identifier) @type)
+(theory_operation output: (identifier) @type)
+(theory_binder    sort: (identifier) @type)
+(theory_include   theory: (identifier) @type)
+(theory_sum       summands: (identifier) @type)
+(theory_sum       shared: (identifier) @type)
+(theory_instantiation theory: (identifier) @type)
+(theory_argument  parameter: (identifier) @variable.parameter)
+(theory_argument  theory: (identifier) @type)
+(theory_argument  view: (identifier) @function)
+(theory_renaming  theory: (identifier) @type)
+(theory_hiding    theory: (identifier) @type)
+(view_decl        name: (identifier) @function)
+(view_decl        domain: (identifier) @type)
+(view_decl        codomain: (identifier) @type)
+(view_assumption  equations: (identifier) @function)
+(model_decl       name: (identifier) @type)
+(model_decl       theory: (identifier) @type)
+(model_decl       source: (identifier) @type)
+(model_decl       view: (identifier) @function)
+(model_construction) @keyword
+(model_interpretation symbol: (identifier) @property)
 (vertex_kind_decl name: (identifier) @type)
 (edge_kind_decl   name: (identifier) @type)
 (edge_kind_decl   src: (identifier) @type)
@@ -597,6 +733,8 @@
 (pragma_outer) @attribute
 (pragma_inner) @attribute
 (pragma_entry key: (identifier) @attribute)
+((lexicon_pragma (pragma_entry key: (identifier) @_entry value: (identifier) @label))
+  (#eq? @_entry "entry"))
 
 ; Identifier roles in expressions.
 (expr_ident (identifier) @variable)

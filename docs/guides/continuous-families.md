@@ -36,8 +36,8 @@ can leave the row extent to be inferred from the given data:
 ```qvr
 object Coordinate : FinSet 3
 program vectors[n : Nat](
-    location : Tensor[Real]([n, Coordinate]),
-    y : Tensor[Real]([n, Coordinate]),
+    location : Real[Fin n, Fin Coordinate],
+    y : Real[Fin n, Fin Coordinate],
 ) : n -> n
     observe y : n <- Independent(base=Normal(loc=location, scale=1.0), reinterpreted_batch_ndims=1)
     return y
@@ -68,9 +68,9 @@ the row count to be inferred at binding:
 ```qvr
 object Category : FinSet 3
 program count_vectors[n : Nat](
-    trials : Tensor[Int]([n]),
-    probabilities : Tensor[Real]([n, Category]),
-    y : Tensor[Int]([n, Category]),
+    trials : Int[Fin n],
+    probabilities : Real[Fin n, Fin Category],
+    y : Int[Fin n, Fin Category],
 ) : n -> n
     observe y : n <- Multinomial(total_count=trials, probs=probabilities) [over=Category]
     return y
@@ -107,10 +107,10 @@ observation dimensions:
 
 ```qvr
 program event_times[n : Nat, s : Nat, k : Nat](
-    breaks : Tensor[Real]([nat_add(s, 1)]),
-    controls : Tensor[Real]([s, k]),
-    log_rate : Tensor[Real]([n]),
-    time : Tensor[Real]([n]),
+    breaks : Real[Fin nat_add(s, 1)],
+    controls : Real[Fin s, Fin k],
+    log_rate : Real[Fin n],
+    time : Real[Fin n],
 ) : n -> n
     observe time : n <- BernsteinHazard(breaks=breaks, controls=controls, log_rate=log_rate) [iid_over=n]
     return time
@@ -191,9 +191,9 @@ the typed interface expresses that relationship with static Nat addition:
 
 ```qvr
 program compositions[n : Nat, d : Nat](
-    location : Tensor[Real]([n, d]),
-    factor : Tensor[Real]([n, d, d]),
-    y : Tensor[Real]([n, nat_add(d, 1)]),
+    location : Real[Fin n, Fin d],
+    factor : Real[Fin n, Fin d, Fin d],
+    y : Real[Fin n, Fin nat_add(d, 1)],
 ) : n -> n
     observe y : n <- AdditiveLogRatioNormal(loc=location, scale_tril=factor) [iid_over=n]
     return y
@@ -233,7 +233,7 @@ object Out : Real 1
 program count_model[n : Nat](
     log_rate : Real,
     shape : Real,
-    y : Tensor[Int]([n]),
+    y : Int[Fin n],
 ) : n -> Out
     observe y : n <- COMPoisson(log_rate=log_rate, dispersion=shape)
     return log_rate
@@ -627,7 +627,7 @@ Stirling, and gamma-increment formulas avoid subtracting nearly equal
 large log-gamma values in the count kernels. Float64 remains an
 approximation; these choices do not establish a uniform error bound for
 every parameter regime.
-A runtime header can declare `trials : Tensor[Int]([Row])` and pass it as
+A runtime header can declare `trials : Int[Fin Row]` and pass it as
 `Binomial(total_count=trials, probs=p)`; the checked integer input reaches
 the count kernel before floating-point conversion.
 A shared scalar count can instead use `(trials : Nat)`. A static
@@ -696,8 +696,8 @@ program count_and_atom[n : Nat](
     location : Real,
     scale : Real,
     quantile : Real,
-    counts : Tensor[Int]([n]),
-    residuals : Tensor[Real]([n]),
+    counts : Int[Fin n],
+    residuals : Real[Fin n],
 ) : n -> Out
     observe counts : n <- DiscreteWeibull(probs=q, concentration=shape)
     observe residuals : n <- ZeroInflatedAsymmetricLaplace(zero_prob=zi, loc=location, scale=scale, quantile=quantile)

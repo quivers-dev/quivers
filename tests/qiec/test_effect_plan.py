@@ -252,7 +252,7 @@ def test_stage_reports_a_retained_transitive_callee(compiler, bundle):
     assert stages["retained"].stage == "reference"
     assert stages["retained"].obstacle == report.discharge.obstacle("retained")
     assert stages["retained"].obstacle.kind == "foreign"
-    assert stages["at_reader"].stage == "handler-discharge"
+    assert stages["at_reader"].stage == "evidence-passing"
     assert stages["at_reader"].rewrite.computation == _root(bundle, "at_reader").id
     assert "through_clause" not in stages
 
@@ -501,7 +501,7 @@ def test_target_uses_actual_emission_and_keeps_external_derivative_unverified():
     }
     assert {names[stage.computation]: stage.stage for stage in stan.stages} == {
         "entry": "direct",
-        "feedback_square": "handler-discharge",
+        "feedback_square": "evidence-passing",
     }
     for report in (pyro, stan):
         assert report.refusals == ()
@@ -790,7 +790,7 @@ export weighted
     ("target", "projection", "handler_stage"),
     [
         ("pyro", "source", "source-handler"),
-        ("stan", "discharged", "handler-discharge"),
+        ("stan", "discharged", "evidence-passing"),
         ("jags", None, None),
     ],
 )

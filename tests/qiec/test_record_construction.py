@@ -27,7 +27,7 @@ from quivers.qiec.program_runtime import run_deduction
 
 GRAMMAR = """
 object Term : FinSet 4
-deduction G : Term -> Term [semiring=LogProb, start=S, depth=2]
+deduction G : Term -> Term [start=S, depth=2]
     atoms S, A, B, span, a, b
     rule pair : span(I, K, A), span(K, J, B) |- span(I, J, S) #[learnable]
     lexicon

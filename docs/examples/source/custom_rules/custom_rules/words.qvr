@@ -1,0 +1,37 @@
+# The categories and words of a small English fragment over
+# std.grammar.ccg.
+#
+# `Fragment` adds the noun phrase and noun atoms to the library's
+# categorial core (S, the slashes Fwd and Bwd, and the chart item
+# span). `Words` types each word against it. Every proper noun is a
+# plain NP here; the grammar derives the type-raised subject it needs
+# with a lexical rule of its own.
+
+import std.grammar.ccg as C
+
+#! The atoms of the fragment besides S.
+export deduction signature Fragment
+    extends C.Categorial
+    atoms NP, N
+
+#! The fragment's words, one learnable entry each.
+export lexicon Words for Fragment
+    atoms the, dog, cat, mary, saw, runs, barks, whom, that, today
+    "the" : Fwd(NP, N) = the #[learnable]
+    "dog" : N = dog #[learnable]
+    "cat" : N = cat #[learnable]
+    "Mary" : NP = mary #[learnable]
+    "saw" : Fwd(Bwd(S, NP), NP) = saw #[learnable]
+    "runs" : Bwd(S, NP) = runs #[learnable]
+    "barks" : Bwd(S, NP) = barks #[learnable]
+    "whom" : Fwd(Bwd(N, N), Fwd(S, NP)) = whom #[learnable]
+    "that" : Fwd(Bwd(N, N), Bwd(S, NP)) = that #[learnable]
+    "today" : Bwd(S, S) = today #[learnable]
+
+#! The clauses quoting the fragment's atoms and its words' meanings as
+#! `C.Atom` values.
+export meta define fragment_clauses : Seq[MorphClause] !{} =
+    let categories <- C.atoms("Fragment", SeqCons("NP", SeqCons("N", SeqNil)))
+    let words <- C.atoms("Words", SeqCons("the", SeqCons("dog", SeqCons("cat", SeqCons("mary", SeqCons("saw", SeqCons("runs", SeqCons("barks", SeqCons("whom", SeqCons("that", SeqCons("today", SeqNil)))))))))))
+    let clauses <- seq_append[MorphClause](categories, words)
+    return clauses

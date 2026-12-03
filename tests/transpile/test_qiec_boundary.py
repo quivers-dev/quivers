@@ -159,7 +159,7 @@ def test_graphical_targets_refuse_named_qiec_parameters() -> None:
 @pytest.mark.parametrize(
     ("example", "expected"),
     [
-        ("schema_chart_parser", "qiec:capability:search:lp_parser__run"),
+        ("schema_chart_parser", "qiec:capability:search:lp_parser.run"),
         ("term_autoencoder", "qiec:capability:neural-attachment:reconstruct"),
     ],
 )
@@ -224,9 +224,10 @@ _PREFIXED = _PROGRAM_CALLING_PROGRAM.replace(
 @pytest.mark.parametrize("target", ("pyro", "stan", "turing", "webppl", "church"))
 def test_a_prefixed_site_is_spelled_with_the_target_separator(target: str) -> None:
     """A local of a program drawn under one name is the site ``pair$a``
-    on the reference machine and ``pair__a`` in every emission, since
-    no target admits ``$`` in an identifier."""
+    on the reference machine and ``pair____a`` in every emission, since
+    no target admits ``$`` in an identifier and ``pair__a`` spells the
+    distinct name ``pair.a``."""
     emitted = transpile(parse(_PREFIXED), target=target).decode("utf-8")
     assert "$" not in emitted
-    assert "pair__a" in emitted
-    assert "pair__b" in emitted
+    assert "pair____a" in emitted
+    assert "pair____b" in emitted

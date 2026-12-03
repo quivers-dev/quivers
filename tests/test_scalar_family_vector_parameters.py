@@ -15,7 +15,6 @@ import torch
 import torch.distributions as D
 
 from quivers.dsl import loads, parse
-from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.inference import trace
@@ -105,8 +104,13 @@ def test_parameters_of_different_extents_are_refused_at_the_draw() -> None:
         == source.splitlines().index("    let w <- sample Normal(loc=centre, scale=v)")
         + 1
     )
-    with pytest.raises(CompileError, match=message):
+    with pytest.raises(QiecDiagnosticError, match=message) as loaded:
         loads(source)
+    assert (loaded.value.code, loaded.value.line, loaded.value.column) == (
+        checked.value.code,
+        checked.value.line,
+        checked.value.column,
+    )
 
 
 SCAN = (

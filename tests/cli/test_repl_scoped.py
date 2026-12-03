@@ -28,7 +28,7 @@ def lda():
 
 @pytest.fixture
 def ccg():
-    return _session("docs/examples/source/ccg.qvr")
+    return _session("tests/fixtures/qvr/ccg_rules.qvr")
 
 
 # ---------------------------------------------------------------------------
@@ -206,7 +206,7 @@ def test_runtime_header_parameters_are_inspectable_in_shared_session():
     session = ReplSession()
     response = session.dispatch("""object Row : FinSet _
 object Out : Real 1
-program p(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program p(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
@@ -214,14 +214,11 @@ program p(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
 export p
 """)
     assert response.ok, response.diagnostics
-    assert session.type_of("p::x").body == "x :: Tensor[Real]([Row])"
-    assert session.type_of("p::y").body == "y :: Tensor[Real]([Row])"
-    assert "y : Tensor[Real]([Row])" in session.info("p::y").body
+    assert session.type_of("p::x").body == "x :: Real[Fin Row]"
+    assert session.type_of("p::y").body == "y :: Real[Fin Row]"
+    assert "y : Real[Fin Row]" in session.info("p::y").body
     assert "data y" not in session.info("p::y").body
-    assert (
-        "p(x : Tensor[Real]([Row]), y : Tensor[Real]([Row]))"
-        in session.browse("p").body
-    )
+    assert "p(x : Real[Fin Row], y : Real[Fin Row])" in session.browse("p").body
 
 
 def test_static_and_runtime_program_parameters_render_separate_telescopes():

@@ -1,10 +1,21 @@
-"""Elaborate structural encoders, decoders, and losses into QIEC.
+"""Elaborate structural signatures, encoders, decoders, and losses into QIEC.
 
-A structural signature becomes an opaque term family indexed by its declared
-sorts. Encoders and decoders become typed computations over that family and
-fixed-width real tensors. Their implementation remains a runtime attachment:
-the core graph names the input, output, effect instance, and call edges, while
-the PyTorch module and its learned tensors stay at the provider boundary.
+A term signature becomes its closed sort families (see
+`quivers.structural.families`), one per object sort, and the generated term
+operations of `quivers.dsl._signature_operations`, so its terms are ordinary
+QIEC data that computations build, analyze by cases, and pass around. The
+module's judgments over its signatures are checked here by
+`quivers.dsl._object_languages.check_object_languages`, the check the
+categorical compiler makes, so both routes accept the same rule sets. A
+graph-shaped signature, whose values are graphs rather than terms, keeps an
+opaque family indexed by its vertex kinds.
+
+Encoders and decoders become typed computations between a signature's root
+family and fixed-width real tensors. Their implementation remains a runtime
+attachment: the core graph names the input, output, effect instance, and
+call edges, while the PyTorch module and its learned tensors stay at the
+provider boundary, which converts between family values and structural
+terms.
 
 The reconstruction form used by the term-autoencoder example is lowered as a
 call from the loss to the encoder and the decoder's negative-log-likelihood
@@ -23,6 +34,10 @@ from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.compiler._prelude import CompileError
+from quivers.dsl._object_languages import check_object_languages, compile_theory
+from quivers.structural.theories.theory import SignatureTheory
+from quivers.dsl._signature_normalizer import NormalizerRefusal, SignatureNormalizer
+from quivers.dsl._signature_operations import SignatureOperations
 from quivers.dsl.compiler.structural import (
     _decoder_support_limit,
     _signature_from_declaration,
@@ -35,10 +50,12 @@ from quivers.qiec.effects import EffectRequest, EffectRow, HandlerDef, SiteProve
 from quivers.qiec.identifiers import ComputationId, FamilyId
 from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
 from quivers.qiec.module import NamedComputation, NamedEffectInstance
-from quivers.qiec.structural_runtime import (
-    _decoder_presentation,
-    _finite_term_name,
-    structural_handler_definition,
+from quivers.qiec.names import member_name
+from quivers.qiec.structural_runtime import structural_handler_definition
+from quivers.structural.families import (
+    SignatureFamilies,
+    SignatureFamilyError,
+    signature_families,
 )
 from quivers.qiec.terms import (
     Bind,
@@ -68,29 +85,51 @@ if TYPE_CHECKING:
 
 
 class _StructuralSignature(QiecModel):
-    """One signature's indexed term family.
+    """One signature's families, or a graph signature's opaque family.
 
     Parameters
     ----------
     declaration
         The source signature.
-    sort
-        The closed index sort naming its term sorts.
-    family
-        The opaque family of host-backed terms.
     root
-        The principal object sort.
+        The principal object sort or vertex kind.
+    families
+        The sort families of a term signature, ``None`` for a graph.
+    graph
+        The opaque family of a graph signature, indexed by its vertex kinds.
+    sort
+        The index sort of the vertex kinds of a graph signature.
+    operations
+        The generated term operations of a term signature.
+    normalizer
+        The generated normalizer of its oriented rules, if it has any.
+    theory
+        The checked theory of its equations, if it declares any.
     """
 
-    declaration: surface.SignatureDecl = dx.field(
-        opaque=True, extras=OPAQUE_BY_IDENTITY
-    )
-    sort: UserIndexSort = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    family: FamilyDecl = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    declaration: surface.SyntaxDecl = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     root: str
+    families: SignatureFamilies | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    graph: FamilyDecl | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    sort: UserIndexSort | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    operations: SignatureOperations | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    normalizer: SignatureNormalizer | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    theory: SignatureTheory | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
     def term(self, sort: str | None = None) -> TypeApplication:
-        """Return the family type at one declared sort.
+        """Return the type of terms of one declared sort.
 
         Parameters
         ----------
@@ -100,12 +139,15 @@ class _StructuralSignature(QiecModel):
         Returns
         -------
         TypeApplication
-            The indexed term type.
+            The sort's family for a term signature, or the opaque graph
+            family at that vertex kind.
         """
-
         name = self.root if sort is None else sort
+        if self.families is not None:
+            return self.families.type_of(name)
+        assert self.graph is not None and self.sort is not None
         return TypeApplication(
-            constructor=self.family.type_constructor,
+            constructor=self.graph.type_constructor,
             arguments=(IndexConstructor(name=name, arguments=(), sort=self.sort),),
         )
 
@@ -151,7 +193,7 @@ def _option_number(options: tuple[surface.OptionEntry, ...], key: str) -> int | 
     return None
 
 
-def _root_sort(declaration: surface.SignatureDecl) -> str:
+def _root_sort(declaration: surface.SyntaxDecl) -> str:
     """Return a signature's principal object sort."""
 
     for sort in declaration.sorts:
@@ -166,7 +208,7 @@ def _root_sort(declaration: surface.SignatureDecl) -> str:
 
 def _component_dim(
     declaration: surface.EncoderDecl | surface.DecoderDecl,
-    signature: surface.SignatureDecl,
+    signature: surface.SyntaxDecl,
     root: str,
 ) -> int:
     """Resolve the fixed code width visible at the QIEC boundary."""
@@ -236,32 +278,15 @@ class _StructuralElaboration:
         """Declare indexed term families and host-computation instances."""
 
         signatures: dict[str, _StructuralSignature] = {}
-        for declaration in self._items(surface.SignatureDecl):
-            names = tuple(
-                item.name for item in (*declaration.sorts, *declaration.vertex_kinds)
-            ) or ("Value",)
-            sort_name = f"{declaration.name}__Sort"
-            sort = UserIndexSort(
-                name=sort_name, constructors=names, arities=tuple(0 for _ in names)
-            )
-            family_name = f"{declaration.name}__Term"
-            family = FamilyDecl(
-                id=FamilyId.derive(self.source.module_name, "family", family_name),
-                name=family_name,
-                parameters=(),
-                indices=(IndexBinder(name="sort", sort=sort, refinable=True),),
-                constructors=(),
-                closed=False,
-            )
-            self.index_sorts[sort_name] = sort
-            self.families[family_name] = family
-            signatures[declaration.name] = _StructuralSignature(
-                declaration=declaration,
-                sort=sort,
-                family=family,
-                root=_root_sort(declaration),
-            )
+        for declaration in self._items(surface.SyntaxDecl):
+            if declaration.vertex_kinds or declaration.edge_kinds:
+                signatures[declaration.name] = self._declare_graph_signature(
+                    declaration
+                )
+                continue
+            signatures[declaration.name] = self._declare_term_signature(declaration)
         self._structural_signatures = signatures
+        self._check_object_languages(signatures)
 
         declarations = tuple(
             item
@@ -303,51 +328,18 @@ class _StructuralElaboration:
                 self._structural_component(
                     components,
                     declaration,
-                    f"{declaration.name}__nll",
+                    member_name(declaration.name, "nll"),
                     "decoder-nll",
                     product_type(structural.term(), code),
                     LOG_WEIGHT,
                 )
                 self._declare_decoder_law(components, declaration, structural, code)
 
-        finite_signatures = {
-            component.declaration.signature
-            for component in components.values()
-            if component.role == "decoder-law"
-            and isinstance(component.declaration, surface.DecoderDecl)
-        }
-        for component in tuple(components.values()):
-            declaration = component.declaration
-            if component.role != "encoder" or not isinstance(
-                declaration, surface.EncoderDecl
-            ):
-                continue
-            if declaration.signature not in finite_signatures:
-                continue
-            structural = signatures[declaration.signature]
-            family = self.families[
-                _finite_term_name(declaration.signature, structural.root)
-            ]
-            name = f"{component.name}__encode_value"
-            if name in components:
-                self._fail(
-                    declaration,
-                    f"duplicate structural computation {name!r}",
-                    code="qiec-kind",
-                )
-            self._structural_component(
-                components,
-                declaration,
-                name,
-                "encoder-value",
-                TypeApplication(constructor=family.type_constructor),
-                component.result,
-            )
-
         for declaration in self._items(surface.LossDecl):
             recognized = _reconstruction_loss(declaration)
             if recognized is not None and all(
-                name in components for name in (recognized[0], f"{recognized[1]}__nll")
+                name in components
+                for name in (recognized[0], member_name(recognized[1], "nll"))
             ):
                 continue
             if not signatures:
@@ -364,6 +356,182 @@ class _StructuralElaboration:
             )
         self._structural_components = components
 
+    def _check_object_languages(
+        self: _Elaborator, signatures: dict[str, _StructuralSignature]
+    ) -> None:
+        """Check the module's judgments as the categorical compiler does.
+
+        The judgments are built, bound to the theories of the signatures'
+        equations, and checked against the lexicons they name, by the same
+        `quivers.dsl._object_languages.check_object_languages` the
+        categorical compiler calls, so the two routes accept the same rule
+        sets.
+
+        Parameters
+        ----------
+        signatures : dict of str to _StructuralSignature
+            The declared signatures.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-kind``, at the rule, judgment, or lexical entry
+            the check refuses.
+        """
+        declarations = tuple(
+            statement
+            for statement in self.statements
+            if isinstance(statement, surface.JudgmentDecl)
+        )
+        if not declarations:
+            return
+        try:
+            check_object_languages(
+                declarations,
+                self.statements,
+                {
+                    name: _signature_from_declaration(structural.declaration)
+                    for name, structural in signatures.items()
+                },
+                {
+                    name: structural.theory
+                    for name, structural in signatures.items()
+                    if structural.theory is not None
+                },
+            )
+        except CompileError as error:
+            self._fail(error, error.message, code="qiec-kind")
+
+    def _declare_term_signature(
+        self: _Elaborator, declaration: surface.SyntaxDecl
+    ) -> _StructuralSignature:
+        """Declare a term signature's sort families and their constructors.
+
+        Parameters
+        ----------
+        declaration
+            The signature.
+
+        Returns
+        -------
+        _StructuralSignature
+            Its families and generated operations.
+        """
+        try:
+            runtime = _signature_from_declaration(declaration)
+            families = signature_families(runtime, self.source.module_name)
+            families.registry
+        except CompileError as error:
+            self._fail(
+                error if error.line else declaration, error.message, code="qiec-kind"
+            )
+        except (SignatureFamilyError, ValueError) as error:
+            self._fail(declaration, str(error), code="qiec-kind")
+        for family in families.families.values():
+            if family.name in self.families:
+                self._fail(
+                    declaration,
+                    f"family {family.name!r} of signature {declaration.name!r} is "
+                    "already declared",
+                    code="qiec-kind",
+                )
+            self.families[family.name] = family
+        for name, constructor in families.constructors.items():
+            key = name
+            if key in self.constructors:
+                owner = next(
+                    f for f in families.families.values() if f.id == constructor.family
+                )
+                key = member_name(owner.name, name)
+            self.constructors[key] = constructor
+        self.constructor_bindings.update(families.bindings)
+        operations = SignatureOperations(
+            self,
+            families,
+            declaration,
+            provided=frozenset(
+                statement.name
+                for statement in self.statements
+                if isinstance(statement, surface.QiecComputationDecl)
+            ),
+            spellings={entry.flat: entry.written for entry in self.source.spellings},
+        )
+        # The rule normalizer is generated for the rule sets its matching
+        # covers (`SignatureNormalizer`); the host theory decides the rest,
+        # and their syntax declares no `normalize` computation.
+        normalizer: SignatureNormalizer | None = None
+        theory: SignatureTheory | None = None
+        try:
+            theory = compile_theory(declaration, runtime)
+        except CompileError as error:
+            self._fail(
+                error if error.line else declaration, error.message, code="qiec-kind"
+            )
+        if theory is not None and theory.rules.rules and operations.comparable:
+            try:
+                normalizer = SignatureNormalizer(operations, theory)
+            except NormalizerRefusal:
+                normalizer = None
+        if normalizer is not None:
+            for sort in operations.sorts:
+                step = normalizer.step_family(sort)
+                self.families[step.name] = step
+                for constructor in normalizer.step_constructors(sort):
+                    self.constructors[constructor.name] = constructor
+        if operations.printable:
+            names = operations.names_family
+            self.families[names.name] = names
+            for constructor in operations.names_constructors():
+                self.constructors[constructor.name] = constructor
+        return _StructuralSignature(
+            declaration=declaration,
+            root=_root_sort(declaration),
+            families=families,
+            operations=operations,
+            normalizer=normalizer,
+            theory=theory,
+        )
+
+    def _declare_graph_signature(
+        self: _Elaborator, declaration: surface.SyntaxDecl
+    ) -> _StructuralSignature:
+        """Declare a graph signature's opaque family over its vertex kinds.
+
+        Parameters
+        ----------
+        declaration
+            The signature.
+
+        Returns
+        -------
+        _StructuralSignature
+            Its opaque family.
+        """
+        names = tuple(
+            item.name for item in (*declaration.sorts, *declaration.vertex_kinds)
+        )
+        sort_name = member_name(declaration.name, "Kind")
+        sort = UserIndexSort(
+            name=sort_name, constructors=names, arities=tuple(0 for _ in names)
+        )
+        family_name = member_name(declaration.name, "Graph")
+        family = FamilyDecl(
+            id=FamilyId.derive(self.source.module_name, "family", family_name),
+            name=family_name,
+            parameters=(),
+            indices=(IndexBinder(name="sort", sort=sort, refinable=True),),
+            constructors=(),
+            closed=False,
+        )
+        self.index_sorts[sort_name] = sort
+        self.families[family_name] = family
+        return _StructuralSignature(
+            declaration=declaration,
+            root=_root_sort(declaration),
+            graph=family,
+            sort=sort,
+        )
+
     def _declare_decoder_law(
         self: _Elaborator,
         components: dict[str, _StructuralComponent],
@@ -371,47 +539,40 @@ class _StructuralElaboration:
         structural: _StructuralSignature,
         code: TypeExpr,
     ) -> None:
-        """Declare the closed nominal families and a checked law-producing call."""
+        """Declare a bounded decoder's law over its root sort's family.
+
+        Parameters
+        ----------
+        components
+            The structural components declared so far.
+        declaration
+            The decoder.
+        structural
+            Its signature.
+        code
+            The code type.
+        """
         try:
             limit = _decoder_support_limit(declaration)
-            if limit is None:
-                return
-            presentation = _decoder_presentation(
-                _signature_from_declaration(structural.declaration),
-                structural.root,
-                qualified=True,
-            )
         except (CompileError, TypeError, ValueError, dx.ValidationError) as error:
             self._fail(declaration, str(error), code="qiec-kind")
-        families, constructors = presentation.declarations()
-        for family in families:
-            previous = self.families.get(family.name)
-            if previous is not None and previous != family:
-                self._fail(
-                    declaration,
-                    f"duplicate decoder law family {family.name!r}",
-                    code="qiec-kind",
-                )
-            self.families[family.name] = family
-        for constructor in constructors:
-            previous = self.constructors.get(constructor.name)
-            if previous is not None and previous != constructor:
-                self._fail(
-                    declaration,
-                    f"duplicate decoder law constructor {constructor.name!r}",
-                    code="qiec-kind",
-                )
-            self.constructors[constructor.name] = constructor
-        root = self.families[
-            _finite_term_name(structural.declaration.name, structural.root)
-        ]
+        if limit is None:
+            return
+        families = structural.families
+        if families is None or not families.signature.is_first_order():
+            self._fail(
+                declaration,
+                "a decoder's finite support enumerates closed terms, which needs a "
+                "first-order term signature",
+                code="qiec-kind",
+            )
         self._structural_component(
             components,
             declaration,
-            f"{declaration.name}__law",
+            member_name(declaration.name, "law"),
             "decoder-law",
             code,
-            sampleable_type(TypeApplication(constructor=root.type_constructor)),
+            sampleable_type(structural.term()),
             support_limit=limit,
         )
 
@@ -430,11 +591,8 @@ class _StructuralElaboration:
 
         domain = product_type(argument, INT) if support_limit is not None else argument
         effect = COMPUTE_EFFECT.apply((domain, result))
-        instance_name = f"{name}__compute"
-        path = ("structural", role, name, "instance")
-        if role == "encoder-value":
-            assert isinstance(declaration, surface.EncoderDecl)
-            path = (*path, declaration.signature)
+        instance_name = member_name(name, "compute")
+        path = ("structural", role, name, "instance", declaration.name)
         entry = instantiate_effect(
             effect,
             module=self.source.module_name,
@@ -469,7 +627,27 @@ class _StructuralElaboration:
         )
 
     def _declare_structural_signatures(self: _Elaborator) -> None:
-        """Register every structural computation signature."""
+        """Register every structural computation signature.
+
+        The generated term operations of each term signature are
+        registered first, then the encoder, decoder, and loss components.
+        """
+        for structural in getattr(self, "_structural_signatures", {}).values():
+            operations = structural.operations
+            if operations is None:
+                continue
+            operations.declare_all()
+            if structural.normalizer is not None:
+                structural.normalizer.declare_all()
+            for signature in operations.signatures.values():
+                if signature.name in self.computation_signatures:
+                    self._fail(
+                        structural.declaration,
+                        f"generated operation {signature.name!r} is already declared",
+                        code="qiec-kind",
+                    )
+                self.registry.register_computation(signature)
+                self.computation_signatures[signature.name] = signature
 
         for component in getattr(self, "_structural_components", {}).values():
             signature = ComputationSignature(
@@ -495,7 +673,7 @@ class _StructuralElaboration:
             if recognized is None:
                 continue
             encoder = self._structural_components.get(recognized[0])
-            decoder = self._structural_components.get(f"{recognized[1]}__nll")
+            decoder = self._structural_components.get(member_name(recognized[1], "nll"))
             if encoder is None or decoder is None:
                 continue
             signature = ComputationSignature(
@@ -519,6 +697,9 @@ class _StructuralElaboration:
         """Build the structural component and loss bodies."""
 
         computations: list[NamedComputation] = []
+        for structural in getattr(self, "_structural_signatures", {}).values():
+            if structural.operations is not None:
+                computations.extend(structural.operations.bodies())
         for component in getattr(self, "_structural_components", {}).values():
             assert component.signature is not None
             argument = Local(name="argument", type=component.argument)
@@ -566,7 +747,7 @@ class _StructuralElaboration:
             if recognized is None:
                 continue
             encoder = self._structural_components.get(recognized[0])
-            decoder = self._structural_components.get(f"{recognized[1]}__nll")
+            decoder = self._structural_components.get(member_name(recognized[1], "nll"))
             signature = self.computation_signatures.get(declaration.name)
             if encoder is None or decoder is None or signature is None:
                 continue

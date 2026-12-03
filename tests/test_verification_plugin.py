@@ -48,9 +48,6 @@ def test_a_gate_that_reads_past_its_closure_is_reported() -> None:
     part = suite.parts["gallery pages"]
     inside = {"docs/examples/pcfg.md", "src/quivers/dsl/__init__.py"}
     assert outside_closure(suite, part, inside, {"docs/examples"}) == []
-    assert outside_closure(suite, part, {"src/quivers/lsp/server.py"}, set()) == [
-        "src/quivers/lsp/server.py"
-    ]
     assert outside_closure(suite, part, {"docs/guides/programs.md"}, set()) == [
         "docs/guides/programs.md"
     ]

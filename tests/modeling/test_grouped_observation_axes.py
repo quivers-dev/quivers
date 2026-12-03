@@ -23,11 +23,11 @@ def test_equal_row_and_class_extents_preserve_parameter_roles(
     dependent, through_lets, reverse, weights
 ):
     declarations = [
-        "class_mu : Tensor[Real]([Class])",
-        "class_sigma : Tensor[Real]([Class])",
-        "row_mu : Tensor[Real]([Row])",
-        "row_sigma : Tensor[Real]([Row])",
-        "pi : Tensor[Real]([Class])",
+        "class_mu : Real[Fin Class]",
+        "class_sigma : Real[Fin Class]",
+        "row_mu : Real[Fin Row]",
+        "row_sigma : Real[Fin Row]",
+        "pi : Real[Fin Class]",
     ]
     if reverse:
         declarations.reverse()
@@ -151,7 +151,7 @@ def test_mixed_class_group_let_subgraph_matches_joint_and_derivative_oracles(
 object Row : FinSet {rows}
 object Group : FinSet 3
 object Out : Real 1
-program main(mu : Tensor[Real]([Class]), log_sigma : Tensor[Real]([Class]), x : Tensor[Real]([Group]), z : Tensor[Real]([Group]), pi : Tensor[Real]([Class]), shift : Real) : Row -> Out
+program main(mu : Real[Fin Class], log_sigma : Real[Fin Class], x : Real[Fin Group], z : Real[Fin Group], pi : Real[Fin Class], shift : Real) : Row -> Out
     marginalize cls : Class <- Categorical(probs=pi) [over=Group]
         let class_term = mu[cls] + shift
         let row_term = x * shift
@@ -241,7 +241,7 @@ object RowA : FinSet 3
 object RowB : FinSet 5
 object Group : FinSet 2
 object Out : Real 1
-program main(mu_a : Tensor[Real]([ClassA]), mu_b : Tensor[Real]([ClassB]), x_a : Tensor[Real]([Group]), x_b : Tensor[Real]([Group]), pi_a : Tensor[Real]([ClassA]), pi_b : Tensor[Real]([ClassB])) : RowA -> Out
+program main(mu_a : Real[Fin ClassA], mu_b : Real[Fin ClassB], x_a : Real[Fin Group], x_b : Real[Fin Group], pi_a : Real[Fin ClassA], pi_b : Real[Fin ClassB]) : RowA -> Out
     marginalize a : ClassA <- Categorical(probs=pi_a) [over=Group]
         let center_a = mu_a[a] + x_a
         observe y_a : RowA <- Normal(loc=center_a, scale=1.0) [via=idx_a, weights=w_a]
@@ -331,7 +331,7 @@ def test_classwise_let_keeps_groups_batched_and_replays_only_mixed_subgraphs(
 object Row : FinSet 1200
 object Group : FinSet 1200
 object Out : Real 1
-program main(mu : Tensor[Real]([Class]), x : Tensor[Real]([Group]), pi : Tensor[Real]([Class])) : Row -> Out
+program main(mu : Real[Fin Class], x : Real[Fin Group], pi : Real[Fin Class]) : Row -> Out
     marginalize cls : Class <- Categorical(probs=pi) [over=Group]
         let class_only = mu[cls] + 0.25
         let row_only = x * 2.0
@@ -360,7 +360,7 @@ def test_group_data_pullback_with_inferred_static_nat_rows(rows, declare_x):
     source = f"""object Class : FinSet 2
 object Group : FinSet 3
 object Out : Real 1
-program main[n : Nat](mu : Tensor[Real]([Class]), pi : Tensor[Real]([Class]){", x : Tensor[Real]([Group])" if declare_x else ""}) : n -> Out
+program main[n : Nat](mu : Real[Fin Class], pi : Real[Fin Class]{", x : Real[Fin Group]" if declare_x else ""}) : n -> Out
     marginalize cls : Class <- Categorical(probs=pi) [over=Group]
         let center = mu[cls] + x
         observe y : n <- Normal(loc=center, scale=1.0) [via=group_idx]
@@ -413,7 +413,7 @@ def test_scalar_covariate_with_static_nat_rows_keeps_class_only_vectorization(
     source = """object Class : FinSet 2
 object Group : FinSet 3
 object Out : Real 1
-program main[n : Nat](mu : Tensor[Real]([Class]), pi : Tensor[Real]([Class]), x : Real) : n -> Out
+program main[n : Nat](mu : Real[Fin Class], pi : Real[Fin Class], x : Real) : n -> Out
     marginalize cls : Class <- Categorical(probs=pi) [over=Group]
         let center = mu[cls] + x
         observe y : n <- Normal(loc=center, scale=1.0) [via=group_idx]
@@ -465,10 +465,10 @@ def test_nested_joint_class_axes_preserve_density_and_all_parameter_gradients(
         item
         for i in range(depth)
         for item in (
-            f"mu{i} : Tensor[Real]([Class{i}])",
-            f"pi{i} : Tensor[Real]([Class{i}])",
+            f"mu{i} : Real[Fin Class{i}]",
+            f"pi{i} : Real[Fin Class{i}]",
         )
-    ] + [f"x : Tensor[Real]([{groups[-1]}])", "shift : Real"]
+    ] + [f"x : Real[Fin {groups[-1]}]", "shift : Real"]
     lines = [*declarations, f"program main({', '.join(parameters)}) : Row -> Out"]
     for i in range(depth):
         lines.append(
@@ -567,7 +567,7 @@ object Outer : FinSet {outer_size}
 object Other : FinSet 3
 object Row : FinSet 7
 object Out : Real 1
-program main(mu : Tensor[Real]([A]), sigma : Tensor[Real]([B]), pa : Tensor[Real]([A]), pb : Tensor[Real]([B])) : Row -> Out
+program main(mu : Real[Fin A], sigma : Real[Fin B], pa : Real[Fin A], pb : Real[Fin B]) : Row -> Out
     marginalize a : A <- Categorical(probs=pa) [over=Outer]
         marginalize b : B <- Categorical(probs=pb) [over={inner}]
             observe y : Row <- Normal(loc=mu[a], scale=sigma[b]) [via={via}{", weights=w" if weighted else ""}]
@@ -677,12 +677,12 @@ def test_nested_conditional_categorical_priors_keep_named_class_axes(
         "object Row : FinSet 5",
         "object Out : Real 1",
     ]
-    prior_parameters = ["p0 : Tensor[Real]([C0])"] + [
-        f"p{i} : Tensor[Real]([C{i - 1}, C{i}])" for i in range(1, depth)
+    prior_parameters = ["p0 : Real[Fin C0]"] + [
+        f"p{i} : Real[Fin C{i - 1}, Fin C{i}]" for i in range(1, depth)
     ]
     lines = [
         *declarations,
-        f"program main({', '.join(prior_parameters)}, mu : Tensor[Real]([C{depth - 1}])) : Row -> Out",
+        f"program main({', '.join(prior_parameters)}, mu : Real[Fin C{depth - 1}]) : Row -> Out",
     ]
     key = "logits" if parameterization == "logits" else "probs"
     for i in range(depth):
@@ -773,7 +773,7 @@ object Outcome : FinSet 3
 object Group : FinSet 3
 object Row : FinSet 5
 object Out : Real 1
-program main(table : Tensor[Real]([Class, Outcome]), pi : Tensor[Real]([Class])) : Row -> Out
+program main(table : Real[Fin Class, Fin Outcome], pi : Real[Fin Class]) : Row -> Out
     marginalize cls : Class <- Categorical(probs=pi) [over=Group]
 {bindings}        observe y : Row <- Categorical(probs={argument}) [via=idx{"" if weight_mode == "unweighted" else ", weights=w"}]
     return pi

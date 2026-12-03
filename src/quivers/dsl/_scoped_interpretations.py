@@ -58,7 +58,7 @@ class _ScopedAction:
     result: TypeExpr
 
 
-def _scoped_presentation(source: surface.SignatureDecl) -> RulePresentation:
+def _scoped_presentation(source: surface.SyntaxDecl) -> RulePresentation:
     """Apply the explicit Cartesian contract to a structural source signature."""
     return presentation_of(_signature_from_declaration(source)).with_(
         structure=CARTESIAN
@@ -74,7 +74,10 @@ def declare_scoped_types(elaborator: _Elaborator) -> dict[str, ScopedSource]:
         name = declaration.deduction
         structural = elaborator._structural_signatures.get(name)
         if structural is None:
-            if any(option.key != "pre_fold" for option in declaration.options):
+            if any(
+                option.key not in {"pre_fold", "reindex", "mapped"}
+                for option in declaration.options
+            ):
                 elaborator._fail(
                     declaration,
                     "Cartesian interpretation options require a structural signature",
@@ -366,7 +369,7 @@ def selected_scoped_interpretations(
     scopes = {
         declaration.name: declaration
         for declaration in source.statements
-        if isinstance(declaration, surface.SignatureDecl)
+        if isinstance(declaration, surface.SyntaxDecl)
     }
     if reached is None:
         reached, _ = _execution_reachability(module, selected)

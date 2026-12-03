@@ -84,8 +84,7 @@ def _module(source, request, log_domain=False):
     k, capacity = request.k, request.trace_capacity
     score = "LogWeight" if log_domain else "Real"
     type_ = (
-        f"(Int * Tensor[Int]([{k}, 2]) * Tensor[Int]([{k}, {capacity}]) "
-        f"* Tensor[{score}]([{k}]))"
+        f"(Int * Int[Fin {k}, Fin 2] * Int[Fin {k}, Fin {capacity}] * {score}[Fin {k}])"
     )
     name = request.handler_name
     source += f"""

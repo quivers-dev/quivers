@@ -35,23 +35,23 @@ from quivers.qiec import (
 from quivers.transpile import UnsupportedConstruct, transpile
 
 
-_EMPTY = "Binders__ScopedEmpty"
-_FRAME = "Binders__ScopedFrame_Expr"
-_PROOF = "Binders__ScopedProof_Expr"
-_MEMBER = "Binders__ScopedMember_Expr"
+_EMPTY = "Binders.ScopedEmpty"
+_FRAME = "Binders.ScopedFrame_Expr"
+_PROOF = "Binders.ScopedProof_Expr"
+_MEMBER = "Binders.ScopedMember_Expr"
 _ONE = f"{_FRAME}[{_EMPTY}, Real]"
 _TWO = f"{_FRAME}[{_ONE}, Real]"
-_PREFIX = "Binders__Scoped"
+_PREFIX = "Binders.Scoped"
 
 SOURCE = f"""\
-signature Binders
+syntax Binders
     sorts
         Expr : object
     constructors
         Pair : Expr, Expr -> Expr
-    binders
-        Outer : binds (outer : Expr) in (body : Expr) -> Expr
-        Inner : binds (inner : Expr) in (body : Expr) -> Expr
+    constructors
+        Outer : (outer : Expr).Expr -> Expr
+        Inner : (inner : Expr).Expr -> Expr
 
 interpret meaning [structure=cartesian] : Binders -> Real
     rule Pair = pair
@@ -62,24 +62,24 @@ define pair[G : Type](first : Real, second : Real) : Real !{{}} =
     return 10.0 * first + second
 
 define outer[G : Type](body : {_PROOF}[Real, {_FRAME}[G, Real]] * G) : Real !{{}} =
-    let left <- meaning__apply_Outer_0[G](body, 2.0)
-    let right <- meaning__apply_Outer_0[G](body, 5.0)
+    let left <- meaning.apply_Outer_0[G](body, 2.0)
+    let right <- meaning.apply_Outer_0[G](body, 5.0)
     return left + 2.0 * right
 
 define inner[G : Type](body : {_PROOF}[Real, {_FRAME}[G, Real]] * G) : Real !{{}} =
-    let left <- meaning__apply_Inner_0[G](body, 3.0)
-    let right <- meaning__apply_Inner_0[G](body, 7.0)
+    let left <- meaning.apply_Inner_0[G](body, 3.0)
+    let right <- meaning.apply_Inner_0[G](body, 7.0)
     return left + 2.0 * right
 
 define evaluate() : Real !{{}} =
-    let first = construct {_PREFIX}Here_Expr[Real, {_EMPTY}]() as {_MEMBER}[Real, {_ONE}]
-    let older = construct {_PREFIX}There_Expr_Expr[Real, {_ONE}](first) as {_MEMBER}[Real, {_TWO}]
-    let recent = construct {_PREFIX}Here_Expr[Real, {_ONE}]() as {_MEMBER}[Real, {_TWO}]
-    let x = construct {_PREFIX}Hypothesis_Expr[Real, {_TWO}](older) as {_PROOF}[Real, {_TWO}]
-    let y = construct {_PREFIX}Hypothesis_Expr[Real, {_TWO}](recent) as {_PROOF}[Real, {_TWO}]
-    let body = construct {_PREFIX}Rule_Pair[Real, {_TWO}](x, y) as {_PROOF}[Real, {_TWO}]
-    let inner = construct {_PREFIX}Rule_Inner[Real, {_ONE}](body) as {_PROOF}[Real, {_ONE}]
-    let proof = construct {_PREFIX}Rule_Outer[Real, {_EMPTY}](inner) as {_PROOF}[Real, {_EMPTY}]
+    let first = ({_PREFIX}Here_Expr[Real, {_EMPTY}]() : {_MEMBER}[Real, {_ONE}])
+    let older = ({_PREFIX}There_Expr_Expr[Real, {_ONE}](first) : {_MEMBER}[Real, {_TWO}])
+    let recent = ({_PREFIX}Here_Expr[Real, {_ONE}]() : {_MEMBER}[Real, {_TWO}])
+    let x = ({_PREFIX}Hypothesis_Expr[Real, {_TWO}](older) : {_PROOF}[Real, {_TWO}])
+    let y = ({_PREFIX}Hypothesis_Expr[Real, {_TWO}](recent) : {_PROOF}[Real, {_TWO}])
+    let body = ({_PREFIX}Rule_Pair[Real, {_TWO}](x, y) : {_PROOF}[Real, {_TWO}])
+    let inner = ({_PREFIX}Rule_Inner[Real, {_ONE}](body) : {_PROOF}[Real, {_ONE}])
+    let proof = ({_PREFIX}Rule_Outer[Real, {_EMPTY}](inner) : {_PROOF}[Real, {_EMPTY}])
     meaning(proof)
 """
 
@@ -104,15 +104,15 @@ def test_authored_scope_runs_through_the_checked_entry_and_serialization() -> No
     assert [
         (site.owner, site.callee, site.static_arguments, site.argument_count)
         for site in calls
-        if "__apply_" in site.callee
+        if ".apply_" in site.callee
     ] == [
-        ("outer", "meaning__apply_Outer_0", ("G",), 2),
-        ("outer", "meaning__apply_Outer_0", ("G",), 2),
-        ("inner", "meaning__apply_Inner_0", ("G",), 2),
-        ("inner", "meaning__apply_Inner_0", ("G",), 2),
+        ("outer", "meaning.apply_Outer_0", ("G",), 2),
+        ("outer", "meaning.apply_Outer_0", ("G",), 2),
+        ("inner", "meaning.apply_Inner_0", ("G",), 2),
+        ("inner", "meaning.apply_Inner_0", ("G",), 2),
     ]
 
-    shadowed = loads(SOURCE.replace("(older) as", "(recent) as"))
+    shadowed = loads(SOURCE.replace("(older) :", "(recent) :"))
     assert float(shadowed.run("evaluate").value) != expected
 
 
@@ -144,8 +144,8 @@ def test_source_scope_rejects_incorrect_operation_argument() -> None:
 
 def test_source_scope_rejects_a_witness_at_another_context() -> None:
     wrong = SOURCE.replace(
-        f"Here_Expr[Real, {_ONE}]() as {_MEMBER}[Real, {_TWO}]",
-        f"Here_Expr[Real, {_EMPTY}]() as {_MEMBER}[Real, {_TWO}]",
+        f"Here_Expr[Real, {_ONE}]() : {_MEMBER}[Real, {_TWO}]",
+        f"Here_Expr[Real, {_EMPTY}]() : {_MEMBER}[Real, {_TWO}]",
         1,
     )
     with pytest.raises(QiecDiagnosticError, match="constructor"):
@@ -155,7 +155,7 @@ def test_source_scope_rejects_a_witness_at_another_context() -> None:
 def test_scoped_source_uses_existing_backend_capability_diagnostics() -> None:
     with pytest.raises(
         UnsupportedConstruct,
-        match=r"`meaning__fold_Expr` requires the `case` QIEC capability",
+        match=r"`meaning.fold_Expr` requires the `case` QIEC capability",
     ):
         transpile(parse(SOURCE), target="stan")
 
@@ -225,8 +225,8 @@ def test_scoped_source_emits_score_once_per_executed_application() -> None:
     )
 
     original = """\
-    let left <- meaning__apply_Outer_0[G](body, 2.0)
-    let right <- meaning__apply_Outer_0[G](body, 5.0)
+    let left <- meaning.apply_Outer_0[G](body, 2.0)
+    let right <- meaning.apply_Outer_0[G](body, 5.0)
     return left + 2.0 * right
 """
     start = _SCORE_SOURCE.index("define outer[")

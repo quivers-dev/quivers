@@ -37,7 +37,7 @@ general a function of the derivations.
 
 A host interpretation is an algebra of the signature functor $F_A$: a carrier per judgment and an
 operation per rule. It is neither a weight algebra of [`quivers.core`](../core/algebras.md) (a semiring of
-weights, with laws) nor an Eilenberg-Moore algebra of a monad in [`quivers.monadic`](../monadic/algebras.md);
+weights, with laws) nor an Eilenberg-Moore algebra of a [monad](https://ncatlab.org/nlab/show/monad) in [`quivers.monadic`](../monadic/algebras.md);
 a weight algebra interprets the rules only through the weights of their applications.
 
 ## The reference interpretation
@@ -101,7 +101,7 @@ binary or unary instance.
 ## Contexts and open derivations
 
 An [`OpenDerivation`][quivers.qiec.rules.OpenDerivation] derives an item from a context of
-hypotheses. Its [`Hole`][quivers.qiec.rules.Hole]s refer to the context by de Bruijn index,
+hypotheses. Its [`Hole`][quivers.qiec.rules.Hole]s refer to the context by [de Bruijn index](https://en.wikipedia.org/wiki/De_Bruijn_index),
 counted from the last (innermost) hypothesis. A [`Premise`][quivers.qiec.rules.Premise] declares
 where its hypotheses go: its `before` block at the left of the enclosing context and its `after`
 block at the right, so it is derived in `before + context + after`
@@ -128,7 +128,7 @@ which is how exchange, weakening and contraction are written, and
 [`substitute_hypotheses`][quivers.qiec.rules.substitute_hypotheses] replaces every hypothesis by a
 derivation in one shared context.
 
-The Lambek calculus is the example. Its slash eliminations are ordinary rules, and its
+The [Lambek calculus](https://doi.org/10.2307/2310058) is the example. Its slash eliminations are ordinary rules, and its
 introductions are premises with one hypothesis: on the right for `a / b`, on the left for
 `b \ a`. With [`ORDERED`][quivers.qiec.rules.ORDERED] structure exactly the planar derivations
 are admitted: type raising `np |- s / (np \ s)` and `np |- (s / np) \ s` and composition
@@ -293,10 +293,12 @@ from quivers.dsl import loads
 from quivers.qiec import run_program
 
 source = """
+import std.semiring
+
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Prefix : Token -> Token [semiring=LogProb, start=S]
+deduction Prefix[S = std.semiring.LogProb] : Token -> Token [start=S]
     atoms span, A, B, S, Wrap, lex
     rule combine : span(I, K, Wrap(A), lex), span(K, J, Wrap(B), lex) |- span(I, J, Wrap(S), lex)
     rule unprefix : span(I, J, Wrap(S), lex) |- span(I, J, S, lex)
@@ -335,30 +337,30 @@ define read_token(token : String) : Real !{cell, random} =
     else
         return setting + 1.0
 
-define reflect_child[a : Nat, b : Nat](child : Prefix__SpanProof(a, b, Wrap(S), lex), inside : Real) : Real !{random} =
+define reflect_child[a : Nat, b : Nat](child : Prefix.SpanProof(a, b, Wrap(S), lex), inside : Real) : Real !{random} =
     handle cell with read_env(inside) in
         meaning[a, b, Wrap(S), lex](child)
 
-define reflect[i : Nat, j : Nat, c : Prefix__Term, f : Prefix__Term](proof : Prefix__SpanProof(i, j, c, f), inside : Real) : Real !{cell, random} =
+define reflect[i : Nat, j : Nat, c : Prefix.Term, f : Prefix.Term](proof : Prefix.SpanProof(i, j, c, f), inside : Real) : Real !{cell, random} =
     let exterior <- perform cell.read()
-    case proof motive (start : Nat, end : Nat, category : Prefix__Term, form : Prefix__Term) => Real
-        Prefix__rule_unprefix[a, b](child) =>
+    case proof motive (start : Nat, end : Nat, category : Prefix.Term, form : Prefix.Term) => Real
+        Prefix.rule_unprefix[a, b](child) =>
             let first <- reflect_child[a, b](child, inside)
             let second = first
             return 10.0 * exterior + first + 1.0 - (first - second) * (first - second)
-        Prefix__rule_combine[a, mid, b](left, right) =>
+        Prefix.rule_combine[a, mid, b](left, right) =>
             return 0.0
-        Prefix__axiom_span[a, b, cat, lf](token) =>
+        Prefix.axiom_span[a, b, cat, lf](token) =>
             return 0.0
 
-define close_rows(rows : Prefix__Proofs, inside : Real) : Real !{cell, random} =
+define close_rows(rows : Prefix.Proofs, inside : Real) : Real !{cell, random} =
     case rows motive => Real
-        Prefix__proof_end =>
+        Prefix.proof_end =>
             return 0.0
-        Prefix__proof_entry[i, j, category, form](proof, weight, tail) =>
+        Prefix.proof_entry[i, j, category, form](proof, weight, tail) =>
             reflect[i, j, category, form](proof, inside)
 
-define collect(rows : Prefix__Proofs, inside : Real, outside : Real) : Real !{random} =
+define collect(rows : Prefix.Proofs, inside : Real, outside : Real) : Real !{random} =
     handle cell with read_env(outside) in
         close_rows(rows, inside)
 
@@ -400,10 +402,12 @@ This version fixes the inner setting at 0.25. The caller passes the
 the handler before interpreting the child.
 
 ```qvr
+import std.semiring
+
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Prefix : Token -> Token [semiring=LogProb, start=S]
+deduction Prefix[S = std.semiring.LogProb] : Token -> Token [start=S]
     atoms span, A, B, S, Wrap, lex
     rule combine : span(I, K, Wrap(A), lex), span(K, J, Wrap(B), lex) |- span(I, J, Wrap(S), lex)
     rule unprefix : span(I, J, Wrap(S), lex) |- span(I, J, S, lex)
@@ -439,16 +443,16 @@ define read_token(token : String) : Real !{cell, random} =
     else
         return setting + 1.0
 
-define close_meaning[a : Nat, b : Nat](child : Prefix__SpanProof(a, b, Wrap(S), lex)) : Real !{random} =
+define close_meaning[a : Nat, b : Nat](child : Prefix.SpanProof(a, b, Wrap(S), lex)) : Real !{random} =
     handle cell with read_env(0.25) in
         meaning[a, b, Wrap(S), lex](child)
 
-define collect(rows : Prefix__Proofs, outside : Real) : Real !{random} =
+define collect(rows : Prefix.Proofs, outside : Real) : Real !{random} =
     handle cell with read_env(outside) in
         case rows motive => Real
-            Prefix__proof_end =>
+            Prefix.proof_end =>
                 return 0.0
-            Prefix__proof_entry[i, j, category, form](proof, weight, tail) =>
+            Prefix.proof_entry[i, j, category, form](proof, weight, tail) =>
                 let exterior <- perform cell.read()
                 let first <- meaning[i, j, category, form](proof)
                 return 10.0 * exterior + first + 1.0
@@ -498,7 +502,7 @@ Terms of a structural signature use de Bruijn indices.
 variables go to replacements and the rest are shifted. [`substitute`][quivers.structural.substitute]
 applies it under binders by lifting it, so no replacement is captured, and
 [`then`][quivers.structural.signature.Substitution.then] composes two of them. The identity, composition and
-renaming laws are checked, and substitution agrees with textbook capture-avoiding substitution on
+renaming laws are checked, and substitution agrees with textbook [capture-avoiding substitution](https://en.wikipedia.org/wiki/Lambda_calculus_definition#Substitution) on
 named terms. [`term_derivation`][quivers.qiec.rules.term_derivation] reads a term as an open
 derivation whose holes are its free variables, and substitution of terms corresponds to
 substitution of derivations.

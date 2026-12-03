@@ -43,7 +43,12 @@ from quivers.continuous.morphisms import (
 from quivers.core.algebras import CompositionRule
 from quivers.core.morphisms import Morphism, ObservedMorphism
 from quivers.dsl._deduction_outcomes import NATIVE_DEDUCTION_CALLS
-from quivers.dsl.program_elaboration import _bound_names, _marginal_draw
+from quivers.dsl.latent_weights import latent_kernel_draw_refusal, latent_weight_layout
+from quivers.dsl.program_elaboration import (
+    LATENT_WEIGHT_HEADS,
+    _bound_names,
+    _marginal_draw,
+)
 
 from quivers.continuous.inline import (
     UnsizedParameterError,
@@ -91,6 +96,15 @@ from quivers.continuous.spaces import (
 )
 from quivers.core.objects import FinSet, ProductSet, SetObject
 from quivers.core.wiring import EinsumWiring
+from quivers.dsl.modules.sites import ShareError, SiteTies, site_ties
+from quivers.dsl.program_templates import instantiate_tied
+from quivers.dsl.ast_nodes.qiec import QiecTypeApplication
+from quivers.dsl.ast_nodes.axes import (
+    LetExprReduction,
+    LetExprTabulation,
+    QiecFinType,
+    QiecTensorType,
+)
 from quivers.dsl.ast_nodes import (
     AxisSpec,
     BindStep,
@@ -165,11 +179,13 @@ from quivers.dsl.compiler._options import (
 )
 from quivers.dsl.compiler._deduction_terms import (
     LET_BOUND_VARIABLES_KEY,
+    LET_BINDERS_KEY,
     LET_CONSTRUCTORS_KEY,
     LET_INTERNAL_KEYS,
     LET_FAMILIES_KEY,
     atom_term,
     variable_term,
+    substitute,
 )
 from quivers.dsl.compiler._call_lowering import lower_calls, has_structural_lets
 from quivers.transpile._pure_calls import (
@@ -202,6 +218,7 @@ from quivers.dsl.step_resolution import (
     _expr_ident_names,
     morphism_table,
     build_let_table,
+    prior_draw_refusal,
     resolve_step_dist,
 )
 from quivers.dsl.family_schemas import FAMILY_ALIASES, PARAMETER_ALIASES
@@ -246,6 +263,7 @@ from quivers.dsl.compiler._prelude import (
     _get_family_registry,
     _numel_shape,
 )
+from quivers.qiec.names import target_identifier
 
 
 def _arg_names(args: tuple) -> tuple[str, ...]:
@@ -390,7 +408,7 @@ def _checked_real_space(name: str, type_: TypeExpr, per_row: bool) -> Euclidean 
     Returns
     -------
     Euclidean | None
-        One coordinate for ``Real``; for ``Tensor[Real]`` of fixed
+        One coordinate for ``Real``; for a ``Real`` tensor of fixed
         extents its entries, as rows of its leading extent when it
         ranges over a plate. ``None`` for any other element type or an
         extent no literal fixes.
@@ -785,6 +803,52 @@ def _calls_a_computation(
             local.difference_update(introduced)
 
     return visit(steps)
+
+
+def _reads_finite_axes(decl: ProgramDecl) -> bool:
+    """Whether a program tabulates, reduces, or reads data over finite types.
+
+    Such a program runs as its checked computation, where elements of
+    finite types select axes and labeled data is aligned to them.
+
+    Parameters
+    ----------
+    decl : ProgramDecl
+        The program.
+
+    Returns
+    -------
+    bool
+        True when a step holds a tabulation or a typed reduction, or a
+        parameter's tensor type has an axis that is not ``Fin n``.
+    """
+    for parameter in decl.value_parameters:
+        written = parameter.type_expr
+        if isinstance(written, QiecTensorType):
+            return True
+        if not isinstance(written, QiecTypeApplication) or not written.static_arguments:
+            continue
+        tensor = written.constructor in _ELEMENT_TYPES or any(
+            isinstance(argument, QiecFinType) for argument in written.static_arguments
+        )
+        if tensor and not all(
+            isinstance(argument, QiecFinType) for argument in written.static_arguments
+        ):
+            return True
+    stack: list[object] = list(decl.draws)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, LetExprTabulation | LetExprReduction):
+            return True
+        if isinstance(node, tuple):
+            stack.extend(node)
+        elif isinstance(node, dx.Model):
+            stack.extend(getattr(node, name) for name in type(node).__field_specs__)
+    return False
+
+
+_ELEMENT_TYPES = frozenset({"Real", "Int", "Bool", "String", "LogWeight", "Unit"})
+"""The builtin element types a tensor type is written with."""
 
 
 def _scanned_step_programs(steps: tuple[ProgramStep, ...]) -> tuple[str, ...]:
@@ -1978,6 +2042,31 @@ class _ProgramsMixin:
     _scan_step_declarations: dict[str, ProgramDecl]
     _scan_step_programs: dict[str, MonadicProgram]
     _scan_initial_states: dict[str, torch.nn.Parameter]
+    _shares: Module
+    _site_ties: SiteTies | None
+    _drawn_sites: dict[tuple[str, str], tuple[str, tuple[str, str]]]
+
+    def _declared_site_ties(self) -> SiteTies:
+        """The sharing the program's ``share`` statements declare.
+
+        Returns
+        -------
+        SiteTies
+            The tied sample sites and parameter owners.
+
+        Raises
+        ------
+        CompileError
+            At a ``share`` whose sides do not correspond.
+        """
+        if self._site_ties is None:
+            try:
+                self._site_ties = site_ties(self._shares)
+            except ShareError as error:
+                raise CompileError(
+                    str(error), error.statement.line, error.statement.col
+                ) from error
+        return self._site_ties
 
     # ``_resolve_type``, ``_resolve_any_space``, ``_resolve_index_size``
     # come from `_ResolutionMixin` via the ``Compiler`` MRO.
@@ -2080,6 +2169,7 @@ class _ProgramsMixin:
                 index=step.index,
                 mode="sample",
                 axes=step.axes,
+                bindings=step.bindings,
                 line=step.line,
                 col=step.col,
             )
@@ -2196,6 +2286,7 @@ class _ProgramsMixin:
                             args=step.args,
                             is_observed=False,
                             axes=step.axes,
+                            bindings=step.bindings,
                             line=step.line,
                             col=step.col,
                         )
@@ -2803,6 +2894,9 @@ class _ProgramsMixin:
             # Keep the source computation's located refusal before freshening
             # its locals; generated aliases are not names the user can edit.
             self._refuse_computation_calls(tmpl.name, tmpl.draws)
+        # The draw's bindings of the program's input labels: each free name
+        # the program reads is the caller's name or number the draw binds.
+        labels = call_site.bindings if isinstance(call_site, DrawStep) else ()
         if (
             tmpl.value_parameters
             or tmpl.binders
@@ -2813,7 +2907,6 @@ class _ProgramsMixin:
             prefix = "_".join(binders)
             from quivers.dsl.program_templates import (
                 TemplateError,
-                instantiate_program,
                 runtime_program_parameters,
                 static_program_parameters,
                 template_bindings,
@@ -2839,6 +2932,7 @@ class _ProgramsMixin:
                     arguments[static_count:],
                     bound,
                     static_arguments=arguments[:static_count],
+                    labels=labels,
                 )
                 self._validate_template_static_types(tmpl, bindings, call_site)
                 objects = dict(bindings.objects)
@@ -2875,8 +2969,13 @@ class _ProgramsMixin:
                 return self._expand_bind_steps(
                     (
                         *captures,
-                        *instantiate_program(
-                            tmpl, binders, bindings, preserve_names=preserve_names
+                        *instantiate_tied(
+                            tmpl,
+                            binders,
+                            bindings,
+                            self._declared_site_ties(),
+                            self._drawn_sites,
+                            preserve_names=preserve_names,
                         ),
                     )
                 )
@@ -2915,13 +3014,19 @@ class _ProgramsMixin:
                 actuals[static_count:],
                 {},
                 static_arguments=actuals[:static_count],
+                labels=labels,
             )
         except TemplateError as error:
             raise CompileError(error.message, call_site.line, call_site.col) from error
         self._validate_template_static_types(tmpl, checked_bindings, call_site)
         # Build the parameter-substitution environment.
         type_subst: dict[str, ObjectExpr] = {}
-        value_subst: dict[str, str | int | float] = {}
+        value_subst: dict[str, str | int | float] = {
+            binding.label: binding.value.name
+            if isinstance(binding.value, LetExprVar)
+            else cast(LetExprLiteral, binding.value).value
+            for binding in labels
+        }
         for param, arg in zip(type_params, args):
             if isinstance(param, ObjectParam):
                 # `DrawArgName` carries the identifier text; a bare
@@ -3286,6 +3391,19 @@ class _ProgramsMixin:
                 weights=_rename_observation_weights(step.weights, value_subst, rename),
                 event=_rename_observation_event(step.event, value_subst, rename),
                 axes=step.axes,
+                bindings=tuple(
+                    binding.with_(
+                        value=self._rename_let_expr(
+                            binding.value,
+                            type_subst,
+                            value_subst,
+                            rename,
+                            binding.line,
+                            binding.col,
+                        )
+                    )
+                    for binding in step.bindings
+                ),
                 line=step.line,
                 col=step.col,
             )
@@ -4338,6 +4456,7 @@ class _ProgramsMixin:
         if not step_program and (
             any(_marginal_draw(step) is not None for step in decl.draws)
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
+            or _reads_finite_axes(decl)
         ):
             # Named calls and marginal draws execute their checked computation.
             self._bind_checked_program(decl, domain, codomain)
@@ -4367,6 +4486,7 @@ class _ProgramsMixin:
         # joint kernel.
         from quivers.dsl.program_templates import _is_standalone_application
 
+        self._drawn_sites = {}
         expanded_draws = self._expand_template_calls(
             ir_draws, preserve_names=_is_standalone_application(decl)
         )
@@ -5359,7 +5479,7 @@ class _ProgramsMixin:
         for callee in _let_callees(expanded_draws):
             function = self._morphisms.get(callee)
             if isinstance(function, LearnedFunction) and not function.latent_sites:
-                prog.add_module(f"_function_{callee}", function)
+                prog.add_module(f"_function_{target_identifier(callee)}", function)
         if step_program:
             return prog
         # Posterior-block routing: `[posterior_of=M]` programs go to the
@@ -5511,19 +5631,14 @@ class _ProgramsMixin:
             if network is None:
                 rewritten.append(step)
                 continue
+            refusal = latent_kernel_draw_refusal(step.morphism, step.args)
+            if refusal is not None:
+                raise CompileError(refusal, step.line, step.col)
             names = [
                 argument.text
                 for argument in (step.args or ())
                 if isinstance(argument, DrawArgName)
             ]
-            if not names or len(names) != len(step.args or ()):
-                raise CompileError(
-                    f"the latent-weight kernel {step.morphism!r} is drawn from "
-                    f"with its inputs named, as in `{step.morphism}(x)`; each "
-                    f"argument is a binding or a host datum",
-                    step.line,
-                    step.col,
-                )
             assert network_name is not None
             raw = raw_network(network_name, tuple(names))
             rewritten.append(
@@ -5648,8 +5763,9 @@ class _ProgramsMixin:
             The let.
         scan : ScanCall
             The scan: its step program, its sequence, its initial
-            state's name when there is one (a binding of the program,
-            or a learned initial state's input), and its options.
+            state's name when there is one (a binding of the program or
+            host data, or a learned initial state's input), the names its
+            input labels read, and its options.
         decl : ProgramDecl
             The program the let belongs to.
         bound_vars : dict[str, AnySpace | None]
@@ -5667,6 +5783,20 @@ class _ProgramsMixin:
         """
         step_name, source_name, init = scan.step, scan.sequence, scan.init
         body = self._scan_step(step_name)
+        bindings = {binding.label: binding.name for binding in scan.bindings}
+        # A latent network's weight sites are named by the network, not by
+        # the program: the step reads the sites its scanning program draws.
+        bindings.update(
+            {
+                site: site
+                for layers in latent_weight_layout(
+                    self._module, LATENT_WEIGHT_HEADS
+                ).values()
+                for weight, bias, _, _ in layers
+                for site in (weight, bias)
+                if site in bound_vars
+            }
+        )
         source: str | None
         if source_name in bound_vars:
             source = source_name
@@ -5681,15 +5811,10 @@ class _ProgramsMixin:
             )
         initial: torch.nn.Parameter | None = None
         initial_from: str | None = None
-        if init is not None and init in bound_vars:
+        if init is not None and not is_learned_scan_init(init):
+            # The name the apply step binds the scan's initial state to:
+            # a binding of the program, else host data.
             initial_from = init
-        elif init is not None and not is_learned_scan_init(init):
-            raise CompileError(
-                f"the scan starts from {init!r} (init={init}), which the program "
-                f"does not bind before the scan",
-                step.line,
-                step.col,
-            )
         elif init is not None:
             initial = self._scan_initial_states.get(init)
             if initial is None:
@@ -5708,6 +5833,7 @@ class _ProgramsMixin:
             source=source,
             initial=initial,
             initial_from=initial_from,
+            bindings=bindings,
             outputs=scan.outputs,
             reverse=scan.reverse,
         )
@@ -5825,10 +5951,17 @@ class _ProgramsMixin:
                 step.line,
                 step.col,
             )
+        # The cell reads the program only through its input labels, each
+        # the name the apply step binds it to.
+        aliases = {binding.label: binding.name for binding in scan.bindings}
         entry_width = (
             None if isinstance(entry_space, SetObject) else int(_event_dim(entry_space))
         )
-        local_bv: dict[str, AnySpace | None] = dict(bound_vars)
+        local_bv: dict[str, AnySpace | None] = {
+            label: bound_vars[name]
+            for label, name in aliases.items()
+            if name in bound_vars
+        }
         local_bv[cell.entry] = entry_space
         local_bv[cell.previous] = state_space
         local_bv[cell.latent] = None
@@ -5956,7 +6089,11 @@ class _ProgramsMixin:
         local_names = {cell.entry, cell.previous, cell.latent, "_x_input"}
         local_names |= {name for name, _ in prefix}
         local_names |= {name for name, _ in body_lets}
-        chain_reads = (reads - local_names) | {source_key, scan.init, *observed}
+        chain_reads = {aliases.get(name, name) for name in reads - local_names} | {
+            source_key,
+            scan.init,
+            *observed,
+        }
         states = tuple(torch.tensor(index) for index in range(count))
         positions_reversed = scan.reverse
         init_name = scan.init
@@ -5976,7 +6113,11 @@ class _ProgramsMixin:
                 scores.append(score)
             return torch.stack(scores)
 
-        def _chain_marginal(env: dict[str, torch.Tensor]) -> torch.Tensor:
+        def _chain_marginal(outer: dict[str, torch.Tensor]) -> torch.Tensor:
+            env = dict(outer)
+            for label, name in aliases.items():
+                if name in outer:
+                    env[label] = outer[name]
             sequence = env[source_key]
             entries = (
                 sequence.reshape(-1)
@@ -6824,14 +6965,9 @@ class _ProgramsMixin:
         if prior is not None:
             # A latent morphism declared `~ Family(args)` is drawn from as
             # that family, whose arguments the declaration fixes.
-            if draw.args:
-                raise CompileError(
-                    f"latent morphism {draw.morphism!r} is drawn from as its "
-                    f"prior `{prior.family}(...)`, whose arguments its "
-                    f"declaration fixes; draw from it without arguments",
-                    draw.line,
-                    draw.col,
-                )
+            refusal = prior_draw_refusal(draw.morphism, prior, draw.args)
+            if refusal is not None:
+                raise CompileError(refusal, draw.line, draw.col)
             return self._resolve_draw_morphism(
                 draw.with_(morphism=prior.family, args=prior.args),
                 bound_vars,
@@ -8557,44 +8693,25 @@ class _ProgramsMixin:
                 if func_name == "parse":
                     return _compile_parse_call(node, arg_fns)(env)
                 if func_name == "subst":
-                    # subst(term, var, value) — capture-avoiding
-                    # substitution on a structural LF term. Walks the
-                    # term tree, replacing every subterm equal to
-                    # ``var`` with ``value``. Bound variables are
-                    # tagged ``("var", name)`` with a fresh ``#vN``
-                    # canonical name after lexicon alpha-renaming;
-                    # nullary constants are tagged ``("atom", name)``.
-                    # Because every binder has already been
-                    # alpha-renamed to a unique canonical symbol,
-                    # structural substitution is capture-avoiding.
+                    # subst(term, var, value): capture-avoiding
+                    # substitution on a structural term. Inside a
+                    # deduction the binder constructors are known, so a
+                    # binder shadows its own variable, binders are
+                    # renamed apart from the value's free variables,
+                    # and the result is level-canonical; elsewhere no
+                    # constructor binds and every subterm equal to
+                    # ``var`` is replaced.
                     if len(arg_fns) != 3:
                         raise CompileError(
                             "subst() takes exactly three arguments: term, var, value"
                         )
+                    subst_binders = frozenset(
+                        (globals_ or {}).get(LET_BINDERS_KEY, frozenset())
+                    )
                     term = arg_fns[0](env)
                     var = arg_fns[1](env)
                     value = arg_fns[2](env)
-
-                    # Structural-equality substitution: the
-                    # ``var`` argument is matched against every
-                    # subterm by ``==``; matching subterms are
-                    # replaced wholesale by ``value``. This handles
-                    # tagged variables ``("var", name)``, tagged
-                    # constants ``("atom", name)``, and wrapped
-                    # forms ``("Var", ("var", name))`` uniformly.
-                    # Capture avoidance is automatic because the
-                    # lexicon-LF compiler has already alpha-renamed
-                    # every binder's bound variable to a fresh
-                    # canonical symbol, so no two distinct variables
-                    # share a name.
-                    def _subst(t, _v=var, _r=value):
-                        if t == _v:
-                            return _r
-                        if isinstance(t, tuple):
-                            return tuple(_subst(c) for c in t)
-                        return t
-
-                    return _subst(term)
+                    return substitute(term, var, value, subst_binders)
                 if func_name == "compose":
                     # compose(D1, D2) — build a deduction system
                     # whose ``axiom_injector`` chains the goal items

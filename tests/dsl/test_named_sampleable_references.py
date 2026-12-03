@@ -121,14 +121,15 @@ def test_recursive_sampleable_alias_is_a_located_canonical_resolution_error():
     from quivers.dsl import parse
     from quivers.dsl.qiec_lowering import lower_qvr_to_qiec, QiecDiagnosticError
 
-    source = """object Out:Real 1
-    define first = second
-    define second = first
-    program model:Out->Out
-        let b <- sample Restrict(base=first,low=-1.0,high=1.0)
-        return b
-    export model
-    """
+    source = """\
+object Out:Real 1
+define first = second
+define second = first
+program model:Out->Out
+    let b <- sample Restrict(base=first,low=-1.0,high=1.0)
+    return b
+export model
+"""
     with pytest.raises(QiecDiagnosticError, match="cycle") as caught:
         lower_qvr_to_qiec(parse(source))
     assert caught.value.line == 5

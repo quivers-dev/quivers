@@ -1,0 +1,48 @@
+# Quantifier scope as evaluation order in the continuation monad.
+#
+# A generalized quantifier has type (e -> t) -> t, which is Cont(e) for
+# the continuation monad Cont(A) = (A -> t) -> t at A = e. A clause whose
+# subject and object both denote Cont(e) computations combines them with
+# the monad's applicative structure, which has two lawful evaluation
+# orders. Subject first gives surface scope, and object first gives inverse
+# scope.
+#
+# The items are std.grammar.ccg.semantics's span(I, J, X, M): a category,
+# result first, and a meaning. Each rule below writes its meaning as the
+# monad operation it performs, unreduced, with
+#
+#   map f m   = λk. m (λy. k (f y))
+#   lower m   = m (λz. z)
+#   ap_LR s v = λk. s (λx. v (λg. k (g x)))     subject first
+#   ap_RL s v = λk. v (λg. s (λx. k (g x)))     object first
+#
+# and std.grammar.ccg.semantics's normal_meaning beta-reduces a sentence's
+# meaning to its reading.
+
+import std.grammar.ccg.semantics as M
+
+#! The fragment's categories besides S: noun phrases, nouns, and
+#! Cont(A), a computation that produces an A.
+export deduction signature Continuations
+    extends M.Binding
+    atoms NP, N, Cont, Var
+
+#! Quote the fragment's categories and its explicit variable constructor.
+#! Cont(A) is quoted as the category of its type, S/(S\A).
+export meta define continuation_categories : Seq[MorphClause] !{} =
+    let atoms <- M.atoms("Continuations", SeqCons("NP", SeqCons("N", SeqNil)))
+    let sentence = ValueCall("M.Atom", SeqCons(ValueString("S"), SeqNil))
+    let cont = MorphClause("Continuations.Cont", ValueCall("M.Over", SeqCons(sentence, SeqCons(ValueCall("M.Under", SeqCons(sentence, SeqCons(ValueVar("arg0"), SeqNil))), SeqNil))))
+    let var = MorphClause("Continuations.Var", ValueCall("M.Variable", SeqCons(ValueVar("arg0"), SeqNil)))
+    return SeqCons(cont, SeqCons(var, atoms))
+
+#! The monadic combinators. A quantified noun phrase is a Cont(NP)
+#! computation; a pure function maps over it, and a clause lowers its
+#! computations, in one order or the other when there are two.
+export deduction signature Scope
+    extends Continuations
+    rule map_obj : span(I, K, Fwd(A, B), F), span(K, J, Cont(B), G) |- span(I, J, Cont(A), Lam(k, App(G, Lam(y, App(Var(k), App(F, Var(y))))))) #[learnable]
+    rule lower_s : span(I, K, Cont(B), G), span(K, J, Bwd(S, B), F) |- span(I, J, S, App(G, F)) #[learnable]
+    rule lower_o : span(I, K, B, X), span(K, J, Cont(Bwd(S, B)), V) |- span(I, J, S, App(Lam(k, App(V, Lam(g, App(Var(k), App(Var(g), X))))), Lam(z, Var(z)))) #[learnable]
+    rule surface : span(I, K, Cont(B), H), span(K, J, Cont(Bwd(S, B)), V) |- span(I, J, S, App(Lam(k, App(H, Lam(x, App(V, Lam(g, App(Var(k), App(Var(g), Var(x)))))))), Lam(z, Var(z)))) #[learnable]
+    rule inverse : span(I, K, Cont(B), H), span(K, J, Cont(Bwd(S, B)), V) |- span(I, J, S, App(Lam(k, App(V, Lam(g, App(H, Lam(x, App(Var(k), App(Var(g), Var(x)))))))), Lam(z, Var(z)))) #[learnable]

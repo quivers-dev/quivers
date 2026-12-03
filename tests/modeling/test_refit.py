@@ -9,7 +9,9 @@ import torch
 
 from quivers.diagnostics.cross_validation import FoldPlan, cross_validate
 from quivers.inference import AutoNormalGuide, HMCKernel, MCMC
+from quivers.dsl.modules import FlatProgram
 from quivers.modeling import (
+    ProgramSource,
     MCMCMethod,
     Model,
     ModelFit,
@@ -23,7 +25,7 @@ _SOURCE = """
 object Row : FinSet _
 object Other : FinSet 4
 object One : FinSet 1
-program regression(y:Tensor[Real]([Row]), constants:Tensor[Real]([Other])) : One -> One
+program regression(y:Real[Fin Row], constants:Real[Fin Other]) : One -> One
     let mu <- sample Normal(loc=0.0,scale=1.0)
     observe y:Row <- Normal(loc=mu,scale=1.0)
     return mu
@@ -111,22 +113,21 @@ def test_callback_snapshots_full_data_once_not_once_per_fold():
 def test_source_update_preserves_snapshot_and_exact_posterior_without_reparsing(
     monkeypatch,
 ):
-    import quivers.modeling.model as module
+    original_program = ProgramSource.program
+    parsed: list[ProgramSource] = []
 
-    original_parse = module.parse
-    parsed = []
-    monkeypatch.setattr(
-        module,
-        "parse",
-        lambda source: (parsed.append(source), original_parse(source))[1],
-    )
+    def counting(source: ProgramSource) -> FlatProgram:
+        parsed.append(source)
+        return original_program(source)
+
+    monkeypatch.setattr(ProgramSource, "program", counting)
     method = _ConjugateNormal()
     data = _data()
     fitted = Model(_SOURCE).fit(data, method=method, seed=31)
     original_program, original_posterior = fitted.model.program, fitted.posterior
     data["y"].add_(100)
     updated = fitted.update()
-    assert parsed == [_SOURCE]
+    assert parsed == [ProgramSource.of_text(_SOURCE)]
     assert updated.model.specification is fitted.model.specification
     assert updated.model.program is not original_program
     assert updated.posterior is not original_posterior
@@ -146,9 +147,9 @@ def test_source_update_preserves_snapshot_and_exact_posterior_without_reparsing(
 def test_retained_source_does_not_follow_public_model_source_mutation():
     model = Model(_SOURCE)
     fitted = model.fit(_data(), method=_ConjugateNormal())
-    model.source = _SOURCE.replace("scale=1.0)", "scale=7.0)")
+    model.source = ProgramSource.of_text(_SOURCE.replace("scale=1.0)", "scale=7.0)"))
     updated = fitted.update()
-    assert updated.model.specification.source == _SOURCE
+    assert updated.model.specification.source == ProgramSource.of_text(_SOURCE)
     assert updated.model.specification is not model
 
 
@@ -294,7 +295,7 @@ def test_update_retains_explicit_static_arguments_and_compile_seed():
 object Row : FinSet _
 object Group : FinSet 2
 object One : FinSet 1
-program grouped[G:FinSet](idx:Tensor[Int]([Row]),y:Tensor[Real]([Row])) : One -> One
+program grouped[G:FinSet](idx:Int[Fin Row],y:Real[Fin Row]) : One -> One
     let a:G <- sample Normal(loc=0.0,scale=1.0)
     let mu = a[idx]
     observe y:Row <- Normal(loc=mu,scale=1.0)

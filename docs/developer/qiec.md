@@ -22,7 +22,7 @@ declarations through the public `GADT` API of [didactic](https://github.com/panp
 the library whose `Model` types hold the data values of quivers, and didactic checks that
 projection against its compiled first-order theory. The module finally lowers along the route
 from the source protocol `QVR_SOURCE_VERSION` (in `quivers.dsl.qiec_lowering`) to
-`qiec-core/v1alpha1`, the identifier of the core's
+`qiec-core/v1alpha2`, the identifier of the core's
 [application binary interface](https://en.wikipedia.org/wiki/Application_binary_interface) (ABI),
 and the result is held to the deterministic serialization contract of the Python core.
 
@@ -38,6 +38,7 @@ and the result is held to the deterministic serialization contract of the Python
 | [Continuation](https://en.wikipedia.org/wiki/Continuation) | The rest of the computation after an operation request. |
 | Resumption grade | How many times a handler clause may resume its continuation: never (`0`), at most once (`aff`), exactly once (`1`), or any number of times (`omega`). These are the zero, affine, linear, and unrestricted multiplicities of [substructural typing](https://en.wikipedia.org/wiki/Substructural_type_system) [@atkey2018syntax]. |
 | Stable identifier | A persistent identity used for dispatch, independent of the name shown to a user. |
+| Typed hole | The value [`HoleValue`][quivers.qiec.terms.HoleValue], well typed at its goal type and at no other. The reference machine holds it as a hole closure and stops a step that inspects it with an indeterminate result; every export path refuses a module that contains one ([Typed holes](../semantics/typed-holes.md)). |
 
 ## Serialized data and runtime attachments {#two-boundaries}
 
@@ -98,6 +99,97 @@ language can each interpret those requests in their own way while the checked st
 the same. Serializing the term keeps each operation's identity and argument types. A process
 that loads the module must obtain the implementations from a matching provider.
 
+## Structure declarations {#structure-declarations}
+
+A module says more than its computations. It declares the objects its programs
+map between and their sizes, the domain and codomain of every program and
+deduction, the rules of a deduction with their weights and learnability, the
+states, arcs, and labels of a weighted relation, losses, encoders, decoders,
+contractions, categories, schemas, bundles, syntax declarations, judgments,
+semiring instances, and the theories, views, and models of its theory layer. The
+compiled runtime and every transpile plan read these declarations, so the
+checked module records each of them as a
+[`StructureDecl`](../api/qiec/structures.md#quivers.qiec.structures.StructureDecl)
+in `QiecModule.structures`, in source order.
+
+A structure declaration has a stable
+[`StructureId`](../api/qiec/structures.md#quivers.qiec.structures.StructureId)
+derived from the module, its kind, its name, and the number of earlier
+declarations of the same kind and name; its kind and name; and a *structure
+term* holding its whole content. An export declares no name: it is named by
+its position among the module's exports and records that position as content,
+since the first export is the module's primary entry. A statement that declares
+several independent names (`object A, B : FinSet 3`) declares each separately.
+
+A structure term is a first-order tree over thirteen forms:
+
+| Form | Meaning |
+|---|---|
+| `TermNode(head, fields, metadata)` | a record of the declaration language: its form, labelled content fields, and labelled source positions and documentation |
+| `TermRef(target)` | a reference to another structure declaration, by identity |
+| `TermBinder(spelling)` | a name the declaration binds |
+| `TermName(spelling)` | an occurrence of a bound name, or a free data name of a program |
+| `TermSelf()` | the declaration's own name |
+| `TermText`, `TermInt`, `TermReal`, `TermNonFinite`, `TermBool`, `TermNone` | literal content; `TermNonFinite` holds an infinite or not-a-number real, which the wire format admits only as this form |
+| `TermSequence(items)`, `TermMapping(entries)` | ordered sequences and key-sorted mappings |
+
+A record omits a field equal to its form's default, so one declaration has one
+term. The encoding ([`quivers.dsl.structure_terms`](../api/dsl/structure_terms.md))
+is total and exact: every field of every record a statement holds is content or
+metadata, and decoding a term gives back the statement it encodes. The ordinary
+compiler builds the runtime from the decoded statements, and a transpile plan
+reads the decoded statements of the checked module it plans; neither reads the
+source a second time. A compiled program refuses a checked module whose
+structure declarations differ from the ones it was built from.
+
+The core checks every structure declaration with its module:
+
+- identities are distinct and derive from the module, the kind, the name, and
+  the occurrence;
+- exports are numbered in order from zero, and only exports carry an order;
+- every reference names a structure declaration of the module;
+- a record's field labels are distinct, a mapping's keys are distinct and
+  sorted, reals are finite, and every name is a single non-blank token.
+
+Computations, families, and constructors are not referenced by identity from
+a structure term: a module derived from a checked one, such as a target's
+selected scope or its first-order translation, may drop computations a
+structure mentions, so a structure names them by content.
+
+How each string of a statement enters its term follows its role. Source
+positions and documentation are metadata. A statement's own name is `TermSelf`,
+so two declarations with the same content are the same declaration, except for
+the *nominal* kinds of
+[`NOMINAL_KINDS`][quivers.dsl.structure_terms.NOMINAL_KINDS]: a category is an
+atom distinct from every other atom by its name alone; a morphism, encoder,
+decoder, or relation owns learned parameters that the compiled runtime and its
+fit state key by its name; and a theory's name is its identity of origin. Their
+name is content. A deduction is not nominal: the core reads its learned weights
+at a [`ParameterName`][quivers.qiec.ParameterName], whose owner and member path
+are names like site labels, so renaming a deduction keeps its hash.
+A binder (a deduction's atoms and rule names, the schematic variables of its
+rules, a rule's variables, a program's parameters and the names its steps bind,
+the variables of encoder and decoder rules, a syntax declaration's sorts and
+constructors) is a `TermBinder`, and every occurrence of the bound name in the
+declaration a `TermName`. Every other identifier is a reference when it names
+another structure declaration and content otherwise (a builtin family, a
+semiring, an operator), except that a free variable of a program is one of its
+data names, a `TermName` like the program parameters of its entry. String
+literals, labels, and keyword-argument names are content.
+
+### Deductions in the core
+
+A deduction is a structure declaration and a set of computations. The
+computations (`G.run`, `G.derive`, the chart operations, and one computation per
+rule instance) are how the reference machine searches the deduction; the
+structure declaration records the deduction as written: its domain and
+codomain, its options, its atoms, and its rules, each with the weighting the
+rule declares (`#[learnable]`, `#[weight = e]`, `#[parent = r]`). A rule's
+weighting is a field of the rule's record, so a weighting that the computations
+do not read (under a semiring with no learned weights) is still part of the
+deduction's meaning, and its learned parameters are still allocated by the
+runtime built from the declaration.
+
 ## The static checker {#static-kernel}
 
 The checker separates family parameters from refinable indices. A `FamilyDecl` fixes both
@@ -107,10 +199,27 @@ an explicit `CaseMotive`, the result type as a function of the scrutinee's indic
 that stand for an unknown index inside that one branch [@peytonjones2006simple], together with
 local equality evidence. Neither may escape the branch in which it was introduced.
 
-Coverage is conservative. QIEC omits a constructor only when distinct closed constructors prove
-that the branch is impossible. If refinement is unknown, the branch stays in both the coverage
-obligation and the inferred effect row. This policy may reject some valid programs, but it never
-erases effects on the basis of an unproved contradiction.
+Each branch establishes index equations
+([`IndexEquation`][quivers.qiec.coverage.IndexEquation]): every scrutinee index equals the
+constructor's result index at the branch's skolems. The checker keeps them as the branch's givens
+and solves them, together with
+the givens of every enclosing branch, by first-order unification
+([`solve_equations`][quivers.qiec.coverage.solve_equations]), which assumes only that distinct
+constructors are distinct and that constructors are injective. A constructor is omitted from the
+coverage obligation, and its branch from the inferred effect row, exactly when its equations have
+no solution under those givens. So a constructor that an enclosing match rules out is not demanded
+at any depth: in a `Cons[k]` branch over `Vec[A](S(S(Z)))`, the tail's type `Vec[A](k)` is read
+under `S(S(Z)) = S(k)`, and `Nil` is impossible there. An equation the unifier cannot decide (one
+over a sum of index variables) is left open: the branch stays in the obligation and the effect row,
+so coverage never erases effects on the basis of an unproved contradiction.
+
+The same givens decide type equality inside a branch. Where the checker compares a constructor
+field's type, or a branch's result with the motive, it compares them under the most general
+unifier of the givens ([`equal_under`][quivers.qiec.coverage.equal_under]): `Vec[A](n)` and
+`Vec[A](Z)` are the same type in a branch whose givens include `n = Z`. Both uses are sound, since
+equality under the most general unifier is exactly equality in every instance the givens admit.
+The reference machine is unaffected: it dispatches on the constructor a value carries, and every
+branch it can select is one the checker accepted.
 
 Effects are parameterized interfaces, so `State[Int]` and `State[String]` share a declaration and
 remain distinct applied interfaces. Each declared instance also receives its own stable
@@ -127,19 +236,22 @@ handler that declares forwarding passes operations it does not cover to an outer
 ## Stable serialization
 
 [`quivers.qiec.dumps`](../api/qiec/serialization.md) and `quivers.qiec.loads` encode the
-stable core in the `qiec-json/v2` envelope under the ABI identifier `qiec-core/v1alpha1`. The
+stable core in the `qiec-json/v3` envelope under the ABI identifier `qiec-core/v1alpha2`. The
 codec is an allowlist over QIEC records, identifiers, enums, tuples, bytes, and JSON scalars. It
 rejects unknown node tags, malformed records, non-finite floats, runtime attachments, and Python
 callables. Encoding is deterministic: the same core graph yields the same JSON text, and thus
 the same UTF-8 bytes.
 
-Version 2 records compilation-local custom distribution contracts on the module.
-The contracts reuse the checked family parameter and dependent-shape records;
-native factories remain runtime bindings and never enter the wire graph. This
-metadata extension preserves the existing ABI and stable identifiers. Readers require version 2 and every declared field. Older or future wire
-versions, missing or unknown fields, and incompatible ABIs are errors. Regenerate
-checked JSON from its authored source when upgrading; decoding never adds
-missing contracts or invents a native implementation from a family name.
+The envelope records the module's compilation-local custom distribution
+contracts and its [structure declarations](#structure-declarations). The
+contracts reuse the checked family parameter and dependent-shape records;
+native factories remain runtime bindings and never enter the wire graph.
+Readers require version 3 and every declared field. Other wire versions,
+missing or unknown fields, and incompatible ABIs are errors, so checked JSON
+is regenerated from its authored source rather than read across versions;
+decoding never adds missing contracts or invents a native implementation from
+a family name. Every stable identifier mixes in the ABI identifier, so a
+module checked against another kernel shares no identity with this one.
 
 The format and ABI identifiers belong to the serialized format. An authored effect
 declaration contains only its name, its static telescope, and its operation signatures.
@@ -150,6 +262,53 @@ the QVR grammar. Didactic checks a temporary GADT projection and settles the exa
 target versions before lowering completes. Panproto can carry the envelope without reading its
 nodes. QIEC itself owns stable identities, the distinction between parameters and indices, the
 typed allowlist, the rejection of malformed nodes, and the reference semantics.
+
+## Content identity {#content-identity}
+
+Every declaration of a checked module, structure declarations included, has a
+*content hash*: a [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) digest of its
+*core form*, the stable wire encoding of the declaration after
+alpha-normalization. [`quivers.qiec.content_hash`](../api/qiec/content_hash.md)
+computes it, `qvr hash` prints it, and fits, query results, test passes,
+lockfile pins, site identities, and stored runs are keyed by it.
+[Content identity](../semantics/content-identity.md) states what enters the
+core form; this section states what a change to the core owes it.
+
+The core form is derived from the same records the wire codec admits, so a new
+field of a core record enters every hash as content by default. That default is
+sound, since an unlisted field can only make a hash change where it could have
+stayed the same. A field that only names, locates, or documents must be listed
+as metadata, and a field that binds or references a name must be given its role,
+in the field tables of `quivers.qiec.content_hash`; otherwise a rename or a
+reformat changes hashes that should not move. Three further rules govern names:
+
+1. a local binder becomes a de Bruijn level, a static binder and every name the
+   core resolves by spelling (a site label, a plate axis, a program parameter, a
+   [`ParameterName`][quivers.qiec.ParameterName]'s owner and member path) become
+   ordinals, and the names free in a declaration form its free-name interface;
+2. a reference to another declaration of the module becomes that declaration's
+   hash with the substitution of the referrer's ordinals for its free names, and
+   mutually recursive declarations are hashed as one canonically ordered
+   component, member $n$ of a component with hash $h$ being $h.n$;
+3. a structure declaration that the core also elaborates is hashed through its
+   elaboration: a program's parameters, steps, and returns are its entry, so they
+   are metadata of the program's structure term, which carries a reference to
+   the entry instead.
+
+Every digest is domain-separated by the hash format
+[`CONTENT_HASH_FORMAT`][quivers.qiec.content_hash.CONTENT_HASH_FORMAT] and the
+ABI identifier [`QIEC_ABI`][quivers.qiec.identifiers.QIEC_ABI], never by the
+source grammar. A change of surface syntax that elaborates to the same core
+thus keeps every hash, which is what lets the migration hash gate require
+every syntactic hop to preserve the hash of every declaration it rewrites. A
+change to the core's ABI changes every hash at once; it is made together with
+the ABI identifier, so that no stored artifact is read under a core it was not
+computed for.
+
+A change to the core or to the core form is tested in both directions:
+`tests/qiec/test_content_hash.py` and `tests/qiec/test_structure_hash.py` show
+that renamings, reorderings, and reformattings keep hashes, and that a change to
+any constant, constructor, rule, option, or size changes them.
 
 ## Reference machine {#reference-evaluator}
 
@@ -481,6 +640,19 @@ conversion. Recursion runs on the reference machine's explicit stack and on a
 [trampoline](https://en.wikipedia.org/wiki/Trampoline_(computing)) in every generated host
 runtime, so its depth is bounded by memory rather than by the host call stack.
 
+### Tensors indexed by finite types
+
+A tensor's core type is `Tensor` applied to its element type and a shape of extents. A dimension
+written `Fin n` is the extent `n`; a dimension named by a finite type is an
+[`AxisExtent`][quivers.qiec.types.AxisExtent], the type's cardinality carried with the type, so
+every shape computation of the checker (slicing a leading axis, a comprehension's extent, the
+broadcast of a primitive, a plate's size) keeps axis names without a rule of its own.
+`KernelRegistry.validate_type` checks that a named extent is its type's cardinality
+([`check_axes`][quivers.qiec.axes.check_axes]). Tabulations, reductions, and selection by value
+elaborate to `Comprehension`, `Reduction`, and `Gather` ([Finite axes](../semantics/finite-axes.md)),
+and [`first_order_module`][quivers.qiec.elimination.first_order_module] erases every name before
+elimination, so the compiled runtime and the targets read positional shapes.
+
 ### Effects, instances, and handlers
 
 Two [instances](../reference/qvr/effects-and-handlers.md#scoped-instances) of one applied
@@ -604,7 +776,7 @@ handler:
 Each handler has a grouped counterpart (`enumerate_grouped_marginal`, with the same suffixes)
 that returns one aggregate per group position. A block nested inside a grouped block uses it to add to the enclosing group's weights.
 
-Plates are typed. `xs : N <- Normal(loc=0.0, scale=1.0)` samples a `Tensor[Real]([|N|])` from a
+Plates are typed. `xs : N <- Normal(loc=0.0, scale=1.0)` samples a `Real[Fin |N|]` from a
 construction plated over `N`. In a grouped block, the `via` index map reindexes the latent's
 arguments to the observation rows and sums the weights back into the groups. A product group
 `[over=[G, H]]` is one flat axis of extent `|G| * |H|`, and the product index map `[via=[g, h]]`
@@ -627,7 +799,7 @@ the step's plate or the program's codomain fixes.
 An input whose shape nothing in the program fixes, such as the concentration vector of
 `let probs <- sample Dirichlet(concentration=alpha)` written without a plate, is typed over an index variable that
 the program's computation binds. The computation gains one `Nat` binder per open extent, recorded
-on the entry's `telescope`, and its parameter reads `Tensor[Real]([alpha_extent])`. A run reads
+on the entry's `telescope`, and its parameter reads `Real[Fin alpha_extent]`. A run reads
 each extent from the data. A call step from another program takes the extent as its own, and an
 authored computation names it with an index literal, `prog[3](alpha)`.
 
@@ -648,8 +820,8 @@ parameter map. The learned tensors of that map are typed program inputs with the
   concatenates the centers and log scales that the compiled runtime learns.
 
 Under a plate, the map applies at every row. An unbound conditioning name of
-`observe y : Resp <- net(x)` becomes a `Tensor[Real]([|Resp|, width])` data input, an unbound
-index of an embedding becomes a `Tensor[Int]([|Resp|])`, and each head is a comprehension over the
+`observe y : Resp <- net(x)` becomes a `Real[Fin |Resp|, Fin width]` data input, an unbound
+index of an embedding becomes a `Int[Fin |Resp|]`, and each head is a comprehension over the
 rows.
 
 A composite drawn in one step, `let h <- sample embed >> fan(head) >> out`, expands into one site per
@@ -673,30 +845,37 @@ by family:
 - a probability passes through a sigmoid;
 - the logits of `Categorical` or `Bernoulli` are one row over the codomain's elements.
 
-A scalar family applied to a vector, `Normal(loc=mu, scale=0.5)` with `mu` a `Tensor[Real]([3])`,
+A scalar family applied to a vector, `Normal(loc=mu, scale=0.5)` with `mu` a `Real[Fin 3]`,
 uses the argument's axes as the plate and draws one coordinate per entry when sampled. A program
-that calls a program with its domain arguments alone, `let y <- inner(x)`, passes the callee's remaining inputs
-through. Each becomes an input of the caller under the callee's name and role.
+that calls a program with its domain arguments alone, `let y <- inner(x) [W = w]`, binds the callee's
+remaining data inputs and input labels in the call's bracket block. Each is read from the caller's
+name it is bound to, and a label the call leaves unbound is refused. The callee's learned weights
+and tables stay inputs of the caller under the callee's name and role.
 
 #### Scans
 
 A [`scan`](../reference/qvr/probabilistic-programs.md#scans) in a chain,
 `let h <- sample tok_embed >> scan(cell)`, expands to two things. The first is a step program
-`<cell>__scan_step(x_t, h_prev)`, which draws the chain's elements before the scan at one
+`<cell>.scan_step(x_t, h_prev)`, which draws the chain's elements before the scan at one
 position's entry and applies the cell to the result and the previous state. The second is
 `let h = scan(<step>, xs)` over the chain's input. The scanned input is a sequence with one entry
 per position of an open extent the program binds, so a scanned domain factor `Token` reads as
-`Tensor[Int]([token_extent])`.
+`Int[Fin token_extent]`.
 
 The `let` elaborates to a helper computation `<program>__<h>_scan(t, xs, h, ...)`. It returns `h`
 once `t` reaches the length of the sequence, and otherwise calls the step at `xs[t]` and recurs at
-`t + 1`, carrying the step's inputs along. The initial state is zero, or, under `init=learned`, a
-`weight` input `<cell>_scan_init`.
+`t + 1`, carrying the step's inputs along. The initial state is zero, under `init=learned` a
+`weight` input `<cell>_scan_init`, and otherwise the name the apply step binds the scan's `init=`
+label to.
 
-A step input that the step reads without binding resolves to the scanning program's binding of
-that name at the scan. Otherwise it becomes an input of the scanning program under the step's name
-and role. An `observation` input is the exception. The cell observes one value per position, so
-the scanning program takes `Tensor[A]([<input>_extent, ...])` and the helper passes the step the
+A `data` input of the step, a name the step reads without binding, is one of the scan's input
+labels. The apply step binds each to a name, which the expansion records as a named argument of
+the scan's `let`, and the input resolves to that name
+in the scanning program's scope at the scan: the program's binding of it, else a data input of the
+program under that name. The step never reads a binding of the scanning program by its spelling,
+so a consistent renaming of the program keeps every hash. A learned parameter of the step is the
+scanning program's parameter of the same name. An `observation` input is the exception. The cell observes one value per position, so
+the scanning program takes `A[Fin <input>_extent, Fin ...]` and the helper passes the step the
 entry `obs[t]`.
 
 The step's sites are reached once per position. `run_program` replays the `n`th occurrence of a
@@ -717,7 +896,7 @@ The compiled runtime compiles the same expansion for every scan, whatever its ce
 program's `let h = scan(<step>, xs)` becomes a [`Scan`][quivers.continuous.Scan] step over the
 compiled step program, whose call of the cell becomes a [`Call`][quivers.continuous.Call] step. The
 program's encoding runs a scan as a recursive helper computation and a call as the callee's steps
-in a nested frame of the caller. A cell's free names thus read the caller's bindings, and its sites
+in a nested frame of the caller. A cell's input labels thus read the bindings the apply step names, and its sites
 are requests of the same run. A site inside a scan carries the address `"<site>@<n>"`, which a
 Python step computes from the run's occurrence count. Handlers, traces, and conditioning see the
 keys that the reference machine replays, and the two paths score one trajectory identically.
@@ -757,20 +936,20 @@ A [`deduction`](../reference/qvr/generated-computations.md#deduction-declaration
 elaborates to exactly this arrangement for a
 [weighted deduction system](../guides/deduction.md) [@shieber1995principles; @goodman1999semiring].
 
-**Items.** The items become a closed family `<name>__Item`, with one nullary constructor per atom
+**Items.** The items become a closed family `<name>.Item`, with one nullary constructor per atom
 and one constructor per applied symbol that the rules and lexicon mention. A slot is typed `Int`
-where the system uses it as a position and `<name>__Item` otherwise. A lexicon's logical forms
+where the system uses it as a position and `<name>.Item` otherwise. A lexicon's logical forms
 number their bound variables in a fixed order, so
 [alpha-equivalent](https://en.wikipedia.org/wiki/Lambda_calculus#%CE%B1-conversion) forms are one
 item.
 
 **Generated instances.** The module gains:
 
-- a `Search` effect with the operation `choose[a : Type, n : Nat] : Tensor[a]([n]) -> a`, and a
-  `<name>__choice` instance of it;
-- a `<name>__weight` instance of `Weight[K]`, where `K` is the carrier of the declared semiring
+- a `Search` effect with the operation `choose[a : Type, n : Nat] : a[Fin n] -> a`, and a
+  `<name>.choice` instance of it;
+- a `<name>.weight` instance of `Weight[K]`, where `K` is the carrier of the declared semiring
   (`LogWeight` for `LogProb` and `Viterbi`, `Bool` for `Boolean`, `Int` for `Counting`);
-- a `Settle` effect with the operation `stop`, and a `<name>__settlement` instance of it, on which an
+- a `Settle` effect with the operation `stop`, and a `<name>.settlement` instance of it, on which an
   iteration stops;
 - a `params` instance of `Param`, through which learned weights are read.
 
@@ -778,15 +957,15 @@ Learned weights carry the names under which the agenda algorithm of
 [`quivers.stochastic`](../api/stochastic/agenda.md) keys its parameters: `<name>.lex.<index>` for a
 lexicon entry and `<name>.rule.<rule>:<bindings>` for a rule. The bindings are those of the rule's
 category variables (every variable that is not a chart position), rendered in name order by the
-`<name>__show` computation and joined by `|`. A slot holds a position exactly when it is typed
+`<name>.show` computation and joined by `|`. A slot holds a position exactly when it is typed
 `Int`, so positions never enter a weight's name and one weight serves a rule at every position.
 
-**Derivation.** The recursive `<name>__derive` computation proceeds as follows:
+**Derivation.** The recursive `<name>.derive` computation proceeds as follows:
 
 1. it chooses an axiom, or a group of rules whose premises have one shape;
 2. it derives each premise by recursion;
 3. it matches each premise against the rule's pattern by `case` analysis, checking a shared
-   pattern variable with the family's `<name>__eq`;
+   pattern variable with the family's `<name>.eq`;
 4. it instantiates the conclusion and adds the rule's weight.
 
 A failed match performs an empty choice.
@@ -814,8 +993,8 @@ premises. When a search does not bound a lexical system, the system is computed 
 reads its axioms off the sentence through the lexicon (see the charts below). Goal spans cover the
 whole sentence, as the agenda algorithm's do.
 
-**The lexical run entry.** `<name>__run` handles the weight instance with the collecting handler
-`<name>__collect` and the search instance with `<name>__search`, which resumes once per alternative
+**The lexical run entry.** `<name>.run` handles the weight instance with the collecting handler
+`<name>.collect` and the search instance with `<name>.search`, which resumes once per alternative
 and combines the shots by the semiring's addition. Both are foreign handlers that declare what they
 compute, a semiring product and a semiring sum of the declared semiring, so their behavior never
 depends on their names, and the deduction requires its semiring to establish the laws they use. Its answer is the semiring sum, over derivations of the goal, of the product
@@ -824,26 +1003,26 @@ of the weights along each derivation. This is the
 algorithm tabulates [@goodman1999semiring].
 
 **Unary chains.** In a span system, unary rules extend a derived item in chains through
-`<name>__close`. When the unary rules may cycle, a chain carries the items it visited
-(`<name>__Chain`, counted by `<name>__count`), and `<name>__inside` bounds how often a chain
-revisits an item. `<name>__converge` raises that bound until two successive inside weights agree
+`<name>.close`. When the unary rules may cycle, a chain carries the items it visited
+(`<name>.Chain`, counted by `<name>.count`), and `<name>.inside` bounds how often a chain
+revisits an item. `<name>.converge` raises that bound until two successive inside weights agree
 within the declared `tolerance`, or exactly when no tolerance is declared. This is the search's
-counterpart of the chart's fixed-point iteration, which repeats until weights stop changing. A stop is certified when the counts of derivations stop changing, or when the arithmetic is exact, as it is for `Boolean` and `Counting`, and two successive weights agree. A stop by the declared `tolerance`, or by agreement in rounded arithmetic while derivations still grow, certifies nothing: the iteration performs `stop` on the settlement instance, the `<name>__settle` handler refuses it, and [`run_deduction`](../api/qiec/program_runtime.md#quivers.qiec.program_runtime.run_deduction) raises [`ContractNotMet`](../api/qiec/contracts.md#quivers.qiec.contracts.ContractNotMet), or returns an [`Unestablished`](../api/qiec/contracts.md#quivers.qiec.contracts.Unestablished) value with its report under `on_failure=FailurePolicy.RETURN_UNESTABLISHED`.
+counterpart of the chart's fixed-point iteration, which repeats until weights stop changing. A stop is certified when the counts of derivations stop changing, or when the arithmetic is exact, as it is for `Boolean` and `Counting`, and two successive weights agree. A stop by the declared `tolerance`, or by agreement in rounded arithmetic while derivations still grow, certifies nothing: the iteration performs `stop` on the settlement instance, the `<name>.settle` handler refuses it, and [`run_deduction`](../api/qiec/program_runtime.md#quivers.qiec.program_runtime.run_deduction) raises [`ContractNotMet`](../api/qiec/contracts.md#quivers.qiec.contracts.ContractNotMet), or returns an [`Unestablished`](../api/qiec/contracts.md#quivers.qiec.contracts.Unestablished) value with its report under `on_failure=FailurePolicy.RETURN_UNESTABLISHED`.
 
 **Depth.** The `depth` option bounds the constructor depth of each rule's conclusion category
-through `<name>__depth`, the measure the agenda algorithm uses, and never the length of a
+through `<name>.depth`, the measure the agenda algorithm uses, and never the length of a
 derivation.
 
 **Charts.** A system without a lexicon takes an axiom tensor and a weight tensor; a lexical system
-that no search bounds takes the sentence, and `<name>__chart_lexicon` adds, at each position, the
-span of every entry whose word is the token there, at the entry's weight. Its `<name>__Chart`
+that no search bounds takes the sentence, and `<name>.chart_lexicon` adds, at each position, the
+span of every entry whose word is the token there, at the entry's weight. Its `<name>.Chart`
 family stores one weight and one count of derivations per item. Each round computes the sum of the
 axiom weights and all rule contributions from the preceding chart, using semiring multiplication
 for the premise and rule weights. Agreement between two rounds in every count certifies the
 value. In exact arithmetic, equality in every weight also certifies the value. In rounded
 arithmetic, weight agreement, within `tolerance` when one is declared, stops the iteration only
 once more rounds have passed than the chart has items, which shows a cycle. The settlement handler
-applies the policy described for unary chains. `<name>__run` then sums the goal entries, which for a
+applies the policy described for unary chains. `<name>.run` then sums the goal entries, which for a
 lexical system are the spans that cover the sentence and goal items of every other form.
 
 This iteration imposes no proof-height limit. Constructor depth can bound the reachable items,
@@ -856,10 +1035,12 @@ to score.
 
 <!-- compile: qiec -->
 ```qvr
+import std.semiring
+
 object Term : FinSet 16
 object LogWeight : Real 1
 
-deduction AB : Term -> Term [semiring=LogProb, start=S, depth=6]
+deduction AB[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6]
     atoms S, NP, N, Fwd, Bwd, span, the, dog, runs
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]

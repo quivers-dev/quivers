@@ -126,12 +126,16 @@ FORWARDING_SITES: dict[tuple[str, str], str] = {
         "an elaboration gap's leading kind, a StepResolutionError kind or "
         "one of the elaboration's own gap kinds"
     ),
+    ("transpile/plan.py", "_refuse_holes"): (
+        "one `hole:<name>` kind from each typed hole in the checked module"
+    ),
     ("transpile/qiec_ir.py", "_refuse_outcome_projection"): (
         "the deduction-outcomes capability diagnostics for affected entry computations"
     ),
     ("transpile/qiec_ir.py", "project_for_target"): (
         "capability refusals from _pure_application_refusals for each projected "
-        "computation or handler that contains a native ApplyPure"
+        "computation or handler that contains a native ApplyPure, and from "
+        "_tunnel_refusals for each projected computation that keeps a mask"
     ),
     ("transpile/renderers/_qiec.py", "render_computations_dynamic"): (
         "QIEC capability diagnostics, measured on the support page"

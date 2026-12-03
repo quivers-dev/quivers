@@ -541,7 +541,7 @@ class StanRenderer(RendererBase):
         for kind in self._needed_blocks(ir):
             self._ensure_block(ctx, kind)
         # An input of an open extent, such as a host table `M` typed
-        # `Tensor[Real]([M_extent0, M_extent1])`, is declared at a size
+        # `Real[Fin M_extent0, Fin M_extent1]`, is declared at a size
         # Stan reads as data, so each extent is an integer datum first.
         for inp in ir.inputs:
             for dim in (*inp.plate.batch_dims, *inp.plate.event_dims):

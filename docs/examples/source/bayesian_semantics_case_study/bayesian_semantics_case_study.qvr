@@ -1,0 +1,87 @@
+# Bayesian Semantics Case Study
+#
+# Four computational views of a reading experiment, one module each:
+#
+#   1. bayesian_semantics_case_study.grammar: a learnable categorial
+#      grammar sums over sentence derivations with forward and backward
+#      application and harmonic forward composition, so word order
+#      matters;
+#   2. bayesian_semantics_case_study.logical_forms: a structural
+#      autoencoder learns continuous logical-form codes under its own
+#      reconstruction loss; no other entry reads them;
+#   3. bayesian_semantics_case_study.measurement: an indexed family
+#      separates observed and missing measurements, which this module
+#      completes under a 95/5 Normal/Student-t contamination measure;
+#   4. bayesian_semantics_case_study.scale: an authored handler places
+#      the intercept on the log-millisecond scale.
+#
+# This module composes them into a hierarchical reading-time program
+# that places a prior on the intercept through the scale handler,
+# pools participant and item effects, and marginalizes an item-level
+# analysis exactly.
+
+import bayesian_semantics_case_study.grammar (SemanticParser)
+import bayesian_semantics_case_study.logical_forms (reconstruct)
+import bayesian_semantics_case_study.measurement (Availability, Measurement, Missing, Present, Absent)
+import bayesian_semantics_case_study.scale (locate_intercept)
+
+instance random : Random
+instance score : Score
+
+#! The 95/5 Normal/Student-t contamination measure.
+define contamination(location : Real, scale : Real) : Sampleable[Real] !{} =
+    return Mixture(weights=[0.95, 0.05], components=[Normal(loc=location, scale=scale), StudentT(df=3.0, loc=location, scale=scale)])
+
+#! An observed measurement scored under the contamination measure, or a
+#! missing one drawn from it at the site `held_out_reading_time`.
+define complete[s : Availability](measurement : Measurement(s), location : Real, scale : Real) : Real !{random, score} =
+    let likelihood <- contamination(location, scale)
+    case measurement motive (t : Availability) => Real
+        Present(value) =>
+            perform score.add(log_prob(likelihood, value))
+            return value
+        Absent =>
+            let value <- perform random.sample[Real](site("held_out_reading_time"), likelihood)
+            return value
+
+composition log_prob [level=algebra]
+
+object Participant : FinSet 40
+object Item : FinSet 64
+object Trial : FinSet 640
+object Analysis : FinSet 2
+object ReadingTime : Real 1
+
+#! The reading-time model: the grammar's evidence for the sentence,
+#! pooled participant and item effects, an exactly marginalized
+#! analysis per item, and a held-out reading time.
+program reading_times(concentration : Real) : Trial -> ReadingTime
+    let chart = parse(SemanticParser, sentence)
+    score syntactic_evidence = chart.goal_weight()
+
+    let participant_scale <- sample HalfStudentT(df=3.0, scale=0.5)
+    let item_scale <- sample HalfStudentT(df=3.0, scale=0.5)
+    let residual_scale <- sample HalfStudentT(df=4.0, scale=0.25)
+
+    let participant_raw : Participant <- sample Normal(loc=0.0, scale=1.0)
+    let item_raw : Item <- sample Normal(loc=0.0, scale=1.0)
+    let analysis_shift : Analysis <- sample Normal(loc=0.0, scale=0.5)
+    let analysis_prob : Item <- sample Dirichlet(concentration=concentration) [over=Analysis, iid_over=Item]
+
+    let participant_effect = participant_scale * participant_raw[participant_idx]
+    let item_effect = item_scale * item_raw[item_idx]
+    let intercept_raw <- sample Normal(loc=0.0, scale=1.0)
+    let intercept <- locate_intercept(intercept_raw)
+    let mean_log_rt = intercept + participant_effect + item_effect
+
+    observe log_rt : Trial <- Normal(loc=mean_log_rt, scale=residual_scale)
+
+    marginalize analysis : Analysis <- Categorical(probs=analysis_prob) [over=Item, reduction=logsumexp]
+        observe ambiguity_rating : Trial <- Normal(loc=analysis_shift[analysis], scale=residual_scale) [via=item_idx]
+
+    let held_out <- complete[Missing]((Absent() : Measurement(Missing)), intercept, residual_scale)
+    return held_out
+
+export SemanticParser
+export reading_times
+export reconstruct

@@ -15,9 +15,21 @@ unambiguous grammar-version marker; ``--to`` defaults to ``HEAD``. Both must be 
 intermediate adjacent-pair migrators automatically, so adding a new
 release is purely additive to the migrations package.
 
+Markdown files, including literate ``.qvr.md`` modules, are migrated
+block by block: every fenced ``qvr`` block is rewritten in place, honoring
+its ``<!-- compile: ... -->`` marker (see
+`quivers.cli._markdown_migration`). A ``compile: false`` fragment is
+attempted on its own and always listed as ``review PATH:LINE`` for a
+reader to check, whether or not it migrated.
+
 ``--dry-run`` reports which files would change without writing
 output. ``--output DIR`` writes migrated copies under ``DIR``
 instead of overwriting the originals.
+
+``--dependency PKG@OLD..NEW`` migrates the modules of the package containing
+the working directory (and the run records given as paths) from one version
+of a dependency to another, along the dependency's interface lens (see
+`quivers.packages.migration`).
 """
 
 from __future__ import annotations
@@ -27,16 +39,22 @@ import os
 import stat
 import sys
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 import didactic.api as dx
 
+from quivers.cli._markdown_migration import (
+    is_literate,
+    is_markdown,
+    migrate_markdown,
+)
 from quivers.cli.migrations import (
     MigrationError,
     compose_migration,
     vcs_coverage_report,
 )
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
+from quivers.cli.packages import migrate_dependency_main
 
 
 class MigrateError(Exception):
@@ -115,22 +133,65 @@ def _walk_inputs(
                 )
                 for filename in sorted(files):
                     child = current_path / filename
-                    if child.suffix == ".qvr" and not is_excluded(child):
+                    migratable = child.suffix == ".qvr" or is_markdown(child)
+                    if migratable and not is_excluded(child):
                         out.append(
                             _MigrationInput(
                                 source=child,
                                 relative_output=child.relative_to(p),
                             )
                         )
-        elif p.suffix == ".qvr":
+        elif p.suffix == ".qvr" or is_markdown(p):
             if not p.is_file():
                 raise MigrateError(f"input file does not exist: {raw!r}")
             out.append(_MigrationInput(source=p, relative_output=Path(p.name)))
         else:
             raise MigrateError(
-                f"unsupported input {raw!r}: not a directory or ``.qvr`` file",
+                f"unsupported input {raw!r}: not a directory, ``.qvr`` file, "
+                "or Markdown file",
             )
     return out
+
+
+def _migrate_file(
+    path: Path, source: bytes, migrate_fn: Callable[[bytes], bytes]
+) -> bytes:
+    """Migrate one ``.qvr`` file, or every fenced QVR block of a Markdown file.
+
+    Parameters
+    ----------
+    path : Path
+        The input path; Markdown is recognized by its suffix.
+    source : bytes
+        The file's bytes.
+    migrate_fn : Callable[[bytes], bytes]
+        The composed migration of complete ``.qvr`` sources.
+
+    Returns
+    -------
+    bytes
+        The migrated file.
+
+    Raises
+    ------
+    MigrationError
+        If the file, or a Markdown block that is not a ``compile: false``
+        fragment, does not migrate.
+    UnicodeDecodeError
+        If a Markdown file is not UTF-8.
+    """
+    if not is_markdown(path):
+        return migrate_fn(source)
+    result = migrate_markdown(
+        source.decode("utf-8"),
+        migrate_fn,
+        path=path,
+        literate=is_literate(path),
+    )
+    for outcome in result.outcomes:
+        if outcome.status == "review":
+            print(f"review {path}:{outcome.line}: {outcome.detail}")
+    return result.text.encode("utf-8")
 
 
 def main(args: argparse.Namespace) -> int:
@@ -138,6 +199,8 @@ def main(args: argparse.Namespace) -> int:
 
     Returns 0 when every file migrated cleanly; 2 on invalid input.
     """
+    if getattr(args, "dependency", None):
+        return migrate_dependency_main(args)
     # ``--check`` runs the panproto-VCS coverage check across the
     # migration chain. For each adjacent (from, to) pair, computes
     # the schema diff and reports any source rule removed at the
@@ -192,7 +255,7 @@ def main(args: argparse.Namespace) -> int:
         return 2
 
     if not inputs:
-        print("qvr migrate: no .qvr files to migrate", file=sys.stderr)
+        print("qvr migrate: no .qvr or Markdown files to migrate", file=sys.stderr)
         return 2
 
     if out_root is not None:
@@ -231,11 +294,12 @@ def main(args: argparse.Namespace) -> int:
             print(f"qvr migrate: {src_path}: {exc}", file=sys.stderr)
             return 2
         try:
-            migrated = migrate_fn(source)
+            migrated = _migrate_file(src_path, source, migrate_fn)
         except (
             HistoricalGrammarUnavailable,
             MigrateError,
             MigrationError,
+            UnicodeDecodeError,
         ) as exc:
             print(f"qvr migrate: {src_path}: {exc}", file=sys.stderr)
             return 2

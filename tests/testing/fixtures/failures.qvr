@@ -1,0 +1,50 @@
+# Each test here fails or errs, for the reason its title states.
+
+define posterior(prior : Real, hit : Real, false_alarm : Real) : Real !{} =
+    let joint = prior * hit
+    return joint / (joint + (1.0 - prior) * false_alarm)
+
+define squash(x : Real) : Real !{} =
+    return sigmoid(x)
+
+define double(n : Int) : Int !{} =
+    return n + n
+
+test "a wrong exact value fails" =
+    expect posterior(1/4, 3/5, 1/5) == 1/3 exactly
+
+test "a wrong value outside the tolerance fails" =
+    expect posterior(0.25, 0.6, 0.2) == 0.5001 within 1e-6
+
+test "an equality of reals must say how" =
+    expect posterior(1/4, 3/5, 1/5) == 1/2
+
+test "exactly needs exact numbers" [numbers=float64] =
+    expect posterior(1/4, 3/5, 1/5) == 1/2 exactly
+
+test "within needs floating numbers" [numbers=exact] =
+    expect posterior(1/4, 3/5, 1/5) == 1/2 within 1e-9
+
+test "within qualifies an equality" =
+    expect posterior(1/4, 3/5, 1/5) < 1 within 1e-9
+
+test "an unknown option is refused" [tolerance=3] =
+    expect double(1) == 2
+
+test "an exact run refuses a transcendental step" =
+    expect squash(0) == 1/2 exactly
+
+test "a name must be bound" =
+    expect undefined_name == 1
+
+test "a rational is not an Int" =
+    expect double(1/2) == 1
+
+test "an expectation is a truth value" =
+    expect double(2)
+
+property "an exhaustive check stays within its limit" [limit=8] forall (a : Bool, b : Bool, c : Bool, d : Bool) =
+    expect a || not a
+
+property "doubling stays small" [cases=100, seed=1] forall (n : Int) =
+    expect double(n) < 7

@@ -50,6 +50,7 @@ import struct
 import sys
 from collections.abc import Callable, Hashable, Mapping
 from enum import Enum
+from fractions import Fraction
 from functools import cache
 from types import MappingProxyType
 from typing import Literal, Protocol, Self, cast
@@ -110,10 +111,13 @@ _KEY_ATTR = "_quivers_value_key"
 
 
 class HeldValue(Protocol):
-    """Any Python value held in a model field.
+    """Any Python value held in a model field or passed through the machine.
 
     Every Python value satisfies this protocol; it names the values a
-    field can hold without committing to their type.
+    field can hold without committing to their type. The reference machine
+    uses it for the host values its computations, holes, and semiring
+    evaluations take and return, so a caller annotates those values with
+    it, imported from `quivers.qiec`.
     """
 
 
@@ -123,7 +127,16 @@ class _Marker(Enum):
     CHILD = "child"
 
 
-_SCALAR_TYPES: tuple[type, ...] = (str, bytes, bool, int, float, complex, type(None))
+_SCALAR_TYPES: tuple[type, ...] = (
+    str,
+    bytes,
+    bool,
+    int,
+    float,
+    complex,
+    Fraction,
+    type(None),
+)
 
 #: The exact types whose values are immutable and export no buffer, so a
 #: value of one is its own frozen form.

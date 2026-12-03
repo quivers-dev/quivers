@@ -41,7 +41,11 @@ from tests.dsl.test_term_rule_guards import SOURCE as GUARDED_SOURCE
 from tests.evidence.counters import CallCounter
 
 SOURCE = (
-    GRAMMAR.replace("[semiring=LogProb]", "[semiring=LogProb, start=S]")
+    GRAMMAR.replace(
+        "deduction Mix : Token -> Token\n",
+        "deduction Mix : Token -> Token [start=S]\n",
+        1,
+    )
     .replace("span(I, J, T, same)", "span(I, J, S, same)")
     .replace(
         "    lexicon",

@@ -1,0 +1,117 @@
+# Functions as values: identity, constants, composition, and the
+# combinators that build one function from others.
+#
+# A combinator that returns a function returns a pure one: the function it
+# builds captures its arguments and performs nothing. A combinator that
+# applies a function it is given (`apply`, `apply2`, `iterate`) performs
+# whatever that function performs, through an open effect row. Every
+# function value here is eliminated before a program reaches a backend: a
+# function known at its call is specialized into the callee, so each
+# transpile target sees first-order code.
+
+#! The argument itself.
+#! example "identity":
+#!     expect identity(A=Int, x=3) == 3
+export define identity[A : Type](x : A) : A !{} =
+    return x
+
+#! The function that ignores its argument and returns `x`.
+#! example "a constant function":
+#!     expect apply(A=String, B=Int, f=constant(A=Int, B=String, x=7), x="ignored") == 7
+export define constant[A : Type, B : Type](x : A) : B -> A !{} =
+    return y -> x
+
+#! `f` applied to `x`.
+#! example "applying a function":
+#!     expect apply(A=Int, B=Int, f=identity, x=4) == 4
+export define apply[A : Type, B : Type](f : A -> B !{| rho}, x : A) : B !{| rho} =
+    let y <- f(x)
+    return y
+
+#! `f` applied to `a` and `b`.
+#! example "applying a function of two arguments":
+#!     expect apply2(A=Int, B=String, C=Int, f=first, a=5, b="x") == 5
+export define apply2[A : Type, B : Type, C : Type](f : A * B -> C !{| rho}, a : A, b : B) : C !{| rho} =
+    let y <- f(a, b)
+    return y
+
+#! `f` applied `n` times to `x`; `x` itself when `n` is not positive.
+#! example "applying a function three times":
+#!     expect iterate(A=Int * Int, n=3, f=swap, x=(1, 2)) == (2, 1)
+export define iterate[A : Type](n : Int, f : A -> A !{| rho}, x : A) : A !{| rho} =
+    if n <= 0 then
+        return x
+    else
+        let y <- f(x)
+        let z <- iterate[A](n - 1, f, y)
+        return z
+
+#! The function that applies `g` and then `f`.
+#! example "composing":
+#!     expect apply(A=Int, B=Int, f=compose(A=Int, B=Int, C=Int, f=identity, g=identity), x=6) == 6
+export define compose[A : Type, B : Type, C : Type](f : B -> C !{}, g : A -> B !{}) : A -> C !{} =
+    return x -> f(g(x))
+
+#! The function of two arguments that applies `f` to them in the other
+#! order.
+#! example "flipping a projection":
+#!     expect apply2(A=String, B=Int, C=Int, f=flip(A=Int, B=String, C=Int, f=first), a="x", b=5) == 5
+export define flip[A : Type, B : Type, C : Type](f : A * B -> C !{}) : B * A -> C !{} =
+    return p -> f(p[1], p[0])
+
+#! The function that takes the first argument of `f` and returns the
+#! function that takes the second.
+#! example "currying and uncurrying":
+#!     expect apply2(A=Int, B=String, C=Int, f=uncurry(A=Int, B=String, C=Int, f=curry(A=Int, B=String, C=Int, f=first)), a=5, b="x") == 5
+export define curry[A : Type, B : Type, C : Type](f : A * B -> C) : A -> B -> C !{} =
+    return a -> b -> f(a, b)
+
+#! The function of two arguments that applies `f` to the first and the
+#! function it returns to the second.
+#! example "uncurrying a curried function":
+#!     expect apply2(A=Int, B=String, C=Int, f=uncurry(A=Int, B=String, C=Int, f=curry(A=Int, B=String, C=Int, f=first)), a=5, b="x") == 5
+export define uncurry[A : Type, B : Type, C : Type](f : A -> B -> C) : A * B -> C !{} =
+    return applied
+where
+    define applied(a : A, b : B) : C !{} =
+        let g <- f(a)
+        let c <- g(b)
+        return c
+
+#! The function of two arguments that compares them by `key`: `f` applied
+#! to the keys of both, as in sorting by a field.
+#! example "comparing by a key":
+#!     expect apply2(A=Int, B=Int, C=Int, f=on(A=Int, B=Int, C=Int, f=first, key=identity), a=4, b=9) == 4
+export define on[A : Type, B : Type, C : Type](f : B * B -> C !{}, key : A -> B !{}) : A * A -> C !{} =
+    return p -> f(key(p[0]), key(p[1]))
+
+#! The function that applies `f` and `g` to one argument and pairs the
+#! results.
+#! example "two views of one value":
+#!     expect swap(A=Int, B=Int, p=apply(A=Int, B=Int * Int, f=fanout(A=Int, B=Int, C=Int, f=identity, g=identity), x=3)) == (3, 3)
+export define fanout[A : Type, B : Type, C : Type](f : A -> B !{}, g : A -> C !{}) : A -> B * C !{} =
+    return x -> (f(x), g(x))
+
+#! A pair of two values.
+#! example "pairing":
+#!     expect pair(A=Int, B=String, a=1, b="x") == (1, "x")
+export define pair[A : Type, B : Type](a : A, b : B) : A * B !{} =
+    return (a, b)
+
+#! The first component of a pair.
+#! example "the first component":
+#!     expect first(A=Int, B=String, a=1, b="x") == 1
+export define first[A : Type, B : Type](a : A, b : B) : A !{} =
+    return a
+
+#! The second component of a pair.
+#! example "the second component":
+#!     expect second(A=Int, B=String, a=1, b="x") == "x"
+export define second[A : Type, B : Type](a : A, b : B) : B !{} =
+    return b
+
+#! A pair with its components exchanged.
+#! example "swapping":
+#!     expect swap(A=Int, B=String, p=(1, "x")) == ("x", 1)
+export define swap[A : Type, B : Type](p : A * B) : B * A !{} =
+    return (p[1], p[0])

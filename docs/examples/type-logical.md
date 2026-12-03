@@ -6,76 +6,28 @@ This example is a weighted chart parser whose every rule is a theorem of the ass
 
 ## QVR source
 
+The grammar is a package of three modules. Its manifest names it and exposes the root module:
+
+```toml
+--8<-- "docs/examples/source/type_logical/qvr.toml"
+```
+
+`type_logical.english` adds the fragment's atoms to the categories of L, which [`std.grammar.lambek`](../reference/stdlib/grammar/lambek.qvr.md) builds on the categorial core of [`std.grammar.ccg`](../reference/stdlib/grammar/ccg.qvr.md):
+
 ```qvr
-# Weighted Type-Logical Grammar: a sound fragment of the Lambek calculus
-#
-# Categories are built from the atoms S, NP, N with the two slashes
-# and the product of the associative Lambek calculus L (Lambek 1958),
-# written in Lambek's argument-under convention throughout:
-#
-#   Fwd(A, B) = A/B    an A that seeks a B on its right
-#   Bwd(B, A) = B\A    an A that seeks a B on its left
-#   Tns(A, B) = A*B    an A followed by a B, kept together
-#
-# so that residuation reads  A*B |- C  iff  A |- C/B  iff  B |- A\C.
-# Chart items are span(I, J, X): the words in [I, J) derive X.
-#
-# Every rule below is a theorem of L. A rule with premises
-# X_1, ..., X_n and conclusion Y licenses the sequent
-# X_1, ..., X_n |- Y, and each such sequent has a cut-free L proof:
-#
-#   fwd_app    : A/B, B      |- A        (/L on the axioms)
-#   bwd_app    : B, B\A      |- A        (\L on the axioms)
-#   fwd_comp   : A/B, B/C    |- A/C      (/L twice, then /R)
-#   bwd_comp   : C\B, B\A    |- C\A      (\L twice, then \R)
-#   raise_subj : NP          |- S/(NP\S) (\L, then /R; the instance
-#                                         A |- B/(A\B) at A = NP, B = S)
-#   prod_intro : A, B        |- A*B      (*R)
-#   curry      : C/(A*B)     |- (C/B)/A  (*R under /L, then /R twice)
-#
-# Every rule uses each premise exactly once and keeps the premises in
-# order, so the chart has no weakening, contraction, or permutation.
-# A finite rule set over adjacent spans has no hypothetical reasoning,
-# so the chart derives a proper subset of the L-theorems: it is a sound
-# fragment of L, not L itself.
+--8<-- "docs/examples/source/type_logical/type_logical/english.qvr"
+```
 
-object Term : FinSet 16
+`type_logical.words` is a [lexicon module](../reference/qvr/composable-deductions.md#deduction-signatures-and-lexicon-modules) typed against that signature:
 
-object LogWeight : Real 1
+```qvr
+--8<-- "docs/examples/source/type_logical/type_logical/words.qvr"
+```
 
-deduction Lambek : Term -> Term [semiring=LogProb, start=S, depth=4]
-    atoms S, NP, N, Fwd, Bwd, Tns, span, kim, lee, books, every, linguist, book, sleeps, admires, gives, that, today
-    rule fwd_app : span(I, K, Fwd(A, B)), span(K, J, B) |- span(I, J, A) #[learnable]
-    rule bwd_app : span(I, K, B), span(K, J, Bwd(B, A)) |- span(I, J, A) #[learnable]
-    rule fwd_comp : span(I, K, Fwd(A, B)), span(K, J, Fwd(B, C)) |- span(I, J, Fwd(A, C)) #[learnable]
-    rule bwd_comp : span(I, K, Bwd(C, B)), span(K, J, Bwd(B, A)) |- span(I, J, Bwd(C, A)) #[learnable]
-    rule raise_subj : span(I, J, NP) |- span(I, J, Fwd(S, Bwd(NP, S))) #[learnable]
-    rule prod_intro : span(I, K, A), span(K, J, B) |- span(I, J, Tns(A, B)) #[learnable]
-    rule curry : span(I, J, Fwd(C, Tns(A, B))) |- span(I, J, Fwd(Fwd(C, B), A)) #[learnable]
-    lexicon
-        "Kim"      : NP                          = kim      #[learnable]
-        "Lee"      : NP                          = lee      #[learnable]
-        "books"    : NP                          = books    #[learnable]
-        "every"    : Fwd(NP, N)                  = every    #[learnable]
-        "linguist" : N                           = linguist #[learnable]
-        "book"     : N                           = book     #[learnable]
-        "sleeps"   : Bwd(NP, S)                  = sleeps   #[learnable]
-        "admires"  : Fwd(Bwd(NP, S), NP)         = admires  #[learnable]
-        "gives"    : Fwd(Bwd(NP, S), Tns(NP, NP)) = gives   #[learnable]
-        "that"     : Fwd(Bwd(N, N), Fwd(S, NP))  = that     #[learnable]
-        "today"    : Bwd(S, S)                   = today    #[learnable]
+The root module `type_logical` composes the grammar from the library's rules and scores sentences with it:
 
-# The program scores a sentence by the chart's goal weight: the inside
-# log-sum, over every derivation of S that spans the whole input, of
-# the learnable lexicon and rule log-weights the derivation uses. Its
-# value is one real number, so the codomain is LogWeight : Real 1.
-# The token sequence enters as the data parameter ``sentence``.
-program fit_grammar : Term -> LogWeight
-    let chart = parse(Lambek, sentence)
-    score log_Z = chart.goal_weight()
-    return log_Z
-
-export fit_grammar
+```qvr
+--8<-- "docs/examples/source/type_logical/type_logical.qvr"
 ```
 
 ## Understanding the model
@@ -86,23 +38,26 @@ The lexicon uses this to do linguistic work. `that` has type `(N\N)/(S/NP)`, so 
 
 ## Walkthrough
 
-The source uses Lambek's argument-under convention throughout. `Fwd(A, B)` is `A/B`, a functor that seeks a `B` on its right. `Bwd(B, A)` is `B\A`, a functor that seeks a `B` on its left. `Tns(A, B)` is the product `A*B`. In that notation the residuation laws read `A*B |- C` iff `A |- C/B` iff `B |- A\C`.
+The constructors are std.grammar.ccg's, written result first: `Fwd(A, B)` is `A/B`, an `A` that seeks a `B` on its right, and `Bwd(A, B)` is an `A` that seeks a `B` on its left, written `B\A` in Lambek's notation, which the prose and the sequents below keep. `Tns(A, B)` is the product `A*B`. In Lambek's notation the residuation laws read `A*B |- C` iff `A |- C/B` iff `B |- A\C`.
+
+`extends English, L.Lambek[n <= 1]` takes the chart fragment of L from [`std.grammar.lambek`](../reference/stdlib/grammar/lambek.qvr.md), with composition restricted to degree one, and the grammar adds one rule of its own. Each licenses a sequent with a cut-free L derivation:
 
 | Rule | Sequent | Cut-free L derivation |
 |---|---|---|
-| `fwd_app` | `A/B, B \|- A` | `/L` on the axioms `B \|- B` and `A \|- A` |
-| `bwd_app` | `B, B\A \|- A` | `\L` on the axioms |
-| `fwd_comp` | `A/B, B/C \|- A/C` | `A/B, B/C, C \|- A` by `/L` twice, then `/R` |
-| `bwd_comp` | `C\B, B\A \|- C\A` | `C, C\B, B\A \|- A` by `\L` twice, then `\R` |
-| `raise_subj` | `NP \|- S/(NP\S)` | `NP, NP\S \|- S` by `\L`, then `/R`. The instance of type raising `A \|- B/(A\B)` at `A = NP`, `B = S` |
-| `prod_intro` | `A, B \|- A*B` | `*R` |
-| `curry` | `C/(A*B) \|- (C/B)/A` | `A, B \|- A*B` by `*R`, so `C/(A*B), A, B \|- C` by `/L`. Then `/R` twice |
+| `forward_application` | `A/B, B \|- A` | `/L` on the axioms `B \|- B` and `A \|- A` |
+| `backward_application` | `B, B\A \|- A` | `\L` on the axioms |
+| `forward_harmonic_1_Fwd` | `A/B, B/C \|- A/C` | `A/B, B/C, C \|- A` by `/L` twice, then `/R` |
+| `backward_harmonic_1_Bwd` | `C\B, B\A \|- C\A` | `C, C\B, B\A \|- A` by `\L` twice, then `\R` |
+| `raise_subject` | `NP \|- S/(NP\S)` | `NP, NP\S \|- S` by `\L`, then `/R`. The instance of type raising `A \|- B/(A\B)` at `A = NP`, `B = S` |
+| `product_introduction` | `A, B \|- A*B` | `*R` |
+| `curry_forward` | `C/(A*B) \|- (C/B)/A` | `A, B \|- A*B` by `*R`, so `C/(A*B), A, B \|- C` by `/L`. Then `/R` twice |
+| `curry_backward` | `(A*B)\C \|- B\(A\C)` | `A, B \|- A*B` by `*R`, so `A, B, (A*B)\C \|- C` by `\L`. Then `\R` twice |
 
-Composition and type raising are the standard derived rules of L [@lambek1958mathematics; @moortgat1997categorial]. The order in `curry` matters: the argument adjacent to the functor, `A`, becomes the outer argument, so `C/(A*B)` becomes `(C/B)/A` and not `(C/A)/B`. The converse `(C/B)/A |- C/(A*B)` is also an L-theorem, but adding it as a rule would close a cycle between the two forms, so the fragment keeps one direction.
+Composition and type raising are the standard derived rules of L [@lambek1958mathematics; @moortgat1997categorial]. The order in `curry_forward` matters: the argument adjacent to the functor, `A`, becomes the outer argument, so `C/(A*B)` becomes `(C/B)/A` and not `(C/A)/B`. The converse `(C/B)/A |- C/(A*B)` is also an L-theorem, but adding it as a rule would close a cycle between the two forms, so the library keeps one direction. `curry_backward` is its mirror image; no word of this lexicon seeks a product on its left, so it never fires here.
 
-Pattern variables (single uppercase letters such as `A`, `B`, `I`, `J`) bind at firing time. Type raising is stated at one instance because a rule's conclusion may only mention variables its premises bind: the general schema `A |- B/(A\B)` leaves `B` free. The `depth=4` option bounds the constructor depth of a rule's conclusion category. It is what keeps `prod_intro` from building ever-deeper products over a span, and the lexicon's deepest derived category, the curried `((NP\S)/NP)/NP`, sits at that bound. No rule closes a cycle, so the chart needs no `#[bounded]` rule and no convergence tolerance.
+Pattern variables (single uppercase letters such as `A`, `B`, `I`, `J`) bind at firing time. Type raising is stated at one instance because a rule's conclusion may only mention variables its premises bind: the general schema `A |- B/(A\B)` leaves `B` free, which is why the library leaves raising to the grammar. The `depth=4` option bounds the constructor depth of a rule's conclusion category. It is what keeps `product_introduction` from building ever-deeper products over a span, and the lexicon's deepest derived category, the curried `((NP\S)/NP)/NP`, sits at that bound. No rule closes a cycle, so the chart needs no `#[bounded]` rule and no convergence tolerance.
 
-`fit_grammar` is the probabilistic program over the grammar: it parses the data parameter `sentence` and scores the chart's goal weight, $\log Z(s; \mathbf{w}) = \log \sum_d \exp \langle \mathbf{w}, \phi(d) \rangle$, the log-sum over every derivation $d$ of `S` over the whole input of the learnable lexicon and rule log-weights it uses. A learnable rule's log-weight is allocated per binding of its category variables ([§2.1](../semantics/grammar.md#21-learnable-rule-weights-learnable)). Firings with the same category bindings at different span positions share that weight.
+`fit_grammar` is the probabilistic program over the grammar: it parses the data parameter `sentence` and scores the chart's goal weight, $\log Z(s; \mathbf{w}) = \log \sum_d \exp \langle \mathbf{w}, \phi(d) \rangle$, the log-sum over every derivation $d$ of `S` over the whole input of the learnable log-weights it uses. The grammar is lexicalized: the library's rules carry no weight of their own, so the learned weights are the lexicon's and that of `raise_subject`, the one rule the grammar states. A learnable rule's log-weight is allocated per binding of its category variables ([§2.1](../semantics/grammar.md#21-learnable-rule-weights-learnable)), and `raise_subject` binds none, so it has one weight, shared by every firing.
 
 ## Try it
 
@@ -117,14 +72,15 @@ from functools import lru_cache
 import torch
 from quivers.dsl import load, loads
 
-SOURCE = "docs/examples/source/type_logical.qvr"
+PACKAGE = "docs/examples/source/type_logical"
+SOURCE = f"{PACKAGE}/type_logical.qvr"
 prog = load(SOURCE)
 ded = prog.deductions["Lambek"]
 
 atom = lambda name: ("atom", name)
 S, NP, N = atom("S"), atom("NP"), atom("N")
 over = lambda a, b: ("Fwd", a, b)    # a/b
-under = lambda b, a: ("Bwd", b, a)   # b\a
+under = lambda b, a: ("Bwd", a, b)   # b\a, written result first
 prod = lambda a, b: ("Tns", a, b)    # a*b
 
 # The lexical type of each word, as the source assigns it; the loop
@@ -150,7 +106,7 @@ def lambek_proves(gamma, goal):
         return True
     if goal[0] == "Fwd" and lambek_proves(gamma + (goal[2],), goal[1]):
         return True                                            # /R
-    if goal[0] == "Bwd" and lambek_proves((goal[1],) + gamma, goal[2]):
+    if goal[0] == "Bwd" and lambek_proves((goal[2],) + gamma, goal[1]):
         return True                                            # \R
     if goal[0] == "Tns" and any(                               # *R
         lambek_proves(gamma[:k], goal[1]) and lambek_proves(gamma[k:], goal[2])
@@ -168,8 +124,8 @@ def lambek_proves(gamma, goal):
         ):
             return True
         if f[0] == "Bwd" and any(                              # \L
-            lambek_proves(gamma[k:i], f[1])
-            and lambek_proves(gamma[:k] + (f[2],) + right, goal)
+            lambek_proves(gamma[k:i], f[2])
+            and lambek_proves(gamma[:k] + (f[1],) + right, goal)
             for k in range(i)
         ):
             return True
@@ -187,13 +143,14 @@ def parses(sentence):
 # Each rule's sequent is an L-theorem.
 A, B, C = atom("A"), atom("B"), atom("C")
 rule_sequents = {
-    "fwd_app": ((over(A, B), B), A),
-    "bwd_app": ((B, under(B, A)), A),
-    "fwd_comp": ((over(A, B), over(B, C)), over(A, C)),
-    "bwd_comp": ((under(C, B), under(B, A)), under(C, A)),
-    "raise_subj": ((NP,), over(S, under(NP, S))),
-    "prod_intro": ((A, B), prod(A, B)),
-    "curry": ((over(C, prod(A, B)),), over(over(C, B), A)),
+    "forward_application": ((over(A, B), B), A),
+    "backward_application": ((B, under(B, A)), A),
+    "forward_harmonic_1_Fwd": ((over(A, B), over(B, C)), over(A, C)),
+    "backward_harmonic_1_Bwd": ((under(C, B), under(B, A)), under(C, A)),
+    "raise_subject": ((NP,), over(S, under(NP, S))),
+    "product_introduction": ((A, B), prod(A, B)),
+    "curry_forward": ((over(C, prod(A, B)),), over(over(C, B), A)),
+    "curry_backward": ((under(prod(A, B), C),), under(B, under(A, C))),
 }
 for name, (gamma, goal) in rule_sequents.items():
     assert lambek_proves(gamma, goal), name
@@ -211,12 +168,12 @@ Each positive sentence parses, is L-derivable, and contains a chart item that on
 # Positive sentences, each with the chart item that only a given rule
 # can produce.
 positives = {
-    "Kim sleeps": ("bwd_app", None),
-    "every linguist sleeps": ("fwd_app", (0, 2, NP)),
-    "Kim sleeps today": ("bwd_comp", (1, 3, under(NP, S))),
-    "Kim gives Lee books": ("prod_intro", (2, 4, prod(NP, NP))),
-    "every linguist that Kim admires sleeps": ("fwd_comp", (3, 5, over(S, NP))),
-    "every book that Kim gives Lee sleeps": ("curry", (4, 6, over(under(NP, S), NP))),
+    "Kim sleeps": ("backward_application", None),
+    "every linguist sleeps": ("forward_application", (0, 2, NP)),
+    "Kim sleeps today": ("backward_harmonic_1_Bwd", (1, 3, under(NP, S))),
+    "Kim gives Lee books": ("product_introduction", (2, 4, prod(NP, NP))),
+    "every linguist that Kim admires sleeps": ("forward_harmonic_1_Fwd", (3, 5, over(S, NP))),
+    "every book that Kim gives Lee sleeps": ("curry_forward", (4, 6, over(under(NP, S), NP))),
 }
 for sentence, (rule, witness) in positives.items():
     words = sentence.split()
@@ -257,7 +214,7 @@ assert ("span", 0, 1, object_raised) not in dict(ded(["Kim"]).chart.items())
 
 ### Derivations versus readings
 
-L has spurious ambiguity: distinct proofs of one sequent that a semantics would not distinguish. The goal weight sums over proofs, so a sentence with more proofs carries more mass at equal parameter values. The [Counting semiring](../semantics/grammar.md#3-semirings) makes the proof count visible. "Kim sleeps" has two proofs (`bwd_app` directly, or `raise_subj` then `fwd_app`) and "Kim gives Lee books" has seven.
+L has spurious ambiguity: distinct proofs of one sequent that a semantics would not distinguish. The goal weight sums over proofs, so a sentence with more proofs carries more mass at equal parameter values. The [Counting semiring](../semantics/grammar.md#3-semirings) makes the proof count visible. "Kim sleeps" has two proofs (`backward_application` directly, or `raise_subject` then `forward_application`) and "Kim gives Lee books" has seven.
 
 ```python
 # Derivations, not readings: one sentence can have several L proofs.
@@ -265,9 +222,19 @@ L has spurious ambiguity: distinct proofs of one sequent that a semantics would 
 # weight left at the semiring's one, counts them.
 import re
 
-grammar_only = open(SOURCE).read().split("# The program scores")[0]
-unweighted = re.sub(r"\s*#\[learnable\]", "", grammar_only)
-counting = loads(unweighted.replace("semiring=LogProb", "semiring=Counting"))
+
+def unweighted(path):
+    """A module's source with every `#[learnable]` annotation removed."""
+    return re.sub(r"\s*#\[learnable\]", "", open(path).read())
+
+
+grammar_only = unweighted(SOURCE).split("#! The grammar's contribution")[0]
+counting = loads(
+    "import std.semiring\n"
+    + grammar_only.replace("deduction Lambek :", "deduction Lambek[W = std.semiring.Counting] :"),
+    modules={"type_logical.words": unweighted(f"{PACKAGE}/type_logical/words.qvr")},
+    roots=(PACKAGE,),
+)
 count = counting.deductions["Lambek"]
 for sentence, expected in [("Kim sleeps", 2), ("Kim admires Lee", 3), ("Kim gives Lee books", 7)]:
     n = int(count(sentence.split()).goal_weight())
@@ -335,7 +302,7 @@ assert tv(fitted_probs, true_probs) < 0.05
 
 ## Categorical perspective
 
-L is the internal language of a [residuated monoid](https://ncatlab.org/nlab/show/residuated+lattice) or, proof-relevantly, of a [biclosed monoidal category](https://ncatlab.org/nlab/show/closed+monoidal+category): the product `*` is the monoidal tensor and the two slashes are its right adjoints, `- * B -| -/B` and `A * - -| A\-`. Application is the [counit](https://ncatlab.org/nlab/show/adjunction) of these adjunctions, composition is composition of internal homs, and `curry` is one direction of the isomorphism `C/(A*B) ≅ (C/B)/A`. The chart computes, for each span, a finite set of objects reachable from the lexical types by these maps, weighted in the [LogProb semiring](../semantics/algebras.md). Because the category has no symmetry, diagonal, or projections, no chart item can permute, copy, or discard a word.
+L is the internal language of a [residuated monoid](https://ncatlab.org/nlab/show/residuated+lattice) or, proof-relevantly, of a [biclosed monoidal category](https://ncatlab.org/nlab/show/closed+monoidal+category): the product `*` is the monoidal tensor and the two slashes are its right adjoints, `- * B -| -/B` and `A * - -| A\-`. Application is the [counit](https://ncatlab.org/nlab/show/adjunction) of these adjunctions, composition is composition of internal homs, and `curry_forward` is one direction of the isomorphism `C/(A*B) ≅ (C/B)/A`. The chart computes, for each span, a finite set of objects reachable from the lexical types by these maps, weighted in the [LogProb semiring](../semantics/algebras.md). Because the category has no symmetry, diagonal, or projections, no chart item can permute, copy, or discard a word.
 
 ## Connections to other formalisms
 

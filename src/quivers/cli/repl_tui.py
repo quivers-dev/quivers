@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
 
@@ -59,6 +60,7 @@ from textual.widgets import (
     TextArea,
     Tree,
 )
+from textual.widgets.text_area import TextAreaTheme
 
 from quivers.analysis.scope import (
     SCOPE_SEPARATOR,
@@ -66,7 +68,7 @@ from quivers.analysis.scope import (
     scope_children,
     top_level_bindings,
 )
-from quivers.cli.repl_highlight import to_rich_text, tokenize
+from quivers.cli.repl_highlight import STYLE_TABLE, to_rich_text, tokenize
 from quivers.cli.repl_complete import (
     _completion_prefix,
     all_completions,
@@ -76,10 +78,8 @@ from quivers.cli.repl_session import (
     HELP_CATEGORIES,
     KEY_BINDINGS,
     ReplSession,
-    render_qiec_signature,
 )
 from quivers.dsl.pygments_lexer import _load_parser
-from quivers.dsl.qiec_tooling import qiec_bindings
 
 
 _HISTORY_PATH = (
@@ -631,7 +631,7 @@ def _build_tui_app(session: ReplSession) -> object:
                     "rule": "rule",
                     "program": "prog",
                     "deduction": "ded",
-                    "signature": "sig",
+                    "syntax": "syn",
                     "encoder": "enc",
                     "decoder": "dec",
                     "loss": "loss",
@@ -642,7 +642,7 @@ def _build_tui_app(session: ReplSession) -> object:
                     count = sum(ref.kind == kind for ref in refs)
                     if count:
                         parts.append(f"{count} {label}")
-                qiec_count = len(qiec_bindings(self.session.module))
+                qiec_count = len(self.session._qiec_bindings())  # noqa: SLF001
                 if qiec_count:
                     parts.append(f"{qiec_count} qiec")
                 counts = " · ".join(parts) if parts else "empty env"
@@ -701,8 +701,19 @@ def _build_tui_app(session: ReplSession) -> object:
 # ---------------------------------------------------------------------------
 
 
-def _enable_qvr_highlighting(text_area: object) -> bool:
-    """Register the wheel-shipped QVR grammar with Textual's ``TextArea``."""
+def _enable_qvr_highlighting(text_area: TextArea) -> bool:
+    """Register QVR's grammar and style its declaration attributes.
+
+    Parameters
+    ----------
+    text_area
+        The terminal input widget to configure.
+
+    Returns
+    -------
+    bool
+        Whether Textual could register and enable the QVR grammar.
+    """
 
     try:
         _, language, _library = _load_parser()
@@ -717,8 +728,21 @@ def _enable_qvr_highlighting(text_area: object) -> bool:
                 / "queries"
                 / "highlights.scm"
             ).read_text()
-        text_area.register_language("qvr", language, query)  # type: ignore[attr-defined]
-        text_area.language = "qvr"  # type: ignore[attr-defined]
+        text_area.register_language("qvr", language, query)
+        text_area.language = "qvr"
+        theme = TextAreaTheme.get_builtin_theme(text_area.theme)
+        if theme is not None:
+            syntax_styles = {
+                "attribute": Style.parse(STYLE_TABLE["decorator"]),
+                "label": Style.parse(STYLE_TABLE["function"]),
+                "variable.parameter": Style.parse(STYLE_TABLE["type"]),
+                **theme.syntax_styles,
+            }
+            qvr_theme = replace(
+                theme, name=f"{theme.name}-qvr", syntax_styles=syntax_styles
+            )
+            text_area.register_theme(qvr_theme)
+            text_area.theme = qvr_theme.name
     except ImportError, OSError, AttributeError, RuntimeError, TypeError, ValueError:
         return False
     return True
@@ -900,7 +924,7 @@ _TREE_CATEGORIES: tuple[tuple[str, str, str], ...] = (
     ("rules", "rules", "rule"),
     ("programs", "programs", "program"),
     ("deductions", "deductions", "deduction"),
-    ("signatures", "signatures", "signature"),
+    ("syntaxes", "syntaxes", "syntax"),
     ("encoders", "encoders", "encoder"),
     ("decoders", "decoders", "decoder"),
     ("losses", "losses", "loss"),
@@ -938,14 +962,16 @@ def _populate_scope_tree(root, session, keep, *, filter_text):  # type: ignore[n
             _add_ref_node(cat_node, session, ref)
 
     grouped: dict[str, list] = {}
-    for binding in qiec_bindings(session.module):
+    for binding in session._qiec_bindings():  # noqa: SLF001
         if keep(binding.qualified_name):
             grouped.setdefault(binding.kind, []).append(binding)
     headings = {
         "index": "qiec indices",
+        "index-map": "qiec index maps",
         "index-constructor": "qiec index constructors",
         "family": "qiec families",
         "constructor": "qiec constructors",
+        "pattern": "qiec patterns",
         "effect": "qiec effects",
         "operation": "qiec operations",
         "instance": "qiec instances",
@@ -957,7 +983,7 @@ def _populate_scope_tree(root, session, keep, *, filter_text):  # type: ignore[n
     for kind, bindings in grouped.items():
         cat_node = root.add(headings[kind], expand=True)
         for binding in bindings:
-            label = render_qiec_signature(session.module, binding.qualified_name)
+            label = session._qiec_signature(binding)  # noqa: SLF001
             cat_node.add_leaf(
                 label or binding.qualified_name,
                 data=binding.qualified_name,

@@ -75,7 +75,7 @@ functions from $X$ to $\mathcal V$, read as fuzzy subsets of $X$. A Kleisli arro
 $X \to \mathcal V^Y$ is then a $\mathcal V$-valued relation, and the Kleisli category is the
 category $\mathcal V$-$\mathbf{Rel}$ of these relations under the matrix product
 [@hofmann2014monoidal]. The monad laws need that product to be associative and unital, so
-$\mathcal V$ must be a semiring, and reading a fuzzy subset as the join of its points needs
+$\mathcal V$ must be a [semiring](https://en.wikipedia.org/wiki/Semiring), and reading a fuzzy subset as the join of its points needs
 $\bigoplus$ to be idempotent. `FuzzyPowersetMonad(algebra)` thus takes an `IdempotentSemiring`,
 such as `BOOLEAN` (the ordinary powerset monad, whose Kleisli category is $\mathbf{Rel}$),
 `GODEL`, or `TROPICAL`, and raises `TypeError` for any other `Algebra`, `PRODUCT_FUZZY`

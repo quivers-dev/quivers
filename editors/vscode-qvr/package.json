@@ -2,7 +2,7 @@
   "name": "vscode-qvr",
   "displayName": "QVR Language Support",
   "description": "Syntax highlighting and LSP support for the Quivers QVR probabilistic programming language",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "publisher": "quivers",
   "repository": {
     "type": "git",
@@ -45,7 +45,7 @@
         "qvr.lsp.path": {
           "type": "string",
           "default": "",
-          "description": "Language server command or path. Leave empty to discover a workspace or active virtual environment, then PATH. Supports ${workspaceFolder}."
+          "description": "Language server command or path. Leave empty to use the current QVR project's virtual environment, then other workspaces, VIRTUAL_ENV, PATH, or the user tool directory. Supports ${workspaceFolder}."
         },
         "qvr.lsp.enabled": {
           "type": "boolean",

@@ -111,9 +111,42 @@ tests = ["tests/evidence"]
 reads = ["tests/evidence/*", "docs/examples/qiec/vowel-inventory.qvr"]
 jobs = 1
 
+# Every syntactic migration hop preserves every core hash of the corpus: each
+# hop of the chain, and each feature of the release hop on its own, over every
+# corpus file that is valid source at its revision.
+[[gate]]
+name = "migration hash invariance"
+marker = "slow"
+tests = ["tests/cli/test_migration_hash_invariance.py"]
+reads = [
+    "docs/examples/qiec/*",
+    "docs/examples/source/*",
+    "docs/tutorials/qvr/source/*",
+    "grammars/qvr/vcs/*",
+    "regression.qvr",
+    "tests/benchmarks/models/*",
+    "tests/transpile/fixtures/*",
+]
+workers = 2
+jobs = 4
+
+[[gate]]
+name = "grammar mutation"
+marker = "slow"
+tests = ["tests/testing/test_mutation.py"]
+reads = ["tests/testing/fixtures/*"]
+jobs = 1
+
+[[gate]]
+name = "grammar reference parity"
+marker = "slow"
+tests = ["tests/stdlib/test_lambek_parity.py"]
+reads = ["tests/fixtures/qvr/lambek_rules.qvr"]
+jobs = 1
+
 [[gate]]
 name = "documentation blocks"
-tests = ["tests/test_doc_blocks.py"]
+tests = ["tests/test_doc_blocks.py", "tests/test_getting_started.py", "tests/test_grammar_tutorial.py", "tests/test_object_language_tutorial.py"]
 reads = ["README.md", "docs/*"]
 everything = true
 jobs = 1
@@ -150,6 +183,7 @@ files = [
     "tests/transpile/test_reduction_numeric.py",
     "tests/transpile/test_row_gather_numeric.py",
     "tests/transpile/test_tensor_parameter_numeric.py",
+    "tests/transpile/test_tunnel_probe.py",
     "tests/transpile/test_vector_location_numeric.py",
     "tests/transpile/test_vector_parameter_numeric.py",
     "tests/transpile/test_via_index_map_numeric.py",
@@ -263,6 +297,12 @@ jobs = 2
 [[sequence]]
 tests = "tests/test_doc_blocks.py"
 key = '\[([^\]:]+):'
+
+# Each migration hop or feature is checked over the complete corpus. Shard
+# their parametrized cases independently, including before timings exist.
+[[sequence]]
+tests = "tests/cli/test_migration_hash_invariance.py"
+key = '\[([^\]]+)\]'
 
 # A change to one of these affects every gate.
 

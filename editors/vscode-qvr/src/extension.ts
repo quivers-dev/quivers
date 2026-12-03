@@ -8,6 +8,7 @@
  */
 
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 import {
@@ -27,16 +28,19 @@ let deactivating = false;
  * Resolution order:
  *  1. `qvr.lsp.path` setting (literal path; `${workspaceFolder}` is
  *     expanded). An explicit command is honored, including PATH commands.
- *  2. `<workspace>/.venv/bin/qvr-lsp` (uv / venv convention).
- *  3. `<workspace>/.venv/Scripts/qvr-lsp.exe` (Windows venv).
- *  4. `VIRTUAL_ENV/bin/qvr-lsp` if the env var is set.
- *  5. The literal string `"qvr-lsp"`, letting the OS PATH resolve it.
- *     (Useful for system-wide installs.)
+ *  2. The nearest `.venv` above the active QVR document, within its workspace.
+ *  3. Other workspace `.venv` directories, then `VIRTUAL_ENV`.
+ *  4. `PATH`, then the user tool directory available to desktop launches.
  */
 export function resolveServerCommand(): string {
-  const config = vscode.workspace.getConfiguration("qvr");
-  const folders = vscode.workspace.workspaceFolders;
-  const workspaceRoot = folders && folders.length > 0 ? folders[0].uri.fsPath : "";
+  const document = vscode.window.activeTextEditor?.document;
+  const uri = document?.languageId === "qvr" && document.uri.scheme === "file"
+    ? document.uri
+    : undefined;
+  const folder = uri ? vscode.workspace.getWorkspaceFolder(uri) : undefined;
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  const workspaceRoot = folder?.uri.fsPath ?? folders[0]?.uri.fsPath ?? "";
+  const config = vscode.workspace.getConfiguration("qvr", uri);
 
   const configured = config.get<string>("lsp.path", "");
   if (configured) {
@@ -47,24 +51,42 @@ export function resolveServerCommand(): string {
     return expanded;
   }
 
-  const candidates: string[] = [];
-  if (workspaceRoot) {
-    candidates.push(path.join(workspaceRoot, ".venv", "bin", "qvr-lsp"));
-    candidates.push(
-      path.join(workspaceRoot, ".venv", "Scripts", "qvr-lsp.exe")
-    );
+  const environments = new Set<string>();
+  if (uri && folder) {
+    let directory = path.dirname(uri.fsPath);
+    const root = path.resolve(folder.uri.fsPath);
+    let relative = path.relative(root, directory);
+    while (relative && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
+      environments.add(path.join(directory, ".venv"));
+      directory = path.dirname(directory);
+      relative = path.relative(root, directory);
+    }
+    environments.add(path.join(root, ".venv"));
+  }
+  for (const { uri: workspace } of folders) {
+    environments.add(path.join(workspace.fsPath, ".venv"));
   }
   const virtualEnv = process.env.VIRTUAL_ENV;
   if (virtualEnv) {
-    candidates.push(path.join(virtualEnv, "bin", "qvr-lsp"));
-    candidates.push(path.join(virtualEnv, "Scripts", "qvr-lsp.exe"));
+    environments.add(virtualEnv);
   }
+  const executable = process.platform === "win32" ? "qvr-lsp.exe" : "qvr-lsp";
+  const pathDirectories = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  const userTools = process.env.UV_TOOL_BIN_DIR ?? path.join(os.homedir(), ".local", "bin");
+  const candidates = [
+    ...[...environments].flatMap((environment) => [
+      path.join(environment, "bin", "qvr-lsp"),
+      path.join(environment, "Scripts", "qvr-lsp.exe"),
+    ]),
+    ...pathDirectories.map((directory) => path.join(directory, executable)),
+    path.join(userTools, executable),
+  ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
       return candidate;
     }
   }
-  return "qvr-lsp";
+  return executable;
 }
 
 async function startClient(): Promise<void> {

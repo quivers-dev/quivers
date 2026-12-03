@@ -1,0 +1,4 @@
+[package]
+name = "fragment"
+version = "0.1.0"
+modules = ["fragment.core", "fragment.nominal", "fragment.verbal", "fragment.grammar"]

@@ -22,7 +22,8 @@ from quivers.cli.migrations import (
     compose_migration,
     vcs_coverage_report,
 )
-from quivers.cli.migrations import _assets, _grammar, _identity, _manifest
+from quivers import _grammar_manifest as _manifest
+from quivers.cli.migrations import _assets, _grammar, _identity
 from quivers.cli.migrations import v0_14_0_to_v0_15_0 as hop_14_15
 from quivers.cli.migrations import v0_18_0_to_v0_19_0 as hop_18_19
 from quivers.cli.migrations import v0_19_0_to_v0_62_0 as hop_19_62
@@ -165,6 +166,7 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "named-law-values",
         "explicit-model-bindings",
         "v0.72.0",
+        "v0.73.0",
         "HEAD",
     )
     assert CHAIN[-len(recent_revisions) :] == recent_revisions
@@ -179,14 +181,23 @@ def test_released_identity_segment_shares_one_grammar_commit() -> None:
     assert "" not in commits
 
 
-def test_v072_identity_hop_checks_and_preserves_factor_source() -> None:
-    source = (
-        b"object Axis : FinSet 2\r\n"
-        b"define indexed() : Tensor[Real]([2]) !{} =\r\n"
-        b"    return factor i : Axis in {0 -> real(i), 1 -> real(i)}\r\n"
-    )
-    migrate = compose_migration("v0.72.0", "HEAD")
-    assert ("v0.72.0", "HEAD") in IDENTITY_PAIRS
+def test_release_hop_checks_and_preserves_untouched_released_source() -> None:
+    source = b"object Axis : FinSet 2\r\n# comment\r\nobject B : FinSet 3\r\n"
+    release = ("v0.72.0", "v0.73.0")
+    migrate = compose_migration(*release)
+    assert release not in IDENTITY_PAIRS
+    assert migrate(source) == compose_migration("v0.72.0", "HEAD")(source) == source
+    with pytest.raises(MigrationError, match="does not parse under v0.72.0"):
+        migrate(b"\x00\x00\x00")
+
+
+def test_v073_identity_hop_uses_the_frozen_release_assets() -> None:
+    source = b"import std.semiring\r\ndeduction signature Core\r\n    atoms S\r\n"
+    assert _manifest.snapshot_for("v0.73.0") == "v0.73.0"
+    assert commit_id("v0.73.0") == commit_id("HEAD")
+    assert _grammar.grammar_identity("v0.73.0") == _grammar.grammar_identity("HEAD")
+    assert ("v0.73.0", "HEAD") in IDENTITY_PAIRS
+    migrate = compose_migration("v0.73.0", "HEAD")
     assert migrate(source) == source
     with pytest.raises(MigrationError, match="does not parse under identity target"):
         migrate(b"\x00\x00\x00")

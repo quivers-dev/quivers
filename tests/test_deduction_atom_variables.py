@@ -21,7 +21,7 @@ from quivers.qiec.program_runtime import run_deduction
 
 SHADOWED_POSITION = """\
 object Term : FinSet 4
-deduction G : Term -> Term [semiring=LogProb, start=S, depth=2]
+deduction G : Term -> Term [start=S, depth=2]
     atoms S, N, span, n
     rule up : span(M, N, N) |- span(M, N, S)
     lexicon
@@ -30,7 +30,7 @@ deduction G : Term -> Term [semiring=LogProb, start=S, depth=2]
 
 STRUCTURED_POSITION = """\
 object Term : FinSet 4
-deduction G : Term -> Term [semiring=LogProb, start=S, depth=2]
+deduction G : Term -> Term [start=S, depth=2]
     atoms S, N, f, span, n
     rule up : span(f(I), J, N) |- span(I, J, S)
     lexicon
@@ -39,7 +39,7 @@ deduction G : Term -> Term [semiring=LogProb, start=S, depth=2]
 
 CATEGORY_ATOM = """\
 object Term : FinSet 4
-deduction G : Term -> Term [semiring=LogProb, start=S, depth=2]
+deduction G : Term -> Term [start=S, depth=2]
     atoms S, N, M, span, n, m
     rule up : span(I, J, N) |- span(I, J, S)
     lexicon

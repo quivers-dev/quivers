@@ -7,7 +7,7 @@ records ([Transpilation correctness](index.md)).
 
 ## How NumPyro evaluates a log density
 
-NumPyro evaluates a model by running it under effect handlers, which record each site's distribution and
+NumPyro evaluates a model by running it under [effect handlers](https://ncatlab.org/nlab/show/effect+handler), which record each site's distribution and
 value in a trace [@phan2019numpyro], following the lightweight implementation of probabilistic programs by
 execution traces [@wingate2011lightweight]. The probe is
 [`numpyro.infer.util.log_density`](https://num.pyro.ai/en/stable/utilities.html#log-density), which returns

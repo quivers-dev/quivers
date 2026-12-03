@@ -71,6 +71,24 @@
 (define (_qvr-qiec-instance thunk)
   (set! _qvr-qiec-instance-serial (+ _qvr-qiec-instance-serial 1))
   (_qvr-qiec-call thunk (list (list "instance" _qvr-qiec-instance-serial)) #f))
+;; A mask routes the requests its body makes to one instance past the innermost
+;; handler of that instance: each such request carries one more skip, and a handler
+;; of the instance passes a request with a skip on, less one, as it passes another
+;; instance's request.
+(define (_qvr-qiec-masked instance computation)
+  (let ((current (_qvr-qiec-force computation)))
+    (if (eq? (car current) 'pure)
+        current
+        (let* ((request (cadr current))
+               (marked (if (equal? (_qvr-qiec-get request "instance") instance)
+                           (_qvr-qiec-set request "skip"
+                             (+ (_qvr-qiec-get request "skip" 0) 1))
+                           request))
+               (resume-effect (caddr current)))
+          (list 'effect marked
+                (lambda (value) (_qvr-qiec-masked instance (resume-effect value))))))))
+(define (_qvr-qiec-mask instance thunk)
+  (_qvr-qiec-call (lambda () (_qvr-qiec-masked instance (thunk))) '() #f))
 (define (_qvr-qiec-resume resume value parameters)
   (_qvr-qiec-as-computation (resume value parameters)))
 (define (_qvr-qiec-if condition then otherwise)
@@ -79,6 +97,17 @@
     (if flag (then) (otherwise))))
 ;; The closed primitive table. Names and semantics mirror the kernel registry;
 ;; integer division and remainder truncate toward zero on every host.
+;; The 32-bit FNV-1a hash of a string's UTF-8 bytes, top bit cleared.
+(define (_qvr-qiec-string-hash text)
+  (let ((bytes (string->utf8 text)))
+    (let loop ((position 0) (value #x811c9dc5))
+      (if (= position (bytevector-length bytes))
+          (bitwise-and value #x7fffffff)
+          (loop (+ position 1)
+                (modulo (* (bitwise-xor value (bytevector-u8-ref bytes position)) #x01000193)
+                        4294967296))))))
+(define (_qvr-qiec-string-compare left right)
+  (cond ((string<? left right) -1) ((string<? right left) 1) (else 0)))
 (define _qvr-qiec-primitives
   (list
     (cons "add_int" +)
@@ -122,6 +151,8 @@
     (cons "or" (lambda (a b) (or a b)))
     (cons "not" not)
     (cons "concat" string-append)
+    (cons "string_hash" _qvr-qiec-string-hash)
+    (cons "string_compare" _qvr-qiec-string-compare)
     (cons "int_to_real" exact->inexact)
     (cons "int_to_string" number->string)
     (cons "real_to_int" (lambda (a) (exact (truncate a))))
@@ -865,6 +896,8 @@
                         "handler output type")
                       (vector-ref lifecycle-ref 0)))
                   (let* ((request (cadr current))
+                         (skipped (and (equal? (_qvr-qiec-get request "instance") instance)
+                                       (> (_qvr-qiec-get request "skip" 0) 0)))
                          (operation (_qvr-qiec-get request "operation"))
                          (clauses (_qvr-qiec-get handler "operations" '()))
                          (clause (assoc operation clauses))
@@ -873,6 +906,10 @@
                              (let ((forwarded-handler (vector-ref handler-ref 0))
                                    (forwarded-lifecycle (vector-ref lifecycle-ref 0))
                                    (forwarded request))
+                               (if skipped
+                                   (set! forwarded
+                                     (_qvr-qiec-set forwarded "skip"
+                                       (- (_qvr-qiec-get request "skip" 0) 1))))
                                (set! forwarded
                                  (_qvr-qiec-set forwarded "captures"
                                    (append (_qvr-qiec-get request "captures" '())
@@ -900,7 +937,8 @@
                                          controller
                                          (lambda ()
                                            (walk ((caddr current) value) parameters)))))))))
-                    (if (not (equal? (_qvr-qiec-get request "instance") instance))
+                    (if (or (not (equal? (_qvr-qiec-get request "instance") instance))
+                            skipped)
                         (forward)
                         (begin
                           (if (not (equal? (_qvr-qiec-get request "effect")

@@ -26,7 +26,7 @@ import didactic.api as dx
 import math
 from collections.abc import Callable, Mapping, Sequence
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal, NoReturn, cast
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
@@ -43,6 +43,7 @@ from quivers.dsl._deduction_outcomes import (
     elaborate_outcome_law,
 )
 from quivers.qiec.foreign import DEDUCTION_OUTCOME_KEYS
+from quivers.dsl.ast_nodes.program_steps import ApplyBinding
 from quivers.dsl.ast_nodes import (
     CallStep,
     ContinuousConstructor,
@@ -85,9 +86,6 @@ from quivers.dsl.ast_nodes import (
     ProgramStep,
     ReturnStep,
     QiecTypeName,
-    QiecTypeApplication,
-    QiecShapeIndex,
-    QiecIndexName,
     QiecValueParameter,
     QiecIndexLiteral,
     QiecIndexBinder,
@@ -103,6 +101,7 @@ from quivers.dsl.ast_nodes import (
     TypeFromExpr,
     TypeName,
 )
+from quivers.qiec.axes import axis_name
 from quivers.qiec.canonical import (
     LOG_WEIGHT,
     sampleable_type,
@@ -205,6 +204,7 @@ from quivers.qiec.types import (
     BOOL,
     INT,
     REAL,
+    AxisExtent,
     STRING,
     UNIT,
     IndexLiteral,
@@ -238,12 +238,25 @@ from quivers.dsl.let_expr_traversal import (
 from quivers.dsl.deduction_elaboration import PARAMS_INSTANCE
 from quivers.continuous.deterministic import learned_function_draw_message
 from quivers.continuous.param_source import attention_draw_message
+from quivers.structural.decoder import decoder_draw_message
+from quivers.structural.encoder import encoder_draw_message
 from quivers.dsl.draw_args import bind_family_arguments, kernel_argument_refusal
+from quivers.dsl.latent_weights import (
+    LATENT_WEIGHT_ROLES,
+    LatentWeightsError,
+    latent_weight_layout,
+    refuse_malformed_weight_options,
+)
+from quivers.dsl.modules.sites import ShareError, SiteTies, site_ties
 from quivers.dsl.program_templates import (
     TemplateError,
     TemplateBindings,
     instantiate_program,
+    instantiate_tied,
+    program_locals,
+    reads_name,
     runtime_program_parameters,
+    shared_sites,
     static_program_parameters,
     template_bindings,
 )
@@ -267,9 +280,12 @@ from quivers.dsl.step_resolution import (
     StepResolutionError,
     _step_value_names,
     build_let_table,
+    latent_prior,
     morphism_table,
+    prior_draw_refusal,
     resolve_step_dist,
 )
+from quivers.qiec.names import member_name
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -471,6 +487,24 @@ is no Cholesky factor or covariance, so a free name filling such a
 parameter is a matrix even beside a plate's event axes."""
 
 
+def marginal_helper_name(program: str, latent: str) -> str:
+    """The name of the helper a ``marginalize`` step generates.
+
+    Parameters
+    ----------
+    program : str
+        The program holding the step.
+    latent : str
+        The marginalized latent's name.
+
+    Returns
+    -------
+    str
+        The member ``program.latent_marginal``.
+    """
+    return member_name(program, f"{latent}_marginal")
+
+
 class ObjectInfo(QiecModel):
     """What the elaborator reads off one ``object`` declaration.
 
@@ -494,6 +528,65 @@ class ObjectInfo(QiecModel):
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
     finite: bool = False
+
+
+_CALL_LABEL_ROLES: frozenset[ParameterRole] = frozenset(
+    {"domain", "scalar", "data", "index_map"}
+)
+"""The roles of a called program's inputs that are its input labels.
+
+A call binds each such input that its arguments leave unsupplied, in its
+bracket block. The other inputs are named by what they are, not by a
+spelling of the program: an observation by its site, the numbers of a
+parameter map by the module, a kernel's input locations by the kernel."""
+
+
+class _InputBarrier(QiecModel):
+    """The names a program's steps, run in place in a caller, may read there.
+
+    A draw from a program runs the program's steps in the caller's scope
+    under the draw's substitution: each parameter becomes its argument,
+    each input label the name or number the draw binds it to, and each
+    local a name of the caller's own. Every other name the steps read is
+    a name the program reads without binding it, and must not resolve to
+    a binding of the caller by its spelling. The barrier sits on the
+    caller's scope while the steps elaborate: a lookup that finds one of
+    the caller's names the substitution did not introduce, or a new data
+    input it did not name, is an input label the draw leaves unbound.
+
+    Parameters
+    ----------
+    caller_names
+        The names visible in the caller where the draw is written.
+    allowed
+        The names the substitution introduces (the names its arguments
+        and bindings read, and the aliases of computed arguments) and the
+        names of learned parameters, which the module and not the
+        caller names.
+    refuse
+        Refuses an input label the draw leaves unbound, located at the
+        draw.
+    """
+
+    caller_names: frozenset[str] = frozenset()
+    allowed: frozenset[str] = frozenset()
+    refuse: Callable[[str], NoReturn] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+
+    def admits(self, name: str) -> bool:
+        """Whether the steps behind the barrier may read a caller's name.
+
+        Parameters
+        ----------
+        name : str
+            The name a lookup found among the caller's bindings.
+
+        Returns
+        -------
+        bool
+            ``True`` unless the name is the caller's and the draw's
+            substitution did not introduce it.
+        """
+        return name not in self.caller_names or name in self.allowed
 
 
 class _Scope(QiecModel):
@@ -527,6 +620,9 @@ class _Scope(QiecModel):
         Whether a step of the scope has added to its ``Weight`` instance.
     outer
         The enclosing scope, else ``None``.
+    barriers
+        The input barriers of programs whose steps run in place in this
+        scope, innermost last.
     """
 
     locals: dict[str, Local] = dx.field(
@@ -556,6 +652,9 @@ class _Scope(QiecModel):
     outer: _Scope | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    barriers: list[_InputBarrier] = dx.field(
+        default_factory=list, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
     def lookup(self, name: str) -> Local | None:
         """Find a binding in this scope or an enclosing one.
@@ -569,16 +668,42 @@ class _Scope(QiecModel):
         -------
         Local | None
             The innermost binding, or ``None``.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the binding is a caller's that a program's steps, run in
+            place behind an input barrier, would read by its spelling.
         """
         scope: _Scope | None = self
+        crossed: list[_InputBarrier] = []
         while scope is not None:
+            crossed.extend(scope.barriers)
             local = scope.locals.get(name)
             if local is not None:
+                for barrier in crossed:
+                    if not barrier.admits(name):
+                        barrier.refuse(name)
                 if scope is not self:
                     self.referenced.add(name)
                 return local
             scope = scope.outer
         return None
+
+    def input_barriers(self) -> list[_InputBarrier]:
+        """Every input barrier on this scope and the scopes enclosing it.
+
+        Returns
+        -------
+        list[_InputBarrier]
+            The barriers, innermost scope first.
+        """
+        found: list[_InputBarrier] = []
+        scope: _Scope | None = self
+        while scope is not None:
+            found.extend(scope.barriers)
+            scope = scope.outer
+        return found
 
     def context(self) -> CheckContext:
         """The kernel context of every binding visible here.
@@ -837,7 +962,7 @@ def _per_row(head: Value, width: int, row: Local, rows_axis: PlateAxis) -> Value
     Returns
     -------
     Value
-        A ``Tensor[Real]([rows, width])`` comprehension.
+        A ``Real[Fin rows, Fin width]`` comprehension.
     """
     if width == 1:
         head = TensorValue(items=(head,), result_type=tensor_type(REAL, (_extent(1),)))
@@ -1257,19 +1382,21 @@ def _tie_extents(
 def _specialized_scan_step(
     elaborator: _Elaborator,
     step_name: str,
+    scan: ScanCall,
     scope: _Scope,
     state: _ProgramState,
     node: LetStep,
 ) -> str:
     """The scan step specialized to the bindings its cell reads.
 
-    A program cell is elaborated on its own, so a name it reads
-    without binding it is typed from its uses there, as host data: a
-    scalar for a bare use, a table of open extents for a subscripted
-    one. When the scanning program binds that name before the scan,
-    the cell reads the binding, so it is elaborated again with each
-    such name at its binding's type, under a name of its own, and the
-    step program calls that specialization.
+    A program cell is elaborated on its own, so a free data name it
+    reads is typed from its uses there, as host data: a scalar for a
+    bare use, a table of open extents for a subscripted one. The apply
+    step binds each such label to a name resolved in the scanning
+    program's scope; when that name is a binding of the program, the
+    cell reads the binding, so it is elaborated again with each such
+    label at its binding's type, under a name of its own, and the step
+    program calls that specialization.
 
     Parameters
     ----------
@@ -1277,6 +1404,8 @@ def _specialized_scan_step(
         The module's elaborator.
     step_name : str
         The step program the scan runs.
+    scan : ScanCall
+        The scan, whose bindings name what each label reads.
     scope : _Scope
         The scanning program's scope at the scan.
     state : _ProgramState
@@ -1309,9 +1438,10 @@ def _specialized_scan_step(
             continue
         pins: dict[str, TypeExpr] = {}
         for parameter in cell_entry.parameters:
-            if parameter.role in ("domain", "observation"):
+            if parameter.role != "data":
                 continue
-            binding = scope.lookup(parameter.name)
+            bound = scan.bound(parameter.name)
+            binding = scope.lookup(bound) if bound is not None else None
             if binding is not None and binding.type != parameter.type:
                 pins[parameter.name] = binding.type
         if not pins:
@@ -1368,6 +1498,7 @@ def _scan_step_inputs(
     step_entry: ProgramEntry,
     signature: ComputationSignature,
     extent: IndexTerm,
+    scan: ScanCall,
     scope: _Scope,
     state: _ProgramState,
     node: LetStep,
@@ -1386,6 +1517,9 @@ def _scan_step_inputs(
         Its signature, whose telescope the passed inputs fix.
     extent : IndexTerm
         The number of positions the scan runs over.
+    scan : ScanCall
+        The scan, whose bindings name what each free data label of the
+        step reads.
     scope : _Scope
         The scanning program's scope at the scan, which gains the
         inputs it declares.
@@ -1405,15 +1539,19 @@ def _scan_step_inputs(
     Raises
     ------
     QiecDiagnosticError
-        If the scanning program binds a name the step observes at
-        every position, or no input fixes one of the step's open
+        If the apply step leaves a free data label of the step unbound,
+        the scanning program binds a name the step observes at every
+        position, a learned parameter of the step is also a binding of
+        the scanning program, or no input fixes one of the step's open
         extents.
     """
     # The step's remaining inputs pass through the recurrence from
-    # the scanning program. A name the step reads without binding
-    # it is the scanning program's binding of that name before the
-    # scan, else an input of the scanning program. An observation
-    # the step scores is one observation per position: the scanning
+    # the scanning program. A free data label the step reads is what
+    # the apply step binds it to: a name resolved in the scanning
+    # program's scope, its binding before the scan, else an input of
+    # the scanning program. A learned parameter of the step is the
+    # scanning program's parameter of that name. An observation the
+    # step scores is one observation per position: the scanning
     # program takes the sequence of them, and position ``t`` reads
     # its ``t``-th entry.
     # The step's own open extents (a table it reads as host data) are
@@ -1422,8 +1560,20 @@ def _scan_step_inputs(
     extents: dict[str, IndexTerm] = {}
     passed: list[Local] = []
     positional: list[bool] = []
+    declared = {name for name, _ in state.parameters}
     for parameter in step_entry.parameters[2:]:
-        existing = scope.lookup(parameter.name)
+        source = parameter.name
+        if parameter.role == "data":
+            bound = scan.bound(parameter.name)
+            if bound is None:
+                _refuse_unbound_scan_label(elaborator, scan, parameter.name, node)
+            _mark_scan_label_read(state, node, parameter.name)
+            source = bound
+            existing = scope.lookup(source)
+        elif parameter.role == "observation":
+            existing = scope.lookup(source)
+        else:
+            existing = scope.lookup(source) if source in declared else None
         if existing is not None:
             _tie_extents(parameter.type, existing.type, extents)
         if parameter.role == "observation":
@@ -1458,10 +1608,8 @@ def _scan_step_inputs(
             continue
         if existing is None:
             existing = elaborator._declare_parameter(
-                parameter.name,
-                elaborator._passed_input_type(
-                    parameter.name, parameter.type, state, extents
-                ),
+                source,
+                elaborator._passed_input_type(source, parameter.type, state, extents),
                 parameter.role,
                 scope,
                 state,
@@ -1488,6 +1636,106 @@ def _scan_step_inputs(
         )
     )
     return passed, positional, step_statics, substitution
+
+
+def _record_scan_bindings(scan: ScanCall, state: _ProgramState, node: LetStep) -> None:
+    """Note the labels an apply step binds and those its scan reads.
+
+    Every scan an apply step expands to carries the step's line and
+    column and all of its bindings; each scan marks the labels its
+    initial state and its step read, and `_refuse_unread_scan_bindings`
+    refuses a label no scan of the step read.
+
+    Parameters
+    ----------
+    scan : ScanCall
+        The scan.
+    state : _ProgramState
+        The scanning program's state.
+    node : LetStep
+        The scan's step, at the apply step's position.
+    """
+    key = (node.line, node.col)
+    _, read = state.scan_bindings.setdefault(
+        key, (tuple(binding.label for binding in scan.bindings), set())
+    )
+    if scan.init_label is not None:
+        read.add(scan.init_label)
+
+
+def _refuse_unbound_scan_label(
+    elaborator: _Elaborator, scan: ScanCall, label: str, node: LetStep
+) -> NoReturn:
+    """Refuse a free data label of a scan that the apply step leaves unbound.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module's elaborator.
+    scan : ScanCall
+        The scan.
+    label : str
+        The label its step reads.
+    node : LetStep
+        The scan's step, at the apply step's position.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        Always, naming the label and the apply step.
+    """
+    elaborator._fail(
+        node,
+        f"a scan of the apply step at line {node.line} reads the input label "
+        f"{label!r}, which the step does not bind; write `[{label} = <name>]` "
+        f"on that step, or `[{label}]` for the program's name spelled like it",
+        code="qiec-program",
+    )
+
+
+def _mark_scan_label_read(state: _ProgramState, node: LetStep, label: str) -> None:
+    """Note that a scan of an apply step read one of its labels.
+
+    Parameters
+    ----------
+    state : _ProgramState
+        The scanning program's state.
+    node : LetStep
+        The scan's step, at the apply step's position.
+    label : str
+        The label.
+    """
+    entry = state.scan_bindings.get((node.line, node.col))
+    if entry is not None:
+        entry[1].add(label)
+
+
+def _refuse_unread_scan_bindings(elaborator: _Elaborator, state: _ProgramState) -> None:
+    """Refuse an apply step's binding that none of its scans reads.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module's elaborator.
+    state : _ProgramState
+        The program's state after its steps.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a label bound at an apply step is neither a free data label of
+        one of its scans nor the label of a scan's initial state.
+    """
+    for (line, col), (labels, read) in state.scan_bindings.items():
+        unread = [label for label in labels if label not in read]
+        if unread:
+            elaborator._fail(
+                state.declaration,
+                f"the apply step at line {line}, column {col + 1} binds "
+                f"{', '.join(repr(label) for label in unread)}, which none of "
+                f"its scans reads",
+                code="qiec-program",
+            )
 
 
 def _elaborate_marginal_chain(
@@ -1573,12 +1821,14 @@ def _elaborate_marginal_chain(
     reads: set[str] = set()
     for step in cell_decl.draws:
         reads |= _step_value_names(step)
+    _record_scan_bindings(scan, state, node)
     pins = {
         name: local.type
         for name in sorted(reads - own)
-        if (local := scope.lookup(name)) is not None
+        if (bound := scan.bound(name)) is not None
+        and (local := scope.lookup(bound)) is not None
     }
-    row_name = f"{cell.name}__row__in_{state.declaration.name}_{node.name}"
+    row_name = member_name(state.declaration.name, f"{node.name}_chain_row")
     elaborator._markov_rows[row_name] = (cell.latent, cell.entry)
     try:
         state.helpers.extend(
@@ -1630,9 +1880,9 @@ def _elaborate_marginal_chain(
             code="qiec-program",
         )
     passed, positional, row_statics, substitution = _scan_step_inputs(
-        elaborator, row_name, row_entry, signature, extent, scope, state, node
+        elaborator, row_name, row_entry, signature, extent, scan, scope, state, node
     )
-    name = f"{state.declaration.name}__{node.name}_chain"
+    name = member_name(state.declaration.name, f"{node.name}_chain")
     if name in elaborator.computation_signatures:
         elaborator._fail(
             node,
@@ -1954,7 +2204,7 @@ def _positions_value(
     -------
     Comprehension
         The sequence whose entry at each position lays the entries
-        of the sequences there end to end, ``Tensor[Real]([E, w])``
+        of the sequences there end to end, ``Real[Fin E, Fin w]``
         for the shared positions ``E`` and the summed width ``w``.
 
     Raises
@@ -2040,9 +2290,10 @@ def _scan_initial_state(
     elaborator : _Elaborator
         The module's elaborator.
     init : str
-        The name ``scan(cell, init=...)`` gives: a binding of the
-        scanning program made before the scan, or the input a learned
-        initial state is read from.
+        The scanning program's name the apply step binds the scan's
+        ``init=`` label to, resolved in the program's scope: a binding
+        made before the scan, else a data input of the program; or the
+        input a learned initial state is read from.
     state_type : TypeExpr
         The scan's state type.
     scope : _Scope
@@ -2061,22 +2312,22 @@ def _scan_initial_state(
     Raises
     ------
     QiecDiagnosticError
-        If the name is neither bound before the scan nor a learned
-        initial state, or the binding's type is not the state's.
+        If the binding's type is not the state's.
     """
     bound = scope.lookup(init)
     if bound is None:
-        if not is_learned_scan_init(init):
-            elaborator._fail(
-                node,
-                f"the scan starts from {init!r} (init={init}), which the "
-                "program does not bind before the scan",
-                code="qiec-program",
-            )
-        learned = elaborator._declare_parameter(
-            init, state_type, "weight", scope, state, node
+        # A learned initial state is a weight input; any other name the
+        # program does not bind before the scan is a data input of the
+        # program, as every free name of a program is.
+        declared = elaborator._declare_parameter(
+            init,
+            state_type,
+            "weight" if is_learned_scan_init(init) else "data",
+            scope,
+            state,
+            node,
         )
-        return Var(local=learned)
+        return Var(local=declared)
     if bound.type == state_type:
         return Var(local=bound)
     shape = tensor_shape(state_type)
@@ -2549,8 +2800,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 code=GAP_CODE if _is_gap(error.kinds) else "qiec-program",
             )
         self._refuse_kernel_arguments()
-        from quivers.dsl.latent_weights import latent_weight_layout
-
+        self._refuse_malformed_weight_options()
         self._program_latent_weight_names = frozenset(
             site
             for layers in latent_weight_layout(expanded, LATENT_WEIGHT_HEADS).values()
@@ -2584,6 +2834,28 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     raise
         return tuple(computations)
 
+    def site_ties(self: _Elaborator) -> SiteTies:
+        """The sharing the program's ``share`` statements declare.
+
+        Returns
+        -------
+        SiteTies
+            The tied sample sites and parameter owners.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-share`` at a ``share`` whose sides do not
+            correspond.
+        """
+        if self._site_ties is None:
+            try:
+                self._site_ties = site_ties(self.source.syntax)
+            except ShareError as error:
+                self._fail(error.statement, str(error), code="qiec-share")
+        assert self._site_ties is not None
+        return self._site_ties
+
     def _refuse_kernel_arguments(self: _Elaborator) -> None:
         """Refuse a kernel declaration whose family arguments read values.
 
@@ -2612,6 +2884,49 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             offending, message = refusal
             node = offending if getattr(offending, "line", 0) else init
             self._fail(node, message, code="qiec-program")
+
+    def _refuse_malformed_weight_options(self: _Elaborator) -> None:
+        """Refuse a declaration whose latent-weight options disagree.
+
+        A malformed ``weights`` or ``prior_scale`` option is a defect of
+        the declaration, whatever draws through it, so it is refused
+        before any program step is elaborated: an attention source with
+        ``weights=latent`` is refused at its ``weights`` option, not at a
+        step drawing through the attention source. A declaration under
+        any role but a kernel or a learned function is left to the
+        declaration compiler, which refuses the options its role does not
+        read.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            At the first such option, in declaration order.
+        """
+        for name, morphism in self._program_morphisms.items():
+            role = _option_entry(morphism.options, "role")
+            resolved = (
+                "kernel"
+                if role is None
+                else str(role.value)
+                if isinstance(role, OptionName)
+                else ""
+            )
+            if resolved not in LATENT_WEIGHT_ROLES:
+                continue
+            try:
+                refuse_malformed_weight_options(
+                    morphism, name, resolved, LATENT_WEIGHT_HEADS
+                )
+            except LatentWeightsError as error:
+                located = next(
+                    (
+                        entry
+                        for entry in morphism.options
+                        if (entry.line, entry.col) == (error.line, error.col)
+                    ),
+                    morphism,
+                )
+                self._fail(located, str(error), code="qiec-program")
 
     # ------------------------------------------------------------------
     # module-level scaffolding
@@ -2827,6 +3142,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state.tables.update(_gathered_tables(declaration.draws))
         state.table_events.update(self._table_event_ranks(declaration, state.tables))
         self._elaborate_steps(declaration.draws, scope, state)
+        _refuse_unread_scan_bindings(self, state)
         self._program_latent_types[declaration.name] = {
             site.name: scope.locals[site.name].type
             for site in state.sites
@@ -3119,19 +3435,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
             )
             axes = self._axes_of_type(declared_type)
-            if (
-                isinstance(step.type_expr, QiecTypeApplication)
-                and step.type_expr.constructor == "Tensor"
-                and len(step.type_expr.indices) == 1
-                and isinstance(step.type_expr.indices[0], QiecShapeIndex)
-            ):
+            written = self._written_axis_names(step.type_expr, declared_type)
+            if written is not None:
                 # Lowering closed dimensions replaces their names by sizes.
                 # Keep the authored nominal axes beside the checked type;
                 # equal cardinalities do not identify different objects.
-                dimensions = step.type_expr.indices[0].dimensions
                 axes = tuple(
-                    dimension.name if isinstance(dimension, QiecIndexName) else inferred
-                    for dimension, inferred in zip(dimensions, axes, strict=True)
+                    name if name is not None else inferred
+                    for name, inferred in zip(written, axes, strict=True)
                 )
             self._declare_parameter(
                 step.name,
@@ -3303,8 +3614,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         ------
         QiecDiagnosticError
             If the name is already a parameter at another type or a
-            bound step.
+            bound step, or it is a data input or index map that the steps
+            of a program run in place read without the draw binding it.
         """
+        if role in {"data", "index_map"}:
+            for barrier in scope.input_barriers():
+                if name not in barrier.allowed:
+                    barrier.refuse(name)
         if constraint is not None:
             state.parameter_constraints[name] = constraint
         root = scope
@@ -3382,6 +3698,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             return ()
         names: list[str] = []
         for index, size in enumerate(shape[1]):
+            if isinstance(size, AxisExtent):
+                names.append(axis_name(size))
+                continue
             if isinstance(size, IndexVariable):
                 names.append(size.name)
                 continue
@@ -3631,6 +3950,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             scope,
             state,
             static_arguments=step.static_args,
+            labels=step.bindings,
         )
 
     def _specialize_program_indices(
@@ -3684,8 +4004,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state: _ProgramState,
         *,
         static_arguments: tuple[DrawArg, ...] = (),
+        labels: tuple[ApplyBinding, ...] = (),
     ) -> None:
         """Elaborate a program's steps in this program under a pattern.
+
+        The steps read this program only through the substitution: the
+        arguments, the names and numbers the draw binds the program's
+        input labels to, and the program's own locals under names of
+        this program. An input barrier on the scope refuses any other
+        read of one of this program's names, and any new data input,
+        while the steps elaborate.
 
         Parameters
         ----------
@@ -3697,6 +4025,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             Runtime actuals, checked against the declared value parameters.
         static_arguments : tuple[DrawArg, ...]
             Static actuals in the authored telescope's order.
+        labels : tuple[ApplyBinding, ...]
+            The draw's bindings of the program's input labels.
         node : SampleStep | CallStep
             The source step, for diagnostics.
         scope : _Scope
@@ -3707,8 +4037,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Raises
         ------
         QiecDiagnosticError
-            If the arguments do not fit the program's parameters or the
-            pattern's arity is not what it returns.
+            If the arguments do not fit the program's parameters, the
+            pattern's arity is not what it returns, a binding names no
+            input label of the program, or the program reads an input
+            label the draw does not bind.
         """
         template = self._program_declarations[name]
         bound = {
@@ -3716,7 +4048,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         }
         try:
             bindings = template_bindings(
-                template, arguments, bound, static_arguments=static_arguments
+                template,
+                arguments,
+                bound,
+                static_arguments=static_arguments,
+                labels=labels,
             )
         except TemplateError as error:
             self._fail(node, error.message, code="qiec-program")
@@ -3925,14 +4261,19 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         bindings, introduced = self._specialize_program_indices(
             template, bindings.with_(values=checked_values), "_".join(binders)
         )
+        # A site a share ties to an earlier draw reads the caller's name for
+        # that draw: a binding the share declares, not one of the spelling.
+        tied = frozenset(shared_sites(template, self.site_ties(), state.drawn).values())
         try:
             try:
                 from quivers.dsl.program_templates import _is_standalone_application
 
-                steps = instantiate_program(
+                steps = instantiate_tied(
                     template,
                     binders,
                     bindings,
+                    self.site_ties(),
+                    state.drawn,
                     preserve_names=(
                         _is_standalone_application(state.declaration)
                         and node in state.declaration.draws
@@ -3944,10 +4285,94 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 refuse_program_cell_calls(steps, self._program_declarations)
             except StepResolutionError as error:
                 self._fail(node, error.detail, code="qiec-program")
-            self._elaborate_steps(steps, scope, state)
+            barrier = self._input_barrier(
+                template, bindings, node, scope, state, tied=tied
+            )
+            scope.barriers.append(barrier)
+            try:
+                self._elaborate_steps(steps, scope, state)
+            finally:
+                scope.barriers.remove(barrier)
         finally:
             for name in introduced:
                 self._program_objects.pop(name, None)
+
+    def _input_barrier(
+        self: _Elaborator,
+        template: ProgramDecl,
+        bindings: TemplateBindings,
+        node: SampleStep | CallStep,
+        scope: _Scope,
+        state: _ProgramState,
+        *,
+        tied: frozenset[str] = frozenset(),
+    ) -> _InputBarrier:
+        """The barrier a draw's instantiated steps elaborate behind.
+
+        Parameters
+        ----------
+        template : ProgramDecl
+            The program drawn from.
+        bindings : TemplateBindings
+            The draw's substitution: its arguments and its bindings of
+            the program's input labels.
+        node : SampleStep | CallStep
+            The draw.
+        scope : _Scope
+            The caller's scope at the draw.
+        state : _ProgramState
+            The caller's state.
+        tied : frozenset[str]
+            The caller's names of earlier draws that sites of this draw
+            read because a ``share`` ties them.
+
+        Returns
+        -------
+        _InputBarrier
+            The barrier: the caller's names, those the substitution
+            introduces or a share ties, and the learned parameters the
+            module names.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the program reads, without binding it, a name the
+            substitution also introduces, so that the two would read one
+            binding of the caller.
+        """
+
+        def refuse(label: str) -> NoReturn:
+            self._fail(
+                node,
+                f"program {template.name!r}, drawn at line {node.line}, reads the "
+                f"input label {label!r}, which the draw does not bind; write "
+                f"`[{label} = <name>]` on the draw, or `[{label}]` for this "
+                f"program's name spelled like it",
+                code="qiec-program",
+            )
+
+        introduced = {
+            name for value in bindings.values.values() for name in free_let_names(value)
+        }
+        own = program_locals(template) | set(bindings.values)
+        for name in sorted(introduced - own):
+            # The program reads a name of the spelling an argument or a
+            # binding introduces: that read is a label of its own, which
+            # the draw leaves unbound.
+            if reads_name(template, name):
+                refuse(name)
+        learned = {
+            name
+            for name, role in state.parameters
+            if role in {"weight", "bias", "table", "kernel-input"}
+        }
+        return _InputBarrier(
+            caller_names=frozenset(local.name for local in scope.context().locals),
+            allowed=frozenset(
+                introduced | tied | learned | set(self._program_latent_weight_names)
+            ),
+            refuse=refuse,
+        )
 
     def _sample_request(
         self: _Elaborator,
@@ -4401,7 +4826,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             call = self._deduction_call(deduction, scope, state, step)
             if deduction.typed_outcome_key:
                 rows = self._bind_step(scope, None, call.result_type, call, step)
-                name = f"{deduction.deduction}__{deduction.outcome_key}__key_outcomes"
+                name = member_name(
+                    deduction.deduction, deduction.outcome_key, "key_outcomes"
+                )
                 signature = self.computation_signatures[name]
                 call = Call(
                     callee=signature.id,
@@ -4545,13 +4972,23 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         key: str | None = None
         typed_key = False
         proof_budget = None
+        proof_interpretation: str | None = None
         packed_interpretation: str | None = None
         if packed_boolean:
             interpretation = rest.pop(0)
             assert isinstance(interpretation, LetExprVar)
             packed_interpretation = interpretation.name
         if proofs:
-            if target.name not in self._proof_queries:
+            if not proof_key and len(rest) > 1 and isinstance(rest[1], LetExprVar):
+                selector = rest.pop(1)
+                proof_interpretation = selector.name
+                if (target.name, proof_interpretation) not in self._reindexed_queries:
+                    self._fail(
+                        selector,
+                        f"{expr.func} requires a reindexed proof interpretation of {target.name!r}",
+                        code=OUTCOME_CODE,
+                    )
+            elif target.name not in self._proof_queries:
                 self._fail(
                     node,
                     f"{expr.func} requires a direct program let binding",
@@ -4636,6 +5073,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             outcome_key=key,
             typed_outcome_key=typed_key,
             proof_budget=proof_budget,
+            proof_interpretation=proof_interpretation,
             packed_boolean=packed_interpretation,
             normalize_outcomes=expr.func
             in (
@@ -4703,7 +5141,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 f"direct program let binding (found {name!r})",
                 code=OUTCOME_CODE,
             )
-        signature = self.computation_signatures[f"{name}__run"]
+        signature = self.computation_signatures[member_name(name, "run")]
         if len(signature.parameters) != 1:
             self._fail(
                 node,
@@ -4733,7 +5171,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
             extra = (limit,)
         elif parse.packed_boolean is not None:
-            suffix = f"{parse.packed_boolean}__packed_boolean_outcomes"
+            suffix = parse.packed_boolean
             extra = (LiteralValue(value=parse.normalize_outcomes, type=BOOL),)
         elif parse.proof_budget is not None:
             suffix = "proofs"
@@ -4764,10 +5202,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     type=BOOL,
                 ),
             )
+        members: tuple[str, ...] = (
+            (suffix,)
+            if parse.packed_boolean is None
+            else (parse.packed_boolean, "packed_boolean_outcomes")
+        )
         if parse.bindings:
             extra = (*extra, self._production_table(parse, scope, state, node))
-            suffix = f"weighted_{suffix}"
-        signature = self.computation_signatures[f"{name}__{suffix}"]
+            members = (f"weighted_{members[0]}", *members[1:])
+        target = parse.proof_interpretation or name
+        signature = self.computation_signatures[member_name(target, *members)]
         params = self.instances.get(PARAMS_INSTANCE)
         if params is not None and any(
             entry.instance == params.entry.instance
@@ -4813,7 +5257,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 self._fail(
                     node,
                     f"{label} input {source!r} must be a rank-one "
-                    "Tensor[String] with a checked extent "
+                    "String tensor with a checked extent "
                     f"(found {render_static(tokens.type)})",
                     code=code,
                 )
@@ -5042,7 +5486,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             If the helper is declared twice.
         """
         carrier = signature.result
-        name = f"{state.declaration.name}__{node.name}_corpus"
+        name = member_name(state.declaration.name, f"{node.name}_corpus")
         if name in self.computation_signatures:
             self._fail(
                 node,
@@ -5341,7 +5785,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             reads.
         """
         written, source, init = scan.step, scan.sequence, scan.init
-        step_name = _specialized_scan_step(self, written, scope, state, node)
+        _record_scan_bindings(scan, state, node)
+        step_name = _specialized_scan_step(self, written, scan, scope, state, node)
         signature = self.computation_signatures.get(step_name)
         step_entry = next(
             (item for item in self.entries if item.name == step_name), None
@@ -5396,9 +5841,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         self._check_scan_site_labels(step_name, state, node, written)
         passed, positional, step_statics, substitution = _scan_step_inputs(
-            self, step_name, step_entry, signature, extent, scope, state, node
+            self, step_name, step_entry, signature, extent, scan, scope, state, node
         )
-        name = f"{state.declaration.name}__{node.name}_scan"
+        name = member_name(state.declaration.name, f"{node.name}_scan")
         if name in self.computation_signatures:
             self._fail(
                 node,
@@ -5803,7 +6248,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         step = self._with_passed_inputs(step, scope, state, extents)
         for position, argument in enumerate(step.call.arguments):
             for name in _free_let_names(argument):
-                if scope.lookup(name) is not None or name in self._lambda_macros:
+                if (
+                    scope.lookup(name) is not None
+                    or name in self._lambda_macros
+                    or self._names_a_constant(name)
+                ):
                     continue
                 type_ = self._input_type(name, state)
                 if (
@@ -5857,14 +6306,22 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state: _ProgramState,
         extents: dict[str, IndexTerm],
     ) -> CallStep:
-        """Pass a called program's remaining inputs through the caller.
+        """Supply a called program's remaining inputs from the call.
 
         A program's computation takes every input the program reads:
         its domain, and then its data, observations, index maps, and
         the numbers of its parameter maps. A call that supplies the
-        leading parameters alone passes the rest through: each becomes
-        an input of the caller under the callee's name and role, and
-        fills the callee's parameter.
+        leading parameters as arguments supplies the rest as follows.
+        Each data input and index map is an input label of the program,
+        which the call's bracket block binds to a name of this program
+        (a binding, else a data input of this program under that name)
+        or a number; the label's spelling is never looked up here. An
+        observation of the program is a site, observed under its label,
+        so it is this program's observation of that name; and the
+        numbers of a parameter map, named by the module, are this
+        program's parameter of that name. The step program a scan
+        generates around its cell forwards every input under its own
+        label instead (`CallStep.forwards_inputs`).
 
         Parameters
         ----------
@@ -5881,26 +6338,147 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Returns
         -------
         CallStep
-            The step with the passed inputs appended to its arguments;
+            The step with the supplied inputs appended to its arguments;
             the step itself when the callee is not a program or the
             call supplies every parameter.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the call leaves an input label unbound, binds a name that
+            is no input label of the callee or binds a callee that is
+            not a program, or this program binds by a step the name of
+            an observation of the callee.
         """
         entry = next(
             (item for item in self.entries if item.name == step.call.callee), None
         )
-        if entry is None or len(step.call.arguments) >= len(entry.parameters):
+        if entry is None:
+            if step.bindings:
+                self._fail(
+                    step,
+                    f"the call at line {step.line} binds "
+                    f"{step.bindings[0].label!r}, but `{step.call.callee}` is not "
+                    "a program, so it has no input labels; pass every parameter "
+                    "as an argument",
+                    code="qiec-program",
+                )
             return step
+        remaining = entry.parameters[len(step.call.arguments) :]
+        labels = {
+            parameter.name
+            for parameter in remaining
+            if parameter.role in _CALL_LABEL_ROLES
+        }
+        for binding in step.bindings:
+            if step.forwards_inputs or binding.label not in labels:
+                self._fail(
+                    step,
+                    f"the call at line {step.line} binds {binding.label!r}, which "
+                    f"is no input label of `{step.call.callee}`; its input labels "
+                    "are the data inputs and index maps the arguments leave "
+                    f"unsupplied: {', '.join(sorted(labels)) or 'none'}",
+                    code="qiec-program",
+                )
         passed = list(step.call.arguments)
-        for parameter in entry.parameters[len(step.call.arguments) :]:
-            if scope.lookup(parameter.name) is None:
-                type_ = self._passed_input_type(
-                    parameter.name, parameter.type, state, extents
+        for parameter in remaining:
+            if step.forwards_inputs or parameter.role not in _CALL_LABEL_ROLES:
+                passed.append(
+                    self._passed_by_label(parameter, step, scope, state, extents)
+                )
+                continue
+            bound = next(
+                (item.value for item in step.bindings if item.label == parameter.name),
+                None,
+            )
+            if bound is None:
+                self._fail(
+                    step,
+                    f"`{step.call.callee}`, called at line {step.line}, reads the "
+                    f"input label {parameter.name!r}, which the call does not "
+                    f"bind; write `[{parameter.name} = <name>]` on the call, or "
+                    f"`[{parameter.name}]` for this program's name spelled like it",
+                    code="qiec-program",
+                )
+            if isinstance(bound, LetExprVar) and scope.lookup(bound.name) is None:
+                role: ParameterRole = (
+                    "index_map" if parameter.role == "index_map" else "data"
                 )
                 self._declare_parameter(
-                    parameter.name, type_, parameter.role, scope, state, step
+                    bound.name,
+                    self._passed_input_type(bound.name, parameter.type, state, extents),
+                    role,
+                    scope,
+                    state,
+                    step,
                 )
-            passed.append(LetExprVar(name=parameter.name))
+            passed.append(bound)
         return step.with_(call=step.call.with_(arguments=tuple(passed)))
+
+    def _passed_by_label(
+        self: _Elaborator,
+        parameter: ProgramParameter,
+        step: CallStep,
+        scope: _Scope,
+        state: _ProgramState,
+        extents: dict[str, IndexTerm],
+    ) -> LetExprVar:
+        """This program's input a called program's input is supplied by, by label.
+
+        Parameters
+        ----------
+        parameter : ProgramParameter
+            The callee's input: an observation, the numbers of a
+            parameter map, or any input of a cell whose step program
+            forwards its inputs.
+        step : CallStep
+            The call.
+        scope : _Scope
+            The scope.
+        state : _ProgramState
+            The program's accumulating state, which gains the input when
+            this program has none of that name.
+        extents : dict[str, IndexTerm]
+            The callee's index variables tied to extents of this program
+            so far, extended in place.
+
+        Returns
+        -------
+        LetExprVar
+            This program's input of the callee's label.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If this program binds the label by a step, other than in a
+            step program forwarding its cell's inputs.
+        """
+        declared = {name for name, _ in state.parameters}
+        existing = scope.lookup(parameter.name)
+        if (
+            existing is not None
+            and parameter.name not in declared
+            and not step.forwards_inputs
+        ):
+            self._fail(
+                step,
+                f"`{step.call.callee}`, called at line {step.line}, "
+                + (
+                    f"observes {parameter.name!r}"
+                    if parameter.role == "observation"
+                    else f"reads the parameter {parameter.name!r} the module names"
+                )
+                + ", which this program binds by a step; rename the binding",
+                code="qiec-program",
+            )
+        if existing is None:
+            type_ = self._passed_input_type(
+                parameter.name, parameter.type, state, extents
+            )
+            self._declare_parameter(
+                parameter.name, type_, parameter.role, scope, state, step
+            )
+        return LetExprVar(name=parameter.name)
 
     def _passed_input_type(
         self: _Elaborator,
@@ -6150,7 +6728,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         free = frozenset(
             name
             for name in _free_let_names(expr)
-            if scope.lookup(name) is None and name not in self._lambda_macros
+            if scope.lookup(name) is None
+            and name not in self._lambda_macros
+            and not self._names_a_constant(name)
         )
         fixed, reduced, tensor_inputs, _ = _unify_free_shapes(
             expr,
@@ -6366,7 +6946,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         -------
         tuple[Value, TypeExpr]
             The image and its type: ``Real`` for a one-wide codomain,
-            else ``Tensor[Real]([width])``.
+            else ``Real[Fin width]``.
 
         Raises
         ------
@@ -6790,7 +7370,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for name in _free_let_names(expr):
                 if name in depends:
                     found |= depends[name]
-                elif name not in bound and name not in self._lambda_macros:
+                elif (
+                    name not in bound
+                    and name not in self._lambda_macros
+                    and not self._names_a_constant(name)
+                ):
                     found.add(name)
             return found
 
@@ -6833,6 +7417,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                             step.args or (),
                             {name: LetExprVar(name=name) for name in bound},
                             static_arguments=step.static_args,
+                            labels=step.bindings,
                         )
                         bindings, introduced = self._specialize_program_indices(
                             template, bindings, "_".join(step.vars)
@@ -7759,7 +8344,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         )
         parameters = tuple(local for local in captured if local is not None)
-        name = f"{state.declaration.name}__{step.var}_marginal"
+        name = marginal_helper_name(state.declaration.name, step.var)
         if name in self.computation_signatures:
             self._fail(
                 step,
@@ -7892,6 +8477,23 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._fail(
                 step, learned_function_draw_message(step.morphism), code="qiec-program"
             )
+        structural = self._structural_components.get(step.morphism)
+        if structural is not None:
+            if structural.role == "decoder":
+                self._fail(
+                    step, decoder_draw_message(step.morphism), code="qiec-program"
+                )
+            if structural.role == "encoder":
+                self._fail(
+                    step, encoder_draw_message(step.morphism), code="qiec-program"
+                )
+        declared = self._program_morphisms.get(step.morphism)
+        if declared is not None:
+            refusal = prior_draw_refusal(
+                step.morphism, latent_prior(declared), step.args
+            )
+            if refusal is not None:
+                self._fail(step, refusal, code="qiec-program")
         if (
             step.morphism in self.distribution_families
             or step.morphism in OPERATOR_ALIASES
@@ -8471,10 +9073,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             If the name is no object with a static extent.
         """
         info = self._program_objects.get(name)
+        if info is None and self._names_finite_type(name):
+            extent = self._axis_dimension(
+                QiecTypeName(name=name, line=getattr(node, "line", 0)), (), None
+            )
+            return PlateAxis(name=axis_name(extent), size=extent)
         if info is None or info.extent is None:
             self._fail(
                 node,
-                f"axis {name!r} names no object with a static extent",
+                f"axis {name!r} names no object with a static extent and no finite "
+                "type",
                 code="qiec-program",
             )
         return PlateAxis(name=name, size=_extent(info.extent))
@@ -10484,7 +11092,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Returns
         -------
         Value
-            A ``Tensor[Int]`` over the rows.
+            An ``Int`` tensor over the rows.
 
         Raises
         ------
@@ -10509,7 +11117,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 self._fail(
                     node,
                     f"index map {name!r} is bound by a step at "
-                    f"{self._render(bound.type)}, not a Tensor[Int] over the rows",
+                    f"{self._render(bound.type)}, not an Int tensor over the rows",
                     code="qiec-program",
                 )
             if bound is not None:
@@ -11215,7 +11823,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         The morphism's table is a program input with one row per
         element of the domain and one column per head coordinate. The
         step's one argument names the row: a bound ``Int``, a name of
-        the program's domain, or, under a plate, a ``Tensor[Int]`` with
+        the program's domain, or, under a plate, an ``Int`` tensor with
         one element per position, which reads a row per position.
         Without an argument the program's domain input names the row.
 
@@ -11684,6 +12292,8 @@ class _ParseCall(dx.Model):
         Whether the selector names a checked key computation.
     proof_budget : LetExprNode or None
         The checked integer budget of a proof query.
+    proof_interpretation : str or None
+        The reindexed interpretation selected by a proof query.
     normalize_outcomes : bool
         Whether to normalize the outcome weights by the total goal mass.
     linear_goal : LetExprNode or None
@@ -11699,6 +12309,7 @@ class _ParseCall(dx.Model):
     outcome_key: str | None = None
     typed_outcome_key: bool = False
     proof_budget: LetExprNode | None = None
+    proof_interpretation: str | None = None
     normalize_outcomes: bool = False
     linear_goal: LetExprNode | None = None
     packed_boolean: str | None = None
@@ -11756,6 +12367,9 @@ class _ProgramState(QiecModel):
         The probabilistic steps seen so far.
     helpers
         The marginalization helper computations declared so far.
+    scan_bindings
+        For each apply step that expands to scans, by its line and column:
+        the labels it binds and the labels some scan of it has read.
     uses_random_cell
         Owned one-element cell.
         Whether any step performs on the canonical ``random`` instance.
@@ -11837,8 +12451,14 @@ class _ProgramState(QiecModel):
     sites: list[ProgramSite] = dx.field(
         default_factory=list, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    drawn: dict[tuple[str, str], tuple[str, tuple[str, str]]] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
     helpers: list[NamedComputation] = dx.field(
         default_factory=list, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    scan_bindings: dict[tuple[int, int], tuple[tuple[str, ...], set[str]]] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     uses_random_cell: list[bool] = dx.field(
         default_factory=lambda: [False], opaque=True, extras=OPAQUE_BY_IDENTITY
@@ -12320,7 +12940,7 @@ def _group_projection(factors: tuple[PlateAxis, ...], outer: PlateAxis) -> Value
     Returns
     -------
     Value | None
-        A literal ``Tensor[Int]`` over the product's positions naming
+        A literal ``Int`` tensor over the product's positions naming
         each position's coordinate along the factor that is the outer
         axis; ``None`` when no factor is.
     """

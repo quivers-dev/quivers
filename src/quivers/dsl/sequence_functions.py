@@ -3,8 +3,8 @@
 A ``[role=function]`` morphism whose ``param_source`` is
 ``self_attention`` or ``positions(N)`` maps a sequence of rows to a
 sequence of rows: a program calls it in a ``let`` on a table
-``Tensor[Real]([T, d])``, the sequence a scan with ``outputs=all`` binds
-or a host datum, and the value is the table ``Tensor[Real]([T, m])``. The
+``Real[Fin T, Fin d]``, the sequence a scan with ``outputs=all`` binds
+or a host datum, and the value is the table ``Real[Fin T, Fin m]``. The
 position extent ``T`` may be open, so the elaboration builds the map from
 comprehensions over it rather than from ``factor`` binders over declared
 objects.
@@ -171,8 +171,8 @@ class _SequenceFunctionElaboration:
         Returns
         -------
         tuple[Value, TypeExpr]
-            The image and its type, ``Tensor[Real]([T, m])`` for an
-            argument ``Tensor[Real]([T, d])``.
+            The image and its type, ``Real[Fin T, Fin m]`` for an
+            argument ``Real[Fin T, Fin d]``.
 
         Raises
         ------
@@ -223,7 +223,7 @@ class _SequenceFunctionElaboration:
             self._fail(
                 node,
                 f"the sequence function {name!r} reads a sequence of "
-                f"{width}-wide real rows, Tensor[Real]([T, {width}]), but its "
+                f"{width}-wide real rows, Real[Fin T, Fin {width}], but its "
                 f"argument has type {self._render(type_)}; a sequence is the "
                 f"every-state binding of a scan with outputs=all, a let over "
                 f"one, or a host table",
@@ -257,7 +257,7 @@ class _SequenceFunctionElaboration:
         morphism : MorphismDecl
             The declaration.
         value : Value
-            The sequence, ``Tensor[Real]([T, d])``.
+            The sequence, ``Real[Fin T, Fin d]``.
         length : IndexTerm
             The sequence's extent ``T``.
         width : int
@@ -360,7 +360,7 @@ class _SequenceFunctionElaboration:
         morphism : MorphismDecl
             The declaration.
         value : Value
-            The sequence, ``Tensor[Real]([T, d])``.
+            The sequence, ``Real[Fin T, Fin d]``.
         length : IndexTerm
             The sequence's extent ``T``.
         width : int
@@ -380,7 +380,7 @@ class _SequenceFunctionElaboration:
         Returns
         -------
         tuple[Value, TypeExpr]
-            The attended sequence and its type ``Tensor[Real]([T, m])``.
+            The attended sequence and its type ``Real[Fin T, Fin m]``.
 
         Raises
         ------

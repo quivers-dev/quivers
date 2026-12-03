@@ -352,7 +352,7 @@ def test_a_builtin_acts_along_the_last_axis_on_every_path(
 def test_the_checked_contract_types_a_reduction_by_its_last_axis() -> None:
     program = loads(_source("sum", "matrix"))
     (entry,) = program.entry_points()
-    assert entry.result == "Tensor[Real]([3])"
+    assert entry.result == "Real[Fin 3]"
 
 
 _GATHER = """
@@ -399,9 +399,9 @@ def test_a_gathered_table_takes_open_extents_and_its_index_the_plate() -> None:
     program = loads(_GATHER)
     (entry,) = program.entry_points()
     types = {parameter.name: parameter.type for parameter in entry.parameters}
-    assert types["x"] == "Tensor[Real]([x_extent])"
-    assert types["row_idx"] == "Tensor[Int]([3])"
-    assert types["unit_idx"] == "Tensor[Int]([3])"
+    assert types["x"] == "Real[Fin x_extent]"
+    assert types["row_idx"] == "Int[Fin 3]"
+    assert types["unit_idx"] == "Int[Fin 3]"
 
 
 def test_data_that_inhabit_the_checked_types_score_the_checked_model() -> None:
@@ -425,7 +425,7 @@ def test_a_two_dimensional_index_for_a_plated_name_is_refused() -> None:
     )
     message = (
         r"host datum 'row_idx' has shape \(3, 2\), but the checked program "
-        r"reads it at type Tensor\[Int\]\(\[3\]\), of shape \(3,\)"
+        r"reads it at type Int\[Fin 3\], of shape \(3,\)"
     )
     with pytest.raises(ValueError, match=message):
         program.morphism.log_joint(torch.zeros(1, 1), point)
@@ -459,7 +459,7 @@ export m
     )
     (entry,) = program.entry_points()
     types = {parameter.name: parameter.type for parameter in entry.parameters}
-    assert types["mu"] == "Tensor[Real]([4])"
+    assert types["mu"] == "Real[Fin 4]"
     mu = torch.tensor([0.5, -1.0, 2.0, 0.0])
     joint = program.morphism.log_joint(
         torch.zeros(1, 1), {"mu": mu, "y": torch.zeros(4)}

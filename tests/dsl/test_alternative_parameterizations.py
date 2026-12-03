@@ -127,7 +127,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
         "AdditiveLogRatioNormal",
         "reference",
         "object Component : FinSet 3\n"
-        "program p(m:Tensor[Real]([Two]),l:Tensor[Real]([Two,Two])) : One -> D\n"
+        "program p(m:Real[Fin Two],l:Real[Fin Two, Fin Two]) : One -> D\n"
         "    observe v : Row <- AdditiveLogRatioNormal(loc=m,scale_tril=l,reference=0) [over=Component]\n"
         "    return v\n",
         {
@@ -146,7 +146,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
     "multinomial-logits": (
         "Multinomial",
         "logits",
-        "program p(q:Tensor[Real]([Two])) : One -> D\n"
+        "program p(q:Real[Fin Two]) : One -> D\n"
         "    observe y : Row <- Multinomial(total_count=7,logits=q) [over=Two]\n"
         "    return y\n",
         {"q": [0.3, -0.7], "y": [[1, 6], [2, 5], [0, 7], [6, 1]]},
@@ -156,7 +156,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
     "dirichlet-multinomial-concentration": (
         "DirichletMultinomial",
         "concentration",
-        "program p(n:Tensor[Int]([Row]),alpha:Tensor[Real]([Row,Two])) : One -> D\n"
+        "program p(n:Int[Fin Row],alpha:Real[Fin Row, Fin Two]) : One -> D\n"
         "    observe y : Row <- DirichletMultinomial(total_count=n,concentration=alpha) [over=Two]\n"
         "    return y\n",
         {

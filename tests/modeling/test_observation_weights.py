@@ -13,7 +13,7 @@ from quivers.modeling import Model, ModelFit
 
 SOURCE = """object Row : FinSet 3
 object Out : Real 1
-program regression(w : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program regression(w : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Normal(loc=b, scale=1.0) [weights=w]
     return b
@@ -50,7 +50,7 @@ def test_positive_weight_gradients_preserve_live_input_identity():
 
 @pytest.mark.parametrize("value", [0.0, 0.5, 2.0])
 def test_declared_scalar_weight_broadcasts_across_observation_rows(value):
-    source = SOURCE.replace("w : Tensor[Real]([Row])", "w : Real")
+    source = SOURCE.replace("w : Real[Fin Row]", "w : Real")
     y = torch.tensor([-0.5, 0.2, 1.7])
     bound = Model(source).bind({"y": y, "w": value})
     b = torch.tensor([0.3])
@@ -183,7 +183,7 @@ def test_marginal_weights_precede_latent_sum_and_preserve_class_prior(grouped, w
 object Group : FinSet 2
 object Row : FinSet 3
 object Out : Real 1
-program main(mu : Tensor[Real]([Class]), pi : Tensor[Real]([Class])) : Row -> Out
+program main(mu : Real[Fin Class], pi : Real[Fin Class]) : Row -> Out
     marginalize cls{index} <- Categorical(probs=pi){group}
         observe y : Row <- Normal(loc=mu[cls], scale=1.0) [{via}weights=w]
     return mu
@@ -218,7 +218,7 @@ export main
 def test_array_events_reduce_before_per_row_likelihood_weights():
     source = (
         SOURCE.replace("object Out", "object Copy : FinSet 2\nobject Out")
-        .replace("y : Tensor[Real]([Row])", "y : Tensor[Real]([Row, Copy])")
+        .replace("y : Real[Fin Row]", "y : Real[Fin Row, Fin Copy]")
         .replace("[weights=w]", "[over=Copy, weights=w]")
     )
     y = torch.tensor([[-1.0, 1.0], [0.0, 2.0], [-0.5, 0.5]])
@@ -237,7 +237,7 @@ def test_array_events_reduce_before_per_row_likelihood_weights():
 def test_native_template_weight_substitution_is_capture_avoiding(actual):
     source = f"""object Row : FinSet 3
 object Out : Real 1
-program sub[A : FinSet](y : Tensor[Real]([A]), weight : Real) : Row -> Out
+program sub[A : FinSet](y : Real[Fin A], weight : Real) : Row -> Out
     let w = weight + 1.0
     observe y : A <- Normal(loc=0.0, scale=1.0) [weights=w]
     return y
@@ -287,7 +287,7 @@ program cell(x_t, h_prev) : Input * State -> State
     return state
 define run_all = scan(cell)
 program main(importance : Real) : Input -> State
-    let h <- apply run_all
+    let h <- apply run_all [importance]
     return h
 export main
 """

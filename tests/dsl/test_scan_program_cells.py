@@ -281,7 +281,7 @@ def test_the_checked_elaboration_observes_a_sequence() -> None:
     roles = {
         item.name: (item.role, render_static(item.type)) for item in entry.parameters
     }
-    assert roles["o"] == ("observation", "Tensor[Real]([driver_extent, 2])")
+    assert roles["o"] == ("observation", "Real[Fin driver_extent, Fin 2]")
 
 
 def test_the_reference_machine_and_the_compiled_runtime_agree() -> None:
@@ -380,7 +380,7 @@ define backbone = tok_embed >> scan(rnn_cell)
 program lm : Token -> Token
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
-    let h <- apply backbone
+    let h <- apply backbone [a, b]
     observe next_token : Resp <- Categorical(logits=h)
     return next_token
 
@@ -426,7 +426,7 @@ def test_gradients_reach_the_bindings_a_cell_reads() -> None:
 
 def test_the_checked_elaboration_passes_the_bindings_a_cell_reads() -> None:
     module = _module(OUTER_BINDINGS)
-    step = program_entry(module, "rnn_cell__scan_step")
+    step = program_entry(module, "rnn_cell.scan_step")
     assert [(item.name, item.role) for item in step.parameters][-2:] == [
         ("a", "data"),
         ("b", "data"),
@@ -454,7 +454,7 @@ program prog : Input -> Hidden
     let rho <- sample Normal(loc=0.0, scale=1.0)
     let sigma <- sample HalfNormal(scale=1.0)
     let m = rho * 10.0
-    let h <- apply rnn
+    let h <- apply rnn [rho, gain, sigma]
     let tail <- sample Normal(loc=m, scale=1.0)
     return h
 export prog

@@ -56,11 +56,11 @@ object Probability : Simplex 4
 ```
 
 `FinSet` and enumerations denote finite sets, and `Real`, `Simplex`, `Sphere`, `Ball`, and the matrix
-constructors denote spaces ([Types and spaces](types-and-spaces.md)). Products use `*`. Coproducts and
+constructors denote spaces ([Types and spaces](types-and-spaces.md)). Products use `*`. [Coproducts](https://ncatlab.org/nlab/show/coproduct) and
 categorial types are allowed in the contexts given on [Types and spaces](types-and-spaces.md) and
 [Schemas](schemas.md). There is no separate `space` declaration, and `atom`, `sort`, and `binder` do not
-declare objects: atomic syntactic categories come from `category` or a deduction, and sorts and binders
-belong inside a `signature`.
+declare objects: atomic syntactic categories come from `category` or a deduction, and sorts and binding
+constructors belong inside a `syntax`.
 
 The type of a declared morphism is fixed by its domain and codomain:
 
@@ -81,7 +81,7 @@ A program declaration fixes a domain and a codomain and introduces its body:
 ```qvr
 object Row : FinSet 8
 
-program regression(offset : Real, y : Tensor[Real]([Row])) : Row -> Row
+program regression(offset : Real, y : Real[Fin Row]) : Row -> Row
     let location <- sample Normal(loc=0.0, scale=2.0)
     let scale <- sample HalfNormal(scale=1.0)
     let mean = location + offset
@@ -114,7 +114,7 @@ checked under $\Delta;\Gamma_v$, and specialization substitutes a static
 valuation into both its input types and result type. Thus declarations of
 external values and ordinary computation parameters use the same rule.
 
-A static `[n : Nat]` may index `Tensor[Real]([n])` and act as the finite
+A static `[n : Nat]` may index `Real[Fin n]` and act as the finite
 ordinal in a domain or plate annotation. These occurrences share one binder,
 so specialization at $n=k$ substitutes the same $k$ into every shape and
 finite-object position. A module-level object cannot refer to a binder local
@@ -287,7 +287,7 @@ index map are data inputs and must be valid integer indices when the program run
 #### Observation weight checking
 
 For `observe y : Row <- F(...) [weights=w]`, the weight has type `Real` or
-`Tensor[Real]` over exactly the observation's batch axes. A declared scalar
+`Real` tensor over exactly the observation's batch axes. A declared scalar
 broadcasts across those axes. The observation's event coordinates are excluded
 from the weight shape: one multivariate observation receives one power after its
 joint log density is formed. An otherwise unbound weight name is inferred as
@@ -333,7 +333,7 @@ and index `n` are in scope when `xs` is checked.
 | `Nat` | static natural numbers, used as extents |
 
 The primitive run-time types are `Unit`, `Bool`, `Int`, `Real`, `String`, `LogWeight`,
-`Tensor[A]([d1, ...])`, `Sampleable[A]`, and `Site[A]`, and products are written `A * B`. `LogWeight` is a
+`A[Fin d1, Fin ...]`, `Sampleable[A]`, and `Site[A]`, and products are written `A * B`. `LogWeight` is a
 [nominal type](https://en.wikipedia.org/wiki/Nominal_type_system), distinct from `Real` by its name.
 
 An *indexed family* is a datatype whose type carries extra information, an index, that its constructors
@@ -381,9 +381,78 @@ define length[A : Type, n : Nat](xs : Vec[A](n)) : Int !{} =
 ```
 
 Here the motive is `Int` for every index. Every reachable branch must return the motive at its refined
-index. A branch may be omitted only when the equations between closed index constructors show it
-impossible: a vector of length zero cannot be a `Cons`, whose length is a successor. An equation the checker
-cannot decide remains an obligation, and the checker does not assume that a branch is unreachable.
+index. Matching a constructor establishes equations between the scrutinee's indices and the
+constructor's result indices, which hold in the branch and every branch nested in it. The checker
+solves them by first-order unification over index terms, in which distinct constructors are distinct
+and constructors are injective. A branch may be omitted exactly when its equations, together with the
+enclosing ones, have no solution: a vector of length zero cannot be a `Cons`, whose length is a
+successor, and inside a `Cons[k]` branch over `Vec[A](S(S(Z)))` the tail `Vec[A](k)` cannot be `Nil`,
+since `S(S(Z)) = S(k)` gives `k = S(Z)`. Within a branch, types are compared under the most general
+unifier of its equations, so a branch whose index is known to be `Z` may return `Vec[A](Z)` where
+the motive states `Vec[A](n)`. An equation the unifier cannot decide, one over a sum of index
+variables, remains an obligation, and the checker does not assume that a branch is unreachable.
+
+### 5.1 Patterns, coverage, and compilation {#51-patterns-coverage-and-compilation}
+
+A branch's pattern is checked against the scrutinee's type, never synthesized. The type selects the
+constructors a name may denote, so a name that two families declare is not ambiguous in a pattern; a
+bare name is a nullary constructor of that type when one exists and a variable otherwise; a literal is
+admitted only by `Int`, `String`, `Bool`, or `Unit`. A pattern synonym is expanded in the environment of
+its use before anything else reads the pattern.
+
+Coverage follows Lower Your Guards [@graf2020lower]. Each clause desugars to a sequence of guards
+`x <- K(y1, ..., yn)`, one sequence per choice of or-pattern alternatives, with a Boolean guard as a test
+of unknown outcome. Two functions over refinement types, sets of constraints `x ~ K(ys)` and `x ≁ K`,
+follow the clauses in order: the *uncovered* set, the values no clause matches, and each clause's
+*reaching* set. A match is exhaustive when the uncovered set is uninhabited, and a clause is redundant
+when its reaching set is; both conditions are errors, since a computation is total and a redundant
+branch misstates the family. Inhabitation is decided per variable by the variable's type: an
+alternative whose result indices are distinct from the type's by distinct closed constructors does not
+inhabit it, the same rule the checker applies to a one-level `case`, and a field type is explored to a
+bounded depth beyond which it is assumed inhabited. Each refinement type also carries the index
+equations its assumed constructors establish, solved as the checker solves them, so a nested
+value's indices are read under the equations of every enclosing match, and a refinement type whose
+equations contradict is empty. Coverage is therefore sound: it never accepts a match that misses a
+value. A clause whose own equations contradict the scrutinee's indices is reported as unreachable,
+and a clause that earlier clauses cover as redundant; both are errors.
+
+The clauses compile to a decision tree [@maranget2008compiling]. A clause matrix has a column per value
+still to examine and a row per clause; compilation tests the first column the first row needs, and
+continues with the matrix *specialized* to each alternative (the rows that name it or a wildcard there,
+with its fields as new columns) or with the *default* matrix of the wildcard rows, until the first row
+is all wildcards and selects its clause, behind its guard. Every value is tested at most once on a path.
+A family test lowers to the core's one-level `case` with the canonical skolems of each branch, a
+`Bool` test to `if`, a tuple to projections, and a literal test to a chain of equality tests. A default
+matrix reached from several alternatives is lowered once, through a generated family whose constructors
+carry the named alternatives' fields and whose last constructor stands for the default; when the tree
+still reaches a clause from several leaves, the leaves return a generated selector value carrying the
+clause's bindings and one flat `case` on it lowers each body once. A value crossing to the flat
+`case` loses the equations of the tests it passed, so its bindings travel at their types under the
+most general unifier of those equations, which the checker accepts because it compares the field
+types modulo the same equations; where the unifier would bind a static variable bound outside the
+match, which no generated value can carry, that part of the tree is lowered without sharing. A match whose clauses name distinct
+constructors with variable fields lowers to exactly the one-level `case` it states.
+
+### 5.2 Bidirectional elaboration of values {#52-bidirectional-elaboration-of-values}
+
+Values are elaborated bidirectionally [@dunfield2013complete; @dunfield2021bidirectional]. Introduction
+forms, a constructor application, a tuple, a literal, are checked against an expected type when the
+position supplies one; elimination forms, a call, a projection, a `case` scrutinee, synthesize; and an
+annotation `(e : T)` checks `e` against `T` and synthesizes `T`. For a constructor `c` of a family `F`
+with telescope `Δ = (params of F, own binders of c)`, elaboration introduces one metavariable per binder
+of `Δ` and generates equations (the expected type equals `c`'s result type, each explicit static
+argument equals its metavariable, each field's declared type equals the field's type) solved by
+first-order unification over static terms [@pottier2014hindley]. A field is checked against its declared
+type once that type is solved, and synthesized otherwise. The solution instantiates the core
+constructor value, which states every static argument, so the core and every target see what an
+explicit application would have produced. An equation that fails is reported with both sides; a
+metavariable left unsolved is reported with a request for an annotation.
+
+A name that several families declare is resolved by the expected type when it is one of those
+families, and is otherwise refused with every candidate listed. Qualification `F.c` and annotation
+`(e : T)` resolve it; the elaborator never chooses. A `case` checked against a known type `T` without a
+motive has the motive `(i : S) => T` that ignores the indices; a motive whose result depends on the
+indices is written out.
 
 ## 6. Computations and rows {#6-computations-and-rows}
 
@@ -466,7 +535,7 @@ The checker records each clause's grade and rejects an authored clause that visi
 its grade allows. The [reference machine](../developer/qiec.md#reference-evaluator), the library's interpreter for QIEC, also
 counts resumptions at run time. Rigid indices, scoped
 instances, and the evidence for them may not occur in the type or row that leaves their scope. The
-separation of requests from their interpretation is that of algebraic effects and handlers
+separation of requests from their interpretation is that of [algebraic effects](effects.md) and handlers
 [@plotkin2009handlers]. QIEC adds named instances, indexed types, and resumption grades.
 
 ## 8. Program elaboration {#8-program-elaboration}

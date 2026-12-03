@@ -1,11 +1,11 @@
 # Quickstart
 
-Fit a [Bayesian linear regression](https://en.wikipedia.org/wiki/Bayesian_linear_regression)
-to simulated data and summarize its posterior.
-
-For data-dependent model dimensions and fitting without manual guide setup,
-start with [checked model fitting](../tutorials/qvr/00-model-interface.md).
-The examples below also show the underlying compiler and inference components.
+Estimate the bias of a coin from ten flips. The work is a small *package*: a directory with a
+manifest, `qvr.toml`, and two modules. The module `coins.prior` states the prior and the exact
+posterior mean it implies, with a test that checks that mean. The module `coins.model` imports
+it, declares the probabilistic program, and binds the program to its data in an *experiment*,
+which `qvr experiment run` fits by Markov chain Monte Carlo. The fitted posterior can then be
+compared with the exact one.
 
 ## 1. Install
 
@@ -13,142 +13,200 @@ The examples below also show the underlying compiler and inference components.
 pip install quivers
 ```
 
-[Installation](installation.md) lists the platforms and the optional extras.
+This also installs the `qvr` command. [Installation](installation.md) lists the platforms and
+the optional extras.
 
-## 2. Write the model
+## 2. Lay out the package
 
-The model has an intercept $\beta_0$, a slope $\beta_1$, and a noise scale
-$\sigma$, and it draws one response $y_i$ for each of 100 observations with
-predictor $x_i$:
+The package is a directory with this layout:
 
-$$
-\beta_0 \sim \mathrm{Normal}(0, 5), \qquad
-\beta_1 \sim \mathrm{Normal}(0, 2), \qquad
-\sigma \sim \mathrm{HalfNormal}(1), \qquad
-y_i \sim \mathrm{Normal}(\beta_0 + \beta_1 x_i, \sigma).
-$$
-
-Save the QVR program below as `regression.qvr`:
-
-```qvr
-object Item : FinSet 100
-
-program regression : Item -> Item
-    let sigma  <- sample HalfNormal(scale=1.0)
-    let beta_0 <- sample Normal(loc=0.0, scale=5.0)
-    let beta_1 <- sample Normal(loc=0.0, scale=2.0)
-    let mu = beta_0 + beta_1 * x
-    observe y : Item <- Normal(loc=mu, scale=sigma)
-    return y
-
-export regression
+```text
+qvr.toml
+coins/
+    prior.qvr
+    model.qvr
+    flips.json
 ```
 
-`object Item : FinSet 100` declares a finite set with one element per
-observation. Each `sample` step draws a latent variable from its prior, and
-`let` computes a value from earlier ones without drawing. The `observe` step
-draws one response for each element of `Item`, a
-[plate](https://en.wikipedia.org/wiki/Plate_notation) of conditionally
-independent draws, and scores the observed `y` under that likelihood. The name
-`x` is bound nowhere in the program, so it is a
-[data input](../reference/qvr/probabilistic-programs.md#host-data), which the
-caller gives at run time with the observations.
+`qvr.toml` names the package, its version, and the modules other packages may import:
 
-The uses of `x` and `y` determine their tensor types here. To state those types
-explicitly, write the header as
-`program regression(x : Tensor[Real]([Item]), y : Tensor[Real]([Item])) : Item -> Item`.
-These parameters constrain the given values without adding model steps;
-`observe y` still determines the likelihood role. Static objects or extents
-belong in a preceding `[...]` telescope, following the same convention as
-`define` computations. The [parameter reference](../reference/qvr/index.md#parameter-telescopes)
-explains the shared syntax.
+```toml
+[package]
+name = "coins"
+version = "0.1.0"
+modules = ["coins.prior", "coins.model"]
+```
 
-## 3. Check it
+A module's path follows the directory layout: the file `coins/prior.qvr` is the module
+`coins.prior`, and every module of the package `coins` has a path that starts with `coins`.
+[Packages](../reference/qvr/packages.md) lists every key of the manifest, and
+[Modules](../reference/qvr/modules.md) states how paths, imports, and exports work.
+
+The data are ten flips, seven of them heads, in `coins/flips.json`:
+
+```json
+[true, true, false, true, true, true, false, true, false, true]
+```
+
+## 3. The prior and its exact posterior
+
+The coin's bias $p$ has a $\mathrm{Beta}(2, 2)$ prior. The Beta distribution is
+[conjugate](https://en.wikipedia.org/wiki/Conjugate_prior) to the Bernoulli likelihood, so after
+$h$ heads in $n$ flips the posterior is $\mathrm{Beta}(2 + h, 2 + n - h)$, whose mean is
+$(2 + h) / (4 + n)$ [@gelman2013bayesian]. Save the prior and this mean as `coins/prior.qvr`:
+
+<!-- compile: file coins/prior.qvr -->
+```qvr
+#! The pseudo-count of heads in the Beta prior on the coin's bias.
+export define prior_heads() : Real !{} =
+    return 2.0
+
+#! The pseudo-count of tails in the Beta prior on the coin's bias.
+export define prior_tails() : Real !{} =
+    return 2.0
+
+#! The posterior mean of the bias after `heads` heads in `flips` flips.
+export define posterior_mean(heads : Real, flips : Real) : Real !{} =
+    let a <- prior_heads()
+    let b <- prior_tails()
+    return (a + heads) / (a + b + flips)
+
+test "seven heads in ten flips" =
+    expect posterior_mean(7, 10) == 9/14 exactly
+```
+
+`define` declares a computation, and `!{}` says that it performs no effects. A declaration is
+private to its module unless `export` precedes it, and a `#!` comment documents the declaration
+that follows it, which `qvr doc` renders. The `test` sits beside the code it checks, but it is not
+part of that code: compiling the module never reads it. `qvr test` runs it on the
+[reference machine](../developer/qiec.md#reference-evaluator) over exact rational numbers, so
+`expect ... == 9/14 exactly` compares the posterior mean with nine fourteenths exactly rather
+than within a tolerance ([Tests, properties, and examples](../reference/qvr/testing.md)).
+
+## 4. The model and its experiment
+
+Save the program and its experiment as `coins/model.qvr`:
+
+<!-- compile: file coins/model.qvr -->
+```qvr
+import coins.prior as P
+
+object Flip : FinSet 10
+
+#! A coin of unknown bias, flipped once for each element of `Flip`.
+export program bias : Flip -> Flip
+    let a <- P.prior_heads()
+    let b <- P.prior_tails()
+    let p <- sample Beta(concentration1=a, concentration0=b)
+    observe y : Flip <- Bernoulli(probs=p)
+    return p
+
+experiment posterior
+    program bias
+    data y <- "flips.json" @blake3:cdad2a7b793c34d762026e2399b1f27ba6b2d8c386e7f52448770c57a24ede54
+    infer nuts(warmup = 300, draws = 500, chains = 2)
+    seed 0
+```
+
+`import coins.prior as P` reaches the exported names of `coins.prior` as `P.prior_heads` and
+`P.prior_tails`, so the prior is stated once and both the test and the program read it.
+`object Flip : FinSet 10` declares a finite set with one element per flip. The `sample` step draws
+the bias from its prior, and the `observe` step draws one flip for each element of `Flip`, a
+[plate](https://en.wikipedia.org/wiki/Plate_notation) of conditionally independent draws, and
+scores the observed `y` under that likelihood. The name `y` is bound nowhere in the program, so it
+is a [data input](../reference/qvr/probabilistic-programs.md#host-data) that the run supplies.
+
+The `experiment` binds the program to its data, its inference method, and its seed. It is a
+checked declaration of the module, so every run it describes has a content hash, and every
+number a run reports traces to the exact program, data, and configuration behind it
+([Experiments](../reference/qvr/experiments.md)). The `data` clause pins the
+[BLAKE3](https://github.com/BLAKE3-team/BLAKE3-specs) hash of its file, so the experiment's hash
+covers the data without reading them. Write the clause without the pin first, and `qvr` refuses
+it with the pin to write:
+
+```text
+error[experiment-data-pin]: coins/model.qvr:15:4: data y is not pinned, so the experiment's hash would not cover its content; write @blake3:cdad2a7b793c34d762026e2399b1f27ba6b2d8c386e7f52448770c57a24ede54 after the path
+```
+
+A file whose content later changes is refused the same way, naming the hash it has.
+`nuts(...)` fits the posterior with the No-U-Turn Sampler (NUTS) [@hoffman2014nuts], here two
+chains of 500 draws each after 300 steps of adaptation.
+
+## 5. Check, lock, and test
+
+Run each command from the package's directory. `qvr check` reads a module of the package in the
+package's build and reports any error with its file, line, and column:
 
 ```bash
-qvr check regression.qvr
-```
-
-This prints `OK regression.qvr`. An undeclared object or a parameter that a
-family does not take is reported with its line and column before any tensor is
-evaluated. If line 8 read `observe y : Itm <- ...`, the check would report
-
-```text
-regression.qvr:8:16: error[compile]: line 8, col 16: undefined object or space 'Itm'
-```
-
-## 4. Fit it
-
-Fit the model by [stochastic variational inference (SVI)](https://pyro.ai/examples/svi_part_i.html)
-[@hoffman2013svi], which adjusts a *guide*, a family of distributions over the
-latent variables, to maximize the
-[evidence lower bound (ELBO)](https://en.wikipedia.org/wiki/Evidence_lower_bound)
-[@blei2017variational]:
-
-```python
-import torch
-from quivers.dsl import load
-from quivers.inference import AutoNormalGuide, ELBO, SVI
-
-model = load("regression.qvr").morphism
-
-torch.manual_seed(0)
-x = torch.randn(100)
-y = 1.5 + 2.7 * x + 0.3 * torch.randn(100)
-data = {"x": x, "y": y}
-
-guide = AutoNormalGuide(model, observed_names={"x", "y"})
-optimizer = torch.optim.Adam(
-    list(model.parameters()) + list(guide.parameters()), lr=0.01
-)
-svi = SVI(model, guide, optimizer, ELBO())
-
-runs = torch.zeros(1, 1)
-for step in range(2000):
-    loss = svi.step(runs, data)
-```
-
-[`load`](../api/dsl/index.md) compiles the file, and `.morphism` is the compiled
-program, a [`MonadicProgram`](../api/continuous/programs.md).
-[`AutoNormalGuide`](../api/inference/guide.md) is a mean-field Gaussian guide,
-with an independent Normal for each latent variable on an unconstrained scale.
-Its `observed_names` are the names that `data` gives, which are the observed
-responses and the data inputs. The first argument of
-[`SVI.step`](../api/inference/svi.md) is the program's input, each row of which
-is [one independent run](../guides/inference-foundations.md#input-rows-are-independent-runs)
-of the program. This program reads all its data from `data`, so it takes one row.
-
-## 5. Read the posterior
-
-[`Predictive`](../api/inference/predictive.md) draws the latent variables from
-the trained guide and runs the program forward:
-
-```python
-from quivers.inference import Predictive
-
-predictive = Predictive(model, posterior=guide, num_samples=1000)
-draws = predictive(runs, {"x": x})
-for name in ("beta_0", "beta_1", "sigma"):
-    print(f"{name}: mean {draws[name].mean():.2f}, sd {draws[name].std():.2f}")
+qvr check coins/model.qvr
 ```
 
 ```text
-beta_0: mean 1.55, sd 0.03
-beta_1: mean 2.67, sd 0.03
-sigma: mean 0.28, sd 0.02
+OK coins/model.qvr
 ```
 
-The posterior means lie near the values that generated the data (1.5, 2.7, and
-0.3). Because `y` is not passed to `Predictive`, `draws["y"]` holds draws from
-the [posterior predictive distribution](https://en.wikipedia.org/wiki/Posterior_predictive_distribution)
-of the responses.
+`qvr lock` resolves the manifest, checks every module of the package, and writes `qvr.lock`,
+which pins each module by the [content hash](../semantics/content-identity.md) of its checked
+declarations. Comments and formatting leave those hashes unchanged, so the lockfile changes only
+when the code does. `qvr test .` runs the tests of every module below the directory:
+
+```bash
+qvr lock
+qvr test .
+```
+
+```text
+ok    coins/prior.qvr:15 test 'seven heads in ten flips'
+1 passed (0 cached), 0 failed, 0 errors, 0 modules failed to load
+```
+
+A test passes once per content: its pass is cached under the hashes of the test and of the code
+it tests, so a second `qvr test .` reports it as cached until either changes.
+
+## 6. Run the experiment
+
+```bash
+qvr experiment run coins/model.qvr:posterior
+```
+
+```text
+experiment posterior 2452716be987…
+point 8790087e8074…: computed
+    p: mean 0.6563 sd 0.1191
+```
+
+The first line is the experiment's hash and the second the hash of its one point, both
+shortened here; an experiment with a `sweep` clause has one point for each value. The posterior
+mean of the bias lies within Monte Carlo error of the exact mean that the test
+checked, $9/14 \approx 0.643$, and its standard deviation lies near the exact one,
+$\sqrt{9 \cdot 5 / (14^2 \cdot 15)} \approx 0.124$. `coins/model.qvr:posterior` names the
+module file and, after the colon, the experiment.
+
+The run is stored under its hash in the package's cache, `.qvr/cache`. Running the experiment
+again reads the stored record instead of sampling:
+
+```text
+experiment posterior 2452716be987…
+point 8790087e8074…: stored
+    p: mean 0.6563 sd 0.1191
+```
+
+Editing the program, the prior module it imports, the data, or the experiment's clauses changes
+the hash, and the next run computes the posterior again. `qvr experiment hash` prints the hashes
+without running anything, and `qvr experiment export` writes the runs with an account of their
+provenance ([Experiments](../reference/qvr/experiments.md#running)).
 
 ## Next
 
-- [Your first model](../tutorials/qvr/01-first-model.md): the same regression, compared line by line with PyMC and NumPyro
-- [Choosing an inference algorithm](../tutorials/qvr/06-inference-zoo.md): other guides and objectives, and sampling with the No-U-Turn Sampler (NUTS)
-- [Concepts](concepts.md): composition of weighted relations, the choice of `Algebra`, and the steps of a program
-- [Your first quiver](../tutorials/python/01-first-quiver.md): building and composing morphisms in Python
-- [Stochastic relations](../tutorials/python/02-stochastic-relations.md): Markov kernels between finite sets and conditioning
-- [Categorical structures](../guides/categorical.md): monads and Kleisli categories over weighted relations
-- [Interactive tools](../guides/repl-and-lsp.md): the REPL, the Jupyter kernel, and the language server
+- [Checked model fitting](../tutorials/qvr/00-model-interface.md): fitting from Python, with
+  dimensions inferred from the data and inputs checked before inference
+- [Your first model](../tutorials/qvr/01-first-model.md): Bayesian linear regression, compared
+  line by line with PyMC and NumPyro
+- [Concepts](concepts.md): composition of weighted relations, the choice of `Algebra`, and the
+  steps of a program
+- [Modules](../reference/qvr/modules.md) and [Packages](../reference/qvr/packages.md): imports,
+  exports, dependencies, lockfiles, and versions
+- [Object languages](../tutorials/qvr/15-object-languages.qvr.md): a typed lambda calculus with
+  binding, a normalizer, a typing judgment, and notation
+- [Composing a grammar](../tutorials/qvr/16-grammar-composition.md): a categorial grammar built
+  from a core, lexicon modules, and a semiring

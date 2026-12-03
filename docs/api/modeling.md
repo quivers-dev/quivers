@@ -4,7 +4,7 @@ The [model interface](../guides/model-data-and-fitting.md) binds external values
 using the types and roles checked from QVR, then applies a reusable inference method.
 
 Declare explicit inputs in the runtime telescope of a program header, as in
-`program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out`.
+`program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out`.
 Static objects, morphisms, and extents use a preceding bracketed telescope.
 Annotations constrain values; `observe` determines which inputs are responses.
 The [parameter reference](../reference/qvr/index.md#parameter-telescopes) explains
@@ -18,6 +18,13 @@ inference method. [Pathfinder](inference/pathfinder.md) retains independent
 approximate draws. `MCMCMethod(cores=2)` runs the chains in two worker
 processes that recompile the model from its source and binding, with the
 result of the serial run ([parallel chains](inference/mcmc.md#parallel-chains)).
+
+A model is compiled from its [`ProgramSource`][quivers.modeling.source.ProgramSource]: the root
+module's text, the text of every module it imports, and the hole fillings given from outside the
+program. Source text is the program source of a root that imports nothing, and
+[`Model.from_file`][quivers.modeling.model.Model.from_file] reads a file with the modules it
+imports. A saved fit stores the program source, so it reloads without the files it was compiled
+from.
 
 An existing `ModelFit` exposes `fit.evidence(sampler)`. This applies the same
 SMC driver to the retained checked program and data, including a fit initialized
@@ -61,6 +68,8 @@ assert result.temperatures[0] == 0 and result.temperatures[-1] == 1
 
 ::: quivers.modeling.model
 
+::: quivers.modeling.source
+
 ::: quivers.modeling.methods
 
 ## Retained fitting recipes
@@ -90,7 +99,7 @@ import torch
 from quivers.modeling import Model, VariationalMethod, load_fit, save_fit
 
 artifact_source = """object Row:FinSet _
-program regression(y:Tensor[Real]([Row])):Row->Row
+program regression(y:Real[Fin Row]):Row->Row
     let mu <- sample Normal(loc=0.0,scale=1.0)
     observe y:Row <- Normal(loc=mu,scale=1.0)
     return mu

@@ -18,6 +18,7 @@ import torch.distributions as D
 
 from quivers.dsl import CompileError, loads
 from quivers.dsl.parser import parse
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.transpile import UnsupportedConstruct, transpile
 
 _SOURCE = """\
@@ -81,9 +82,15 @@ def test_the_oracle_rejects_the_unit_normal() -> None:
 
 
 def test_a_draw_that_passes_arguments_to_the_prior_is_refused() -> None:
+    """The checked elaboration refuses the draw at the step, with the
+    check the compiled runtime runs, before reading the prior's family."""
     source = _SOURCE.replace("let v : Row <- sample W", "let v : Row <- sample W(x)")
-    with pytest.raises(CompileError, match="draw from it without arguments"):
+    with pytest.raises(
+        QiecDiagnosticError, match="draw from it without arguments"
+    ) as raised:
         loads(source)
+    assert raised.value.code == "qiec-program"
+    assert (raised.value.line, raised.value.column) == (6, 4)
 
 
 @pytest.mark.parametrize("init", ["~ Normal(loc=0.0, scale=1.0)", "~ Normal"])

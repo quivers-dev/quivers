@@ -62,8 +62,7 @@ string_graph latent
 def _compile_belief_source(source, request):
     size = len(request.words)
     result_type = (
-        "(String * String * Int * Bool * Real * Bool * "
-        f"Tensor[LogWeight]([{size}]) * Int)"
+        f"(String * String * Int * Bool * Real * Bool * LogWeight[Fin {size}] * Int)"
     )
     name = request.handler_name
     authored = (
@@ -401,10 +400,10 @@ def test_invalid_weights_are_not_reported_as_zero_normalizers():
 def test_portable_policy_keeps_old_bytes_and_initializes_native_ep_from_warm_sites():
     _, module, request, parameters, owner = _fixture()
     assert sha256(dumps(request).encode()).hexdigest() == (
-        "a4953d7519d41ddf15bd64027e1c39ac25c23a3963a9545372e00dbbc80c4812"
+        "ea7e35ba1f5e225ea921efaf3c69f655b80ece84a753e2ea0e0b28f1c48ee042"
     )
     assert sha256(dumps(request.config).encode()).hexdigest() == (
-        "433b83e73f43aadc2a4ccec7baac37eb83d290191f4bc72d8547275600173164"
+        "967574bffaf7f243bd705c6bf7b93238e0d8871649dfc8222e3f180aec004181"
     )
     limited = request.with_(config=request.config.with_(max_sweeps=0, tolerance=None))
     policy = RegularStringEPPolicy(

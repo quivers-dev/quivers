@@ -2,6 +2,7 @@ import pytest
 
 from quivers.qiec import (
     BOOL,
+    EMPTY_ROW,
     INT,
     NAT,
     SHAPE,
@@ -340,7 +341,7 @@ def test_branch_equality_evidence_cannot_escape_its_context() -> None:
 @pytest.mark.parametrize(
     "forbidden_type",
     (
-        FunctionType(parameter=INT, result=INT),
+        FunctionType(parameter=INT, result=INT, effects=EMPTY_ROW),
         EqualityType(kind=TYPE, left=INT, right=INT),
         TypeApplication(
             constructor=TypeConstructorRef(id=TypeId.derive("tests", "Box"), name="Box")

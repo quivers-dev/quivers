@@ -1,0 +1,116 @@
+# Semirings as theories, and the instances deductions run in.
+#
+# A deduction's weights live in a commutative
+# [semiring](https://en.wikipedia.org/wiki/Semiring): derivations of an
+# item are summed and the weights along one derivation are multiplied.
+# `Semiring` states the laws that make that sum independent of evaluation
+# order. `ClosedSemiring` adds a closure `star(x)`, the sum of all powers
+# of `x`, and `OmegaContinuousSemiring` the identities of the closure that
+# hold when every increasing chain has a least upper bound; a deduction
+# whose rules may derive an item from itself runs only in an instance of
+# one of the two, or under a declared stopping rule.
+#
+# ## One sentence in six semirings
+#
+# This grammar can analyze *birds* as a noun or as a lexical subject. Both
+# analyses combine with *fly* to derive the same sentence category. Each
+# deduction uses the same rules and lexicon and selects a different semiring
+# with its `S` parameter.
+#
+# <!-- compile: standalone -->
+# ```qvr
+# --8<-- "docs/examples/qiec/semiring-ambiguity.qvr"
+# ```
+#
+# Counting gives two derivations, and Boolean recognizes the sentence.
+# Each derivation has log weight zero, so LogProb gives $\log 2$ and
+# Viterbi gives the best log weight, zero. The default cost is zero in
+# Tropical, and the default strength is one in Godel.
+#
+# <!-- python: run -->
+# ```python
+# from math import isclose, log
+#
+# from quivers.dsl import load
+# from quivers.dsl.semirings import free_chart, polynomial
+#
+# program = load("docs/examples/qiec/semiring-ambiguity.qvr")
+# sentence = ["birds", "fly"]
+# systems = program.deductions
+# scores = {name: system(sentence).goal_weight() for name, system in systems.items()}
+#
+# assert scores["Count"].item() == 2
+# assert bool(scores["Recognize"])
+# assert isclose(scores["Total"].item(), log(2), rel_tol=1e-6)
+# assert scores["Best"].item() == 0
+# assert scores["Cheapest"].item() == 0
+# assert scores["Strongest"].item() == 1
+#
+# chart = free_chart(program.deductions["Best"], sentence)
+# (goal,) = chart.goals
+# assert sorted(polynomial(chart, goal).values()) == [1, 1]
+# ```
+#
+# The free chart retains the two derivations as distinct monomials, each
+# with coefficient one.
+
+#! The carrier of a semiring.
+export theory Carrier
+    sorts W
+
+#! A commutative semiring: the laws a chart's sums and products rely on.
+export theory Semiring
+    include Carrier
+    operations
+        zero : -> W
+        one : -> W
+        plus : W, W -> W
+        times : W, W -> W
+    equations
+        plus_assoc : plus(plus(x, y), z) = plus(x, plus(y, z))
+        plus_comm : plus(x, y) = plus(y, x)
+        plus_unit : plus(zero, x) = x
+        times_assoc : times(times(x, y), z) = times(x, times(y, z))
+        times_comm : times(x, y) = times(y, x)
+        times_unit : times(one, x) = x
+        distrib : times(x, plus(y, z)) = plus(times(x, y), times(x, z))
+        annihilate : times(zero, x) = zero
+
+#! A [closed semiring](https://en.wikipedia.org/wiki/Semiring#Closed_semirings),
+#! one with a closure: `star(x)` solves `w = 1 + x w`.
+export theory ClosedSemiring
+    include Semiring
+    operations
+        star : W -> W
+    equations
+        star_unfold : star(x) = plus(one, times(x, star(x)))
+
+#! A closed semiring whose closure is the least upper bound of the powers
+#! of its argument; it satisfies the Conway identities.
+export theory OmegaContinuousSemiring
+    include ClosedSemiring
+    equations
+        sum_star : star(plus(x, y)) = times(star(times(star(x), y)), star(x))
+        product_star : star(times(x, y)) = plus(one, times(x, times(star(times(y, x)), y)))
+
+#! The log semiring: [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp) and
+#! addition of log weights.
+export semiring LogProb : Semiring = algebra LogProb on LogWeight
+
+#! The max-plus semiring of best derivations over log weights.
+export semiring Viterbi : Semiring = algebra MaxPlus on LogWeight
+
+#! The Boolean semiring of recognition.
+export semiring Boolean : OmegaContinuousSemiring = algebra Boolean on Bool
+
+#! The counting semiring of derivation counts.
+export semiring Counting : Semiring = algebra Counting on Int
+
+#! The [tropical semiring](https://en.wikipedia.org/wiki/Tropical_semiring) of
+#! least costs over the nonnegative reals with infinity.
+export semiring Tropical : OmegaContinuousSemiring = algebra Tropical on Real
+    assume sum_star, product_star
+
+#! The Goedel semiring of the unit interval under maximum and minimum.
+export semiring Godel : OmegaContinuousSemiring = algebra Godel on Real
+    assume sum_star, product_star

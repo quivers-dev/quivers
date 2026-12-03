@@ -1,0 +1,81 @@
+import std.grammar.ccg as C
+import std.semiring
+import fragment.core (English)
+import fragment.nominal (Nominal)
+import fragment.verbal (Verbal)
+
+object Word : FinSet 16
+
+object Count : Real 1
+
+#! The core and both lexicons, parsing by application alone.
+deduction Small[S = std.semiring.Counting] : Word -> Word [start=S, depth=6]
+    extends English
+    lexicon Nominal, Verbal
+
+#! The core with harmonic composition of degree one and a polymorphic
+#! coordinator.
+deduction Grammar[S = std.semiring.Counting] : Word -> Word [start=S, depth=6]
+    extends English, C.HarmonicComposition[n <= 1]
+    lexicon Nominal, Verbal
+    atoms and_c
+    categories Conj = S, NP, Bwd(S, NP)
+    lexicon
+        "and" : ∀ X in Conj. Fwd(Bwd(X, X), X) = and_c
+
+#! The parts of `Small` with composition, run in the Viterbi semiring.
+deduction Best[S = std.semiring.Viterbi] : Word -> Word [start=S, depth=6]
+    extends English, C.HarmonicComposition[n <= 1]
+    lexicon Nominal, Verbal
+
+#! Whether an item of any deduction extending the core is a sentence.
+define is_sentence(module D : Deduction extends English, item : D.Item) : Bool !{} =
+    case item
+        D.span(i, j, D.S) =>
+            return true
+        _ =>
+            return false
+
+#! `is_sentence` on the items of both grammars.
+define both_grammars_read() : Bool !{} =
+    let big <- is_sentence(Grammar, Grammar.span(0, 2, Grammar.S))
+    let small <- is_sentence(Small, Small.span(0, 2, Small.S))
+    let noun <- is_sentence(Grammar, Grammar.span(0, 1, Grammar.NP))
+    return big && small && not noun
+
+#! The number of derivations of a sentence by application alone.
+program by_application : Word -> Count
+    let chart = parse(Small, sentence)
+    score count = chart.goal_weight()
+    return count
+
+#! The number of derivations of a sentence in `Grammar`.
+program derivations : Word -> Count
+    let chart = parse(Grammar, sentence)
+    score count = chart.goal_weight()
+    return count
+
+#! The log weight of the best derivation of a sentence in `Best`.
+program best : Word -> Count
+    let chart = parse(Best, sentence)
+    score value = chart.goal_weight()
+    return value
+
+test "application derives a transitive sentence once" [numbers=float64] =
+    expect by_application(sentence=["Kim", "sees", "the", "dog"]) == 1 within 1e-9
+    expect by_application(sentence=["sees", "Kim"]) == 0 within 1e-9
+
+test "composition adds a second derivation" [numbers=float64] =
+    expect derivations(sentence=["Kim", "sees", "the", "dog"]) == 2 within 1e-9
+
+test "and coordinates each category of its set" [numbers=float64] =
+    expect derivations(sentence=["Kim", "sleeps", "and", "Sandy", "sleeps"]) == 2 within 1e-9
+    expect derivations(sentence=["Kim", "and", "Sandy", "sleeps"]) == 2 within 1e-9
+    expect derivations(sentence=["Kim", "sleeps", "and", "sees", "Sandy"]) == 2 within 1e-9
+    expect derivations(sentence=["Kim", "sees", "the", "dog", "and", "Sandy"]) == 1 within 1e-9
+
+test "the best derivation has log weight zero" [numbers=float64] =
+    expect best(sentence=["Kim", "sees", "the", "dog"]) == 0 within 1e-9
+
+test "generic code reads the items of both grammars" =
+    expect both_grammars_read()

@@ -59,7 +59,7 @@ def _native(request, *, width=None, scored_prefix=0):
         else request
     )
     width = len(observation.inputs) if width is None else width
-    result = f"Tensor[LogWeight]([{width}])"
+    result = f"LogWeight[Fin {width}]"
     handler = request.handler_name
     source = f"""instance batch : Compute[Unit, {result}]
 handler {handler} for Compute[Unit, {result}] : {result} -> {result} [coverage=total, forwards=none, implementation=foreign]
@@ -304,11 +304,11 @@ def test_checked_global_neural_scores_and_refits_match_complete_raw_paths():
 def test_checked_global_uses_distinct_identity_and_exact_combined_limits():
     legacy = _request()
     assert sha256(dumps(legacy).encode()).hexdigest() == (
-        "fb5567a9d00b1cd0fadab66bdb35f28a76e117b867ea49bd81a7ce3e01245996"
+        "cab35f0f12daea159b99620b78b12ea8930ee96859ea5ff550d1bb1c39777593"
     )
     assert legacy.handler_name == (
         "__contextual_edit_likelihood_"
-        "e7a7cc393beab48ed676e783fb32ce6019789f4e822edc48c8911e1d88c0a93c"
+        "2d3534ae6e02a96d1962141d3c3170f559795b5bde34ddfc1e3d553a636048ff"
     )
     observed = _request(
         inputs=((), ()),

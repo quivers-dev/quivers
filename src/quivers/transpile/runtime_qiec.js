@@ -109,6 +109,27 @@ var _qvr_qiec_instance = function(thunk) {
   var serial = _qvr_qiec_next("_qvr_qiec_instance_serial");
   return _qvr_qiec_call(thunk, [["instance", serial]], false);
 };
+// A mask routes the requests its body makes to one instance past the
+// innermost handler of that instance: each such request carries one more
+// skip, and a handler of the instance passes a request with a skip on, less
+// one, as it passes another instance's request.
+var _qvr_qiec_masked = function(instance, comp0) {
+  var comp = _qvr_qiec_force(comp0);
+  if (comp.tag === "pure") { return comp; }
+  // WebPPL admits no reassignment, so the marked request is built once.
+  var request = comp.request.instance === instance
+    ? Object.assign({}, comp.request, { skip: (comp.request.skip || 0) + 1 })
+    : comp.request;
+  var resumeEffect = comp.continuation;
+  return {
+    tag: "effect",
+    request: request,
+    continuation: function(value) { return _qvr_qiec_masked(instance, apply(resumeEffect, [value])); }
+  };
+};
+var _qvr_qiec_mask = function(instance, thunk) {
+  return _qvr_qiec_call(function() { return _qvr_qiec_masked(instance, apply(thunk, [])); }, [], false);
+};
 var _qvr_qiec_resume = function(resume, value, parameters) { return _qvr_qiec_as_computation(apply(resume, [value, parameters])); };
 var _qvr_qiec_if = function(condition0, then, otherwise) {
   var condition = _qvr_qiec_value(condition0);
@@ -191,6 +212,20 @@ var _qvr_qiec_digamma = function(value) {
 };
 // The closed primitive table. Names and semantics mirror the kernel registry;
 // integer division and remainder truncate toward zero on every host.
+var _qvr_qiec_utf8 = function(text) { return unescape(encodeURIComponent(text)); };
+var _qvr_qiec_string_hash_from = function(bytes, position, value) {
+  return position === bytes.length
+    ? (value & 0x7fffffff)
+    : _qvr_qiec_string_hash_from(bytes, position + 1, Math.imul((value ^ bytes.charCodeAt(position)) >>> 0, 0x01000193) >>> 0);
+};
+var _qvr_qiec_string_hash = function(text) {
+  return _qvr_qiec_string_hash_from(_qvr_qiec_utf8(text), 0, 0x811c9dc5);
+};
+var _qvr_qiec_string_compare = function(left, right) {
+  var a = _qvr_qiec_utf8(left);
+  var b = _qvr_qiec_utf8(right);
+  return a < b ? -1 : (a > b ? 1 : 0);
+};
 var _qvr_qiec_primitives = {
   add_int: function(a, b) { return a + b; },
   sub_int: function(a, b) { return a - b; },
@@ -233,6 +268,8 @@ var _qvr_qiec_primitives = {
   or: function(a, b) { return a || b; },
   not: function(a) { return !a; },
   concat: function(a, b) { return a + b; },
+  string_hash: function(a) { return _qvr_qiec_string_hash(a); },
+  string_compare: function(a, b) { return _qvr_qiec_string_compare(a, b); },
   int_to_real: function(a) { return a; },
   int_to_string: function(a) { return a.toString(); },
   real_to_int: function(a) { return Math.trunc(a); },
@@ -792,10 +829,11 @@ var _qvr_qiec_handle = function(comp, instance, rawManifest, staticArguments0, c
       return null;
     }, request.handler_captures || []);
     var handler = _qvr_qiec_controller_handler(controller);
+    var skipped = request.instance === instance && (request.skip || 0) > 0;
     var forward = function() {
       var forwardedState = _qvr_qiec_controller_capture(controller);
       var handlerCaptures = _qvr_qiec_unique((request.handler_captures || []).concat([controller]));
-      var forwarded = Object.assign({}, request, {
+      var forwarded = Object.assign({}, request, skipped ? { skip: request.skip - 1 } : {}, {
         captures: (request.captures || []).concat(_qvr_qiec_parameter_captures(manifest, parameters)),
         handler_captures: handlerCaptures,
         handler_states: map(_qvr_qiec_controller_capture, handlerCaptures),
@@ -810,7 +848,7 @@ var _qvr_qiec_handle = function(comp, instance, rawManifest, staticArguments0, c
         }
       };
     };
-    if (request.instance !== instance) { return forward(); }
+    if (request.instance !== instance || skipped) { return forward(); }
     var clause = _qvr_qiec_member(handler.operations || {}, request.operation, null);
     if (JSON.stringify(request.effect) !== JSON.stringify(manifest.effect)) { error("QIEC request and installed handler effect disagree"); }
     if (!clause) {

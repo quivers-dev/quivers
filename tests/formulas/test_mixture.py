@@ -838,4 +838,4 @@ def test_a_component_covariate_named_like_the_row_axis_is_declared_over_the_rows
     )
     header = next(line for line in source.splitlines() if "program model" in line)
     for component in (1, 2):
-        assert f"dpar_mu{component}_data_Resp : Tensor[Real]([Resp])" in header
+        assert f"dpar_mu{component}_data_Resp : Real[Fin Resp]" in header

@@ -26,7 +26,7 @@ from quivers.dsl.ast_nodes import (
     DecoderDecl,
     EncoderDecl,
     LossDecl,
-    SignatureDecl,
+    SyntaxDecl,
 )
 from quivers.program import Program
 from quivers.qiec import QiecModule, dumps, loads as load_qiec
@@ -90,7 +90,7 @@ def _example_term() -> Term:
 
 
 def test_example_compiles_and_registers_artifacts(program: Program) -> None:
-    signatures = program.signatures
+    signatures = program.syntaxes
     assert isinstance(signatures, dict)
     assert set(signatures) == {"STLC"}
     sig = cast("dict[str, Signature]", signatures)["STLC"]
@@ -99,7 +99,9 @@ def test_example_compiles_and_registers_artifacts(program: Program) -> None:
     assert sig.sorts["Name"].kind == "data"
     assert sig.sorts["Name"].vocab_values == ("f", "x", "plus", "base")
     assert sig.constructors["App"].domain == ("Term", "Term")
-    assert sig.binders["Lam"].binds[0].annot_sort == "Type"
+    lam = sig.constructors["Lam"]
+    annotation = lam.bound_at(1)[0].annotation
+    assert annotation is not None and lam.domain[annotation] == "Type"
 
     enc, dec, losses = _artifacts(program)
     assert enc.name == "Enc"
@@ -117,7 +119,7 @@ def test_doc_comments_attach_to_every_declaration() -> None:
     structural = [
         stmt
         for stmt in module.statements
-        if isinstance(stmt, (SignatureDecl, EncoderDecl, DecoderDecl, LossDecl))
+        if isinstance(stmt, (SyntaxDecl, EncoderDecl, DecoderDecl, LossDecl))
     ]
     assert len(structural) == 4
     for decl in structural:
@@ -131,16 +133,20 @@ def test_structural_declarations_lower_to_a_checked_qiec_graph(
     assert isinstance(module, QiecModule)
     validate_module(module)
     assert load_qiec(dumps(module)) == module
-    assert [(sort.name, sort.constructors) for sort in module.index_sorts] == [
-        ("STLC__Sort", ("Term", "Type", "Name"))
-    ]
+    assert not module.index_sorts
     assert [(family.name, family.closed) for family in module.families] == [
-        ("STLC__Term", False)
+        ("STLC.Term", True),
+        ("STLC.Type", True),
+        ("STLC.Names", True),
     ]
-    assert [computation.name for computation in module.computations] == [
+    computations = [computation.name for computation in module.computations]
+    assert {"STLC.Term.subst.Term", "STLC.Type.subst.Term", "STLC.Names.lookup"} <= set(
+        computations
+    )
+    assert [name for name in computations if not name.startswith("STLC.")] == [
         "Enc",
         "Dec",
-        "Dec__nll",
+        "Dec.nll",
         "reconstruct",
     ]
 
@@ -316,15 +322,17 @@ def test_program_registers_structural_parameters(program: Program) -> None:
     assert set(names) <= set(program.state_dict())
 
 
-def test_structural_attachment_result_is_runtime_checked() -> None:
+def test_structural_attachment_result_is_runtime_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A provider cannot return a code with the wrong checked width."""
 
-    class WrongWidth(torch.nn.Module):
-        def forward(self, _term: object) -> torch.Tensor:
-            return torch.zeros(3)
+    def wrong_width(_term: Term, _context: object) -> torch.Tensor:
+        return torch.zeros(3)
 
     compiled = load(_EXAMPLE)
-    compiled.encoders["Enc"] = WrongWidth()
+    encoder, _, _ = _artifacts(compiled)
+    monkeypatch.setattr(encoder, "forward", wrong_width)
     with pytest.raises(ExecutionFailure) as caught:
         compiled.run("reconstruct", _example_term())
     assert caught.value.diagnostic.code == "qiec-run-evaluation"
@@ -337,7 +345,7 @@ def test_structural_attachment_result_is_runtime_checked() -> None:
 # ---------------------------------------------------------------------------
 
 _BASE = """
-signature S
+syntax S
     sorts
         Term : object [dim=8]
     constructors
@@ -386,7 +394,7 @@ encoder E : S
     )
     with pytest.raises(
         CompileError,
-        match=r"encoder 'E': op 'Zap' is not in signature 'S'",
+        match=r"encoder 'E': op 'Zap' is not in syntax 'S'",
     ):
         loads(textwrap.dedent(src))
 
@@ -395,7 +403,7 @@ def test_unresolved_sort_dim_is_rejected() -> None:
     # A sort with no dim on the signature and no ``dim`` override in
     # the decoder block has no resolvable embedding width.
     src = """
-signature S2
+syntax S2
     sorts
         Term : object
     constructors

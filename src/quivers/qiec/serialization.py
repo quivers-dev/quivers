@@ -267,6 +267,7 @@ from quivers.qiec.effects import (
 )
 from quivers.qiec.evidence import BranchGiven, Reflexivity
 from quivers.qiec._deduction_guards import _TermGuard
+from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
     DeductionBooleanOutcomes,
@@ -281,6 +282,7 @@ from quivers.qiec.foreign import (
     SemiringSum,
     Settlement,
 )
+from quivers.qiec.index_maps import IndexMap, IndexMapClause
 from quivers.qiec.identifiers import (
     AttachmentId,
     ConstructorId,
@@ -332,6 +334,7 @@ from quivers.qiec.terms import (
     InstanceAddress,
     WithTraceAddresses,
     NewInstance,
+    Mask,
     Resume,
     AttachmentRef,
     Bind,
@@ -353,6 +356,7 @@ from quivers.qiec.terms import (
     Perform,
     PrimitiveApplication,
     Projection,
+    ParameterName,
     Return,
     SiteValue,
     TensorValue,
@@ -377,6 +381,7 @@ from quivers.qiec.terms import (
     Var,
 )
 from quivers.qiec.types import (
+    AxisExtent,
     EffectRef,
     EffectVariable,
     EqualityType,
@@ -398,8 +403,50 @@ from quivers.stochastic.planning import (
     RuleJoin,
 )
 
+from quivers.qiec.kinds import DataRowKind
+from quivers.qiec.rows import RowCombination, RowContainment
+from quivers.qiec.holes import HoleError, refuse_holes
+from quivers.qiec.terms import (
+    Apply,
+    FieldProjection,
+    HoleValue,
+    Lambda,
+    LetRec,
+    RecordConcat,
+    RecordFieldValue,
+    RecordRestriction,
+    RecordValue,
+    RecursiveBinding,
+    VariantBranch,
+    VariantCase,
+    VariantEmbed,
+    VariantInjection,
+    VariantRest,
+    VariantSplit,
+)
+from quivers.qiec.types import RecordType, RowField, TypeRow, VariantType
+from quivers.qiec.structures import (
+    StructureDecl,
+    StructureId,
+    TermBinder,
+    TermBool,
+    TermEntry,
+    TermField,
+    TermInt,
+    TermMapping,
+    TermName,
+    TermNode,
+    TermNonFinite,
+    TermNone,
+    TermReal,
+    TermRef,
+    TermSelf,
+    TermSequence,
+    TermText,
+)
 
-QIEC_WIRE_FORMAT = "qiec-json/v2"
+
+QIEC_WIRE_FORMAT = "qiec-json/v3"
 """The format tag every encoded document carries, checked on decoding."""
 
 type JsonValue = (
@@ -451,6 +498,7 @@ _ID_CLASSES = (
     InterpretationId,
     OccurrenceId,
     ParameterId,
+    StructureId,
 )
 
 _ENUM_CLASSES = (
@@ -534,6 +582,7 @@ _NODE_CLASSES = (
     # static terms
     IndexVariable,
     IndexLiteral,
+    AxisExtent,
     IndexConstructor,
     IndexSum,
     ShapeIndex,
@@ -569,7 +618,10 @@ _NODE_CLASSES = (
     DeductionLinearGoal,
     DeductionOutcomes,
     DeductionProofs,
+    ReindexedDeductionProofs,
     _NodeBoundedDeductionProofs,
+    IndexMap,
+    IndexMapClause,
     DeductionBooleanOutcomes,
     _TermGuard,
     DeductionOutcomeGrouping,
@@ -605,6 +657,23 @@ _NODE_CLASSES = (
     ProgramParameter,
     ProgramSite,
     StaticSubstitution,
+    # structure declarations
+    TermText,
+    TermInt,
+    TermReal,
+    TermNonFinite,
+    TermBool,
+    TermNone,
+    TermBinder,
+    TermName,
+    TermRef,
+    TermSelf,
+    TermSequence,
+    TermEntry,
+    TermMapping,
+    TermField,
+    TermNode,
+    StructureDecl,
     # equality and coverage results
     Reflexivity,
     BranchGiven,
@@ -640,6 +709,7 @@ _NODE_CLASSES = (
     LetValue,
     LogDensity,
     SiteValue,
+    ParameterName,
     LogMass,
     ConditionalValue,
     Return,
@@ -659,6 +729,31 @@ _NODE_CLASSES = (
     WithTraceAddresses,
     Resume,
     NewInstance,
+    Mask,
+    # rows, records, variants, and functions
+    DataRowKind,
+    RowField,
+    TypeRow,
+    RecordType,
+    VariantType,
+    RowContainment,
+    RowCombination,
+    RecordFieldValue,
+    RecordValue,
+    FieldProjection,
+    RecordRestriction,
+    RecordConcat,
+    VariantInjection,
+    VariantEmbed,
+    Lambda,
+    HoleValue,
+    Apply,
+    VariantBranch,
+    VariantRest,
+    VariantCase,
+    VariantSplit,
+    RecursiveBinding,
+    LetRec,
     # contract records
     Rational,
     Citation,
@@ -830,6 +925,10 @@ def _encode(value: object) -> JsonValue:
         return {"$tuple": [_encode(item) for item in value]}
     if callable(value):
         raise SerializationError("host callables cannot enter stable QIEC")
+    if isinstance(value, HoleValue):
+        raise SerializationError(
+            f"typed hole ?{value.name} cannot enter stable QIEC; fill it first"
+        )
     if isinstance(value, dx.Model):
         # Every record is a didactic model; the allowlist of tags, not the
         # class hierarchy, decides which may cross.
@@ -968,6 +1067,8 @@ def _decode(value: JsonValue) -> object:
         if not isinstance(encoded_fields, list):
             raise SerializationError("kernel node fields must be an array")
         class_ = _NODES[tag]
+        if class_ is HoleValue:
+            raise SerializationError("a typed hole cannot enter stable QIEC")
         class_fields = class_.__field_specs__
         expected_names = list(class_fields)
         actual_names: list[str] = []
@@ -1039,8 +1140,14 @@ def to_data(value: object) -> dict[str, JsonValue]:
     Raises
     ------
     SerializationError
-        If the graph contains a value that may not cross the boundary.
+        If the graph contains a value that may not cross the boundary, or a
+        typed hole: a module with holes has no stable form, and the message
+        lists every hole.
     """
+    try:
+        refuse_holes(value, action="serialization to stable QIEC")
+    except HoleError as error:
+        raise SerializationError(str(error)) from error
     return {
         "$schema": QIEC_WIRE_FORMAT,
         "abi": QIEC_ABI,

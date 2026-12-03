@@ -28,7 +28,7 @@ class SymbolicColumn(ValueModel):
     name : str
         Authored scalar design-column label.
     parameter : ProgramParameter
-        Existing canonical Tensor[Real] parameter contract with one declared
+        Existing canonical Real tensor parameter contract with one declared
         nominal row axis. The joint emitter substitutes its value expression
         and removes this local input from the external telescope.
     expression : LetExprNode
@@ -71,7 +71,7 @@ class SymbolicColumn(ValueModel):
             or not self.parameter.axes[0]
         ):
             raise ValueError(
-                "a symbolic design column requires a named Tensor[Real] input with one nominal row axis"
+                "a symbolic design column requires a named Real tensor input with one nominal row axis"
             )
         if (
             isinstance(self.prior_multiplier, bool)

@@ -21,15 +21,70 @@ and diagnostic codes.
 
 ## Pages
 
-| To | Read |
+The reference is organized by declaration kind: each page gives the surface of the declarations
+named in its row, with examples that compile.
+
+### Families, values, and types
+
+| Declarations | Page |
 | --- | --- |
-| declare closed index sorts, [indexed families](types-and-indexed-families.md#family-declarations), constructors, or case analyses | [Types and indexed families](types-and-indexed-families.md) |
-| declare an effect, create effect instances, write rows, or handle requests | [Effects and handlers](effects-and-handlers.md) |
-| write `define`, call a computation, recurse, branch, or distinguish pure and effectful binding | [Computations](computations.md) |
-| map, traverse, fold, or normalize a tensor of fixed shape | [Finite collection expressions](collection-expressions.md) |
-| write a model with draws, observations, calls, [marginalization](probabilistic-programs.md#exact-marginalization), groups, or scans | [Probabilistic programs](probabilistic-programs.md) |
-| see what parsers, deductions, and structural models elaborate to | [Generated computation graphs](generated-computations.md) |
-| list and run entry points, attach providers, inspect [execution traces](../../guides/inference-foundations.md#trace-and-sample-sites), use the language server, or check a target | [Execution and tooling](execution-and-tooling.md) |
+| `index`, `family` with its constructors, `pattern`; constructor values and `case` | [Types and indexed families](types-and-indexed-families.md) |
+| `record`, record and variant values, row-polymorphic computations, function values, `where` | [Records, variants, and function values](records-variants-and-functions.qvr.md) |
+| tensor types over finite types, `for` tabulations, selection by value, typed reductions, labeled data | [Tensors indexed by finite types](finite-axes.md) |
+| `map`, `fold`, `traverse`, and normalization over tensors of fixed shape | [Finite collection expressions](collection-expressions.qvr.md) |
+
+### Computations, effects, and programs
+
+| Declarations | Page |
+| --- | --- |
+| `define`, calls, recursion, branching, pure and effectful binding | [Computations](computations.md) |
+| `effect`, `instance`, `handler`, `effect_law`, effect rows | [Effects and handlers](effects-and-handlers.md) |
+| `program` with draws, observations, calls, [marginalization](probabilistic-programs.md#exact-marginalization), groups, and scans | [Probabilistic programs](probabilistic-programs.md) |
+| what parsers, deductions, and structural models elaborate to | [Generated computation graphs](generated-computations.md) |
+
+### Object languages
+
+| Declarations | Page |
+| --- | --- |
+| `syntax` with its `equations`, `judgment` | [Object languages: syntax, equations, and judgments](object-languages.md) |
+| `notation`, `open notation`, quotations `[| ... |]` | [Notation and quotation](notation.md) |
+| `meta define`, `meta import`, `static assert`, splices, `deriving` | [The meta phase and deriving](meta-and-deriving.md) |
+
+### Deductions
+
+| Declarations | Page |
+| --- | --- |
+| `deduction signature`, `deduction ... extends`, `rule` schemata and `rules` instantiations, generic code over extensions | [Composable deductions and rule schemata](composable-deductions.md) |
+| `lexicon`, `categories`, polymorphic entries, `template`, `lexical rule`, `refines` | [Lexicons: polymorphic entries, lexical rules, and refinements](lexical-entries.md) |
+| `index map`, named lexical entries, and `interpret ... [reindex=..., mapped=...]` | [Reindexed proof interpretations](../../guides/deduction.md#reindexed-proof-interpretations) |
+| `semiring`, a deduction's semiring parameter `[S = I]` or `[S : T]` | [Semirings](semirings.md) |
+
+### Modules and packages
+
+| Declarations | Page |
+| --- | --- |
+| `import`, `open`, `export`, qualified and generated names | [Modules](modules.md) |
+| `signature`, `module`, functors and their application, `:`, `:>`, `with`, module parameters, `implicit module` | [Signatures, functors, and module parameters](signatures-and-functors.md) |
+| `hole`, `link`, `share`, and sites across instances | [Holes, linking, and sites](linking-and-sites.md) |
+| `qvr.toml`, lockfiles, versions, indexes, dependency lenses | [Packages, lockfiles, and versions](packages.md) |
+| `qvr hash`, `qvr cache`, declaration identities and incremental builds | [Content identity and reuse](../../semantics/content-identity.md) |
+| `experiment` with its data pins, inference method, seed, and sweeps | [Experiments](experiments.md) |
+| `.qvr.md` documents, `qvr example` fences, prose references, woven results | [Literate modules](literate-modules.md) |
+
+### Theories
+
+| Declarations | Page |
+| --- | --- |
+| `theory`, `include`, sums, `renaming`, `hiding`, instantiation, `view`, `model`, `reduct`, `free` | [Theories, views, and models](theories.md) |
+
+### Tests, holes, and tools
+
+| Declarations | Page |
+| --- | --- |
+| `test`, `property`, `example`, exact evaluation, mutation runs | [Tests, properties, and examples](testing.md) |
+| typed holes `?name`, goals, runs around holes | [Typed holes](typed-holes.md) |
+| `qvr migrate`, grammar revision paths, and migrations of Markdown fences | [Migrating QVR source](../../guides/migration.md) |
+| entry points, runtime providers, [execution traces](../../guides/inference-foundations.md#trace-and-sample-sites), the language server, targets | [Execution and tooling](execution-and-tooling.md) |
 
 The production rules of the grammar are summarized in the
 [QIEC fragment of the grammar](../../semantics/grammar.md#11-qiec-fragment).
@@ -42,8 +97,8 @@ between an input's type and the indices or objects chosen for a computation.
 The two stages are visible in both computation and program headers:
 
 ```text
-define f[n : Nat](x : Tensor[Real]([n])) : Real !{} = ...
-program p[Row : FinSet](x : Tensor[Real]([Row])) : Row -> Out
+define f[n : Nat](x : Real[Fin n]) : Real !{} = ...
+program p[Row : FinSet](x : Real[Fin Row]) : Row -> Out
     ...
 ```
 
@@ -74,12 +129,12 @@ The table gives the corresponding interpretation for each declaration and applic
 | Construct | Static information | Runtime information |
 | --- | --- | --- |
 | `define f[A : Type](x : A)` and `f[Real](value)` | type, index, or effect arguments in brackets | value parameters and arguments in parentheses |
-| `program p[Row : FinSet](x : Tensor[Real]([Row]))` | shared QIEC static telescope, extended with object and morphism binders | covariates, responses, and scalar hyperparameters |
+| `program p[Row : FinSet](x : Real[Fin Row])` | shared QIEC static telescope, extended with object and morphism binders | covariates, responses, and scalar hyperparameters |
 | `schema app[X, Y : Cat] : ...` and `rule app[X, Y] : ...` | category-pattern variables filled by static substitution | the resulting morphism's arguments, after matching |
-| `construct C[A, n](field) as F[A](n)` | family parameters and constructor indices | constructor fields |
+| `C[A, n](field)`, or `C(field)` with the statics inferred | family parameters and constructor indices | constructor fields |
 | parameterized effects and handlers | interfaces, indices, and types selected by their static telescopes | operation arguments, return values, and resumed values |
 | `family Vec[A : Type](n : Nat) : Type` | both the uniform parameter `A` and the refinable index `n` | no value is given by declaring the family |
-| `Tensor[A]([n])` | element type and shape | tensor entries given by a value parameter |
+| `A[Fin n]` | element type and shape | tensor entries given by a value parameter |
 | `contraction f(g : A -> B, ...)` | the declared types of its inputs | the morphisms given, composed under the contraction's wiring |
 
 Parentheses thus do not universally mean runtime application. In a *family type*,
@@ -185,8 +240,8 @@ flowchart TB
     end
     subgraph CORE["Checked interchange boundary"]
         direction LR
-        A -->|elaborate + check| Q["QIEC module<br/><small>qiec-core/v1alpha1</small>"]
-        Q -->|serialize| J["qiec-json/v2"]
+        A -->|elaborate + check| Q["QIEC module<br/><small>qiec-core/v1alpha2</small>"]
+        Q -->|serialize| J["qiec-json/v3"]
     end
     subgraph CONSUMERS["Consumers"]
         direction LR

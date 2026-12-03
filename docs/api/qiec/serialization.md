@@ -10,7 +10,7 @@ require. The [QIEC developer note](../../developer/qiec.md#stable-serialization)
 
 ## Sparse relations
 
-`RationalRelationSpec.of` records the topology and semiring of a sparse relation. The wire
+`RationalRelationSpec.of` records the topology and [semiring](https://en.wikipedia.org/wiki/Semiring) of a sparse relation. The wire
 record preserves each tape's alphabet name and cardinality, the domain and codomain split,
 and every arc and boundary occurrence in order. Two equal arc records still have different
 positions. The slot at each position in `weight_names` refers to the `ParameterId` at the
@@ -95,7 +95,7 @@ at multiple observed offsets or repeated visits within a productive
 cycle all contribute to the same original arc's expectation. A
 requested arc outside the observation has count zero.
 
-The result is a checked `Tensor[Real]` whose single extent equals the
+The result is a checked `Real` tensor whose single extent equals the
 length of the request's ID tuple. The linear Compute provider reads
 the current weights on every invocation. Cyclic observations require
 the existing finite closure certificate and an explicit component
@@ -205,7 +205,7 @@ JAGS projections name the foreign handler when refusing this provider.
 A `FixedContextualEditRequest` records paired observations in batch
 order, their nominal alphabets, the consecutive insertion bound,
 construction limits, and a stable `AttachmentId` for the channel. Its
-result is a `Tensor[LogWeight]` with one entry per observed pair. Each
+result is a `LogWeight` tensor with one entry per observed pair. Each
 entry is the conditional log probability of the observed output and
 sums over the compatible alignments. The local normalization still
 includes every legal edit at each input position and insertion count.
@@ -269,8 +269,8 @@ words, and canonical tolerances. A check against the same numerical
 target may use a different resource budget.
 
 The ordinary named Compute returns status, diagnostic, availability,
-a detached `Real` score, `Tensor[String]([4, 2])`, relative-bound
-availability, and `Tensor[Int]([3])` counters. The four string rows
+a detached `Real` score, `String[Fin 4, Fin 2]`, relative-bound
+availability, and `Int[Fin 3]` counters. The four string rows
 encode the lower endpoint, upper endpoint, absolute error bound, and
 optional relative error bound in that order. Each row has the exact
 hexadecimal numerator and positive denominator. These strings preserve
@@ -306,8 +306,8 @@ checking the same objective. A closure limit is outside this request's
 domain.
 
 The native Compute returns status, diagnostic, score availability, a
-detached `LogWeight`, three exact witness rows in `Tensor[String]([3, 2])`,
-endpoint availability, and three counters in `Tensor[Int]([3])`. The
+detached `LogWeight`, three exact witness rows in `String[Fin 3, Fin 2]`,
+endpoint availability, and three counters in `Int[Fin 3]`. The
 witness rows give the lower and upper log endpoints and the absolute
 log error bound. Each row encodes the signed numerator and positive
 denominator as hexadecimal strings. A verified zero mass has score
@@ -484,7 +484,7 @@ request.
 checked law on the same original paths. At capacity $K$ it retains
 each accepting walk of at most $K$ traversals and maps every longer
 walk to one Tail outcome. The tagged element type is
-`(Bool * Int * Int * Tensor[Int]([K]))`. A false tag carries a complete
+`(Bool * Int * Int * Int[Fin K])`. A false tag carries a complete
 original trace with trailing `-1` padding. A true tag carries `-1` in
 both state fields and every arc position. This distinguishes a
 genuine empty trace at capacity zero. Noncanonical typed records have
@@ -665,7 +665,7 @@ negative infinity on the original weight dtype and device.
 
 The observation's `handler_name` identifies its exact topology, words,
 and ordered features. A checked foreign handler at that name declares
-`Compute[Unit, Tensor[LogWeight]([d+1])]`. Its result places the log
+`Compute[Unit, LogWeight[Fin d+1]]`. Its result places the log
 total first and the unnormalized log moments in feature order. Use
 `FixedRelationRuntimeProvider` with the request and its `handler_name`
 to attach the evaluator. The provider reads the original parameter
@@ -818,8 +818,8 @@ The report starts with the certificate status, diagnostic, and a
 Boolean for availability of the original pruned report. The fourth
 through eleventh fields give that report in its original order,
 including the executed sweep status, truncation flag, log
-probabilities, and proposal masses. The last fields are `Tensor[String]([2, 2])` and
-`Tensor[Int]([5])`. The two witness rows give the selected
+probabilities, and proposal masses. The last fields are `String[Fin 2, Fin 2]` and
+`Int[Fin 5]`. The two witness rows give the selected
 marginal's total variation bound and the maximum conditional
 influence row sum. Each row contains its hexadecimal numerator
 and denominator as strings. The five counters give conditional
@@ -956,11 +956,11 @@ this order.
 | --- | --- |
 | Search status and diagnostic | `String * String` |
 | Feasible assignment availability | `Bool` |
-| Word tokens in variable declaration order | `Tensor[Int]([V, K])` |
-| Word lengths in the same order | `Tensor[Int]([V])` |
-| Feasible score, dual upper bound, absolute gap, relative gap | `Tensor[String]([4, 2])` |
+| Word tokens in variable declaration order | `Int[Fin V, Fin K]` |
+| Word lengths in the same order | `Int[Fin V]` |
+| Feasible score, dual upper bound, absolute gap, relative gap | `String[Fin 4, Fin 2]` |
 | Agreement certificate and attained gap target | `Bool * Bool` |
-| Iterations, peak local states, local arc examinations, peak verification states, verification arc examinations | `Tensor[Int]([5])` |
+| Iterations, peak local states, local arc examinations, peak verification states, verification arc examinations | `Int[Fin 5]` |
 
 Words use `-1` suffix padding. An available empty word has length
 zero. An absent assignment uses length `-1` and a false availability
@@ -1008,10 +1008,10 @@ number of groups.
 
 | Field | QVR carrier |
 | --- | --- |
-| Original start state, final state, and length per factor | `Tensor[Int]([F, 3])` |
-| Original ordered arc occurrence IDs with `-1` padding | `Tensor[Int]([F, P])` |
-| Exact original trace scores as signed hexadecimal rational pairs | `Tensor[String]([F, 2])` |
-| Actual product states and arcs per group | `Tensor[Int]([G, 2])` |
+| Original start state, final state, and length per factor | `Int[Fin F, Fin 3]` |
+| Original ordered arc occurrence IDs with `-1` padding | `Int[Fin F, Fin P]` |
+| Exact original trace scores as signed hexadecimal rational pairs | `String[Fin F, Fin 2]` |
+| Actual product states and arcs per group | `Int[Fin G, Fin 2]` |
 
 Trace rows follow original factor order. Each trace's word tuple is
 given by the common assignment at that factor's ordered variable
@@ -1104,7 +1104,7 @@ request = RegularStringEPRequest(
     variable="word", words=((1,), ()),
 )
 handler = request.handler_name
-report = "(String * String * Int * Bool * Real * Bool * Tensor[LogWeight]([2]) * Int)"
+report = "(String * String * Int * Bool * Real * Bool * LogWeight[Fin 2] * Int)"
 source += f"""
 instance estimate : Compute[Unit, {report}]
 handler {handler} for Compute[Unit, {report}] : {report} -> {report} [coverage=total, forwards=none, implementation=foreign]
@@ -1178,7 +1178,7 @@ probes, warm sites, sweep count, damping, and local optimizer settings.
 The graph and feature resource caps can tighten for the same finite
 program. A successful report has status `completed`, its accepted
 sweep count, the final undamped residual, a score-availability flag,
-the ordered log probabilities, and `Tensor[Int]([3])`. The three
+the ordered log probabilities, and `Int[Fin 3]`. The three
 cumulative counts cover local fit attempts, accepted Newton steps,
 and line-search trials, including the final diagnostic pass. An
 ordered probe off the declared support has log weight negative
@@ -1197,7 +1197,7 @@ fixed-point, and certified global error guarantees are outside this
 report's domain. A target that lacks the native handler reports that
 capability boundary.
 
-Even an exact zero residual can leave the regular EP fixed point
+Even an exact zero residual can leave the regular EP [fixed point](https://en.wikipedia.org/wiki/Fixed_point_(mathematics))
 underdetermined. Consider two binary variables connected by two equality
 factors, with positive reference weights and a unigram feature that
 distinguishes the two values. Each unpenalized projection then represents

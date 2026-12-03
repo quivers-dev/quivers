@@ -13,6 +13,7 @@ import pytest
 import torch
 
 from quivers.dsl import CompileError, loads
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.structural import (
     Term,
     bound_var,
@@ -40,7 +41,7 @@ from quivers.structural.shapes.seq import list_to_term, term_to_list
 
 def test_signature_block_parses_and_compiles():
     src = """
-    signature LF
+    syntax LF
         sorts
             Term : object [dim=32]
             Type : object [dim=16]
@@ -49,24 +50,24 @@ def test_signature_block_parses_and_compiles():
             Const : Name -> Term
             App   : Term, Term -> Term
             Base  : Name -> Type
-        binders
-            Lam : binds (ty : Type) in (body : Term) -> Term
+        constructors
+            Lam : (ty : Type).Term -> Term
     """
     prog = loads(textwrap.dedent(src))
-    assert "LF" in prog.signatures
-    sig = prog.signatures["LF"]
+    assert "LF" in prog.syntaxes
+    sig = prog.syntaxes["LF"]
     assert set(sig.sorts) == {"Term", "Type", "Name"}
     assert sig.sorts["Term"].kind == "object"
     assert sig.sorts["Name"].kind == "data"
     assert "App" in sig.constructors
     assert sig.constructors["App"].domain == ("Term", "Term")
-    assert "Lam" in sig.binders
-    assert sig.binders["Lam"].binds[0].sort == "Type"
+    assert sig.binds_variables("Lam")
+    assert sig.constructors["Lam"].bound_at(0)[0].sort == "Type"
 
 
 def test_encoder_default_scaffold_compiles():
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=16]
         constructors
@@ -86,7 +87,7 @@ def test_encoder_default_scaffold_compiles():
 
 def test_decoder_default_scaffold_samples_and_scores():
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=16]
         constructors
@@ -113,7 +114,7 @@ def test_decoder_default_scaffold_samples_and_scores():
 
 def test_loss_decl_registers_and_evaluates():
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=8]
         constructors
@@ -142,7 +143,7 @@ def test_loss_decl_registers_and_evaluates():
 
 def test_rule_attached_loss_fires_on_each_rule_application():
     src = """
-    signature Items
+    syntax Items
         sorts
             Item : object [dim=4]
         constructors
@@ -152,7 +153,7 @@ def test_rule_attached_loss_fires_on_each_rule_application():
     encoder C : Items
         dim Item = 4
 
-    deduction D : Item -> Item [semiring=LogProb, signature=Items, encoder=C]
+    deduction D : Item -> Item [signature=Items, encoder=C]
         atoms NP, S
         rule app : NP, NP |- S
 
@@ -171,7 +172,7 @@ def test_rule_attached_loss_fires_on_each_rule_application():
 
 def test_chart_attached_loss_fires_after_deduction_completes():
     src = """
-    signature Items
+    syntax Items
         sorts
             Item : object [dim=4]
         constructors
@@ -181,7 +182,7 @@ def test_chart_attached_loss_fires_after_deduction_completes():
     encoder C : Items
         dim Item = 4
 
-    deduction D : Item -> Item [semiring=LogProb, signature=Items, encoder=C]
+    deduction D : Item -> Item [signature=Items, encoder=C]
         atoms NP, S
         rule app : NP, NP |- S
 
@@ -197,7 +198,7 @@ def test_chart_attached_loss_fires_after_deduction_completes():
 
 def test_multiple_losses_attached_at_different_sites():
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=8]
         constructors
@@ -236,28 +237,34 @@ def test_undeclared_sort_in_constructor_domain_raises():
     """Strict rule: constructors may only mention sorts already
     declared in the signature's `sorts` block."""
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=16]
         constructors
             Const : Name -> Term
     """
-    with pytest.raises(CompileError, match="undeclared sort 'Name'"):
+    with pytest.raises(QiecDiagnosticError, match="undeclared sort 'Name'") as caught:
         loads(textwrap.dedent(src))
+    assert caught.value.code == "qiec-kind"
+    assert (caught.value.line, caught.value.column) == (6, 8)
 
 
 def test_undeclared_binder_var_sort_raises():
     """Strict rule: a binder's introduced variable sort must be
     declared in the signature's `sorts` block."""
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=16]
-        binders
-            Lam : binds (x : Unknown) in (body : Term) -> Term
+        constructors
+            Lam : (x : Unknown).Term -> Term
     """
-    with pytest.raises(CompileError, match="undeclared sort"):
+    with pytest.raises(
+        QiecDiagnosticError, match="undeclared sort 'Unknown'"
+    ) as caught:
         loads(textwrap.dedent(src))
+    assert caught.value.code == "qiec-kind"
+    assert (caught.value.line, caught.value.column) == (6, 8)
 
 
 def test_data_sort_vocab_declared_in_signature_block():
@@ -266,7 +273,7 @@ def test_data_sort_vocab_declared_in_signature_block():
     Python values in declaration order, and the decoder samples
     from exactly those tokens."""
     src = """
-    signature LM
+    syntax LM
         sorts
             Tok    : data   [dim=16, vocab=["a", "b", "c", "d"]]
             Phrase : object [dim=16]
@@ -281,7 +288,7 @@ def test_data_sort_vocab_declared_in_signature_block():
         body |-> recursive
     """
     prog = loads(textwrap.dedent(src))
-    sig = prog.signatures["LM"]
+    sig = prog.syntaxes["LM"]
     # The vocab survives the parser → compiler → runtime pipeline.
     assert sig.sorts["Tok"].vocab_values == ("a", "b", "c", "d")
     # The decoder's data_vocab is non-empty, so sampling a Word
@@ -307,7 +314,7 @@ def test_data_sort_vocab_supports_integer_and_float_literals():
     """A vocabulary may mix string, integer, and float literals,
     each decoded into its canonical Python value."""
     src = """
-    signature S
+    syntax S
         sorts
             Item : object [dim=8]
             Tag  : data   [dim=8, vocab=["ok", 0, 1, 3.14]]
@@ -315,46 +322,54 @@ def test_data_sort_vocab_supports_integer_and_float_literals():
             Mark : Tag -> Item
     """
     prog = loads(textwrap.dedent(src))
-    sig = prog.signatures["S"]
+    sig = prog.syntaxes["S"]
     assert sig.sorts["Tag"].vocab_values == ("ok", 0, 1, 3.14)
 
 
 def test_vocab_clause_only_valid_on_data_sorts():
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=8, vocab=["x"]]
     """
-    with pytest.raises(CompileError, match="vocab clause is only valid"):
+    with pytest.raises(
+        QiecDiagnosticError, match="vocab clause is only valid"
+    ) as caught:
         loads(textwrap.dedent(src))
+    assert caught.value.code == "qiec-kind"
+    assert (caught.value.line, caught.value.column) == (4, 8)
 
 
 def test_duplicate_vocab_entry_rejected():
     src = """
-    signature S
+    syntax S
         sorts
             Tok : data [dim=8, vocab=["a", "b", "a"]]
     """
-    with pytest.raises(CompileError, match="duplicate entry"):
+    with pytest.raises(QiecDiagnosticError, match="duplicate entry 'a'") as caught:
         loads(textwrap.dedent(src))
+    assert caught.value.code == "qiec-kind"
+    assert (caught.value.line, caught.value.column) == (4, 8)
 
 
 def test_reserved_op_name_rejected():
     """Strict rule: `BoundVar` and `Data` are framework-reserved."""
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=8]
         constructors
             BoundVar : -> Term
     """
-    with pytest.raises(CompileError, match="reserved"):
+    with pytest.raises(QiecDiagnosticError, match="'BoundVar' is reserved") as caught:
         loads(textwrap.dedent(src))
+    assert caught.value.code == "qiec-kind"
+    assert (caught.value.line, caught.value.column) == (6, 8)
 
 
 def test_recurrent_mode_binds_state_to_recursive_child():
     src = """
-    signature Seq
+    syntax Seq
         sorts
             Seq : object [dim=8]
             A   : data   [dim=8]
@@ -380,7 +395,7 @@ def test_recurrent_mode_binds_state_to_recursive_child():
 
 def test_attention_mode_threads_prefix_list():
     src = """
-    signature Seq
+    syntax Seq
         sorts
             Seq : object [dim=8]
             A   : data   [dim=8]
@@ -411,16 +426,16 @@ def test_attention_mode_threads_prefix_list():
 
 def test_per_pair_var_init_overrides():
     src = """
-    signature S
+    syntax S
         sorts
             Term : object [dim=16]
             Type : object [dim=8]
             Name : data   [dim=8]
         constructors
             Base : Name -> Type
-        binders
-            Lam : binds (x : Term : ty : Type) in (body : Term) -> Term
-            All : binds (a : Type) in (body : Term) -> Term
+        constructors
+            Lam : (ty : Type), (x : Term : ty).Term -> Term
+            All : (a : Type).Term -> Term
 
     encoder C : S
         dim Term = 16
@@ -437,7 +452,7 @@ def test_per_pair_var_init_overrides():
 
 def test_binder_threads_de_bruijn_context():
     src = """
-    signature STLC
+    syntax STLC
         sorts
             Term : object [dim=16]
             Type : object [dim=8]
@@ -446,9 +461,9 @@ def test_binder_threads_de_bruijn_context():
             Const : Name -> Term
             App   : Term, Term -> Term
             Base  : Name -> Type
-        binders
+        constructors
             # `Lam` binds a Term-sorted variable annotated by a Type.
-            Lam : binds (x : Term : ty : Type) in (body : Term) -> Term
+            Lam : (ty : Type), (x : Term : ty).Term -> Term
 
     encoder C : STLC
         dim Term = 16
@@ -456,9 +471,12 @@ def test_binder_threads_de_bruijn_context():
     """
     prog = loads(textwrap.dedent(src))
     C = prog.encoders["C"]
-    sig = prog.signatures["STLC"]
-    # Verify the binder's annot_sort plumbing.
-    assert sig.binders["Lam"].binds[0].annot_sort == "Type"
+    sig = prog.syntaxes["STLC"]
+    # Verify the bound variable's annotation plumbing.
+    lam = sig.constructors["Lam"]
+    variable = lam.bound_at(1)[0]
+    assert variable.annotation is not None
+    assert lam.domain[variable.annotation] == "Type"
     # \x:A. App(x, x): App takes two BoundVar(0)
     term = make_term(
         "Lam",
@@ -558,7 +576,7 @@ def test_gnn_compresses_a_graph():
 
 def test_deduction_with_attached_encoder_exposes_embeddings():
     src = """
-    signature Items
+    syntax Items
         sorts
             Item : object [dim=8]
         constructors
@@ -569,7 +587,7 @@ def test_deduction_with_attached_encoder_exposes_embeddings():
     encoder C : Items
         dim Item = 8
 
-    deduction Parse : Item -> Item [semiring=LogProb, signature=Items, encoder=C]
+    deduction Parse : Item -> Item [signature=Items, encoder=C]
         atoms S, NP
         rule combine : NP, NP |- S
     """
@@ -748,7 +766,7 @@ def test_term_rejects_arguments_outside_term_arg(args):
 def test_rule_attachment_needs_the_rule_and_its_deduction():
     """``on=rule(R)`` without the deduction is refused with the accepted form."""
     src = """
-    signature Items
+    syntax Items
         sorts
             Item : object [dim=4]
         constructors
@@ -758,7 +776,7 @@ def test_rule_attachment_needs_the_rule_and_its_deduction():
     encoder C : Items
         dim Item = 4
 
-    deduction D : Item -> Item [semiring=LogProb, signature=Items, encoder=C]
+    deduction D : Item -> Item [signature=Items, encoder=C]
         atoms NP, S
         rule app : NP, NP |- S
 

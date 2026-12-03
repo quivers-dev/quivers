@@ -92,13 +92,16 @@ STAN_LIKE: frozenset[str] = frozenset(
         "define_decl",
         "program_decl",
         "export_decl",
+        "share_decl",
     }
 )
 """Statement kinds every PPL backend accepts.
 
 The probabilistic-program surface: declarations and program bodies of
-sample, observe, let, score, return, and marginalize steps. It excludes
-categorical-algebra and neural-network declarations.
+sample, observe, let, score, return, and marginalize steps, and the
+``share`` statements that tie their sites (elaboration applies them before
+any backend renders). It excludes categorical-algebra and neural-network
+declarations.
 """
 
 CATEGORICAL_METADATA_IGNORABLE: frozenset[str] = frozenset(
@@ -109,7 +112,7 @@ CATEGORICAL_METADATA_IGNORABLE: frozenset[str] = frozenset(
         "bundle_decl",
         "rule_decl",
         "contraction_decl",
-        "signature_decl",
+        "syntax_decl",
         "deduction_decl",
     }
 )
@@ -122,7 +125,10 @@ naming them, so standalone categorical declarations remain rejected.
 QIEC_SURFACE: frozenset[str] = frozenset(
     {
         "index_decl",
+        "index_map_decl",
+        "record_decl",
         "indexed_family_decl",
+        "pattern_synonym_decl",
         "effect_decl",
         "effect_instance_decl",
         "effect_law_decl",
@@ -136,18 +142,20 @@ QIEC_SURFACE: frozenset[str] = frozenset(
         "computation_decl",
         "interpretation_decl",
         "site_estimators_decl",
+        "syntax_decl",
     }
 )
 """QIEC declaration kinds admitted once the shared boundary has checked the module.
 
-These forms need no accompanying ``program_decl``. Lowering checks the
+These forms need no accompanying ``program_decl``. A term signature is one:
+it elaborates to closed sort families and generated term computations. Lowering checks the
 nominal laws, interchanges, derivative declarations and static scopes alongside the
 executable QIEC module. Each renderer applies its capability policy to the lowered
 computations.
 """
 
 STRUCTURAL_QIEC: frozenset[str] = frozenset(
-    {"signature_decl", "encoder_decl", "decoder_decl", "loss_decl"}
+    {"syntax_decl", "encoder_decl", "decoder_decl", "loss_decl"}
 )
 """Structural declarations elaborated as host-backed QIEC computations."""
 

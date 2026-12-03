@@ -1,8 +1,8 @@
-instance batch : Compute[Unit, Tensor[LogWeight]([4])]
-handler contextual_edits for Compute[Unit, Tensor[LogWeight]([4])] : Tensor[LogWeight]([4]) -> Tensor[LogWeight]([4]) [coverage=total, forwards=none, implementation=foreign]
+instance batch : Compute[Unit, LogWeight[Fin 4]]
+handler contextual_edits for Compute[Unit, LogWeight[Fin 4]] : LogWeight[Fin 4] -> LogWeight[Fin 4] [coverage=total, forwards=none, implementation=foreign]
     apply resumes 1
 
-define likelihoods : Tensor[LogWeight]([4]) !{} =
+define likelihoods : LogWeight[Fin 4] !{} =
     handle batch with contextual_edits in
         let values <- perform batch.apply(unit)
         return values

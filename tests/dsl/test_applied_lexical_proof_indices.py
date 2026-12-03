@@ -17,7 +17,7 @@ SOURCE = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Nested : Token -> Token [semiring=LogProb, start=S]
+deduction Nested : Token -> Token [start=S]
     atoms span, A, B, S, Pair, Box, On, Off, plain
     rule exact : span(I, K, A, Pair(Box(On), Box(On), Box(Off))), span(K, J, B, plain) |- span(I, J, S, plain)
     rule general : span(I, K, A, F), span(K, J, B, plain) |- span(I, J, S, plain)
@@ -59,7 +59,7 @@ def test_nested_proof_indices_preserve_order_and_live_weight() -> None:
     ]
     presentation = descriptor.proof_presentation
     (sort,) = presentation.index_sorts
-    assert sort.name == "Nested__Term"
+    assert sort.name == "Nested.Term"
     shapes = tuple(
         _form(sort, values)
         for values in (("On", "On", "Off"), ("Off", "On", "On"), ("On", "Off", "On"))
@@ -98,7 +98,7 @@ def test_nested_proof_indices_preserve_order_and_live_weight() -> None:
             )
             assert left.constructor == right.constructor == axiom
             assert isinstance(left.result_type, TypeApplication)
-            assert left.result_type.constructor.name == "Nested__SpanProof"
+            assert left.result_type.constructor.name == "Nested.SpanProof"
             assert left.result_type.arguments == left.static_arguments
             assert left.fields == ("x",) and right.fields == ("y",)
             left_form = left.result_type.arguments[3]
@@ -136,7 +136,7 @@ def test_applied_index_still_rejects_foreign_sorts_and_wrong_rank() -> None:
     ]
     (sort,) = descriptor.proof_presentation.index_sorts
     pair = _form(sort, ("On", "Off", "On"))
-    other = sort.with_(name="Other__Term")
+    other = sort.with_(name="Other.Term")
     wrong = _form(other, ("On", "Off", "On")).arguments[1]
     for child in (wrong, IndexLiteral(value=1, sort=NAT)):
         with pytest.raises(dx.ValidationError, match="wrong sort"):

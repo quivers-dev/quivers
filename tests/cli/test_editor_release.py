@@ -34,6 +34,29 @@ def _repository() -> dict[str, object]:
     return grammar["repository"]
 
 
+def test_textmate_module_inclusion_scopes_keywords_and_module_names() -> None:
+    blocks = _repository()["module-inclusion"]
+    pattern = re.compile(blocks["match"])
+    imported = pattern.match("import std.syntax.typed_lambda as Terms (Term)")
+    assert imported is not None
+    assert imported.groups() == (
+        "import",
+        "std.syntax.typed_lambda",
+        "as",
+        "Terms",
+        None,
+    )
+    opened = pattern.match("open Terms hiding (Term)")
+    assert opened is not None
+    assert opened.groups() == ("open", "Terms", None, None, "hiding")
+    assert pattern.match("define f(import : Bool) : Bool !{} =") is None
+    assert pattern.match("    let open = value") is None
+    for group in ("1", "3", "5"):
+        assert blocks["captures"][group]["name"] == "keyword.control.import.qvr"
+    for group in ("2", "4"):
+        assert blocks["captures"][group]["name"] == "entity.name.namespace.qvr"
+
+
 def test_textmate_effect_law_keyword_is_contextual() -> None:
     declaration = re.compile(_repository()["effect-law-declaration"]["match"])
     law = declaration.match("effect_law read_after_write [instance=cell]")
@@ -52,6 +75,151 @@ def test_textmate_site_estimator_tokens_are_contextual() -> None:
     match = row.match('    estimator at at "coin" = score')
     assert match is not None and match.groups() == ("estimator", "at", "at")
     assert row.match("    let estimator = at") is None
+
+
+def test_textmate_recognizes_index_maps_and_reindexed_interpretations() -> None:
+    repository = _repository()
+    header = repository["index-map-declaration"]
+    map_match = re.match(header["begin"], "    export index map Sem : G.Term -> Ty")
+    assert map_match is not None
+    assert map_match.groups()[1:] == (
+        "export",
+        "index",
+        "map",
+        "Sem",
+        ":",
+        "G.Term",
+        "->",
+        "Ty",
+    )
+    assert header["beginCaptures"]["4"]["name"] == "keyword.declaration.qvr"
+    assert header["beginCaptures"]["5"]["name"] == "entity.name.function.qvr"
+    assert header["beginCaptures"]["7"]["name"] == "entity.name.type.qvr"
+    assert re.match(header["begin"], "index map = Stop") is None
+    sort = repository["index-sort-declaration"]
+    old = re.match(sort["match"], "index map = Stop")
+    assert old is not None and old.group(3) == "map"
+    assert sort["captures"]["3"]["name"] == "entity.name.type.qvr"
+
+    clause = repository["index-map-clause"]
+    clause_match = re.match(
+        clause["begin"], "    Fwd(result, argument) => Arr(argument, result)"
+    )
+    assert clause_match is not None and clause_match.group(1) == "Fwd"
+    parameters = clause["patterns"][0]["patterns"][0]
+    assert parameters["name"] == "variable.parameter.qvr"
+    assert re.findall(parameters["match"], "result, argument") == [
+        "result",
+        "argument",
+    ]
+
+    interpretation = repository["interpretation-declaration"]
+    start = re.match(
+        interpretation["begin"],
+        "export interpret meaning [reindex=L.Sem, mapped=semantic_type] : G -> Expr(semantic_type)",
+    )
+    assert start is not None and start.groups()[1:] == (
+        "export",
+        "interpret",
+        "meaning",
+    )
+    options = repository["interpretation-options"]
+    assert re.match(options["begin"], "[reindex=L.Sem, mapped=semantic_type]")
+    assert re.match(options["begin"], "[mapped=semantic_type, reindex=L.Sem]")
+    assert re.match(options["begin"], "[mapped]") is None
+    reindex, mapped = options["patterns"][:2]
+    option = re.match(reindex["match"], "reindex = L.Sem")
+    assert option is not None and option.groups() == ("reindex", "=", "L.Sem")
+    assert reindex["captures"]["3"]["name"] == "entity.name.function.qvr"
+    option = re.match(mapped["match"], "mapped = semantic_type")
+    assert option is not None and option.groups() == ("mapped", "=", "semantic_type")
+    assert mapped["captures"]["3"]["name"] == "variable.parameter.qvr"
+    variables = repository["identifier"]["patterns"][1]
+    assert re.fullmatch(variables["match"], "semantic_type")
+    assert variables["name"] == "variable.other.qvr"
+    assignment = repository["interpretation-clause"]
+    axiom = re.match(assignment["match"], "    axiom jo_word = jo_meaning")
+    assert axiom is not None and axiom.group(2) == "jo_word"
+    assert assignment["captures"]["2"]["name"] == "entity.name.label.qvr"
+
+    named_entry = next(
+        rule
+        for rule in repository["pragma"]["patterns"]
+        if "3" in rule.get("captures", {})
+    )
+    entry = re.match(named_entry["match"], "entry=jo_word, learnable")
+    assert entry is not None and entry.group(3) == "jo_word"
+    assert named_entry["captures"]["3"]["name"] == "entity.name.label.qvr"
+    assert re.match(named_entry["match"], "learnable=yes") is None
+
+
+def test_tree_sitter_highlights_reindexed_proof_syntax() -> None:
+    import tree_sitter
+
+    from quivers.dsl.pygments_lexer import _load_parser
+
+    source = b"""\
+index map = Stop
+export index map Sem : G.Term -> Ty
+    NP => E
+    Fwd(result, argument) => Arr(argument, result)
+lexicon Names for S
+    "jo" : NP #[entry=jo_word, learnable]
+interpret meaning [reindex=Sem, mapped=semantic_type] : G -> Expr(semantic_type)
+    axiom jo_word = jo_meaning
+    rule apply = apply_right
+define identity(mapped : Int) : Int !{} =
+    return mapped
+"""
+    parser, language, _ = _load_parser()
+    tree = parser.parse(source)
+    assert not tree.root_node.has_error
+    highlights = (ROOT / "grammars/qvr/queries/highlights.scm").read_text()
+    assert highlights == (ZED / "languages/qvr/highlights.scm").read_text()
+    query = tree_sitter.Query(language, highlights)
+    captures = tree_sitter.QueryCursor(query).captures(tree.root_node)
+    roles = {
+        (node.start_point.row, node.text, role)
+        for role, nodes in captures.items()
+        for node in nodes
+    }
+    assert (0, b"map", "keyword") not in roles
+    assert (9, b"mapped", "attribute") not in roles
+    assert (10, b"mapped", "attribute") not in roles
+    interpretation = source.splitlines()[6]
+    assert {
+        (node.start_point.column, role)
+        for role, nodes in captures.items()
+        for node in nodes
+        if node.start_point.row == 6 and node.text == b"semantic_type"
+    } == {
+        (interpretation.index(b"semantic_type"), "variable.parameter"),
+        (interpretation.rindex(b"semantic_type"), "variable"),
+    }
+    assert {
+        (0, b"map", "type"),
+        (1, b"map", "keyword"),
+        (1, b"Sem", "function"),
+        (1, b"G.Term", "type"),
+        (1, b"Ty", "type"),
+        (2, b"NP", "constructor"),
+        (2, b"E", "constructor"),
+        (3, b"Fwd", "constructor"),
+        (3, b"Arr", "constructor"),
+        (3, b"argument", "variable.parameter"),
+        (3, b"result", "variable.parameter"),
+        (3, b"argument", "variable"),
+        (3, b"result", "variable"),
+        (5, b"entry", "attribute"),
+        (5, b"jo_word", "label"),
+        (6, b"reindex", "attribute"),
+        (6, b"Sem", "function"),
+        (6, b"mapped", "attribute"),
+        (7, b"jo_word", "constructor"),
+        (7, b"jo_meaning", "function.call"),
+        (8, b"apply", "constructor"),
+        (8, b"apply_right", "function.call"),
+    } <= roles
 
 
 def test_textmate_recognizes_the_complete_qiec_vocabulary() -> None:
@@ -213,7 +381,7 @@ _CORPUS = (
     "define twice(x : Int) : Int !{} =\n"
     "    let y <- twice(x)\n"
     "    return y\n\n"
-    "define mapped(xs : Tensor[Real]([2])) : Tensor[Real]([2]) !{} =\n"
+    "define mapped(xs : Real[Fin 2]) : Real[Fin 2] !{} =\n"
     "    let doubled = map(xs, x -> x * 2.0)\n"
     "    let checked <- traverse(doubled, x -> twice(x))\n"
     "    return checked\n\n"

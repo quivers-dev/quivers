@@ -73,11 +73,44 @@ Flags:
   of overwriting the originals.
 - `--check`: compare each adjacent grammar pair with its migrator and
   fail if a removed rule has no converter. This mode does not migrate files.
+- `--dependency PKG@OLD..NEW`: migrate the modules of the package containing the working
+  directory (or `--package DIR`), and the run records given as paths, from the locked version of
+  a dependency to the version its manifest now resolves to, along the dependency's interface lens
+  ([migrating dependents of a package](../guides/migration.md#migrating-dependents-of-a-package)).
+  Every place that names a removed symbol is listed with its location and its file is left
+  unchanged; the exit status is then 1.
 
 Directory arguments are walked recursively, and individual `.qvr`
-files may also be given. The migration tooling is built on the
+files may also be given. Markdown files, including literate `.qvr.md`
+modules, are migrated block by block: each fenced `qvr` block is rewritten
+in place according to its `<!-- compile: ... -->` marker, and every
+`compile: false` fragment is listed as `review PATH:LINE` for a reader to
+check. The migration tooling is built on the
 in-tree panproto VCS at `grammars/qvr/vcs/`. A new release adds a
 migration without changing the earlier migration steps.
+
+## `qvr lock`, `qvr build`, `qvr bump`, `qvr publish`
+
+The package commands ([packages, lockfiles, and versions](../reference/qvr/packages.md)) work on
+the package containing the working directory, or the one `--package DIR` names.
+
+- `qvr lock`: resolve `qvr.toml` by minimal version selection, check every module of every
+  package, and write `qvr.lock` with each module's content hashes. A resolution failure prints its
+  derivation.
+- `qvr build`: resolve against `qvr.lock` (offline once its commits are cached), refuse a stale
+  lockfile (`package-lock-stale`) or a module whose hashes differ from their pins
+  (`package-pin-mismatch`), and check every module of the package.
+- `qvr bump --against REF`: compare the package's interface with the version at `REF` (a
+  directory or a git revision of its repository) and print every change with the version it
+  requires. `--to VERSION` checks a version, `--write` writes the required one into `qvr.toml`,
+  and `--json` prints the changes as data. A version that understates the change exits 1; a major
+  change writes its dependency lens into `lenses/`.
+- `qvr publish INDEX --git URL [--rev REV]`: check and pin the package at a commit of its
+  repository and commit its entry into `INDEX`, a working tree of a package index, refusing a
+  version that is already listed or that understates its change from the newest listed one.
+  `--cache DIR` names the git cache.
+
+Each exits with 0 on success and 1 on a refusal, printing `qvr: <message>`.
 
 ## `qvr repl [FILE] [--plain] [--target TARGET]`
 
@@ -128,6 +161,11 @@ Flags:
 - `--runtime FILE.json`: select runtime providers and their options through a
   non-executable JSON configuration.
 - `--fuel STEPS`: bound the number of evaluation steps.
+- `--exact`: compute a computation's reals exactly, as rationals
+  ([`NumberDomain.exact`][quivers.qiec.numbers.NumberDomain.exact]); the result prints as `p/q`,
+  a float argument is read as the decimal it spells, and an operation the rationals are not closed
+  under (`exp`, `log`, `sqrt`, `sigmoid`, ...) stops the run with an error naming it. A program
+  draws and scores in floating point, so it takes no `--exact`.
 - `--trace`: write stable execution events to stderr in human-readable mode.
 - `--json`: emit the result, runtime label, and complete trace as JSON, with
   the entry's kind and a program's log joint. A failure instead emits a JSON
@@ -191,6 +229,121 @@ Execution failures use stable codes including `qiec-run-computation`,
 `qiec-run-validator`, `qiec-run-argument`, `qiec-run-evaluation`,
 `qiec-run-fuel`, and `qiec-run-result`.
 
+## `qvr test PATHS...`
+
+Run the [`test`, `property` and `example` declarations](../reference/qvr/testing.md) of every
+module named: a `.qvr` file is one module, and a directory is a package of every module under it.
+Tests run on the reference machine, exactly over the rationals unless a test declares floating
+numbers. The command exits with 0 when every module loads and every test passes, and 1 otherwise.
+
+Flags:
+
+- `--json`: print the machine-readable report of
+  [`TestReport.to_data`][quivers.testing.runner.TestReport.to_data] on stdout.
+- `--match TEXT`: run only the tests whose title contains `TEXT`.
+- `--no-cache`: run every test; by default a test whose content, code, and options are unchanged
+  since it passed is reported from the cache.
+- `--mutate`: run each module's tests against every mutant of its rules, lexical entries, and
+  constants ([`mutate_module`][quivers.testing.mutation.mutate_module]), and report the mutants
+  that survive; the exit status is 1 when any does.
+
+No flag changes a test's tolerance, seed, case count, or number domain: those are pinned in the
+declaration.
+
+## `qvr hash FILES...`
+
+Print the content identities of every `.qvr` file named
+([Content identity](../semantics/content-identity.md)): the core hash of each checked declaration
+(families, effects, handlers, computations, entries, custom distribution families, instances, and
+index sorts), the module digest, the program digest a fit is keyed by, the hash of the exact bytes
+with the panproto commit of the grammar, and the alpha-normalized source hash of each top-level
+statement. Core hashes are invariant under renaming, reordering, comments, formatting, and every
+syntactic migration hop, and change with any change of meaning. The command exits with 0 when
+every file checks and 1 otherwise.
+
+```console
+$ qvr hash regression.qvr
+regression.qvr
+  module   79817211fa3ef17cac97f50aa0a2ef473c16b43aeffd0910e70e838b26880d80
+  program  9f2bd056504fbf74f50ad8401116b87bfdb8072ea9096a1aa488b6027f5bf1fd
+  source   3ee5e80d4d71...  (grammar cc279318096d...)
+  computation  42a0e13b1ef8...  model
+  entry        3168dc6f65dc...  model
+  ...
+```
+
+Flags:
+
+- `--json`: print one JSON record per file.
+- `--normal-form KIND:NAME`: print the canonical core form the declaration's hash digests, for one
+  file (for example `--normal-form computation:model`), to see why two declarations hash apart.
+- `--check-migrations [PATHS...]`: instead of hashing, run the migration-invariance gate
+  ([`check_migration_invariance`][quivers.incremental.migration_gate.check_migration_invariance])
+  over the given files and directories, or over the corpus when none are given. Every hop of the
+  migration chain, and every feature of the release hop on its own, is applied to each file that
+  is valid source at the hop's revision, and the migrated file must have the file's own core
+  hashes unless the hop declares itself semantic. The exit status is 1 on any failure.
+
+## `qvr cache`
+
+Inspect and manage the project's persistent cache
+([`ArtifactStore`][quivers.incremental.store.ArtifactStore]): checked modules and query results,
+fits ([`FitCache`][quivers.incremental.fits.FitCache]), and runs, each stored under the digest of
+everything that determines it. The cache lives in `.qvr/cache` at the project root (the nearest
+directory holding `qvr.toml`, `.qvr`, or `.git`), in `$QVR_CACHE_DIR` when that is set, or in the
+directory `--dir PATH` names; it is never placed in a temporary directory. Writing past its size
+limit (2 GiB unless set) evicts the least recently used entries, and every entry's payload is
+checked against its recorded digest when read.
+
+Actions:
+
+- `info`: the directory, the limit, and the entries and bytes of each namespace.
+- `list [--namespace NS]`: every entry, most recently used first.
+- `clear [--namespace NS]`: delete entries.
+- `prune [--max-size SIZE] [--older-than AGE]`: evict entries unused for `AGE`, then the least
+  recently used until the cache fits `SIZE` (its limit by default).
+- `limit [SIZE]`: show the limit, or set it and evict down to it.
+
+Sizes take a `K`, `M`, or `G` suffix (powers of 1024) and ages an `s`, `m`, `h`, or `d` suffix.
+`--json` prints `info` and `list` as JSON.
+
+## `qvr experiment`
+
+Run, hash, check, and export the [experiments](../reference/qvr/experiments.md) a module declares.
+Each action takes `FILE:NAME` (a `.qvr` or `.qvr.md` file, or a dotted module path below
+`--root`), where `:NAME` may be left out when the module declares one experiment. The command exits
+with 0 on success and 1 when anything is refused or a check fails; a refusal names its code and
+its clause's line and column (`error[experiment-data-pin]: model.qvr:13:4: ...`).
+
+Actions:
+
+- `run TARGET [--rerun] [--json] [--export DIR]`: run every point of the experiment and store each
+  record under its hash in the project's cache (namespace `experiment`); a point whose record is
+  stored is read, not run, unless `--rerun` is given. `--export DIR` also writes a Workflow Run
+  RO-Crate of the runs.
+- `hash TARGET [--json]`: print the experiment's hash, its program's content hash, and each point's
+  hash, without running anything
+  ([`plan_experiment`][quivers.experiments.plan.plan_experiment]).
+- `check TARGET [--json] [--write-reference PATH]`: compare the runs with the experiment's pinned
+  reference within its pinned tolerances
+  ([`check_experiment`][quivers.experiments.check.check_experiment]); with `--write-reference`,
+  store the current results as the reference file `PATH` and print the `reference` clause that pins
+  it.
+- `export TARGET --to DIR`: write a Workflow Run RO-Crate with a W3C PROV account of each run
+  ([`write_crate`][quivers.experiments.provenance.write_crate]).
+- `list FILE`: list the experiments a module declares with their entries and methods.
+
+## `qvr weave DOCUMENTS...`
+
+Write the results of the experiments named by the `{experiment}` directives of each
+[literate module](../reference/qvr/literate-modules.md), with their hashes
+([`weave_document`][quivers.literate.weave.weave_document]), running an experiment only when its
+records are not stored. `--check` writes nothing: it refuses a stale or unwoven result, a directive
+naming no experiment, and a prose reference naming no declaration, each as
+`FILE:LINE:COLUMN: error[CODE]: ...` ([`check_document`][quivers.literate.weave.check_document]).
+`--rerun` computes every run. The command exits with 0 when every document is woven or checks,
+and 1 otherwise.
+
 ## `qvr lsp`
 
 Run the Language Server over stdio, or pass `--tcp PORT` to bind a
@@ -228,6 +381,13 @@ lives in `quivers.kernel`.
 ::: quivers.cli
 
 ::: quivers.cli.migrations
+
+The open release hop, which migrates the newest released grammar to the
+grammar of the source tree, is a package of feature modules, loaded in
+name order into its `FEATURES` and applied over one parse of each file
+([changing the QVR language](../developer/language-changes.md#5-grammar-assets-and-the-migration-feature)).
+
+::: quivers.cli.migrations.v0_72_0_to_v0_73_0
 
 ::: quivers.lsp
 

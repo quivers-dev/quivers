@@ -9,7 +9,7 @@ The grammar is a [categorial grammar](https://en.wikipedia.org/wiki/Categorial_g
 - A unary schema `X / Y |- X \ Y`, which permits the permutation of the commutative Lambek calculus LP [@moortgat1997categorial].
 - A *bundle* `lp_rules`, the library's name for a list of schemata, and the parser:
 
-<!-- compile: false -->
+<!-- compile: false, because it is one line of schema_chart_parser.qvr, shown apart from the declarations of lp_rules, Token, and S that it names -->
 ```qvr
 define lp_parser = parser(rules=[lp_rules], terminal=Token, start=S, depth=1)
 ```
@@ -34,7 +34,7 @@ print([entry.name for entry in parsing.entry_points()])
 ```
 
 ```text
-['lp_parser__eq', 'lp_parser__show', 'lp_parser__goal', 'lp_parser__fail', 'lp_parser__axiom', 'lp_parser__derive', 'lp_parser__run']
+['lp_parser.eq', 'lp_parser.show', 'lp_parser.goal', 'lp_parser.fail', 'lp_parser.axiom', 'lp_parser.derive', 'lp_parser.run']
 ```
 
 `compiled` is a `torch.nn.Module`, the form to use for batched gradient fitting. The entry points are the computations the compiler generates for the parser: equality and display of items, the goal test, failure, the lexical axioms, one derivation step, and the full run. These are the form to use for inspecting effects and for running on the reference machine.
@@ -82,12 +82,12 @@ Open the module in the REPL:
 
 ```text
 $ qvr repl docs/examples/source/schema_chart_parser.qvr
-qvr> :effects lp_parser__derive
-qvr> :info lp_parser__run
-qvr> :dump lp_parser__run --json
+qvr> :effects lp_parser.derive
+qvr> :info lp_parser.run
+qvr> :dump lp_parser.run --json
 ```
 
-The derivation step performs search choices, weight additions, and reads of parameters. The run entry point installs the generated handlers `lp_parser__search`, `lp_parser__collect`, and `lp_parser__settle`, which sum over every derivation, multiply the weights along each, and settle any iteration, so its residual row, the effects left after its own handlers, is empty. The dump shows the generated family of items, with constructors for the categories and the span positions.
+The derivation step performs search choices, weight additions, and reads of parameters. The run entry point installs the generated handlers `lp_parser.search`, `lp_parser.collect`, and `lp_parser.settle`, which sum over every derivation, multiply the weights along each, and settle any iteration, so its residual row, the effects left after its own handlers, is empty. The dump shows the generated family of items, with constructors for the categories and the span positions.
 
 ## 4. Call a deduction from a probabilistic program
 
@@ -95,10 +95,12 @@ A `deduction` block declares a weighted deduction system directly, and a `progra
 
 <!-- compile: qiec -->
 ```qvr
+import std.semiring
+
 object Term : FinSet 12
 object Weight : Real 1
 
-deduction Tiny : Term -> Term [semiring=LogProb, start=S, depth=5]
+deduction Tiny[S = std.semiring.LogProb] : Term -> Term [start=S, depth=5]
     atoms S, NP, N, Fwd, Bwd, span, the, dog, runs
     rule fwd : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
     rule bwd : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]

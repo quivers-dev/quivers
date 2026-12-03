@@ -1,0 +1,19 @@
+# Judgments whose rules pass a constant's name through: `n` stands at the
+# data position of `Const(n, A)`, so matching binds it to the name.
+
+import std.syntax.types as T
+import std.syntax.lambda as L
+open L
+
+judgment Typed(ctx : Context[Type] in, t : Term in, ty : Type out)
+    rule variable : lookup(ctx, i, A) |- Typed(ctx, Term.var(i), A)
+    rule constant : |- Typed(ctx, Const(n, A), A)
+    rule abstraction : Typed((ctx, x : A), M[x], B) |- Typed(ctx, Lam(x. M[x]), Arrow(A, B))
+    rule application : Typed(ctx, F, Arrow(A, B)), Typed(ctx, N, A) |- Typed(ctx, App(F, N), B)
+
+judgment Head(t : Term in, n : Name out)
+    rule constant : |- Head(Const(n, A), n)
+    rule application : Head(F, n) |- Head(App(F, N), n)
+
+judgment Named(n : Name in, t : Term in, ty : Type out)
+    rule constant : |- Named(n, Const(n, A), A)

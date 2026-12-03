@@ -1,0 +1,10 @@
+# An experiment whose world model makes a fact hold when it is even.
+
+import discourse as D
+
+export handler parity for D.World : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    holds(n : Int) resumes 1 =>
+        let half = n / 2
+        resume(2 * half == n)

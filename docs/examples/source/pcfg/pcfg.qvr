@@ -1,0 +1,22 @@
+# Probabilistic Context-Free Grammar
+#
+# A PCFG as a weighted deduction over CKY chart items span(I, J, N)
+# (token range [I, J) with nonterminal N), in the log semiring. The
+# grammar's phrasal productions and its lexicon are separate modules,
+# pcfg.phrases and pcfg.words, which this module composes.
+# `normalize=lhs` makes the productions sharing a left-hand side a
+# probability distribution: each group's learned log-weights pass
+# through a softmax, so the grammar is a proper PCFG, maximum
+# likelihood is bounded, and the chart's goal weight at span(0, n, S)
+# is the sentence's log probability.
+
+import pcfg.phrases (Phrases)
+import pcfg.words (Words)
+
+object Term : FinSet 16
+
+#! The grammar: the phrasal productions and the words, normalized per
+#! left-hand side.
+export deduction PCFG : Term -> Term [start=S, depth=4, normalize=lhs]
+    extends Phrases
+    lexicon Words

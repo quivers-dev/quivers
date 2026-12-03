@@ -21,7 +21,7 @@ from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 SOURCE = """object Start : FinSet 1
 object Result : Real 1
 
-program tree[n : Nat](scores : Tensor[Real]([n, n]), root : Int, mask : Tensor[Bool]([n, n])) : Start -> Result
+program tree[n : Nat](scores : Real[Fin n, Fin n], root : Int, mask : Bool[Fin n, Fin n]) : Start -> Result
     let mass = directed_tree_log_partition(scores, root, mask)
     let result = weight_value(mass)
     return result
@@ -107,7 +107,7 @@ def test_matrix_of_live_scores_contributes_its_exact_partition_to_the_bound_join
     source = """object Start : FinSet 1
 object Result : Real 1
 
-program tree(root : Int, mask : Tensor[Bool]([3, 3])) : Start -> Result
+program tree(root : Int, mask : Bool[Fin 3, Fin 3]) : Start -> Result
     let z <- sample Normal(loc=0.0, scale=1.0)
     let scores = [[0.1, z, -0.3], [-z, 0.2, 0.4], [0.3, 0.55, 0.25]]
     let mass = directed_tree_log_partition(scores, root, mask)
@@ -207,24 +207,24 @@ def test_unusable_live_values_fail_in_checked_execution(scores, root, message):
 @pytest.mark.parametrize(
     ("original", "replacement"),
     (
-        ("scores : Tensor[Real]([n, n])", "scores : Tensor[Real]([n])"),
-        ("scores : Tensor[Real]([n, n])", "scores : Tensor[Real]([n, 2])"),
+        ("scores : Real[Fin n, Fin n]", "scores : Real[Fin n]"),
+        ("scores : Real[Fin n, Fin n]", "scores : Real[Fin n, Fin 2]"),
         ("root : Int", "root : Real"),
-        ("mask : Tensor[Bool]([n, n])", "mask : Tensor[Real]([n, n])"),
-        ("mask : Tensor[Bool]([n, n])", "mask : Tensor[Bool]([n, 2])"),
+        ("mask : Bool[Fin n, Fin n]", "mask : Real[Fin n, Fin n]"),
+        ("mask : Bool[Fin n, Fin n]", "mask : Bool[Fin n, Fin 2]"),
     ),
 )
 def test_incompatible_types_fail_during_lowering(original, replacement):
-    with pytest.raises(QiecDiagnosticError, match="nonempty square Tensor"):
+    with pytest.raises(QiecDiagnosticError, match="nonempty square Real tensor"):
         load_source(SOURCE.replace(original, replacement))
 
 
 def test_undeclared_operand_shape_does_not_come_from_the_consumers_axes():
     malformed = (
-        SOURCE.replace("scores : Tensor[Real]([n, n]), ", "")
+        SOURCE.replace("scores : Real[Fin n, Fin n], ", "")
         .replace(
-            "mask : Tensor[Bool]([n, n]))",
-            "mask : Tensor[Bool]([n, n]), offsets : Tensor[Real]([n]))",
+            "mask : Bool[Fin n, Fin n])",
+            "mask : Bool[Fin n, Fin n], offsets : Real[Fin n])",
         )
         .replace("weight_value(mass)", "sum(weight_value(mass) + offsets)")
     )

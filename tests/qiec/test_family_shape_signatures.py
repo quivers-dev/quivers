@@ -243,14 +243,16 @@ def test_malformed_scope_and_sorts_are_refused(telescope, shape):
 
 def test_source_affine_signature_checks_both_matrix_axes_without_specialization():
     source = """object Out : Real 1
-program model[d:Nat](loc:Tensor[Real]([d]), factor:Tensor[Real]([d,d])):Out->Out
+program model[d:Nat](loc:Real[Fin d], factor:Real[Fin d, Fin d]):Out->Out
     let y <- sample AdditiveLogRatioNormal(loc=loc,scale_tril=factor)
     return y
 export model
 """
     Compiler(parse(source)).qiec_module
     with pytest.raises(QiecDiagnosticError, match="extent"):
-        Compiler(parse(source.replace("[d,d]", "[d,nat_add(d,1)]"))).qiec_module
+        Compiler(
+            parse(source.replace("[Fin d, Fin d]", "[Fin d, Fin nat_add(d,1)]"))
+        ).qiec_module
 
 
 @pytest.mark.parametrize("extent", [True, 2.5, -1])

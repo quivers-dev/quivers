@@ -111,7 +111,7 @@ export around
 AROUND_BY_ROW = (
     AROUND.replace("[reduction=logsumexp]", "[over=Trial, reduction=logsumexp]")
     .replace("Bernoulli(probs=p)", "Bernoulli(probs=p) [via=tidx]")
-    .replace("program around :", "program around(tidx : Tensor[Int]([Trial])) :")
+    .replace("program around :", "program around(tidx : Int[Fin Trial]) :")
 )
 
 
@@ -543,7 +543,7 @@ program prog : Symbol -> State
     let start <- sample Dirichlet(concentration=1.0) [over=State]
     let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
     let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    let path <- apply chain
+    let path <- apply chain [transition, emission, start]
     return start
 
 export prog

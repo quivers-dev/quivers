@@ -13,10 +13,10 @@ from quivers.qiec.program_runtime import run_program
 
 SOURCE = """object Out:Real 1
 program survival[n:Nat,s:Nat,k:Nat](
-    breaks:Tensor[Real]([nat_add(s,1)]),
-    controls:Tensor[Real]([s,k]),
-    eta:Tensor[Real]([n]),
-    t:Tensor[Real]([n]),
+    breaks:Real[Fin nat_add(s,1)],
+    controls:Real[Fin s, Fin k],
+    eta:Real[Fin n],
+    t:Real[Fin n],
 ):n->Out
     observe t:n <- BernsteinHazard(breaks=breaks,controls=controls,log_rate=eta)
     return t
@@ -63,7 +63,7 @@ def test_source_binding_infers_structural_extents_and_matches_reference_and_orac
 def test_all_literal_structural_tables_and_rate_schema_are_supported():
     source = """object Row:FinSet 3
 object Out:Real 1
-program survival(t:Tensor[Real]([Row])):Row->Out
+program survival(t:Real[Fin Row]):Row->Out
     observe t:Row <- BernsteinHazard(breaks=[0.0,1.0],controls=[[0.5,1.5]],rate=1.2)
     return t
 export survival
@@ -74,12 +74,14 @@ export survival
     torch.testing.assert_close(actual, expected, rtol=1e-6, atol=1e-7)
 
 
-@pytest.mark.parametrize("shape,valid", [("[2,4]", True), ("[3,3]", False)])
+@pytest.mark.parametrize(
+    "shape,valid", [("[Fin 2, Fin 4]", True), ("[Fin 3, Fin 3]", False)]
+)
 def test_control_width_is_free_but_segment_count_must_match_boundaries(shape, valid):
     source = (
         SOURCE.replace("[n:Nat,s:Nat,k:Nat]", "[n:Nat]")
         .replace("nat_add(s,1)", "3")
-        .replace("[s,k]", shape)
+        .replace("[Fin s, Fin k]", shape)
     )
     if valid:
         Compiler(parse(source)).qiec_module
@@ -91,7 +93,7 @@ def test_control_width_is_free_but_segment_count_must_match_boundaries(shape, va
 def test_structural_scalar_broadcast_is_refused():
     with pytest.raises(QiecDiagnosticError, match="rank|tensor|Tensor|shape|parameter"):
         Compiler(
-            parse(SOURCE.replace("controls:Tensor[Real]([s,k])", "controls:Real"))
+            parse(SOURCE.replace("controls:Real[Fin s, Fin k]", "controls:Real"))
         ).qiec_module
 
 

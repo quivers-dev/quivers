@@ -34,7 +34,7 @@ from torch.distributions.constraints import Constraint
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprNode,
 )
-from quivers.transpile.qiec_ir import IRQiecModule, IRQiecStatic, IRQiecValue
+from quivers.transpile.qiec_ir import IRQiecId, IRQiecModule, IRQiecStatic, IRQiecValue
 
 
 # ---------------------------------------------------------------------------
@@ -1092,7 +1092,10 @@ class IRCall(IRNode):
     The callee is rendered from the module as a host function; the
     call runs it under the target's own draw and score primitives for
     the program's `random` and `score` instances, whose stable
-    identities the node carries so the renderer can attach them. The
+    identities the node carries so the renderer can attach them. An
+    identity is structured rather than a name, so no target spelling of
+    names rewrites it: the table the target builds holds the identity the
+    requests carry. The
     ``constraint`` records the checked result's scalar carrier independently
     of its plate axes.
     """
@@ -1101,8 +1104,8 @@ class IRCall(IRNode):
     callee: str
     static_arguments: tuple[IRQiecStatic, ...]
     arguments: tuple[IRExpr, ...]
-    random_instance: str
-    score_instance: str
+    random_instance: IRQiecId
+    score_instance: IRQiecId
     plate: Plate
     constraint: ConstraintSpec
     kind: Literal["call"] = "call"

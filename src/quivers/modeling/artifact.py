@@ -35,10 +35,11 @@ from quivers.modeling._artifact_codec import (
     _restore_module,
 )
 from quivers.modeling.model import Model, ModelFit
+from quivers.modeling.source import ProgramSource
 
 __all__ = ["ArtifactContext", "ArtifactFactory", "save_fit", "load_fit"]
 
-_FORMAT = "qvr-fitted-artifact/v1"
+_FORMAT = "qvr-fitted-artifact/v2"
 
 
 def _site_layout(registry) -> dict[str, object]:
@@ -366,7 +367,7 @@ def _source_state(fitted: ModelFit, codec: _Codec) -> dict:
             if canonical_recipe
             else {"kind": "factory", "value": codec.encode(recipe)}
         )
-    source, entry = bound.specification.source, bound.specification.entry
+    source, entry = bound.specification.source.to_json(), bound.specification.entry
     if canonical_recipe:
         assert recipe is not None
         source, entry = recipe.provenance["source"], recipe.provenance["entry"]
@@ -486,7 +487,7 @@ def _restore_source(manifest: dict, codec: _Codec) -> ModelFit:
         If a retained posterior, prior, or recipe reconstruction is incompatible.
     """
     bound = Model(
-        manifest["source"],
+        ProgramSource.from_json(manifest["source"]),
         entry=manifest["entry"],
         families=codec.decode(manifest.get("families")),
     ).bind(

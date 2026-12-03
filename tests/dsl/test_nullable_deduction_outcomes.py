@@ -6,7 +6,7 @@ import didactic.api as dx
 import pytest
 import torch
 
-from quivers.dsl import CompileError, loads as load_source
+from quivers.dsl import loads as load_source
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.parser import parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -25,7 +25,7 @@ GRAMMAR = """\
 object Token : FinSet 1
 object Result : Real 1
 
-deduction Mix : Token -> Token [semiring=LogProb, start=S]
+deduction Mix : Token -> Token [start=S]
     atoms span, A, B, E, F, S, lex, yes, no
     rule pair : span(I, K, E, lex), span(K, J, E, lex) |- span(I, J, F, lex)
     rule agree : span(I, K, F, lex), span(K, J, A, lex) |- span(I, J, S, yes)
@@ -37,12 +37,12 @@ deduction Mix : Token -> Token [semiring=LogProb, start=S]
 """
 
 PROGRAM = """\
-define mass(rows : Mix__Outcomes, yes_rate : Real, no_rate : Real) : Real !{} =
+define mass(rows : Mix.Outcomes, yes_rate : Real, no_rate : Real) : Real !{} =
     case rows motive => Real
-        Mix__outcome_end =>
+        Mix.outcome_end =>
             return 0.0
-        Mix__outcome_entry(key, weight, tail) =>
-            let label <- Mix__show(key)
+        Mix.outcome_entry(key, weight, tail) =>
+            let label <- Mix.show(key)
             let rest <- mass(tail, yes_rate, no_rate)
             if label == "yes" then
                 return exp(weight) * yes_rate + rest
@@ -201,7 +201,7 @@ def test_an_authored_nullable_grammar_uses_the_same_checked_query() -> None:
     )
 
     invalid = source.replace("span(0, 0, E, lex)\n", "span(I, I, E, lex)\n", 1)
-    with pytest.raises(CompileError, match="which no premise binds"):
+    with pytest.raises(QiecDiagnosticError, match="which no premise binds"):
         load_source(invalid + "\n" + PROGRAM)
     with pytest.raises(QiecDiagnosticError, match="which no premise binds"):
         lower_qvr_to_qiec(parse(invalid + "\n" + PROGRAM))

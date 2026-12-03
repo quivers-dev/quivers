@@ -227,7 +227,7 @@ def test_cyclic_feature_budget_and_legacy_acyclic_wire():
     wire = dumps(acyclic)
     assert (
         sha256(wire.encode()).hexdigest()
-        == "253583c5caf25da4961f11b5c9a5fe28fe35fce1b2432798e5b1e2526f9f4272"
+        == "f52093afdd34ddb49477971109eaa08dbadda3dc81c7d27f87dee6d084833b3f"
     )
     assert dumps(loads(wire)) == wire
 

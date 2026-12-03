@@ -189,7 +189,7 @@ def test_default_sharing_checks_one_body_and_keeps_every_application(
     assert len(tuple(_terms(staged.body))) <= 6 * requests + 10
     assert len(tuple(_terms(definition.body))) == 2 * additions + 1
     payload = dumps(output)
-    assert '"$schema":"qiec-json/v2"' in payload
+    assert '"$schema":"qiec-json/v3"' in payload
     assert '"$type":"terms.ApplyPure"' in payload
     restored = loads(payload)
     assert dumps(restored) == payload
@@ -314,7 +314,7 @@ def test_single_operation_keeps_the_legacy_rewrite_and_wire_shape():
     assert "ApplyPure" not in wire
     assert (
         sha256(wire.encode()).hexdigest()
-        == "dbf9cfe1688fb77278bf0a7795e12d5c50d634f7bb36921c3eb95842445bd2b4"
+        == "c8f819aa2756ba5f35471c656de19f9d2c88604948b5eabc1011beb7e73877d8"
     )
 
 
@@ -341,10 +341,11 @@ def test_target_stages_keep_legacy_small_artifacts_and_execute_the_pyro_source()
     assert pyro.projection == "source"
     assert pyro.stages[0].stage == "source-handler"
     pyro_artifact = transpile(parsed, target="pyro")
+    # Pyro embeds the runtime's mask routing even for this unmasked source.
     assert (
         pyro.artifact_digest
         == sha256(pyro_artifact).hexdigest()
-        == "34e1ffa9d0875d300940d9faf4faefe49aea87495ac5c028f1782417c25df1f3"
+        == "5215e1f2ae1c5cab52533b544ff57584853b7c80a7878ea22b774b1936d3cdec"
     )
     namespace = {}
     exec(pyro_artifact, namespace)

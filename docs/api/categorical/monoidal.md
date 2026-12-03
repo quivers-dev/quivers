@@ -1,7 +1,7 @@
 # Monoidal Structures
 
 A [monoidal structure](https://ncatlab.org/nlab/show/monoidal+category) combines objects and morphisms
-side by side [@maclane1998categories]. The cartesian product pairs values, and the coproduct selects
+side by side [@maclane1998categories]. The cartesian product pairs values, and the [coproduct](https://ncatlab.org/nlab/show/coproduct) selects
 a tagged alternative. [Associators regroup nested combinations and braidings exchange their order](../../guides/categorical.md#monoidal-structures).
 These operations arrange inputs and outputs, and the chosen `Algebra` separately fixes how their
 weights combine. The module gives the `MonoidalStructure` interface with the instances

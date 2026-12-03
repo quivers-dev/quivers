@@ -11,7 +11,7 @@ $\mathrm{Vec}_D \to \mathcal G(T_\Sigma)$ from vectors to terms, an arrow of the
 ## Decoder blocks
 
 A decoder grows a term from the top down. At a position of sort $s$ it scores the
-choices available there: every constructor and binder that builds an $s$, and, when
+choices available there: every constructor that builds an $s$, and, when
 a variable of sort $s$ is in scope, `BoundVar`. For the chosen constructor it splits
 the parent vector into one vector per child and decodes each child in the same way.
 This repeated expansion is [corecursion](https://en.wikipedia.org/wiki/Corecursion),
@@ -30,7 +30,7 @@ small neural networks:
   child of an index sort.
 
 ```qvr
-signature LF
+syntax LF
     sorts
         Term : object [dim=64]
         Type : object [dim=32]
@@ -39,8 +39,8 @@ signature LF
         Const : Name -> Term
         App : Term, Term -> Term
         Base : Name -> Type
-    binders
-        Lam : binds (x : Term : ty : Type) in (body : Term) -> Term
+    constructors
+        Lam : (ty : Type), (x : Term : ty).Term -> Term
 
 encoder C : LF
     dim Term = 64
@@ -103,10 +103,12 @@ options `signature=` and `encoder=`, and its chart's `embedding(item)` then retu
 the encoder's vector for that item, with gradients.
 
 ```qvr
+import std.semiring
+
 object Sentence : FinSet 4
 object Tree : FinSet 4
 
-signature ChartItem
+syntax ChartItem
     sorts
         Item : object [dim=128]
         Idx : data [dim=8]
@@ -118,7 +120,7 @@ encoder InsideC : ChartItem
     dim Item = 128
     dim Cat = 32
 
-deduction Parse : Sentence -> Tree [semiring=LogProb, start=S, signature=ChartItem, encoder=InsideC]
+deduction Parse[S = std.semiring.LogProb] : Sentence -> Tree [start=S, signature=ChartItem, encoder=InsideC, tolerance=0.0]
     atoms S, NP, Fwd, span
     rule combine : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
 
@@ -131,7 +133,7 @@ takes a `Y` on its right and gives an `X` ([Weighted Deduction Systems](deductio
 Any weighting of items by their vectors, as in the vector inside-outside parsers of
 Le and Zuidema [@le2014inside] and Drozdov et al. [@drozdov2019diora], happens inside
 the encoder's functions, and the chart still combines derivation weights with its
-semiring.
+[semiring](https://en.wikipedia.org/wiki/Semiring).
 
 ## Bayesian integration
 
@@ -140,7 +142,7 @@ can thus add a decoder's log probability of a term to its log joint density with
 `score`:
 
 ```qvr
-signature LF2
+syntax LF2
     sorts
         Term : object [dim=8]
         Name : data [dim=8, vocab=["dog", "cat"]]
@@ -224,14 +226,14 @@ calls on a prepared support, while code and learned parameters can change.
 
 An authored decoder can declare `max_candidates` to prepare its complete
 support before execution. This exposes the checked computation
-`D__law(code)` for decoder `D`. Its term type uses the signature name
-and the root object sort, for instance `Colors__TermValue`. Its
-constructors use the signature's prefix. The checked law uses the
+`D.law(code)` for decoder `D`. Its term type is the family of the
+root object sort, for instance `Colors.Term`, and its constructors are
+the syntax's constructors. The checked law uses the
 same neural heads as the decoder and keeps their gradients.
 
 <!-- compile: qiec -->
 ```qvr
-signature Colors
+syntax Colors
     sorts
         Term : object [dim=2]
     constructors
@@ -243,21 +245,21 @@ decoder D : Colors [depth=1, max_candidates=2]
 
 instance random : Random
 
-define draw_color(code : Tensor[Real]([2])) : Colors__TermValue !{random} =
-    let law <- D__law(code)
-    perform random.sample[Colors__TermValue](site("color"), law)
+define draw_color(code : Real[Fin 2]) : Colors.Term !{random} =
+    let law <- D.law(code)
+    perform random.sample[Colors.Term](site("color"), law)
 
-define read_color(color : Colors__TermValue) : Real !{} =
+define read_color(color : Colors.Term) : Real !{} =
     case color motive => Real
-        Colors__Red =>
+        Red =>
             return 2.0
-        Colors__Blue =>
+        Blue =>
             return 4.0
 
 object Input : FinSet 1
 object Out : Real 1
 
-program measure(code : Tensor[Real]([2])) : Input -> Out
+program measure(code : Real[Fin 2]) : Input -> Out
     let color <- draw_color(code)
     let center <- read_color(color)
     observe response <- Normal(loc=center, scale=1.0)
@@ -266,8 +268,8 @@ program measure(code : Tensor[Real]([2])) : Input -> Out
 export measure
 ```
 
-An encoder `E` over the same signature can consume the sampled value through
-`E__encode_value(color)`. The argument has the decoder’s nominal checked term
+An encoder `E` over the same syntax consumes the sampled value directly,
+as `E(color)`. The argument has the decoder’s nominal checked term
 type, and the result has the ordinary encoder’s code type. The attachment checks
 each constructor and puts object and scalar fields back in the order declared
 by the signature before invoking the existing encoder. Validation and
@@ -276,7 +278,7 @@ retains the original typed term.
 The tensor distribution backend differentiates a downstream observation through
 both the encoder computation and the decoder’s log probability.
 
-The call takes one code and returns a `Sampleable[Colors__TermValue]`,
+The call takes one code and returns a `Sampleable[Colors.Term]`,
 which also admits `log_prob(law, color)` and replay at the same site.
 The bound is carried in the checked request. Running serialized QIEC
 requires the compiled decoder attachment with the same carrier and

@@ -1076,6 +1076,10 @@ class _RunAxis:
                 self._flags[(id(body), INPUT_NAME)] = True
                 for name in body._params or ():
                     self._flags[(id(body), name)] = True
+                # The step reads each input label as the binding the
+                # scan names for it.
+                for label, name in spec.bindings.items():
+                    self._aliases[(id(body), label)] = (key, name)
                 self._index(body, entry=False)
 
     def copy(self) -> _RunAxis:

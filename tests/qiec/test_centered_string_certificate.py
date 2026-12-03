@@ -130,7 +130,7 @@ def _fixture(source=_SOURCE, mode="conditional", word=(0,), tolerance=(1, 10**15
 
 
 def _module(request, source=_SOURCE):
-    report = "(String * String * Bool * LogWeight * Tensor[String]([3, 2]) * Bool * Tensor[Int]([3]))"
+    report = "(String * String * Bool * LogWeight * String[Fin 3, Fin 2] * Bool * Int[Fin 3])"
     name = request.handler_name
     program = (
         source
@@ -310,11 +310,11 @@ def test_frozen_legacy_identity_and_exact_native_observation_and_target():
     old = request.observation
     assert (
         sha256(dumps(old).encode()).hexdigest()
-        == "5b0d6ed40608a77d574799060d311c884b92a6b4558be8a4833624b14d403a9f"
+        == "485e419ae3e63f47cd02333dc3ffaf94554a796cb2023fec5630f17a4310ec41"
     )
     assert (
         old.handler_name
-        == "__centered_string_log_prob_ca1c61be690611b556791a3b8bc56778f0924322790be71c0d97539a43aad95c"
+        == "__centered_string_log_prob_18d17a9c7558952ffaa414ca2f93d19e5eea7464337c0ca0f0bf998624486ec8"
     )
     module = _module(request)
     changed = request.with_(absolute_log_tolerance=(1, 10**14))

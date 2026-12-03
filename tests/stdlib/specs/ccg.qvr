@@ -1,0 +1,152 @@
+# In-language tests of std.grammar.ccg: one sentence per combinator.
+#
+# Each sentence `f g h` (or `h g f`) has exactly one derivation of S, by
+# the composition instance it names: `f` composes with `g` into the
+# category `h` takes, and no other combinator combines any two of the
+# words. Degree four is not an instance of the library's schemata, so its
+# sentences have none. Counting derivations makes a missing instance, an
+# extra instance, and a duplicated instance each change a count. The
+# grammar reifies its items as categories, and the generated property
+# states that the reification agrees with the library's on every item of
+# the core.
+
+import std.grammar.ccg as C
+import std.semiring
+
+object Word : FinSet 64
+
+object Count : Real 1
+
+deduction signature Atoms
+    extends C.Categorial
+    atoms A, B, Z1, Z2, Z3, Z4
+
+meta define spec_quote : Morph !{} =
+    let categories <- C.atoms("Atoms", SeqCons("A", SeqCons("B", SeqCons("Z1", SeqCons("Z2", SeqCons("Z3", SeqCons("Z4", SeqNil)))))))
+    let entries <- C.atoms("Grammar", SeqCons("fh1f", SeqCons("fh1g", SeqCons("fh1h", SeqCons("fh2f", SeqCons("fh2g", SeqCons("fh2h", SeqCons("fh3f", SeqCons("fh3g", SeqCons("fh3h", SeqCons("fh4f", SeqCons("fh4g", SeqCons("fh4h", SeqCons("bh1f", SeqCons("bh1g", SeqCons("bh1h", SeqCons("bh2f", SeqCons("bh2g", SeqCons("bh2h", SeqCons("bh3f", SeqCons("bh3g", SeqCons("bh3h", SeqCons("bh4f", SeqCons("bh4g", SeqCons("bh4h", SeqCons("fc1f", SeqCons("fc1g", SeqCons("fc1h", SeqCons("fc2f", SeqCons("fc2g", SeqCons("fc2h", SeqCons("fc3f", SeqCons("fc3g", SeqCons("fc3h", SeqCons("fc4f", SeqCons("fc4g", SeqCons("fc4h", SeqCons("bc1f", SeqCons("bc1g", SeqCons("bc1h", SeqCons("bc2f", SeqCons("bc2g", SeqCons("bc2h", SeqCons("bc3f", SeqCons("bc3g", SeqCons("bc3h", SeqCons("bc4f", SeqCons("bc4g", SeqCons("bc4h", SeqCons("x", SeqCons("y", SeqCons("z", SeqNil))))))))))))))))))))))))))))))))))))))))))))))))))))
+    let clauses <- seq_append[MorphClause](categories, entries)
+    return Morph(clauses)
+
+deduction Grammar[W = std.semiring.Counting] : Word -> Word [start=S, depth=8] deriving (Quote[C.Category via spec_quote])
+    extends Atoms, C.Reified, C.Composition
+    atoms fh1f, fh1g, fh1h, fh2f, fh2g, fh2h, fh3f, fh3g, fh3h, fh4f, fh4g, fh4h, bh1f, bh1g, bh1h, bh2f, bh2g, bh2h, bh3f, bh3g, bh3h, bh4f, bh4g, bh4h, fc1f, fc1g, fc1h, fc2f, fc2g, fc2h, fc3f, fc3g, fc3h, fc4f, fc4g, fc4h, bc1f, bc1g, bc1h, bc2f, bc2g, bc2h, bc3f, bc3g, bc3h, bc4f, bc4g, bc4h, x, y, z
+    lexicon
+        "x" : A = x
+        "y" : Bwd(S, A) = y
+        "z" : Fwd(S, A) = z
+        "fh1f" : Fwd(A, B) = fh1f
+        "fh1g" : Fwd(B, Z1) = fh1g
+        "fh1h" : Bwd(S, Fwd(A, Z1)) = fh1h
+        "fh2f" : Fwd(A, B) = fh2f
+        "fh2g" : Fwd(Fwd(B, Z1), Z2) = fh2g
+        "fh2h" : Bwd(S, Fwd(Fwd(A, Z1), Z2)) = fh2h
+        "fh3f" : Fwd(A, B) = fh3f
+        "fh3g" : Fwd(Fwd(Fwd(B, Z1), Z2), Z3) = fh3g
+        "fh3h" : Bwd(S, Fwd(Fwd(Fwd(A, Z1), Z2), Z3)) = fh3h
+        "fh4f" : Fwd(A, B) = fh4f
+        "fh4g" : Fwd(Fwd(Fwd(Fwd(B, Z1), Z2), Z3), Z4) = fh4g
+        "fh4h" : Bwd(S, Fwd(Fwd(Fwd(Fwd(A, Z1), Z2), Z3), Z4)) = fh4h
+        "bh1f" : Bwd(A, B) = bh1f
+        "bh1g" : Bwd(B, Z1) = bh1g
+        "bh1h" : Fwd(S, Bwd(A, Z1)) = bh1h
+        "bh2f" : Bwd(A, B) = bh2f
+        "bh2g" : Bwd(Bwd(B, Z1), Z2) = bh2g
+        "bh2h" : Fwd(S, Bwd(Bwd(A, Z1), Z2)) = bh2h
+        "bh3f" : Bwd(A, B) = bh3f
+        "bh3g" : Bwd(Bwd(Bwd(B, Z1), Z2), Z3) = bh3g
+        "bh3h" : Fwd(S, Bwd(Bwd(Bwd(A, Z1), Z2), Z3)) = bh3h
+        "bh4f" : Bwd(A, B) = bh4f
+        "bh4g" : Bwd(Bwd(Bwd(Bwd(B, Z1), Z2), Z3), Z4) = bh4g
+        "bh4h" : Fwd(S, Bwd(Bwd(Bwd(Bwd(A, Z1), Z2), Z3), Z4)) = bh4h
+        "fc1f" : Fwd(A, B) = fc1f
+        "fc1g" : Bwd(B, Z1) = fc1g
+        "fc1h" : Bwd(S, Bwd(A, Z1)) = fc1h
+        "fc2f" : Fwd(A, B) = fc2f
+        "fc2g" : Bwd(Bwd(B, Z1), Z2) = fc2g
+        "fc2h" : Bwd(S, Bwd(Bwd(A, Z1), Z2)) = fc2h
+        "fc3f" : Fwd(A, B) = fc3f
+        "fc3g" : Bwd(Bwd(Bwd(B, Z1), Z2), Z3) = fc3g
+        "fc3h" : Bwd(S, Bwd(Bwd(Bwd(A, Z1), Z2), Z3)) = fc3h
+        "fc4f" : Fwd(A, B) = fc4f
+        "fc4g" : Bwd(Bwd(Bwd(Bwd(B, Z1), Z2), Z3), Z4) = fc4g
+        "fc4h" : Bwd(S, Bwd(Bwd(Bwd(Bwd(A, Z1), Z2), Z3), Z4)) = fc4h
+        "bc1f" : Bwd(A, B) = bc1f
+        "bc1g" : Fwd(B, Z1) = bc1g
+        "bc1h" : Fwd(S, Fwd(A, Z1)) = bc1h
+        "bc2f" : Bwd(A, B) = bc2f
+        "bc2g" : Fwd(Fwd(B, Z1), Z2) = bc2g
+        "bc2h" : Fwd(S, Fwd(Fwd(A, Z1), Z2)) = bc2h
+        "bc3f" : Bwd(A, B) = bc3f
+        "bc3g" : Fwd(Fwd(Fwd(B, Z1), Z2), Z3) = bc3g
+        "bc3h" : Fwd(S, Fwd(Fwd(Fwd(A, Z1), Z2), Z3)) = bc3h
+        "bc4f" : Bwd(A, B) = bc4f
+        "bc4g" : Fwd(Fwd(Fwd(Fwd(B, Z1), Z2), Z3), Z4) = bc4g
+        "bc4h" : Fwd(S, Fwd(Fwd(Fwd(Fwd(A, Z1), Z2), Z3), Z4)) = bc4h
+
+program derivations : Word -> Count
+    let chart = parse(Grammar, sentence)
+    score count = chart.goal_weight()
+    return count
+
+test "backward application derives a sentence" [numbers=float64] =
+    expect derivations(sentence=["x", "y"]) == 1 within 1e-9
+
+test "forward application derives a sentence" [numbers=float64] =
+    expect derivations(sentence=["z", "x"]) == 1 within 1e-9
+
+test "no combinator joins words out of order" [numbers=float64] =
+    expect derivations(sentence=["y", "x"]) == 0 within 1e-9
+
+test "an item reifies as the category it spans" =
+    expect Grammar.Item.quote(x=Grammar.span(0, 2, Grammar.Bwd(Grammar.S, Grammar.Fwd(Grammar.A, Grammar.Z1)))) == C.Under(C.Atom("S"), C.Over(C.Atom("A"), C.Atom("Z1")))
+    expect Grammar.Item.quote(x=Grammar.Fwd(Grammar.Bwd(Grammar.A, Grammar.B), Grammar.Z4)) == C.Over(C.Under(C.Atom("A"), C.Atom("B")), C.Atom("Z4"))
+    expect Grammar.Item.quote(x=Grammar.span(1, 2, Grammar.x)) == C.Atom("x")
+    expect not (Grammar.Item.quote(x=Grammar.Fwd(Grammar.S, Grammar.A)) == C.Under(C.Atom("S"), C.Atom("A")))
+
+test "forward harmonic composition of degree 1 derives the sentence" [numbers=float64] =
+    expect derivations(sentence=["fh1f", "fh1g", "fh1h"]) == 1 within 1e-9
+
+test "forward harmonic composition of degree 2 derives the sentence" [numbers=float64] =
+    expect derivations(sentence=["fh2f", "fh2g", "fh2h"]) == 1 within 1e-9
+
+test "forward harmonic composition of degree 3 derives the sentence" [numbers=float64] =
+    expect derivations(sentence=["fh3f", "fh3g", "fh3h"]) == 1 within 1e-9
+
+test "forward harmonic composition of degree 4 is not a rule" [numbers=float64] =
+    expect derivations(sentence=["fh4f", "fh4g", "fh4h"]) == 0 within 1e-9
+
+test "backward harmonic composition of degree 1 derives the sentence" [numbers=float64] =
+    expect derivations(sentence=["bh1h", "bh1g", "bh1f"]) == 1 within 1e-9
+
+test "backward harmonic composition of degree 2 derives the sentence" [numbers=float64] =
+    expect derivations(sentence=["bh2h", "bh2g", "bh2f"]) == 1 within 1e-9
+
+test "backward harmonic composition of degree 3 derives the sentence" [numbers=float64] =
+    expect derivations(sentence=["bh3h", "bh3g", "bh3f"]) == 1 within 1e-9
+
+test "backward harmonic composition of degree 4 is not a rule" [numbers=float64] =
+    expect derivations(sentence=["bh4h", "bh4g", "bh4f"]) == 0 within 1e-9
+
+test "forward crossed composition of degree 1 derives the sentence" [numbers=float64] =
+    expect derivations(sentence=["fc1f", "fc1g", "fc1h"]) == 1 within 1e-9
+
+test "forward crossed composition of degree 2 derives the sentence" [numbers=float64] =
+    expect derivations(sentence=["fc2f", "fc2g", "fc2h"]) == 1 within 1e-9
+
+test "forward crossed composition of degree 3 derives the sentence" [numbers=float64] =
+    expect derivations(sentence=["fc3f", "fc3g", "fc3h"]) == 1 within 1e-9
+
+test "forward crossed composition of degree 4 is not a rule" [numbers=float64] =
+    expect derivations(sentence=["fc4f", "fc4g", "fc4h"]) == 0 within 1e-9
+
+test "backward crossed composition of degree 1 derives the sentence" [numbers=float64] =
+    expect derivations(sentence=["bc1h", "bc1g", "bc1f"]) == 1 within 1e-9
+
+test "backward crossed composition of degree 2 derives the sentence" [numbers=float64] =
+    expect derivations(sentence=["bc2h", "bc2g", "bc2f"]) == 1 within 1e-9
+
+test "backward crossed composition of degree 3 derives the sentence" [numbers=float64] =
+    expect derivations(sentence=["bc3h", "bc3g", "bc3f"]) == 1 within 1e-9
+
+test "backward crossed composition of degree 4 is not a rule" [numbers=float64] =
+    expect derivations(sentence=["bc4h", "bc4g", "bc4f"]) == 0 within 1e-9

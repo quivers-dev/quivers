@@ -304,7 +304,8 @@ and $\mathsf{scan}(e) : A^T \to H$ returns $h_T$. With `outputs=all` it returns 
 $(h_1, \dots, h_T) \in H^T$, a sequence along the same axis, so that a second scan can run over it.
 With `reverse=true` the recursion runs $h_t = e(x_t, h_{t+1})$ from $h_{T+1} = \mathit{init}$, returns
 $h_1$, and still indexes the trajectory by input position. The initial state is zeros, a learned
-vector, or a binding of the enclosing program (`init=h0`).
+vector, or an input label (`init=h0`), which each application of the scan binds to a value of the
+applying program (`apply run_all [h0 = start]`).
 
 For a stochastic cell, the density of a whole trajectory is
 $\sum_t \log p(h_t \mid x_t, h_{t-1})$, the joint of the states. The density of the final state alone

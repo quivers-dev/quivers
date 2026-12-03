@@ -379,9 +379,8 @@ The runtime class is
 [`LearnedFunction`](../api/continuous/deterministic.md#quivers.continuous.deterministic.LearnedFunction).
 A linear Gaussian [state-space model](https://en.wikipedia.org/wiki/State-space_representation)
 draws each state around a learned function of the previous state and the input. The
-cell `step` below reads the noise scales `q` and `r`, which the calling program `ssm`
-draws before the scan, since a program cell reads the bindings its caller makes
-before the scan:
+cell `step` below reads the noise scales `q` and `r` as input labels, which the calling
+program `ssm` draws and binds at the apply step, `apply run_all [q, r]`:
 
 ```qvr
 object Driver : Real 2
@@ -403,7 +402,7 @@ define run_all = scan(step)
 program ssm : Driver -> State
     let q <- sample HalfNormal(scale=1.0)
     let r <- sample HalfNormal(scale=1.0)
-    let last <- apply run_all
+    let last <- apply run_all [q, r]
     return last
 
 export ssm
@@ -437,7 +436,7 @@ morphism positions : Model -> Model [role=function, param_source=positions(64)]
   codomain is its domain. Neither network takes `activation` or `output`, and both
   refuse `weights=latent`, so their weights are point estimates.
 - **Sequences, not rows.** A program calls a sequence function in a `let` on a table
-  `Tensor[Real]([T, d])`: the output of a scan with `outputs=all`, a `let`
+  `Real[Fin T, Fin d]`: the output of a scan with `outputs=all`, a `let`
   computed from one, or a table given as data. The value is a table of the same length.
   `T` is read from the data, so one program handles sequences of any length, up to `N`
   for a position table. A sequence function cannot be a link of a chain or the cell of
@@ -520,9 +519,11 @@ evaluates [@eisner2005compiling]. The body gives the item constructors and the r
 gives the semiring, the goal, and the evaluation bounds:
 
 ```qvr
+import std.semiring
+
 object Term : FinSet 16
 
-deduction CCG : Term -> Term [semiring=LogProb, start=S, depth=6]
+deduction CCG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6, tolerance=0.0]
     atoms NP, S, N, VP, PP, Fwd, Bwd, span
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)
@@ -540,7 +541,10 @@ deduction CCG : Term -> Term [semiring=LogProb, start=S, depth=6]
   comma-separated premises. A trailing `#[learnable]` pragma gives the rule a learnable
   weight, one for each distinct binding of its category variables and shared across
   chart positions, so a rule whose variables are all positions has one weight.
-- **`semiring=`** selects `LogProb`, `Viterbi`, `Boolean`, or `Counting`. A learned
+- **The semiring** is the header parameter `deduction G[S = std.semiring.X]`, naming
+  `LogProb`, `Viterbi`, `Boolean`, `Counting`, `Tropical`, or `Godel`
+  ([semirings](../reference/qvr/semirings.md)); without one a deduction runs in
+  `LogProb`. A learned
   rule weight is a log weight, so it enters the chart as it is under `LogProb` and
   `Viterbi`, whose elements are log weights
   ([`ChartSemiring.log_weights`](../api/stochastic/semiring.md#quivers.stochastic.semiring.ChartSemiring.log_weights)),
@@ -577,9 +581,11 @@ one of three ways:
 | `[axioms=some_morphism]` in the option block | a declared morphism from the input to weighted items |
 
 ```qvr
+import std.semiring
+
 object Term : FinSet 16
 
-deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=4]
+deduction PCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=4]
     atoms S, NP, VP, Det, N, V, span, the, cat, sleeps
     rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S) #[learnable]
     rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP) #[learnable]
@@ -601,10 +607,12 @@ queries:
 
 <!-- compile: cumulative -->
 ```qvr
+import std.semiring
+
 object Term : FinSet 16
 object Weight : Real 1
 
-deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=4]
+deduction PCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=4]
     atoms S, NP, VP, Det, N, V, span, the, cat, sleeps
     rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S) #[learnable]
     rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP) #[learnable]
@@ -793,8 +801,9 @@ $$
 so $h_t$ is the state after reading $x_t$.
 
 - **Initial state.** $h_{\mathrm{init}}$ is zeros by default, a learned vector with
-  `init=learned`, or, for a scan inside a program, a value the program binds before
-  the scan (`init=h0`).
+  `init=learned`, or, for a scan inside a program, the input label `h0` of `init=h0`,
+  which the apply step running the scan binds to a value of the program
+  (`apply run_all [h0 = start]`).
 - **Output.** `outputs=last` (the default) returns $h_{T-1}$, and `outputs=all` returns
   the sequence $h_0, \dots, h_{T-1}$.
 - **Direction.** `reverse=true` visits the positions from last to first,
@@ -807,10 +816,13 @@ so $h_t$ is the state after reading $x_t$.
   a [learned function](#function) (`[role=function]`, a deterministic recurrence with
   no site), or a program (`program cell(x, h) : A * H -> H`). Inside a program a scan's
   step runs once per position. A kernel cell is drawn at the scan's binding, with sites
-  `h@0`, `h@1`, ..., for `let h <- sample scan(cell)`. A program cell reads the bindings its
-  caller makes before the scan, its sites are addressed `s@0`, `s@1`, ..., and an
-  `observe` in the cell scores one observation per position. The
-  [scans reference](../reference/qvr/probabilistic-programs.md#scans) states the rules.
+  `h@0`, `h@1`, ..., for `let h <- sample scan(cell)`. A name a program cell reads
+  without binding it is an input label, which the apply step binds to a name of its
+  program, `apply run_all [W = weights]`, or by the pun `[W]` to the name spelled
+  like it. The cell's sites are addressed `s@0`, `s@1`, ..., and an `observe` in the
+  cell scores one observation per position. The
+  [scans reference](../reference/qvr/probabilistic-programs.md#scans) states the rules,
+  including [input labels](../reference/qvr/probabilistic-programs.md#input-labels).
 
 Scans stack. Each scan but the last returns every state with `outputs=all`, and the
 next one reads that sequence one state per position:
@@ -893,13 +905,14 @@ program hmm : Symbol -> StartProbs
     let start <- sample Dirichlet(concentration=1.0) [over=State]
     let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
     let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    let path <- apply chain
+    let path <- apply chain [transition, emission, start]
     return start
 
 export hmm
 ```
 
-`start` is the distribution of the state before the first position,
+`start` is the distribution of the state before the first position, and the cell reads
+`transition` and `emission` as input labels, all three bound by the apply step;
 `transition[z_prev]` moves the chain, and the block scores each position's symbol at
 the new state. The chain adds its log marginal likelihood to the joint under the name
 `path`, which holds no state and is not read again. The cell's `let` steps may read
@@ -959,11 +972,19 @@ export g
 
 `define` binds a morphism expression at the top level of a module:
 
-<!-- compile: false -->
 ```qvr
+object X : FinSet 2
+object Y : FinSet 3
+object Z : FinSet 2
+object W : FinSet 4
+
+morphism f : X -> Y
+morphism g : Y -> Z
+morphism h : Z -> W
+
 define fg = f >> g
 define par = f @ g
-define marg = fg.marginalize(Y)
+define marg = par.marginalize(Y)
 define composed = f >> g >> h
 ```
 
@@ -1035,23 +1056,47 @@ written in QVR (`[implementation=authored]`, each clause a `=>` body that may
 [effects and handlers](../reference/qvr/effects-and-handlers.md), and
 [computations](../reference/qvr/computations.md) specify these forms.
 
-## Tree and graph autoencoders: `signature`, `encoder`, `decoder`, `loss` {#structural-compression-signature-encoder-decoder-loss}
+## Tree and graph autoencoders: `syntax`, `encoder`, `decoder`, `loss` {#structural-compression-signature-encoder-decoder-loss}
 
-These four declarations define autoencoders over terms. A `signature` declares sorts
-and constructors, an `encoder` folds a term into a vector with one learnable function
+These four declarations define autoencoders over terms. A `syntax` declares sorts
+and constructors, with the variables each argument binds, an `encoder` folds a term into a vector with one learnable function
 per constructor, a `decoder` defines a distribution over terms given a vector, and a
 `loss` attaches a training objective to part of the module.
 [Signatures and Encoders](structural-compression-signatures-and-encoders.md) and
-[Decoders and Losses](structural-compression-decoders-and-losses.md) describe them.
+[Decoders and Losses](structural-compression-decoders-and-losses.md) describe them. A
+`syntax` may also state equations between its terms, and a `judgment` declares a relation
+over them, such as a typing relation
+([Object languages](../reference/qvr/object-languages.md)).
 
 ## Export
 
-`export` names a morphism or program as an output of the compiled module. A module
-may have several `export` declarations, and each is compiled into its own output:
+A declaration is private to its file unless it is exported, either by writing `export` before it
+or by naming it in an `export` statement. Exported declarations are what other files see when they
+[import](../reference/qvr/modules.md) this one. A file that is compiled or run directly sees all of
+its own declarations, exported or not.
 
-<!-- compile: false -->
+Among the exports, the first that is a morphism or a program is the compiled module's primary
+output, and every later morphism or program export is reachable by name on the compiled object:
+
 ```qvr
+object A : FinSet 2
+object B : FinSet 3
+object R : Real 1
+
+morphism f : A -> B
+morphism g : B -> A
+
+define fg = f >> g
+
+program my_prog : A -> R
+    let x <- sample Normal(loc=0.0, scale=1.0)
+    return x
+
 export f
 export fg
 export my_prog
 ```
+
+The same exports can be written on the declarations themselves, `export morphism f : A -> B` or
+`export program my_prog : ...`. A name spelled like a declaration keyword is exported in
+parentheses, `export (encoder)`.

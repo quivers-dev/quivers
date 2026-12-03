@@ -5,7 +5,7 @@ A *parameter source* is the rule, a table or a network, that turns a
 input into the family's parameters, such as a location and a positive scale for a Normal response
 ([core families](../../guides/continuous-families.md#hand-written-core-families)). For a morphism
 declared `~ Family` over a continuous domain, a `ParamSource` computes the parameters of the
-corresponding Markov kernel, separately from the draw made with them. Any nonlinear dependence on
+corresponding [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel), separately from the draw made with them. Any nonlinear dependence on
 the input thus lives in the parameter source.
 
 `LinearSource` contains one `nn.Linear`. `MLPSource` is a multilayer
@@ -27,12 +27,14 @@ their nonlinearity.
 The hidden widths come either from the option's arguments or from
 `hidden_dim`, one width per hidden layer:
 
-<!-- compile: false -->
 ```qvr
-morphism f : X -> Y [param_source=mlp] ~ Normal                      # (64, 64)
-morphism f : X -> Y [param_source=mlp(64, 32)] ~ Normal              # (64, 32)
-morphism f : X -> Y [param_source=mlp, hidden_dim=[64, 32]] ~ Normal # (64, 32)
-morphism f : X -> Y [param_source=mlp, hidden_dim=64] ~ Normal       # (64,)
+object X : Real 3
+object Y : Real 2
+
+morphism f1 : X -> Y [param_source=mlp] ~ Normal                      # (64, 64)
+morphism f2 : X -> Y [param_source=mlp(64, 32)] ~ Normal              # (64, 32)
+morphism f3 : X -> Y [param_source=mlp, hidden_dim=[64, 32]] ~ Normal # (64, 32)
+morphism f4 : X -> Y [param_source=mlp, hidden_dim=64] ~ Normal       # (64,)
 ```
 
 A width given to a source with no hidden layers to apply it to is an

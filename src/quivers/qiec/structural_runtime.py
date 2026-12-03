@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
-from functools import cached_property, lru_cache
-from graphlib import TopologicalSorter
-from itertools import product
+from functools import cached_property
 from types import MappingProxyType
 from typing import cast
+from weakref import WeakKeyDictionary
+
 import didactic.api as dx
 import torch
 
-from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.qiec.builtins import compute_handler
 from quivers.qiec.canonical import (
@@ -25,7 +24,6 @@ from quivers.qiec.deduction_outcomes import validate_outcome_key
 from quivers.qiec.effects import EffectRef, HandlerDef
 from quivers.qiec.evaluator import (
     ClauseContext,
-    Evaluator,
     RuntimeAttachments,
     RuntimeConstructor,
     RuntimeHandler,
@@ -36,49 +34,24 @@ from quivers.qiec.execution import (
     RuntimeValidator,
     run_named,
 )
-from quivers.qiec.identifiers import ConstructorId, TypeId
+from quivers.qiec.identifiers import TypeId
 from quivers.qiec.module import NamedEffectInstance, QiecModule
 from quivers.qiec.numbers import host_index
-from quivers.qiec.rules import (
-    Derivation,
-    RulePresentation,
-    closed_derivation_value,
-    presentation_of,
-    term_derivation,
-)
-from quivers.qiec.structured_sampleables import FiniteSampleable, _check_finite_point
-from quivers.qiec.terms import Return
+from quivers.qiec.names import member_name
+from quivers.qiec.structured_sampleables import FiniteSampleable
 from quivers.qiec.types import REAL, TypeApplication, TypeExpr
-from quivers.structural import (
-    EMPTY_CONTEXT,
-    Decoder,
-    Encoder,
-    Signature,
-    Term,
-    TermArg,
-    make_term,
+from quivers.structural import Decoder, Encoder, Signature, Term, TermArg
+from quivers.structural.losses import LossRegistry
+from quivers.structural.families import (
+    SignatureFamilies,
+    SignatureFamilyError,
+    signature_families,
 )
 
 
 type _DecoderLayout = tuple[
     Signature, int, tuple[tuple[str, tuple[tuple[type, TermArg], ...]], ...]
 ]
-
-
-def _finite_term_name(signature: str, sort: str) -> str:
-    """Name the complete decoder's nominal value family.
-
-    Parameters
-    ----------
-    signature, sort
-        The structural signature and object sort.
-
-    Returns
-    -------
-    str
-        A qualified name distinct from the opaque structural term family.
-    """
-    return f"{signature}__{sort}Value"
 
 
 def _decoder_layout(decoder: Decoder) -> _DecoderLayout:
@@ -101,77 +74,17 @@ def _decoder_layout(decoder: Decoder) -> _DecoderLayout:
     return decoder.signature, decoder.depth, vocabularies
 
 
-@lru_cache(maxsize=128)
-def _qualified_structural_presentation(signature: Signature) -> RulePresentation:
-    """Qualify a shared term presentation's source names by its signature.
-
-    Parameters
-    ----------
-    signature
-        The structural signature whose families the source module imports.
-
-    Returns
-    -------
-    RulePresentation
-        The original rule and family identities with qualified names.
-    """
-    original = presentation_of(signature)
-    prefix = f"{signature.name}__"
-    return original.with_(
-        judgments=tuple(
-            item.with_(name=_finite_term_name(signature.name, item.name))
-            for item in original.judgments
-        ),
-        rules=tuple(item.with_(name=prefix + item.name) for item in original.rules),
-    )
-
-
-def _decoder_presentation(
-    signature: Signature, sort: str, *, qualified: bool
-) -> RulePresentation:
-    """Require a first-order structural presentation at the chosen sort.
-
-    Parameters
-    ----------
-    signature, sort
-        The decoder's structural signature and root object sort.
-    qualified
-        Whether the source names carry the signature's prefix.
-
-    Returns
-    -------
-    RulePresentation
-        The structural signature's shared checked declaration.
-
-    Raises
-    ------
-    ValueError
-        If the decoder uses a binding signature or names a non-object sort.
-    """
-    if signature.binders:
-        raise ValueError("finite decoder support requires a first-order signature")
-    root = signature.sorts.get(sort)
-    if root is None or root.kind != "object":
-        raise ValueError(f"decoder support sort {sort!r} is not an object sort")
-    return (
-        _qualified_structural_presentation(signature)
-        if qualified
-        else presentation_of(signature)
-    )
-
-
-@dataclass(frozen=True)
-class _PreparedDecoderSupport:
+class PreparedDecoderSupport(ValueModel):
     """Static candidates, kept independently of a live neural decoder.
 
     Parameters
     ----------
-    sort, element
-        The structural sort and its nominal checked type.
+    sort
+        The structural sort.
     max_candidates
         The bound used to prepare this support.
-    presentation
-        The shared checked term declarations.
+    families
+        The signature's families, whose root family the points inhabit.
     candidates
         Pairs of typed run-time values and their source structural terms.
     layout
@@ -179,11 +92,21 @@ class _PreparedDecoderSupport:
     """
 
     sort: str
-    element: TypeApplication
     max_candidates: int
-    presentation: RulePresentation
-    candidates: tuple[tuple[RuntimeConstructor, Term], ...]
-    layout: _DecoderLayout
+    families: SignatureFamilies = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    candidates: tuple = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    layout: tuple = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    @property
+    def element(self) -> TypeApplication:
+        """The type of a point.
+
+        Returns
+        -------
+        TypeApplication
+            The family of the support's sort.
+        """
+        return self.families.type_of(self.sort)
 
     def distribution(self, decoder: Decoder, code: torch.Tensor) -> FiniteSampleable:
         """Score this support with the decoder at the current invocation.
@@ -229,17 +152,19 @@ class _PreparedDecoderSupport:
             element=self.element,
             values=values,
             log_weights=masses,
-            registry=self.presentation.registry,
+            registry=self.families.registry,
         )
 
 
 class FiniteDecoderSupport(QiecModel):
     """A decoder restricted to an explicit finite set of closed terms.
 
-    The candidates are checked once against the decoder's structural signature
-    and represented by constructors of its ordinary QIEC rule presentation.
-    Repeated identical candidates name the same term. Only first-order term
-    signatures with a closed discrete QIEC carrier are supported.
+    The candidates are values of the signature's sort family in a module
+    (see `quivers.structural.families`), so a draw from the law is an
+    ordinary family value that computations analyze by cases. Repeated
+    identical candidates name the same term. Only first-order term
+    signatures are supported, since a closed candidate of a binding
+    signature would need variables in its scopes.
 
     Parameters
     ----------
@@ -253,15 +178,16 @@ class FiniteDecoderSupport(QiecModel):
     max_candidates
         A positive bound on the number of supplied entries, checked before
         validating terms. Exceeding the bound refuses the entire support.
-    qualified
-        Use the signature-qualified names of the source-level term carrier.
+    module
+        The module whose families the candidates are values of; the
+        signature's own name when empty.
     """
 
     decoder: Decoder = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     sort: str
     candidates: tuple[Term, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     max_candidates: int
-    qualified: bool = False
+    module: str = ""
 
     @dx.model_validator()
     def _validate_support(self) -> None:
@@ -270,11 +196,8 @@ class FiniteDecoderSupport(QiecModel):
         Raises
         ------
         ValueError
-            If the set is empty or the bound does not admit all entries.
-        KernelError
-            If the selected carrier is outside the finite sampleable domain.
-        RuleError
-            If one term does not inhabit the declared structural signature.
+            If the set is empty, the bound does not admit all entries, the
+            signature binds variables, or the sort is not an object sort.
         """
         if type(self.max_candidates) is not int or self.max_candidates < 1:
             raise ValueError(
@@ -284,43 +207,37 @@ class FiniteDecoderSupport(QiecModel):
             raise ValueError(
                 f"decoder support must have from 1 to {self.max_candidates} candidate entries"
             )
+        if not self.decoder.signature.is_first_order():
+            raise ValueError("finite decoder support requires a first-order signature")
         _ = self._prepared
 
     @cached_property
-    def _prepared(self) -> _PreparedDecoderSupport:
-        """The checked topology, code-independent and reusable between fits.
+    def families(self) -> SignatureFamilies:
+        """The families the candidates are values of.
 
         Returns
         -------
-        _PreparedDecoderSupport
-            Typed points and their static declaration, holding no live decoder.
+        SignatureFamilies
+            The signature's families in the support's module.
         """
-        return _PreparedDecoderSupport(
-            sort=self.sort,
-            element=self.element,
-            max_candidates=self.max_candidates,
-            presentation=self.presentation,
-            candidates=self._checked_candidates,
-            layout=_decoder_layout(self.decoder),
-        )
+        signature = self.decoder.signature
+        return signature_families(signature, self.module or signature.name)
 
     @cached_property
-    def presentation(self) -> RulePresentation:
-        """The shared typed rule presentation, for the consuming module.
+    def _prepared(self) -> PreparedDecoderSupport:
+        """The checked support, code-independent and reusable between fits.
 
         Returns
         -------
-        RulePresentation
-            The declaration of the candidate terms' nominal families.
-
-        Raises
-        ------
-        ValueError
-            If the decoder uses a binding signature or the sort is not an
-            object sort in its signature.
+        PreparedDecoderSupport
+            Typed points and their static declaration, holding no live decoder.
         """
-        return _decoder_presentation(
-            self.decoder.signature, self.sort, qualified=self.qualified
+        return PreparedDecoderSupport(
+            sort=self.sort,
+            max_candidates=self.max_candidates,
+            families=self.families,
+            candidates=self._checked_candidates,
+            layout=_decoder_layout(self.decoder),
         )
 
     @classmethod
@@ -330,69 +247,54 @@ class FiniteDecoderSupport(QiecModel):
         *,
         sort: str,
         max_candidates: int,
-        qualified: bool = False,
+        module: str = "",
     ) -> FiniteDecoderSupport:
         """Prepare the complete support of a productive depth-bounded decoder.
 
-            Every constructor the decoder can choose at a reachable sort and
-            depth must be productive. Data leaves range over their decoder
-            vocabulary, which must be finite, nonempty and free of duplicates.
-            The support is counted up to the declared limit before making terms.
+        Parameters
+        ----------
+        decoder
+            The first-order decoder and its depth bound.
+        sort
+            The root object sort to expand.
+        max_candidates
+            The most terms to materialize. It must be positive.
+        module
+            The module whose families the candidates are values of.
 
-            Parameters
-            ----------
-            decoder
-                The first-order decoder and its depth bound.
-            sort
-                The root object sort to expand.
-            max_candidates
-                The most terms to materialize. It must be positive.
-        qualified
-            Whether to qualify the names of the shared term declarations.
+        Returns
+        -------
+        FiniteDecoderSupport
+            Every term admitted by the given structural decoder at this root.
+            When its local distributions are valid, its normalized law
+            agrees with the original decoder.
 
-            Returns
-            -------
-            FiniteDecoderSupport
-                Every term admitted by the given structural decoder at this root.
-                When its local distributions are valid, its normalized law
-                agrees with the original decoder.
-
-            Raises
-            ------
-            ValueError
-                If a reachable branch is unproductive, the domain is unsupported,
-                or the number of terms exceeds the bound.
+        Raises
+        ------
+        ValueError
+            If a reachable branch is unproductive, the domain is unsupported,
+            or the number of terms exceeds the bound.
         """
-        _decoder_presentation(decoder.signature, sort, qualified=qualified)
-        if type(max_candidates) is not int or max_candidates < 1:
-            raise ValueError(
-                "a finite decoder support needs a positive candidate bound"
-            )
+        if not decoder.signature.is_first_order():
+            raise ValueError("finite decoder support requires a first-order signature")
         return cls(
             decoder=decoder,
-            candidates=_complete_decoder_terms(decoder, sort, max_candidates),
+            candidates=decoder.complete_support(sort, max_candidates),
             sort=sort,
             max_candidates=max_candidates,
-            qualified=qualified,
+            module=module,
         )
 
-    @cached_property
+    @property
     def element(self) -> TypeApplication:
         """The nominal QIEC type of a point of this support.
 
         Returns
         -------
         TypeApplication
-            The closed family for the selected structural sort.
+            The family of the selected structural sort.
         """
-        families, _ = self.presentation.declarations()
-        name = (
-            _finite_term_name(self.decoder.signature.name, self.sort)
-            if self.qualified
-            else self.sort
-        )
-        family = next(item for item in families if item.name == name)
-        return TypeApplication(constructor=family.type_constructor)
+        return self.families.type_of(self.sort)
 
     @cached_property
     def _checked_candidates(self) -> tuple[tuple[RuntimeConstructor, Term], ...]:
@@ -406,23 +308,18 @@ class FiniteDecoderSupport(QiecModel):
         Raises
         ------
         ValueError
-            If a candidate has a different sort.
+            If a candidate is not a closed term of the support's sort.
         """
-        validate_outcome_key(self.element, self.presentation.registry)
-        evaluator = Evaluator()
+        validate_outcome_key(self.element, self.families.registry)
         candidates: dict[RuntimeConstructor, Term] = {}
         for term in self.candidates:
-            derivation = term_derivation(self.decoder.signature, term).body
-            if not isinstance(derivation, Derivation):
-                raise ValueError("a finite decoder candidate must be a closed term")
-            value = closed_derivation_value(self.presentation, derivation)
-            if value.result_type != self.element:
+            try:
+                value = self.families.value(term, self.sort)
+            except SignatureFamilyError as error:
                 raise ValueError(
-                    f"a decoder candidate does not inhabit sort {self.sort!r}"
-                )
-            runtime = evaluator.evaluate(Return(value=value))
-            assert isinstance(runtime, RuntimeConstructor)
-            candidates.setdefault(runtime, term)
+                    f"a decoder candidate does not inhabit sort {self.sort!r}: {error}"
+                ) from error
+            candidates.setdefault(value, term)
         return tuple(candidates.items())
 
     def distribution(self, code: torch.Tensor) -> FiniteSampleable:
@@ -453,241 +350,49 @@ class FiniteDecoderSupport(QiecModel):
         return self._prepared.distribution(self.decoder, code)
 
 
-type _DecoderState = tuple[str, int]
+_PREPARED: WeakKeyDictionary[Decoder, dict[str, PreparedDecoderSupport]] = (
+    WeakKeyDictionary()
+)
+"""Each decoder's prepared complete support, by module, built once."""
 
 
-def _complete_decoder_terms(
-    decoder: Decoder, sort: str, limit: int
-) -> tuple[Term, ...]:
-    """Count all reachable structural alternatives before materializing terms.
+def prepared_support(decoder: Decoder, module: str) -> PreparedDecoderSupport:
+    """A bounded decoder's complete support as values of a module's families.
 
     Parameters
     ----------
     decoder
-        The first-order decoder with closed vocabularies.
-    sort
-        The root sort.
-    limit
-        The most terms the caller is willing to materialize.
+        A decoder whose declaration bounds its support; compilation records
+        the bound and the checked candidate terms on it.
+    module
+        The module whose families the points are values of.
 
     Returns
     -------
-    tuple of Term
-        The full root support, in constructor and vocabulary order.
+    PreparedDecoderSupport
+        The support, prepared once per decoder and module.
 
     Raises
     ------
-    ValueError
-        If a reachable branch can get stuck or the complete support is too large.
+    TypeError
+        If the decoder declares no bounded support.
     """
-    signature = decoder.signature
-    root = (sort, decoder.depth)
-    dependencies: TopologicalSorter[_DecoderState] = TopologicalSorter()
-    productions: dict[
-        _DecoderState, tuple[tuple[str, tuple[_DecoderState, ...]], ...]
-    ] = {}
-    leaves: dict[_DecoderState, tuple[TermArg, ...]] = {}
-    pending = [root]
-    while pending:
-        state = pending.pop()
-        if state in productions or state in leaves:
-            continue
-        current, depth = state
-        kind = signature.sorts[current].kind
-        if kind == "data":
-            words = tuple(decoder.data_vocab.get(current, ()))
-            if not words or len(set(words)) != len(words):
-                raise ValueError(
-                    f"reachable decoder data sort {current!r} needs a nonempty vocabulary "
-                    "without duplicates"
-                )
-            leaves[state] = words
-            dependencies.add(state)
-            continue
-        if kind != "object":
-            raise ValueError(
-                f"reachable decoder sort {current!r} needs a variable in an empty context"
-            )
-        try:
-            choices = decoder._object_candidates(EMPTY_CONTEXT, current, depth)
-        except RuntimeError as error:
-            raise ValueError(
-                f"decoder sort {current!r} at depth {depth}: {error}"
-            ) from error
-        rules = tuple(
-            (
-                name,
-                tuple(
-                    (child, -1 if signature.sorts[child].kind == "data" else depth - 1)
-                    for child in signature.constructors[name].domain
-                ),
-            )
-            for name in choices
-        )
-        children = tuple(child for _, child_states in rules for child in child_states)
-        productions[state] = rules
-        dependencies.add(state, *children)
-        pending.extend(children)
-
-    order = tuple(dependencies.static_order())
-    counts: dict[_DecoderState, int] = {}
-    overflow = limit + 1
-    for state in order:
-        if state in leaves:
-            counts[state] = min(overflow, len(leaves[state]))
-            continue
-        total = 0
-        for _, child_states in productions[state]:
-            ways = 1
-            for child in child_states:
-                ways = min(overflow, ways * counts[child])
-            total = min(overflow, total + ways)
-        counts[state] = total
-    if counts[root] > limit:
-        raise ValueError(
-            f"complete decoder support exceeds the {limit} candidate limit"
-        )
-
-    terms = dict(leaves)
-    for state in order:
-        if state in productions:
-            terms[state] = tuple(
-                make_term(name, *arguments)
-                for name, child_states in productions[state]
-                for arguments in product(*(terms[child] for child in child_states))
-            )
-    # Every production of the checked object sort above constructs a Term.
-    return cast(tuple[Term, ...], terms[root])
-
-
-@dataclass(frozen=True)
-class _StructuralTermLayout:
-    """The inverse of the shared presentation's first-order value encoding.
-
-    Parameters
-    ----------
-    element, presentation
-        The exact root carrier and the checked structural declarations.
-    constructors
-        The original constructor names and positional sorts, keyed by the
-        same nominal identities used by the qualified presentation.
-    """
-
-    element: TypeApplication
-    presentation: RulePresentation
-    constructors: Mapping[ConstructorId, tuple[str, tuple[str, ...]]]
-
-    def term(self, value: object) -> Term:
-        """Restore the source order of the two checked field partitions.
-
-        QIEC places the object premises before the scalar payload fields.
-        The signature fixes which source positions each partition occupies.
-        Both orders within a partition are preserved, so interleaving by
-        that signature is the inverse of value encoding. The argument for a
-        whole term follows by induction on its finite tree.
-
-        Parameters
-        ----------
-        value
-            A closed nominal QIEC value from this signature's root carrier.
-
-        Returns
-        -------
-        Term
-            The structural term consumed by the existing encoder.
-
-        Raises
-        ------
-        DistributionError
-            If a root or child constructor, static argument, or scalar
-            payload violates the checked declaration.
-        ValueError
-            If an index payload is negative.
-        """
-        _check_finite_point(value, self.element, self.presentation.registry)
-        assert isinstance(value, RuntimeConstructor)
-        pending = [(value, False)]
-        results: list[Term] = []
-        while pending:
-            current, entered = pending.pop()
-            name, layout = self.constructors[current.constructor]
-            premise_count = layout.count("object")
-            if not entered:
-                pending.append((current, True))
-                for child in reversed(current.fields[:premise_count]):
-                    assert isinstance(child, RuntimeConstructor)
-                    pending.append((child, False))
-                continue
-            children = iter(results[-premise_count:] if premise_count else ())
-            if premise_count:
-                del results[-premise_count:]
-            payload = iter(current.fields[premise_count:])
-            arguments: list[TermArg] = []
-            for kind in layout:
-                if kind == "object":
-                    arguments.append(next(children))
-                    continue
-                leaf = next(payload)
-                if isinstance(leaf, str):
-                    arguments.append(leaf)
-                else:
-                    literal = host_index(leaf, "a structural encoder's integer payload")
-                    if kind == "index" and literal < 0:
-                        raise ValueError(
-                            "a structural encoder's index payload cannot be negative"
-                        )
-                    arguments.append(literal)
-            results.append(Term(op=name, args=tuple(arguments)))
-        (result,) = results
-        return result
-
-
-@lru_cache(maxsize=128)
-def _structural_term_layout(
-    signature: Signature, element: TypeApplication
-) -> _StructuralTermLayout:
-    """Resolve a structural encoder's nominal term carrier once per signature.
-
-    Parameters
-    ----------
-    signature, element
-        The compiled source signature and the checked encoder argument type.
-
-    Returns
-    -------
-    _StructuralTermLayout
-        The checked inverse, independent of the live encoder weights.
-
-    Raises
-    ------
-    ValueError
-        If this carrier does not belong to the signature's first-order terms.
-    KernelError
-        If a reachable payload lacks the supported discrete representation.
-    """
-    if signature.binders:
-        raise ValueError("a typed structural encoder requires a first-order signature")
-    presentation = _qualified_structural_presentation(signature)
-    families, _ = presentation.declarations()
-    if not any(
-        element == TypeApplication(constructor=family.type_constructor)
-        for family in families
-    ):
-        raise ValueError(
-            "structural encoder term carrier differs from its checked signature"
-        )
-    validate_outcome_key(element, presentation.registry)
-    declarations = presentation_of(signature).rules
-    constructors = {
-        rule.id: (
-            rule.name,
-            tuple(
-                signature.sorts[sort].kind for sort in signature.domain_of(rule.name)
-            ),
-        )
-        for rule in declarations
-    }
-    return _StructuralTermLayout(element, presentation, MappingProxyType(constructors))
+    terms = decoder.support_terms
+    limit = decoder.support_limit
+    if terms is None or limit is None:
+        raise TypeError(f"decoder {decoder.name!r} declares no bounded support")
+    by_module = _PREPARED.setdefault(decoder, {})
+    known = by_module.get(module)
+    if known is None:
+        known = FiniteDecoderSupport(
+            decoder=decoder,
+            sort=decoder._resolve_sort(None),
+            candidates=terms,
+            max_candidates=limit,
+            module=module,
+        )._prepared
+        by_module[module] = known
+    return known
 
 
 def _tensor_value(type_: TypeExpr, value: object) -> bool:
@@ -729,8 +434,11 @@ class StructuralRuntimeProvider(QiecModel):
     runtimes
         The host handlers implementing the module's structural computations.
     term_types
-        Type identities whose host values are structural :class:`Term`
-        instances.
+        Type identities of signature sort families, with their families
+        and sorts; a value of one is a runtime constructor of the family.
+    graph_types
+        Type identities of graph families, whose host values are
+        structural :class:`Term` instances.
     name
         The provider name recorded in execution results and traces.
     """
@@ -738,7 +446,12 @@ class StructuralRuntimeProvider(QiecModel):
     runtimes: tuple[RuntimeHandler, ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
     )
-    term_types: frozenset[TypeId] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    term_types: Mapping[TypeId, tuple[SignatureFamilies, str]] = dx.field(
+        default=MappingProxyType({}), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    graph_types: frozenset[TypeId] = dx.field(
+        default=frozenset(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     name: str = "structural"
 
     def attach(self, module: QiecModule, attachments: RuntimeAttachments) -> None:
@@ -758,7 +471,7 @@ class StructuralRuntimeProvider(QiecModel):
             attachments.bind_handler(runtime)
 
     def validator_for(self, type_: TypeExpr) -> RuntimeValidator | None:
-        """Return the validator for structural terms and torch values.
+        """Return the validator for structural values and torch values.
 
         Parameters
         ----------
@@ -768,9 +481,9 @@ class StructuralRuntimeProvider(QiecModel):
         Returns
         -------
         RuntimeValidator | None
-            A predicate for scalar weights, structural terms, tensors, and
-            structural products, or ``None`` when the provider does not cover
-            ``type_``.
+            A predicate for scalar weights, family values, graphs, tensors,
+            and structural products, or ``None`` when the provider does not
+            cover ``type_``.
         """
 
         if type_ == REAL or type_ == LOG_WEIGHT:
@@ -780,7 +493,17 @@ class StructuralRuntimeProvider(QiecModel):
                 or isinstance(value, torch.Tensor)
                 and value.shape == ()
             )
-        if _is_term_type(type_, self.term_types):
+        if (
+            isinstance(type_, TypeApplication)
+            and type_.constructor.id in self.term_types
+        ):
+            return lambda value: (
+                isinstance(value, RuntimeConstructor) and value.result_type == type_
+            )
+        if (
+            isinstance(type_, TypeApplication)
+            and type_.constructor.id in self.graph_types
+        ):
             return lambda value: isinstance(value, Term)
         if tensor_shape(type_) is not None:
             return lambda value: _tensor_value(type_, value)
@@ -824,28 +547,66 @@ class StructuralRuntimeProvider(QiecModel):
         return None
 
 
-def _is_term_type(type_: TypeExpr, identities: frozenset[TypeId]) -> bool:
-    """Return whether a type is one of the module's structural families.
+def module_families(
+    module: QiecModule, program: quivers.program.Program
+) -> dict[TypeId, tuple[SignatureFamilies, str]]:
+    """The sort families of a compiled program's term signatures in a module.
 
     Parameters
     ----------
-    type_
-        The closed QIEC type to inspect.
-    identities
-        Type-constructor identities belonging to structural term families.
+    module
+        The checked module.
+    program
+        The compiled program, which holds the runtime signatures.
 
     Returns
     -------
-    bool
-        Whether ``type_`` applies one of those family constructors.
+    dict
+        Each family's type identity with its families and sort.
     """
+    found: dict[TypeId, tuple[SignatureFamilies, str]] = {}
+    declared = {family.type_constructor.id for family in module.families}
+    for signature in getattr(program, "syntaxes", {}).values():
+        if not isinstance(signature, Signature) or signature.is_graph():
+            continue
+        families = signature_families(signature, module.module)
+        for sort, family in families.families.items():
+            identity = family.type_constructor.id
+            if identity in declared:
+                found[identity] = (families, sort)
+    return found
 
-    return isinstance(type_, TypeApplication) and type_.constructor.id in identities
+
+def _graph_types(
+    module: QiecModule, program: quivers.program.Program
+) -> frozenset[TypeId]:
+    """The opaque families of a compiled program's graph signatures.
+
+    Parameters
+    ----------
+    module
+        The checked module.
+    program
+        The compiled program.
+
+    Returns
+    -------
+    frozenset of TypeId
+        Their type identities.
+    """
+    names = {
+        member_name(name, "Graph")
+        for name, signature in getattr(program, "syntaxes", {}).items()
+        if isinstance(signature, Signature) and signature.is_graph()
+    }
+    return frozenset(
+        family.type_constructor.id for family in module.families if family.name in names
+    )
 
 
 def _validator_for(
     type_: TypeExpr,
-    term_types: frozenset[TypeId],
+    provider: StructuralRuntimeProvider,
     *,
     decoder_law: bool = False,
 ) -> RuntimeValidator | None:
@@ -855,8 +616,8 @@ def _validator_for(
     ----------
     type_
         The closed QIEC type to validate at the host boundary.
-    term_types
-        Type identities whose host values are structural terms.
+    provider
+        A provider that knows the module's structural types.
     decoder_law
         Whether the requested operation returns a checked finite decoder law.
 
@@ -873,7 +634,6 @@ def _validator_for(
             return lambda value: (
                 isinstance(value, FiniteSampleable) and value.element == element
             )
-    provider = StructuralRuntimeProvider(runtimes=(), term_types=term_types)
     return provider.validator_for(type_)
 
 
@@ -915,6 +675,33 @@ def structural_handler_definition(
     )
 
 
+def _as_term(value: object, families: SignatureFamilies | None) -> Term:
+    """The structural term a family value stands for at the host boundary.
+
+    Parameters
+    ----------
+    value
+        A runtime value: a family constructor, or a graph term.
+    families
+        The families of the component's signature, ``None`` for a graph.
+
+    Returns
+    -------
+    Term
+        The structural term.
+
+    Raises
+    ------
+    TypeError
+        If the value is neither a family value nor a term.
+    """
+    if families is not None and isinstance(value, RuntimeConstructor):
+        return families.term(value)
+    if isinstance(value, Term):
+        return value
+    raise TypeError(f"a structural component received {type(value).__name__}")
+
+
 def _loss_value(
     program: quivers.program.Program, name: str, argument: object
 ) -> torch.Tensor:
@@ -935,7 +722,7 @@ def _loss_value(
         The weighted loss value, retaining its autograd graph.
     """
 
-    registry = program.losses
+    registry = cast(LossRegistry, program.losses)
     entry = next(item for item in registry.entries if item.name == name)
     environment = {"term": argument}
     value = entry.body(environment)
@@ -951,14 +738,21 @@ def _loss_value(
 
 def _component_function(
     program: quivers.program.Program,
+    module: QiecModule,
     instance: NamedEffectInstance,
 ) -> Callable[[object, ClauseContext], object]:
     """Resolve one structural instance to its compiled PyTorch operation.
+
+    Values of a signature's sort families cross into the component as
+    structural terms and come back as family values, through the codec of
+    `quivers.structural.families`.
 
     Parameters
     ----------
     program
         The compiled container supplying encoder, decoder, and loss objects.
+    module
+        The checked module, whose name the families' identities derive from.
     instance
         The QIEC effect instance whose source provenance names the component.
 
@@ -977,40 +771,75 @@ def _component_function(
     """
 
     path = instance.origin.structural_path
-    if len(path) < 4 or path[0] != "structural":
+    if len(path) < 5 or path[0] != "structural":
         raise ValueError(f"instance {instance.name!r} is not structural")
     role = str(path[1])
     name = str(path[2])
-    if role in {"encoder", "encoder-value"}:
-        encoder_name = (
-            name if role == "encoder" else name.removesuffix("__encode_value")
-        )
-        encoders = cast(Mapping[str, Callable[[object], object]], program.encoders)
-        encoder = encoders[encoder_name]
-        if role == "encoder":
-            return lambda argument, _context: encoder(argument)
-        signatures = getattr(program, "signatures", {})
-        carrier = instance.entry.effect.arguments[0]
-        signature = signatures.get(path[4]) if len(path) == 5 else None
-        if not isinstance(signature, Signature) or not isinstance(
-            carrier, TypeApplication
-        ):
-            raise TypeError("a typed structural encoder needs its checked signature")
-        if isinstance(encoder, Encoder) and encoder.signature != signature:
-            raise TypeError("the live structural encoder has a different signature")
-        layout = _structural_term_layout(signature, carrier)
-        return lambda argument, _context: encoder(layout.term(argument))
+    owner = str(path[4])
+
+    def families_of(signature: Signature) -> SignatureFamilies | None:
+        """The families of a component's signature, ``None`` for a graph.
+
+        Parameters
+        ----------
+        signature
+            The signature.
+
+        Returns
+        -------
+        SignatureFamilies or None
+            Its families in this module.
+        """
+        if signature.is_graph():
+            return None
+        return signature_families(signature, module.module)
+
+    if role == "encoder":
+        encoders = cast(Mapping[str, Encoder], program.encoders)
+        encoder = encoders[owner]
+        families = families_of(encoder.signature)
+        return lambda argument, _context: encoder(_as_term(argument, families))
     if role == "decoder":
-        decoder = program.decoders[name]
-        return lambda argument, _context: decoder(argument)
+        decoder = cast(Mapping[str, Decoder], program.decoders)[owner]
+        families = families_of(decoder.signature)
+        root = decoder._resolve_sort(None)
+
+        def decode(argument: object, _context: ClauseContext) -> object:
+            """Sample a term and return it as a family value.
+
+            Parameters
+            ----------
+            argument
+                The code.
+            _context
+                The enclosing clause context, unused.
+
+            Returns
+            -------
+            object
+                The decoded value.
+
+            Raises
+            ------
+            TypeError
+                If the code is not a tensor.
+            """
+            if not isinstance(argument, torch.Tensor):
+                raise TypeError(f"decoder {owner!r} takes a tensor code")
+            term = decoder(argument)
+            if families is None:
+                return term
+            return families.value(term, root)
+
+        return decode
     if role == "decoder-law":
-        decoder = program.decoders[name.removesuffix("__law")]
-        support = getattr(decoder, "_qiec_finite_support", None)
-        expected = sampled_element(instance.entry.effect.arguments[1])
-        if (
-            not isinstance(support, _PreparedDecoderSupport)
-            or support.element != expected
-        ):
+        decoder = cast(Mapping[str, Decoder], program.decoders)[owner]
+        support = prepared_support(decoder, module.module)
+        law_type = instance.entry.effect.arguments[1]
+        if not isinstance(law_type, TypeApplication):
+            raise TypeError(f"decoder law {owner!r} is not a checked law type")
+        expected = sampled_element(law_type)
+        if support.element != expected:
             raise TypeError(
                 f"decoder {decoder.name!r} has no complete support of the checked type"
             )
@@ -1023,7 +852,7 @@ def _component_function(
             argument
                 The embedding and the limit recorded in the checked module.
             context
-                The invocation holding the producer’s exact ownership assertion.
+                The invocation holding the producer's exact ownership assertion.
 
             Returns
             -------
@@ -1061,8 +890,8 @@ def _component_function(
 
         return law
     if role == "decoder-nll":
-        decoder_name = name.removesuffix("__nll")
-        decoder = program.decoders[decoder_name]
+        decoder = cast(Mapping[str, Decoder], program.decoders)[owner]
+        families = families_of(decoder.signature)
 
         def nll(argument: object, _context: ClauseContext) -> torch.Tensor:
             """Score one observed term and code as negative log likelihood.
@@ -1089,11 +918,21 @@ def _component_function(
             if not isinstance(argument, tuple) or len(argument) != 2:
                 raise TypeError("decoder negative log likelihood takes (term, code)")
             term, code = argument
-            return -decoder.log_prob(term, code)
+            if not isinstance(code, torch.Tensor):
+                raise TypeError("decoder negative log likelihood takes a tensor code")
+            return -decoder.log_prob(_as_term(term, families), code)
 
         return nll
     if role == "loss":
-        return lambda argument, _context: _loss_value(program, name, argument)
+        signatures = [
+            s
+            for s in getattr(program, "syntaxes", {}).values()
+            if isinstance(s, Signature)
+        ]
+        families = families_of(signatures[0]) if signatures else None
+        return lambda argument, _context: _loss_value(
+            program, name, _as_term(argument, families)
+        )
     raise ValueError(f"unknown structural component role {role!r}")
 
 
@@ -1122,10 +961,10 @@ def structural_runtime_provider(
         If a structural component returns a type with no host validator.
     """
 
-    term_types = frozenset(
-        family.type_constructor.id
-        for family in module.families
-        if family.name.endswith("__Term")
+    types = StructuralRuntimeProvider(
+        runtimes=(),
+        term_types=MappingProxyType(module_families(module, program)),
+        graph_types=_graph_types(module, program),
     )
     runtimes: list[RuntimeHandler] = []
     for instance in module.instances:
@@ -1136,7 +975,7 @@ def structural_runtime_provider(
         component_name = str(instance.origin.structural_path[2])
         validator = _validator_for(
             result_type,
-            term_types,
+            types,
             decoder_law=instance.origin.structural_path[1] == "decoder-law",
         )
         if validator is None:
@@ -1145,7 +984,7 @@ def structural_runtime_provider(
                 f"{result_type!r}"
             )
         runtime = compute_handler(
-            _component_function(program, instance),
+            _component_function(program, module, instance),
             effect=instance.entry.effect,
             result_validator=validator,
             answer_type=result_type,
@@ -1160,7 +999,7 @@ def structural_runtime_provider(
             )
         )
         runtimes.append(runtime)
-    return StructuralRuntimeProvider(runtimes=tuple(runtimes), term_types=term_types)
+    return types.with_(runtimes=tuple(runtimes))
 
 
 def structural_runtime_configuration(
@@ -1189,6 +1028,83 @@ def structural_runtime_configuration(
     )
 
 
+def host_arguments(
+    module: QiecModule,
+    program: quivers.program.Program,
+    name: str,
+    arguments: Sequence[object],
+) -> tuple[object, ...]:
+    """Read structural terms given to a computation as family values.
+
+    A value of a signature's sort family is a structural `Term` at the
+    host boundary; each argument whose parameter is such a family and which
+    is given as a term is converted to the family's runtime value.
+
+    Parameters
+    ----------
+    module
+        The checked module.
+    program
+        The compiled program.
+    name
+        The computation's name.
+    arguments
+        Its host arguments.
+
+    Returns
+    -------
+    tuple
+        The arguments, terms converted.
+    """
+    computation = next((c for c in module.computations if c.name == name), None)
+    if computation is None:
+        return tuple(arguments)
+    families = module_families(module, program)
+    converted: list[object] = []
+    for parameter, argument in zip(computation.parameters, arguments):
+        found = (
+            families.get(parameter.type.constructor.id)
+            if isinstance(parameter.type, TypeApplication)
+            else None
+        )
+        if found is not None and isinstance(argument, Term):
+            converted.append(found[0].value(argument, found[1]))
+        else:
+            converted.append(argument)
+    converted.extend(arguments[len(converted) :])
+    return tuple(converted)
+
+
+def host_result(
+    module: QiecModule, program: quivers.program.Program, value: object
+) -> object:
+    """Read a family value returned to the host as a structural term.
+
+    Parameters
+    ----------
+    module
+        The checked module.
+    program
+        The compiled program.
+    value
+        A returned value.
+
+    Returns
+    -------
+    object
+        The structural term when the value belongs to a signature family,
+        the value unchanged otherwise.
+    """
+    if not isinstance(value, RuntimeConstructor) or not isinstance(
+        value.result_type, TypeApplication
+    ):
+        return value
+    found = module_families(module, program).get(value.result_type.constructor.id)
+    if found is None:
+        return value
+    return found[0].term(value)
+
+
 def run_structural(
     module: QiecModule,
     program: quivers.program.Program,
@@ -1198,6 +1114,9 @@ def run_structural(
     fuel: int | None = None,
 ) -> ExecutionResult:
     """Run a structural computation through the compiled PyTorch attachments.
+
+    Structural terms given for a family parameter are converted to family
+    values; the result keeps the machine's representation.
 
     Parameters
     ----------
@@ -1240,7 +1159,7 @@ def run_structural(
     return run_named(
         module,
         computation.name,
-        tuple(arguments),
+        host_arguments(module, program, name, arguments),
         runtime=structural_runtime_configuration(module, program),
         fuel=fuel,
     )
@@ -1248,7 +1167,12 @@ def run_structural(
 
 __all__ = [
     "FiniteDecoderSupport",
+    "PreparedDecoderSupport",
     "StructuralRuntimeProvider",
+    "host_arguments",
+    "host_result",
+    "module_families",
+    "prepared_support",
     "run_structural",
     "structural_handler_definition",
     "structural_runtime_configuration",

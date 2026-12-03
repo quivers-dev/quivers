@@ -176,7 +176,7 @@ def test_deduction_builder_renders_rule_lines():
     from quivers.cli.repl_browse import _children_for_deduction
 
     s = ReplSession()
-    s.load_file("docs/examples/source/ccg.qvr")
+    s.load_file("tests/fixtures/qvr/ccg_rules.qvr")
     assert s._compiler is not None
     ded = s._compiler.deductions["CCG"]
     head, children = _children_for_deduction("CCG", ded)
@@ -323,7 +323,7 @@ def test_browse_includes_program_and_nested_steps(lda_session):
 
 def test_browse_for_ccg_shows_deduction_rules():
     s = ReplSession()
-    s.load_file("docs/examples/source/ccg.qvr")
+    s.load_file("tests/fixtures/qvr/ccg_rules.qvr")
     body = s.browse().body
     assert "deductions:" in body
     assert "fwd_app :" in body
@@ -411,6 +411,107 @@ def test_real_textual_app_executes_qiec_run_end_to_end(tmp_path: Path) -> None:
     asyncio.run(exercise())
 
 
+def test_real_textual_app_exposes_reindexed_ccg_bindings() -> None:
+    from textual.widgets import TextArea, Tree
+
+    from quivers.cli.repl_complete import all_completions
+    from quivers.cli.repl_tui import _build_tui_app
+
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "docs/reference/qvr/source/reindexed_question.qvr"
+    )
+    source = path.read_text()
+    header = next(
+        line for line in source.splitlines() if line.startswith("index map Sem")
+    )
+    forward_clause = next(
+        line.strip() for line in source.splitlines() if line.lstrip().startswith("Fwd(")
+    )
+    session = ReplSession()
+    assert session.load_file(path).ok
+    assert session.env_kinds()["Sem"] == "function"
+    assert header in session.browse("index_maps").body
+    assert session.type_of("Sem").body == header
+    candidates = {item.text: item for item in all_completions(session, "Se")}
+    assert candidates["Sem"].detail == header
+    generated = {
+        "Ty": ("indices", "index Ty", "type"),
+        "Bound": ("families", "family Bound", "type"),
+        "Term": ("families", "family Term", "type"),
+        "V0": ("patterns", "pattern V0 = Here", "function"),
+        "V1": ("patterns", "pattern V1 = There(Here)", "function"),
+        "V2": ("patterns", "pattern V2 = There(There(Here))", "function"),
+    }
+    env = session.env
+    kinds = session.env_kinds()
+    for name, (group, declaration, kind) in generated.items():
+        assert name in env
+        assert kinds[name] == kind
+        assert declaration in session.browse(group).body
+        info = session.dispatch(f":info {name}")
+        assert info.ok
+        assert declaration in info.body
+        assert f"-- generated at {path}:" in info.body
+        assert any(
+            item.text == name and item.kind == kind
+            for item in all_completions(session, name[:-1])
+        )
+    assert "Extend(Ty, Ty)" in session.info("Ty").body
+    assert "constructor There" in session.info("Bound").body
+    assert "constructor App" in session.info("Term").body
+
+    async def exercise() -> None:
+        app = _build_tui_app(session)
+        async with app.run_test(size=(120, 40)) as pilot:  # type: ignore[attr-defined]
+            tree = app.query_one("#env", Tree)  # type: ignore[attr-defined]
+            group = next(
+                node
+                for node in tree.root.children
+                if str(node.label) == "qiec index maps"
+            )
+            assert [(child.data, str(child.label)) for child in group.children] == [
+                ("Sem", header)
+            ]
+            groups = {str(node.label): node for node in tree.root.children}
+            for name, (group_name, declaration, _) in generated.items():
+                group = groups[f"qiec {group_name}"]
+                child = next(child for child in group.children if child.data == name)
+                assert str(child.label).startswith(declaration)
+            input_widget = app.query_one("#input", TextArea)  # type: ignore[attr-defined]
+            assert input_widget.language == "qvr"
+            input_widget.text = source
+            await pilot.pause()
+            for fragment, spelling, role in (
+                ("index map Sem", "Sem", "function"),
+                ("reindex=Sem", "reindex", "attribute"),
+                ("mapped=semantic_type", "mapped", "attribute"),
+                ("mapped=semantic_type", "semantic_type", "variable.parameter"),
+                ("entry=jo_word", "jo_word", "label"),
+            ):
+                row, line = next(
+                    (row, line)
+                    for row, line in enumerate(source.splitlines())
+                    if fragment in line
+                )
+                col = line.index(spelling)
+                assert (col, col + len(spelling), role) in input_widget._highlights[row]  # noqa: SLF001
+                assert input_widget._theme.get_highlight(role) is not None  # noqa: SLF001
+            input_widget.text = ":info Se"
+            input_widget.move_cursor((0, len(input_widget.text)))
+            await pilot.press("tab")
+            assert input_widget.text == ":info Sem"
+            input_widget.text = ":info V"
+            input_widget.move_cursor((0, len(input_widget.text)))
+            await pilot.press("tab")
+            assert input_widget.text == ":info V0"
+            await pilot.press("tab")
+            assert input_widget.text == ":info V1"
+
+    asyncio.run(exercise())
+    assert forward_clause in session.info("Sem").body
+
+
 # ---------------------------------------------------------------------------
 # Scope-tree population
 # ---------------------------------------------------------------------------
@@ -469,7 +570,7 @@ def test_scope_tree_nested_steps_carry_scope_paths(lda_session):
 
 def test_scope_tree_deduction_rules_carry_paths():
     s = ReplSession()
-    s.load_file("docs/examples/source/ccg.qvr")
+    s.load_file("tests/fixtures/qvr/ccg_rules.qvr")
     root = _build_fake_tree(s)
     entries = list(_walk_paths(root))
     paths = {e[2] for e in entries if isinstance(e[2], str)}
@@ -574,7 +675,7 @@ def test_symbolic_model_tree_exposes_declared_data():
     s = ReplSession()
     result = s.dispatch("""object Row : FinSet _
 object Out : Real 1
-program p(x : Tensor[Real]([Row])) : Row -> Out
+program p(x : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
@@ -584,4 +685,4 @@ export p
     assert result.ok, result.diagnostics
     paths = {path: label for _, label, path in _walk_paths(_build_fake_tree(s)) if path}
     assert paths["Row"] == "object Row : FinSet _"
-    assert paths["p::x"] == "x : Tensor[Real]([Row])"
+    assert paths["p::x"] == "x : Real[Fin Row]"

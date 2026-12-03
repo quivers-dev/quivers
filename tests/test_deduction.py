@@ -18,6 +18,8 @@ import textwrap
 import pytest
 import torch
 
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.modules import interpret_source
 from quivers.continuous import Draw, Score
 from quivers.dsl.compiler import CompileError, Compiler
 from quivers.dsl.parser import parse
@@ -33,7 +35,7 @@ from quivers.inference import MCMC, NUTSKernel
 _AB_SOURCE = """
 object Term : FinSet 16
 
-deduction AB : Term -> Term [semiring=LogProb, start=S, depth=6]
+deduction AB : Term -> Term [start=S, depth=6]
     atoms S, NP, N, Fwd, Bwd, span, the, dog, runs
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]
@@ -184,34 +186,28 @@ def test_nuts_program_is_well_shaped():
 def test_binders_alpha_rename_lexicon_lfs():
     """A ``binders`` block + bound-variable pre-pass should let
     lexicon LFs use lambda terms with un-declared variable names;
-    each occurrence becomes a fresh canonical symbol."""
+    each bound variable is renamed to the canonical name of its de
+    Bruijn level, so alpha-equivalent forms are one term."""
     src = """
     object Term : FinSet 4
-    deduction LamTest : Term -> Term [semiring=LogProb, start=S]
+    deduction LamTest : Term -> Term [start=S]
         atoms NP, S, Bwd, span, App, Var, bark, walk
         binders Lam
         rule bwd_app : span(I, K, Y, A), span(K, J, Bwd(X, Y), F) |- span(I, J, X, App(F, A))
         lexicon
             "barks" : Bwd(S, NP) = Lam(x, App(bark, Var(x)))
-            "walks" : Bwd(S, NP) = Lam(x, App(walk, Var(x)))
+            "yaps" : Bwd(S, NP) = Lam(y, App(bark, Var(y)))
+            "walks" : Bwd(S, NP) = Lam(x, Lam(y, App(walk, Var(x))))
     """
     mod = parse(textwrap.dedent(src))
     prog = Compiler(mod).compile()
     ded = prog.deductions["LamTest"]
-    items = list(ded(["barks", "walks"]).chart.items())
-    lfs = [it[4] for it in (k for k, _ in items)]
-    # Each lexicon entry's bound var should be a *distinct*
-    # canonical name despite both using ``x`` in source.
-    canon_per_lex = []
-    for lf in lfs:
-        # lf is ("Lam", ("var", canon),
-        #        ("App", ..., ("Var", ("var", canon))))
-        assert lf[0] == "Lam"
-        assert lf[1][0] == "var"
-        canon_per_lex.append(lf[1][1])
-    assert canon_per_lex[0] != canon_per_lex[1], (
-        f"binders failed to alpha-rename: both entries got {canon_per_lex[0]!r}"
-    )
+    items = {k[1]: k[4] for k, _ in ded(["barks", "yaps", "walks"]).chart.items()}
+    barks, yaps, walks = (items[i] for i in (0, 1, 2))
+    assert barks == yaps, "alpha-equivalent forms must be one term"
+    assert barks[1] == ("var", "#v0")
+    assert walks[1] == ("var", "#v0") and walks[2][1] == ("var", "#v1")
+    assert walks[2][2][2] == ("Var", ("var", "#v0"))
 
 
 def test_compose_chains_deduction_systems():
@@ -219,11 +215,11 @@ def test_compose_chains_deduction_systems():
     chart contains items from both factors when invoked."""
     src = """
     object Term : FinSet 4
-    deduction D1 : Term -> Term [semiring=LogProb, start=S]
+    deduction D1 : Term -> Term [start=S, tolerance=0.0]
         atoms tok
         rule trivial : tok |- tok
 
-    deduction D2 : Term -> Term [semiring=LogProb, start=S]
+    deduction D2 : Term -> Term [start=S, tolerance=0.0]
         atoms tok2
         rule trivial2 : tok2 |- tok2
     """
@@ -293,16 +289,18 @@ def test_subst_capture_avoiding():
 def test_rule_pattern_matches_nullary_lf_constant():
     """A declared constant has one encoding in lexicon LFs and rules."""
     src = """
+    import std.semiring
+
     object Term : FinSet 8
 
-    deduction NullaryLF : Term -> Term [semiring=Boolean, start=Accepted]
+    deduction NullaryLF[S = std.semiring.Boolean] : Term -> Term [start=Accepted]
         atoms S, Accepted, span, Claim, forall_t, App, Var, dog_p
         binders Lam
         rule accept : span(I, J, S, Claim(forall_t, P)) |- Accepted
         lexicon
             "every-dog" : S = Claim(forall_t, Lam(x, App(dog_p, Var(x))))
     """
-    prog = Compiler(parse(textwrap.dedent(src))).compile()
+    prog = Compiler(interpret_source(textwrap.dedent(src)).module).compile()
     ded = prog.deductions["NullaryLF"]
 
     axioms = list(ded.axiom_injector(["every-dog"]))
@@ -330,27 +328,40 @@ def test_rule_pattern_matches_nullary_lf_constant():
 def test_deduction_term_tags_are_reserved(block: str, tag: str):
     """Users cannot declare constructors that collide with leaf tags."""
     src = f"""
+    import std.semiring
+
     object Term : FinSet 4
-    deduction Reserved : Term -> Term [semiring=Boolean, start=S]
+    deduction Reserved[S = std.semiring.Boolean] : Term -> Term [start=S]
         {block}
     """
     with pytest.raises(CompileError, match=rf"{tag!r}.*reserved"):
-        Compiler(parse(textwrap.dedent(src))).compile()
+        Compiler(interpret_source(textwrap.dedent(src)).module).compile()
 
 
 def test_lexicon_rejects_out_of_scope_bound_name():
     """A binder name used outside its lexical scope is not a constant."""
     src = """
     object Term : FinSet 4
-    deduction Scope : Term -> Term [semiring=Boolean, start=S]
+    deduction Scope : Term -> Term [start=S]
         atoms S, span, App, Var, dog_p
         binders Lam
         lexicon
             "scoped"   : S = Lam(x, App(dog_p, Var(x)))
             "unscoped" : S = App(dog_p, Var(x))
     """
-    with pytest.raises(CompileError, match="unbound variable 'x'"):
+    with pytest.raises(QiecDiagnosticError) as refused:
         Compiler(parse(textwrap.dedent(src))).compile()
+    assert refused.value.code == "qiec-program"
+    assert "logical form names 'x', which is neither an atom nor bound" in (
+        refused.value.message
+    )
+    assert (refused.value.line, refused.value.column) == (8, 40)
+    # Bound in its own scope, the same name is accepted.
+    bound = src.replace(
+        '"unscoped" : S = App(dog_p, Var(x))',
+        '"unscoped" : S = Lam(x, App(dog_p, Var(x)))',
+    )
+    Compiler(parse(textwrap.dedent(bound))).compile()
 
 
 def test_montague_nli_lambda_lfs_load():
@@ -465,3 +476,42 @@ def test_lambda_body_occurrence_matches_its_binder():
             f"lambda binds {bound!r} but its body references {occurrence!r}; "
             f"the occurrence is unbound"
         )
+
+
+def test_subst_is_capture_avoiding_on_level_canonical_terms():
+    """Substitution under a deduction's binders shadows, renames apart, and
+    returns a level-canonical term."""
+    from quivers.dsl.compiler._deduction_terms import substitute
+
+    binders = frozenset({"Lam"})
+
+    def var(level):
+        return ("var", f"#v{level}")
+
+    def lam(level, body):
+        return ("Lam", var(level), body)
+
+    def app(f, a):
+        return ("App", f, a)
+
+    # (\x. \y. y x) applied to (\u. \v. v u), then to b: every lexical
+    # form uses the same level names, so a naive replacement of the
+    # second redex's variable would capture the inner `v` of the argument.
+    outer = lam(0, lam(1, app(var(1), var(0))))
+    argument = lam(0, lam(1, app(var(1), var(0))))
+    body = outer[2]
+    first = substitute(body, var(0), argument, binders)
+    assert first == lam(0, app(var(0), lam(1, lam(2, app(var(2), var(1))))))
+    second = substitute(first[2], first[1], ("atom", "b"), binders)
+    assert second == app(("atom", "b"), lam(0, lam(1, app(var(1), var(0)))))
+    # A binder of the substituted name shadows it.
+    shadowed = app(var(0), lam(0, var(0)))
+    assert substitute(shadowed, var(0), ("atom", "c"), binders) == app(
+        ("atom", "c"), lam(0, var(0))
+    )
+    # A binder whose variable is free in the value is renamed apart.
+    open_value = ("Pred", ("var", "#v1"))
+    captured = lam(1, app(var(2), var(1)))
+    result = substitute(captured, var(2), open_value, binders)
+    assert result[0] == "Lam" and result[1] != ("var", "#v1")
+    assert result[2] == ("App", open_value, result[1])

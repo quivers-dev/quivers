@@ -80,8 +80,8 @@ def test_specialization_reaches_constructed_gadt_results() -> None:
         "    constructor Nil : Vec[A](Z)\n"
         "    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))\n\n"
         "define singleton[A : Type](value : A) : Vec[A](S(Z)) !{} =\n"
-        "    return construct Cons[A, Z](value, construct Nil[A]() as Vec[A](Z)) "
-        "as Vec[A](S(Z))\n"
+        "    return (Cons[A, Z](value, (Nil[A]() : Vec[A](Z))) "
+        ": Vec[A](S(Z)))\n"
     )
     statics = parse_static_arguments(module, "singleton", ("A=Int",))
     result = run_named(module, "singleton", (7,), static_arguments=statics)

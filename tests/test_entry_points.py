@@ -130,7 +130,7 @@ def test_entry_points_list_programs_and_computations() -> None:
     assert [parameter.name for parameter in program.parameters] == ["y"]
     assert program.parameters[0].role == "observation"
     assert program.sites == ("a",)
-    assert render_entry(program) == "program prog(y : Tensor[Real]([4])) : Real sites a"
+    assert render_entry(program) == "program prog(y : Real[Fin 4]) : Real sites a"
     noisy = compiler.entry("noisy")
     assert noisy.effects == ("random : Random", "score : Score")
     assert render_entry(compiler.entry("shift")) == (
@@ -233,7 +233,7 @@ def test_a_template_entry_takes_its_extent_as_a_static_argument() -> None:
     run = invoke_entry(module, "school_effects", (0.6,), static_arguments=("K=8",))
     assert isinstance(run.value, torch.Tensor)
     assert run.value.shape == (8,)
-    assert render_static(run.result.result_type) == "Tensor[Real]([8])"
+    assert render_static(run.result.result_type) == "Real[Fin 8]"
     assert run.log_joint is not None
     with pytest.raises(ExecutionFailure) as failure:
         invoke_entry(module, "school_effects", (0.6,))
@@ -264,7 +264,7 @@ def test_cli_lists_and_runs_entry_points(source_path: Path, capsys) -> None:
 
     assert run_main(_run_args(source_path, json=False)) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "program prog(y : Tensor[Real]([4])) : Real sites a"
+    assert lines[0] == "program prog(y : Real[Fin 4]) : Real sites a"
 
     args = _run_args(
         source_path,
@@ -334,7 +334,7 @@ def test_repl_run_matches_the_cli_and_python(source_path: Path) -> None:
     listing = session.dispatch(":run")
     assert listing.ok
     assert listing.body.splitlines()[0] == (
-        "program prog(y : Tensor[Real]([4])) : Real sites a"
+        "program prog(y : Real[Fin 4]) : Real sites a"
     )
     response = session.dispatch(
         f":run prog {json.dumps(list(DATA), separators=(',', ':'))} "

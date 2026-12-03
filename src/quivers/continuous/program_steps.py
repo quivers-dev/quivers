@@ -632,12 +632,14 @@ class Score(Step):
 class Call(Step):
     """Bind a name to what a sub-program returns, its steps run in place.
 
-    In source, ``let y <- p(a, b)`` with ``p`` a program. The callee's
-    steps run as steps of the caller: its parameters are bound to the
-    arguments, its sites are sites of the caller under their own labels,
-    and a name it reads without binding it is read from the caller's
-    bindings, else from the caller's host data. Nothing the callee binds
-    is visible to the caller apart from the value bound to ``name``.
+    The compiled runtime builds one for the call of a scan cell in the
+    cell's step program. The callee's steps run as steps of the caller:
+    its parameters are bound to the arguments, its sites are sites of the
+    caller under their own labels, and an input label it reads without
+    binding it is read from the step program's binding of that label,
+    which is the binding the scanning apply step names. Nothing the
+    callee binds is visible to the caller apart from the value bound to
+    ``name``.
 
     Attributes
     ----------
@@ -674,8 +676,9 @@ class Scan(Step):
     the site ``"s@n"``,
     which a trace records and an observation, a clamp, or a joint
     density addresses. A name the step program reads without binding
-    it is the enclosing program's binding of that name before the scan,
-    else host data.
+    it is one of its input labels, and ``bindings`` names the enclosing
+    program's binding or host data it reads; the step program sees no
+    other name of the enclosing program.
 
     Attributes
     ----------
@@ -700,6 +703,9 @@ class Scan(Step):
         value is the initial state (``scan(cell, init=h0)``), or
         ``None``. A scalar binding is the one entry of a one-wide state.
         At most one of ``initial`` and ``initial_from`` is set.
+    bindings : dict[str, str]
+        Each input label the step program reads, mapped to the name of
+        the enclosing program's binding (or host data) it reads there.
     outputs : Literal["last", "all"]
         ``"last"`` binds the state after the last position visited;
         ``"all"`` binds the state after every position, ``(batch,
@@ -720,6 +726,7 @@ class Scan(Step):
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     initial_from: str | None = None
+    bindings: dict[str, str] = {}
     outputs: Literal["last", "all"] = "last"
     reverse: bool = False
     kind: Literal["scan"] = "scan"

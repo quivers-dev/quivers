@@ -21,12 +21,12 @@ from quivers.qiec import (
 )
 from quivers.qiec.numbers import host_value
 
-IDENTITY = """define padded[n : Nat](x : Tensor[Real]([nat_add(n, 1)])) : Tensor[Real]([nat_add(1, n)]) !{} =
+IDENTITY = """define padded[n : Nat](x : Real[Fin nat_add(n, 1)]) : Real[Fin nat_add(1, n)] !{} =
     return x
 """
 PROGRAM = """object Out : Real 1
 object Row : FinSet 2
-program padded[n : Nat](x : Tensor[Real]([nat_add(n, 1)])) : Row -> Out
+program padded[n : Nat](x : Real[Fin nat_add(n, 1)]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     return b
 export padded
@@ -60,7 +60,7 @@ def test_scoped_sum_extent_is_inferred_consistently_by_native_and_reference_bind
     for width in (1, 4, 7):
         x = torch.ones(width)
         bound = model.bind({"x": x})
-        assert bound.schema.describe()["x"]["type"] == f"Tensor[Real]([{width}])"
+        assert bound.schema.describe()["x"]["type"] == f"Real[Fin {width}]"
         module = Compiler(parse(PROGRAM)).qiec_module
         result = run_program(
             module, "padded", data={"x": tuple(x.tolist())}, sites={"b": 0.5}
@@ -70,13 +70,13 @@ def test_scoped_sum_extent_is_inferred_consistently_by_native_and_reference_bind
         )
     zero = model.bind({"x": torch.ones(1)}, parameters={"n": 0})
     assert zero.schema.entry.telescope == ()
-    assert zero.schema.describe()["x"]["type"] == "Tensor[Real]([1])"
+    assert zero.schema.describe()["x"]["type"] == "Real[Fin 1]"
     categorical = PROGRAM.replace(": Row -> Out", ": n -> Out")
     with pytest.raises(CompileError, match="FinSet cardinality"):
         Model(categorical).bind({"x": torch.ones(1)}, parameters={"n": 0})
     plain_shape = PROGRAM.replace("nat_add(n, 1)", "n")
     empty = Model(plain_shape).bind({"x": torch.ones(0)}, parameters={"n": 0})
-    assert empty.schema.describe()["x"]["type"] == "Tensor[Real]([0])"
+    assert empty.schema.describe()["x"]["type"] == "Real[Fin 0]"
     with pytest.raises(
         (CompileError, ValueError), match="nonnegative|solution|inconsistent"
     ):
@@ -88,8 +88,8 @@ def test_scoped_sum_extent_is_inferred_consistently_by_native_and_reference_bind
 def test_two_equations_infer_distinct_scoped_extents_and_ambiguous_sum_stays_unbound():
     source = """object Out : Real 1
 program sums[n : Nat, m : Nat](
-    x : Tensor[Real]([nat_add(n, m)]),
-    z : Tensor[Real]([nat_add(n, nat_add(m, m))]),
+    x : Real[Fin nat_add(n, m)],
+    z : Real[Fin nat_add(n, nat_add(m, m))],
 ) : n -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     return b
@@ -98,12 +98,10 @@ export sums
     model = Model(source)
     bound = model.bind({"x": torch.ones(5), "z": torch.ones(8)})
     assert bound.schema.entry.telescope == ()
-    assert bound.schema.describe()["x"]["type"] == "Tensor[Real]([5])"
-    assert bound.schema.describe()["z"]["type"] == "Tensor[Real]([8])"
+    assert bound.schema.describe()["x"]["type"] == "Real[Fin 5]"
+    assert bound.schema.describe()["z"]["type"] == "Real[Fin 8]"
     # One shape alone cannot identify two unrelated extents.
-    ambiguous = source.replace(
-        "    z : Tensor[Real]([nat_add(n, nat_add(m, m))]),\n", ""
-    )
+    ambiguous = source.replace("    z : Real[Fin nat_add(n, nat_add(m, m))],\n", "")
     with pytest.raises(
         (CompileError, ValueError), match="extent|specializ|static|infer"
     ):
@@ -113,9 +111,9 @@ export sums
 @pytest.mark.parametrize(
     "header",
     [
-        "[n : Nat](x : Tensor[Real]([nat_add(n, 1, 2)]))",
-        "[n : Nat](x : Tensor[Real]([nat_add(m, 1)]))",
-        "[s : Shape](x : Tensor[Real]([nat_add(s, 1)]))",
+        "[n : Nat](x : Real[Fin nat_add(n, 1, 2)])",
+        "[n : Nat](x : Real[Fin nat_add(m, 1)])",
+        "[s : Shape](x : Real[Fin nat_add(s, 1)])",
     ],
 )
 def test_bad_arity_scope_and_sort_fail_at_source_checking(header):
@@ -130,7 +128,7 @@ def test_user_sort_constructor_named_nat_add_keeps_its_nominal_meaning():
 family Tagged(t : Tree) : Type
     constructor Token : Tagged(nat_add(Leaf, Leaf))
 define tag() : Tagged(nat_add(Leaf, Leaf)) !{} =
-    return construct Token() as Tagged(nat_add(Leaf, Leaf))
+    return (Token() : Tagged(nat_add(Leaf, Leaf)))
 """
     compiler = Compiler(parse(source))
     compiler.compile()
@@ -143,13 +141,13 @@ def test_global_inferred_finite_object_can_be_solved_from_an_affine_input_shape(
     source = """object Width : FinSet _
 object Row : FinSet 2
 object Out : Real 1
-program p(x : Tensor[Real]([nat_add(Width, 1)])) : Row -> Out
+program p(x : Real[Fin nat_add(Width, 1)]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     return b
 export p
 """
     bound = Model(source).bind({"x": torch.ones(4)})
-    assert bound.schema.describe()["x"]["type"] == "Tensor[Real]([4])"
+    assert bound.schema.describe()["x"]["type"] == "Real[Fin 4]"
     assert bound.schema.entry.telescope == ()
 
 

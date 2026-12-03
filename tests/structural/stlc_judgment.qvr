@@ -1,0 +1,35 @@
+syntax Lambda
+    sorts
+        Term : object
+        Type : object
+        Name : data
+    constructors
+        Base : Name -> Type
+        Arr : Type, Type -> Type
+        Prod : Type, Type -> Type
+        T : Type -> Type
+        Const : Name -> Term
+        Lam : (x : Term).Term -> Term
+        App : Term, Term -> Term
+        Pair : Term, Term -> Term
+        Fst : Term -> Term
+        Snd : Term -> Term
+        Ret : Term -> Term
+        Bind : Term, (x : Term).Term -> Term
+
+judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)
+    rule var : lookup(ctx, i, A) |- Ty(ctx, Term.var(i), A)
+    rule lam : Ty((ctx, x : A), M[x], B) |- Ty(ctx, Lam(x. M[x]), Arr(A, B))
+    rule app : Ty(ctx, F, Arr(A, B)), Ty(ctx, N, A) |- Ty(ctx, App(F, N), B)
+    rule pair : Ty(ctx, P, A), Ty(ctx, Q, B) |- Ty(ctx, Pair(P, Q), Prod(A, B))
+    rule fst : Ty(ctx, P, Prod(A, B)) |- Ty(ctx, Fst(P), A)
+    rule snd : Ty(ctx, P, Prod(A, B)) |- Ty(ctx, Snd(P), B)
+    rule ret : Ty(ctx, P, A) |- Ty(ctx, Ret(P), T(A))
+    rule bind : Ty(ctx, P, T(A)), Ty((ctx, x : A), K[x], T(B)) |- Ty(ctx, Bind(P, x. K[x]), T(B))
+    rule c : |- Ty(ctx, Const("c"), Base("o"))
+    rule d : |- Ty(ctx, Const("d"), Base("o"))
+    rule zero : |- Ty(ctx, Const("zero"), Base("nat"))
+    rule succ : |- Ty(ctx, Const("succ"), Arr(Base("nat"), Base("nat")))
+    rule f : |- Ty(ctx, Const("f"), Arr(Base("o"), T(Base("o"))))
+    rule g : |- Ty(ctx, Const("g"), Arr(Base("o"), Arr(Base("o"), Base("o"))))
+    rule id[a] : |- Ty(ctx, Const("id"), Arr(a, a))

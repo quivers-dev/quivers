@@ -14,6 +14,8 @@ The two halves share one term language, so the prover's items are literally the 
 ## QVR source
 
 ```qvr
+import std.semiring
+
 # Montague Grammar + Syllogistic Entailment
 #
 # Two-stage natural-language-inference architecture composed
@@ -65,7 +67,7 @@ object LogWeight : Real 1
 # Grammar deduction
 # ---------------------------------------------------------------------------
 
-deduction Montague : Term -> Term [semiring=LogProb, start=S, depth=12]
+deduction Montague[S = std.semiring.LogProb] : Term -> Term [start=S, depth=12]
     # Categories, the chart-item constructor ``span``, the LF
     # constructors (``App``, ``Var``, ``Every``, ``Some``), and the
     # predicate constants all live in ``atoms``.
@@ -125,7 +127,7 @@ deduction Montague : Term -> Term [semiring=LogProb, start=S, depth=12]
 # second premise rather than smuggling the assumption in. A caller
 # that wants the inference must provide that premise.
 
-deduction Prover : Term -> Term [semiring=LogProb, depth=12]
+deduction Prover[S = std.semiring.LogProb] : Term -> Term [depth=12, tolerance=0.0]
     atoms Claim, Every, Some, Nonempty, App, Var
     binders Lam
     # Barbara: every P is Q, every Q is R, thus every P is R.

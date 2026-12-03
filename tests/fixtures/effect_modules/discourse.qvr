@@ -1,0 +1,53 @@
+# A generic discourse model. It judges sentences against a world model and
+# reports a response through a readout, and it is written against two
+# effect interfaces: it does not know which world model or which readout an
+# experiment supplies.
+
+export family Sentence : Type
+    constructor Fact : Int -> Sentence
+    constructor Not : Sentence -> Sentence
+    constructor And : Sentence * Sentence -> Sentence
+
+export effect World
+    holds : Int -> Bool
+
+export effect Readout
+    respond : Bool -> Real
+
+export instance world : World
+
+export instance readout : Readout
+
+export define truth(s : Sentence) : Bool !{world} =
+    case s motive => Bool
+        Fact(n) =>
+            perform world.holds(n)
+        Not(p) =>
+            let b <- truth(p)
+            return not b
+        And(p, q) =>
+            let a <- truth(p)
+            let b <- truth(q)
+            return a && b
+
+export define judgment(s : Sentence) : Real !{world, readout} =
+    let t <- truth(s)
+    perform readout.respond(t)
+
+define read_twice() : Bool !{world} =
+    let first <- perform world.holds(3)
+    let second <- perform world.holds(3)
+    if first then
+        return second
+    else
+        if second then
+            return false
+        else
+            return true
+
+define agreed() : Bool !{} =
+    return true
+
+# Reading a fact twice gives agreeing answers, whatever world model an
+# experiment installs.
+effect_law stable_facts [instance=world, operations=[holds], left=read_twice, right=agreed]

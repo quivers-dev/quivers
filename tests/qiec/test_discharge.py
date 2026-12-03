@@ -29,7 +29,6 @@ from quivers.qiec import (
     Computation,
     DischargeObstacle,
     DischargedModule,
-    ExecutionFailure,
     Handle,
     If,
     InstanceAddress,
@@ -48,6 +47,8 @@ from quivers.qiec import (
     run_named,
     validate_module,
 )
+from quivers.qiec.evidence_passing import is_tail_resumptive
+from quivers.qiec.module import installed_handlers
 from quivers.qiec.serialization import dumps, loads
 from quivers.transpile import transpile
 from quivers.transpile._entry import _emit_target
@@ -947,7 +948,19 @@ def test_a_pure_clause_does_not_need_an_elided_callers_address(
     name = "report_pure_tail"
     assert discharged.obstacle(name) is None
     rewritten = _computation(discharged.module, name).body
-    assert not any(isinstance(item, Handle | Call) for item in _terms(rewritten))
+    assert not any(isinstance(item, Handle) for item in _terms(rewritten))
+    # The tail-resumptive clause is compiled by evidence passing: the callee
+    # is specialized to the evidence and called with an empty row.
+    (rewrite,) = (
+        item
+        for item in discharged.rewrites
+        if item.computation == _computation(module, name).id
+    )
+    assert rewrite.method == "evidence-passing"
+    calls = [item for item in _terms(rewritten) if isinstance(item, Call)]
+    assert calls and all(
+        call.callee in rewrite.companions and not call.effects.entries for call in calls
+    )
     (score,) = _effect_sites(_computation(module, name).body, "Score")
     expected = ((score, (("call", f"{name}#1"),), ()),)
     for checked in (module, discharged.module):
@@ -1403,6 +1416,25 @@ def test_a_retained_call_with_an_interleaved_omega_request_uses_the_reference(
 _RETURN_ADDRESS_SOURCE = """
 instance second_relay : Relay
 
+effect Cancel
+    stop : Real -> Real
+
+instance cancel : Cancel
+
+handler cut_short for Cancel : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    stop(v : Real) resumes 0 =>
+        return 10.0
+
+handler deferred_shots for Fork : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    split(v : Real) resumes omega =>
+        if v > 0.0 then
+            let first <- resume(v)
+            resume(10.0)
+        else
+            resume(v)
+
 handler return_score for Relay : Real -> Real [coverage=total, forwards=none, introduces=!{score}, implementation=authored]
     return x =>
         perform score.add(weight(x))
@@ -1426,13 +1458,17 @@ handler return_tap for Relay : Real -> Real [coverage=total, forwards=none, intr
     pass(v : Real) resumes 1 =>
         resume(v)
 
-handler tap_forks for Tap : Real -> Real [coverage=total, forwards=none, introduces=!{outside_branch, score}, implementation=authored]
+handler tap_forks for Tap : Real -> Real [coverage=total, forwards=none, introduces=!{outside_branch, score, cancel}, implementation=authored]
     return x =>
         return x
     echo(v : Real) resumes 1 =>
         let y <- perform outside_branch.split(v)
-        perform score.add(weight(y))
-        resume(y)
+        if y > 5.0 then
+            let gone <- perform cancel.stop(y)
+            resume(gone)
+        else
+            perform score.add(weight(y))
+            resume(y)
 
 define return_subject(x : Real) : Real !{score} =
     handle second_relay with return_score in
@@ -1485,14 +1521,15 @@ define one_return_tap(x : Real) : Real !{tap} =
         let y <- perform relay.pass(x)
         return y
 
-define deferred_omega_subject(x : Real) : Real !{outside_branch, score} =
+define deferred_omega_subject(x : Real) : Real !{outside_branch, score, cancel} =
     handle tap with tap_forks in
         one_return_tap(x)
 
 define deferred_omega_run(x : Real) : Real * LogWeight !{} =
     handle score with accumulate in
-        handle outside_branch with guarded_shots in
-            deferred_omega_subject(x)
+        handle cancel with cut_short in
+            handle outside_branch with deferred_shots in
+                deferred_omega_subject(x)
 """
 
 
@@ -1604,10 +1641,11 @@ def test_an_interleaved_omega_keeps_the_reference_for_a_deferred_clause_scope(
     expected = ((score, path, (0,)),)
     for checked in (module, discharged.module, round_trip):
         assert _request_addresses(checked, "deferred_omega_run", -1.0) == expected
-        with pytest.raises(
-            ExecutionFailure, match="a '1' resumption was invoked more than once"
-        ):
-            _request_addresses(checked, "deferred_omega_run", 1.0)
+        # The second shot reaches `cut_short` before the one-shot clause
+        # resumes, so the token is resumed once and the run answers 10.
+        assert _request_addresses(checked, "deferred_omega_run", 1.0) == (
+            (score, path, (0,)),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1950,9 +1988,21 @@ def test_an_obstacle_names_the_handler_and_the_clause(kind: str) -> None:
     assert obstacle.kind == kind
     assert reason in obstacle.reason
     result = discharge_module(module)
+    subject = _computation(module, "subject")
+    if all(
+        is_tail_resumptive(handler)
+        for handler in module.handlers
+        if handler.id in installed_handlers(subject.body)
+    ):
+        # Evidence passing needs no continuation, so a request it does not
+        # answer simply stays a request for the handlers outside.
+        assert result.obstacle("subject") is None
+        (rewrite,) = (row for row in result.rewrites if row.computation == subject.id)
+        assert rewrite.method == "evidence-passing"
+        return
     assert result.obstacle("subject") == obstacle
     # The computation is left as it is.
-    assert _computation(result.module, "subject") == _computation(module, "subject")
+    assert _computation(result.module, "subject") == subject
 
 
 def test_a_forwarded_request_an_outer_handler_answers_is_discharged() -> None:
@@ -1999,8 +2049,8 @@ define scored(out : Outcome) : Real !{} =
         return x + 1.0
 
 define subject(a : Real) : Real !{} =
-    let won <- scored(construct Won(a) as Outcome)
-    let lost <- scored(construct Lost() as Outcome)
+    let won <- scored((Won(a) : Outcome))
+    let lost <- scored((Lost() : Outcome))
     return won * 10.0 + lost
 """
     )
@@ -2033,8 +2083,8 @@ define flipped(out : Outcome) : Real !{} =
         return x + 1.0
 
 define subject(a : Real) : Real !{} =
-    let won <- flipped(construct Won(a) as Outcome)
-    let lost <- flipped(construct Lost() as Outcome)
+    let won <- flipped((Won(a) : Outcome))
+    let lost <- flipped((Lost() : Outcome))
     return won * 10.0 + lost
 """
     )
@@ -2079,10 +2129,10 @@ handler accumulate for Score : Real -> (Real * LogWeight) [coverage=total, imple
     add resumes 1
 
 define red(x : Real) : Mode !{} =
-    return construct Red(x) as Mode
+    return (Red(x) : Mode)
 
 define blue(x : Real) : Mode !{} =
-    return construct Blue(x) as Mode
+    return (Blue(x) : Mode)
 
 define selected(mode : Mode, s : Real) : Real !{adjust, score} =
     case mode motive => Real
@@ -2493,7 +2543,7 @@ handler winning for Play : Real -> Real [coverage=total, forwards=none, implemen
     return x =>
         return x
     play(v : Real) resumes 1 =>
-        resume(construct Won(v + 1.0) as Outcome)
+        resume((Won(v + 1.0) : Outcome))
 
 define points(out : Outcome) : Real !{ab} =
     case out motive => Real

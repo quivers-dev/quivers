@@ -11,6 +11,7 @@ import torch
 from quivers.continuous.tensor_backend import TensorBackend
 from quivers.dsl import Compiler, loads as load_source, parse
 from quivers.dsl.emit import module_to_source
+from quivers.dsl.modules import interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import (
     RANDOM_SAMPLE,
@@ -185,7 +186,7 @@ def test_reflection_requires_the_original_prefixed_proof_index():
     before = "meaning[a, b, Wrap(S), lex](child)"
     assert source.count(before) == 1
     erased = source.replace(before, "meaning[a, b, S, lex](child)")
-    with pytest.raises(QiecDiagnosticError, match="expected Prefix__SpanProof"):
+    with pytest.raises(QiecDiagnosticError, match="expected Prefix.SpanProof"):
         load_source(erased)
 
 
@@ -199,7 +200,7 @@ def _prefold_source() -> str:
         .replace("    rule unprefix = preserve", "    rule unprefix = close_meaning")
         .replace(
             "define preserve",
-            """define close_meaning[a : Nat, b : Nat](child : Prefix__SpanProof(a, b, Wrap(S), lex)) : Real !{random} =
+            """define close_meaning[a : Nat, b : Nat](child : Prefix.SpanProof(a, b, Wrap(S), lex)) : Real !{random} =
     handle cell with read_env(0.25) in
         meaning[a, b, Wrap(S), lex](child)
 
@@ -215,7 +216,7 @@ define preserve""",
 def test_authored_prefold_raw_child_matches_the_explicit_scoped_fixture():
     printed = module_to_source(parse(_prefold_source()))
     assert module_to_source(parse(printed)) == printed
-    authored = Compiler(parse(printed))
+    authored = Compiler(interpret_source(printed).module)
     module = loads(dumps(authored.qiec_module))
     assert isinstance(module, QiecModule)
     (binding,) = authored._closed_interpretations

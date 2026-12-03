@@ -87,14 +87,15 @@ def test_same_value_distinguishes_actual_ranked_and_ordinary_artifacts(monkeypat
             artifact=bytearray(ranked),
         )
 
-    # Frozen source and ordinary receipt from exact pre-feature source.
+    # Pin the checked source from before ranked emission.
     assert sha256(dumps(plan.bundle.module).encode()).hexdigest() == (
-        "3b7cfceab16ead1f177385ea2f3c9a1980c5ef8c44ee3eaffac38072d55c61e9"
+        "5bca2d56f93606b5ab56e5bf68b178b2ddb876c8f90ef655c2e7cebd09960510"
     )
     receipt = plan.target_evidence("pyro")
     assert receipt.artifact_digest == sha256(ordinary).hexdigest()
+    # The receipt covers the whole Pyro artifact, including mask routing.
     assert sha256(dumps(receipt).encode()).hexdigest() == (
-        "9cf4855bd57167e7fd4b5fac1ce3ad4b63f0c2d0e7306221bafac3c2e80a2d82"
+        "3cdcdb5d65ff57ac444791e7f26529be2b52bf7fcc2ed48bd49c4b00d51db92c"
     )
 
 

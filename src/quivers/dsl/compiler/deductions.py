@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Hashable
-from typing import Never, cast
+from collections.abc import Callable, Hashable, Mapping
+from functools import partial
+from typing import cast
 
 import didactic.api as dx
 import torch
@@ -17,6 +18,7 @@ from quivers.dsl.ast_nodes import (
     LexiconCategoryFixed,
     LexiconCategoryRestricted,
     LexiconCategoryWildcard,
+    ObjectExpr,
     TypeName,
 )
 from quivers.dsl.ast_nodes import (
@@ -41,7 +43,14 @@ from quivers.dsl.ast_nodes import (
     LexiconEntry as _LexiconEntryAst,
 )
 from quivers.dsl.ast_nodes._shared import OptionName as _OptionName
+from quivers.dsl.deduction_schemata import (
+    SHARED_OPTION,
+    family_parameter_key,
+    shared_weight_key,
+)
 from quivers.dsl.compiler._deduction_positions import (
+    pattern_arguments,
+    pattern_symbol,
     position_slots,
 )
 from quivers.dsl.compiler._deduction_productions import (
@@ -51,11 +60,13 @@ from quivers.dsl.compiler._deduction_productions import (
 )
 from quivers.dsl.compiler._deduction_terms import (
     LET_BOUND_VARIABLES_KEY,
+    LET_BINDERS_KEY,
     LET_CONSTRUCTORS_KEY,
     RESERVED_TERM_TAGS,
     TERM_ATOM_TAG,
     TERM_LEAF_TAGS,
     atom_term,
+    canonical,
     variable_name,
     variable_term,
 )
@@ -67,12 +78,15 @@ from quivers.dsl.compiler._options import (
     get_option_int,
     get_option_name,
 )
+from quivers.structural.binding import level_name
 from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.compiler.programs import _ProgramsMixin
 from quivers.stochastic.agenda import (
     Bindings,
     DeductionSystem,
     InferenceRule,
+    Item,
+    Pattern,
     Wildcard,
     cky_agenda,
     depth_first_agenda,
@@ -84,28 +98,41 @@ from quivers.stochastic.productions import (
     ProductionKey,
     ProductionWeights,
 )
-from quivers.stochastic.semiring import (
-    BOOLEAN as SEMIRING_BOOLEAN,
-)
-from quivers.stochastic.semiring import (
-    COUNTING as SEMIRING_COUNTING,
-)
-from quivers.stochastic.semiring import (
-    LOG_PROB as SEMIRING_LOG_PROB,
-)
-from quivers.stochastic.semiring import (
-    VITERBI as SEMIRING_VITERBI,
+from quivers.stochastic.semiring import chart_semiring
+from quivers.dsl.semirings.instances import (
+    LOG_SEMIRING,
+    SemiringError,
+    declared_instances,
+    deduction_semiring,
 )
 from quivers.dsl.compiler._lexicon_files import load_lexicon_tsv
+from quivers.dsl.compiler._deduction_reveal import generated_items, lexical_reveal
+from quivers.dsl.compiler._deduction_operations import (
+    ChartGrounds,
+    ItemValues,
+    rule_computed_weight,
+    rule_guard,
+    with_fixed,
+)
+from quivers.dsl.ast_nodes.plans import AgendaPlan
+from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
+from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import FamilyId
+from quivers.qiec.module import QiecModule
 from quivers.qiec.kinds import NAT, IndexBinder
-from quivers.qiec.rules import ComputedRuleWeight
+from quivers.qiec.rules import ComputedRuleWeight, Judgment
+from quivers.qiec.types import IndexConstructor, IndexLiteral, IndexTerm, IndexVariable
 from quivers.dsl.compiler._deduction_presentation import (
+    TERM_ITEM,
+    DeductionPresentation,
     DeductionPresentationError,
+    DeductionRule,
+    category_term,
     chart_category,
     deduction_guard_names,
     deduction_presentation,
 )
+from quivers.qiec.names import member_name
 
 
 # Category-side pattern carried by a lexicon entry: either a
@@ -139,9 +166,10 @@ type LexiconEntry = tuple[str, LexiconPattern, LexiconLF, bool]
 #
 # * Deduction blocks read the ``semiring``, the ``axioms`` source,
 #   the ``start`` goal symbol, the ``depth`` bound, the Kleene-star
-#   ``tolerance``, the agenda ``max_iterations``, and the attached
-#   item ``signature`` / ``encoder``, and whether the weights are
-#   normalized per left-hand side (``normalize``). Native proof
+#   ``tolerance``, the agenda ``max_iterations``, the item embedding
+#   (``signature`` naming a ``syntax`` declaration, and ``encoder``),
+#   and whether the weights are normalized per left-hand side
+#   (``normalize``). Native proof
 #   queries read the optional unfolded limit ``proof_nodes``.
 # * Sequent-rule pragmas read the ``learnable`` / ``bounded`` flags
 #   and the ``parent`` composition reference.
@@ -162,19 +190,97 @@ _DEDUCTION_OPTION_KEYS: frozenset[str] = frozenset(
     }
 )
 _SEQUENT_RULE_OPTION_KEYS: frozenset[str] = frozenset(
-    {"learnable", "parent", "bounded", "weight", "guard"}
+    {"learnable", "parent", "bounded", "weight", "guard", SHARED_OPTION}
 )
-_LEXICON_ENTRY_OPTION_KEYS: frozenset[str] = frozenset({"learnable"})
+_LEXICON_ENTRY_OPTION_KEYS: frozenset[str] = frozenset({"entry", "learnable"})
 
 
-def _require_checked_rule_weight(*_arguments: object) -> torch.Tensor:
-    """Refuse calls through an extracted legacy inference rule."""
-    raise ValueError("computed rule weights require checked QVR execution")
+def _binds_over_matches(term: IndexTerm, binders: frozenset[str]) -> bool:
+    """Whether a term places a binder over a matched term.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        An argument of a rule's conclusion.
+    binders : frozenset[str]
+        The deduction's binder constructors.
+
+    Returns
+    -------
+    bool
+        Whether some binder of the term has a pattern variable under it.
+    """
+
+    def variables(item: IndexTerm) -> bool:
+        """Whether a subterm holds a pattern variable.
+
+        Parameters
+        ----------
+        item : IndexTerm
+            The subterm.
+
+        Returns
+        -------
+        bool
+            Whether a variable occurs in it.
+        """
+        if isinstance(item, IndexVariable):
+            return True
+        return isinstance(item, IndexConstructor) and any(
+            variables(argument) for argument in item.arguments
+        )
+
+    if not isinstance(term, IndexConstructor):
+        return False
+    if term.name in binders and variables(term):
+        return True
+    return any(_binds_over_matches(argument, binders) for argument in term.arguments)
 
 
-def _require_checked_rule_guards(*_arguments: object) -> Never:
-    """Refuse the legacy agenda when the presentation has checked guards."""
-    raise ValueError("rule guards require checked QVR execution")
+def _canonical_conclusion(
+    conclusion: Judgment, binders: frozenset[str]
+) -> Callable[[Item], Item] | None:
+    """The map putting a rule's conclusions in level-canonical form.
+
+    A matched term holds its bound variables at the levels of the item it
+    was matched in; a conclusion that places it under a binder must rename
+    them to the levels they have there, so that alpha-equivalent items are
+    one item.
+
+    Parameters
+    ----------
+    conclusion : Judgment
+        The rule's conclusion.
+    binders : frozenset[str]
+        The deduction's binder constructors.
+
+    Returns
+    -------
+    Callable[[Item], Item] or None
+        The renaming, or ``None`` for a conclusion that places no binder
+        over a matched term, whose instances are already canonical.
+    """
+    if not any(_binds_over_matches(term, binders) for term in conclusion.arguments):
+        return None
+
+    def rename(item: Item) -> Item:
+        """Rename an instantiated conclusion's bound variables to their levels.
+
+        Parameters
+        ----------
+        item : Item
+            The conclusion.
+
+        Returns
+        -------
+        Item
+            The level-canonical conclusion.
+        """
+        renamed = canonical(item, binders)
+        assert isinstance(renamed, tuple)
+        return renamed
+
+    return rename
 
 
 def _words_display(entry: _LexiconEntryAst) -> str:
@@ -531,6 +637,8 @@ def _make_rule_weight_fn(
     rule_learnable: dict[str, bool],
     rule_bounded: dict[str, bool],
     n_bounded: int = 1,
+    fixed: Mapping[str, Hashable] | None = None,
+    transform: Callable[[Hashable], Hashable] | None = None,
 ) -> Callable:
     """Build the `weight_fn` for a learnable / parented rule.
 
@@ -568,6 +676,14 @@ def _make_rule_weight_fn(
     n_bounded : int
         The number of bounded rules, whose log divides each bounded
         rule's per-firing factor.
+    fixed : Mapping[str, Hashable] | None
+        Bindings the key also covers, for a rule specialized from
+        ``rule_name`` whose specialization fixed some of the source's
+        variables.
+    transform : Callable[[Hashable], Hashable] | None
+        A map every bound value passes through before it is keyed: the
+        forgetful map, for a refinement's rule reading its base rule's
+        weight.
 
     Returns
     -------
@@ -580,6 +696,8 @@ def _make_rule_weight_fn(
     CompileError
         At firing time, if the parent chain cycles.
     """
+    fixed_bindings = dict(fixed or {})
+    keyed = transform if transform is not None else (lambda value: value)
 
     # ``bounded=True`` parameterizes the rule weight as
     # ``-softplus(raw_param) - log(n_bounded)`` where ``n_bounded``
@@ -626,7 +744,11 @@ def _make_rule_weight_fn(
         # the log semirings read one; the others multiply by their one.
         # The key covers the non-position bindings only.
         key = _bindings_key(
-            {name: value for name, value in bindings.items() if name not in positions}
+            {
+                name: keyed(value)
+                for name, value in with_fixed(bindings, fixed_bindings).items()
+                if name not in positions
+            }
         )
         if semiring.log_weights:
             own_w = _rule_log_weight(key, rule_name)
@@ -654,20 +776,173 @@ def _make_rule_weight_fn(
     return weight_fn
 
 
+def _make_shared_weight_fn(
+    *, parameter: nn.Parameter, bounded: bool, n_bounded: int = 1
+) -> Callable:
+    """Build the `weight_fn` of a rule reading a shared weight family.
+
+    The rule's conclusion weight is the semiring product of its premise
+    weights and the one log-weight of the family index it names, whatever
+    its bindings, so every rule naming that index reads, and trains, the
+    same parameter. A bounded rule maps the parameter below zero as a
+    learnable rule does.
+
+    Parameters
+    ----------
+    parameter : nn.Parameter
+        The family index's log-weight.
+    bounded : bool
+        Whether the rule declares ``bounded``.
+    n_bounded : int
+        The number of bounded rules, whose log divides the factor.
+
+    Returns
+    -------
+    Callable
+        The weight function the agenda calls with a firing's bindings,
+        its premise weights, and the semiring.
+    """
+    cap = math.log(n_bounded) if n_bounded > 1 else 0.0
+
+    def weight_fn(bindings, premise_weights, semiring):
+        if not premise_weights:
+            base = semiring.unit_like((), torch.empty(0))
+        else:
+            base = premise_weights[0]
+            for w in premise_weights[1:]:
+                base = semiring.times(base, w)
+        if not semiring.log_weights:
+            return semiring.times(base, semiring.unit_like((), base))
+        own = -torch.nn.functional.softplus(parameter) - cap if bounded else parameter
+        return semiring.times(base, own)
+
+    return weight_fn
+
+
+type _WeightSource = Callable[
+    [
+        str,
+        frozenset[str],
+        Mapping[str, Hashable],
+        Callable[[Hashable], Hashable] | None,
+    ],
+    Callable | None,
+]
+"""Builds the weight function of a rule that reads one of a deduction's rule weights."""
+
+
+def _forget_chart(value: Hashable, images: Mapping[str, str]) -> Hashable:
+    """The forgetful image of a chart value: every atom renamed to its image.
+
+    Parameters
+    ----------
+    value : Hashable
+        A category, a meaning, or an item, as the chart holds it.
+    images : Mapping[str, str]
+        Each refined atom's base atom.
+
+    Returns
+    -------
+    Hashable
+        The value over the base's atoms.
+    """
+    if not isinstance(value, tuple) or not value:
+        return value
+    if len(value) == 2 and value[0] == TERM_ATOM_TAG and isinstance(value[1], str):
+        return (TERM_ATOM_TAG, images.get(value[1], value[1]))
+    head = value[0]
+    if isinstance(head, str):
+        head = images.get(head, head)
+    return (head, *(_forget_chart(part, images) for part in value[1:]))
+
+
+def _make_transported_weight_fn(
+    *,
+    sources: Mapping[str, _WeightSource],
+    deduction: str,
+    rule: str,
+    positions: frozenset[str],
+    fixed: Mapping[str, Hashable],
+    images: Mapping[str, str],
+) -> Callable:
+    """The weight function of a refinement's rule that reads its base rule's weight.
+
+    The base deduction's parameters are looked up when the rule first
+    fires, so the base may be compiled after its refinement.
+
+    Parameters
+    ----------
+    sources : Mapping[str, _WeightSource]
+        Each compiled deduction's rule-weight builder.
+    deduction : str
+        The base deduction.
+    rule : str
+        The base rule.
+    positions : frozenset[str]
+        The rule's position variables.
+    fixed : Mapping[str, Hashable]
+        Bindings a specialization fixed.
+    images : Mapping[str, str]
+        Each refined atom's base atom.
+
+    Returns
+    -------
+    Callable
+        The weight function: the premises' product times the base rule's
+        weight on the forgotten bindings.
+
+    Raises
+    ------
+    CompileError
+        At firing time, if the base deduction was not compiled.
+    """
+    built: list[Callable | None] = []
+
+    def weight_fn(bindings, premise_weights, semiring):
+        if not built:
+            source = sources.get(deduction)
+            if source is None:
+                raise CompileError(
+                    f"rule {rule!r} reads the weight of deduction {deduction!r}, "
+                    "which was not compiled"
+                )
+            built.append(
+                source(
+                    rule,
+                    positions,
+                    fixed,
+                    lambda value: _forget_chart(value, images),
+                )
+            )
+        inner = built[0]
+        if inner is not None:
+            return inner(bindings, premise_weights, semiring)
+        if not premise_weights:
+            return semiring.unit_like((), torch.empty(0))
+        total = premise_weights[0]
+        for weight in premise_weights[1:]:
+            total = semiring.times(total, weight)
+        return total
+
+    return weight_fn
+
+
 def _make_production_weight_fn(
-    key: ProductionKey, productions: ProductionWeights
+    keys: tuple[ProductionKey, ...], productions: ProductionWeights
 ) -> Callable:
     """Build the `weight_fn` of a rule whose weight is a production weight.
 
     The conclusion weight is the semiring product of the premise weights
-    and the rule's entry in the production table the run has made
+    and the rule's entries in the production table the run has made
     active: under ``normalize=lhs``, the rule's log-probability among
-    the productions of its left-hand side.
+    the productions of its left-hand side, and for a rule specialized to
+    a lazily instantiated entry, its source rule's and the consumed
+    instance's.
 
     Parameters
     ----------
-    key : ProductionKey
-        The rule's production address.
+    keys : tuple[ProductionKey, ...]
+        The production addresses the rule reads.
     productions : ProductionWeights
         The deduction's production weights.
 
@@ -679,12 +954,268 @@ def _make_production_weight_fn(
     """
 
     def weight_fn(bindings, premise_weights, semiring):
-        total = productions.weight(key)
+        total = productions.weight(keys[0])
+        for key in keys[1:]:
+            total = semiring.times(total, productions.weight(key))
         for weight in premise_weights:
             total = semiring.times(weight, total)
         return total
 
     return weight_fn
+
+
+def _times_entry_weights(
+    weight_fn: Callable | None, factors: tuple[torch.Tensor, ...]
+) -> Callable:
+    """A rule's weight function times the weights of the instances it consumes.
+
+    Parameters
+    ----------
+    weight_fn : Callable | None
+        The rule's own weight function, or ``None`` for the product of its
+        premise weights.
+    factors : tuple[torch.Tensor, ...]
+        The consumed instances' learned log weights, which only a semiring
+        of log weights reads.
+
+    Returns
+    -------
+    Callable
+        The weight function the agenda calls with a firing's bindings, its
+        premise weights, and the semiring.
+    """
+
+    def weight(bindings, premise_weights, semiring):
+        if weight_fn is not None:
+            total = weight_fn(bindings, premise_weights, semiring)
+        elif premise_weights:
+            total = premise_weights[0]
+            for premise_weight in premise_weights[1:]:
+                total = semiring.times(total, premise_weight)
+        else:
+            total = semiring.unit_like((), torch.empty(0))
+        if not semiring.log_weights:
+            return total
+        for factor in factors:
+            total = semiring.times(total, factor)
+        return total
+
+    return weight
+
+
+def _conjunction(
+    *conditions: Callable[[Bindings], bool] | None,
+) -> Callable[[Bindings], bool] | None:
+    """The side condition holding when each of several holds.
+
+    Parameters
+    ----------
+    *conditions : Callable[[Bindings], bool] | None
+        The conditions, ``None`` for one that always holds.
+
+    Returns
+    -------
+    Callable[[Bindings], bool] | None
+        Their conjunction, evaluated in order, or ``None`` when none is given.
+    """
+    present = tuple(condition for condition in conditions if condition is not None)
+    if not present:
+        return None
+    if len(present) == 1:
+        return present[0]
+
+    def holds(bindings: Bindings) -> bool:
+        """Whether every condition holds of a firing.
+
+        Parameters
+        ----------
+        bindings : Bindings
+            The firing's chart values.
+
+        Returns
+        -------
+        bool
+            The conjunction.
+        """
+        return all(condition(bindings) for condition in present)
+
+    return holds
+
+
+def _fixed_value(presented: DeductionPresentation, expr: ObjectExpr) -> Pattern:
+    """The chart pattern of a value a specialization fixed.
+
+    A specialization fixes a category variable to a category, and a premise
+    that is a bare variable to the item the specialized premise spells, an
+    item of the deduction's span family whose positions and meaning are
+    variables of the specialized rule.
+
+    Parameters
+    ----------
+    presented : DeductionPresentation
+        The deduction's presentation.
+    expr : ObjectExpr
+        The fixed value as written.
+
+    Returns
+    -------
+    Pattern
+        The value in the chart representation, with a `Wildcard` per
+        variable of the specialized rule.
+    """
+    symbol = pattern_symbol(expr)
+    families = [
+        family for family, decl in presented.families.items() if decl.name == symbol
+    ]
+    if not families:
+        return chart_category(presented, expr)
+    (family,) = families
+    start, end, *rest = pattern_arguments(expr)
+    positions = tuple(
+        IndexLiteral(value=int(position.name), sort=NAT)
+        if position.name.isdigit()
+        else IndexVariable(name=position.name, sort=NAT)
+        for position in (start, end)
+        if isinstance(position, TypeName)
+    )
+    assert len(positions) == 2
+    return presented.chart_pattern(
+        Judgment(
+            family=family,
+            arguments=(
+                *positions,
+                *(category_term(presented, argument) for argument in rest),
+            ),
+        )
+    )
+
+
+def _term_premises(
+    presented: DeductionPresentation, presented_rule: DeductionRule
+) -> Callable[[Bindings], bool] | None:
+    """The side condition that a term premise written as a variable takes a term.
+
+    A bare variable item ranges over the term form and the forms whose head
+    holds positions, one presented rule per form. At the term form the
+    premise's chart pattern is the variable alone, which would match an
+    item of a positioned form as well, so that firing would be the
+    positioned instance's firing a second time. The condition keeps the
+    term instance to terms: a value spelled with a positioned form's head
+    is that form's item, since such a head is no term constructor.
+
+    Parameters
+    ----------
+    presented : DeductionPresentation
+        The deduction's presentation.
+    presented_rule : DeductionRule
+        The presented rule.
+
+    Returns
+    -------
+    Callable[[Bindings], bool] | None
+        The condition, or ``None`` when no premise is a term variable or
+        the deduction has no positioned form.
+    """
+    names = tuple(
+        pattern.name
+        for premise in presented_rule.rule.premises
+        if presented.families[premise.judgment.family].name == TERM_ITEM
+        and isinstance(pattern := presented.chart_pattern(premise.judgment), Wildcard)
+    )
+    heads = frozenset(
+        presented.forms[decl.name].text if decl.name in presented.forms else decl.name
+        for decl in presented.families.values()
+        if decl.name != TERM_ITEM
+    )
+    if not names or not heads:
+        return None
+
+    def holds(bindings: Bindings) -> bool:
+        """Whether each term variable premise took a term.
+
+        Parameters
+        ----------
+        bindings : Bindings
+            The firing's chart values.
+
+        Returns
+        -------
+        bool
+            Whether no such premise took a positioned form's item.
+        """
+        return not any(
+            isinstance(value := bindings[name], tuple)
+            and bool(value)
+            and value[0] in heads
+            for name in names
+        )
+
+    return holds
+
+
+def _judgment_forms(presented_rule: DeductionRule) -> tuple[FamilyId, ...]:
+    """The judgment forms of a presented rule's premises and conclusion.
+
+    A rule whose premise or conclusion is a bare variable is presented as
+    one instance per form the variable takes; a rule specialized from it
+    has the forms of exactly one of them.
+
+    Parameters
+    ----------
+    presented_rule : DeductionRule
+        The presented rule.
+
+    Returns
+    -------
+    tuple[FamilyId, ...]
+        The premises' forms in order, then the conclusion's.
+    """
+    rule = presented_rule.rule
+    return (
+        *(premise.judgment.family for premise in rule.premises),
+        rule.conclusion.family,
+    )
+
+
+def _item_declarations(
+    module: QiecModule, deduction: str
+) -> tuple[FamilyDecl, tuple[ConstructorDecl, ...]] | None:
+    """A deduction's checked item family and its constructors.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    deduction : str
+        The deduction.
+
+    Returns
+    -------
+    tuple[FamilyDecl, tuple[ConstructorDecl, ...]] | None
+        The family ``<D>.Item`` and its constructors in family order, or
+        ``None`` when the module declares none.
+    """
+    family_id = FamilyId.derive(module.module, "family", member_name(deduction, "Item"))
+    family = next((item for item in module.families if item.id == family_id), None)
+    if family is None:
+        return None
+    constructors = {item.id: item for item in module.constructors}
+    return family, tuple(constructors[identity] for identity in family.constructors)
+
+
+def _chart_item_value(
+    presented: DeductionPresentation,
+    name: str,
+    module: QiecModule,
+    item: tuple[object, ...],
+) -> RuntimeConstructor:
+    """Read an agenda item as a value of the checked deduction's Item family."""
+    declarations = _item_declarations(module, name)
+    if declarations is None:
+        raise ValueError(f"deduction {name!r} has no checked Item family")
+    items = ItemValues(*declarations)
+    ground = ChartGrounds(presented, items.constructors).ground(item, depth=0)
+    return items.value(ground)
 
 
 class _DeductionsMixin:
@@ -699,6 +1230,10 @@ class _DeductionsMixin:
     _deductions: dict
     _signatures: dict
     _encoders: dict
+    _agenda_plans: Mapping[str, AgendaPlan]
+    _chart_item_readers: dict[
+        str, Callable[[QiecModule, tuple[object, ...]], RuntimeConstructor]
+    ]
 
     def _lex_globals_for_structural(self) -> dict:
         """Provided by `_StructuralMixin`."""
@@ -740,11 +1275,17 @@ class _DeductionsMixin:
             If the deduction is declared twice, an option is unknown or
             malformed, a rule fills a chart-position slot with an atom
             or a structured term, a ``parent`` names no rule, or the
-            lexicon or an attached signature or encoder does not
-            resolve.
+            lexicon, the ``syntax`` declaration its ``signature`` option
+            names, or its ``encoder`` does not resolve.
         """
         if not hasattr(self, "_deductions"):
             self._deductions = {}
+        # A deduction with a lazily instantiated entry or a lexical rule
+        # applied in the chart runs as its agenda plan, whose items the
+        # system's reveal reads back as the deduction's.
+        plan = self._agenda_plans.get(decl.name)
+        if plan is not None:
+            decl = plan.deduction
 
         globals_ = dict(getattr(self, "_deductions", {}))
         # The deduction's declared atomic + complex constructor
@@ -754,6 +1295,7 @@ class _DeductionsMixin:
         # ``atom`` and ``var`` are the reserved leaf tags; every other
         # constructor symbol remains under the user's control.
         globals_[LET_CONSTRUCTORS_KEY] = frozenset(decl.atoms)
+        globals_[LET_BINDERS_KEY] = frozenset(decl.binders)
 
         if decl.name in self._deductions or decl.name in self._morphisms:
             raise CompileError(
@@ -810,53 +1352,66 @@ class _DeductionsMixin:
             if module is not None
             else None
         )
-        item_declarations = None
-        if module is not None:
-            family_id = FamilyId.derive(module.module, "family", f"{decl.name}__Item")
-            family = next(
-                (item for item in module.families if item.id == family_id), None
-            )
-            if family is not None:
-                constructors = {item.id: item for item in module.constructors}
-                item_declarations = (
-                    family,
-                    tuple(constructors[identity] for identity in family.constructors),
-                )
+        item_declarations = (
+            _item_declarations(module, decl.name) if module is not None else None
+        )
         try:
             presented = deduction_presentation(
                 decl, guards, item_declarations=item_declarations
             )
         except DeductionPresentationError as refusal:
             raise CompileError(str(refusal), refusal.line, refusal.col) from refusal
+        # A rule's computed weight is a checked computation of the module,
+        # which the agenda evaluates on each firing's bindings.
+        computed_weights = {
+            item.rule.weight.operation
+            for item in presented.rules
+            if isinstance(item.rule.weight, ComputedRuleWeight)
+        }
+        if computed_weights and module is None:
+            module = cast(_ProgramsMixin, self).qiec_module
+            if module is None:
+                raise CompileError(
+                    f"deduction {decl.name!r}: a computed rule weight is a "
+                    "computation of the checked module, and the source has none",
+                    decl.line,
+                    decl.col,
+                )
+            item_declarations = _item_declarations(module, decl.name)
+        operations = (
+            {
+                item.name: item
+                for item in module.computations
+                if item.name in computed_weights
+            }
+            if module is not None and computed_weights
+            else {}
+        )
+        item_values = (
+            ItemValues(*item_declarations) if item_declarations is not None else None
+        )
+        presented_by_name: dict[str, list[DeductionRule]] = {}
+        for item in presented.rules:
+            presented_by_name.setdefault(item.source.name, []).append(item)
+        generated = generated_items(plan, presented) if plan is not None else None
         _uses_lf = presented.uses_forms
 
         # A deduction's span items are those its lexicon builds and its
         # span patterns match; any other item is its own category.
         item_type = SpanItems()
 
-        semiring_registry = {
-            "LogProb": SEMIRING_LOG_PROB,
-            "Boolean": SEMIRING_BOOLEAN,
-            "Viterbi": SEMIRING_VITERBI,
-            "Counting": SEMIRING_COUNTING,
-        }
-        semiring_name = get_option_name(
-            decl.options,
-            "semiring",
-            line=decl.line,
-            col=decl.col,
-        )
-        if semiring_name is None:
-            semiring = SEMIRING_LOG_PROB
-        elif semiring_name in semiring_registry:
-            semiring = semiring_registry[semiring_name]
-        else:
-            raise CompileError(
-                f"deduction {decl.name!r} names the semiring {semiring_name!r}; "
-                f"the semirings are {', '.join(semiring_registry)}",
-                decl.line,
-                decl.col,
+        # The instance the header names, the log semiring without one; a
+        # deduction generic over a theory compiles over the log semiring,
+        # whose log weights are what its free chart's generators read.
+        try:
+            choice = deduction_semiring(
+                decl, declared_instances(self._module.statements)
             )
+        except SemiringError as error:
+            raise CompileError(error.message, error.line, error.col) from error
+        semiring = chart_semiring(
+            (choice.kernel if choice.kernel is not None else LOG_SEMIRING).member
+        )
 
         inference_rules: list = []
         # Each rule may carry a ``#[learnable]`` pragma. A learnable
@@ -884,7 +1439,10 @@ class _DeductionsMixin:
             else ()
         )
         analysis = production_groups(
-            decl, slots, tuple((word, category) for word, category, _ in file_rows)
+            decl,
+            slots,
+            tuple((word, category) for word, category, _ in file_rows),
+            semiring=choice.kernel if choice.kernel is not None else LOG_SEMIRING,
         )
         if normalize_mode == "lhs" and analysis.refusals:
             first = analysis.refusals[0]
@@ -894,12 +1452,57 @@ class _DeductionsMixin:
         lexicon_weights: dict[int, torch.Tensor] = {}
 
         def _free_weight(production: Production) -> torch.Tensor:
-            if not production.learnable:
-                return torch.zeros(())
             if production.kind == "rule":
-                name = decl.rules[production.index].name
-                return rule_param_dicts[name][BASE_WEIGHT_KEY]
-            return lexicon_weights[production.index]
+                rule = decl.rules[production.index]
+                source = rule.weight_source
+                if source is not None and source.deduction:
+                    # A rule a refinement inherits is its base's rule, whose
+                    # free weight it reads.
+                    base = self._rule_free_weights.get(source.deduction)
+                    if base is None:
+                        raise CompileError(
+                            f"rule {rule.name!r} reads the weight of deduction "
+                            f"{source.deduction!r}, which was not compiled"
+                        )
+                    return base(source.rule)
+                return _rule_free_weight(rule.name)
+            total = (
+                lexicon_weights[production.index]
+                if production.learnable
+                else torch.zeros(())
+            )
+            for family in production.families:
+                total = total + _family(family)
+            return total
+
+        def _rule_free_weight(name: str) -> torch.Tensor:
+            """One of this deduction's rules' free log-weight.
+
+            Parameters
+            ----------
+            name : str
+                The rule.
+
+            Returns
+            -------
+            torch.Tensor
+                Its shared family, its own weight, or zero when it learns
+                none.
+            """
+            rule = rules_by_name[name]
+            if not get_option_flag(rule.options, "learnable"):
+                return torch.zeros(())
+            shared = shared_weight_key(rule)
+            if shared is not None:
+                return _family(shared)
+            owned = rule_param_dicts.get(name)
+            if owned is None:
+                owned = nn.ParameterDict()
+                rule_param_dicts[name] = owned
+                rule_module.add_module(f"rule_{name}", owned)
+            if BASE_WEIGHT_KEY not in owned:
+                owned[BASE_WEIGHT_KEY] = nn.Parameter(torch.zeros(()))
+            return owned[BASE_WEIGHT_KEY]
 
         productions = (
             None
@@ -916,10 +1519,76 @@ class _DeductionsMixin:
         }
         rule_module = nn.Module()
         rule_param_dicts: dict[str, nn.ParameterDict] = {}
+        # Rules naming one shared weight family index read one parameter.
+        families = nn.ParameterDict()
+        rule_module.add_module("families", families)
+
+        def _family(key: str) -> nn.Parameter:
+            spelled = family_parameter_key(key)
+            if spelled not in families:
+                families[spelled] = nn.Parameter(torch.zeros(()))
+            return families[spelled]
+
         # ``parent`` pragmas form a directed graph from a
         # specialisation to its parent rule; we resolve weight
         # composition by chaining lookups at run time.
         rule_parent: dict[str, str] = {}
+        if not hasattr(self, "_rule_weight_sources"):
+            self._rule_weight_sources: dict[str, _WeightSource] = {}
+            self._rule_free_weights: dict[str, Callable[[str], torch.Tensor]] = {}
+        rules_by_name = {sr.name: sr for sr in decl.rules}
+
+        def _source_weight_fn(
+            source: str,
+            positions: frozenset[str],
+            fixed: Mapping[str, Hashable],
+            transform: Callable[[Hashable], Hashable] | None,
+        ) -> Callable | None:
+            """The weight function of a rule that reads one of this deduction's rule weights.
+
+            Parameters
+            ----------
+            source : str
+                The rule of this deduction whose weight is read.
+            positions : frozenset[str]
+                The reading rule's position variables.
+            fixed : Mapping[str, Hashable]
+                Bindings the reading rule fixed.
+            transform : Callable[[Hashable], Hashable] | None
+                The map bound values pass through before they are keyed.
+
+            Returns
+            -------
+            Callable | None
+                The weight function, or None when the source learns no
+                weight.
+            """
+            source_rule = rules_by_name[source]
+            shared = shared_weight_key(source_rule)
+            if shared is not None:
+                return _make_shared_weight_fn(
+                    parameter=_family(shared),
+                    bounded=get_option_flag(source_rule.options, "bounded"),
+                    n_bounded=max(n_bounded_rules, 1),
+                )
+            if not (rule_learnable.get(source) or source in rule_parent):
+                return None
+            if source not in rule_param_dicts:
+                param_dict = nn.ParameterDict()
+                rule_param_dicts[source] = param_dict
+                rule_module.add_module(f"rule_{source}", param_dict)
+            return _make_rule_weight_fn(
+                rule_name=source,
+                positions=positions,
+                rule_parent=rule_parent,
+                rule_param_dicts=rule_param_dicts,
+                rule_learnable=rule_learnable,
+                rule_bounded=rule_bounded,
+                n_bounded=max(n_bounded_rules, 1),
+                fixed=fixed,
+                transform=transform,
+            )
+
         rule_names_declared = {sr.name for sr in decl.rules}
         # Count the rules whose weight is bounded-reparameterised: the
         # joint cap divides each bounded rule's per-firing factor by
@@ -932,6 +1601,7 @@ class _DeductionsMixin:
             and (
                 get_option_flag(sr.options, "learnable")
                 or find_option(sr.options, "parent") is not None
+                or find_option(sr.options, SHARED_OPTION) is not None
             )
         )
         # A rule whose item is a bare variable is one rule per judgment
@@ -982,8 +1652,65 @@ class _DeductionsMixin:
             rule_positions[sr.name] = (
                 rule_positions.get(sr.name, frozenset()) | positions
             )
-            if isinstance(presented_rule.rule.weight, ComputedRuleWeight):
-                weight_fn = _require_checked_rule_weight
+            # A rule the plan specializes to a lazily instantiated entry
+            # stands for its source rule with the variables the
+            # specialization fixed, so it runs the source rule's guard and
+            # computed weight on its own bindings and the fixed ones.
+            source_rule = plan.sources.get(sr.name) if plan is not None else None
+            operated = presented_rule
+            if source_rule is not None:
+                (operated,) = [
+                    candidate
+                    for candidate in presented_by_name[source_rule]
+                    if _judgment_forms(candidate) == _judgment_forms(presented_rule)
+                ]
+            fixed_values: dict[str, Pattern] = (
+                {
+                    binding.name: _fixed_value(presented, binding.value)
+                    for binding in sr.weight_source.bindings
+                }
+                if sr.weight_source is not None
+                else {}
+            )
+            if isinstance(operated.rule.weight, ComputedRuleWeight):
+                assert module is not None and item_values is not None
+                weight_fn = rule_computed_weight(
+                    presented,
+                    operated.rule,
+                    operations[operated.rule.weight.operation],
+                    module,
+                    item_values,
+                    fixed_values,
+                )
+            elif sr.weight_source is not None:
+                # A rule specialized to a lazily instantiated entry reads
+                # its source rule's weight on the source's own bindings:
+                # the ones it matches and the ones the specialization fixed.
+                # A rule a refinement inherits reads its base rule's weight
+                # on the forgetful images of its bindings, from the base's
+                # parameters.
+                fixed = fixed_values
+                if sr.weight_source.deduction:
+                    weight_fn = _make_transported_weight_fn(
+                        sources=self._rule_weight_sources,
+                        deduction=sr.weight_source.deduction,
+                        rule=sr.weight_source.rule,
+                        positions=positions,
+                        fixed=fixed,
+                        images={
+                            image.atom: image.image for image in sr.weight_source.images
+                        },
+                    )
+                else:
+                    weight_fn = _source_weight_fn(
+                        sr.weight_source.rule, positions, fixed, None
+                    )
+            elif presented_rule.shared is not None:
+                weight_fn = _make_shared_weight_fn(
+                    parameter=_family(presented_rule.shared),
+                    bounded=get_option_flag(sr.options, "bounded"),
+                    n_bounded=max(n_bounded_rules, 1),
+                )
             elif is_learnable or parent_name is not None:
                 if sr.name not in rule_param_dicts:
                     param_dict = nn.ParameterDict()
@@ -1001,20 +1728,63 @@ class _DeductionsMixin:
                     rule_bounded=rule_bounded,
                     n_bounded=max(n_bounded_rules, 1),
                 )
-            if productions is not None and productions.normalize:
-                weight_fn = _make_production_weight_fn(
-                    ("rule", rule_index), productions
+            if sr.weight_source is not None and sr.weight_source.entries:
+                # A rule specialized to an entry that weighs each instance
+                # apart reads the consumed instances' weights, which their
+                # placeholder does not carry.
+                weight_fn = _times_entry_weights(
+                    weight_fn,
+                    tuple(
+                        _family(family)
+                        for entry in sr.weight_source.entries
+                        for family in decl.lexicon[entry].weights
+                    ),
                 )
+            if productions is not None and productions.normalize:
+                source = sr.weight_source
+                if source is not None and not source.deduction:
+                    # A rule specialized to a lazily instantiated entry
+                    # stands for its source rule applied to the instance
+                    # it consumes, so it reads both productions' weights.
+                    keys: tuple[ProductionKey, ...] = (
+                        (
+                            "rule",
+                            next(
+                                index
+                                for index, rule in enumerate(decl.rules)
+                                if rule.name == source.rule
+                            ),
+                        ),
+                        *(
+                            ("lexicon", index)
+                            for entry in source.entries
+                            for index in analysis.entries[entry]
+                        ),
+                    )
+                else:
+                    keys = (("rule", rule_index),)
+                weight_fn = _make_production_weight_fn(keys, productions)
             inference_rules.append(
                 InferenceRule(
                     name=sr.name,
                     premises=premises,
                     conclusion=conclusion,
                     weight_fn=weight_fn,
-                    side_condition=(
-                        _require_checked_rule_guards
-                        if presented_rule.rule.side_condition is not None
-                        else None
+                    side_condition=_conjunction(
+                        _term_premises(presented, presented_rule),
+                        (
+                            generated.exclusion(sr.name, premises)
+                            if generated is not None
+                            else None
+                        ),
+                        (
+                            rule_guard(presented, operated.rule, fixed_values)
+                            if operated.rule.side_condition is not None
+                            else None
+                        ),
+                    ),
+                    canonical=_canonical_conclusion(
+                        presented_rule.rule.conclusion, frozenset(decl.binders)
                     ),
                 )
             )
@@ -1097,6 +1867,17 @@ class _DeductionsMixin:
             # the entry's possible categories is the softmax over
             # these per-atom weights at fit time.
             entries: list[LexiconEntry] = []
+            # The shared weight families each entry also reads, in
+            # entry order (`LexiconEntry.weights`): the instances of one
+            # polymorphic entry, or entries a compiled lexical rule
+            # derives, read one parameter per family.
+            entry_families: list[tuple[str, ...]] = []
+            # An agenda plan's instance of a lazily instantiated entry is
+            # no axiom, its placeholder entry entering the chart for it;
+            # under normalize=lhs the instance is a production and the
+            # placeholder none.
+            entry_roles: list[str] = []
+            placeholder_atoms = frozenset(e.stands_for for e in decl.lexicon) - {""}
             binders_set = frozenset(decl.binders)
             if decl.lexicon_from_file is not None:
                 check_option_keys(
@@ -1140,7 +1921,8 @@ class _DeductionsMixin:
 
             bound_var_names: set[str] = set()
             for entry in decl.lexicon:
-                _collect_bound_vars(entry.lf, bound_var_names)
+                if entry.lf is not None:
+                    _collect_bound_vars(entry.lf, bound_var_names)
             for _word, _category, form in file_rows:
                 _collect_bound_vars(form, bound_var_names)
             # A file-backed lexicon historically allowed a bare LF symbol
@@ -1170,37 +1952,31 @@ class _DeductionsMixin:
             globals_[LET_BOUND_VARIABLES_KEY] = frozenset(bound_var_names)
             # The LF compiler treats binder-applied terms specially:
             # the first argument of any constructor listed in
-            # ``binders`` is the bound variable. We alpha-rename it
-            # to a fresh canonical symbol per term construction so
-            # the chart's structural identity collapses
-            # alpha-equivalent terms. Implementation lives in
-            # `_normalise_binders` below; the lexicon LF value
-            # is the post-normalised tree.
-            fresh_counter = {"n": 0}
+            # ``binders`` is the bound variable. It is renamed to the
+            # canonical name of its de Bruijn level
+            # (`quivers.structural.binding.level_name`), so
+            # alpha-equivalent logical forms are one term and the chart
+            # identifies them.
 
-            def _fresh() -> str:
-                fresh_counter["n"] += 1
-                return f"#v{fresh_counter['n']}"
-
-            def _normalise_binders(term, env: dict):
-                # Apply alpha-renaming of bound variables to fresh
-                # canonical symbols. ``env`` maps original variable
-                # names to their canonical replacements; tagged
-                # variable references are substituted. Tagged
-                # constants are never rewritten.
+            def _normalise_binders(term, env: dict, depth: int = 0):
+                # Rename bound variables to the canonical names of their
+                # levels. ``env`` maps source variable names to canonical
+                # names; tagged variable references are substituted and
+                # tagged constants are never rewritten.
                 if isinstance(term, tuple) and term:
                     head = term[0]
                     if head in binders_set and len(term) >= 3:
-                        var_term = term[1]
-                        var_name = variable_name(var_term)
+                        var_name = variable_name(term[1])
                         if var_name is None:
-                            # Malformed binder; pass through.
-                            return tuple(_normalise_binders(x, env) for x in term)
-                        canonical = _fresh()
+                            raise CompileError(
+                                f"binder {head!r} takes a variable name as its "
+                                "first argument"
+                            )
+                        canonical = level_name(depth)
                         new_env = dict(env)
                         new_env[var_name] = canonical
                         body_norm = tuple(
-                            _normalise_binders(x, new_env) for x in term[2:]
+                            _normalise_binders(x, new_env, depth + 1) for x in term[2:]
                         )
                         return (head, variable_term(canonical), *body_norm)
                     name = variable_name(term)
@@ -1212,7 +1988,7 @@ class _DeductionsMixin:
                         raise CompileError(
                             f"logical form has unbound variable {name!r}"
                         )
-                    return tuple(_normalise_binders(x, env) for x in term)
+                    return tuple(_normalise_binders(x, env, depth) for x in term)
                 return term
 
             for entry in decl.lexicon:
@@ -1226,22 +2002,28 @@ class _DeductionsMixin:
                     line=entry.line,
                     col=entry.col,
                 )
-                lf_fn = _ProgramsMixin._compile_let_expr(entry.lf, globals_=globals_)
-                # Evaluate the LF eagerly under an empty environment;
-                # LF templates in lexicons must be closed expressions.
-                try:
-                    raw_lf_value = lf_fn({})
-                    lf_value = _normalise_binders(raw_lf_value, {})
-                    # Keep the original symbol for compatibility with
-                    # consumers that didn't opt in to binders; the
-                    # rewriter is a no-op when ``binders`` is empty.
-                except CompileError as e:
-                    raise CompileError(
-                        f"deduction {decl.name!r}: lexicon entry for "
-                        f"{_words_display(entry)} has unresolved variable: {e}",
-                        entry.line,
-                        entry.col,
-                    ) from e
+                form = entry.lf
+                lf_value = None
+                if form is None:
+                    if _uses_lf:
+                        raise CompileError(
+                            f"deduction {decl.name!r}: lexicon entry for "
+                            f"{_words_display(entry)} requires a logical form",
+                            entry.line,
+                            entry.col,
+                        )
+                else:
+                    lf_fn = _ProgramsMixin._compile_let_expr(form, globals_=globals_)
+                    # A lexical logical form is a closed expression.
+                    try:
+                        lf_value = _normalise_binders(lf_fn({}), {})
+                    except CompileError as error:
+                        raise CompileError(
+                            f"deduction {decl.name!r}: lexicon entry for "
+                            f"{_words_display(entry)} has unresolved variable: {error}",
+                            entry.line,
+                            entry.col,
+                        ) from error
                 # Determine the candidate atom set for this entry.
                 # Fixed categories produce a single entry; wildcard
                 # expands to every atom declared on the deduction;
@@ -1258,6 +2040,15 @@ class _DeductionsMixin:
                 # the same category pattern and logical form, with
                 # its own axiom rows (and, for latent categories, its
                 # own per-atom learnable weights).
+                role = (
+                    "instance"
+                    if entry.stands_for
+                    else "placeholder"
+                    if isinstance(entry.category, LexiconCategoryFixed)
+                    and getattr(entry.category.category, "name", None)
+                    in placeholder_atoms
+                    else "axiom"
+                )
                 for word in entry.words:
                     if fixed_category is not None:
                         entries.append(
@@ -1268,6 +2059,8 @@ class _DeductionsMixin:
                                 learnable_flag,
                             )
                         )
+                        entry_families.append(entry.weights)
+                        entry_roles.append(role)
                     else:
                         # Wildcard / restricted: expand to one axiom
                         # per candidate atom. Force learnable=True
@@ -1284,6 +2077,8 @@ class _DeductionsMixin:
                                     True,
                                 )
                             )
+                            entry_families.append(entry.weights)
+                            entry_roles.append(role)
             # File-loaded lexicon: TSV with `word\tcategory\tlf` rows.
             if file_rows:
                 file_globals = self._lex_globals_for_structural()
@@ -1309,6 +2104,8 @@ class _DeductionsMixin:
                     entries.append(
                         (word, atom_term(category.name), lf_value, file_learnable)
                     )
+                    entry_families.append(())
+                    entry_roles.append("axiom")
             # Allocate one learnable Parameter per learnable entry.
             # We keep the Parameter list on a small nn.Module so it
             # participates in `.parameters()` of any Program that
@@ -1316,19 +2113,21 @@ class _DeductionsMixin:
             axiom_module = nn.Module()
             param_list: list = []
             for idx, (_w, _cat, _lf, is_learnable) in enumerate(entries):
+                read: list[torch.Tensor] = []
                 if is_learnable:
                     p = nn.Parameter(torch.zeros(()))
                     axiom_module.register_parameter(f"lex_weight_{idx}", p)
-                    param_list.append(p)
+                    read.append(p)
                     lexicon_weights[idx] = p
-                else:
-                    param_list.append(None)
+                read.extend(_family(family) for family in entry_families[idx])
+                param_list.append(tuple(read))
             # Capture the axiom-injector as a closure over the
             # entries + parameter list. The LF side-table is
             # keyed by emitted item; consumers can recover the
             # logical form for any chart span by looking it up.
             entries_local = tuple(entries)
             params_local = tuple(param_list)
+            roles_local = tuple(entry_roles)
             _lf_table: dict = {}
 
             def _lexicon_axioms(
@@ -1338,6 +2137,7 @@ class _DeductionsMixin:
                 _lf_table=_lf_table,
                 _one=semiring.one,
                 _productions=productions,
+                _roles=roles_local,
             ):
                 # `input_value` may be a list/tuple of token strings,
                 # OR a list of `(token, position)` pairs. We accept
@@ -1348,19 +2148,34 @@ class _DeductionsMixin:
                     if isinstance(tok, tuple) and len(tok) == 2:
                         tok = tok[0]
                     for idx, (word, cat_pat, lf_val, _learn) in enumerate(_entries):
-                        if word != tok:
+                        if word != tok or _roles[idx] == "instance":
                             continue
-                        weight_param = _params[idx]
-                        if _productions is not None and _productions.normalize:
+                        weight_params = _params[idx]
+                        if _roles[idx] == "placeholder" and (
+                            _productions is not None and _productions.normalize
+                        ):
+                            # The placeholder's instances' production
+                            # weights are read by the rules that consume it.
+                            weight_tensor = torch.tensor(float(_one))
+                        elif _productions is not None and _productions.normalize:
                             # A normalized grammar reads the entry's
                             # log-probability among its category's
                             # productions.
                             weight_tensor = _productions.weight(("lexicon", idx))
-                        elif weight_param is not None:
-                            weight_tensor = weight_param
+                        elif weight_params and semiring.log_weights:
+                            # The entry's own weight and each shared
+                            # family it reads, multiplied; only a
+                            # semiring of log weights reads learned
+                            # weights, as on the reference machine.
+                            weight_tensor = weight_params[0]
+                            for weight_param in weight_params[1:]:
+                                weight_tensor = semiring.times(
+                                    weight_tensor, weight_param
+                                )
                         else:
-                            # An entry with no learned weight contributes
-                            # the semiring's multiplicative identity.
+                            # An entry with no learned weight, or in a
+                            # semiring whose elements are not log weights,
+                            # contributes the multiplicative identity.
                             weight_tensor = torch.tensor(float(_one))
                         # Span items: 4-tuple ``("span", i, j,
                         # cat)`` when no rule references an LF
@@ -1471,11 +2286,7 @@ class _DeductionsMixin:
             name=decl.name,
             rules=tuple(inference_rules),
             semiring=semiring,
-            axiom_injector=(
-                _require_checked_rule_guards
-                if presented.presentation.conditions
-                else axiom_injector
-            ),
+            axiom_injector=axiom_injector,
             goal=_goal,
             goal_extent=goal_extent,
             agenda_factory=agenda_factory,
@@ -1489,18 +2300,28 @@ class _DeductionsMixin:
                 analysis.refusals[0].message if analysis.refusals else None
             ),
             presentation=presented.presentation,
+            reveal=(
+                lexical_reveal(plan, presented, analysis.entries, productions, _family)
+                if plan is not None
+                else None
+            ),
         )
         # Stash the axiom-module on the system so Programs that
         # reach it (via `parse(NAME, …)`) can include its
         # parameters in their optimizer.
         if axiom_module is not None:
             system.modules["_axiom_module"] = axiom_module
+        self._chart_item_readers[decl.name] = partial(
+            _chart_item_value, presented, decl.name
+        )
+        self._rule_weight_sources[decl.name] = _source_weight_fn
+        self._rule_free_weights[decl.name] = _rule_free_weight
         # Stash the rule-weight module so its parameters appear in
         # ``model.parameters()`` of any Program that references
         # this deduction. Empty if no rule declared `#[learnable]`.
-        if rule_param_dicts:
+        if rule_param_dicts or len(families):
             system.modules["_rule_module"] = rule_module
-        # Attach a signature / encoder pairing, if declared. The
+        # Attach the item syntax and encoder, if declared. The
         # chart-query operations (`chart.embedding(pattern)`) consult
         # this attached encoder to compute on-demand item
         # embeddings.
@@ -1514,8 +2335,8 @@ class _DeductionsMixin:
             sigs = getattr(self, "_signatures", {})
             if item_signature not in sigs:
                 raise CompileError(
-                    f"deduction {decl.name!r}: unknown item signature "
-                    f"{item_signature!r}",
+                    f"deduction {decl.name!r}: signature={item_signature} "
+                    "names no syntax declaration",
                     decl.line,
                     decl.col,
                 )

@@ -8,7 +8,10 @@ prompt_toolkit lexer, and the LSP semantic-tokens encoder all consume.
 
 from __future__ import annotations
 
-from pygments.token import Name
+from pathlib import Path
+
+import pytest
+from pygments.token import Keyword, Name, Operator, Punctuation
 
 from quivers.cli.repl_highlight import (
     SEMANTIC_TOKEN_MODIFIERS,
@@ -27,7 +30,7 @@ SAMPLE = "object X : FinSet 3\nmorphism f : X -> X [role=parameter]\n# comment\n
 
 def test_static_index_addition_highlights_without_reserving_constructor_names() -> None:
     source = """index Count = zero | nat_add(Count, Count)
-define padded[n : Nat](x : Tensor[Real]([nat_add(n, 1)])) : Tensor[Real]([nat_add(n, 1)]) !{} =
+define padded[n : Nat](x : Real[Fin nat_add(n, 1)]) : Real[Fin nat_add(n, 1)] !{} =
     return x
 """
     pygments = [
@@ -139,24 +142,35 @@ def test_semantic_token_data_with_env_classification() -> None:
     assert type_index in data[3::5]
 
 
-def test_effect_request_distinguishes_instance_from_operation() -> None:
-    source = "define read() : Int !{reader} =\n    perform reader.get()\n"
-    pairs = _classify(tokenize(source))
-    assert ("variable", "reader") in pairs
-    assert ("function", "get") in pairs
+@pytest.mark.parametrize("instance", ["reader", "library.reader"])
+def test_effect_request_distinguishes_instance_from_operation(instance: str) -> None:
+    source = f"define read() : Int !{{{instance}}} =\n    perform {instance}.get()\n"
+    start = source.index(f"{instance}.get")
+    end = start + len(f"{instance}.get")
+    spans = [span for span in tokenize(source) if start <= span.start < end]
+    assert [(span.token, span.text) for span in spans] == [
+        ("variable", instance),
+        ("punctuation", "."),
+        ("function", "get"),
+    ]
 
-    pygments = list(QvrLexer().get_tokens_unprocessed(source))
-    assert any(
-        token in Name.Variable and text == "reader" for _, token, text in pygments
-    )
-    assert any(token in Name.Function and text == "get" for _, token, text in pygments)
+    pygments = [
+        (offset, token, text)
+        for offset, token, text in QvrLexer().get_tokens_unprocessed(source)
+        if start <= offset < end
+    ]
+    assert pygments == [
+        (start, Name.Variable, instance),
+        (start + len(instance), Punctuation, "."),
+        (start + len(instance) + 1, Name.Function, "get"),
+    ]
 
 
 def test_collection_operations_highlight_as_functions() -> None:
     source = """define twice(x : Real) : Real !{} =
     return x * 2.0
 
-define mapped() : Tensor[Real]([2]) !{} =
+define mapped() : Real[Fin 2] !{} =
     let xs = map([1.0, 2.0], x -> x * 2.0)
     let ys <- traverse(xs, x -> twice(x))
     return ys
@@ -166,6 +180,65 @@ define mapped() : Tensor[Real]([2]) !{} =
     assert any(
         token in Name.Builtin and text == "traverse" for _, token, text in pygments
     )
+
+
+def test_authored_index_map_highlights_its_keyword_and_constructor() -> None:
+    source = "index map Sem : Cat -> Ty\n    Fwd(result) => result\n"
+    tokens = {
+        text: token for _, token, text in QvrLexer().get_tokens_unprocessed(source)
+    }
+    assert tokens["map"] in Keyword
+    assert tokens["Sem"] in Name.Function
+    assert tokens["Fwd"] in Name.Function
+    assert tokens["result"] in Name.Variable
+
+
+def test_reindexed_ccg_highlights_map_options_and_named_entries() -> None:
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "docs/reference/qvr/source/reindexed_question.qvr"
+    )
+    source = path.read_text()
+    header = next(
+        line for line in source.splitlines() if line.startswith("index map Sem")
+    )
+    target_sort = header.split(" -> ", 1)[1]
+    pairs = set(_classify(tokenize(source)))
+    assert {
+        ("keyword", "map"),
+        ("function", "Sem"),
+        ("type", "Scale.Term"),
+        ("type", target_sort),
+        ("decorator", "reindex"),
+        ("decorator", "mapped"),
+        ("type", "semantic_type"),
+        ("decorator", "#["),
+        ("decorator", "entry"),
+        ("function", "jo_word"),
+        ("function", "jo_meaning"),
+    } <= pairs
+    for marker in ("reindex=Sem", "entry=jo_word"):
+        start = source.index(marker)
+        tokens = [
+            token
+            for offset, token, _ in QvrLexer().get_tokens_unprocessed(source)
+            if start <= offset < start + len(marker)
+        ]
+        assert tokens == [Name.Decorator, Operator, Name.Function]
+    assert [
+        token
+        for _, token, text in QvrLexer().get_tokens_unprocessed(source)
+        if text == "semantic_type"
+    ] == [Name.Variable.Parameter, Name.Variable.Parameter]
+    ordinary = (
+        "define f(entry : Int, reindex : Int, mapped : Int) : Int !{} =\n"
+        "    return entry + mapped\n"
+    )
+    assert {
+        token
+        for _, token, text in QvrLexer().get_tokens_unprocessed(ordinary)
+        if text in {"entry", "reindex", "mapped"}
+    } == {Name.Variable}
 
 
 def test_unicode_offsets_match_pygments_and_lsp_coordinate_systems() -> None:

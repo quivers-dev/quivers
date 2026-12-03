@@ -74,12 +74,12 @@ def _module(request):
     f, a = len(request.graph.factors), request.arc_capacity
     g = len(request.solver.groups)
     common = (
-        f"String * String * Bool * Tensor[Int]([{v}, {k}]) "
-        f"* Tensor[Int]([{v}]) * Tensor[String]([4, 2]) * Bool * Bool * Tensor[Int]([5])"
+        f"String * String * Bool * Int[Fin {v}, Fin {k}] "
+        f"* Int[Fin {v}] * String[Fin 4, Fin 2] * Bool * Bool * Int[Fin 5]"
     )
     report = (
-        f"({common} * Tensor[Int]([{f}, 3]) * Tensor[Int]([{f}, {a}]) "
-        f"* Tensor[String]([{f}, 2]) * Tensor[Int]([{g}, 2]))"
+        f"({common} * Int[Fin {f}, Fin 3] * Int[Fin {f}, Fin {a}] "
+        f"* String[Fin {f}, Fin 2] * Int[Fin {g}, Fin 2])"
     )
     name = request.handler_name
     program = (
@@ -327,20 +327,20 @@ def test_original_singleton_gap_and_paired_policy_wire_remain_frozen():
     for request, digest, handler in (
         (
             ordinary,
-            "3419653740a3aaee45584101e4a6606d7ed3ede41f1362d011197c5df09c5685",
-            "__joint_alignment_map_be130ca5a4caf92909dfb73e88bcc4a004b97a4e74d15793ea0c5fa60e0ad4dc",
+            "1b218fba59caa773e81d5d4a3fff6a732528da9e42147985ca53e27e24600742",
+            "__joint_alignment_map_06d872f2c9f7a562bec4c2166cf66a44ba6682354d083181d4e2dd940d9672ce",
         ),
         (
             gap,
-            "47c7a73c67979faad79ebc8d9875bc92c510994ddc0736d46cf810fa541369c9",
-            "__joint_alignment_map_441a4a9399eea3691f109dbd9cd93a221018aa05c487388a35f510e9593c35a8",
+            "d13d886bd9f495f141cc14d59e20bb8bad8a49537d2898acba511fb9fbcd60a3",
+            "__joint_alignment_map_318783004ce4be26c74dc71934386b77472df1ae592f5ef1dc0fdde520b848bb",
         ),
     ):
         assert sha256(dumps(request).encode()).hexdigest() == digest
         assert request.handler_name == handler
     _, _, portable = _portable_fixture()
     assert sha256(dumps(portable).encode()).hexdigest() == (
-        "fb218dd5c219d8d455be092fc1760f0d7a3a662a23949604d697303be75986cd"
+        "c19b97b7dc1d1adcc194b4141422bb05f7f858999adb3de19909123dc99f9b14"
     )
 
 

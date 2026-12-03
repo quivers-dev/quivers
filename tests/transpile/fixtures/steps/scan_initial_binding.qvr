@@ -12,6 +12,6 @@ define run_all = scan(cell, init=h0)
 
 program prog : Val -> Val
     let h0 <- sample Normal(loc=0.0, scale=1.0)
-    let last <- apply run_all
+    let last <- apply run_all [h0]
     return last
 export prog

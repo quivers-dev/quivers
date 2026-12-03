@@ -1,6 +1,6 @@
 # Monad ↔ Arrow Bridges
 
-The bridges translate between the monad and [arrow](https://en.wikipedia.org/wiki/Arrow_(computer_science))
+The bridges translate between the [monad](https://ncatlab.org/nlab/show/monad) and [arrow](https://en.wikipedia.org/wiki/Arrow_(computer_science))
 interfaces [@hughes2000arrows]. `Kleisli` presents functions that return monadic values as
 [Kleisli arrows](https://ncatlab.org/nlab/show/Kleisli+category), and `ArrowMonad` gives a monad
 interface to an arrow that supports application: the identity monad for the function arrow and the

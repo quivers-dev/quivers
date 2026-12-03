@@ -36,6 +36,10 @@ from quivers.dsl.ast_nodes import (
 #: The constructor of the items a lexicon injects.
 SPAN_SYMBOL = "span"
 
+#: The item holding a canonically numbered bound variable of a deduction
+#: that declares binders.
+BOUND_SYMBOL = "bound"
+
 #: For each applied symbol, which of its slots hold positions.
 type PositionSlots = dict[str, list[bool]]
 
@@ -396,6 +400,7 @@ def rule_position_variables(
 
 
 __all__ = [
+    "BOUND_SYMBOL",
     "SPAN_SYMBOL",
     "MisplacedPosition",
     "PositionSlots",

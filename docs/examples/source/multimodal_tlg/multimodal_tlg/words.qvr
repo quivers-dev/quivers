@@ -1,0 +1,18 @@
+# The lexicon. The relative pronoun is the one decorated word: "that"
+# seeks a sentence missing a <>[]NP, so its gap is a marked hypothesis
+# that controlled permutation may move.
+
+import multimodal_tlg.modal (Modalities)
+
+#! The fragment's words, one learnable entry each.
+export lexicon Words for Modalities
+    atoms kim, lee, every, linguist, sleeps, admires, today, that
+    "Kim"      : NP                                    = kim      #[learnable]
+    "Lee"      : NP                                    = lee      #[learnable]
+    "every"    : Fwd(NP, N)                            = every    #[learnable]
+    "linguist" : N                                     = linguist #[learnable]
+    "sleeps"   : Bwd(S, NP)                            = sleeps   #[learnable]
+    "admires"  : Fwd(Bwd(S, NP), NP)                   = admires  #[learnable]
+    "today"    : Bwd(Bwd(S, NP), Bwd(S, NP))           = today    #[learnable]
+    "that"     : Fwd(Bwd(N, N), Fwd(S, Dia(Box(NP))))  = that     #[learnable]
+

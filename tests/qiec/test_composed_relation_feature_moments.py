@@ -225,22 +225,22 @@ def test_legacy_scalar_composition_remains_byte_stable():
         (
             MARKOV,
             "lazy",
-            "5713689c7b57a0d5b2fe098be5a295f42ef7510b0a50ba2f158b0a7edabd4c8a",
+            "0ff9bec2111d3cf2036eae98e8cea7292772f9beefb75cfc4b78a8a808e8296d",
         ),
         (
             MARKOV,
             "materialized",
-            "f2e57b9c117aca81cd4873d8a281c599c63b81c0594a56760ada4fa3b05eb9a5",
+            "3fc61cb7ba2ace9bf17fcc7853357cb61c1d0c69b896bcf2219d701a3e095526",
         ),
         (
             LOG_PROB,
             "lazy",
-            "3493ad142ae8f761ce900ef1e9ef96178aaaa9b6c0e7f8ba01f1af2ac06a3801",
+            "e6fc4ddcc6506b92dc186382de01399741374a91a72d2bdd670427b9134ed1cb",
         ),
         (
             LOG_PROB,
             "materialized",
-            "13ed4b7ed3e57c2a645adda80e3b42b45797e7413185c49edf0573a5b7cc8d74",
+            "803f7d1a2942e2ea7139360dbfeec3b3109c068084d6c827059d5c7988a18ae3",
         ),
     )
     for algebra, execution, digest in baselines:

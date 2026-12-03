@@ -17,7 +17,7 @@ def _host(value):
 def test_vector_location_and_covariance_have_only_row_batch_axes(rows, width):
     source = f"""object Row : FinSet {rows}
 object Coordinate : FinSet {width}
-program model(mu:Tensor[Real]([Row,Coordinate]), cov:Tensor[Real]([Row,Coordinate,Coordinate]), y:Tensor[Real]([Row,Coordinate])):Row->Row
+program model(mu:Real[Fin Row, Fin Coordinate], cov:Real[Fin Row, Fin Coordinate, Fin Coordinate], y:Real[Fin Row, Fin Coordinate]):Row->Row
     observe y : Row <- MultivariateNormal(loc=mu,covariance_matrix=cov) [over=Coordinate]
     return y
 export model
@@ -47,7 +47,7 @@ def test_matrix_event_does_not_confuse_row_scalar_parameter_with_coordinate(
 ):
     source = f"""object Row : FinSet {rows}
 object Coordinate : FinSet {width}
-program model(df:Tensor[Real]([Row]), scale:Tensor[Real]([Row,Coordinate,Coordinate]), y:Tensor[Real]([Row,Coordinate,Coordinate])):Row->Row
+program model(df:Real[Fin Row], scale:Real[Fin Row, Fin Coordinate, Fin Coordinate], y:Real[Fin Row, Fin Coordinate, Fin Coordinate]):Row->Row
     observe y : Row <- Wishart(df=df,scale_tril=scale) [over=[Coordinate,Coordinate]]
     return y
 export model
@@ -73,7 +73,7 @@ export model
 def test_category_length_does_not_supply_a_missing_row_parameter_axis():
     source = """object Row : FinSet 2
 object Category : FinSet 3
-program model(n:Tensor[Int]([Category]), p:Tensor[Real]([Row,Category]), y:Tensor[Int]([Row,Category])):Row->Row
+program model(n:Int[Fin Category], p:Real[Fin Row, Fin Category], y:Int[Fin Row, Fin Category]):Row->Row
     observe y : Row <- Multinomial(total_count=n,probs=p) [over=Category]
     return y
 export model

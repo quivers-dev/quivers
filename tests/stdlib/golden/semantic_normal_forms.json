@@ -1,0 +1,427 @@
+{
+ "Mary probably sleeps": [
+  [
+   0,
+   1,
+   "('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'S'), ('atom', 'NP')))",
+   "mary",
+   1.0
+  ],
+  [
+   0,
+   1,
+   "('atom', 'NP')",
+   "mary",
+   1.0
+  ],
+  [
+   0,
+   3,
+   "('atom', 'S')",
+   "(mary (λ. (probably (sleeps #0))))",
+   1.0
+  ],
+  [
+   0,
+   3,
+   "('atom', 'S')",
+   "(probably (sleeps mary))",
+   1.0
+  ],
+  [
+   1,
+   2,
+   "('Fwd', ('atom', 'S'), ('atom', 'S'))",
+   "probably",
+   1.0
+  ],
+  [
+   1,
+   3,
+   "('Bwd', ('atom', 'S'), ('atom', 'NP'))",
+   "(λ. (probably (sleeps #0)))",
+   1.0
+  ],
+  [
+   2,
+   3,
+   "('Bwd', ('atom', 'S'), ('atom', 'NP'))",
+   "sleeps",
+   1.0
+  ]
+ ],
+ "Mary saw yesterday the cat": [
+  [
+   0,
+   1,
+   "('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'S'), ('atom', 'NP')))",
+   "mary",
+   1.0
+  ],
+  [
+   0,
+   1,
+   "('atom', 'NP')",
+   "mary",
+   1.0
+  ],
+  [
+   0,
+   2,
+   "('Fwd', ('atom', 'S'), ('atom', 'NP'))",
+   "(λ. (mary (saw #0)))",
+   1.0
+  ],
+  [
+   0,
+   3,
+   "('Fwd', ('atom', 'S'), ('atom', 'NP'))",
+   "(λ. (mary (yesterday (saw #0))))",
+   1.0
+  ],
+  [
+   0,
+   4,
+   "('Fwd', ('atom', 'S'), ('atom', 'N'))",
+   "(λ. (mary (yesterday (saw (the #0)))))",
+   2.0
+  ],
+  [
+   0,
+   5,
+   "('atom', 'S')",
+   "((yesterday (saw (the cat))) mary)",
+   2.0
+  ],
+  [
+   0,
+   5,
+   "('atom', 'S')",
+   "(mary (yesterday (saw (the cat))))",
+   5.0
+  ],
+  [
+   1,
+   2,
+   "('Fwd', ('Bwd', ('atom', 'S'), ('atom', 'NP')), ('atom', 'NP'))",
+   "saw",
+   1.0
+  ],
+  [
+   1,
+   3,
+   "('Fwd', ('Bwd', ('atom', 'S'), ('atom', 'NP')), ('atom', 'NP'))",
+   "(λ. (yesterday (saw #0)))",
+   1.0
+  ],
+  [
+   1,
+   4,
+   "('Fwd', ('Bwd', ('atom', 'S'), ('atom', 'NP')), ('atom', 'N'))",
+   "(λ. (yesterday (saw (the #0))))",
+   1.0
+  ],
+  [
+   1,
+   5,
+   "('Bwd', ('atom', 'S'), ('atom', 'NP'))",
+   "(yesterday (saw (the cat)))",
+   2.0
+  ],
+  [
+   2,
+   3,
+   "('Bwd', ('Bwd', ('atom', 'S'), ('atom', 'NP')), ('Bwd', ('atom', 'S'), ('atom', 'NP')))",
+   "yesterday",
+   1.0
+  ],
+  [
+   3,
+   4,
+   "('Fwd', ('atom', 'NP'), ('atom', 'N'))",
+   "the",
+   1.0
+  ],
+  [
+   3,
+   5,
+   "('atom', 'NP')",
+   "(the cat)",
+   1.0
+  ],
+  [
+   4,
+   5,
+   "('atom', 'N')",
+   "cat",
+   1.0
+  ]
+ ],
+ "cat the sleeps": [
+  [
+   0,
+   1,
+   "('atom', 'N')",
+   "cat",
+   1.0
+  ],
+  [
+   1,
+   2,
+   "('Fwd', ('atom', 'NP'), ('atom', 'N'))",
+   "the",
+   1.0
+  ],
+  [
+   1,
+   3,
+   "('Fwd', ('atom', 'S'), ('atom', 'N'))",
+   "(λ. (sleeps (the #0)))",
+   1.0
+  ],
+  [
+   2,
+   3,
+   "('Bwd', ('atom', 'S'), ('atom', 'NP'))",
+   "sleeps",
+   1.0
+  ]
+ ],
+ "the cat sleeps": [
+  [
+   0,
+   1,
+   "('Fwd', ('atom', 'NP'), ('atom', 'N'))",
+   "the",
+   1.0
+  ],
+  [
+   0,
+   2,
+   "('atom', 'NP')",
+   "(the cat)",
+   1.0
+  ],
+  [
+   0,
+   3,
+   "('atom', 'S')",
+   "(sleeps (the cat))",
+   1.0
+  ],
+  [
+   1,
+   2,
+   "('atom', 'N')",
+   "cat",
+   1.0
+  ],
+  [
+   2,
+   3,
+   "('Bwd', ('atom', 'S'), ('atom', 'NP'))",
+   "sleeps",
+   1.0
+  ]
+ ],
+ "the cat that sleeps today purrs": [
+  [
+   0,
+   1,
+   "('Fwd', ('atom', 'NP'), ('atom', 'N'))",
+   "the",
+   1.0
+  ],
+  [
+   0,
+   2,
+   "('atom', 'NP')",
+   "(the cat)",
+   1.0
+  ],
+  [
+   0,
+   4,
+   "('atom', 'NP')",
+   "(the ((that sleeps) cat))",
+   1.0
+  ],
+  [
+   0,
+   5,
+   "('atom', 'NP')",
+   "(the ((that (λ. (today (sleeps #0)))) cat))",
+   1.0
+  ],
+  [
+   0,
+   6,
+   "('atom', 'S')",
+   "(purrs (the ((that (λ. (today (sleeps #0)))) cat)))",
+   1.0
+  ],
+  [
+   1,
+   2,
+   "('atom', 'N')",
+   "cat",
+   1.0
+  ],
+  [
+   1,
+   4,
+   "('atom', 'N')",
+   "((that sleeps) cat)",
+   1.0
+  ],
+  [
+   1,
+   5,
+   "('atom', 'N')",
+   "((that (λ. (today (sleeps #0)))) cat)",
+   1.0
+  ],
+  [
+   2,
+   3,
+   "('Fwd', ('Bwd', ('atom', 'N'), ('atom', 'N')), ('Bwd', ('atom', 'S'), ('atom', 'NP')))",
+   "that",
+   1.0
+  ],
+  [
+   2,
+   4,
+   "('Bwd', ('atom', 'N'), ('atom', 'N'))",
+   "(that sleeps)",
+   1.0
+  ],
+  [
+   2,
+   5,
+   "('Bwd', ('atom', 'N'), ('atom', 'N'))",
+   "(that (λ. (today (sleeps #0))))",
+   1.0
+  ],
+  [
+   3,
+   4,
+   "('Bwd', ('atom', 'S'), ('atom', 'NP'))",
+   "sleeps",
+   1.0
+  ],
+  [
+   3,
+   5,
+   "('Bwd', ('atom', 'S'), ('atom', 'NP'))",
+   "(λ. (today (sleeps #0)))",
+   1.0
+  ],
+  [
+   4,
+   5,
+   "('Bwd', ('atom', 'S'), ('atom', 'S'))",
+   "today",
+   1.0
+  ],
+  [
+   5,
+   6,
+   "('Bwd', ('atom', 'S'), ('atom', 'NP'))",
+   "purrs",
+   1.0
+  ]
+ ],
+ "the dog whom Mary saw sleeps": [
+  [
+   0,
+   1,
+   "('Fwd', ('atom', 'NP'), ('atom', 'N'))",
+   "the",
+   1.0
+  ],
+  [
+   0,
+   2,
+   "('atom', 'NP')",
+   "(the dog)",
+   1.0
+  ],
+  [
+   0,
+   5,
+   "('atom', 'NP')",
+   "(the ((whom (λ. (mary (saw #0)))) dog))",
+   1.0
+  ],
+  [
+   0,
+   6,
+   "('atom', 'S')",
+   "(sleeps (the ((whom (λ. (mary (saw #0)))) dog)))",
+   1.0
+  ],
+  [
+   1,
+   2,
+   "('atom', 'N')",
+   "dog",
+   1.0
+  ],
+  [
+   1,
+   5,
+   "('atom', 'N')",
+   "((whom (λ. (mary (saw #0)))) dog)",
+   1.0
+  ],
+  [
+   2,
+   3,
+   "('Fwd', ('Bwd', ('atom', 'N'), ('atom', 'N')), ('Fwd', ('atom', 'S'), ('atom', 'NP')))",
+   "whom",
+   1.0
+  ],
+  [
+   2,
+   5,
+   "('Bwd', ('atom', 'N'), ('atom', 'N'))",
+   "(whom (λ. (mary (saw #0))))",
+   1.0
+  ],
+  [
+   3,
+   4,
+   "('Fwd', ('atom', 'S'), ('Bwd', ('atom', 'S'), ('atom', 'NP')))",
+   "mary",
+   1.0
+  ],
+  [
+   3,
+   4,
+   "('atom', 'NP')",
+   "mary",
+   1.0
+  ],
+  [
+   3,
+   5,
+   "('Fwd', ('atom', 'S'), ('atom', 'NP'))",
+   "(λ. (mary (saw #0)))",
+   1.0
+  ],
+  [
+   4,
+   5,
+   "('Fwd', ('Bwd', ('atom', 'S'), ('atom', 'NP')), ('atom', 'NP'))",
+   "saw",
+   1.0
+  ],
+  [
+   5,
+   6,
+   "('Bwd', ('atom', 'S'), ('atom', 'NP'))",
+   "sleeps",
+   1.0
+  ]
+ ]
+}

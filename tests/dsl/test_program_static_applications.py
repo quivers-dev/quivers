@@ -90,7 +90,7 @@ def test_type_application_preserves_input_contract_and_autograd() -> None:
 def test_typed_tensor_define_application_has_correct_density_and_gradients() -> None:
     source = (
         HEAD
-        + """program sub[A : FinSet](x : Tensor[Real]([A]), s : Real) : Row -> Out
+        + """program sub[A : FinSet](x : Real[Fin A], s : Real) : Row -> Out
     let z : A <- sample Normal(loc=x, scale=s)
     return z
 
@@ -166,10 +166,16 @@ def test_an_unused_morphism_actual_still_checks_its_declared_signature(
         + template
         + "program main : Row -> Out\n    let result <- program sub[wrong]()\n    return result\nexport main\n"
     )
-    with pytest.raises(QiecDiagnosticError, match=f"incompatible {side}"):
+    with pytest.raises(QiecDiagnosticError, match=f"incompatible {side}") as checked:
         lower_qvr_to_qiec(parse(source))
-    with pytest.raises(CompileError, match=f"incompatible {side}"):
+    with pytest.raises(QiecDiagnosticError, match=f"incompatible {side}") as loaded:
         loads(source)
+    for diagnostic in (checked.value, loaded.value):
+        assert (diagnostic.code, diagnostic.line, diagnostic.column) == (
+            "qiec-program",
+            10,
+            4,
+        )
     top = (
         head
         + declaration

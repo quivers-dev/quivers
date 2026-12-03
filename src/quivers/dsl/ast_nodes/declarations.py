@@ -17,7 +17,7 @@ Sixteen Statement subclasses:
 * `DefineDecl`
 * `ExportDecl`
 * `DeductionDecl`
-* `SignatureDecl`
+* `SyntaxDecl`
 * `EncoderDecl`
 * `DecoderDecl`
 * `LossDecl`
@@ -45,13 +45,30 @@ from quivers.dsl.ast_nodes._shared import (
     OptionString,
     OptionValue,
 )
+from quivers.dsl.ast_nodes.deduction_parts import (
+    DeductionCore,
+    DeductionExtension,
+    LexiconReference,
+    RuleInstantiation,
+    SymbolOrigin,
+)
 from quivers.dsl.ast_nodes.expressions import Expr
-from quivers.dsl.ast_nodes.qiec import QiecBinder, QiecValueParameter
+from quivers.dsl.ast_nodes.lexical import (
+    AtomFeatures,
+    CategoryBinder,
+    CategorySetDecl,
+    LexicalRuleDecl,
+    LexicalTemplate,
+    SemanticsDecl,
+    SpecializedWeight,
+)
+from quivers.dsl.ast_nodes.semirings import DeductionSemiring
+from quivers.dsl.ast_nodes.qiec import DerivingClass, QiecBinder, QiecValueParameter
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.program_steps import DrawArg, ProgramStep
 from quivers.dsl.ast_nodes.structural import (
-    BinderDecl,
     ConstructorDecl,
+    EquationDecl,
     EdgeKindDecl,
     EncoderInitRule,
     EncoderMessageRule,
@@ -433,6 +450,18 @@ class SequentRule(dx.Model):
     * ``#[parent = rule_name]`` -- compose this rule's weight
       additively with the named parent rule's weight on the same
       bindings. Specialisation as a correction term.
+    * ``#[shared = F(p, q)]`` -- the rule's weight is the learnable
+      weight family ``F`` at the index ``(p, q)``: one log-weight per
+      index, read by every rule that names the same family and index.
+
+    ``parameters`` is the static telescope of a rule schema
+    (``rule r[n : Nat, e : Dir] : ...``); a rule with parameters is a
+    family of rules that a ``rules`` line instantiates.
+
+    ``weight_source`` is set only on the rules lexicon expansion
+    (`quivers.dsl.lexical`) specializes to a lazily instantiated entry:
+    such a rule reads its source rule's learned weight on the source's
+    own bindings.
     """
 
     name: str
@@ -441,6 +470,8 @@ class SequentRule(dx.Model):
     options: tuple[OptionEntry, ...] = ()
     line: int = 0
     col: int = 0
+    parameters: tuple[QiecBinder, ...] = ()
+    weight_source: SpecializedWeight | None = None
 
 
 class LexiconCategory(dx.TaggedUnion, discriminator="kind"):
@@ -477,26 +508,75 @@ class LexiconCategoryRestricted(LexiconCategory):
     kind: Literal["restricted"] = "restricted"
 
 
+class LexiconCategoryPolymorphic(LexiconCategory):
+    """``"and" : ∀ X in Conj. Fwd(Bwd(X, X), X) = coord[X]``.
+
+    A category schema: one entry per assignment of members of the named
+    category sets to the variables (`quivers.dsl.lexical`).
+    """
+
+    binders: tuple[CategoryBinder, ...]
+    category: ObjectExpr
+    kind: Literal["polymorphic"] = "polymorphic"
+
+
 class LexiconEntry(dx.Model):
     """One lexicon-block entry: ``"word", ... : CAT = LF``.
 
-    Each word maps to the same category and logical form.
+    Each word maps to the same category and logical form. A typed entry
+    with an ``entry`` name may omit the logical form. ``weights``
+    names the learned weight families the entry's weight multiplies:
+    a written entry names them with ``#[shared = F]``, and lexicon
+    expansion gives every instance of a polymorphic entry its entry's
+    family and an entry a lexical rule derives the rule's family.
+
+    ``stands_for`` names, for an instance of a lazily instantiated entry
+    in the deduction the agenda engine runs (an agenda plan), the
+    placeholder atom whose item stands for it in the chart: such an entry
+    is no axiom, and under ``normalize=lhs`` it is a production of its
+    category, read by the rules specialized to the placeholder, while the
+    placeholder's own entry is an axiom and no production.
+
+    ``derived_by`` names, for an entry a lexical rule in chart mode derives
+    from a lexical item, that rule: the agenda engine derives the entry's
+    item from the lexical item by the rule, and reads the rule's conclusion
+    back as an axiom occurrence of the entry.
     """
 
     words: tuple[str, ...]
     category: LexiconCategory
-    lf: LetExprNode
+    lf: LetExprNode | None = None
     options: tuple[OptionEntry, ...] = ()
     line: int = 0
     col: int = 0
+    weights: tuple[str, ...] = ()
+    stands_for: str = ""
+    derived_by: str = ""
 
 
 class DeductionDecl(Statement):
     """``deduction NAME : DOM -> COD [options] : body``.
 
     Body is an indented block of ``atoms``, ``rule``, ``lexicon``
-    entries. The option block carries ``semiring=...``, ``start=...``,
-    ``depth=...``, ``axioms=...``, ``signature=...``, ``encoder=...``.
+    entries. ``semiring`` is the header's semiring parameter
+    (``[S = I]`` or ``[S : T]``), ``None`` for the log semiring. The
+    option block carries ``start=...``, ``depth=...``, ``axioms=...``,
+    ``signature=...``, ``encoder=...``. ``deriving`` holds the classes of
+    the header's ``deriving (...)`` clause, derived for the deduction's
+    generated item family.
+
+    ``extends``, ``lexicons``, and ``instantiations`` are the
+    signatures, lexicon modules, and schema instantiations the body
+    names; composition (`quivers.dsl.deduction_composition`) replaces
+    them by the rules, atoms, and entries they stand for and records
+    each atom's declaration in ``origins``, each rule's in
+    ``rule_origins``, and the signatures extended in ``cores``.
+
+    ``category_sets``, ``semantics``, ``templates``, ``lexical_rules``,
+    ``features``, and ``refines`` are the body's ``categories``,
+    ``semantics``, ``template``, ``lexical rule``, featured ``atoms``, and
+    ``refines`` lines; lexicon expansion (`quivers.dsl.lexical`) turns a
+    deduction that uses them into one that does not.
     """
 
     name: str
@@ -512,6 +592,20 @@ class DeductionDecl(Statement):
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
+    deriving: tuple[DerivingClass, ...] = ()
+    extends: tuple[DeductionExtension, ...] = ()
+    lexicons: tuple[LexiconReference, ...] = ()
+    instantiations: tuple[RuleInstantiation, ...] = ()
+    origins: tuple[SymbolOrigin, ...] = ()
+    rule_origins: tuple[SymbolOrigin, ...] = ()
+    cores: tuple[DeductionCore, ...] = ()
+    semiring: DeductionSemiring | None = None
+    category_sets: tuple[CategorySetDecl, ...] = ()
+    semantics: SemanticsDecl | None = None
+    templates: tuple[LexicalTemplate, ...] = ()
+    lexical_rules: tuple[LexicalRuleDecl, ...] = ()
+    features: tuple[AtomFeatures, ...] = ()
+    refines: str = ""
     kind: Literal["deduction_decl"] = "deduction_decl"
 
 
@@ -520,20 +614,26 @@ class DeductionDecl(Statement):
 # ---------------------------------------------------------------------------
 
 
-class SignatureDecl(Statement):
-    """``signature NAME[(params)] : body``."""
+class SyntaxDecl(Statement):
+    """``syntax NAME[(params)]``: a second-order binding signature.
+
+    Its body declares sorts, constructors with per-argument binding
+    arities, equations, and vertex and edge kinds.
+    """
 
     name: str
     params: tuple[str, ...] = ()
     sorts: tuple[SortDecl, ...] = ()
     constructors: tuple[ConstructorDecl, ...] = ()
-    binders: tuple[BinderDecl, ...] = ()
     vertex_kinds: tuple[VertexKindDecl, ...] = ()
     edge_kinds: tuple[EdgeKindDecl, ...] = ()
+    equations: tuple[EquationDecl, ...] = ()
+    equation_options: tuple[OptionEntry, ...] = ()
+    assume_terminating: bool = False
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
-    kind: Literal["signature_decl"] = "signature_decl"
+    kind: Literal["syntax_decl"] = "syntax_decl"
 
 
 # ---------------------------------------------------------------------------
@@ -695,6 +795,7 @@ __all__ = [
     "DefineDecl",
     "LexiconCategory",
     "LexiconCategoryFixed",
+    "LexiconCategoryPolymorphic",
     "LexiconCategoryRestricted",
     "LexiconCategoryWildcard",
     "LexiconEntry",
@@ -719,7 +820,7 @@ __all__ = [
     "SchemaDecl",
     "SchemaParameter",
     "SequentRule",
-    "SignatureDecl",
+    "SyntaxDecl",
     "Statement",
     "ObjectDecl",
     "TypeEnumSet",

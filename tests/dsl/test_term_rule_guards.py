@@ -31,7 +31,7 @@ SOURCE = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Forms : Token -> Token [semiring=LogProb, start=S]
+deduction Forms : Token -> Token [start=S]
     atoms span, A, B, S, Box, On, Off, plain
     rule first : span(I, K, A, F), span(K, J, B, plain) |- span(I, J, S, plain) #[guard=select]
     rule second : span(I, K, A, F), span(K, J, B, plain) |- span(I, J, S, plain) #[guard=select]
@@ -42,46 +42,46 @@ deduction Forms : Token -> Token [semiring=LogProb, start=S]
         "x" : A = On #[learnable]
         "y" : B = plain
 
-define select(i : Int, k : Int, f : Forms__Item, j : Int) : Bool !{} =
+define select(i : Int, k : Int, f : Forms.Item, j : Int) : Bool !{} =
     case f motive => Bool
-        Forms__Box(content) =>
+        Forms.Box(content) =>
             case content motive => Bool
-                Forms__On =>
+                Forms.On =>
                     return k == 1
-                Forms__Off =>
+                Forms.Off =>
                     return false
-                Forms__Box(child) =>
+                Forms.Box(child) =>
                     return false
-                Forms__A =>
+                Forms.A =>
                     return false
-                Forms__B =>
+                Forms.B =>
                     return false
-                Forms__S =>
+                Forms.S =>
                     return false
-                Forms__span(left, right, category, form) =>
+                Forms.span(left, right, category, form) =>
                     return false
-                Forms__plain =>
+                Forms.plain =>
                     return false
-        Forms__On =>
+        Forms.On =>
             return false
-        Forms__Off =>
+        Forms.Off =>
             return false
-        Forms__A =>
+        Forms.A =>
             return false
-        Forms__B =>
+        Forms.B =>
             return false
-        Forms__S =>
+        Forms.S =>
             return false
-        Forms__span(left, right, category, form) =>
+        Forms.span(left, right, category, form) =>
             return false
-        Forms__plain =>
+        Forms.plain =>
             return false
 
-define read_mass(rows : Forms__Outcomes) : Real !{} =
+define read_mass(rows : Forms.Outcomes) : Real !{} =
     case rows motive => Real
-        Forms__outcome_end =>
+        Forms.outcome_end =>
             return log(0.0)
-        Forms__outcome_entry(key, weight, tail) =>
+        Forms.outcome_entry(key, weight, tail) =>
             return weight
 
 program scalar : Token -> Result
@@ -118,8 +118,8 @@ def _term_guard(module):
 def test_same_checked_term_guard_controls_scalar_and_packed_mass(checked, accepts_off):
     if accepts_off:
         source = SOURCE.replace(
-            "Forms__On =>\n                    return k == 1\n                Forms__Off =>",
-            "Forms__Off =>\n                    return k == 1\n                Forms__On =>",
+            "Forms.On =>\n                    return k == 1\n                Forms.Off =>",
+            "Forms.Off =>\n                    return k == 1\n                Forms.On =>",
             1,
         )
         checked = load_source(source + "\nexport scalar\nexport packed\n").qiec
@@ -171,7 +171,7 @@ def test_same_checked_term_guard_controls_scalar_and_packed_mass(checked, accept
 def test_term_guard_requires_exact_body_and_constructor_capture_after_cache(checked):
     validate_module(checked)
     original, chart, guard = _term_guard(checked)
-    box = next(item for item in guard.item_constructors if item.name == "Forms__Box")
+    box = next(item for item in guard.item_constructors if item.name == "Forms.Box")
     (field,) = box.fields
     different_capture = guard.with_(
         item_constructors=tuple(
@@ -212,13 +212,11 @@ def test_same_shape_type_from_another_deduction_is_not_a_guard_argument():
         .replace(" #[guard=select]", "")
     )
     source = (SOURCE[:hi] + same_shape + SOURCE[hi:]).replace(
-        "f : Forms__Item", "f : Other__Item", 1
+        "f : Forms.Item", "f : Other.Item", 1
     )
     start, stop = source.index("define select"), source.index("define read_mass")
     source = (
-        source[:start]
-        + source[start:stop].replace("Forms__", "Other__")
-        + source[stop:]
+        source[:start] + source[start:stop].replace("Forms.", "Other.") + source[stop:]
     )
     with pytest.raises(QiecDiagnosticError, match="own deduction's Item type"):
         load_source(source + "\nexport scalar\n")

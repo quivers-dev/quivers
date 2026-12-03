@@ -6,7 +6,8 @@ Capabilities (LSP 3.17):
 - ``workspace/didChangeConfiguration`` for live transpile-target diagnostics
 - ``textDocument/publishDiagnostics``
 - ``textDocument/semanticTokens/full``
-- ``textDocument/hover``
+- ``textDocument/hover``, which shows a typed hole's goal at the hole
+- ``textDocument/codeAction``, which offers fills of a typed hole
 - ``textDocument/definition``
 - ``textDocument/references``
 - ``textDocument/documentSymbol``
@@ -22,6 +23,7 @@ TUI exactly.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from collections.abc import Generator, Iterator
 from typing import Any, cast
 
@@ -53,6 +55,7 @@ from quivers.dsl.ast_nodes import (
     ProgramDecl,
     ProgramParam,
     ScalarParam,
+    SpliceDecl,
     Statement,
     TypeFromExpr,
     TypeInitializer,
@@ -74,6 +77,8 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecHandlerDecl,
     QiecHandlerReturnClause,
     QiecIndexDecl,
+    QiecIndexMapDecl,
+    QiecIndexMapClause,
     QiecLocalBinding,
     QiecTypeName,
     QiecValueParameter,
@@ -85,19 +90,40 @@ from quivers.dsl.emit import (
     module_to_source,
 )
 from quivers.dsl.qiec_tooling import (
+    QiecBinding,
     call_site_at,
     call_sites,
     instance_effect_name,
     instantiated_call_signature,
     prelude_effect,
+    qiec_binding_map,
     qiec_bindings,
     qiec_env_kinds,
     qiec_local_bindings,
     qualified_operation_signature,
 )
 from quivers.qiec.effects import render_row
+from quivers.qiec.entries import entry_points, render_entry
 from quivers.qiec.module import inferred_computation_type
+from quivers.lsp.notation import NotationTarget, notation_definition, notation_hover
 from quivers.lsp.document import DocumentState, decl_names
+from quivers.lsp.holes import (
+    fill_candidates,
+    fill_edit,
+    goal_at,
+    hole_span,
+    render_goal,
+)
+from quivers.lsp.workspace import (
+    SpanLocation,
+    Workspace,
+    byte_offset,
+    file_of_uri,
+    line_column,
+)
+from quivers.dsl.modules import ModuleError, Symbol, module_display
+from quivers.dsl.parser import ParseError
+from quivers.dsl.parser.core import file_names, parse_tree
 
 SERVER_NAME = "qvr-lsp"
 """The server name reported to clients and attached to diagnostics."""
@@ -168,12 +194,23 @@ def build_server(*, target: str | None = None) -> LanguageServer:
     )
     docs: dict[str, DocumentState] = {}
     selected_target = target
+    workspace = Workspace()
+
+    def sync_workspace(ls: LanguageServer, doc: DocumentState) -> None:
+        workspace.set_roots(_workspace_roots(ls))
+        file = file_of_uri(doc.uri)
+        if file is not None:
+            workspace.open(file, doc.source)
 
     # ----- lifecycle ----------------------------------------------------
 
     @server.feature(lsp.TEXT_DOCUMENT_DID_OPEN)
     def _did_open(ls: LanguageServer, params: lsp.DidOpenTextDocumentParams) -> None:
-        doc = DocumentState(uri=params.text_document.uri, target=selected_target)
+        doc = DocumentState(
+            uri=params.text_document.uri, target=selected_target, workspace=workspace
+        )
+        doc.source = params.text_document.text
+        sync_workspace(ls, doc)
         doc.update(
             source=params.text_document.text,
             version=params.text_document.version,
@@ -195,6 +232,7 @@ def build_server(*, target: str | None = None) -> LanguageServer:
                 doc.source = _apply_partial(doc.source, change)
             else:
                 doc.source = change.text
+        sync_workspace(ls, doc)
         doc.update(source=doc.source, version=params.text_document.version)
         _publish(ls, doc)
 
@@ -210,6 +248,9 @@ def build_server(*, target: str | None = None) -> LanguageServer:
     @server.feature(lsp.TEXT_DOCUMENT_DID_CLOSE)
     def _did_close(ls: LanguageServer, params: lsp.DidCloseTextDocumentParams) -> None:
         docs.pop(params.text_document.uri, None)
+        file = file_of_uri(params.text_document.uri)
+        if file is not None:
+            workspace.close(file)
         ls.text_document_publish_diagnostics(
             lsp.PublishDiagnosticsParams(uri=params.text_document.uri, diagnostics=[])
         )
@@ -262,6 +303,29 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         if doc is None:
             return None
         position = _python_position(doc.source, params.position)
+        quotation = notation_hover(
+            doc.flat_module or doc.module,
+            doc.source,
+            position.line,
+            position.character,
+            file=doc.uri,
+        )
+        if quotation is not None:
+            return lsp.Hover(
+                contents=lsp.MarkupContent(
+                    kind=lsp.MarkupKind.Markdown, value=quotation
+                )
+            )
+        if doc.qiec_module is not None:
+            goal = goal_at(
+                doc.qiec_module, doc.source, position.line, position.character
+            )
+            if goal is not None:
+                return lsp.Hover(
+                    contents=lsp.MarkupContent(
+                        kind=lsp.MarkupKind.Markdown, value=render_goal(goal)
+                    )
+                )
         scoped = _scoped_ref_at(doc, position.line, position.character)
         if scoped is not None:
             return lsp.Hover(
@@ -280,10 +344,50 @@ def build_server(*, target: str | None = None) -> LanguageServer:
             col=position.character,
         )
         if body is None:
+            body = module_language_hover(workspace, doc, position)
+        if body is None:
             return None
         return lsp.Hover(
             contents=lsp.MarkupContent(kind=lsp.MarkupKind.Markdown, value=body)
         )
+
+    # ----- code actions: fill a typed hole -------------------------------
+
+    @server.feature(
+        lsp.TEXT_DOCUMENT_CODE_ACTION,
+        lsp.CodeActionOptions(code_action_kinds=[lsp.CodeActionKind.QuickFix]),
+    )
+    def _code_action(
+        _ls: LanguageServer, params: lsp.CodeActionParams
+    ) -> list[lsp.CodeAction] | None:
+        doc = docs.get(params.text_document.uri)
+        if doc is None or doc.qiec_module is None:
+            return None
+        position = _python_position(doc.source, params.range.start)
+        goal = goal_at(doc.qiec_module, doc.source, position.line, position.character)
+        if goal is None:
+            return None
+        span = hole_span(doc.source, goal)
+        if span is None:
+            return None
+        actions: list[lsp.CodeAction] = []
+        for fill in fill_candidates(goal, doc.qiec_module):
+            target, text = fill_edit(doc.source, span, fill)
+            edit = lsp.TextEdit(
+                range=lsp.Range(
+                    start=_wire_position(doc.source, target.line, target.start),
+                    end=_wire_position(doc.source, target.line, target.end),
+                ),
+                new_text=text,
+            )
+            actions.append(
+                lsp.CodeAction(
+                    title=fill.title,
+                    kind=lsp.CodeActionKind.QuickFix,
+                    edit=lsp.WorkspaceEdit(changes={doc.uri: [edit]}),
+                )
+            )
+        return actions
 
     # ----- definition / references / documentSymbol --------------------
 
@@ -295,6 +399,16 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         if doc is None:
             return None
         position = _python_position(doc.source, params.position)
+        production = notation_definition(
+            doc.flat_module or doc.module,
+            doc.source,
+            position.line,
+            position.character,
+            file=doc.uri,
+            source_map=doc.source_map,
+        )
+        if production is not None:
+            return [_notation_location(doc, production)]
         scoped = _scoped_ref_at(doc, position.line, position.character)
         if scoped is not None:
             target = _scoped_ref_position(doc, scoped)
@@ -319,8 +433,18 @@ def build_server(*, target: str | None = None) -> LanguageServer:
             col=position.character,
         )
         if decl is None:
-            return None
-        line, col = _name_position(doc, decl, name)
+            generated = _spliced_binding_at(
+                doc, name, line=position.line, col=position.character
+            )
+            if generated is None:
+                return None
+            splice, _ = generated
+            line = splice.line - 1
+            source_line = doc.source.splitlines()[line]
+            col = len(source_line.encode("utf-8")[: splice.col].decode("utf-8"))
+            name = f"${splice.generator}"
+        else:
+            line, col = _name_position(doc, decl, name)
         return [
             lsp.Location(
                 uri=doc.uri,
@@ -359,6 +483,9 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         if doc is None:
             return None
         position = _python_position(doc.source, params.position)
+        symbol = workspace_symbol(workspace, doc, position)
+        if symbol is not None and workspace.roots:
+            return _prepare_symbol_rename(doc, position, symbol)
         name = doc.name_at_position(position.line, position.character)
         if name is None:
             return None
@@ -383,15 +510,33 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         if doc is None:
             return None
         position = _python_position(doc.source, params.position)
+        if not params.new_name.isidentifier():
+            return None
+        across = cross_module_rename(workspace, doc, position, params.new_name)
+        if across is not None:
+            return across
         name = doc.name_at_position(position.line, position.character)
         if name is None:
             return None
         if _renameable_declaration(doc, name, position) is None:
             return None
-        if not params.new_name.isidentifier():
-            return None
+        puns = _binding_tokens(doc.source).puns
         edits = [
-            lsp.TextEdit(range=location.range, new_text=params.new_name)
+            lsp.TextEdit(
+                range=location.range,
+                # A pun names the label it binds and the binding it reads;
+                # the rename keeps the label and changes what it reads.
+                new_text=(
+                    f"{name} = {params.new_name}"
+                    if _byte_offset(
+                        doc.source,
+                        location.range.start.line,
+                        _python_position(doc.source, location.range.start).character,
+                    )
+                    in puns
+                    else params.new_name
+                ),
+            )
             for location in _find_references(
                 doc,
                 name,
@@ -430,6 +575,7 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         session._compiler = doc.compiler  # noqa: SLF001
         session._qiec_module = doc.qiec_module  # noqa: SLF001
         session._env = doc.env  # noqa: SLF001
+        session._generated_declarations = doc.generated_declarations  # noqa: SLF001
         prefix = _prefix_at(doc.source, position.line, position.character)
         items = _qiec_local_completion_items(
             doc,
@@ -476,6 +622,7 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         _did_change_configuration,
         _semantic_tokens,
         _hover,
+        _code_action,
         _definition,
         _references,
         _prepare_rename,
@@ -494,10 +641,38 @@ def build_server(*, target: str | None = None) -> LanguageServer:
 # ---------------------------------------------------------------------------
 
 
+def _notation_location(doc: DocumentState, target: NotationTarget) -> lsp.Location:
+    """The location of a production a quotation's token was read by.
+
+    Parameters
+    ----------
+    doc : DocumentState
+        The document the token is in.
+    target : NotationTarget
+        The production's declaration.
+
+    Returns
+    -------
+    lsp.Location
+        Its name, in the document or in the module that declares it.
+    """
+    if not target.file:
+        start = _wire_position(doc.source, target.line, target.col)
+        end = _wire_position(doc.source, target.line, target.col + target.length)
+        return lsp.Location(uri=doc.uri, range=lsp.Range(start=start, end=end))
+    path = Path(target.file)
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    start = _wire_position(text, target.line, target.col)
+    end = _wire_position(text, target.line, target.col + target.length)
+    return lsp.Location(
+        uri=path.resolve().as_uri(), range=lsp.Range(start=start, end=end)
+    )
+
+
 def _env_kinds_for(doc: DocumentState) -> dict[str, str]:
     """Build the name -> semantic-token-type map from a document's env."""
     compiler = doc.compiler
-    kinds: dict[str, str] = qiec_env_kinds(doc.module)
+    kinds = qiec_env_kinds(doc.module, generated=doc.generated_declarations)
     if compiler is None:
         return kinds
     for ref in top_level_bindings(compiler):
@@ -514,6 +689,225 @@ def _env_kinds_for(doc: DocumentState) -> dict[str, str]:
     for name in getattr(compiler, "rules", {}):
         kinds[name] = "namespace"
     return kinds
+
+
+def _workspace_roots(ls: LanguageServer) -> tuple[Path, ...]:
+    """The client's workspace folders, the directories module paths start at."""
+    try:
+        workspace = ls.workspace
+    except RuntimeError:
+        # A server that has not been initialized has no workspace folders.
+        return ()
+    folders = tuple(
+        file
+        for folder in workspace.folders.values()
+        if (file := file_of_uri(folder.uri)) is not None
+    )
+    if folders:
+        return folders
+    root = workspace.root_path
+    return (Path(root),) if root else ()
+
+
+def _span_to_location(workspace: Workspace, span: SpanLocation) -> lsp.Location:
+    """An editor location for a name's span in a file."""
+    text = workspace.text_of(Path(span.file))
+    start_line, start_col = line_column(text, span.start)
+    end_line, end_col = line_column(text, span.end)
+    return lsp.Location(
+        uri=Path(span.file).as_uri(),
+        range=lsp.Range(
+            start=_wire_position(text, start_line, start_col),
+            end=_wire_position(text, end_line, end_col),
+        ),
+    )
+
+
+def workspace_symbol(
+    workspace: Workspace, doc: DocumentState, position: lsp.Position
+) -> Symbol | None:
+    """The module-level name at a position, resolved through the module graph.
+
+    Parameters
+    ----------
+    workspace : Workspace
+        The session's workspace.
+    doc : DocumentState
+        The document.
+    position : lsp.Position
+        A position with a Python (code point) column.
+
+    Returns
+    -------
+    Symbol | None
+        The name and its declaring module, or ``None`` when the position
+        names no module-level declaration or the graph does not load.
+    """
+    file = file_of_uri(doc.uri)
+    if file is None:
+        return None
+    offset = byte_offset(doc.source, position.line, position.character)
+    try:
+        return workspace.symbol_at(file, offset)
+    except ModuleError, ParseError, ValueError, OSError:
+        return None
+
+
+def module_language_hover(
+    workspace: Workspace, doc: DocumentState, position: lsp.Position
+) -> str | None:
+    """Hover Markdown for a name that resolves through the module system.
+
+    A name declared in a module body, a functor's parameter item, or a
+    declaration of another module shows its qualified name and its
+    declaring line.
+
+    Parameters
+    ----------
+    workspace : Workspace
+        The session's workspace.
+    doc : DocumentState
+        The document hovered in.
+    position : lsp.Position
+        The position, in Python string columns.
+
+    Returns
+    -------
+    str | None
+        The Markdown, or ``None`` when the position names nothing the
+        module system resolves.
+    """
+    file = file_of_uri(doc.uri)
+    if file is None:
+        return None
+    offset = byte_offset(doc.source, position.line, position.character)
+    try:
+        graph = workspace.graph_for(file)
+        resolution = workspace.resolution_at(graph, offset)
+        if resolution is None or resolution.symbol is None:
+            return None
+        span = workspace.declaration_of(graph, resolution.symbol)
+    except ModuleError, ParseError, ValueError, OSError:
+        return None
+    symbol = resolution.symbol
+    qualified = f"{module_display(symbol.module)}.{symbol.name}"
+    kinds = ", ".join(symbol.kinds) or "name"
+    lines = [f"**{kinds}** `{qualified}`"]
+    if span is not None:
+        text = workspace.text_of(Path(span.file)).encode("utf-8")
+        start = text.rfind(b"\n", 0, span.start) + 1
+        end = text.find(b"\n", span.start)
+        declaring = text[start : end if end >= 0 else len(text)].decode("utf-8").strip()
+        lines.extend(["", "```qvr", declaring, "```"])
+    return "\n".join(lines)
+
+
+def cross_module_definition(
+    workspace: Workspace, doc: DocumentState, position: lsp.Position
+) -> lsp.Location | None:
+    """The declaration of the module-level name at a position, in any module.
+
+    Parameters
+    ----------
+    workspace : Workspace
+        The session's workspace.
+    doc : DocumentState
+        The document.
+    position : lsp.Position
+        A position with a Python (code point) column.
+
+    Returns
+    -------
+    lsp.Location | None
+        The declaring token, or ``None`` when the position names no
+        module-level declaration.
+    """
+    file = file_of_uri(doc.uri)
+    if file is None:
+        return None
+    offset = byte_offset(doc.source, position.line, position.character)
+    try:
+        span = workspace.definition(file, offset)
+    except ModuleError, ParseError, ValueError, OSError:
+        return None
+    return None if span is None else _span_to_location(workspace, span)
+
+
+def cross_module_references(
+    workspace: Workspace, doc: DocumentState, position: lsp.Position
+) -> list[lsp.Location] | None:
+    """Every spelling of the module-level name at a position, across modules.
+
+    Parameters
+    ----------
+    workspace : Workspace
+        The session's workspace; it must have module roots.
+    doc : DocumentState
+        The document.
+    position : lsp.Position
+        A position with a Python (code point) column.
+
+    Returns
+    -------
+    list[lsp.Location] | None
+        The locations, or ``None`` when the position names no module-level
+        declaration or the workspace has no roots to search.
+    """
+    if not workspace.roots:
+        return None
+    symbol = workspace_symbol(workspace, doc, position)
+    if symbol is None:
+        return None
+    return [_span_to_location(workspace, span) for span in workspace.references(symbol)]
+
+
+def cross_module_rename(
+    workspace: Workspace, doc: DocumentState, position: lsp.Position, new_name: str
+) -> lsp.WorkspaceEdit | None:
+    """Rename a module-level name in every module that spells it.
+
+    Parameters
+    ----------
+    workspace : Workspace
+        The session's workspace; it must have module roots.
+    doc : DocumentState
+        The document.
+    position : lsp.Position
+        A position with a Python (code point) column.
+    new_name : str
+        The new name.
+
+    Returns
+    -------
+    lsp.WorkspaceEdit | None
+        One edit per spelling, grouped by document, or ``None`` when the
+        position names no module-level declaration.
+    """
+    locations = cross_module_references(workspace, doc, position)
+    if not locations:
+        return None
+    changes: dict[str, list[lsp.TextEdit]] = {}
+    for location in locations:
+        changes.setdefault(location.uri, []).append(
+            lsp.TextEdit(range=location.range, new_text=new_name)
+        )
+    return lsp.WorkspaceEdit(changes=changes)
+
+
+def _prepare_symbol_rename(
+    doc: DocumentState, position: lsp.Position, symbol: Symbol
+) -> lsp.PrepareRenameResult_Type1:
+    """The range and placeholder of a module-level name being renamed."""
+    line = doc.source.split("\n")[position.line]
+    name = symbol.name
+    start = line.rfind(name, 0, position.character + len(name))
+    return lsp.PrepareRenameResult_Type1(
+        range=lsp.Range(
+            start=_wire_position(doc.source, position.line, start),
+            end=_wire_position(doc.source, position.line, start + len(name)),
+        ),
+        placeholder=name,
+    )
 
 
 def _publish(ls: LanguageServer, doc: DocumentState) -> None:
@@ -801,6 +1195,34 @@ def _render_hover(
         )
     )
     if decl is None:
+        generated = _spliced_binding_at(doc, name, line=line, col=col)
+        if generated is not None:
+            splice, binding = generated
+            if (binding is None or binding.kind == "computation") and (
+                doc.qiec_module is not None
+            ):
+                entry = next(
+                    (
+                        item
+                        for item in entry_points(doc.qiec_module)
+                        if item.name == name
+                    ),
+                    None,
+                )
+                if entry is not None:
+                    return (
+                        f"**Generated computation**\n\n```qvr\n{render_entry(entry)}\n```"
+                        f"\n\nGenerated by `${splice.generator}`."
+                    )
+            if binding is not None:
+                kind = "pattern synonym" if binding.kind == "pattern" else binding.kind
+                source = module_to_source(
+                    type(doc.module)(statements=(binding.owner,))
+                ).rstrip()
+                return (
+                    f"**Generated {kind.replace('-', ' ')}**\n\n```qvr\n{source}\n```"
+                    f"\n\nGenerated by `${splice.generator}`."
+                )
         if name in doc.env:
             return f"```\n{name} :: {type(doc.env[name]).__name__}\n```"
         family = _family_signature(name)
@@ -856,21 +1278,20 @@ def _render_hover(
             doc.compiler, name
         )
     if signature is not None:
-        header = (
-            "Kind"
-            if signature.startswith(
-                (
-                    "object ",
-                    "space ",
-                    "signature ",
-                    "category ",
-                    "index ",
-                    "family ",
-                    "effect ",
-                )
+        kind = signature.startswith(
+            (
+                "object ",
+                "space ",
+                "syntax ",
+                "category ",
+                "index ",
+                "family ",
+                "effect ",
             )
-            else "Type"
         )
+        header = "Kind" if kind else "Type"
+        if isinstance(decl, QiecIndexMapDecl):
+            header = "Index map"
         parts.append(f"**{header}**")
         parts.append(f"```qvr\n{signature}\n```")
     if docs:
@@ -1089,6 +1510,9 @@ def _statement_symbols(
                 lsp.DocumentSymbol(
                     name=name,
                     kind=_symbol_kind(stmt),
+                    detail=render_qiec_signature(doc.module, name)
+                    if isinstance(stmt, QiecIndexMapDecl)
+                    else None,
                     range=rng,
                     selection_range=rng,
                     children=children or None,
@@ -1113,6 +1537,9 @@ def _statement_symbol_children(
     if isinstance(statement, QiecIndexDecl):
         members = statement.constructors
         kind = lsp.SymbolKind.EnumMember
+    elif isinstance(statement, QiecIndexMapDecl):
+        members = statement.clauses
+        kind = lsp.SymbolKind.EnumMember
     elif isinstance(statement, QiecFamilyDecl):
         members = statement.constructors
         kind = lsp.SymbolKind.Constructor
@@ -1128,6 +1555,8 @@ def _statement_symbol_children(
         name = getattr(member, "name", None) or getattr(member, "operation", None)
         if isinstance(member, QiecHandlerReturnClause):
             name = "return"
+        if isinstance(member, QiecIndexMapClause):
+            name = member.constructor
         if not isinstance(name, str):
             continue
         line, col = _name_position(doc, member, name)
@@ -1358,6 +1787,7 @@ def _find_references(
     if selected is None:
         return
     selected_identity = _declaration_identity(selected, name)
+    labels = _binding_tokens(doc.source).labels
     for lineno, source_text in enumerate(doc.source.splitlines()):
         start = 0
         while True:
@@ -1372,9 +1802,11 @@ def _find_references(
                 source_text[idx + len(name)].isalnum()
                 or source_text[idx + len(name)] == "_"
             )
+            # An option key or a binding's label names nothing in scope.
+            is_label = _byte_offset(doc.source, lineno, idx) in labels
             resolved = (
                 doc.find_decl(name, line=lineno, col=idx)
-                if left_ok and right_ok
+                if left_ok and right_ok and not is_label
                 else None
             )
             if (
@@ -1389,6 +1821,125 @@ def _find_references(
                     ),
                 )
             start = idx + len(name)
+
+
+def _spliced_binding_at(
+    doc: DocumentState, name: str, *, line: int | None, col: int | None
+) -> tuple[SpliceDecl, QiecBinding | None] | None:
+    """Find a local generated declaration at an authored reference.
+
+    Parameters
+    ----------
+    doc
+        The checked document containing the reference and the splice.
+    name
+        The name under the cursor.
+    line, col
+        The zero-based source position, in Python string columns.
+
+    Returns
+    -------
+    tuple[SpliceDecl, QiecBinding | None] or None
+        The splice and the generated binding. A checked computation's
+        origin can locate its splice without a generated binding.
+    """
+    if line is None or col is None:
+        return None
+    spelling = doc.qualified_name_at_position(line, col) or name
+    binding = qiec_binding_map(doc.module, generated=doc.generated_declarations).get(
+        spelling
+    )
+    provenance = binding.provenance if binding is not None else None
+    if provenance is not None:
+        splice = doc.splice_at(provenance.site_line, provenance.site_col)
+    else:
+        binding = None
+        splice = doc.find_computation_splice(spelling)
+    if splice is None:
+        return None
+    try:
+        names = file_names(parse_tree(doc.source))
+    except ParseError:
+        return None
+    offset = _byte_offset(doc.source, line, col)
+    if any(
+        token.role == "reference"
+        and not token.local
+        and token.text in (name, spelling)
+        and token.start <= offset <= token.end
+        for token in names.occurrences
+    ):
+        return splice, binding
+    return None
+
+
+class _BindingTokens(dx.Model):
+    """The option keys and binding puns of a document, by byte offset.
+
+    Attributes
+    ----------
+    labels : frozenset[int]
+        The start of every option key and of every label of a binding
+        written ``label = value``: a name that refers to nothing in scope.
+    puns : frozenset[int]
+        The start of every pun ``[W]`` of the bindings of an ``apply``
+        step, a program draw, or a call: a label that is also a reference.
+    """
+
+    labels: frozenset[int] = frozenset()
+    puns: frozenset[int] = frozenset()
+
+
+def _binding_tokens(source: str) -> _BindingTokens:
+    """Read a document's option keys and binding puns off its name analysis.
+
+    Parameters
+    ----------
+    source : str
+        The document.
+
+    Returns
+    -------
+    _BindingTokens
+        The offsets; none when the document does not parse, where no name
+        of it resolves either.
+    """
+    try:
+        names = file_names(parse_tree(source))
+    except ParseError:
+        return _BindingTokens()
+    return _BindingTokens(
+        labels=frozenset(
+            item.start
+            for item in names.occurrences
+            if item.role == "label"
+            and (item.parent_kind, item.field) == ("option_entry", "key")
+        ),
+        puns=frozenset(item.start for item in names.occurrences if item.pun),
+    )
+
+
+def _byte_offset(source: str, line: int, column: int) -> int:
+    """The byte offset of a 0-based line and character column.
+
+    Parameters
+    ----------
+    source : str
+        The document.
+    line : int
+        The 0-based line.
+    column : int
+        The 0-based character column within the line.
+
+    Returns
+    -------
+    int
+        The offset in the document's UTF-8 encoding.
+    """
+    lines = source.split("\n")
+    before = sum(len(text.encode("utf-8")) + 1 for text in lines[:line])
+    text = lines[line] if line < len(lines) else ""
+    return before + len(text[:column].encode("utf-8"))
 
 
 def _declaration_identity(declaration: object, name: str) -> tuple[object, ...]:
@@ -1531,6 +2082,7 @@ def _symbol_kind(stmt: Statement) -> lsp.SymbolKind:
     if isinstance(
         stmt,
         QiecHandlerDecl
+        | QiecIndexMapDecl
         | QiecComputationDecl
         | QiecInterpretationDecl
         | QiecRelationScoreDecl

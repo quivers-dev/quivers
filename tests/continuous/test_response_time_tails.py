@@ -368,7 +368,7 @@ def test_checked_native_and_reference_truncation_share_tail_normalizer(
 
     args = ", ".join(f"{key}={value}" for key, value in parameters.items())
     source = f"""object Row : FinSet 1
-program model(y:Tensor[Real]([Row])) : Row -> Row
+program model(y:Real[Fin Row]) : Row -> Row
     observe y:Row <- {family}({args}) [trunc_lower={low},trunc_upper={high}]
     return y
 export model
@@ -439,7 +439,7 @@ def test_checked_truncated_response_all_parameter_gradients_match_reference(
     declarations = ", ".join(name + ":Real" for name in parameters)
     arguments = ", ".join(f"{name}={name}" for name in parameters)
     source = f"""object Row : FinSet 1
-program model({declarations}, y:Tensor[Real]([Row])) : Row -> Row
+program model({declarations}, y:Real[Fin Row]) : Row -> Row
     observe y:Row <- {family}({arguments}) [trunc_lower={low},trunc_upper={high}]
     return y
 export model

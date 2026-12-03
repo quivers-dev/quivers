@@ -21,6 +21,11 @@ from quivers.qiec.checkpointing import _checkpoint_chain_length
 from quivers.qiec.differentiation import JvpUnsupported
 from quivers.qiec.derivative_rule_schema import RationalDerivativeDeclaration
 from quivers.qiec.effect_law_schema import EffectEquation, EffectLawObligation
+from quivers.qiec.effect_theories import (
+    TheoryDecision,
+    decide_local_theory,
+    installed_handlers_of,
+)
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
 from quivers.qiec.identifiers import ComputationId, EffectId, SiteId
 from quivers.qiec.module import NamedComputation, QiecModule
@@ -56,6 +61,7 @@ def _authored_effect_law_obligations(
     effects = {item.ref.id: item for item in module.effects}
     instances = {item.name: item.entry for item in module.instances}
     handlers = {item.name: item for item in module.handlers}
+    by_id = {item.id: item for item in module.handlers}
     used: set[tuple[EffectId, str]] = set()
     obligations: list[EffectLawObligation] = []
     for declaration in declarations:
@@ -90,9 +96,7 @@ def _authored_effect_law_obligations(
             declaration.operations
         ):
             error(declaration, "needs distinct operations")
-        if not declaration.handlers or len(set(declaration.handlers)) != len(
-            declaration.handlers
-        ):
+        if len(set(declaration.handlers)) != len(declaration.handlers):
             error(declaration, "needs distinct handlers")
         equation = EffectEquation(
             effect.ref.id,
@@ -102,7 +106,13 @@ def _authored_effect_law_obligations(
             left,
             right,
         )
-        for name in declaration.handlers:
+        # A law without handlers is a local theory of the instance: every
+        # handler installed for it is held to the law.
+        named = declaration.handlers or tuple(
+            by_id[identity].name
+            for identity in installed_handlers_of(module, instance.instance)
+        )
+        for name in named:
             handler = handlers.get(name)
             if handler is None:
                 error(declaration, f"names unknown handler `{name}`")
@@ -117,6 +127,59 @@ def _authored_effect_law_obligations(
                 )
             )
     return tuple(obligations)
+
+
+def _check_local_effect_theories(
+    source: Module, module: QiecModule, file_path: str
+) -> tuple[TheoryDecision, ...]:
+    """Hold every installed handler to the local theories of its instance.
+
+    Parameters
+    ----------
+    source : Module
+        The parsed source.
+    module : QiecModule
+        The checked module.
+    file_path : str
+        The source file, for diagnostics.
+
+    Returns
+    -------
+    tuple[TheoryDecision, ...]
+        One decision per local theory and installed handler: checked, or
+        assumed when the method cannot decide.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        With code ``qiec-effect-law`` at the law, when an installed handler
+        refutes it.
+    """
+    local = {
+        item.name: item
+        for item in source.statements
+        if isinstance(item, QiecEffectLawDecl) and not item.handlers
+    }
+    if not local:
+        return ()
+    decisions: list[TheoryDecision] = []
+    for obligation in _authored_effect_law_obligations(source, module, file_path):
+        declaration = local.get(obligation.equation.name)
+        if declaration is None:
+            continue
+        decision = decide_local_theory(module, obligation)
+        if decision.status == "refuted":
+            raise QiecDiagnosticError(
+                f"effect law `{declaration.name}` of instance "
+                f"`{declaration.instance}` is refuted by the installed handler "
+                f"`{decision.handler_name}`: {decision.reason}",
+                code="qiec-effect-law",
+                file=file_path,
+                line=declaration.line,
+                column=declaration.col,
+            )
+        decisions.append(decision)
+    return tuple(decisions)
 
 
 def _authored_effect_interchanges(

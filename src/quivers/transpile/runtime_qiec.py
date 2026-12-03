@@ -111,6 +111,29 @@ def _qvr_qiec_instance(thunk):
     return _qvr_qiec_call(thunk, (("instance", _qvr_qiec_serials["instance"]),))
 
 
+def _qvr_qiec_mask(instance, thunk):
+    # A mask routes the requests its body makes to one instance past the
+    # innermost handler of that instance: each such request carries one more
+    # skip, and a handler of the instance passes a request with a skip on,
+    # less one, as it passes another instance's request.
+    return _qvr_qiec_call(lambda: _qvr_qiec_masked(instance, thunk()))
+
+
+def _qvr_qiec_masked(instance, computation):
+    current = _qvr_qiec_force(computation)
+    if current[0] == "pure":
+        return current
+    request = current[1]
+    if request["instance"] == instance:
+        request = {**request, "skip": request.get("skip", 0) + 1}
+    resume_effect = current[2]
+    return (
+        "effect",
+        request,
+        lambda value: _qvr_qiec_masked(instance, resume_effect(value)),
+    )
+
+
 def _qvr_qiec_resume(resume, value, parameters):
     return _qvr_qiec_as_computation(resume(value, parameters))
 
@@ -270,6 +293,20 @@ def _qvr_qiec_mod_int(a, b):
 # The closed primitive table. Names and semantics mirror the kernel
 # registry; integer division and remainder truncate toward zero on every
 # host, which is why they are spelled out rather than borrowed.
+def _qvr_qiec_string_hash(text):
+    """The 32-bit FNV-1a hash of a string's UTF-8 bytes, top bit cleared."""
+    value = 0x811C9DC5
+    for byte in text.encode("utf-8"):
+        value = ((value ^ byte) * 0x01000193) & 0xFFFFFFFF
+    return value & 0x7FFFFFFF
+
+
+def _qvr_qiec_string_compare(left, right):
+    """-1, 0, or 1 as ``left`` precedes, equals, or follows ``right``."""
+    a, b = left.encode("utf-8"), right.encode("utf-8")
+    return (a > b) - (a < b)
+
+
 _qvr_qiec_primitives = {
     "positive_parameter": _qvr_qiec_positive_parameter,
     "observation_status": _qvr_qiec_observation_status,
@@ -318,6 +355,8 @@ _qvr_qiec_primitives = {
     "or": lambda a, b: a or b,
     "not": lambda a: not a,
     "concat": lambda a, b: a + b,
+    "string_hash": _qvr_qiec_string_hash,
+    "string_compare": _qvr_qiec_string_compare,
     "int_to_real": float,
     "int_to_string": str,
     "real_to_int": _qvr_qiec_math.trunc,
@@ -1230,10 +1269,13 @@ def _qvr_qiec_handle(
                 controller, lambda: walk(current[2](value), parameters)
             )
 
-        if request["instance"] != instance:
+        skipped = request["instance"] == instance and request.get("skip", 0) > 0
+        if request["instance"] != instance or skipped:
             forwarded_handler = handler_ref[0]
             forwarded_lifecycle = lifecycle_ref[0]
             forwarded = dict(request)
+            if skipped:
+                forwarded["skip"] = request["skip"] - 1
             forwarded["captures"] = (
                 *request.get("captures", ()),
                 *_qvr_qiec_parameter_captures(manifest, parameters),

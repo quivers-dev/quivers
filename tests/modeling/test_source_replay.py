@@ -11,7 +11,7 @@ from quivers.modeling import Model, ModelFit
 
 
 SOURCE = """object Row : FinSet _
-program model(y:Tensor[Real]([Row])) : Row -> Row
+program model(y:Real[Fin Row]) : Row -> Row
     observe y : Row <- Normal(loc=0.25,scale=0.7)
     return y
 export model

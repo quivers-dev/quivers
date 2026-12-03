@@ -8,6 +8,7 @@ from functools import lru_cache, partial
 
 import torch
 
+from quivers.dsl import interpret_source, loads, lower_qvr_to_qiec
 from quivers.dsl.compiler.deductions import BASE_WEIGHT_KEY
 from quivers.qiec.contracts import (
     ContractField,
@@ -24,7 +25,6 @@ from tests.evidence.compare import ELEMENTARY, Accuracy, Mismatch, compare_numbe
 from tests.evidence.oracles import closed_forms, derivations
 from tests.evidence.oracles.derivations import RuleRow, Tree, Variable
 from tests.evidence.problems import logarithm
-from quivers.dsl import loads
 from tests.evidence.sources import SOURCES, deduction, program
 
 JOIN = Fraction(2, 5)
@@ -263,6 +263,29 @@ def check_boolean_cycle(name: str) -> None:
     )
 
 
+def _lower_cycle_without_tolerance(name: str, semiring: str) -> QiecModule:
+    """Build checked QIEC for the machine's own stop conditions.
+
+    The surface compiler requires these cyclic semirings to declare a
+    tolerance. The machine checks exercise fuel exhaustion and rounded
+    agreement on the checked deduction with no tolerance.
+
+    Parameters
+    ----------
+    name : str
+        The source's name.
+    semiring : str
+        The semiring instance of the cycle.
+
+    Returns
+    -------
+    QiecModule
+        The lowered deduction for the reference machine.
+    """
+    source = SOURCES[name].replace("SEMIRING", semiring).replace("TOLERANCE", "")
+    return lower_qvr_to_qiec(interpret_source(source).module)
+
+
 def check_budget(name: str) -> None:
     """Require a refusal when a count does not settle within its budget.
 
@@ -277,7 +300,7 @@ def check_budget(name: str) -> None:
     Mismatch
         If the run returns a number or the diagnostic differs.
     """
-    module = module_of(name, SEMIRING="Counting", TOLERANCE="")
+    module = _lower_cycle_without_tolerance(name, "Counting")
     wanted = "did not finish within 2000 steps"
     try:
         if name == "cycle":
@@ -326,10 +349,10 @@ def residual_run(
     DeductionRun
         The run.
     """
-    module = module_of(
-        name,
-        SEMIRING="LogProb",
-        TOLERANCE=f", tolerance={tolerance}" if tolerance else "",
+    module = (
+        module_of(name, SEMIRING="LogProb", TOLERANCE=f", tolerance={tolerance}")
+        if tolerance
+        else _lower_cycle_without_tolerance(name, "LogProb")
     )
     if name == "cycle":
         return run_deduction(

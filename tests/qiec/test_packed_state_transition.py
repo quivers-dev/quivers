@@ -3,6 +3,7 @@
 from fractions import Fraction
 from hashlib import sha256
 from itertools import product
+import re
 
 import pytest
 
@@ -129,11 +130,11 @@ define observed({binders}, u : Real, control : Real) : Real * LogWeight !{{}} =
     )
 
 
-def _prepared(source):
+def _prepared(source, *, evidence_passing=True):
     parsed = parse(source)
     raw = Compiler(parsed, module_name="packed-state").qiec_module
     assert raw is not None
-    discharged = discharge_module(raw)
+    discharged = discharge_module(raw, evidence_passing=evidence_passing)
     assert all(obstacle.computation != "caller" for obstacle in discharged.obstacles)
     return raw, discharged
 
@@ -557,7 +558,7 @@ def test_distinct_abort_helpers_retain_only_written_coordinate_reads():
         (
             False,
             "pyro",
-            "a6ae6509e4c49088d37f5a563473d178bfa473488ccf567d313eaa397e486203",
+            "87948d4678527ec73b37dfce55c71f89146125217076843bde15143c4c521517",
         ),
         (
             False,
@@ -567,7 +568,7 @@ def test_distinct_abort_helpers_retain_only_written_coordinate_reads():
         (
             True,
             "pyro",
-            "33537cb5d3a8c388b95522f263ae2e855da60c856612d6e8ad499321faaadd2d",
+            "b273cb393e30a77555e97844a251183175a6337bb08011d890a1d6cb34f30026",
         ),
         (
             True,
@@ -578,7 +579,20 @@ def test_distinct_abort_helpers_retain_only_written_coordinate_reads():
 )
 def test_actual_targets_keep_preexisting_bounded_bytes(tagged, target, digest):
     source = _source(3, 3, tagged=tagged)
-    assert sha256(transpile(parse(source), target=target)).hexdigest() == digest
+    emitted = transpile(parse(source), target=target)
+    if target == "pyro":
+        # Compare the handler and caller after the shared runtime. Stable
+        # numbering keeps the same nominal equalities across ID schemes.
+        emitted = emitted[emitted.index(b"def qiec_clause_thread_go(") :]
+        nominal_ids: dict[bytes, dict[bytes, int]] = {}
+
+        def canonical_id(match: re.Match[bytes]) -> bytes:
+            namespace = match[1]
+            ids = nominal_ids.setdefault(namespace, {})
+            return namespace + str(ids.setdefault(match[0], len(ids))).encode()
+
+        emitted = re.sub(rb"(qiec:[-a-z]+:)[a-f0-9]{64}\b", canonical_id, emitted)
+    assert sha256(emitted).hexdigest() == digest
     _, discharge = _prepared(source)
     module = discharge.module
     direct = DischargedModule(module=module, obstacles=(), rewrites=())
@@ -610,7 +624,10 @@ def test_unchanged_resume_forwards_the_existing_state_value():
     source = _source(requests, width, tagged=False).replace(
         f"resume(next) with ({after})", "resume(next)"
     )
-    raw, discharge = _prepared(source)
+    # A resume that keeps the state is a reader, which evidence passing
+    # compiles; the state transition is the scheme without it.
+    assert {row.method for row in _prepared(source)[1].rewrites} == {"evidence-passing"}
+    raw, discharge = _prepared(source, evidence_passing=False)
     module = loads(dumps(discharge.module))
     (identity,) = discharge.rewrites[0].companions
     transition = next(item for item in module.computations if item.id == identity)

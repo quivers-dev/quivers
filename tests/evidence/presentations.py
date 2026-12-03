@@ -47,9 +47,7 @@ from quivers.qiec.types import (
     IndexVariable,
 )
 from quivers.structural.signature import (
-    Binder,
-    BinderArgSpec,
-    BinderVarSpec,
+    BoundVariable,
     Constructor,
     Signature,
     Sort,
@@ -465,13 +463,11 @@ LAMBDA = Signature(
     constructors_t=(
         Constructor(name="Const", domain=("Name",), codomain="T"),
         Constructor(name="App", domain=("T", "T"), codomain="T"),
-    ),
-    binders_t=(
-        Binder(
+        Constructor(
             name="Abs",
-            binds=(BinderVarSpec(var="x", sort="T"),),
-            scoped=(BinderArgSpec(arg="body", sort="T"),),
+            domain=("T",),
             codomain="T",
+            scopes=((BoundVariable(name="x", sort="T"),),),
         ),
     ),
 )

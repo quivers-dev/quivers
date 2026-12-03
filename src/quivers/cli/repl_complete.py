@@ -38,7 +38,6 @@ from quivers.dsl.pygments_lexer import (
 from quivers.dsl.qiec_tooling import (
     effect_operation_names,
     instance_effect_name,
-    qiec_binding_map,
 )
 from quivers.transpile import available_targets
 from quivers._observation import EVENT_OPTIONS
@@ -189,10 +188,17 @@ def _env_completions(session: ReplSession, prefix: str) -> list[Completion]:
 
     # QIEC declarations do not live in the categorical Compiler registries. Expose
     # their top-level names and signature members through the same stream.
-    for name, binding in qiec_binding_map(session.module).items():
+    for name, binding in session._qiec_binding_map().items():  # noqa: SLF001
         if name.startswith(prefix):
+            detail = (
+                session._qiec_signature(binding)  # noqa: SLF001
+                if binding.kind == "index-map"
+                else binding.kind
+            )
             out.append(
-                Completion(text=name, kind=binding.semantic_kind, detail=binding.kind)
+                Completion(
+                    text=name, kind=binding.semantic_kind, detail=detail or binding.kind
+                )
             )
 
     # ``perform`` addresses operations through a lexical instance, whose

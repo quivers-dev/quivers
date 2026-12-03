@@ -40,15 +40,18 @@ def test_scalar_header_keeps_its_canonical_declaration_in_scope_and_lsp():
     assert "Real" in session.dispatch(":type p::y").body
     doc = DocumentState(uri="file:///tmp/scalar-telescope.qvr")
     doc.update(source=SCALAR, version=1)
-    visible = doc.visible_qiec_locals(line=3, col=15)
+    visible = doc.visible_qiec_locals(line=2, col=15)
     assert [node.name for node in visible] == ["x", "y"]
     assert all(isinstance(node, QiecValueParameter) for node in visible)
+    later = doc.visible_qiec_locals(line=3, col=15)
+    assert [node.name for node in later] == ["x", "y", "b"]
+    assert later[:2] == visible
 
 
 @pytest.mark.parametrize(
     "header",
     [
-        "program p[\n    n:Nat,\n\n](x:Tensor[Real]([n])) : R->R",
+        "program p[\n    n:Nat,\n\n](x:Real[Fin n]) : R->R",
         "program p(\n    x:Real,\n\n) : R->R",
     ],
 )
@@ -83,7 +86,7 @@ def test_cli_and_lsp_do_not_skip_unrelated_errors_for_inferred_objects(tmp_path)
 
 def test_inferred_extent_substitutes_constructor_options_and_dimensions_together():
     source = """object R:Real 1
-program p[n:Nat](x:Tensor[Real]([n])) : R -> Real n {low=0, high=n}
+program p[n:Nat](x:Real[Fin n]) : R -> Real n {low=0, high=n}
     return x
 export p
 """
@@ -137,34 +140,50 @@ export f
     assert names == ["A", "B"]
 
 
+@pytest.mark.parametrize("file_uri", [True, False], ids=["file", "untitled"])
 @pytest.mark.parametrize(
-    "source,expected",
+    "source,code,expected",
     [
-        ("object R:Real 1\nexport missing\n", "undefined morphism"),
         (
-            "object A:FinSet 2\nobject B:FinSet 3\nobject C:FinSet 4\nmorphism f:A->B\nmorphism g:C->A\nexport f >> g\n",
+            "object R:Real 1\nexport missing\n",
+            "export-unknown",
+            "names no declaration",
+        ),
+        (
+            "object A:FinSet 2\nmorphism f:A->A\nexport f >> f\n",
+            "export-expression",
+            "exports an expression",
+        ),
+        (
+            "object A:FinSet 2\nobject B:FinSet 3\nobject C:FinSet 4\n"
+            "morphism f:A->B\nmorphism g:C->A\ndefine h = f >> g\nexport h\n",
+            "compile",
             "cannot compose",
         ),
     ],
 )
 def test_cli_and_lsp_validate_exports_through_the_same_compiler(
-    source, expected, tmp_path
+    source, code, expected, file_uri, tmp_path
 ):
     path = tmp_path / "export.qvr"
     path.write_text(source)
     diagnostics = check_file(path)
-    doc = DocumentState(uri=path.as_uri())
+    doc = DocumentState(uri=path.as_uri() if file_uri else "untitled:export.qvr")
     doc.update(source=source, version=1)
-    assert diagnostics and doc.diagnostics
-    assert expected in diagnostics[0].message.lower()
-    assert diagnostics[0].message == doc.diagnostics[0].message
+    assert len(diagnostics) == len(doc.diagnostics) == 1
+    (checked,) = diagnostics
+    (reported,) = doc.diagnostics
+    assert checked.code == reported.code == code
+    assert (checked.line, checked.col) == (reported.line, reported.col)
+    assert expected in checked.message.lower()
+    assert checked.message == reported.message
 
 
 @pytest.mark.parametrize(
     "source",
     [
-        "object R:Real 1\nprogram p[n:Nat](x:Tensor[Real]([n])):R->R\n    let b <- sample Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n",
-        "object Row:FinSet _\nobject R:Real 1\nprogram p(x:Tensor[Real]([Row])):Row->R\n    let b <- sample Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n",
+        "object R:Real 1\nprogram p[n:Nat](x:Real[Fin n]):R->R\n    let b <- sample Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n",
+        "object Row:FinSet _\nobject R:Real 1\nprogram p(x:Real[Fin Row]):Row->R\n    let b <- sample Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n",
     ],
 )
 def test_generic_and_deferred_exports_remain_inspectable(source, tmp_path):

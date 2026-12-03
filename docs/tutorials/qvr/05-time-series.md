@@ -12,7 +12,7 @@ The first two express recurrent networks, [hidden Markov models](https://en.wiki
 
 A plate binds one value for each element of a finite set:
 
-<!-- compile: false -->
+<!-- compile: false, because the let step is shown outside the program that would hold it, with mu and tau unbound -->
 ```qvr
 object School : FinSet 8
 let theta : School <- sample Normal(loc=mu, scale=tau)
@@ -20,7 +20,7 @@ let theta : School <- sample Normal(loc=mu, scale=tau)
 
 This is NumPyro's `with plate("schools", 8): theta = sample("theta", dist.Normal(mu, tau))`. The result has shape `(8,)`, and later `let` arithmetic broadcasts over it. A vectorized observe statement over a plate has the same shape:
 
-<!-- compile: false -->
+<!-- compile: false, because the observe step is shown outside the program that would hold it -->
 ```qvr
 observe y : School <- Normal(loc=theta, scale=sigma_j)
 ```
@@ -65,7 +65,7 @@ program hmm : Symbol -> StartProbs
     let start <- sample Dirichlet(concentration=1.0) [over=State]
     let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
     let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    let path <- apply chain
+    let path <- apply chain [transition, emission, start]
     return start
 
 export hmm
@@ -96,7 +96,7 @@ program hmm : Symbol -> StartProbs
     let start <- sample Dirichlet(concentration=1.0) [over=State]
     let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
     let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    let path <- apply chain
+    let path <- apply chain [transition, emission, start]
     return start
 
 export hmm
@@ -134,7 +134,7 @@ The gallery file [`hmm.qvr`](../../examples/source/hmm.qvr) is not an HMM likeli
 
 On a `morphism` declaration the axes of a prior are set by the options `over` (event axes) and `iid` (axes of independent replication), with `cod` and `dom` naming the codomain and domain:
 
-<!-- compile: false -->
+<!-- compile: false, because it is one declaration, shown apart from the declaration of the State it names -->
 ```qvr
 morphism transition : State -> State [role=parameter, over=cod, iid=dom] ~ Dirichlet(concentration=1.0)
 ```
@@ -186,7 +186,7 @@ program ssm : Driver -> State
 export ssm
 ```
 
-Each position draws a latent state, addressed `s@0`, `s@1`, and so on, and scores that position's observation. For driver sequences of shape `(batch, T, 2)` the program takes the observations as one sequence `o` of shape `(batch, T, 2)`, and its log joint density sums the transition and emission log densities over the positions. A trace records the state and observation at position $t$ under `s@t` and `o@t`. The cell may also read bindings that `ssm` makes before the scan, such as a sampled noise scale. The [scans reference](../../reference/qvr/probabilistic-programs.md#scans) gives the scoping and addressing rules. The gallery files [`continuous_hmm.qvr`](../../examples/source/continuous_hmm.qvr) and [`deep_markov.qvr`](../../examples/source/deep_markov.qvr) replace the linear Gaussian cells with neural ones.
+Each position draws a latent state, addressed `s@0`, `s@1`, and so on, and scores that position's observation. For driver sequences of shape `(batch, T, 2)` the program takes the observations as one sequence `o` of shape `(batch, T, 2)`, and its log joint density sums the transition and emission log densities over the positions. A trace records the state and observation at position $t$ under `s@t` and `o@t`. The cell may also read values of `ssm`, such as a sampled noise scale, through input labels that the apply step binds, `apply run_all [q = scale]`. The [scans reference](../../reference/qvr/probabilistic-programs.md#scans) gives the scoping and addressing rules. The gallery files [`continuous_hmm.qvr`](../../examples/source/continuous_hmm.qvr) and [`deep_markov.qvr`](../../examples/source/deep_markov.qvr) replace the linear Gaussian cells with neural ones.
 
 ## Try this
 

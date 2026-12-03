@@ -53,9 +53,7 @@ from quivers.qiec.types import (
 )
 from quivers.structural.encoder import Encoder, PerOpFn
 from quivers.structural.signature import (
-    Binder,
-    BinderArgSpec,
-    BinderVarSpec,
+    BoundVariable,
     Constructor,
     Signature,
     Sort,
@@ -592,20 +590,18 @@ def _lambda_signature() -> Signature:
         constructors_t=(
             Constructor(name="Leaf", codomain="T"),
             Constructor(name="App", domain=("T", "T"), codomain="T"),
-        ),
-        binders_t=(
-            Binder(
+            Constructor(
                 name="Abs",
-                binds=(BinderVarSpec(var="x", sort="T"),),
-                scoped=(BinderArgSpec(arg="body", sort="T"),),
+                domain=("T",),
                 codomain="T",
+                scopes=((BoundVariable(name="x", sort="T"),),),
             ),
         ),
     )
 
 
 def test_a_signature_is_a_presentation_of_rules_without_side_conditions() -> None:
-    """Require constructors and binders as rules, built once per signature."""
+    """Require constructors, binding or not, as rules, built once per signature."""
     signature = _lambda_signature()
     presentation = presentation_of(signature)
     assert presentation_of(signature) is presentation
@@ -622,7 +618,7 @@ def test_signature_tables_are_built_once() -> None:
     assert signature.constructors is signature.constructors
     assert signature.codomain_of("Abs") == "T"
     assert signature.domain_of("App") == ("T", "T")
-    assert signature.is_binder("Abs") and not signature.is_binder("App")
+    assert signature.binds_variables("Abs") and not signature.binds_variables("App")
     encoder = Encoder(
         name="size",
         signature=signature,

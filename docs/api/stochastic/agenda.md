@@ -2,7 +2,7 @@
 
 `DeductionSystem` is the agenda-based [weighted deduction](../../guides/deduction.md#the-framework)
 system that the DSL compiles a `deduction` to [@shieber1995principles; @goodman1999semiring]. It
-combines axioms, a rule system, a semiring, and an agenda schedule in a validated model. The
+combines axioms, a rule system, a [semiring](https://en.wikipedia.org/wiki/Semiring), and an agenda schedule in a validated model. The
 [agenda](https://en.wikipedia.org/wiki/Chart_parser) is the work list of items still to process:
 the system adds the axioms, applies rules to the items proved so far, and accumulates weights at
 their conclusions [@eisner2005compiling]. Calling the system returns a `ChartView`, a

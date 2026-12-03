@@ -290,7 +290,7 @@ def test_source_count_packing_refuses_unrepresentable_integer_trials(
 ):
     """Reject original integer values before a float64 packing could round them."""
     trials = str(count) if literal else "trials"
-    header = "" if literal else "(trials : Tensor[Int]([Row]))"
+    header = "" if literal else "(trials : Int[Fin Row])"
     source = f"""
 object Row : FinSet 1
 program counts{header} : Row -> Row

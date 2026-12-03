@@ -43,7 +43,7 @@ define unbound : Real = pair_weight()
 """
 _MODULE = "static_minimization_test"
 _LEGACY_OBSERVATION_DIGEST = (
-    "8358d37c096f8daae119276966881200b744ce5815813845b9bcde948066c17a"
+    "ec85159a9f2d96b04d99975f67c1b1156fe6dfdbb66d6c581d4904c99523b8c0"
 )
 
 

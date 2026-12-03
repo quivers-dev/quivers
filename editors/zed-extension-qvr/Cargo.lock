@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "zed-qvr"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "zed_extension_api",
 ]

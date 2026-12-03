@@ -21,6 +21,60 @@ from quivers.transpile._api import (
 )
 
 
+THEORY_LAYER: frozenset[str] = frozenset({"theory_decl", "view_decl", "model_decl"})
+"""Theory, view, and model declarations, which every backend accepts.
+
+They denote no run-time code: the lowering boundary checks them against the
+checked module, and a target renders the module's computations and programs
+without them.
+"""
+
+
+SEMIRING_LAYER: frozenset[str] = frozenset({"semiring_decl"})
+"""Semiring instances, which every backend accepts.
+
+An instance names a shipped algebra on a kernel carrier and denotes no
+run-time code of its own: the lowering boundary checks it against its
+theory's laws, and the deductions that run in it carry its algebra in their
+handlers.
+"""
+
+
+NOTATION_LAYER: frozenset[str] = frozenset(
+    {"notation_decl", "open_notation_decl", "name_spellings_decl"}
+)
+"""Notation declarations and activations, which every backend accepts.
+
+They denote no run-time code: every quotation elaborates to the constructor
+tree it stands for before the module is checked, so a target renders those
+trees and the notations' generated ``Show`` instances like hand-written ones.
+"""
+
+
+META_LAYER: frozenset[str] = frozenset(
+    {"meta_decl", "static_assert_decl", "splice_decl", "deriving_decl"}
+)
+"""Compile-time declarations, which every backend accepts.
+
+They denote no run-time code of their own: a ``meta define`` runs during
+interpretation, a static assertion is decided there, a splice is replaced by
+the declarations it generates, and a ``deriving`` clause generates
+computations the lowering boundary checks with the rest of the module. A
+module importing a library that writes them, such as ``std.grammar.ccg``,
+thus transpiles as if its generated declarations were written by hand.
+"""
+
+
+JUDGMENT_LAYER: frozenset[str] = frozenset({"judgment_decl"})
+"""Judgment declarations, which every backend accepts.
+
+A judgment is an inference system the host runs over a syntax's terms, as
+``std.syntax.types`` types terms of ``std.syntax.lambda``; no computation or
+program of the module calls it, so it denotes no run-time code, and a
+module that declares or imports one renders as without it.
+"""
+
+
 class Backend(Protocol):
     """The protocol every backend module satisfies.
 
@@ -80,11 +134,17 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
     [`CATEGORICAL_METADATA_IGNORABLE`][quivers.transpile.CATEGORICAL_METADATA_IGNORABLE]
     kinds (``composition_decl``, ``category_decl``, ``schema_decl``,
     ``bundle_decl``, ``rule_decl``, ``contraction_decl``,
-    ``signature_decl``, ``deduction_decl``) are accepted ALONGSIDE a
+    ``syntax_decl``, ``deduction_decl``) are accepted ALONGSIDE a
     ``program_decl``. The QIEC forms in
     [`QIEC_SURFACE`][quivers.transpile.QIEC_SURFACE]
     are always admitted because the caller has already lowered and checked the
-    complete QIEC submodule. Renderer-level capability analysis decides which
+    complete QIEC submodule, and so are the `THEORY_LAYER` declarations, which
+    the lowering boundary checks and which denote no run-time code, the
+    `SEMIRING_LAYER` instances, checked there against their theories, the
+    `NOTATION_LAYER` statements, which elaborate away before the check, the
+    `META_LAYER` declarations, which run or expand during interpretation, and
+    the `JUDGMENT_LAYER` declarations, which the host runs.
+    Renderer-level capability analysis decides which
     executable QIEC features the selected target can preserve.
 
     Parameters
@@ -110,10 +170,18 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
         and str(getattr(getattr(statement, "expr", None), "kind", "")) == "expr_parser"
         for statement in module.statements
     )
-    has_structural = "signature_decl" in kinds and bool(
+    has_structural = "syntax_decl" in kinds and bool(
         kinds & {"encoder_decl", "decoder_decl", "interpretation_decl"}
     )
-    effective_allow = allow | QIEC_SURFACE
+    effective_allow = (
+        allow
+        | QIEC_SURFACE
+        | THEORY_LAYER
+        | SEMIRING_LAYER
+        | NOTATION_LAYER
+        | META_LAYER
+        | JUDGMENT_LAYER
+    )
     if has_program or has_schema_parser:
         effective_allow |= CATEGORICAL_METADATA_IGNORABLE
     if has_structural:

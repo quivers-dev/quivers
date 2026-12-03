@@ -66,7 +66,7 @@ def test_lsp_stdio_handshake_diagnostics_and_close() -> None:
                     "text": (
                         "object Row : FinSet _\n"
                         "object Out : Real 1\n"
-                        "program regression(x : Tensor[Real]([Row])) : Row -> Out\n"
+                        "program regression(x : Real[Fin Row]) : Row -> Out\n"
                         "    let b <- sample Normal(loc=0.0, scale=1.0)\n"
                         "    let mu = b * x\n"
                         "    observe y : Row <- Normal(loc=mu, scale=1.0)\n"
@@ -82,7 +82,7 @@ def test_lsp_stdio_handshake_diagnostics_and_close() -> None:
             {"textDocument": {"uri": uri}, "position": {"line": 4, "character": 17}},
             3,
         )
-        assert "x : Tensor[Real]([Row])" in receive()["result"]["contents"]["value"]
+        assert "x : Real[Fin Row]" in receive()["result"]["contents"]["value"]
         send(
             "textDocument/definition",
             {"textDocument": {"uri": uri}, "position": {"line": 4, "character": 17}},

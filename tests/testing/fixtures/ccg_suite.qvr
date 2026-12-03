@@ -1,0 +1,60 @@
+import std.semiring
+
+# The gallery's weighted CCG with a test per showcase sentence, for mutation runs.
+
+object Term : FinSet 16
+
+object LogWeight : Real 1
+
+deduction CCG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6]
+    atoms NP, S, N, Fwd, Bwd, span, the, cat, dog, mary, saw, sleeps, purrs, whom, that, probably, today, yesterday
+    rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
+    rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]
+    rule fwd_comp : span(I, K, Fwd(X, Y)), span(K, J, Fwd(Y, Z)) |- span(I, J, Fwd(X, Z)) #[learnable]
+    rule bwd_comp : span(I, K, Bwd(Y, Z)), span(K, J, Bwd(X, Y)) |- span(I, J, Bwd(X, Z)) #[learnable]
+    rule fwd_xcomp : span(I, K, Fwd(X, Y)), span(K, J, Bwd(Y, Z)) |- span(I, J, Bwd(X, Z)) #[learnable]
+    rule bwd_xcomp : span(I, K, Fwd(Y, Z)), span(K, J, Bwd(X, Y)) |- span(I, J, Fwd(X, Z)) #[learnable]
+    lexicon
+        "the" : Fwd(NP, N) = the #[learnable]
+        "cat" : N = cat #[learnable]
+        "dog" : N = dog #[learnable]
+        "Mary" : NP = mary #[learnable]
+        "Mary" : Fwd(S, Bwd(S, NP)) = mary #[learnable]
+        "saw" : Fwd(Bwd(S, NP), NP) = saw #[learnable]
+        "sleeps" : Bwd(S, NP) = sleeps #[learnable]
+        "purrs" : Bwd(S, NP) = purrs #[learnable]
+        "whom" : Fwd(Bwd(N, N), Fwd(S, NP)) = whom #[learnable]
+        "that" : Fwd(Bwd(N, N), Bwd(S, NP)) = that #[learnable]
+        "probably" : Fwd(S, S) = probably #[learnable]
+        "today" : Bwd(S, S) = today #[learnable]
+        "yesterday" : Bwd(Bwd(S, NP), Bwd(S, NP)) = yesterday #[learnable]
+
+# The grammar's contribution to a probabilistic program: parsing an
+# observed sentence and scoring the chart's goal weight adds the
+# inside log-weight log Z(s), summed over every derivation of S, to
+# the program's log-joint. The program returns that one real number,
+# so its codomain is LogWeight : Real 1.
+program score_sentence : Term -> LogWeight
+    let chart = parse(CCG, sentence)
+    score log_Z = chart.goal_weight()
+    return log_Z
+
+export score_sentence
+
+test "application parses an intransitive sentence" [numbers=float64] =
+    expect score_sentence(sentence=["the", "cat", "sleeps"]) > -1.0e300
+
+test "forward composition extracts an object" [numbers=float64] =
+    expect score_sentence(sentence=["the", "dog", "whom", "Mary", "saw", "sleeps"]) > -1.0e300
+
+test "backward composition modifies a verb phrase" [numbers=float64] =
+    expect score_sentence(sentence=["the", "cat", "that", "sleeps", "today", "purrs"]) > -1.0e300
+
+test "forward crossed composition takes an adverb" [numbers=float64] =
+    expect score_sentence(sentence=["Mary", "probably", "sleeps"]) > -1.0e300
+
+test "backward crossed composition shifts an object" [numbers=float64] =
+    expect score_sentence(sentence=["Mary", "saw", "yesterday", "the", "cat"]) > -1.0e300
+
+test "a scrambled sentence has no derivation" [numbers=float64] =
+    expect score_sentence(sentence=["cat", "the", "sleeps"]) < -1.0e300

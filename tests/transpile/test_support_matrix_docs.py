@@ -10,6 +10,7 @@ requires regenerating the page.
 
 from __future__ import annotations
 
+from quivers.transpile import available_targets
 from tests.transpile import support_matrix
 
 
@@ -25,3 +26,18 @@ def test_published_support_page_matches_a_fresh_measurement() -> None:
         f"the diff is a support change you intended, the regenerated "
         f"page is the record of it."
     )
+
+
+def test_a_construct_fixture_with_an_import_is_measured() -> None:
+    """A fixture that imports a library module is measured through its
+    module graph: every backend renders it or refuses a construct it
+    holds, and none refuses the import itself."""
+    fixture = next(
+        fixture
+        for fixture in support_matrix.construct_fixtures()
+        if (fixture.category, fixture.name) == ("statements", "deduction_decl")
+    )
+    assert fixture.source.startswith("import std.semiring")
+    cells = support_matrix.measure_fixture(fixture, available_targets())
+    assert cells
+    assert all("import_decl" not in cell.kinds for cell in cells)

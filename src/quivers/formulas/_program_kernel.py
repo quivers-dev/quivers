@@ -42,6 +42,7 @@ from torch.distributions import constraints
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import Compiler, CompileError, ParseError, QiecDiagnosticError, parse
 from quivers.dsl._data_inference import _specialize_program_parameters
+from quivers.dsl.ast_nodes.axes import QiecFinType
 from quivers.dsl.ast_nodes import (
     AxisSpec,
     DiscreteConstructor,
@@ -64,7 +65,6 @@ from quivers.dsl.ast_nodes import (
     QiecIndexBinder,
     QiecIndexName,
     QiecNatSort,
-    QiecShapeIndex,
     QiecTypeApplication,
     QiecValueParameter,
     SampleStep,
@@ -696,10 +696,11 @@ def _checked_input(
     names: tuple[str, ...] = ("",) * len(others)
     if declared is not None and isinstance(declared.type_expr, QiecTypeApplication):
         written = tuple(
-            dimension.name if isinstance(dimension, QiecIndexName) else ""
-            for index in declared.type_expr.indices
-            if isinstance(index, QiecShapeIndex)
-            for dimension in index.dimensions
+            axis.extent.name
+            if isinstance(axis, QiecFinType) and isinstance(axis.extent, QiecIndexName)
+            else ""
+            for axis in declared.type_expr.static_arguments
+            if isinstance(axis, QiecFinType)
         )
         names = written[1:] if rows else written
     return KernelInput(
@@ -738,9 +739,11 @@ def _row_couplings(node: Node, row_axis: str) -> Iterator[str]:
     if not isinstance(node, dx.Model):
         return
     axes: tuple[str, ...] = ()
-    if isinstance(node, QiecShapeIndex):
+    if isinstance(node, QiecTypeApplication):
         axes = tuple(
-            item.name for item in node.dimensions if isinstance(item, QiecIndexName)
+            axis.extent.name
+            for axis in node.static_arguments
+            if isinstance(axis, QiecFinType) and isinstance(axis.extent, QiecIndexName)
         )
     elif isinstance(node, LetExprFactor):
         axes = tuple(
@@ -1177,7 +1180,7 @@ def parameter_decl(
     if any(not axis for axis in item.axes):
         raise ValueError(
             f"the program {entry!r} does not declare the axes of {name!r}; declare "
-            f"it among the program's parameters, as '{name} : Tensor[Real]([Res])', "
+            f"it among the program's parameters, as '{name} : Real[Fin Res]', "
             "so the formula knows its coordinates"
         )
     sizes = tuple(

@@ -157,6 +157,8 @@ nav:
       - 12. Tree autoencoders: tutorials/qvr/12-structural-autoencoders.md
       - 13. Check, inspect, and transpile a module: tutorials/qvr/13-release-workflow.md
       - 14. Exact Bayes with finite collection expressions: tutorials/qvr/14-collection-programs.md
+      - 15. Object languages: tutorials/qvr/15-object-languages.qvr.md
+      - 16. Composing a grammar: tutorials/qvr/16-grammar-composition.md
     - Python API tutorials:
       - 1. Your first quiver: tutorials/python/01-first-quiver.md
       - 2. Stochastic relations: tutorials/python/02-stochastic-relations.md
@@ -211,49 +213,99 @@ nav:
         - Missing Data and Measurement Error: guides/formula-missing-data.md
         - Priors, Formula Options, and Fitting Controls: guides/formula-priors-and-options.md
         - "Analysis: Fitting and Diagnostics": guides/analysis-fitting-and-diagnostics.md
+    - Modules and packages:
+      - Files as modules: reference/qvr/modules.md
+      - Signatures, functors, and module parameters: reference/qvr/signatures-and-functors.md
+      - Mixins, holes, linking, and sites: reference/qvr/linking-and-sites.md
+      - Packages, lockfiles, and versions: reference/qvr/packages.md
+      - Experiments: reference/qvr/experiments.md
+      - Literate modules: reference/qvr/literate-modules.md
     - Language reference:
       - Overview: reference/qvr/index.md
-      - Types and computations:
+      - Families, values, and types:
         - Types and indexed families: reference/qvr/types-and-indexed-families.md
+        - Records, variants, and function values: reference/qvr/records-variants-and-functions.qvr.md
+        - Tensors indexed by finite types: reference/qvr/finite-axes.md
+        - Finite collection expressions: reference/qvr/collection-expressions.qvr.md
+      - Computations, effects, and programs:
         - Computations: reference/qvr/computations.md
-        - Finite collection expressions: reference/qvr/collection-expressions.md
-      - Probabilistic programs and effects:
-        - Probabilistic programs: reference/qvr/probabilistic-programs.md
         - Effects and handlers: reference/qvr/effects-and-handlers.md
+        - Probabilistic programs: reference/qvr/probabilistic-programs.md
         - Generated computation graphs: reference/qvr/generated-computations.md
+      - Object languages:
+        - "Syntax, equations, and judgments": reference/qvr/object-languages.md
+        - Notation and quotation: reference/qvr/notation.md
+        - The meta phase and deriving: reference/qvr/meta-and-deriving.md
+      - Deductions:
+        - Composable deductions and rule schemata: reference/qvr/composable-deductions.md
+        - "Lexicons: polymorphic entries, lexical rules, and refinements": reference/qvr/lexical-entries.md
+        - Semirings: reference/qvr/semirings.md
+      - Theories:
+        - Theories, views, and models: reference/qvr/theories.md
+      - Tests and holes:
+        - Tests, properties, and examples: reference/qvr/testing.md
+        - Typed holes: reference/qvr/typed-holes.md
       - Execution and targets:
         - Execution and tooling: reference/qvr/execution-and-tooling.md
         - Transpilation support: transpile-support.md
   - Semantics:
     - Overview: semantics/index.md
     - Setting and notation: semantics/setting.md
-    - Semirings, t-norms, and change of base: semantics/algebras.md
-    - Composition rules: semantics/composition-rules.md
-    - Types and spaces: semantics/types-and-spaces.md
-    - Morphisms: semantics/morphisms.md
-    - Expressions: semantics/expressions.md
-    - Programs as kernels: semantics/programs.md
-    - Weighted deduction: semantics/grammar.md
-    - Categorial types, rules, schemas, and bundles: semantics/schemas.md
-    - Tree and graph autoencoders: semantics/structural.md
-    - Effects and type classes: semantics/effects.md
-    - The program-shape protocol: semantics/program-theory.md
-    - Typing and checking: semantics/typing.md
-    - Implementation correspondence and limits: semantics/adequacy.md
-    - Transpilation architecture: semantics/transpile-architecture.md
-    - Transpilation correctness:
-      - Contract and evidence: semantics/transpile-correctness/index.md
-      - BUGS: semantics/transpile-correctness/bugs.md
-      - Church: semantics/transpile-correctness/church.md
-      - Edward2: semantics/transpile-correctness/edward2.md
-      - Gen.jl: semantics/transpile-correctness/gen.md
-      - JAGS: semantics/transpile-correctness/jags.md
-      - NumPyro: semantics/transpile-correctness/numpyro.md
-      - PyMC: semantics/transpile-correctness/pymc.md
-      - Pyro: semantics/transpile-correctness/pyro.md
-      - Stan: semantics/transpile-correctness/stan.md
-      - Turing.jl: semantics/transpile-correctness/turing.md
-      - WebPPL: semantics/transpile-correctness/webppl.md
+    - Foundations:
+      - Semirings, t-norms, and change of base: semantics/algebras.md
+      - Composition rules: semantics/composition-rules.md
+      - Types and spaces: semantics/types-and-spaces.md
+      - Morphisms: semantics/morphisms.md
+      - Expressions: semantics/expressions.md
+      - Programs as kernels: semantics/programs.md
+      - Effects and type classes: semantics/effects.md
+      - Rows and functions: semantics/rows-and-functions.md
+      - Finite axes: semantics/finite-axes.md
+      - Typing and checking: semantics/typing.md
+      - The program-shape protocol: semantics/program-theory.md
+    - Deduction:
+      - Weighted deduction: semantics/grammar.md
+      - Categorial types, rules, schemas, and bundles: semantics/schemas.md
+      - Composable deductions and rule schemata: semantics/composable-deductions.md
+      - "Lexicons: polymorphic entries, lexical rules, and refinements": semantics/lexical-entries.md
+    - Object languages:
+      - Overview: semantics/object-languages.md
+      - Binding signatures and tree and graph autoencoders: semantics/structural.md
+      - Equations and normalization: semantics/equations.md
+      - Judgments: semantics/judgments.md
+      - Notation and quotation: semantics/notation.md
+      - The meta phase and deriving: semantics/meta.md
+    - The module calculus:
+      - Overview: semantics/module-calculus.md
+      - Modules and static interpretation: semantics/modules.md
+      - Signatures, functors, and their static interpretation: semantics/functors.md
+      - Linking and sites: semantics/linking.md
+      - Packages and dependency lenses: semantics/packages.md
+      - Content identity: semantics/content-identity.md
+    - Theories:
+      - Theories, views, and models: semantics/theories.md
+      - Semirings as theory parameters: semantics/semirings.md
+    - Tests, holes, and experiments:
+      - Tests and exact evaluation: semantics/testing.md
+      - Typed holes: semantics/typed-holes.md
+      - Experiments: semantics/experiments.md
+      - Literate modules: semantics/literate-modules.md
+    - Implementation:
+      - Implementation correspondence and limits: semantics/adequacy.md
+      - Transpilation architecture: semantics/transpile-architecture.md
+      - Transpilation correctness:
+        - Contract and evidence: semantics/transpile-correctness/index.md
+        - BUGS: semantics/transpile-correctness/bugs.md
+        - Church: semantics/transpile-correctness/church.md
+        - Edward2: semantics/transpile-correctness/edward2.md
+        - Gen.jl: semantics/transpile-correctness/gen.md
+        - JAGS: semantics/transpile-correctness/jags.md
+        - NumPyro: semantics/transpile-correctness/numpyro.md
+        - PyMC: semantics/transpile-correctness/pymc.md
+        - Pyro: semantics/transpile-correctness/pyro.md
+        - Stan: semantics/transpile-correctness/stan.md
+        - Turing.jl: semantics/transpile-correctness/turing.md
+        - WebPPL: semantics/transpile-correctness/webppl.md
   - Examples:
     - Overview: examples/index.md
     - Regressions and A/B tests:
@@ -328,9 +380,24 @@ nav:
       - Bayesian Semantics Case Study: examples/bayesian-semantics-case-study.md
   - API:
     - Overview: api/index.md
+    - Standard library:
+      - Overview: reference/stdlib/index.md
+      - std.data: reference/stdlib/data.qvr.md
+      - std.fn: reference/stdlib/fn.qvr.md
+      - std.semiring: reference/stdlib/semiring.qvr.md
+      - std.syntax.lambda: reference/stdlib/syntax/lambda.qvr.md
+      - std.syntax.typed_lambda: reference/stdlib/syntax/typed_lambda.qvr.md
+      - std.syntax.typed_lambda.derive: reference/stdlib/syntax/typed_lambda/derive.qvr.md
+      - std.syntax.typed_lambda.named: reference/stdlib/syntax/typed_lambda/named.qvr.md
+      - std.syntax.types: reference/stdlib/syntax/types.qvr.md
+      - std.grammar.ccg: reference/stdlib/grammar/ccg.qvr.md
+      - std.grammar.ccg.semantics: reference/stdlib/grammar/ccg/semantics.qvr.md
+      - std.grammar.lambek: reference/stdlib/grammar/lambek.qvr.md
     - Core:
       - Overview: api/core/objects.md
       - Algebras: api/core/algebras.md
+      - Rational algebra: api/core/rationals.md
+      - Exact numbers: api/core/exact.md
       - Laws: api/core/laws.md
       - Spanning trees: api/core/spanning.md
       - Carriers: api/core/carriers.md
@@ -362,6 +429,10 @@ nav:
       - Overview: api/arrows/typeclasses.md
       - Arrow Theories: api/arrows/theories.md
       - Arrow Instances: api/arrows/instances.md
+    - Theory Engine:
+      - Overview: api/gat/engine.md
+      - Records: api/gat/records.md
+      - Refusals: api/gat/errors.md
     - Enriched:
       - Overview: api/enriched/ends_coends.md
       - Kan Extensions: api/enriched/kan_extensions.md
@@ -422,6 +493,15 @@ nav:
     - DSL:
       - Overview: api/dsl/index.md
       - Parser: api/dsl/parser.md
+      - Patterns: api/dsl/patterns.md
+      - Modules: api/dsl/modules.md
+      - Theories: api/dsl/theories.md
+      - Semirings: api/dsl/semirings.md
+      - Meta phase: api/dsl/meta.md
+      - Notation: api/dsl/notation.md
+      - Lexicon expansion: api/dsl/lexical.md
+      - Deduction composition: api/dsl/deduction_composition.md
+      - Structure terms: api/dsl/structure_terms.md
       - AST Nodes: api/dsl/ast_nodes.md
       - Family schemas: api/dsl/family_schemas.md
       - Let-expression traversal: api/dsl/let_expr_traversal.md
@@ -443,6 +523,14 @@ nav:
       - QIEC tooling: api/dsl/qiec_tooling.md
     - Structural:
       - Overview: api/structural/signature.md
+      - Binding operations: api/structural/binding.md
+      - Signature families: api/structural/families.md
+      - Second-order patterns: api/structural/patterns.md
+      - Rewriting: api/structural/rewriting.md
+      - Normalization by evaluation: api/structural/nbe.md
+      - Slotted e-graphs: api/structural/egraph.md
+      - Equational theories: api/structural/theory.md
+      - Judgments: api/structural/judgments.md
       - Encoders: api/structural/encoder.md
       - Decoders: api/structural/decoder.md
       - Loss registry: api/structural/losses.md
@@ -481,6 +569,42 @@ nav:
       - Refit Cross-Validation: api/diagnostics/cross_validation.md
       - Predictive Checks: api/diagnostics/predictive_checks.md
     - Model Binding and Fitting: api/modeling.md
+    - Incremental Compilation and Caching:
+      - Overview: api/incremental/index.md
+      - Project store: api/incremental/store.md
+      - Query engine: api/incremental/queries.md
+      - Module build: api/incremental/pipeline.md
+      - Fit cache: api/incremental/fits.md
+      - Engine identity: api/incremental/engine.md
+      - Source identity: api/incremental/identity.md
+      - Migration hash gate: api/incremental/migration_gate.md
+    - Packages:
+      - Overview: api/packages/index.md
+      - Manifests and versions: api/packages/manifest.md
+      - Resolution: api/packages/resolve.md
+      - Lockfiles and indexes: api/packages/lockfile.md
+      - Workspaces: api/packages/workspace.md
+      - Interfaces and versions: api/packages/bump.md
+      - Dependency lenses: api/packages/lenses.md
+    - Experiments:
+      - Overview: api/experiments/index.md
+      - Plans and hashes: api/experiments/plan.md
+      - Runs and records: api/experiments/runner.md
+      - Pinned data: api/experiments/data.md
+      - Inference methods: api/experiments/methods.md
+      - Reference checks: api/experiments/check.md
+      - Provenance: api/experiments/provenance.md
+      - Errors: api/experiments/errors.md
+    - Literate Modules:
+      - Overview: api/literate/index.md
+      - Fenced blocks: api/literate/blocks.md
+      - Tangling: api/literate/tangle.md
+      - Prose references: api/literate/prose.md
+      - Experiment directives: api/literate/directives.md
+      - Examples: api/literate/examples.md
+      - Reference checks: api/literate/references.md
+      - Weaving and document checks: api/literate/weave.md
+      - Documents as modules: api/literate/documents.md
     - Custom Distribution Catalogs: api/family-catalog.md
     - Formulas:
       - Overview: api/formulas/index.md
@@ -500,6 +624,12 @@ nav:
       - Plate diagram renderers: api/analysis/plate_render.md
       - Scope Inspection: api/analysis/scope.md
     - Program: api/program.md
+    - Testing:
+      - Runner: api/testing/index.md
+      - Terms and values: api/testing/terms.md
+      - Generators and shrinking: api/testing/generators.md
+      - Mutation testing: api/testing/mutation.md
+      - Content hashes and caching: api/testing/cache.md
     - Effects:
       - Overview: api/effects/index.md
       - Handler base: api/effects/base.md
@@ -526,9 +656,11 @@ nav:
       - Family spelling: api/transpile/family_spelling.md
       - Renderer registry: api/transpile/renderer_registry.md
       - Renderers: api/transpile/renderers.md
+      - Index maps: api/transpile/axis_layout.md
     - Indexed Effect Core:
       - Overview: api/qiec/index.md
       - Identifiers: api/qiec/identifiers.md
+      - Qualified names: api/qiec/names.md
       - Kinds: api/qiec/kinds.md
       - Types: api/qiec/types.md
       - Declarations: api/qiec/declarations.md
@@ -559,11 +691,20 @@ nav:
       - Program runtime: api/qiec/program_runtime.md
       - Structural runtime: api/qiec/structural_runtime.md
       - Entry points: api/qiec/entries.md
+      - Content hashes: api/qiec/content_hash.md
+      - Finite axes: api/qiec/axes.md
+      - Labeled data: api/qiec/axis_data.md
+      - Typed holes: api/qiec/holes.md
+      - Hole goals: api/qiec/goals.md
+      - Structure declarations: api/qiec/structures.md
   - Develop:
     - Overview: developer/contributing.md
     - Public API and Exports: developer/public-api.md
     - Model Interface Capability Audit: developer/model-interface-roadmap.md
     - Quivers Indexed Effect Core: developer/qiec.md
+    - Reindexed proof interpretations: developer/reindexed-proof-interpretations.md
+    - Changing the QVR language: developer/language-changes.md
+    - Grammar Assets and Migration: developer/grammar-assets.md
     - Changelog: developer/changelog.md
     - Inference benchmark results: developer/inference-benchmarks.md
     - Joint alignment MAP benchmark: developer/string-alignment-map-benchmark.md

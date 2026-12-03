@@ -22,6 +22,18 @@
       "include": "#string"
     },
     {
+      "include": "#index-map-declaration"
+    },
+    {
+      "include": "#index-sort-declaration"
+    },
+    {
+      "include": "#interpretation-declaration"
+    },
+    {
+      "include": "#module-inclusion"
+    },
+    {
       "include": "#keyword-control"
     },
     {
@@ -35,6 +47,45 @@
     },
     {
       "include": "#effect-law-declaration"
+    },
+    {
+      "include": "#pattern-synonym-declaration"
+    },
+    {
+      "include": "#record-declaration"
+    },
+    {
+      "include": "#row-kind"
+    },
+    {
+      "include": "#meta-phase"
+    },
+    {
+      "include": "#finite-axes"
+    },
+    {
+      "include": "#linking-statement"
+    },
+    {
+      "include": "#lexicon-declaration"
+    },
+    {
+      "include": "#experiment-declaration"
+    },
+    {
+      "include": "#notation-declaration"
+    },
+    {
+      "include": "#theory-declaration"
+    },
+    {
+      "include": "#test-declaration"
+    },
+    {
+      "include": "#test-step"
+    },
+    {
+      "include": "#test-modifier"
     },
     {
       "include": "#weighted-total"
@@ -65,6 +116,9 @@
     },
     {
       "include": "#keyword-parser"
+    },
+    {
+      "include": "#typed-hole"
     },
     {
       "include": "#keyword-operator"
@@ -117,6 +171,20 @@
           "include": "#numeric-literal"
         },
         {
+          "match": "\\b(entry)[ \\t]*(=)[ \\t]*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "entity.name.tag.qvr"
+            },
+            "2": {
+              "name": "keyword.operator.qvr"
+            },
+            "3": {
+              "name": "entity.name.label.qvr"
+            }
+          }
+        },
+        {
           "name": "entity.name.tag.qvr",
           "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b"
         }
@@ -142,9 +210,29 @@
         }
       ]
     },
+    "module-inclusion": {
+      "match": "^[ \\t]*(import|open)[ \\t]+([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)(?:[ \\t]+(as)[ \\t]+([A-Za-z_][A-Za-z0-9_]*))?(?:[ \\t]+(hiding)(?=[ \\t]*\\())?",
+      "captures": {
+        "1": {
+          "name": "keyword.control.import.qvr"
+        },
+        "2": {
+          "name": "entity.name.namespace.qvr"
+        },
+        "3": {
+          "name": "keyword.control.import.qvr"
+        },
+        "4": {
+          "name": "entity.name.namespace.qvr"
+        },
+        "5": {
+          "name": "keyword.control.import.qvr"
+        }
+      }
+    },
     "keyword-control": {
       "name": "keyword.control.qvr",
-      "match": "\\b(observe|marginalize|score|return|let|where|in|from|as|export|perform|handle|case|motive|resumes|resume|lacks|construct|for|with|if|then|else|not)\\b"
+      "match": "\\b(observe|marginalize|score|return|let|where|in|from|as|export|perform|handle|case|motive|resumes|resume|lacks|for|with|if|then|else|not)\\b"
     },
     "model-bind-operation": {
       "match": "(<-)[ \t]+(sample|program|apply)(?=[ \t]+[A-Za-z_])",
@@ -225,6 +313,47 @@
         }
       }
     },
+    "test-declaration": {
+      "match": "^\\s*(test|property|example)(?=\\s+\")",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.qvr"
+        }
+      }
+    },
+    "test-step": {
+      "match": "^\\s*(expect)(?=\\s+[^\\s(=])",
+      "captures": {
+        "1": {
+          "name": "keyword.control.qvr"
+        }
+      }
+    },
+    "test-modifier": {
+      "match": "\\b(?:(exactly)(?=\\s*(?:#|$))|(within)(?=\\s+[-.0-9])|(forall)(?=\\s*\\())",
+      "captures": {
+        "1": {
+          "name": "keyword.control.qvr"
+        },
+        "2": {
+          "name": "keyword.control.qvr"
+        },
+        "3": {
+          "name": "keyword.control.qvr"
+        }
+      }
+    },
+    "pattern-synonym-declaration": {
+      "match": "^\\s*(pattern)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=[\\[(=])",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.qvr"
+        },
+        "2": {
+          "name": "entity.name.function.qvr"
+        }
+      }
+    },
     "effect-law-declaration": {
       "match": "^\\s*(effect_law|scoped_operation)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\[)",
       "captures": {
@@ -232,6 +361,191 @@
           "name": "keyword.declaration.qvr"
         },
         "2": {
+          "name": "entity.name.function.qvr"
+        }
+      }
+    },
+    "index-map-declaration": {
+      "name": "meta.index-map.qvr",
+      "begin": "^([ \\t]*)(?:(export)[ \\t]+)?(index)[ \\t]+(map)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)[ \\t]*(:)[ \\t]*([A-Za-z_][A-Za-z0-9_.]*)[ \\t]*(->)[ \\t]*([A-Za-z_][A-Za-z0-9_.]*)",
+      "beginCaptures": {
+        "2": {
+          "name": "keyword.control.qvr"
+        },
+        "3": {
+          "name": "keyword.declaration.qvr"
+        },
+        "4": {
+          "name": "keyword.declaration.qvr"
+        },
+        "5": {
+          "name": "entity.name.function.qvr"
+        },
+        "6": {
+          "name": "punctuation.separator.qvr"
+        },
+        "7": {
+          "name": "entity.name.type.qvr"
+        },
+        "8": {
+          "name": "keyword.operator.qvr"
+        },
+        "9": {
+          "name": "entity.name.type.qvr"
+        }
+      },
+      "end": "^(?!\\1[ \\t])(?=[ \\t]*\\S)",
+      "patterns": [
+        {
+          "include": "#index-map-clause"
+        },
+        {
+          "include": "#comment"
+        }
+      ]
+    },
+    "index-sort-declaration": {
+      "match": "^\\s*(?:(export)[ \\t]+)?(index)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)(?=[ \\t]*=)",
+      "captures": {
+        "1": {
+          "name": "keyword.control.qvr"
+        },
+        "2": {
+          "name": "keyword.declaration.qvr"
+        },
+        "3": {
+          "name": "entity.name.type.qvr"
+        }
+      }
+    },
+    "index-map-clause": {
+      "begin": "^[ \\t]+([A-Za-z_][A-Za-z0-9_]*)[ \\t]*(?=\\(|=>)",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.type.constructor.qvr"
+        }
+      },
+      "end": "$",
+      "patterns": [
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "patterns": [
+            {
+              "name": "variable.parameter.qvr",
+              "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b"
+            },
+            {
+              "include": "#punctuation"
+            }
+          ]
+        },
+        {
+          "begin": "(=>)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.operator.qvr"
+            }
+          },
+          "end": "$",
+          "patterns": [
+            {
+              "include": "#comment"
+            },
+            {
+              "name": "entity.name.type.constructor.qvr",
+              "match": "\\b[A-Za-z_][A-Za-z0-9_.]*(?=[ \\t]*\\()"
+            },
+            {
+              "include": "#numeric-literal"
+            },
+            {
+              "include": "#punctuation"
+            },
+            {
+              "include": "#identifier"
+            }
+          ]
+        }
+      ]
+    },
+    "interpretation-declaration": {
+      "name": "meta.interpretation.qvr",
+      "begin": "^([ \\t]*)(?:(export)[ \\t]+)?(interpret)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)(?=[ \\t]*(?:\\[|:))",
+      "beginCaptures": {
+        "2": {
+          "name": "keyword.control.qvr"
+        },
+        "3": {
+          "name": "keyword.declaration.qvr"
+        },
+        "4": {
+          "name": "entity.name.function.qvr"
+        }
+      },
+      "end": "^(?!\\1[ \\t])(?=[ \\t]*\\S)",
+      "patterns": [
+        {
+          "include": "#interpretation-options"
+        },
+        {
+          "include": "#interpretation-clause"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "interpretation-options": {
+      "begin": "\\[(?=[ \\t]*(?:(?:reindex|mapped)[ \\t]*=|$))",
+      "end": "\\]",
+      "patterns": [
+        {
+          "match": "\\b(reindex)[ \\t]*(=)[ \\t]*([A-Za-z_][A-Za-z0-9_.]*)",
+          "captures": {
+            "1": {
+              "name": "variable.parameter.qvr"
+            },
+            "2": {
+              "name": "keyword.operator.qvr"
+            },
+            "3": {
+              "name": "entity.name.function.qvr"
+            }
+          }
+        },
+        {
+          "match": "\\b(mapped)[ \\t]*(=)[ \\t]*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "variable.parameter.qvr"
+            },
+            "2": {
+              "name": "keyword.operator.qvr"
+            },
+            "3": {
+              "name": "variable.parameter.qvr"
+            }
+          }
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "interpretation-clause": {
+      "match": "^[ \\t]+(axiom|rule)[ \\t]+([A-Za-z_][A-Za-z0-9_.]*)[ \\t]*(=)[ \\t]*([A-Za-z_][A-Za-z0-9_.]*)",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.qvr"
+        },
+        "2": {
+          "name": "entity.name.label.qvr"
+        },
+        "3": {
+          "name": "keyword.operator.qvr"
+        },
+        "4": {
           "name": "entity.name.function.qvr"
         }
       }
@@ -260,7 +574,7 @@
     },
     "keyword-declaration": {
       "name": "keyword.declaration.qvr",
-      "match": "\\b(composition|contraction|category|object|morphism|schema|rule|bundle|program|deduction|signature|encoder|decoder|loss|define|index|family|constructor|effect|instance|handler|interpret|relation|compose|string_graph|variable|observed|operation|pair_weight|conditional_log_prob|path_entropy|expected_path_cost|tree_partition|tree_log_prob|axiom)\\b"
+      "match": "\\b(composition|contraction|category|object|morphism|schema|rule|bundle|program|deduction|syntax|judgment|encoder|decoder|loss|define|index|family|constructor|effect|instance|handler|interpret|relation|compose|string_graph|variable|observed|operation|pair_weight|conditional_log_prob|path_entropy|expected_path_cost|tree_partition|tree_log_prob|axiom)\\b"
     },
     "keyword-qiec-modifier": {
       "comment": "QIEC kinds, handler coverage, forwarding, and resumption grades.",
@@ -278,7 +592,7 @@
     },
     "keyword-deduction": {
       "name": "keyword.declaration.deduction.qvr",
-      "match": "\\b(atoms|lexicon)\\b"
+      "match": "\\b(atoms|lexicon|extends|Deduction|shared|per(?=\\s+instance\\b))\\b"
     },
     "keyword-parser": {
       "name": "keyword.other.parser.qvr",
@@ -318,7 +632,7 @@
     },
     "builtin-function": {
       "name": "support.function.builtin.qvr",
-      "match": "\\b(?:FreeMonoid|FreeResiduated|abs|acos|acosh|asin|asinh|atan|atanh|cap|ccg|ceil|change_base|chart_fold|cholesky|concat|cos|cosh|cumsum|cup|curry_left|curry_right|dagger|digamma|directed_tree_log_partition|dpp_log_prob|elu|erf|erfc|erfinv|exp|expm1|fan|filter|floor|fold|freeze|from_data|gelu|identity|int|interval_upper|lambek|layer_norm|length|lgamma|log|log10|log1mexp|log1p|log2|log_mass|log_ndtr|log_prob|log_probability|log_softmax|logsigmoid|logsumexp|logsumexp_over|map|matmul|max|mean|min|mish|normalize|observation_status|observation_weight|parser|positive_parameter|pow|prod|projective_tree_partition|real|reciprocal|relu|relu6|repeat|rms_norm|round|rsqrt|scale_weight|scan|select|selu|sigmoid|sign|silu|sin|sinh|slice|softmax|softplus|softsign|sort|sqrt|square|stack|sum|tan|tanh|trace|traverse|trunc|weight|weight_value)\\b"
+      "match": "\\b(?:Deduction|FreeMonoid|FreeResiduated|abs|acos|acosh|asin|asinh|atan|atanh|cap|ccg|ceil|change_base|chart_fold|cholesky|concat|cos|cosh|cumsum|cup|curry_left|curry_right|dagger|digamma|directed_tree_log_partition|dpp_log_prob|elu|erf|erfc|erfinv|exp|expm1|fan|filter|floor|fold|freeze|from_data|gelu|identity|int|interval_upper|lambek|layer_norm|length|lgamma|log|log10|log1mexp|log1p|log2|log_mass|log_ndtr|log_prob|log_probability|log_softmax|logsigmoid|logsumexp|logsumexp_over|map|matmul|max|mean|min|mish|normalize|observation_status|observation_weight|parser|positive_parameter|pow|prod|projective_tree_partition|real|reciprocal|relu|relu6|repeat|rms_norm|round|rsqrt|scale_weight|scan|select|selu|sigmoid|sign|silu|sin|sinh|slice|softmax|softplus|softsign|sort|sqrt|square|stack|string|string_compare|string_hash|sum|tan|tanh|trace|traverse|trunc|weight|weight_value)\\b"
     },
     "builtin-type": {
       "name": "support.class.builtin.qvr",
@@ -417,6 +731,294 @@
           "name": "entity.name.type.qvr"
         }
       }
+    },
+    "record-declaration": {
+      "match": "^\\s*(record)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=[\\[{])",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.qvr"
+        },
+        "2": {
+          "name": "entity.name.type.qvr"
+        }
+      }
+    },
+    "row-kind": {
+      "match": ":\\s*(Row)\\b",
+      "captures": {
+        "1": {
+          "name": "storage.type.qvr"
+        }
+      }
+    },
+    "theory-declaration": {
+      "patterns": [
+        {
+          "match": "^\\s*(theory|view|model)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*(\\[|=|:|of\\b|$))",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "entity.name.type.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(include|operations|sorts|assume)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            }
+          }
+        },
+        {
+          "match": "\\b(over|renaming|hiding|along|reduct|free|of)\\b(?=\\s+[A-Za-z_(])",
+          "captures": {
+            "1": {
+              "name": "keyword.other.qvr"
+            }
+          }
+        }
+      ]
+    },
+    "linking-statement": {
+      "patterns": [
+        {
+          "match": "^\\s*(hole)\\s+([A-Za-z_][A-Za-z0-9_.]*)\\s*(:)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "entity.name.namespace.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(link)\\s+([A-Za-z_][A-Za-z0-9_.]*)\\s*(=)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.import.qvr"
+            },
+            "2": {
+              "name": "entity.name.namespace.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(share)\\s+([A-Za-z_][A-Za-z0-9_.$]*)\\s+(with)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "3": {
+              "name": "keyword.declaration.qvr"
+            }
+          }
+        }
+      ]
+    },
+    "finite-axes": {
+      "patterns": [
+        {
+          "match": "\\b(Fin)(?=\\s+[A-Za-z0-9_])",
+          "captures": {
+            "1": {
+              "name": "support.type.qvr"
+            }
+          }
+        },
+        {
+          "match": "\\b(for)(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s*:)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.qvr"
+            }
+          }
+        },
+        {
+          "match": "\\b(sum|mean|max|min|prod|logsumexp)\\s+(over)(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s*:)",
+          "captures": {
+            "1": {
+              "name": "support.function.qvr"
+            },
+            "2": {
+              "name": "keyword.control.qvr"
+            }
+          }
+        }
+      ]
+    },
+    "meta-phase": {
+      "patterns": [
+        {
+          "match": "^\\s*(meta)(?=\\s+(define|family|index|import)\\b)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(static)\\s+(assert)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "keyword.declaration.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(\\$)([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.splice.qvr"
+            },
+            "2": {
+              "name": "entity.name.function.qvr"
+            }
+          }
+        },
+        {
+          "match": "\\b(deriving)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            }
+          }
+        },
+        {
+          "match": "\\b(via)(?=\\s+[A-Za-z_])",
+          "captures": {
+            "1": {
+              "name": "keyword.other.qvr"
+            }
+          }
+        }
+      ]
+    },
+    "notation-declaration": {
+      "patterns": [
+        {
+          "match": "^\\s*(?:(export)\\s+)?(notation)\\s+([A-Za-z_][A-Za-z0-9_.]*)\\s+(for)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "keyword.declaration.qvr"
+            },
+            "3": {
+              "name": "entity.name.type.qvr"
+            },
+            "4": {
+              "name": "keyword.other.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(open)\\s+(notation)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.import.qvr"
+            },
+            "2": {
+              "name": "keyword.control.import.qvr"
+            }
+          }
+        },
+        {
+          "match": "\\[\\||\\|\\]",
+          "name": "punctuation.section.quotation.qvr"
+        },
+        {
+          "match": "(\\$)([A-Za-z_][A-Za-z0-9_]*)?(?=[\\s(A-Za-z_])",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.antiquote.qvr"
+            },
+            "2": {
+              "name": "variable.other.qvr"
+            }
+          }
+        }
+      ]
+    },
+    "experiment-declaration": {
+      "patterns": [
+        {
+          "match": "^\\s*(experiment)\\s+([A-Za-z_][A-Za-z0-9_.]*)\\s*$",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "entity.name.function.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s+(program|data|fix|infer|seed|sweep|reference|tolerance)\\b(?=\\s+\\S)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.experiment.qvr"
+            }
+          }
+        },
+        {
+          "match": "@blake3:[0-9a-f]+",
+          "name": "constant.other.hash.qvr"
+        }
+      ]
+    },
+    "lexicon-declaration": {
+      "patterns": [
+        {
+          "match": "^\\s*(categories|template)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "entity.name.type.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(lexical)\\s+(rule)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "keyword.declaration.qvr"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(refines|semantics)\\s+([A-Za-z_][A-Za-z0-9_.]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.qvr"
+            },
+            "2": {
+              "name": "entity.name.type.qvr"
+            }
+          }
+        },
+        {
+          "match": "∀",
+          "name": "keyword.operator.quantifier.qvr"
+        }
+      ]
+    },
+    "typed-hole": {
+      "comment": "A typed hole ?name in value, type, or declaration position.",
+      "match": "\\?[A-Za-z_][A-Za-z0-9_]*",
+      "name": "variable.other.hole.qvr"
     }
   }
 }

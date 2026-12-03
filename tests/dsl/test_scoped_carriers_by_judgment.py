@@ -45,7 +45,7 @@ handler scale_by for Scale : Real -> Real with (multiplier : Real) [coverage=tot
     scale(value : Real) resumes 1 =>
         resume(multiplier * value)
 
-signature MixedScope
+syntax MixedScope
     sorts
         Expr : object
         Atom : object
@@ -54,8 +54,8 @@ signature MixedScope
         Read : Atom -> Expr
         AtomLeaf : -> Atom
         AtomOther : -> Atom
-    binders
-        Bind : binds (value : Atom) in (body : Expr) -> Expr
+    constructors
+        Bind : (value : Atom).Expr -> Expr
 
 interpret meaning [structure=cartesian, effects=[seed, view], carriers=by_judgment] : MixedScope -> Real
     rule Merge = merge
@@ -88,7 +88,7 @@ define wrong_root[G : Type](item : Reading) : Reading !{} =
 define leaf[G : Type]() : Reading !{seed, view} =
     let baseline <- perform seed.scale(2.0)
     let value <- perform view.scale(baseline)
-    return construct reading(value) as Reading
+    return (reading(value) : Reading)
 
 define other[G : Type]() : Reading !{seed, view} =
     leaf[G]()
@@ -96,20 +96,20 @@ define other[G : Type]() : Reading !{seed, view} =
 define wrong_producer[G : Type]() : Lookalike !{seed, view} =
     let item <- leaf[G]()
     let value <- contents(item)
-    return construct lookalike(value) as Lookalike
+    return (lookalike(value) : Lookalike)
 
-define introduce[G : Type](body : MixedScope__ScopedProof_Expr[Real, Reading, MixedScope__ScopedFrame_Atom[G, Reading]] * G) : Real !{seed, view} =
+define introduce[G : Type](body : MixedScope.ScopedProof_Expr[Real, Reading, MixedScope.ScopedFrame_Atom[G, Reading]] * G) : Real !{seed, view} =
     let value <- perform seed.scale(3.0)
-    let bound = construct reading(value) as Reading
-    meaning__apply_Bind_0[G](body, bound)
+    let bound = (reading(value) : Reading)
+    meaning.apply_Bind_0[G](body, bound)
 
 define evaluate() : Real !{seed, view} =
-    let member = construct MixedScope__ScopedHere_Atom[Real, Reading, MixedScope__ScopedEmpty]() as MixedScope__ScopedMember_Atom[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]]
-    let variable = construct MixedScope__ScopedHypothesis_Atom[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]](member) as MixedScope__ScopedProof_Atom[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]]
-    let read = construct MixedScope__ScopedRule_Read[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]](variable) as MixedScope__ScopedProof_Expr[Real, Reading, MixedScope__ScopedFrame_Atom[MixedScope__ScopedEmpty, Reading]]
-    let bind = construct MixedScope__ScopedRule_Bind[Real, Reading, MixedScope__ScopedEmpty](read) as MixedScope__ScopedProof_Expr[Real, Reading, MixedScope__ScopedEmpty]
-    let atom = construct MixedScope__ScopedRule_AtomLeaf[Real, Reading, MixedScope__ScopedEmpty]() as MixedScope__ScopedProof_Atom[Real, Reading, MixedScope__ScopedEmpty]
-    let syntax = construct MixedScope__ScopedRule_Merge[Real, Reading, MixedScope__ScopedEmpty](atom, bind) as MixedScope__ScopedProof_Expr[Real, Reading, MixedScope__ScopedEmpty]
+    let member = (MixedScope.ScopedHere_Atom[Real, Reading, MixedScope.ScopedEmpty]() : MixedScope.ScopedMember_Atom[Real, Reading, MixedScope.ScopedFrame_Atom[MixedScope.ScopedEmpty, Reading]])
+    let variable = (MixedScope.ScopedHypothesis_Atom[Real, Reading, MixedScope.ScopedFrame_Atom[MixedScope.ScopedEmpty, Reading]](member) : MixedScope.ScopedProof_Atom[Real, Reading, MixedScope.ScopedFrame_Atom[MixedScope.ScopedEmpty, Reading]])
+    let read = (MixedScope.ScopedRule_Read[Real, Reading, MixedScope.ScopedFrame_Atom[MixedScope.ScopedEmpty, Reading]](variable) : MixedScope.ScopedProof_Expr[Real, Reading, MixedScope.ScopedFrame_Atom[MixedScope.ScopedEmpty, Reading]])
+    let bind = (MixedScope.ScopedRule_Bind[Real, Reading, MixedScope.ScopedEmpty](read) : MixedScope.ScopedProof_Expr[Real, Reading, MixedScope.ScopedEmpty])
+    let atom = (MixedScope.ScopedRule_AtomLeaf[Real, Reading, MixedScope.ScopedEmpty]() : MixedScope.ScopedProof_Atom[Real, Reading, MixedScope.ScopedEmpty])
+    let syntax = (MixedScope.ScopedRule_Merge[Real, Reading, MixedScope.ScopedEmpty](atom, bind) : MixedScope.ScopedProof_Expr[Real, Reading, MixedScope.ScopedEmpty])
     meaning(syntax)
 
 define execute(theta : Real, beta : Real) : Real !{} =
@@ -228,7 +228,7 @@ def test_nonroot_judgment_requires_a_producer_for_carrier_inference() -> None:
     ):
         load_source(
             """\
-signature Incomplete
+syntax Incomplete
     sorts
         Expr : object
         Missing : object
@@ -254,7 +254,7 @@ def test_carrier_inference_requires_a_closed_codomain() -> None:
 family Pack[A : Type] : Type
     constructor empty : Pack[A]
 
-signature Incomplete
+syntax Incomplete
     sorts
         Expr : object
         Atom : object
@@ -270,6 +270,6 @@ define point[G : Type]() : Real !{} =
     return 1.0
 
 define other[G : Type]() : Pack[G] !{} =
-    return construct empty[G]() as Pack[G]
+    return (empty[G]() : Pack[G])
 """
         )

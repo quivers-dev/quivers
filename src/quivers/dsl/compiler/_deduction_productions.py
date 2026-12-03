@@ -59,6 +59,8 @@ from quivers.dsl.compiler._deduction_positions import (
     rule_position_variables,
 )
 from quivers.dsl.compiler._options import find_option, get_option_flag
+from quivers.dsl.semirings.instances import LOG_SEMIRING
+from quivers.qiec.foreign import KernelSemiring
 from quivers.stochastic.productions import Production, ProductionGroup
 
 
@@ -67,9 +69,6 @@ NORMALIZE_OPTION = "normalize"
 
 #: The values ``normalize`` accepts.
 NORMALIZE_MODES: tuple[str, ...] = ("lhs", "none")
-
-#: The semirings whose chart reads production weights.
-WEIGHTED_SEMIRINGS: tuple[str, ...] = ("LogProb", "Viterbi")
 
 type NormalizeMode = Literal["lhs", "none"]
 
@@ -102,10 +101,14 @@ class ProductionAnalysis(dx.Model):
         empty when refused.
     refusals : tuple[ProductionRefusal, ...]
         Every reason the groups are not fixed, in source order.
+    entries : tuple[tuple[int, ...], ...]
+        For each inline lexicon entry, the indices of its expanded
+        entries: one per word and candidate category.
     """
 
     groups: tuple[ProductionGroup, ...] = ()
     refusals: tuple[ProductionRefusal, ...] = ()
+    entries: tuple[tuple[int, ...], ...] = ()
 
 
 def normalization_mode(
@@ -286,25 +289,6 @@ def _uses_forms(decl: DeductionDecl) -> bool:
     )
 
 
-def _semiring(decl: DeductionDecl) -> str:
-    """The deduction's semiring name, ``LogProb`` by default.
-
-    Parameters
-    ----------
-    decl : DeductionDecl
-        The deduction.
-
-    Returns
-    -------
-    str
-        The name as written.
-    """
-    entry = find_option(decl.options, "semiring")
-    if entry is not None and isinstance(entry.value, OptionName):
-        return entry.value.value
-    return "LogProb"
-
-
 def _rule_refusal(
     decl: DeductionDecl, rule: SequentRule, slots: PositionSlots
 ) -> ProductionRefusal | None:
@@ -375,6 +359,8 @@ def production_groups(
     decl: DeductionDecl,
     slots: PositionSlots,
     file_rows: tuple[tuple[str, TypeName], ...] = (),
+    *,
+    semiring: KernelSemiring = LOG_SEMIRING,
 ) -> ProductionAnalysis:
     """Group a deduction's productions by left-hand side.
 
@@ -387,22 +373,33 @@ def production_groups(
     file_rows : tuple[tuple[str, TypeName], ...]
         The word and category of each row of the deduction's lexicon
         file, as its loader read them; empty without a file.
+    semiring : KernelSemiring
+        The semiring the deduction runs in; only one whose elements are
+        log weights reads production weights.
 
     Returns
     -------
     ProductionAnalysis
         The groups when every production's left-hand side and weight
         are fixed at compile time, else every reason they are not.
+
+    Notes
+    -----
+    A rule specialized to a lazily instantiated entry (one whose
+    ``weight_source`` names a rule of the same deduction) is no
+    production: it reads its source rule's production weight and the
+    consumed instance's. The instances are productions of their
+    categories that are no axioms (``stands_for``), and the placeholder
+    entry they stand behind is an axiom that is no production.
     """
     refusals: list[ProductionRefusal] = []
-    semiring = _semiring(decl)
-    if semiring not in WEIGHTED_SEMIRINGS:
+    if not semiring.log_weights:
         refusals.append(
             ProductionRefusal(
                 message=(
-                    f"deduction {decl.name!r}: the {semiring} semiring reads no "
-                    "production weights; per-left-hand-side weights need "
-                    f"{' or '.join(WEIGHTED_SEMIRINGS)}"
+                    f"deduction {decl.name!r}: the {semiring.member.name} semiring "
+                    "reads no production weights; per-left-hand-side weights need "
+                    "a semiring whose elements are log weights"
                 ),
                 line=decl.line,
                 col=decl.col,
@@ -437,9 +434,14 @@ def production_groups(
         if refusal is not None:
             refusals.append(refusal)
     atoms = frozenset(decl.atoms)
+    placeholders = frozenset(entry.stands_for for entry in decl.lexicon) - {""}
     lexical: list[tuple[str, ObjectExpr | str, bool, int, int]] = []
+    families: list[tuple[str, ...]] = []
+    productive: list[bool] = []
+    owned: list[tuple[int, ...]] = []
     for entry in decl.lexicon:
         learnable = get_option_flag(entry.options, "learnable")
+        first = len(lexical)
         for word in entry.words:
             category = entry.category
             if isinstance(category, LexiconCategoryFixed):
@@ -454,12 +456,22 @@ def production_groups(
                 lexical.extend(
                     (word, atom, True, entry.line, entry.col) for atom in category.atoms
                 )
+        count = len(lexical) - first
+        stands_behind = (
+            isinstance(entry.category, LexiconCategoryFixed)
+            and getattr(entry.category.category, "name", None) in placeholders
+        )
+        families.extend([entry.weights] * count)
+        productive.extend([not stands_behind] * count)
+        owned.append(tuple(range(first, len(lexical))))
     if decl.lexicon_from_file is not None:
         learnable = get_option_flag(decl.lexicon_from_file_options, "learnable")
         lexical.extend(
             (word, category, learnable, decl.line, decl.col)
             for word, category in file_rows
         )
+        families.extend([()] * len(file_rows))
+        productive.extend([True] * len(file_rows))
     for word, category, _learnable, line, col in lexical:
         if isinstance(category, str):
             continue
@@ -495,6 +507,9 @@ def production_groups(
 
     keys: dict[tuple[str, str], list[Production]] = {}
     for index, rule in enumerate(decl.rules):
+        source = rule.weight_source
+        if source is not None and not source.deduction:
+            continue
         key = _left_hand_side(rule.conclusion, slots)
         keys.setdefault(key, []).append(
             Production(
@@ -505,6 +520,8 @@ def production_groups(
             )
         )
     for index, (word, category, learnable, line, col) in enumerate(lexical):
+        if not productive[index]:
+            continue
         label = category if isinstance(category, str) else render_pattern(category)
         members = keys.setdefault(("span", label), [])
         shown = f'"{word}"'
@@ -521,7 +538,13 @@ def production_groups(
                 )
             )
         members.append(
-            Production(kind="lexicon", index=index, label=shown, learnable=learnable)
+            Production(
+                kind="lexicon",
+                index=index,
+                label=shown,
+                learnable=learnable,
+                families=families[index],
+            )
         )
     labels: dict[str, tuple[str, str]] = {}
     for key in keys:
@@ -544,7 +567,8 @@ def production_groups(
         groups=tuple(
             ProductionGroup(label=key[1], productions=tuple(members))
             for key, members in keys.items()
-        )
+        ),
+        entries=tuple(owned),
     )
 
 

@@ -20,30 +20,38 @@ A $\mathcal V$-[enriched category](https://ncatlab.org/nlab/show/enriched+catego
 
 Types and composition rules let the compiler reject two kinds of mistake before any tensor is evaluated. A program declared `Pure` whose body observes:
 
-<!-- compile: false -->
+<!-- compile: refused "is declared as Pure but body uses effects ['Score']" -->
 ```qvr
 object Item : FinSet 3
-program p : Item -> Item [effects=[Pure]]
+
+export program p : Item -> Item [effects=[Pure]]
     observe y : Item <- Normal(loc=0.0, scale=1.0)
     return y
-export p
-# CompileError: line 2, col 0: program 'p' is declared as Pure but body uses effects ['Score']
+```
+
+```text
+CompileError: line 3, col 7: program 'p' is declared as Pure but body uses effects ['Score']
 ```
 
 A composite of morphisms with different weights:
 
-<!-- compile: false -->
+<!-- compile: refused "incompatible algebras: ProductFuzzyAlgebra() and MarkovAlgebra()" -->
 ```qvr
 composition product_fuzzy [level=algebra]
+
 object A : FinSet 3
 object B : FinSet 4
 object C : FinSet 2
+
 morphism f : A -> B [role=parameter]
 morphism h : B -> C [role=parameter]
+
 define g = h.change_base(softmax(C))
-define pipeline = f >> g
-export pipeline
-# CompileError: line 8, col 18: incompatible algebras: ProductFuzzyAlgebra() and MarkovAlgebra()
+export define pipeline = f >> g
+```
+
+```text
+CompileError: line 11, col 25: incompatible algebras: ProductFuzzyAlgebra() and MarkovAlgebra()
 ```
 
 `f` has entries in $[0, 1]$ composed by noisy-OR, while `g` is a row-stochastic matrix composed by sum and product. Without the check, `f >> g` would run and mix the two readings.

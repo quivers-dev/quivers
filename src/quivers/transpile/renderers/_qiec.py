@@ -74,6 +74,7 @@ from quivers.transpile.qiec_ir import (
     IRQiecIf,
     IRQiecModule,
     IRQiecNamedComputation,
+    IRQiecMask,
     IRQiecNewInstance,
     IRQiecNullLiteral,
     IRQiecPerform,
@@ -109,6 +110,7 @@ from quivers.transpile.qiec_ir import (
     IRQiecVar,
     analyze_qiec_capabilities,
 )
+from quivers.qiec.names import target_identifier
 
 
 _HERE = pathlib.Path(__file__).resolve().parent.parent
@@ -327,7 +329,7 @@ def _callee_ids(node: IRQiecComputation) -> list[str]:
     elif isinstance(node, IRQiecIf):
         found.extend(_callee_ids(node.then))
         found.extend(_callee_ids(node.otherwise))
-    elif isinstance(node, IRQiecNewInstance):
+    elif isinstance(node, IRQiecNewInstance | IRQiecMask):
         found.extend(_callee_ids(node.body))
     return found
 
@@ -653,8 +655,8 @@ def python_operations_source(
     """
     sample, add = canonical_operations(module)
     return (
-        f"{operations} = _qvr_qiec_native_operations({node.random_instance!r}, "
-        f"{sample!r}, {node.score_instance!r}, {add!r})\n"
+        f"{operations} = _qvr_qiec_native_operations({node.random_instance.text!r}, "
+        f"{sample!r}, {node.score_instance.text!r}, {add!r})\n"
     )
 
 
@@ -815,8 +817,8 @@ def julia_operations_source(
     draw, score = _JULIA_NATIVE_CLOSURES[target]
     return (
         f"{operations} = _qvr_qiec_native_operations("
-        f"{_julia_string(node.random_instance)}, {_julia_string(sample)}, "
-        f"{_julia_string(node.score_instance)}, {_julia_string(add)}, "
+        f"{_julia_string(node.random_instance.text)}, {_julia_string(sample)}, "
+        f"{_julia_string(node.score_instance.text)}, {_julia_string(add)}, "
         f"{draw}, {score})\n"
     )
 
@@ -953,8 +955,8 @@ def scheme_operations_source(
     sample, add = canonical_operations(module)
     return (
         f"(define {operations} (_qvr-qiec-native-operations "
-        f"{_scheme_string(node.random_instance)} {_scheme_string(sample)} "
-        f"{_scheme_string(node.score_instance)} {_scheme_string(add)}))\n"
+        f"{_scheme_string(node.random_instance.text)} {_scheme_string(sample)} "
+        f"{_scheme_string(node.score_instance.text)} {_scheme_string(add)}))\n"
     )
 
 
@@ -1043,8 +1045,8 @@ def javascript_operations_source(
     sample, add = canonical_operations(module)
     return (
         f"var {operations} = _qvr_qiec_native_operations("
-        f"{json.dumps(node.random_instance)}, {json.dumps(sample)}, "
-        f"{json.dumps(node.score_instance)}, {json.dumps(add)});\n"
+        f"{json.dumps(node.random_instance.text)}, {json.dumps(sample)}, "
+        f"{json.dumps(node.score_instance.text)}, {json.dumps(add)});\n"
     )
 
 
@@ -1186,7 +1188,7 @@ def _reachable(schema: panproto.Schema, roots: tuple[str, ...]) -> tuple[str, ..
 
 
 def _safe_name(name: str) -> str:
-    candidate = re.sub(r"[^A-Za-z0-9_]", "_", name)
+    candidate = re.sub(r"[^A-Za-z0-9_]", "_", target_identifier(name))
     if not candidate or candidate[0].isdigit():
         candidate = "_" + candidate
     return candidate
@@ -1504,7 +1506,7 @@ def _free_runtime_capture(
             value(item.value, locally_bound)
             for argument in item.arguments:
                 value(argument, locally_bound)
-        elif isinstance(item, IRQiecNewInstance):
+        elif isinstance(item, IRQiecNewInstance | IRQiecMask):
             computation(item.body, locally_bound)
 
     computation(node, bound)
@@ -1612,7 +1614,7 @@ def qiec_families_used(ir: IRProgram) -> frozenset[str]:
             value(item.value)
             for argument in item.arguments:
                 value(argument)
-        elif isinstance(item, IRQiecNewInstance):
+        elif isinstance(item, IRQiecNewInstance | IRQiecMask):
             computation(item.body)
 
     for named in _runtime_computations(module):
@@ -2017,6 +2019,11 @@ def _python_computation(
         )
     if isinstance(node, IRQiecNewInstance):
         return f"_qvr_qiec_instance(lambda: {_python_computation(target, node.body, module)})"
+    if isinstance(node, IRQiecMask):
+        return (
+            f"_qvr_qiec_mask({node.instance.text!r}, "
+            f"lambda: {_python_computation(target, node.body, module)})"
+        )
     if isinstance(node, IRQiecCase):
         branches = []
         for branch in node.branches:
@@ -2304,6 +2311,8 @@ def _julia_computation(
         return f"_qvr_qiec_if({_julia_value(target, node.condition)}, () -> {_julia_computation(target, node.then, module, tail=tail)}, () -> {_julia_computation(target, node.otherwise, module, tail=tail)})"
     if isinstance(node, IRQiecResume):
         return f"_qvr_qiec_resume(qiec_resume, {_julia_value(target, node.value)}, Any[{', '.join(_julia_value(target, value) for value in node.arguments)}])"
+    if isinstance(node, IRQiecMask):
+        return f"_qvr_qiec_mask({_julia_string(node.instance.text)}, () -> {_julia_computation(target, node.body, module)})"
     if isinstance(node, IRQiecNewInstance):
         return (
             f"_qvr_qiec_instance(() -> {_julia_computation(target, node.body, module)})"
@@ -2647,6 +2656,8 @@ def _javascript_computation(
         return f"_qvr_qiec_resume(qiec_resume, {_javascript_value(target, node.value)}, [{', '.join(_javascript_value(target, value) for value in node.arguments)}])"
     if isinstance(node, IRQiecNewInstance):
         return f"_qvr_qiec_instance(function() {{ return {_javascript_computation(target, node.body, module)}; }})"
+    if isinstance(node, IRQiecMask):
+        return f"_qvr_qiec_mask({json.dumps(node.instance.text)}, function() {{ return {_javascript_computation(target, node.body, module)}; }})"
     if isinstance(node, IRQiecCase):
         branches = []
         for branch in node.branches:
@@ -2901,6 +2912,8 @@ def _scheme_computation(
         return f"(_qvr-qiec-resume qiec-resume {_scheme_value(target, node.value)} (list {' '.join(_scheme_value(target, value) for value in node.arguments)}))"
     if isinstance(node, IRQiecNewInstance):
         return f"(_qvr-qiec-instance (lambda () {_scheme_computation(target, node.body, module)}))"
+    if isinstance(node, IRQiecMask):
+        return f"(_qvr-qiec-mask {_scheme_string(node.instance.text)} (lambda () {_scheme_computation(target, node.body, module)}))"
     if isinstance(node, IRQiecCase):
         rendered_branches = []
         for branch in node.branches:

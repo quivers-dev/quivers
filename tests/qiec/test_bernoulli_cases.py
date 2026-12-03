@@ -52,9 +52,9 @@ handler adjust for Gate : Real -> Real [coverage=total, forwards=none, implement
 
 define mode(s : Real) : Mode !{} =
     if s > 0.0 then
-        return construct Left(s) as Mode
+        return (Left(s) : Mode)
     else
-        return construct Right(s) as Mode
+        return (Right(s) : Mode)
 
 define sample_once(prob : Real) : Bool !{random} =
     perform random.sample[Bool](site("shared"), Bernoulli(probs=prob))
@@ -367,7 +367,7 @@ def _mutated_source(mutation):
             "            let draw <- sample_once(chance)",
         )
     else:
-        source = source.replace("return construct Right(s)", "return construct Left(s)")
+        source = source.replace("return (Right(s) : Mode)", "return (Left(s) : Mode)")
     return source
 
 
@@ -425,6 +425,16 @@ def test_public_cli_replays_selected_constructor_site(tmp_path, capsys):
         and event["detail"]["operation"] == str(RANDOM_SAMPLE)
     ]
     assert len(requests) == 1 and requests[0][1][-1] == ["call", "choose#4"]
+    record = tmp_path / "run.json"
+    record.write_text(json.dumps(result))
+    args.site = ()
+    args.replay = str(record)
+    assert run_cli(args) == 0
+    replayed = json.loads(capsys.readouterr().out)
+    assert replayed["value"] == result["value"]
+    assert replayed["log_joint"] == result["log_joint"]
+
+    args.replay = None
     args.site = ("right=true", "left=false")
     assert run_cli(args) == 1
     assert "left" in capsys.readouterr().out

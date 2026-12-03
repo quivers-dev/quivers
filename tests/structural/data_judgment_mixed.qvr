@@ -1,0 +1,8 @@
+# A rule that uses `n` as a constant's name and as a term: refused.
+
+import std.syntax.lambda as L
+open L
+
+judgment Typed(ctx : Context[Type] in, t : Term in, ty : Type out)
+    rule constant : |- Typed(ctx, Const(n, A), A)
+    rule confused : |- Typed(ctx, App(Const(n, A), n), A)

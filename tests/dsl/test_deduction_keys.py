@@ -53,7 +53,7 @@ GRAMMAR = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Mix : Token -> Token [semiring=LogProb]
+deduction Mix : Token -> Token
     atoms span, A, B, C, D, E, F, S, T, U, same, other, lex
     rule first : span(I, K, A, lex), span(K, J, D, lex) |- span(I, J, S, same)
     rule second : span(I, K, B, lex), span(K, J, D, lex) |- span(I, J, S, same)
@@ -73,10 +73,10 @@ family Key : Type
     constructor Number : Int -> Key
     constructor Envelope : Key -> Key
 
-define classify(item : Mix__Item) : Key !{} =
-    let truth = construct Truth(true) as Key
-    let agreement = construct Envelope(truth) as Key
-    let text <- Mix__show(item)
+define classify(item : Mix.Item) : Key !{} =
+    let truth = (Truth(true) : Key)
+    let agreement = (Envelope(truth) : Key)
+    let text <- Mix.show(item)
     if text == "span(0,2,S,same)" then
         return agreement
     else
@@ -84,11 +84,11 @@ define classify(item : Mix__Item) : Key !{} =
             return agreement
         else
             if text == "span(0,2,S,other)" then
-                let number = construct Number(1) as Key
-                return construct Envelope(number) as Key
+                let number = (Number(1) : Key)
+                return (Envelope(number) : Key)
             else
-                let number = construct Number(2) as Key
-                return construct Envelope(number) as Key
+                let number = (Number(2) : Key)
+                return (Envelope(number) : Key)
 
 define response(key : Key, yes : Real, no : Real) : Real !{} =
     case key motive => Real
@@ -103,11 +103,11 @@ define response(key : Key, yes : Real, no : Real) : Real !{} =
             let rate <- response(value, yes, no)
             return rate
 
-define mass(rows : Mix__classify__Outcomes, yes : Real, no : Real) : Real !{} =
+define mass(rows : Mix.classify.Outcomes, yes : Real, no : Real) : Real !{} =
     case rows motive => Real
-        Mix__classify__outcome_end =>
+        Mix.classify.outcome_end =>
             return 0.0
-        Mix__classify__outcome_entry(key, weight, tail) =>
+        Mix.classify.outcome_entry(key, weight, tail) =>
             let rate <- response(key, yes, no)
             let rest <- mass(tail, yes, no)
             return exp(weight) * rate + rest
@@ -166,9 +166,9 @@ def test_packed_goals_map_once_then_group_and_normalize_exact_typed_keys() -> No
         event.detail["computation"]
         for event in result.result.trace
         if event.event == "call.entered"
-        and event.detail["computation"] in ("Mix__outcomes", "classify")
+        and event.detail["computation"] in ("Mix.outcomes", "classify")
     ]
-    assert calls == ["Mix__outcomes", "classify", "classify", "classify"]
+    assert calls == ["Mix.outcomes", "classify", "classify", "classify"]
     _assert_grouping_trace(result, normalized=True)
     (plan_event,) = [
         event
@@ -213,8 +213,8 @@ def test_packed_goals_map_once_then_group_and_normalize_exact_typed_keys() -> No
             computation.name: computation for computation in restored.computations
         }
         key = by_name["classify"]
-        mapper = by_name["Mix__classify__map_outcomes"]
-        wrapper = by_name["Mix__classify__key_outcomes"]
+        mapper = by_name["Mix.classify.map_outcomes"]
+        wrapper = by_name["Mix.classify.key_outcomes"]
         request = wrapper.body.then.computation.request
         record = loads(report.detail["plan"])
         assert isinstance(record, PlanRecord)
@@ -268,7 +268,7 @@ def test_typed_key_plan_uses_the_checked_request_owner_and_lazy_trace(monkeypatc
     wrapper = next(
         computation
         for computation in module.computations
-        if computation.name == "Mix__classify__key_outcomes"
+        if computation.name == "Mix.classify.key_outcomes"
     )
     changed = wrapper.with_(
         body=Bind(
@@ -358,14 +358,14 @@ def test_keys_can_be_discrete_scalars(key_type: str, key: str) -> None:
     source = (
         GRAMMAR[: GRAMMAR.index("family Key")]
         + f"""\
-define classify(item : Mix__Item) : {key_type} !{{}} =
+define classify(item : Mix.Item) : {key_type} !{{}} =
     return {key}
 
-define count(rows : Mix__classify__Outcomes) : Real !{{}} =
+define count(rows : Mix.classify.Outcomes) : Real !{{}} =
     case rows motive => Real
-        Mix__classify__outcome_end =>
+        Mix.classify.outcome_end =>
             return 0.0
-        Mix__classify__outcome_entry(value, weight, tail) =>
+        Mix.classify.outcome_entry(value, weight, tail) =>
             let rest <- count(tail)
             return 1.0 + rest
 
@@ -386,12 +386,12 @@ export groups
     [
         (GRAMMAR.replace("sentence, classify", "sentence, missing"), "monomorphic"),
         (
-            GRAMMAR.replace("classify(item : Mix__Item)", "classify(item : Int)"),
-            "taking one Mix__Item argument",
+            GRAMMAR.replace("classify(item : Mix.Item)", "classify(item : Int)"),
+            "taking one Mix.Item argument",
         ),
         (
             GRAMMAR.replace(
-                "classify(item : Mix__Item) : Key", "classify(item : Mix__Item) : Real"
+                "classify(item : Mix.Item) : Key", "classify(item : Mix.Item) : Real"
             ),
             "exact structural equality",
         ),

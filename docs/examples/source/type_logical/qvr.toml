@@ -1,0 +1,4 @@
+[package]
+name = "type_logical"
+version = "0.1.0"
+modules = ["type_logical"]

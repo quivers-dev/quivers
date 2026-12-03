@@ -714,9 +714,9 @@ def _to_real(domain: NumberDomain, value: torch.Tensor) -> torch.Tensor:
     Returns
     -------
     torch.Tensor
-        The value in the real dtype.
+        The value as the domain's real, exactly in an exact domain.
     """
-    return value.to(dtype=domain.real_dtype)
+    return domain.real_of(value)
 
 
 def _to_integer(_domain: NumberDomain, value: torch.Tensor) -> torch.Tensor:
@@ -835,6 +835,71 @@ def _concatenate(_domain: NumberDomain, left: str, right: str) -> str:
         Their concatenation.
     """
     return left + right
+
+
+STRING_HASH_OFFSET = 0x811C9DC5
+"""The FNV-1a offset basis of `string_hash`."""
+
+STRING_HASH_PRIME = 0x01000193
+"""The FNV-1a prime of `string_hash`."""
+
+
+def string_hash_value(text: str) -> int:
+    """The 32-bit FNV-1a hash of a string's UTF-8 bytes, as a nonnegative int.
+
+    Parameters
+    ----------
+    text : str
+        The string.
+
+    Returns
+    -------
+    int
+        The hash with its top bit cleared, so it lies in ``[0, 2**31)`` and
+        every target's integers hold it exactly.
+    """
+    value = STRING_HASH_OFFSET
+    for byte in text.encode("utf-8"):
+        value = ((value ^ byte) * STRING_HASH_PRIME) & 0xFFFFFFFF
+    return value & 0x7FFFFFFF
+
+
+def _string_hash(domain: NumberDomain, text: str) -> torch.Tensor:
+    """Hash a string.
+
+    Parameters
+    ----------
+    domain : NumberDomain
+        The run's numbers, which hold the hash.
+    text : str
+        The string.
+
+    Returns
+    -------
+    torch.Tensor
+        `string_hash_value` of the string, as an integer.
+    """
+    return domain.number("integer", string_hash_value(text))
+
+
+def _string_compare(domain: NumberDomain, left: str, right: str) -> torch.Tensor:
+    """Order two strings lexicographically by their UTF-8 bytes.
+
+    Parameters
+    ----------
+    domain : NumberDomain
+        The run's numbers, which hold the answer.
+    left, right : str
+        The strings.
+
+    Returns
+    -------
+    torch.Tensor
+        ``-1``, ``0``, or ``1`` as ``left`` precedes, equals, or follows
+        ``right``; the UTF-8 byte order is the order of code points.
+    """
+    a, b = left.encode("utf-8"), right.encode("utf-8")
+    return domain.number("integer", (a > b) - (a < b))
 
 
 def observation_weight(value: torch.Tensor) -> torch.Tensor:
@@ -1331,6 +1396,8 @@ _ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
     _signature("or", (BOOL, BOOL), BOOL, "boolean", _total(torch.logical_or)),
     _signature("not", (BOOL,), BOOL, "boolean", _total(torch.logical_not)),
     _signature("concat", (STRING, STRING), STRING, "string", _concatenate),
+    _signature("string_hash", (STRING,), INT, "string", _string_hash),
+    _signature("string_compare", (STRING, STRING), INT, "string", _string_compare),
     _signature("int_to_real", (INT,), REAL, "conversion", _to_real),
     _signature("int_to_string", (INT,), STRING, "conversion", _to_string),
     _signature("real_to_int", (REAL,), INT, "conversion", _truncate_to_integer),

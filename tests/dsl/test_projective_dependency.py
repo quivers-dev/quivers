@@ -198,8 +198,8 @@ def test_symbolic_partition_does_not_give_its_matrix_shape_to_scalar_data(
     source = SOURCE
     if sum_over_vector:
         source = source.replace(
-            "arcs : Tensor[Real]([n, n])",
-            "arcs : Tensor[Real]([n, n]), offsets : Tensor[Real]([n])",
+            "arcs : Real[Fin n, Fin n]",
+            "arcs : Real[Fin n, Fin n], offsets : Real[Fin n]",
         ).replace(
             "let mass = projective_tree_partition(arcs)",
             "let mass = sum(projective_tree_partition(arcs) + offsets)",
@@ -269,7 +269,7 @@ def test_untyped_score_matrix_cannot_inherit_an_outer_vector_shape():
     source = """object Row : FinSet 2
 object Result : Real 1
 
-program missing(offsets : Tensor[Real]([Row])) : Row -> Result
+program missing(offsets : Real[Fin Row]) : Row -> Result
     let answer = pow(projective_tree_partition(arcs), bias) + offsets
     return answer
 
@@ -301,15 +301,17 @@ def test_symbolic_matrix_and_inferred_scalar_refuse_incompatible_runtime_shapes(
         )
 
 
-@pytest.mark.parametrize("axes", ("[5]", "[4, 5]", "[0, 0]", "[2, 2, 2]"))
+@pytest.mark.parametrize(
+    "axes", ("[Fin 5]", "[Fin 4, Fin 5]", "[Fin 0, Fin 0]", "[Fin 2, Fin 2, Fin 2]")
+)
 def test_bad_score_matrix_shape_cannot_enter_the_checked_term(axes):
-    with pytest.raises(QiecDiagnosticError, match="nonempty square Tensor"):
-        Compiler(parse(SOURCE.replace("[n, n]", axes))).qiec_module
+    with pytest.raises(QiecDiagnosticError, match="nonempty square Real tensor"):
+        Compiler(parse(SOURCE.replace("[Fin n, Fin n]", axes))).qiec_module
 
 
 def test_only_real_score_matrices_are_checked():
-    with pytest.raises(QiecDiagnosticError, match=r"takes a Tensor\[Real\]"):
-        Compiler(parse(SOURCE.replace("Tensor[Real]", "Tensor[Int]"))).qiec_module
+    with pytest.raises(QiecDiagnosticError, match="takes a Real tensor"):
+        Compiler(parse(SOURCE.replace("arcs : Real[", "arcs : Int["))).qiec_module
 
 
 def test_checked_runtime_refuses_invalid_weight_range_and_zero_sized_matrix():

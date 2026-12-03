@@ -23,7 +23,7 @@ define run_all = scan(step)
 program ssm : Driver -> State
     let q <- sample HalfNormal(scale=1.0)
     let r <- sample HalfNormal(scale=1.0)
-    let last <- apply run_all
+    let last <- apply run_all [q, r]
     return last
 
 export ssm

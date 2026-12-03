@@ -1,0 +1,20 @@
+# The lexicon of the fragment: one learnable entry per word, its
+# meaning a constant naming the word. "gives" takes its two objects as
+# one product argument, which currying splits.
+
+import type_logical.english (English)
+
+#! The fragment's words.
+export lexicon Words for English
+    atoms kim, lee, books, every, linguist, book, sleeps, admires, gives, that, today
+    "Kim" : NP = kim #[learnable]
+    "Lee" : NP = lee #[learnable]
+    "books" : NP = books #[learnable]
+    "every" : Fwd(NP, N) = every #[learnable]
+    "linguist" : N = linguist #[learnable]
+    "book" : N = book #[learnable]
+    "sleeps" : Bwd(S, NP) = sleeps #[learnable]
+    "admires" : Fwd(Bwd(S, NP), NP) = admires #[learnable]
+    "gives" : Fwd(Bwd(S, NP), Tns(NP, NP)) = gives #[learnable]
+    "that" : Fwd(Bwd(N, N), Fwd(S, NP)) = that #[learnable]
+    "today" : Bwd(S, S) = today #[learnable]

@@ -21,9 +21,9 @@ import numpy as np
 import pandas as pd
 import torch
 
+from quivers.dsl.ast_nodes.axes import fin_tensor
 from quivers.dsl.ast_nodes import (
     QiecIndexName,
-    QiecShapeIndex,
     QiecTypeApplication,
     QiecTypeName,
 )
@@ -143,12 +143,8 @@ def _tensor(element: str, *axes: str) -> QiecTypeApplication:
     QiecTypeApplication
         The checked tensor type.
     """
-    return QiecTypeApplication(
-        constructor="Tensor",
-        static_arguments=(QiecTypeName(name=element),),
-        indices=(
-            QiecShapeIndex(dimensions=tuple(QiecIndexName(name=axis) for axis in axes)),
-        ),
+    return fin_tensor(
+        QiecTypeName(name=element), tuple(QiecIndexName(name=axis) for axis in axes)
     )
 
 

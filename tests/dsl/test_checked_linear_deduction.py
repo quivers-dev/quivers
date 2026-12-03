@@ -10,7 +10,7 @@ import pytest
 import torch
 
 from quivers.dsl import loads as load_source
-from quivers.dsl.parser import parse
+from quivers.dsl.modules import interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.dsl.qiec_tooling import target_diagnostics
@@ -153,7 +153,7 @@ def test_absent_start_category_sums_every_full_span_mass() -> None:
         """\
 object Token : FinSet 1
 
-deduction Both : Token -> Token [semiring=LogProb]
+deduction Both : Token -> Token [tolerance=0.15]
     atoms span, A, B, seed
     rule to_b : span(I, J, A) |- span(I, J, B) #[learnable]
     rule to_a : span(I, J, B) |- span(I, J, A) #[learnable]
@@ -191,7 +191,7 @@ def test_binary_schedule_uses_two_independent_lexical_and_unary_choices(dtype) -
         """\
 object Token : FinSet 1
 
-deduction Width : Token -> Token [semiring=LogProb, start=S]
+deduction Width : Token -> Token [start=S, tolerance=0.15]
     atoms span, S, A, first, second
     rule spin : span(I, J, A) |- span(I, J, A) #[learnable]
     rule pair : span(I, K, A), span(K, J, A) |- span(I, J, S) #[learnable]
@@ -232,7 +232,7 @@ def test_ordinary_entry_keeps_existing_bounded_rule_reader() -> None:
     source = SOURCE.replace("#[learnable]", "#[learnable, bounded]", 1)
     source += """\
 
-define tokens() : Tensor[String]([1]) !{} =
+define tokens() : String[Fin 1] !{} =
     return ["seed"]
 """
     source += CALL.replace(
@@ -350,7 +350,7 @@ def test_codec_rechecks_weight_order_and_nominal_attachment() -> None:
         semantics.with_(parameters=())
     with pytest.raises((ValueError, dx.ValidationError), match="lexical categories"):
         semantics.with_(lexicon=(("seed", "undeclared"),))
-    forged = handler.with_(name="Different__query_linear_goal")
+    forged = handler.with_(name="Different.query_linear_goal")
     handlers = tuple(forged if entry == handler else entry for entry in module.handlers)
     with pytest.raises(KernelError, match="different nominal recurrence"):
         validate_module(module.with_(handlers=handlers))
@@ -363,12 +363,12 @@ def test_raw_entry_requires_the_declared_runtime_attachment() -> None:
     ) as refusal:
         run_named(
             module,
-            "Linear__linear_goal",
+            "Linear.linear_goal",
             (("seed",), 64),
             static_arguments=(IndexLiteral(value=1, sort=NAT),),
         )
     assert str(
-        HandlerId.derive(module.module, "handler", "Linear__query_linear_goal")
+        HandlerId.derive(module.module, "handler", "Linear.query_linear_goal")
     ) in str(refusal.value)
 
 
@@ -394,7 +394,7 @@ def test_raw_entry_requires_the_declared_runtime_attachment() -> None:
         (
             SOURCE
             + CALL.replace("    let value", "    let sentence = 1\n    let value"),
-            "rank-one Tensor",
+            "rank-one String tensor",
         ),
         (SOURCE + CALL.replace(", 64)", ")"), "maximum closure size of type Int"),
         (
@@ -420,7 +420,7 @@ program independent : Token -> Token
 """
     )
     active_source = source + "\nexport exact\n"
-    active = parse(active_source, file_path="linear_goal.qvr")
+    active = interpret_source(active_source, label="linear_goal.qvr").module
     checked = lower_qvr_to_qiec(active, file_path="linear_goal.qvr")
     (diagnostic,) = target_diagnostics(checked, active, "stan")
     assert diagnostic.code == "qiec:capability:deduction-linear-goal:exact"
@@ -428,7 +428,9 @@ program independent : Token -> Token
     with pytest.raises(UnsupportedConstruct, match="deduction-linear-goal"):
         transpile(active, target="stan")
 
-    independent = parse(source + "\nexport independent\n", file_path="linear_goal.qvr")
+    independent = interpret_source(
+        source + "\nexport independent\n", label="linear_goal.qvr"
+    ).module
     checked = lower_qvr_to_qiec(independent, file_path="linear_goal.qvr")
     assert not target_diagnostics(checked, independent, "stan")
     assert b"normal" in transpile(independent, target="stan")

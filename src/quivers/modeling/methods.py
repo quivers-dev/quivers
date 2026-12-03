@@ -21,6 +21,7 @@ from quivers.inference import (
     SVI,
 )
 from quivers.modeling.model import BoundModel, Model, ModelFit
+from quivers.modeling.source import ProgramSource
 from quivers.family_catalog import FamilyCatalog
 from quivers.inference.mcmc.parallel import ChainStates, parallel_chains, run_chains
 from quivers.inference.pathfinder import Pathfinder
@@ -37,8 +38,8 @@ class SourceChainWorker(ValueModel):
 
     Parameters
     ----------
-    source : str
-        QVR source text.
+    source : ProgramSource
+        The program's source: its root module and the modules it imports.
     entry : str
         Selected program.
     families : FamilyCatalog or None
@@ -55,7 +56,7 @@ class SourceChainWorker(ValueModel):
         The parent's driver.
     """
 
-    source: str
+    source: ProgramSource
     entry: str
     families: FamilyCatalog | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY

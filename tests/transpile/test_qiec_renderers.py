@@ -77,7 +77,7 @@ COLLECTIONS = """\
 define twice(value : Real) : Real !{} =
     return value * 2.0
 
-define collection_result() : Tensor[Real]([3]) !{} =
+define collection_result() : Real[Fin 3] !{} =
     let incremented = map([1.0, 2.0, 3.0], value -> value + 1.0)
     let doubled <- traverse(incremented, value -> twice(value))
     return doubled
@@ -195,7 +195,7 @@ family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
     constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
 define singleton[A : Type](value : A) : Vec[A](S(Z)) !{} =
-    return construct Cons[A, Z](value, construct Nil[A]() as Vec[A](Z)) as Vec[A](S(Z))
+    return (Cons[A, Z](value, (Nil[A]() : Vec[A](Z))) : Vec[A](S(Z)))
 define head[A : Type, n : Nat](xs : Vec[A](S(n))) : A !{} =
     case xs motive (m : Nat) => A
         Cons[n](head, tail) =>
@@ -207,7 +207,7 @@ index Nat = Z | S(Nat)
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
 define make_empty[A : Type]() : Vec[A](Z) !{} =
-    return construct Nil[A]() as Vec[A](Z)
+    return (Nil[A]() : Vec[A](Z))
 define empty[A : Type](xs : Vec[A](Z)) : Int !{} =
     case xs motive (m : Nat) => Int
         Nil() =>
@@ -221,7 +221,7 @@ effect Tag
     tag[X : Type] : Unit -> String
 instance tagger : Tag
 define pack[A : Type](value : A) : Box !{} =
-    return construct Pack[A](value) as Box
+    return (Pack[A](value) : Box)
 define tag_box(box : Box) : String !{tagger} =
     case box motive => String
         Pack[X](value) =>

@@ -288,7 +288,7 @@ def test_an_unknown_let_call_is_refused_under_its_kind() -> None:
 def test_a_program_template_draw_is_planned_in_place() -> None:
     """A draw from a program template plans the template's steps in the
     caller: its draw of ``z`` is the site ``theta$z``, spelled
-    ``theta__z``, under a plate of the object the draw names, and its
+    ``theta____z``, under a plate of the object the draw names, and its
     return binds ``theta``."""
     source = """\
 object School : FinSet 3
@@ -305,8 +305,8 @@ export prog
     ir = Lower().forward(parse(source))
     names = [getattr(node, "name", None) for node in ir.body]
     samples = [node for node in ir.body if isinstance(node, IRSample)]
-    assert [sample.name for sample in samples] == ["theta__z"]
-    assert names.index("theta__z") < names.index("theta")
+    assert [sample.name for sample in samples] == ["theta____z"]
+    assert names.index("theta____z") < names.index("theta")
     sample = samples[0]
     assert sample.family == "Normal"
     assert [dim.name for dim in sample.plate.batch_dims] == ["School"]
@@ -340,7 +340,7 @@ program model[
     n : Nat,
 ](
     # The extent is static; these are runtime inputs.
-    x : Tensor[Real]([n, 2]),
+    x : Real[Fin n, Fin 2],
 
     # These scalars follow a tensor whose type contains a comma.
     count : Nat,
@@ -408,8 +408,8 @@ def test_a_pure_call_is_inlined_and_an_effectful_call_is_a_call() -> None:
     assert call.callee == "noisy"
     assert call.static_arguments == ()
     assert call.arguments == (LetExprVar(name="b"),)
-    assert call.random_instance.startswith("qiec:effect-instance:")
-    assert call.score_instance.startswith("qiec:effect-instance:")
+    assert call.random_instance.text.startswith("qiec:effect-instance:")
+    assert call.score_instance.text.startswith("qiec:effect-instance:")
     assert call.plate.batch_dims == ()
     assert isinstance(observe, IRObserve)
     assert observe.args[0] == IRArgRef(name="c", indices=())

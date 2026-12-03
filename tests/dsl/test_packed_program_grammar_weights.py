@@ -26,7 +26,7 @@ GRAMMAR = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Vote : Token -> Token [semiring=LogProb, start=S, normalize=lhs]
+deduction Vote : Token -> Token [start=S, normalize=lhs]
     atoms span, A, B, S, word
     rule no : span(I, J, A) |- span(I, J, S)
     rule yes : span(I, J, B) |- span(I, J, S)
@@ -52,11 +52,11 @@ define accept(value : Bool) : Bool !{} =
 """
 
 MASS = """\
-define true_mass(rows : Vote__BooleanOutcomes) : Real !{} =
+define true_mass(rows : Vote.BooleanOutcomes) : Real !{} =
     case rows motive => Real
-        Vote__boolean_outcome_end =>
+        Vote.boolean_outcome_end =>
             return 0.0
-        Vote__boolean_outcome_entry(key, weight, tail) =>
+        Vote.boolean_outcome_entry(key, weight, tail) =>
             if key then
                 return exp(weight)
             else
@@ -90,8 +90,8 @@ RAW = (
 )
 
 EXPLICIT = (
-    MASS.replace("Vote__BooleanOutcomes", "Vote__decision__Outcomes")
-    .replace("Vote__boolean_outcome_", "Vote__decision__outcome_")
+    MASS.replace("Vote.BooleanOutcomes", "Vote.decision.Outcomes")
+    .replace("Vote.boolean_outcome_", "Vote.decision.outcome_")
     .replace("true_mass", "explicit_mass")
     + "\n"
     + PACKED.replace("program fit", "program explicit")
@@ -170,8 +170,8 @@ def test_program_supplied_rule_and_lexical_probabilities_remain_live():
                     for event in result.result.trace
                     if event.event == "call.entered"
                 ]
-                assert calls.count("Vote__weighted_boolean_outcomes") == 1
-                assert "Vote__boolean_outcomes" not in calls
+                assert calls.count("Vote.weighted_boolean_outcomes") == 1
+                assert "Vote.boolean_outcomes" not in calls
         if phase == 0:
             with torch.no_grad():
                 logits.add_(0.5 * directions["fit"])

@@ -173,7 +173,7 @@ def belief_source(export, request):
     rows = sum(len(scope) for _, scope in request.graph.factors)
     result = (
         "(String * String * Int * Real * Bool * "
-        f"Tensor[LogWeight]([{candidates}]) * Bool * Tensor[LogWeight]([{rows}, 3]))"
+        f"LogWeight[Fin {candidates}] * Bool * LogWeight[Fin {rows}, Fin 3])"
     )
     instance = f"{export}_solver"
     return f"""

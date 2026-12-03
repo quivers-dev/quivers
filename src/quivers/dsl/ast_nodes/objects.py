@@ -84,6 +84,61 @@ class ObjectEffectApply(ObjectExpr):
     kind: Literal["object_effect_apply"] = "object_effect_apply"
 
 
+class ObjectSpine(ObjectExpr):
+    """A slash spine ``head |slash argument ... length`` of a rule schema.
+
+    The category ``head`` taking ``length`` arguments ``argument_1``
+    through ``argument_length``, each through the slash ``slash``: a
+    sequence pattern whose length is a schema parameter or a numeral.
+    Instantiating the schema replaces it by the nested applications it
+    stands for.
+    """
+
+    head: ObjectExpr
+    slash: str
+    argument: str
+    length: str
+    line: int = 0
+    col: int = 0
+    kind: Literal["object_spine"] = "object_spine"
+
+
+class ObjectSequence(ObjectExpr):
+    """A name sequence ``argument ... length``, an argument of an application in a rule schema.
+
+    The names ``argument_1`` through ``argument_length``, the sequence
+    variable's names as in a slash spine (`ObjectSpine`): an application whose
+    argument it is stands for one application per name, nested to the
+    right, ``e(z ... n, B)`` being ``B`` at ``n = 0`` and
+    ``e(z_1, e(z_2, ... e(z_n, B)))`` otherwise. Instantiating the schema
+    replaces the application by the nested applications it stands for, so
+    ``Lam(z ... n, B)`` binds ``n`` names, which a spine ``G |App z ... n``
+    over the same name applies ``G`` to in order.
+    """
+
+    argument: str
+    length: str
+    line: int = 0
+    col: int = 0
+    kind: Literal["object_sequence"] = "object_sequence"
+
+
+class ObjectFeatures(ObjectExpr):
+    """An atom at feature values, ``NP[sg]`` or ``NP[n]``, in a refined deduction.
+
+    The atom is declared with features (``atoms NP[num : Num]``); each
+    feature is a member of the feature's category set or a variable over
+    it. Expanding the deduction (`quivers.dsl.lexical`) replaces it by the
+    atom the refinement declares for those values.
+    """
+
+    atom: str
+    features: tuple[ObjectExpr, ...]
+    line: int = 0
+    col: int = 0
+    kind: Literal["object_features"] = "object_features"
+
+
 class DiscreteConstructor(ObjectExpr):
     """A discrete-type constructor call: currently ``FinSet(N)``."""
 
@@ -132,7 +187,10 @@ __all__ = [
     "ObjectCoproduct",
     "ObjectEffectApply",
     "ObjectExpr",
+    "ObjectFeatures",
     "TypeName",
     "ObjectProduct",
+    "ObjectSequence",
     "ObjectSlash",
+    "ObjectSpine",
 ]

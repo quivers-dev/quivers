@@ -1,0 +1,4 @@
+[package]
+name = "bayesian_semantics_case_study"
+version = "0.1.0"
+modules = ["bayesian_semantics_case_study"]

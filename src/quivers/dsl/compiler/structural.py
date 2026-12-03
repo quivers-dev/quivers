@@ -16,13 +16,14 @@ import torch.nn as nn
 from quivers.dsl.ast_nodes import (
     DecoderDecl,
     EncoderDecl,
+    JudgmentDecl,
     LossDecl,
     OptionEntry,
     OptionList,
     OptionName,
     OptionNumber,
     OptionString,
-    SignatureDecl,
+    SyntaxDecl,
     SortVocabLiteral,
 )
 from quivers.dsl.compiler._options import (
@@ -43,9 +44,7 @@ from quivers.structural.encoder import (
 from quivers.structural.decoder import Decoder
 from quivers.structural.losses import LossEntry, LossRegistry
 from quivers.structural.signature import (
-    Binder,
-    BinderArgSpec,
-    BinderVarSpec,
+    BoundVariable,
     Constructor,
     EdgeKind,
     Signature,
@@ -53,6 +52,12 @@ from quivers.structural.signature import (
     SortVocabEntry,
     VertexKind,
 )
+from quivers.dsl._object_languages import (
+    check_object_languages,
+    compile_theory,
+)
+from quivers.structural.theories.judgments import JudgmentSystem
+from quivers.structural.theories.theory import SignatureTheory
 from quivers.dsl.compiler._prelude import (
     CompileError,
     _decode_vocab_literal,
@@ -78,7 +83,7 @@ def _decode_vocab_option(
     v = entry.value
     if not isinstance(v, OptionList):
         raise CompileError(
-            f"signature {sig_name!r}: sort {sort_name!r}: vocab option "
+            f"syntax {sig_name!r}: sort {sort_name!r}: vocab option "
             f"must be a list, got {type(v).__name__}",
             line,
             col,
@@ -100,7 +105,7 @@ def _decode_vocab_option(
                 lits.append(SortVocabLiteral(kind="float", text=repr(value)))
         else:
             raise CompileError(
-                f"signature {sig_name!r}: sort {sort_name!r}: vocab entries "
+                f"syntax {sig_name!r}: sort {sort_name!r}: vocab entries "
                 f"must be string, integer, or float literals; got "
                 f"{type(item).__name__}",
                 line,
@@ -313,7 +318,7 @@ def _build_encoder_from_factory(decl: "EncoderDecl", sig) -> "Encoder":
     return factory(**kwargs)
 
 
-def _signature_from_declaration(decl: SignatureDecl) -> Signature:
+def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
     """Build the shared structural signature from an authored declaration.
 
     Parameters
@@ -336,7 +341,7 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
     for s in decl.sorts:
         if s.name in sorts:
             raise CompileError(
-                f"signature {decl.name!r}: duplicate sort {s.name!r}",
+                f"syntax {decl.name!r}: duplicate sort {s.name!r}",
                 s.line,
                 s.col,
             )
@@ -356,7 +361,7 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
         )
         if s_vocab_lits and s.kind != "data":
             raise CompileError(
-                f"signature {decl.name!r}: vocab clause is only valid "
+                f"syntax {decl.name!r}: vocab clause is only valid "
                 f"on `data` sorts; sort {s.name!r} has kind {s.kind!r}",
                 s.line,
                 s.col,
@@ -367,7 +372,7 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
             value = _decode_vocab_literal(decl.name, s.name, lit)
             if value in seen_vals:
                 raise CompileError(
-                    f"signature {decl.name!r}: sort {s.name!r} vocabulary "
+                    f"syntax {decl.name!r}: sort {s.name!r} vocabulary "
                     f"contains duplicate entry {value!r}",
                     s.line,
                     s.col,
@@ -386,7 +391,7 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
     for v in decl.vertex_kinds:
         if v.name in vertex_kinds:
             raise CompileError(
-                f"signature {decl.name!r}: duplicate vertex_kind {v.name!r}",
+                f"syntax {decl.name!r}: duplicate vertex_kind {v.name!r}",
                 v.line,
                 v.col,
             )
@@ -402,20 +407,20 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
     for e in decl.edge_kinds:
         if e.name in edge_kinds:
             raise CompileError(
-                f"signature {decl.name!r}: duplicate edge_kind {e.name!r}",
+                f"syntax {decl.name!r}: duplicate edge_kind {e.name!r}",
                 e.line,
                 e.col,
             )
         if e.src not in vertex_kinds:
             raise CompileError(
-                f"signature {decl.name!r}: edge_kind {e.name!r} has "
+                f"syntax {decl.name!r}: edge_kind {e.name!r} has "
                 f"unknown source vertex_kind {e.src!r}",
                 e.line,
                 e.col,
             )
         if e.tgt not in vertex_kinds:
             raise CompileError(
-                f"signature {decl.name!r}: edge_kind {e.name!r} has "
+                f"syntax {decl.name!r}: edge_kind {e.name!r} has "
                 f"unknown target vertex_kind {e.tgt!r}",
                 e.line,
                 e.col,
@@ -428,112 +433,121 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
         )
 
     # Constructors. Every sort mentioned in a constructor must
-    # be declared in the signature's `sorts { … }` block —
-    # auto-registering an undeclared sort would mask a real
-    # declaration error and leave its dim unspecified.
+    # be declared in the signature's `sorts` block: auto-registering an
+    # undeclared sort would mask a real declaration error and leave its
+    # dim unspecified. A bound variable's sort is an object or index
+    # sort, and an annotation names an earlier unbound argument by its
+    # label.
     _RESERVED_OP_NAMES = {"BoundVar", "Data"}
     constructors: dict[str, Constructor] = {}
     for c in decl.constructors:
         if c.name in _RESERVED_OP_NAMES:
             raise CompileError(
-                f"signature {decl.name!r}: constructor name {c.name!r} "
+                f"syntax {decl.name!r}: constructor name {c.name!r} "
                 f"is reserved by the framework",
                 c.line,
                 c.col,
             )
         if c.name in constructors:
             raise CompileError(
-                f"signature {decl.name!r}: duplicate constructor {c.name!r}",
+                f"syntax {decl.name!r}: duplicate constructor {c.name!r}",
                 c.line,
                 c.col,
             )
         for s in c.domain:
             if s not in sorts:
                 raise CompileError(
-                    f"signature {decl.name!r}: constructor {c.name!r} "
+                    f"syntax {decl.name!r}: constructor {c.name!r} "
                     f"references undeclared sort {s!r}; declare it in "
-                    f"the signature's `sorts {{ … }}` block",
+                    f"the signature's `sorts` block",
                     c.line,
                     c.col,
                 )
         if c.codomain not in sorts:
             raise CompileError(
-                f"signature {decl.name!r}: constructor {c.name!r} has "
+                f"syntax {decl.name!r}: constructor {c.name!r} has "
                 f"unknown codomain sort {c.codomain!r}",
                 c.line,
                 c.col,
             )
+        labels: dict[str, int] = {}
+        for position, argument in enumerate(c.arguments):
+            if argument.label is None:
+                continue
+            if argument.label in labels:
+                raise CompileError(
+                    f"syntax {decl.name!r}: constructor {c.name!r} labels "
+                    f"two arguments {argument.label!r}",
+                    c.line,
+                    c.col,
+                )
+            labels[argument.label] = position
+        scopes: list[tuple[BoundVariable, ...]] = []
+        for position, argument in enumerate(c.arguments):
+            scope: list[BoundVariable] = []
+            for variable in argument.binds:
+                declared = sorts.get(variable.sort)
+                if declared is None:
+                    raise CompileError(
+                        f"syntax {decl.name!r}: constructor {c.name!r} binds "
+                        f"{variable.name!r} of undeclared sort {variable.sort!r}",
+                        c.line,
+                        c.col,
+                    )
+                if declared.kind == "data":
+                    raise CompileError(
+                        f"syntax {decl.name!r}: constructor {c.name!r} binds "
+                        f"{variable.name!r} of data sort {variable.sort!r}; a "
+                        "bound variable has an object or index sort",
+                        c.line,
+                        c.col,
+                    )
+                annotation: int | None = None
+                if variable.annotation is not None:
+                    annotation = labels.get(variable.annotation)
+                    if annotation is None or annotation >= position:
+                        raise CompileError(
+                            f"syntax {decl.name!r}: constructor {c.name!r} "
+                            f"annotates {variable.name!r} by "
+                            f"{variable.annotation!r}, which does not label an "
+                            "earlier argument; write the annotation as "
+                            f"`({variable.annotation} : Sort)` before it",
+                            c.line,
+                            c.col,
+                        )
+                    if c.arguments[annotation].binds:
+                        raise CompileError(
+                            f"syntax {decl.name!r}: constructor {c.name!r} "
+                            f"annotates {variable.name!r} by an argument that "
+                            "binds variables",
+                            c.line,
+                            c.col,
+                        )
+                scope.append(
+                    BoundVariable(
+                        name=variable.name,
+                        sort=variable.sort,
+                        annotation=annotation,
+                    )
+                )
+            if len({v.name for v in scope}) != len(scope):
+                raise CompileError(
+                    f"syntax {decl.name!r}: constructor {c.name!r} binds one "
+                    f"name twice at argument {position + 1}",
+                    c.line,
+                    c.col,
+                )
+            scopes.append(tuple(scope))
         constructors[c.name] = Constructor(
             name=c.name,
             domain=c.domain,
             codomain=c.codomain,
-        )
-
-    # Binders. Every sort a binder mentions (variable sort,
-    # annotation sort, scoped argument sort, codomain) must
-    # already be declared in the signature's `sorts { … }` block
-    # — binders introduce structural recursion, so silently
-    # auto-registering an object sort would mask a real
-    # declaration error and produce a sort whose dim the user
-    # never specified.
-    binders: dict[str, Binder] = {}
-    for b in decl.binders:
-        if b.name in _RESERVED_OP_NAMES:
-            raise CompileError(
-                f"signature {decl.name!r}: binder name {b.name!r} is "
-                f"reserved by the framework",
-                b.line,
-                b.col,
-            )
-        if b.name in binders or b.name in constructors:
-            raise CompileError(
-                f"signature {decl.name!r}: duplicate binder {b.name!r}",
-                b.line,
-                b.col,
-            )
-        for v in b.binds:
-            if v.sort not in sorts:
-                raise CompileError(
-                    f"signature {decl.name!r}: binder {b.name!r} introduces "
-                    f"variable of undeclared sort {v.sort!r}",
-                    b.line,
-                    b.col,
-                )
-            if v.annot_sort is not None and v.annot_sort not in sorts:
-                raise CompileError(
-                    f"signature {decl.name!r}: binder {b.name!r} variable "
-                    f"{v.var!r} annotated by undeclared sort "
-                    f"{v.annot_sort!r}",
-                    b.line,
-                    b.col,
-                )
-        for a in b.scoped:
-            if a.sort not in sorts:
-                raise CompileError(
-                    f"signature {decl.name!r}: binder {b.name!r} scoped arg "
-                    f"{a.arg!r} has undeclared sort {a.sort!r}",
-                    b.line,
-                    b.col,
-                )
-        if b.codomain not in sorts:
-            raise CompileError(
-                f"signature {decl.name!r}: binder {b.name!r} has "
-                f"unknown codomain sort {b.codomain!r}",
-                b.line,
-                b.col,
-            )
-        binders[b.name] = Binder(
-            name=b.name,
-            binds=tuple(
-                BinderVarSpec(
-                    var=v.var,
-                    sort=v.sort,
-                    annot_sort=v.annot_sort,
-                )
-                for v in b.binds
+            scopes=tuple(scopes) if any(scopes) else (),
+            labels=(
+                tuple(argument.label or "" for argument in c.arguments)
+                if labels
+                else ()
             ),
-            scoped=tuple(BinderArgSpec(arg=a.arg, sort=a.sort) for a in b.scoped),
-            codomain=b.codomain,
         )
 
     sig = Signature(
@@ -541,7 +555,6 @@ def _signature_from_declaration(decl: SignatureDecl) -> Signature:
         params=decl.params,
         sorts_t=tuple(sorts.values()),
         constructors_t=tuple(constructors.values()),
-        binders_t=tuple(binders.values()),
         vertex_kinds_t=tuple(vertex_kinds.values()),
         edge_kinds_t=tuple(edge_kinds.values()),
     )
@@ -567,25 +580,64 @@ class _StructuralMixin:
         """Provided by `_ProgramsMixin`."""
         raise NotImplementedError
 
-    def _compile_signature(self, decl: SignatureDecl) -> None:
-        """Register a signature declaration.
+    def _compile_signature(self, decl: SyntaxDecl) -> None:
+        """Register a ``syntax`` declaration.
 
         Builds a runtime [`quivers.structural.Signature`][quivers.structural.Signature] from
         the AST node, stashes it on ``self._signatures`` keyed by
-        name. Performs sort coverage, codomain validity, and binder
-        sort-consistency checks.
+        name. Performs sort coverage, codomain validity, and
+        binding-arity checks.
         """
         if not hasattr(self, "_signatures"):
             self._signatures: dict[str, Signature] = {}
 
         if decl.name in self._signatures:
             raise CompileError(
-                f"signature {decl.name!r} already declared",
+                f"syntax {decl.name!r} already declared",
                 decl.line,
                 decl.col,
             )
 
-        self._signatures[decl.name] = _signature_from_declaration(decl)
+        signature = _signature_from_declaration(decl)
+        self._signatures[decl.name] = signature
+        if not hasattr(self, "_theories"):
+            self._theories: dict[str, SignatureTheory] = {}
+        theory = compile_theory(decl, signature)
+        if theory is not None:
+            self._theories[decl.name] = theory
+
+    def _compile_judgment(self, decl: JudgmentDecl) -> None:
+        """Collect a judgment declaration; judgments compile together.
+
+        Parameters
+        ----------
+        decl : JudgmentDecl
+            The judgment.
+        """
+        if not hasattr(self, "_judgment_decls"):
+            self._judgment_decls: list[JudgmentDecl] = []
+        self._judgment_decls.append(decl)
+
+    def _finish_object_languages(self, statements: tuple[object, ...]) -> None:
+        """Build the judgments, bind them to theories, and check lexicons.
+
+        Parameters
+        ----------
+        statements : tuple
+            The module's statements, for the deductions a judgment checks.
+
+        Raises
+        ------
+        CompileError
+            If a judgment is ill-formed or ill-moded, a theory's typing
+            judgment is missing, or a checked lexical entry has no typing.
+        """
+        self._judgments: dict[str, JudgmentSystem] = check_object_languages(
+            getattr(self, "_judgment_decls", []),
+            statements,
+            getattr(self, "_signatures", {}),
+            getattr(self, "_theories", {}),
+        )
 
     def _resolve_dim(
         self,
@@ -622,7 +674,7 @@ class _StructuralMixin:
 
         if decl.signature not in self._signatures:
             raise CompileError(
-                f"encoder {decl.name!r}: unknown signature {decl.signature!r}",
+                f"encoder {decl.name!r}: unknown syntax {decl.signature!r}",
                 decl.line,
                 decl.col,
             )
@@ -674,18 +726,12 @@ class _StructuralMixin:
         for rule in decl.op_rules:
             op = rule.op
             if op in sig.constructors:
+                # The per-op function receives one child per argument,
+                # in argument order, whether or not it binds variables.
                 domain = sig.constructors[op].domain
-            elif op in sig.binders:
-                # `Binder.domain()` already produces the positional
-                # sort sequence in the order the per-op function
-                # receives children: annotation sorts (one per
-                # annotated bound variable, outer-context) followed
-                # by scoped argument sorts (extended-context).
-                domain = sig.binders[op].domain()
             else:
                 raise CompileError(
-                    f"encoder {decl.name!r}: op {op!r} is not in signature "
-                    f"{sig.name!r}",
+                    f"encoder {decl.name!r}: op {op!r} is not in syntax {sig.name!r}",
                     rule.line,
                     rule.col,
                 )
@@ -759,21 +805,15 @@ class _StructuralMixin:
                 prefix_var=rule.prefix_var,
             )
 
-        # Scaffold defaults for any constructor / binder not given a
-        # rule by the user. We compute the per-argument dim sequence
-        # in the exact order the framework passes children to the
-        # per-op function.
-        for op_name in list(sig.constructors) + list(sig.binders):
+        # Scaffold defaults for any constructor not given a rule by the
+        # user. We compute the per-argument dim sequence in the exact
+        # order the framework passes children to the per-op function.
+        for op_name in list(sig.constructors):
             if op_name in op_fns:
                 continue
-            if op_name in sig.constructors:
-                c = sig.constructors[op_name]
-                arg_dims = tuple(sort_dims[s] for s in c.domain)
-                out_dim = sort_dims[c.codomain]
-            else:
-                b = sig.binders[op_name]
-                arg_dims = tuple(sort_dims[s] for s in b.domain())
-                out_dim = sort_dims[b.codomain]
+            c = sig.constructors[op_name]
+            arg_dims = tuple(sort_dims[s] for s in c.domain)
+            out_dim = sort_dims[c.codomain]
             mod, call = make_default_op_fn(op_name, arg_dims, out_dim)
             modules_owned.append(mod)
             op_fns[op_name] = PerOpFn(
@@ -783,48 +823,58 @@ class _StructuralMixin:
                 fn=call,
             )
 
-        # var_init functions for binders. We allocate one per
+        # var_init functions for bound variables. We allocate one per
         # (variable_sort, annotation_sort) pair that actually appears
-        # in the signature's binders, plus one per unannotated
-        # variable sort. Each is a learned 2-layer MLP from the
-        # annotation's dim (or zero, for unannotated) to the
+        # in the signature's binding arguments, plus one per
+        # unannotated variable sort. Each is a learned 2-layer MLP
+        # from the annotation's dim (or zero, for unannotated) to the
         # variable sort's dim.
         var_init_fns: dict = {}
         seen_keys: set = set()
-        for b in sig.binders.values():
-            for spec in b.binds:
-                key: tuple[str, str] | str
-                if spec.annot_sort is not None:
-                    key = (spec.sort, spec.annot_sort)
-                    if key in seen_keys:
-                        continue
-                    seen_keys.add(key)
-                    in_dim = sort_dims[spec.annot_sort]
-                    out_dim = sort_dims[spec.sort]
-                    mod, call = make_default_var_init(in_dim, out_dim)
-                    modules_owned.append(mod)
-                    var_init_fns[key] = call
-                else:
-                    key = spec.sort
-                    if key in seen_keys:
-                        continue
-                    seen_keys.add(key)
-                    out_dim = sort_dims[spec.sort]
-                    init_param = nn.Parameter(torch.randn(out_dim) * 0.1)
-                    holder = nn.Module()
-                    holder.register_parameter(
-                        f"unannot_var_{spec.sort}",
-                        init_param,
-                    )
-                    modules_owned.append(holder)
+        bound_specs = [
+            (
+                variable,
+                c.domain[variable.annotation]
+                if variable.annotation is not None
+                else None,
+            )
+            for c in sig.constructors.values()
+            for scope in c.scopes
+            for variable in scope
+        ]
+        for spec, annot_sort in bound_specs:
+            key: tuple[str, str] | str
+            if annot_sort is not None:
+                key = (spec.sort, annot_sort)
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                in_dim = sort_dims[annot_sort]
+                out_dim = sort_dims[spec.sort]
+                mod, call = make_default_var_init(in_dim, out_dim)
+                modules_owned.append(mod)
+                var_init_fns[key] = call
+            else:
+                key = spec.sort
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                out_dim = sort_dims[spec.sort]
+                init_param = nn.Parameter(torch.randn(out_dim) * 0.1)
+                holder = nn.Module()
+                holder.register_parameter(
+                    f"unannot_var_{spec.sort}",
+                    init_param,
+                )
+                modules_owned.append(holder)
 
-                    def make_unannot(p=init_param):
-                        def call(_annot=None):
-                            return p
+                def make_unannot(p=init_param):
+                    def call(_annot=None):
+                        return p
 
-                        return call
+                    return call
 
-                    var_init_fns[key] = make_unannot()
+                var_init_fns[key] = make_unannot()
 
         # User-supplied per-(var_sort, annot_sort) var_init bodies.
         # Each `var_init <V> from <A> as ty |-> body` declaration
@@ -938,7 +988,7 @@ class _StructuralMixin:
 
         if decl.signature not in self._signatures:
             raise CompileError(
-                f"decoder {decl.name!r}: unknown signature {decl.signature!r}",
+                f"decoder {decl.name!r}: unknown syntax {decl.signature!r}",
                 decl.line,
                 decl.col,
             )
@@ -968,8 +1018,8 @@ class _StructuralMixin:
 
         # ---- structure heads, per sort ----
         # Each object sort needs one structure head emitting logits
-        # over its candidate set (constructors + binders +
-        # BoundVar). We size each head to the candidate set size.
+        # over its candidate set (constructors + BoundVar). We size
+        # each head to the candidate set size.
         structure_fns: dict[str, Callable[[torch.Tensor], torch.Tensor]] = {}
         for s_name, s in sig.sorts.items():
             if s.kind != "object":
@@ -978,9 +1028,6 @@ class _StructuralMixin:
             for c_name, c in sig.constructors.items():
                 if c.codomain == s_name:
                     cands.append(c_name)
-            for b_name, b in sig.binders.items():
-                if b.codomain == s_name:
-                    cands.append(b_name)
             # Reserve one extra slot for BoundVar; the runtime
             # always restricts to actually-available candidates.
             n_logits = max(len(cands) + 1, 2)
@@ -1049,9 +1096,6 @@ class _StructuralMixin:
         for c in sig.constructors.values():
             if c.arity > 0:
                 arities_by_sort.setdefault(c.codomain, set()).add(c.arity)
-        for b in sig.binders.values():
-            if b.arity > 0:
-                arities_by_sort.setdefault(b.codomain, set()).add(b.arity)
 
         for sort, arities in arities_by_sort.items():
             d = sort_dims[sort]
@@ -1158,16 +1202,8 @@ class _StructuralMixin:
             modules_owned=modules_owned,
         )
         if support_limit is not None:
-            from quivers.qiec.structural_runtime import FiniteDecoderSupport
-
             try:
-                support = FiniteDecoderSupport.complete(
-                    dec,
-                    sort=dec._resolve_sort(None),
-                    max_candidates=support_limit,
-                    qualified=True,
-                )
-                dec._qiec_finite_support = support._prepared
+                dec.bound_support(support_limit)
             except (TypeError, ValueError, RuntimeError, dx.ValidationError) as error:
                 raise CompileError(
                     f"decoder {decl.name!r} cannot prepare complete support: {error}",

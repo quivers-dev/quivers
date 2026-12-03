@@ -1,0 +1,11 @@
+# Experiment A: the parity world model with event responses.
+
+import discourse as D
+import boolean_worlds as B
+import readouts as R
+
+export define rate(a : Int, b : Int) : Real !{} =
+    let s = D.And(D.Fact(a), D.Not(D.Fact(b)))
+    handle D.readout with R.event in
+        handle D.world with B.parity in
+            D.judgment(s)

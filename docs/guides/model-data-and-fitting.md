@@ -26,7 +26,7 @@ the convention applies to programs, computations, constructors, effects, and han
 object Row : FinSet _
 object Out : Real 1
 
-program regression(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : Row <- Normal(loc=mu, scale=1.0)
@@ -46,7 +46,7 @@ names is required.
 
 A reusable program can bind its row object in a static telescope instead of
 using a module-level object, as in
-`program regression[Row : FinSet](x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out`.
+`program regression[Row : FinSet](x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out`.
 The dependency of both tensor types on `Row` states that their lengths must
 agree. Inference of an omitted extent uses the given values as evidence;
 it does not turn the extent into a latent variable or a runtime array.
@@ -69,7 +69,7 @@ print(model.schema.describe())
 ```
 
 The schema reports `x` as data and `y` as an observation, both at
-`Tensor[Real]([Row])`. It retains the checked type objects in `schema.types`;
+`Real[Fin Row]`. It retains the checked type objects in `schema.types`;
 `describe()` renders them for display.
 
 `Model` selects the first exported program by default. Helper programs, such as
@@ -98,7 +98,7 @@ several independent executions of the entire model and is refused here.
 ## Weight observation likelihoods
 
 Add `[weights=w]` to an observation to give its rows power-likelihood weights.
-Declare `w : Tensor[Real]([Row])` in the runtime header when one weight belongs
+Declare `w : Real[Fin Row]` in the runtime header when one weight belongs
 to each row, and include `"w"` with `x` and `y` in the data passed to
 `Model.bind`. A declared scalar `w : Real` or a literal such as `[weights=0.5]`
 uses the same power for every row. The
@@ -303,7 +303,7 @@ while reusing an analysis.
 ### Dependent extents with a fixed offset
 
 A checked input shape can state an exact relation such as
-`Tensor[Real]([nat_add(n, 1)])`. Binding a vector of length four then
+`Real[Fin nat_add(n, 1)]`. Binding a vector of length four then
 fixes the static extent `n` at three. Multiple checked shapes may give
 coupled affine equations; binding solves them together and refuses
 conflicting or nonintegral evidence. An underdetermined relation requires

@@ -138,6 +138,11 @@ class InferenceRule(QiecModel):
         Predicate ``bindings -> bool``. The rule fires only when
         this returns ``True``. Used for guards like adjacency
         ``i < k < j`` in CKY-style rules.
+    canonical : Callable, optional
+        Function ``item -> item`` putting an instantiated conclusion in
+        the chart's canonical form. A rule whose conclusion introduces a
+        binder over matched terms renames bound variables to their
+        levels, so alpha-equivalent conclusions are one item.
     """
 
     name: str
@@ -152,6 +157,9 @@ class InferenceRule(QiecModel):
         | None
     ) = dx.field(default=None, opaque=True, extras=OPAQUE_BY_IDENTITY)
     side_condition: Callable[[Bindings], bool] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    canonical: Callable[[Item], Item] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
@@ -765,6 +773,153 @@ def _carries(weight: torch.Tensor, semiring: ChartSemiring) -> torch.Tensor:
 # ---------------------------------------------------------------------------
 # Chart as first-class differentiable value
 # ---------------------------------------------------------------------------
+
+
+class ChartReveal(ABC):
+    """What the items and applications of a run stand for.
+
+    A system may run a deduction through an encoding with items and rules
+    of its own, which stand for the deduction's items and applications:
+    an item may stand for several of the deduction's items at once, an
+    item may only mark one of the deduction's items for a few rules, and a
+    rule may stand for another rule applied to particular premises. The
+    reveal is the one map from the encoding back to the deduction, and
+    `DeductionSystem.run` applies it at the one point where a run's items
+    leave the engine: the result, and each application a rule-attached
+    loss reads. Nothing outside the engine sees the encoding.
+    """
+
+    @abstractmethod
+    def item(
+        self, item: Item, weight: torch.Tensor, semiring: ChartSemiring
+    ) -> tuple[tuple[Item, torch.Tensor], ...]:
+        """The deduction's items a chart item stands for, with their weights.
+
+        Parameters
+        ----------
+        item : Item
+            An item of the run.
+        weight : torch.Tensor
+            Its weight in the run.
+        semiring : ChartSemiring
+            The run's semiring.
+
+        Returns
+        -------
+        tuple[tuple[Item, torch.Tensor], ...]
+            Each item of the deduction the run's item contributes to, with
+            the weight it contributes; empty for an item whose weight
+            another item of the run carries.
+        """
+        ...
+
+    @abstractmethod
+    def axiom(self, item: Item) -> tuple[Item, ...]:
+        """The deduction's axiom occurrences an axiom occurrence of the run stands for.
+
+        Parameters
+        ----------
+        item : Item
+            The item of an axiom occurrence of the run.
+
+        Returns
+        -------
+        tuple[Item, ...]
+            The items of the deduction's axiom occurrences it stands for.
+        """
+        ...
+
+    @abstractmethod
+    def application(
+        self,
+        rule: str,
+        antecedents: Sequence[tuple[Item, torch.Tensor]],
+        conclusion: Item,
+        semiring: ChartSemiring,
+    ) -> tuple[str, tuple[tuple[Item, torch.Tensor], ...], Item] | None:
+        """The deduction's application a rule application of the run stands for.
+
+        Parameters
+        ----------
+        rule : str
+            The applied rule.
+        antecedents : Sequence[tuple[Item, torch.Tensor]]
+            Its antecedents with their weights, in premise order.
+        conclusion : Item
+            Its conclusion.
+        semiring : ChartSemiring
+            The run's semiring.
+
+        Returns
+        -------
+        tuple[str, tuple[tuple[Item, torch.Tensor], ...], Item] | None
+            The deduction's rule, its antecedents with their weights, and
+            its conclusion; ``None`` for an application that is no step of
+            the deduction, whose conclusion is an axiom occurrence.
+        """
+        ...
+
+    def result(
+        self,
+        result: AgendaResult,
+        rules: Sequence[InferenceRule],
+        goal: Callable[[Item], bool],
+    ) -> AgendaResult:
+        """A run's result, read through the reveal.
+
+        Parameters
+        ----------
+        result : AgendaResult
+            The run's result.
+        rules : Sequence[InferenceRule]
+            The system's rules; a revealed application is numbered by the
+            first position of its rule.
+        goal : Callable[[Item], bool]
+            The run's goal predicate.
+
+        Returns
+        -------
+        AgendaResult
+            The result with the deduction's items, their weights, its
+            applications, its axiom occurrences, and its goal items.
+        """
+        semiring = result.semiring
+        chart = HashChart()
+        for item, weight in result.chart.items():
+            for shown, contributed in self.item(item, weight, semiring):
+                chart.insert_or_aggregate(shown, contributed, semiring)
+        positions: dict[str, int] = {}
+        for index, rule in enumerate(rules):
+            positions.setdefault(rule.name, index)
+        weights = dict(result.chart.items())
+        applications: list[
+            tuple[int, str, tuple[tuple[HeldValue, ...], ...], tuple[HeldValue, ...]]
+        ] = []
+        axioms = [
+            shown
+            for occurrence in result.axiom_occurrences
+            for shown in self.axiom(occurrence)
+        ]
+        for _, name, antecedents, conclusion in result.applications:
+            shown = self.application(
+                name,
+                tuple((antecedent, weights[antecedent]) for antecedent in antecedents),
+                conclusion,
+                semiring,
+            )
+            if shown is None:
+                axioms.extend(self.axiom(conclusion))
+                continue
+            rule, revealed, concluded = shown
+            applications.append(
+                (positions[rule], rule, tuple(a for a, _ in revealed), concluded)
+            )
+        return result.with_(
+            chart=chart,
+            applications=applications,
+            axiom_occurrences=axioms,
+            goal_items=[(item, weight) for item, weight in chart.items() if goal(item)],
+        )
 
 
 class ChartView:
@@ -2295,6 +2450,8 @@ def _fire(
             continue
         factors.append(w)
     conclusion_item = instantiate(rule.conclusion, bindings)
+    if rule.canonical is not None:
+        conclusion_item = rule.canonical(conclusion_item)
     key = (rule_index, tuple(antecedents))
     if key not in applications:
         applications[key] = _Application(
@@ -2368,6 +2525,12 @@ class DeductionSystem(QiecModel):
         the rule of the presentation at its position, spelled in the
         chart representation. ``None`` for a system built from rules
         directly.
+    reveal : ChartReveal | None
+        What the run's items and applications stand for, when the system
+        runs a deduction through an encoding with items and rules of its
+        own; every result and every application a rule-attached loss
+        reads goes through it. ``None`` when the run's items are the
+        deduction's.
     """
 
     rules: tuple[InferenceRule, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -2407,6 +2570,9 @@ class DeductionSystem(QiecModel):
     )
     presentation: RulePresentation | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    reveal: ChartReveal | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
     def production_groups(self) -> tuple[ProductionGroup, ...]:
@@ -2584,12 +2750,12 @@ class DeductionSystem(QiecModel):
             The completed chart, its goal items, and any attached
             loss.
         """
-        if self.presentation is not None and self.presentation.computed_weight_rules:
-            raise ValueError("computed rule weights require checked QVR execution")
         axioms = self.axiom_injector(input_value)
         registry = self.losses.get(self.name)
         deduction_name = self.name
         rule_loss_acc: list[torch.Tensor] = []
+        reveal = self.reveal
+        semiring = self.semiring
 
         def _rule_callback(
             rule_name: str,
@@ -2599,6 +2765,12 @@ class DeductionSystem(QiecModel):
         ) -> None:
             if registry is None or deduction_name is None:
                 return
+            if reveal is not None:
+                shown = reveal.application(rule_name, antecedents, conclusion, semiring)
+                if shown is None:
+                    return
+                rule_name, revealed, conclusion = shown
+                antecedents = list(revealed)
             env = {
                 "rule": rule_name,
                 "deduction": deduction_name,
@@ -2615,16 +2787,20 @@ class DeductionSystem(QiecModel):
             rule_loss_acc.append(val)
 
         chart_inst = self.chart_factory(tolerance=self.tolerance)
+        goal = self._goal_for(input_value)
         result = run_agenda(
             axioms=axioms,
             rules=self.rules,
             semiring=self.semiring,
             agenda=self.agenda_factory(),
-            goal=self._goal_for(input_value),
+            goal=goal,
             max_iterations=self.max_iterations,
             chart=chart_inst,
             rule_callback=(_rule_callback if registry is not None else None),
         )
+        # The run's items leave the engine here, read as the deduction's.
+        if reveal is not None:
+            result = reveal.result(result, self.rules, goal)
         # Propagate any attached item-encoder to the result.
         comp = self.item_encoder
         if comp is not None:
@@ -2906,6 +3082,7 @@ __all__ = [
     "match",
     "Chart",
     "HashChart",
+    "ChartReveal",
     "ChartView",
     "Agenda",
     "FIFOAgenda",

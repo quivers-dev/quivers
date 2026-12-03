@@ -156,7 +156,7 @@ def test_native_random_draw_and_replay_preserve_parallel_occurrence_ids():
 
 
 def _enumeration_module(capacity):
-    trace = f"(Int * Int * Tensor[Int]([{capacity}]))"
+    trace = f"(Int * Int * Int[Fin {capacity}])"
     source = f"""instance random : Random
 handler exact for Random : LogWeight -> LogWeight [coverage=total, implementation=foreign]
     sample resumes omega
@@ -226,8 +226,8 @@ def test_cyclic_bound_raises_in_native_draw_without_retry_or_partial_walk():
 
 def test_legacy_path_bytes_closure_budget_and_divergence():
     for algebra, expected in (
-        (MARKOV, "2a6cad567698308b112ec49d6a4a9a75fc3cd98fea9f4cb10fdf8eadf55bd72b"),
-        (LOG_PROB, "4c9230c08687d7c86b6553fdfdf7369053f21fe2ab6f0e9bca06c050cfb2af88"),
+        (MARKOV, "90d1454301a5b13034b55036a09f2a1fe685663f21261004c734d994e8590d01"),
+        (LOG_PROB, "59a72e722f2a3c0ee5d4f1c9dd68cbbfcef71583d52cec9a8c025caccdd7309f"),
     ):
         legacy, _, _ = _sample_request(algebra)
         assert sha256(dumps(legacy).encode()).hexdigest() == expected

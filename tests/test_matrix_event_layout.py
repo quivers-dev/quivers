@@ -59,7 +59,7 @@ def test_observed_lkj_uses_intrinsic_square_axes_not_their_flattened_product(
 ):
     rows = 4
     argument = "alpha" if learned else "1.5"
-    header = "(alpha:Tensor[Real]([Obs]))" if learned else ""
+    header = "(alpha:Real[Fin Obs])" if learned else ""
     source = f"""object Dim : FinSet {dimension}
 object Obs : FinSet {rows}
 program model{header} : Obs -> Obs

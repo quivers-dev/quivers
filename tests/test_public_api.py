@@ -202,10 +202,35 @@ def _signature_sites() -> list[tuple[str, object]]:
 _SITES = _signature_sites()
 
 
+type _TypeParameter = typing.TypeVar | typing.ParamSpec | typing.TypeVarTuple
+
+
+def _type_parameters(site: object) -> dict[str, _TypeParameter]:
+    """The type parameters in scope at a signature: its own and its classes'.
+
+    Annotations deferred by ``from __future__ import annotations`` name the
+    parameters of a generic class or function (``class Query[V]``), which
+    live in neither the module's globals nor the function's, so they are
+    supplied as locals when the annotations are resolved.
+    """
+    scope: dict[str, _TypeParameter] = {}
+    owner: types.ModuleType | type | None = importlib.import_module(
+        getattr(site, "__module__", "builtins")
+    )
+    for part in getattr(site, "__qualname__", "").split(".")[:-1]:
+        owner = getattr(owner, part, None)
+        for parameter in getattr(owner, "__type_params__", ()):
+            scope[parameter.__name__] = parameter
+    for parameter in getattr(site, "__type_params__", ()):
+        scope[parameter.__name__] = parameter
+    return scope
+
+
 def _internal_types(site: object, public: dict[int, str], prefix: str) -> list[str]:
     """Rule 5's violations: internal types a signature annotates."""
     found: set[type] = set()
-    for annotation in typing.get_type_hints(site).values():
+    hints = typing.get_type_hints(site, localns=_type_parameters(site))
+    for annotation in hints.values():
         _quivers_types(annotation, found)
     return sorted(
         f"{kind.__module__}.{kind.__qualname__}"

@@ -32,8 +32,11 @@ from quivers.qiec.execution import (
     parse_static_arguments,
     run_named,
 )
+from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
 from quivers.qiec.distributions import seed_reference_rng
-from quivers.qiec.numbers import host_value
+from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.holes import HoleError, refuse_holes
+from quivers.qiec.numbers import NumberDomain, host_value
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.kinds import IndexBinder
 from quivers.qiec.program_runtime import (
@@ -56,11 +59,16 @@ type HostValue = (
     | float
     | str
     | torch.Tensor
+    | RuntimeConstructor
     | tuple["HostValue", ...]
     | Mapping[str, "HostValue"]
 )
 """A value the reference machine takes or returns: a scalar, a tensor, a
-tuple, or a record of such values."""
+family value, or a tuple or record of such values.
+
+A family value (`RuntimeConstructor`) is the result of evaluating a
+constructor. Functions such as ``deduction_item`` also build these values
+for callers to pass to a computation that takes the family."""
 
 
 class EntryParameter(dx.Model):
@@ -320,6 +328,7 @@ def invoke_entry(
     fuel: int | None = None,
     seed: int | None = None,
     observer: TraceObserver | None = None,
+    numbers: NumberDomain | None = None,
 ) -> EntryRun:
     """Invoke an entry point.
 
@@ -358,6 +367,11 @@ def invoke_entry(
         generator's current state.
     observer : TraceObserver | None
         A callback receiving every trace event as it is emitted.
+    numbers : NumberDomain | None
+        The number domain of a computation's run: ``float64`` when
+        ``None``, or `NumberDomain.exact` to compute its reals exactly as
+        rationals. A program's draws and densities are floating, so a
+        program takes only the default.
 
     Returns
     -------
@@ -370,7 +384,8 @@ def invoke_entry(
         With code ``qiec-run-computation`` for an unknown entry,
         ``qiec-run-config`` for an option the entry's kind does not
         accept or a parameter given twice, ``qiec-run-arity`` for a
-        program parameter not given, and the codes of
+        program parameter not given, ``qiec-hole`` for a program of a
+        module with typed holes, and the codes of
         [`run_named`][quivers.qiec.execution.run_named] for the run.
     """
     entry = entry_point(module, name)
@@ -382,6 +397,7 @@ def invoke_entry(
         if sites:
             _refuse(name, "a computation has no sites to condition on")
         statics = parse_static_arguments(module, name, tuple(static_arguments))
+        arguments = aligned_arguments(module, name, arguments)
         result = run_named(
             module,
             name,
@@ -390,12 +406,19 @@ def invoke_entry(
             runtime=runtime,
             observer=observer,
             fuel=fuel,
+            numbers=numbers,
         )
         return EntryRun(
             entry=entry,
             value=result.value,
             log_joint=None,
             result=result,
+        )
+    if numbers is not None and numbers.is_exact:
+        _refuse(
+            name,
+            "a program draws and scores in floating point; an exact run "
+            "evaluates a computation",
         )
     statics = (
         parse_static_arguments(module, name, tuple(static_arguments))
@@ -416,6 +439,15 @@ def invoke_entry(
             "a program's handlers are fixed by the run; runtime selections "
             "must be the default core provider or empty",
         )
+    try:
+        # A program run produces draws and a log joint for inference; a
+        # hole leaves both undefined, so a module with holes runs only its
+        # computations, on the reference machine.
+        refuse_holes(module, action=f"a run of program {name!r}")
+    except HoleError as error:
+        raise ExecutionFailure(
+            ExecutionDiagnostic(code=error.code, message=str(error), computation=name)
+        ) from error
     program = program_entry(module, name)
     if len(arguments) > len(program.parameters):
         raise ExecutionFailure(
@@ -453,6 +485,7 @@ def invoke_entry(
     ]
     if unknown:
         _refuse(name, f"program {name!r} has no parameter(s) {', '.join(unknown)}")
+    supplied = aligned_data(module, name, supplied)
     supplied = cast(dict[str, HostValue], broadcast_shared_data(program, supplied))
     try:
         run = sample_program(
@@ -494,6 +527,101 @@ def invoke_entry(
         log_joint=run.log_joint,
         result=result,
     )
+
+
+def aligned_arguments(
+    module: QiecModule, name: str, arguments: Sequence[HostValue]
+) -> tuple[HostValue, ...]:
+    """A computation's arguments, labeled data aligned to its parameter types.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    name : str
+        The computation's name.
+    arguments : Sequence[HostValue]
+        Its arguments, in order.
+
+    Returns
+    -------
+    tuple[HostValue, ...]
+        Each argument for a tensor with named axes, given as labeled data,
+        aligned to the canonical order its type fixes; others unchanged.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-data`` if labeled data does not match its
+        parameter's axes.
+    """
+    computation = next(
+        (item for item in module.computations if item.name == name), None
+    )
+    if computation is None:
+        return tuple(arguments)
+    declarations = ModuleDeclarations(module)
+    try:
+        return tuple(
+            cast(
+                HostValue,
+                align_value(value, parameter.type, declarations, name=parameter.name),
+            )
+            for parameter, value in zip(computation.parameters, arguments)
+        ) + tuple(arguments[len(computation.parameters) :])
+    except AxisDataError as error:
+        raise ExecutionFailure(
+            ExecutionDiagnostic(
+                code="qiec-run-data", message=str(error), computation=name
+            )
+        ) from error
+
+
+def aligned_data(
+    module: QiecModule, name: str, data: Mapping[str, HostValue]
+) -> dict[str, HostValue]:
+    """A program's data by parameter, labeled data aligned to its types.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    name : str
+        The program's name.
+    data : Mapping[str, HostValue]
+        Its parameters' values by name.
+
+    Returns
+    -------
+    dict[str, HostValue]
+        Each value for a tensor with named axes, given as labeled data,
+        aligned to the canonical order its type fixes; others unchanged.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-data`` if labeled data does not match its
+        parameter's axes, naming the axis and the coordinate.
+    """
+    program = program_entry(module, name)
+    types = {parameter.name: parameter.type for parameter in program.parameters}
+    declarations = ModuleDeclarations(module)
+    try:
+        return {
+            key: cast(
+                HostValue,
+                align_value(value, types[key], declarations, name=key),
+            )
+            if key in types
+            else value
+            for key, value in data.items()
+        }
+    except AxisDataError as error:
+        raise ExecutionFailure(
+            ExecutionDiagnostic(
+                code="qiec-run-data", message=str(error), computation=name
+            )
+        ) from error
 
 
 def _refuse(name: str, message: str) -> NoReturn:
@@ -607,6 +735,8 @@ def render_entry(entry: EntryPoint) -> str:
 
 
 __all__ = [
+    "aligned_arguments",
+    "aligned_data",
     "EntryKind",
     "EntryParameter",
     "EntryPoint",

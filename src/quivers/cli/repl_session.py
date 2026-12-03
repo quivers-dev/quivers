@@ -22,7 +22,7 @@ import sys
 import tempfile
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import didactic.api as dx
 
@@ -68,6 +68,7 @@ from quivers.dsl import (
 )
 from quivers.dsl.ast_nodes import (
     ExportDecl,
+    ImportDecl,
     ExprCompose,
     ExprIdent,
     ExprTensorProduct,
@@ -105,6 +106,7 @@ from quivers.dsl.emit import (
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_tooling import (
+    QiecBinding,
     ToolingAnalysis,
     analyze_module,
     prelude_effect,
@@ -113,6 +115,7 @@ from quivers.dsl.qiec_tooling import (
     qiec_bindings,
     qiec_env_kinds,
     qiec_module_name,
+    qiec_surface_values,
     qualified_operation_signature,
     render_effect,
     target_diagnostics,
@@ -136,7 +139,12 @@ from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.effects import render_row
 from quivers.qiec.entries import json_value
 from quivers.qiec.module import inferred_computation_type, validate_module
+from quivers.qiec.names import split_module
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
+from quivers.dsl.modules import ModuleError, SourceSpan, interpret_file
+
+if TYPE_CHECKING:
+    from quivers.dsl.meta.phase import GeneratedDeclaration
 
 Severity = Literal["error", "warning", "info", "ok"]
 
@@ -221,10 +229,12 @@ class ReplSession:
     def __init__(self) -> None:
         self._loaded_path: Path | None = None
         self._loaded_source: str = ""
+        self._root_source_span: SourceSpan | None = None
         self._module: Module = Module(statements=())
         self._compiler: Compiler | None = None
         self._qiec_module: QiecModule | None = None
         self._qiec_registry: KernelRegistry | None = None
+        self._generated_declarations: tuple[GeneratedDeclaration, ...] = ()
         self._env: dict[str, Any] = {}
         self._last_diags: tuple[Diagnostic, ...] = ()
         self._runtime = RuntimeConfiguration()
@@ -306,7 +316,7 @@ class ReplSession:
                 kinds[name] = "function"
             for name in self._compiler.deductions:
                 kinds[name] = "namespace"
-            for name in self._compiler.signatures:
+            for name in self._compiler.syntaxes:
                 kinds[name] = "type"
             for name in self._compiler.encoders:
                 kinds[name] = "function"
@@ -318,7 +328,9 @@ class ReplSession:
                 kinds[name] = "namespace"
             for name in self._compiler.contractions:
                 kinds[name] = "function"
-        kinds.update(qiec_env_kinds(self._module))
+        kinds.update(
+            qiec_env_kinds(self._module, generated=self._generated_declarations)
+        )
         return kinds
 
     # ----- entry points -------------------------------------------------
@@ -361,7 +373,31 @@ class ReplSession:
                 ),
             )
             return _resp("", self._last_diags)
+        root_source_span = None
+        if any(isinstance(item, ImportDecl) for item in module.statements):
+            # A file with imports is the root of a module graph; the
+            # session holds the flat program its graph interprets to.
+            try:
+                flat = interpret_file(p)
+            except ModuleError as e:
+                location = e.diagnostic.location
+                self._last_diags = (
+                    Diagnostic(
+                        message=e.diagnostic.render(),
+                        severity="error",
+                        code=e.code,
+                        line=location.line,
+                        col=location.column,
+                    ),
+                )
+                return _resp("", self._last_diags)
+            module = flat.module
+            root_source_span = next(
+                (span for span in flat.source_map.spans if span.module == flat.root),
+                None,
+            )
         self._loaded_source = source.decode("utf-8", errors="replace")
+        self._root_source_span = root_source_span
         return self._install_module(module, source_path=p)
 
     def reload(self) -> ReplResponse:
@@ -434,10 +470,29 @@ class ReplSession:
         self._compiler = analysis.compiler
         self._qiec_module = analysis.qiec_module
         self._qiec_registry = None
+        generated = analysis.compiler.qiec_generated_declarations
+        span = self._root_source_span
+        self._generated_declarations = (
+            generated
+            if span is None
+            else tuple(
+                entry
+                for entry in generated
+                if span.first_line
+                <= entry.provenance.site_line
+                < span.first_line + span.line_count
+            )
+        )
         self._last_run = None
         self._last_entry = None
         self._last_failure = None
         self._env = analysis.env
+        if self._generated_declarations:
+            self._env = dict(self._env)
+            for name, declaration in qiec_surface_values(
+                module, generated=self._generated_declarations
+            ).items():
+                self._env.setdefault(name, declaration)
         self._last_diags = tuple(diags)
         if source_path is not None:
             self._loaded_path = source_path
@@ -446,7 +501,7 @@ class ReplSession:
             except OSError:
                 self._loaded_mtime = None
         self._refresh_watches()
-        body = _installed_message(analysis.env, source_path)
+        body = _installed_message(self._env, source_path)
         return _resp(body, tuple(diags))
 
     def _dispatch_object_prelude(
@@ -548,18 +603,22 @@ class ReplSession:
             return _resp(self._type_signature_for_ref(ref), body_kind="qvr")
 
         bare = expr_source.strip()
-        qiec = qiec_binding_map(self._module).get(bare)
+        qiec = self._qiec_binding_map().get(bare)
         if qiec is not None:
             if qiec.kind in {"index", "family", "effect"}:
                 return _err(f"{bare} is a type, not an expression; use :kind {bare}")
+            signature = (
+                self._qiec_signature(qiec)
+                if qiec.kind == "index-map"
+                else _render_qiec_binding_signature(qiec, bare)
+            )
             return _resp(
-                render_qiec_signature(self._module, bare) or f"{bare} :: {qiec.kind}",
+                signature or f"{bare} :: {qiec.kind}",
                 body_kind="qvr",
             )
-        qiec_candidates = qiec_binding_candidates(self._module, bare)
-        if len(qiec_candidates) > 1:
-            choices = ", ".join(item.qualified_name for item in qiec_candidates)
-            return _err(f"ambiguous name {bare!r}; use one of: {choices}")
+        ambiguity = self._qiec_ambiguity(bare)
+        if ambiguity is not None:
+            return _err(ambiguity)
         if prelude_effect(bare) is not None:
             return _err(f"{bare} is a type, not an expression; use :kind {bare}")
         if "." in bare and all(part.isidentifier() for part in bare.split(".")):
@@ -846,8 +905,8 @@ class ReplSession:
             return f"object {bare} : {_pretty_object(obj)}"
         if bare in c.spaces:
             return f"space {bare} : {_pretty_object(c.spaces[bare])}"
-        if bare in c.signatures:
-            return f"signature {bare}"
+        if bare in c.syntaxes:
+            return f"syntax {bare}"
         if bare in c.categories:
             return f"category {bare}"
         return None
@@ -859,7 +918,7 @@ class ReplSession:
         return (
             bare in c.objects
             or bare in c.spaces
-            or bare in c.signatures
+            or bare in c.syntaxes
             or bare in c.categories
         )
 
@@ -1131,8 +1190,8 @@ class ReplSession:
                     f"{_pretty_object(dom)} -> {_pretty_object(cod)}"
                 )
             return f"deduction {ref.name}"
-        if kind == "signature":
-            return f"signature {ref.name}"
+        if kind == "syntax":
+            return f"syntax {ref.name}"
         if kind == "encoder":
             sig = getattr(node, "signature", "?")
             return f"encoder {ref.name} : {sig}"
@@ -1250,19 +1309,18 @@ class ReplSession:
             return _resp(self._type_line_for_ref(ref), body_kind="qvr")
 
         bare = expr_source.strip()
-        qiec = qiec_binding_map(self._module).get(bare)
+        qiec = self._qiec_binding_map().get(bare)
         if qiec is not None:
             if qiec.kind in {"index", "family", "effect"}:
                 return _resp(
-                    render_qiec_signature(self._module, bare)
+                    _render_qiec_binding_signature(qiec, bare)
                     or f"{bare} :: {qiec.kind}",
                     body_kind="qvr",
                 )
             return _err(f"{bare} is an expression, not a type; use :type {bare}")
-        qiec_candidates = qiec_binding_candidates(self._module, bare)
-        if len(qiec_candidates) > 1:
-            choices = ", ".join(item.qualified_name for item in qiec_candidates)
-            return _err(f"ambiguous name {bare!r}; use one of: {choices}")
+        ambiguity = self._qiec_ambiguity(bare)
+        if ambiguity is not None:
+            return _err(ambiguity)
         prelude = prelude_effect(bare)
         if prelude is not None:
             return _resp(render_effect(prelude).splitlines()[0], body_kind="qvr")
@@ -1315,7 +1373,8 @@ class ReplSession:
         ambiguity = self._qiec_ambiguity(name)
         if ambiguity is not None:
             return _err(ambiguity)
-        decl = self._find_decl(name)
+        binding = self._qiec_binding_map().get(name)
+        decl = binding.declaration if binding is not None else self._find_decl(name)
         if decl is None:
             if name in self._env:
                 value = self._env[name]
@@ -1327,19 +1386,26 @@ class ReplSession:
             if family is not None:
                 return _resp(family)
             return _err(f"unknown name: {name}")
-        line = getattr(decl, "line", 0)
-        col = getattr(decl, "col", 0)
+        provenance = binding.provenance if binding is not None else None
+        line = provenance.site_line if provenance else getattr(decl, "line", 0)
+        col = provenance.site_col if provenance else getattr(decl, "col", 0)
         source = str(self._loaded_path) if self._loaded_path is not None else "<repl>"
         loc = f"{source}:{line}:{col}" if line else f"{source} (no position recorded)"
         if python:
             rendered = repr(decl)
             body_kind: Literal["text", "qvr", "json", "markdown"] = "text"
         else:
-            rendered = self._render_decl_qvr(decl)
+            if provenance is None or binding is None:
+                rendered = self._render_decl_qvr(decl)
+            elif decl is binding.owner:
+                rendered = _render_decl(decl)
+            else:
+                rendered = _render_qiec_binding_signature(binding, name)
             body_kind = "qvr"
         docs = getattr(decl, "docs", ())
         doc_block = "\n".join(f"-- {d}" for d in docs)
-        body = f"{rendered}\n-- declared at {loc}"
+        verb = "generated" if provenance else "declared"
+        body = f"{rendered}\n-- {verb} at {loc}"
         if doc_block:
             body = f"{doc_block}\n{body}"
         return _resp(body, body_kind=body_kind)
@@ -1400,6 +1466,28 @@ class ReplSession:
         if sliced is not None:
             return sliced.rstrip() + "\n"
         return _render_decl(decl)
+
+    def _qiec_signature(self, binding: QiecBinding) -> str | None:
+        """Render an authored index-map header or a canonical signature.
+
+        Parameters
+        ----------
+        binding
+            The QIEC declaration or member to describe.
+
+        Returns
+        -------
+        str or None
+            A compact signature. Root map headers keep their authored
+            names for imported index sorts.
+        """
+        if binding.kind == "index-map" and split_module(binding.name)[0] is None:
+            source = self._slice_source_for(binding.owner)
+            if source:
+                head = source.splitlines()[0].strip().removeprefix("export ")
+                if head.startswith(f"index map {binding.name}"):
+                    return head
+        return _render_qiec_binding_signature(binding, binding.qualified_name)
 
     def _slice_source_for(self, decl: object) -> str | None:
         """Return the original source lines that produced ``decl``."""
@@ -1600,7 +1688,7 @@ class ReplSession:
         ambiguity = self._qiec_ambiguity(name)
         if ambiguity is not None:
             return _err(ambiguity)
-        qiec = qiec_binding_map(self._module).get(name)
+        qiec = self._qiec_binding_map().get(name)
         if qiec is not None:
             declaration = qiec.declaration
             if isinstance(declaration, QiecEffectDecl):
@@ -1749,15 +1837,17 @@ class ReplSession:
             "rules": [],
             "programs": [],
             "deductions": [],
-            "signatures": [],
+            "syntaxes": [],
             "encoders": [],
             "decoders": [],
             "losses": [],
             "bundles": [],
             "contractions": [],
             "indices": [],
+            "index_maps": [],
             "families": [],
             "constructors": [],
+            "patterns": [],
             "effects": [],
             "operations": [],
             "instances": [],
@@ -1776,7 +1866,7 @@ class ReplSession:
             ("rules", compiler.rules, _children_for_rule),
             ("programs", compiler.programs, _children_for_program),
             ("deductions", compiler.deductions, _children_for_deduction),
-            ("signatures", compiler.signatures, _children_for_signature),
+            ("syntaxes", compiler.syntaxes, _children_for_signature),
             ("encoders", compiler.encoders, _children_for_encoder),
             ("decoders", compiler.decoders, _children_for_decoder),
             ("losses", compiler.losses, _children_for_loss),
@@ -1804,9 +1894,11 @@ class ReplSession:
             groups[ns] = entries
         qiec_groups = {
             "index": "indices",
+            "index-map": "index_maps",
             "index-constructor": "constructors",
             "family": "families",
             "constructor": "constructors",
+            "pattern": "patterns",
             "effect": "effects",
             "operation": "operations",
             "instance": "instances",
@@ -1815,9 +1907,9 @@ class ReplSession:
             "relation": "relations",
             "string-graph": "string_graphs",
         }
-        for binding in qiec_bindings(self._module):
+        for binding in self._qiec_bindings():
             namespace_name = qiec_groups[binding.kind]
-            signature = render_qiec_signature(self._module, binding.qualified_name)
+            signature = self._qiec_signature(binding)
             groups[namespace_name].append((signature or binding.qualified_name, []))
         if namespace:
             ns = namespace if namespace in groups else namespace.rstrip("s") + "s"
@@ -1870,6 +1962,9 @@ class ReplSession:
         ambiguity = self._qiec_ambiguity(name)
         if ambiguity is not None:
             return _err(ambiguity)
+        binding = self._qiec_binding_map().get(name)
+        if binding is not None and binding.provenance is not None:
+            return _err(f"{name} is generated; edit the declaration splice")
         decl = self._find_decl(name)
         if decl is None:
             return _err(f"unknown name: {name}")
@@ -2036,8 +2131,14 @@ class ReplSession:
 
     # ----- helpers ------------------------------------------------------
 
+    def _qiec_bindings(self) -> tuple[QiecBinding, ...]:
+        return qiec_bindings(self._module, generated=self._generated_declarations)
+
+    def _qiec_binding_map(self) -> dict[str, QiecBinding]:
+        return qiec_binding_map(self._module, generated=self._generated_declarations)
+
     def _find_decl(self, name: str) -> object | None:
-        qiec = qiec_binding_map(self._module).get(name)
+        qiec = self._qiec_binding_map().get(name)
         if qiec is not None:
             # Nested QIEC members are didactic models but not top-level
             # ``Statement`` instances. Interactive inspection treats both
@@ -2056,7 +2157,9 @@ class ReplSession:
 
         if "." in name:
             return None
-        candidates = qiec_binding_candidates(self._module, name)
+        candidates = qiec_binding_candidates(
+            self._module, name, generated=self._generated_declarations
+        )
         if len(candidates) <= 1:
             return None
         choices = ", ".join(item.qualified_name for item in candidates)
@@ -2746,7 +2849,7 @@ _VALUE_REF_KINDS: frozenset[str] = frozenset(
         "encoder",
         "decoder",
         "loss",
-        "signature",
+        "syntax",
         "bundle",
         "rule",
         "contraction",
@@ -2985,6 +3088,10 @@ def render_qiec_signature(module: Module, name: str) -> str | None:
     binding = qiec_binding_map(module).get(name)
     if binding is None:
         return None
+    return _render_qiec_binding_signature(binding, name)
+
+
+def _render_qiec_binding_signature(binding: QiecBinding, name: str) -> str:
     if binding.kind == "index":
         return f"index {name} :: Index"
 

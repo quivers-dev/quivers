@@ -36,7 +36,7 @@ program hmm : Symbol -> StateProbs
     let initial_row <- sample Dirichlet(concentration=1.0) [over=State]
     let transition_rows : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
     let emission_rows : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
-    let path <- apply chain
+    let path <- apply chain [transition_rows, emission_rows, initial_row]
     return initial_row
 
 export hmm

@@ -5,7 +5,7 @@ from math import log
 import pytest
 
 from quivers.dsl import Compiler, loads as load_source
-from quivers.dsl.parser import parse
+from quivers.dsl.modules import interpret_source
 from quivers.modeling import Model
 from quivers.qiec import (
     BOOL,
@@ -153,7 +153,7 @@ handler reading for Retrieval : Real -> Real [coverage=total, forwards=none, imp
         resume(value)
 
 define packed_reply() : Real !{} =
-    let rows <- Parity__parity__packed_boolean_outcomes[2](["x", "x"], true)
+    let rows <- Parity.parity.packed_boolean_outcomes[2](["x", "x"], true)
     truth_mass(rows)
 
 define query_reading() : Real !{} =
@@ -184,7 +184,8 @@ def test_companion_rejects_nominal_substitution_with_identical_operations():
     begin = SOURCE.index("interpret parity")
     end = SOURCE.index("define lexical")
     alias = SOURCE[begin:end].replace("interpret parity", "interpret alias")
-    compiler = Compiler(parse(SOURCE[:end] + alias + SOURCE[end:]))
+    flat = interpret_source(SOURCE[:end] + alias + SOURCE[end:], label="<source>")
+    compiler = Compiler(flat.module)
     module = compiler.qiec_module
     (original, duplicate) = compiler._closed_interpretations
     (packed,) = compiler._packed_interpretations

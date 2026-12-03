@@ -191,7 +191,7 @@ evaluation and target emission retain their existing behavior.
 tuple of ordinary scalar QVR components. The component polynomials must
 remain nonnegative on the nonnegative orthant for parameters near the
 requested point. A positive vector with $DF(x)v < v$ certifies contraction
-on the order interval below the checked fixed point. The resulting Jacobian
+on the order interval below the checked [fixed point](https://en.wikipedia.org/wiki/Fixed_point_(mathematics)). The resulting Jacobian
 is the derivative of the least solution and solves
 $(I - DF(x))D_\theta x = D_\theta F(x)$. At criticality this route refuses.
 The candidate state and the vector are inputs to the check.
@@ -836,8 +836,8 @@ plan = compiler.effect_plan("example", obligations=(obligation,))
 assert plan.carriers[0].kind == "tail-state"
 assert plan.laws[0].status == "checked"
 stage = next(item for item in plan.stages if item.computation == roots["example"])
-assert stage.stage == "handler-discharge"
-assert stage.rewrite is not None and stage.rewrite.companions == ()
+assert stage.stage == "evidence-passing"
+assert stage.rewrite is not None and len(stage.rewrite.companions) == 1
 ```
 
 #### Authored finite laws
@@ -988,7 +988,7 @@ plan = Compiler(parse(source), module_name="echo-square").effect_plan("square")
 pyro = plan.check_target("pyro", arguments=(2,), direction=(1,))
 stan = plan.check_target("stan", arguments=(2,), direction=(1,))
 assert pyro.stages[0].stage == "source-handler"
-assert stan.stages[0].stage == "handler-discharge"
+assert stan.stages[0].stage == "evidence-passing"
 assert stan.native_jvp.status == "checked" and stan.native_jvp.staged.tangent == 4
 assert stan.external_derivative.missing == ("external derivative unverified",)
 receipt = loads(dumps(plan.target_evidence("stan")))
@@ -1208,9 +1208,9 @@ instance errors : Throw
 
 handler tag for Throw : Real -> Outcome [coverage=total, forwards=none, implementation=authored]
     return value =>
-        return construct Succeeded(value) as Outcome
+        return (Succeeded(value) : Outcome)
     raise_error(problem : Real) resumes 0 =>
-        return construct Failed(problem) as Outcome
+        return (Failed(problem) : Outcome)
 
 define protected(problem : Real) : Real !{errors} =
     perform errors.raise_error(problem)
@@ -1986,7 +1986,7 @@ assert ranked_plan.verify_ranked_weighted_address_evidence(addresses, ranked_alg
 
 `tabulate_ranked_weighted_answers` specializes one checked ranked handler
 whose scalar type $K$ may differ from its answer type $A$. It verifies the
-actual named scalar operations, a commutative additive monoid on $A$, and
+actual named scalar operations, a commutative additive [monoid](https://en.wikipedia.org/wiki/Monoid) on $A$, and
 a left action $K \times A \to A$. The action respects both sums, the scalar
 product and unit, and both zeros. Every check ranges over the complete
 finite carriers of the named operations. An answer multiplication is
@@ -2148,11 +2148,47 @@ assert (eliminated.answer_additions, eliminated.actions) == (12, 12)
 ### Bounded weighted totals in QVR
 
 A stateless `resumes omega` operation clause can write a weighted
-sum with a list of 2 to 32 responses.
+sum with a list of 2 to 32 responses. The
+[checked example](../../examples/qiec/bounded-weighted-total.qvr) weights
+pairs of Boolean answers by Boolean scalars, with coordinatewise exclusive
+or as `plus` and, as `act`, a weight that keeps a pair when it is true and
+zeroes it when it is false:
 
-<!-- compile: false -->
 ```qvr
-resume [false, true, true] using (plus, act)
+define xor_bit(a : Bool, b : Bool) : Bool !{} =
+    if a then
+        if b then
+            return false
+        else
+            return true
+    else
+        return b
+
+define plus(u : (Bool * Bool), v : (Bool * Bool)) : (Bool * Bool) !{} =
+    let a <- xor_bit(u[0], v[0])
+    let b <- xor_bit(u[1], v[1])
+    return (a, b)
+
+define act(weight : Bool, v : (Bool * Bool)) : (Bool * Bool) !{} =
+    if weight then
+        return v
+    else
+        return (false, false)
+
+effect WeightedBranches
+    pick : Bool * Bool * Bool -> Bool
+
+instance choices : WeightedBranches
+
+handler fold for WeightedBranches : (Bool * Bool) -> (Bool * Bool) [coverage=total]
+    pick(w0 : Bool, w1 : Bool, w2 : Bool) resumes omega =>
+        resume [false, true, true] using (plus, act)
+
+define weighted(include : Bool) : (Bool * Bool) !{} =
+    handle choices with fold in
+        let x <- perform choices.pick(true, true, include)
+        let y <- perform choices.pick(x, false, include)
+        return (x, y)
 ```
 
 The clause pairs the operation's weights in declaration order with
@@ -2171,11 +2207,9 @@ its resumption. At width $n$ the checked body has $n$ resumes, $n$
 action calls and $n-1$ addition calls, with the same ordinary kernel
 terms as an explicitly expanded handler.
 
-The [checked example](../../examples/qiec/bounded-weighted-total.qvr)
-uses Boolean scalar weights and two Boolean answer coordinates. Each
-request resumes with `false` once and `true` twice. The final weight
-is zero when `include` is false. Both native runs still issue four
-requests and make twelve shots.
+In `weighted`, each request resumes with `false` once and `true` twice,
+and the final weight is zero when `include` is false. Both native runs
+still issue four requests and make twelve shots.
 
 <!-- python: run -->
 ```python
@@ -3634,9 +3668,9 @@ family Route : Type
 
 define route(x : Real) : Route !{} =
     if x > 0.0 then
-        return construct Upper(x) as Route
+        return (Upper(x) : Route)
     else
-        return construct Lower(x) as Route
+        return (Lower(x) : Route)
 
 define toss(p : Real) : Bool !{random} =
     perform random.sample[Bool](site("toss"), Bernoulli(probs=p))
@@ -3959,3 +3993,24 @@ assert (result.value, result.tangent) == (Fraction(1, 2), Fraction(-3, 4))
 ::: quivers.qiec.derivative_rule_schema.RationalDerivativeDeclaration
 
 ::: quivers.qiec.derivative_rules
+
+## Tunneling
+
+A request that reaches generic code only through an open row tunnels past the handlers that code
+installs for its instance ([reference](../../reference/qvr/effects-and-handlers.md#generic-code-and-open-rows)).
+Elaboration inserts the [`Mask`][quivers.qiec.terms.Mask] terms, and the kernel rejects a body in
+which a handler could intercept such a request.
+
+::: quivers.qiec.tunneling
+
+## Control-flow linearity
+
+::: quivers.qiec.linearity
+
+## Hefty elaboration
+
+::: quivers.qiec.hefty
+
+## Local effect theories
+
+::: quivers.qiec.effect_theories

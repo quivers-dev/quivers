@@ -64,7 +64,7 @@ def test_checked_count_events_match_finite_probability_oracle(name, truncated, d
         options += ",trunc_lower=0.0,trunc_upper=4.0"
     carrier = "Bool" if name == "Bernoulli" else "Int"
     source = f"""object Row : FinSet 4
-program p(y:Tensor[{carrier}]([Row]),c:Tensor[Int]([Row]),u:Tensor[Real]([Row])) : Row -> Row
+program p(y:{carrier}[Fin Row],c:Int[Fin Row],u:Real[Fin Row]) : Row -> Row
     observe y:Row <- {name}({args}) [{options}]
     return y
 export p

@@ -14,10 +14,12 @@ server's command/feature registry.
 
 from __future__ import annotations
 
+from itertools import batched
+from pathlib import Path
 
 from lsprotocol import types as lsp
 
-from quivers.cli.repl_highlight import tokenize
+from quivers.cli.repl_highlight import SEMANTIC_TOKEN_TYPES, tokenize
 from quivers.lsp import build_server
 from quivers.lsp.document import DocumentState
 from quivers.lsp.server import (
@@ -369,6 +371,205 @@ def test_document_symbols_nest_calls_locals_and_handler_clauses() -> None:
         ("c", "call noisy"),
         ("y", "observe"),
     ]
+
+
+def test_reindexed_ccg_index_map_has_outline_hover_and_completion() -> None:
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "docs/reference/qvr/source/reindexed_question.qvr"
+    )
+    source = path.read_text()
+    header = next(
+        line for line in source.splitlines() if line.startswith("index map Sem")
+    )
+    forward_clause = next(
+        line.strip() for line in source.splitlines() if line.lstrip().startswith("Fwd(")
+    )
+    assert header.startswith("index map Sem : Scale.Term -> ")
+    uri = path.as_uri()
+    server = build_server()
+    diagnostics = []
+    server.text_document_publish_diagnostics = diagnostics.append  # type: ignore[method-assign]
+    features = server.protocol.fm.features
+    document = lsp.TextDocumentIdentifier(uri=uri)
+    features[lsp.TEXT_DOCUMENT_DID_OPEN](
+        lsp.DidOpenTextDocumentParams(
+            text_document=lsp.TextDocumentItem(
+                uri=uri, language_id="qvr", version=1, text=source
+            )
+        )
+    )
+    assert diagnostics and diagnostics[-1].diagnostics == []
+
+    outline = features[lsp.TEXT_DOCUMENT_DOCUMENT_SYMBOL](
+        lsp.DocumentSymbolParams(text_document=document)
+    )
+    mapping = next(symbol for symbol in outline if symbol.name == "Sem")
+    assert mapping.kind == lsp.SymbolKind.Function
+    assert mapping.detail == header
+    assert [symbol.name for symbol in mapping.children or []] == [
+        "NP",
+        "AP",
+        "DEG",
+        "S",
+        "Q",
+        "Bwd",
+        "Fwd",
+    ]
+
+    line, col = _find(source, "reindex=Sem")
+    position = lsp.Position(line=line, character=col + len("reindex=Se"))
+    hover = features[lsp.TEXT_DOCUMENT_HOVER](
+        lsp.HoverParams(text_document=document, position=position)
+    )
+    assert hover is not None
+    assert "**Index map**" in hover.contents.value
+    assert header in hover.contents.value
+    assert forward_clause in hover.contents.value
+
+    completion = features[lsp.TEXT_DOCUMENT_COMPLETION](
+        lsp.CompletionParams(text_document=document, position=position)
+    )
+    candidate = next(item for item in completion.items if item.label == "Sem")
+    assert candidate.kind == lsp.CompletionItemKind.Function
+    assert candidate.detail == mapping.detail
+
+    binder_line, binder_col = _find(source, "mapped=semantic_type")
+    carrier_line, carrier_col = _find(source, "Expr(semantic_type)")
+    use = lsp.Position(line=carrier_line, character=carrier_col + len("Expr(semantic_"))
+    target = header.split(" -> ", 1)[1]
+    for at in (
+        lsp.Position(line=binder_line, character=binder_col + len("mapped=sem")),
+        use,
+    ):
+        binder_hover = features[lsp.TEXT_DOCUMENT_HOVER](
+            lsp.HoverParams(text_document=document, position=at)
+        )
+        assert binder_hover is not None
+        assert f"semantic_type : {target}" in binder_hover.contents.value
+
+    definition = features[lsp.TEXT_DOCUMENT_DEFINITION](
+        lsp.DefinitionParams(text_document=document, position=use)
+    )
+    assert definition and definition[0].range.start == lsp.Position(
+        line=binder_line, character=binder_col + len("mapped=")
+    )
+
+    binding_completions = features[lsp.TEXT_DOCUMENT_COMPLETION](
+        lsp.CompletionParams(text_document=document, position=use)
+    )
+    binder = next(
+        item for item in binding_completions.items if item.label == "semantic_type"
+    )
+    assert binder.kind == lsp.CompletionItemKind.TypeParameter
+    assert binder.detail == f"semantic_type : {target}"
+
+    clause_line, clause_col = _find(source, "axiom jo_word")
+    clause_completions = features[lsp.TEXT_DOCUMENT_COMPLETION](
+        lsp.CompletionParams(
+            text_document=document,
+            position=lsp.Position(line=clause_line, character=clause_col),
+        )
+    )
+    assert all(item.label != "semantic_type" for item in clause_completions.items)
+
+    lexical_line, lexical_col = _find(source, "axiom jo_word = jo_meaning")
+    operation = lsp.Position(
+        line=lexical_line, character=lexical_col + len("axiom jo_word = jo_m")
+    )
+    quote_line, _ = _find(source, "define jo_meaning()")
+    splice_line = max(
+        index
+        for index, line in enumerate(source.splitlines()[:quote_line])
+        if line.startswith("$Terms.define_named")
+    )
+    generated = features[lsp.TEXT_DOCUMENT_DEFINITION](
+        lsp.DefinitionParams(text_document=document, position=operation)
+    )
+    assert generated and generated[0].uri == uri
+    assert generated[0].range.start == lsp.Position(line=splice_line, character=0)
+    generated_hover = features[lsp.TEXT_DOCUMENT_HOVER](
+        lsp.HoverParams(text_document=document, position=operation)
+    )
+    assert generated_hover is not None
+    assert "computation jo_meaning() : Expr" in generated_hover.contents.value
+    assert "$Terms.define_named" in generated_hover.contents.value
+
+    types_splice_line, _ = _find(source, "$Terms.declare_terms")
+    generated_tokens = features[lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL](
+        lsp.SemanticTokensParams(text_document=document)
+    )
+    token_kinds = {}
+    token_line = token_col = 0
+    for by_line, by_col, width, token_kind, _ in batched(
+        generated_tokens.data, 5, strict=True
+    ):
+        token_line += by_line
+        token_col = by_col if by_line else token_col + by_col
+        token_kinds[token_line, token_col, width] = SEMANTIC_TOKEN_TYPES[token_kind]
+
+    for context, name, generated_kind, signature, completion_kind, semantic_kind in (
+        (
+            "V1()",
+            "V1",
+            "pattern synonym",
+            "pattern V1 = There(Here)",
+            lsp.CompletionItemKind.Function,
+            "function",
+        ),
+        (
+            "NP => Entity",
+            "Entity",
+            "index constructor",
+            "index Ty = Entity",
+            lsp.CompletionItemKind.Function,
+            "function",
+        ),
+        (
+            "Expr(t : Ty)",
+            "Ty",
+            "index",
+            "index Ty = Entity",
+            lsp.CompletionItemKind.Class,
+            "type",
+        ),
+        (
+            "Term(Empty, a)",
+            "Term",
+            "family",
+            "family Term(g : Ty, t : Ty)",
+            lsp.CompletionItemKind.Class,
+            "type",
+        ),
+    ):
+        line, col = _find(source, context)
+        col += context.index(name)
+        at = lsp.Position(line=line, character=col + 1)
+
+        generated_hover = features[lsp.TEXT_DOCUMENT_HOVER](
+            lsp.HoverParams(text_document=document, position=at)
+        )
+        assert generated_hover is not None, name
+        assert f"**Generated {generated_kind}**" in generated_hover.contents.value
+        assert signature in generated_hover.contents.value
+        assert "$Terms.declare_terms" in generated_hover.contents.value
+
+        generated_definition = features[lsp.TEXT_DOCUMENT_DEFINITION](
+            lsp.DefinitionParams(text_document=document, position=at)
+        )
+        assert generated_definition and generated_definition[0].uri == uri, name
+        assert generated_definition[0].range.start == lsp.Position(
+            line=types_splice_line, character=0
+        )
+
+        generated_completion = features[lsp.TEXT_DOCUMENT_COMPLETION](
+            lsp.CompletionParams(text_document=document, position=at)
+        )
+        (suggestion,) = [
+            item for item in generated_completion.items if item.label == name
+        ]
+        assert suggestion.kind == completion_kind
+        assert token_kinds[line, col, len(name)] == semantic_kind
 
 
 def test_rename_edits_every_reference_of_a_call_target() -> None:

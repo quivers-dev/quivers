@@ -201,7 +201,7 @@ def test_existing_v2_effect_module_preserves_its_canonical_bytes() -> None:
     encoded = dumps(module)
     # Recorded with the pre-obligation QIEC v2 encoder.
     assert sha256(encoded.encode()).hexdigest() == (
-        "b4dd77bcb3407eade914537a522b61d2a27dfc5a01ed9bc3987ad5736e8f3869"
+        "5fcc838cbb8dc3e74602f2c6e03c1045fe91ff09aadd806d2b2e7a0be216ba12"
     )
     assert loads(encoded) == module
 

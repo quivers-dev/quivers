@@ -1,0 +1,68 @@
+# In-language tests of std.grammar.lambek: one sentence per rule.
+#
+# Each sentence has a known number of derivations of S, counted in the
+# counting semiring, so a missing, an extra, or a duplicated rule changes
+# a count. A functor over a product has two derivations: the product of
+# its arguments, then application; or currying, then two applications.
+# Crossed composition is not an L-theorem, so the sentence it alone would
+# derive has none. The grammar reifies its items as categories, products
+# included, and the generated property states that the reification agrees
+# with the library's on every item of the core.
+
+import std.grammar.lambek as L
+import std.grammar.ccg as C
+import std.semiring
+
+object Word : FinSet 16
+
+object Count : Real 1
+
+deduction signature Atoms
+    extends C.Categorial
+    atoms A, B, Z
+
+meta define spec_quote : Morph !{} =
+    let categories <- C.atoms("Atoms", SeqCons("A", SeqCons("B", SeqCons("Z", SeqNil))))
+    let words <- C.atoms("Grammar", SeqCons("a", SeqCons("b", SeqCons("over_pair", SeqCons("under_pair", SeqCons("compose", SeqCons("chain", SeqCons("crossed", SeqCons("needs_az", SeqCons("needs_crossed", SeqNil))))))))))
+    let product <- L.product_clause()
+    let clauses <- seq_append[MorphClause](categories, SeqCons(product, words))
+    return Morph(clauses)
+
+deduction Grammar[W = std.semiring.Counting] : Word -> Word [start=S, depth=4, tolerance=0.0] deriving (Quote[C.Category via spec_quote])
+    extends Atoms, C.Reified, L.Lambek
+    atoms a, b, over_pair, under_pair, compose, chain, crossed, needs_az, needs_crossed
+    lexicon
+        "a" : A = a
+        "b" : B = b
+        "over_pair" : Fwd(S, Tns(A, B)) = over_pair
+        "under_pair" : Bwd(S, Tns(A, B)) = under_pair
+        "compose" : Fwd(A, B) = compose
+        "chain" : Fwd(B, Z) = chain
+        "crossed" : Bwd(B, Z) = crossed
+        "needs_az" : Bwd(S, Fwd(A, Z)) = needs_az
+        "needs_crossed" : Bwd(S, Bwd(A, Z)) = needs_crossed
+
+program derivations : Word -> Count
+    let chart = parse(Grammar, sentence)
+    score count = chart.goal_weight()
+    return count
+
+test "a functor over a product takes its components on the right" [numbers=float64] =
+    expect derivations(sentence=["over_pair", "a", "b"]) == 2 within 1e-9
+
+test "a functor over a product takes its components on the left" [numbers=float64] =
+    expect derivations(sentence=["a", "b", "under_pair"]) == 2 within 1e-9
+
+test "a product keeps its components in order" [numbers=float64] =
+    expect derivations(sentence=["over_pair", "b", "a"]) == 0 within 1e-9
+    expect derivations(sentence=["b", "a", "under_pair"]) == 0 within 1e-9
+
+test "harmonic composition derives the sentence" [numbers=float64] =
+    expect derivations(sentence=["compose", "chain", "needs_az"]) == 1 within 1e-9
+
+test "crossed composition is not a rule" [numbers=float64] =
+    expect derivations(sentence=["compose", "crossed", "needs_crossed"]) == 0 within 1e-9
+
+test "a product reifies as Times" =
+    expect Grammar.Item.quote(x=Grammar.span(0, 2, Grammar.Tns(Grammar.A, Grammar.B))) == C.Times(C.Atom("A"), C.Atom("B"))
+    expect Grammar.Item.quote(x=Grammar.Fwd(Grammar.S, Grammar.Tns(Grammar.A, Grammar.B))) == C.Over(C.Atom("S"), C.Times(C.Atom("A"), C.Atom("B")))

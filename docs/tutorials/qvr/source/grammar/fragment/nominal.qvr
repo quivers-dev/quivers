@@ -1,0 +1,9 @@
+import fragment.core (English)
+
+#! Two names, a determiner, and a common noun.
+export lexicon Nominal for English
+    atoms kim, sandy, the, dog
+    "Kim" : NP = kim
+    "Sandy" : NP = sandy
+    "the" : Fwd(NP, N) = the
+    "dog" : N = dog

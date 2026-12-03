@@ -273,7 +273,7 @@ def test_same_interface_wrong_named_instance_and_distinct_carrier_fail_closed():
 def test_typed_carrier_forgery_and_projection_refuse():
     constructed = _SINGLE.replace(
         "let x <- perform outer.seed(a, u)",
-        "let x = construct OuterJet(a, u) as OuterReal",
+        "let x = (OuterJet(a, u) : OuterReal)",
     )
     module = _module(constructed)
     validate_module(module)

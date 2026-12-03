@@ -1,0 +1,11 @@
+# Experiment B: the threshold world model with slider responses.
+
+import discourse as D
+import threshold_worlds as T
+import readouts as R
+
+export define rate(a : Int, b : Int) : Real !{} =
+    let s = D.And(D.Fact(a), D.Not(D.Fact(b)))
+    handle D.readout with R.slider in
+        handle D.world with T.above(2) in
+            D.judgment(s)

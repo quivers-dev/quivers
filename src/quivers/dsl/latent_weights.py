@@ -24,12 +24,14 @@ cell, a called program) reads the weights its caller draws.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 from quivers.continuous.deterministic import weight_site_names
 from quivers.dsl.ast_nodes import (
     CallStep,
     DefineDecl,
+    DrawArg,
+    DrawArgName,
     Expr,
     ExprIdent,
     LetStep,
@@ -41,16 +43,19 @@ from quivers.dsl.ast_nodes import (
     OptionCall,
     OptionList,
     OptionName,
+    OptionEntry,
     OptionNumber,
     ProgramDecl,
     ProgramStep,
     SampleStep,
     ScoreStep,
+    Statement,
     TypeName,
 )
 from quivers.dsl.let_expr_traversal import free_let_callees, free_let_names
 from quivers.dsl.parser import parse
 from quivers.dsl.step_resolution import _draw_arg_value_names, _expr_ident_names
+from quivers.qiec.names import target_identifier
 
 #: The default standard deviation of a latent weight's Normal prior.
 DEFAULT_PRIOR_SCALE = 1.0
@@ -142,6 +147,99 @@ def network_kind(morphism: MorphismDecl) -> str:
     if isinstance(value, OptionName):
         return str(value.value)
     return "linear"
+
+
+LATENT_WEIGHT_ROLES = frozenset({"kernel", "function"})
+"""The roles whose network may declare latent weights."""
+
+
+def refuse_malformed_weight_options(
+    morphism: MorphismDecl, name: str, role: str, heads: Collection[str]
+) -> None:
+    """Refuse a declaration whose ``weights`` and ``prior_scale`` disagree.
+
+    The options are checked on the declaration alone, before any program
+    draws through it, so the refusal names the declaration's defect at
+    the option that has it rather than a defect of a use.
+
+    Parameters
+    ----------
+    morphism : MorphismDecl
+        The declaration.
+    name : str
+        The declared name.
+    role : str
+        Its resolved role.
+    heads : Collection[str]
+        The families whose parameters a latent-weight network supplies.
+
+    Raises
+    ------
+    LatentWeightsError
+        If ``weights`` is not ``point`` or ``latent``, ``prior_scale`` is
+        not a positive number or is given without latent weights, or
+        latent weights are declared on a morphism whose network has no
+        weights to draw (an identity network, a lookup table, an attention
+        or embedding source), on a kernel without one of ``heads``, or on
+        a role other than a network kernel or a learned function.
+    """
+    weights_entry = next(
+        (entry for entry in morphism.options if entry.key == "weights"), None
+    )
+    scale_entry = next(
+        (entry for entry in morphism.options if entry.key == "prior_scale"), None
+    )
+    if weights_entry is None and scale_entry is None:
+        return
+
+    def refuse(message: str, entry: OptionEntry | None) -> LatentWeightsError:
+        located = entry if entry is not None and entry.line else morphism
+        return LatentWeightsError(
+            f"morphism {name!r}: {message}", located.line, located.col
+        )
+
+    mode = weights_mode(morphism)
+    if mode not in ("point", "latent"):
+        raise refuse(
+            f"weights={mode} is neither ``point`` (fit as estimates) nor "
+            f"``latent`` (drawn as sites)",
+            weights_entry,
+        )
+    if scale_entry is not None:
+        if mode != "latent":
+            raise refuse(
+                "prior_scale is the scale of the prior on latent weights; "
+                "declare weights=latent to use it",
+                scale_entry,
+            )
+        scale = scale_entry.value
+        if not (isinstance(scale, OptionNumber) and float(scale.value) > 0.0):
+            raise refuse("prior_scale must be a positive number", scale_entry)
+    if mode != "latent":
+        return
+    kind = network_kind(morphism)
+    if kind not in ("linear", "mlp"):
+        raise refuse(
+            f"weights=latent draws the weights of a linear or mlp network, and "
+            f"a {kind!r} source has none to draw",
+            weights_entry,
+        )
+    family = morphism.init_family.family if morphism.init_family is not None else None
+    if family is None and isinstance(morphism.init_expr, ExprIdent):
+        family = morphism.init_expr.name
+    if role == "kernel" and family not in heads:
+        raise refuse(
+            f"weights=latent draws a network's weights, and a kernel's network "
+            f"supplies the parameters of a family; declare it ``~ Family`` with "
+            f"one of {', '.join(sorted(heads))}",
+            weights_entry,
+        )
+    if role not in LATENT_WEIGHT_ROLES:
+        raise refuse(
+            f"weights=latent applies to a network kernel or a learned function, "
+            f"not role={role}",
+            weights_entry,
+        )
 
 
 def hidden_widths(morphism: MorphismDecl) -> tuple[int, ...]:
@@ -330,6 +428,113 @@ def _refuse_composite_uses(module: Module, latent: Mapping[str, MorphismDecl]) -
                 f"program step instead",
                 line,
                 col,
+            )
+
+
+def latent_kernel_draw_refusal(
+    name: str, args: tuple[DrawArg, ...] | None
+) -> str | None:
+    """Explain why a draw through a latent-weight kernel is refused.
+
+    A latent-weight kernel applies its network, at the run's drawn
+    weights, to the values its draw names, so every argument of the
+    draw is a binding or a host datum the network reads.
+
+    Parameters
+    ----------
+    name : str
+        The name the step draws from.
+    args : tuple[DrawArg, ...] | None
+        The step's arguments.
+
+    Returns
+    -------
+    str | None
+        The refusal when the draw names no argument or an argument that
+        is not a name, else ``None``.
+    """
+    if args and all(isinstance(argument, DrawArgName) for argument in args):
+        return None
+    return (
+        f"the latent-weight kernel {name!r} is drawn from with its inputs "
+        f"named, as in `{name}(x)`; each argument is a binding or a host datum"
+    )
+
+
+def _latent_aliases(
+    module: Module, latent: Mapping[str, MorphismDecl]
+) -> frozenset[str]:
+    """Every name that denotes a latent-weight morphism.
+
+    Parameters
+    ----------
+    module : Module
+        The module.
+    latent : Mapping[str, MorphismDecl]
+        The latent-weight morphisms by name.
+
+    Returns
+    -------
+    frozenset[str]
+        The latent-weight morphisms' names and every nominal ``define``
+        alias that reaches one through a chain of aliases.
+    """
+    aliases = {
+        statement.name: statement.expr.name
+        for statement in module.statements
+        if isinstance(statement, DefineDecl) and isinstance(statement.expr, ExprIdent)
+    }
+    names = set(latent)
+    grown = True
+    while grown:
+        reached = {alias for alias, target in aliases.items() if target in names}
+        grown = not reached <= names
+        names |= reached
+    return frozenset(names)
+
+
+def _refuse_unnamed_kernel_inputs(
+    module: Module, latent: Mapping[str, MorphismDecl]
+) -> None:
+    """Refuse a draw through a latent-weight kernel that names no inputs.
+
+    Parameters
+    ----------
+    module : Module
+        The module.
+    latent : Mapping[str, MorphismDecl]
+        The latent-weight morphisms by name.
+
+    Raises
+    ------
+    LatentWeightsError
+        At the first ``sample``, ``observe``, or ``marginalize`` step,
+        marginalization scopes included, that draws through a
+        latent-weight kernel without naming each of its inputs.
+    """
+    kernels = _latent_aliases(module, latent)
+
+    def refuse(steps: tuple[ProgramStep, ...], bound: frozenset[str]) -> None:
+        local = set(bound)
+        for step in steps:
+            if isinstance(step, SampleStep | ObserveStep | MarginalizeStep):
+                if step.morphism in kernels and step.morphism not in local:
+                    refusal = latent_kernel_draw_refusal(step.morphism, step.args)
+                    if refusal is not None:
+                        raise LatentWeightsError(refusal, step.line, step.col)
+            if isinstance(step, MarginalizeStep):
+                refuse(step.scope, frozenset(local | {step.var}))
+            if isinstance(step, LetStep):
+                local.add(step.name)
+            if isinstance(step, SampleStep | ObserveStep):
+                local.update(step.vars)
+
+    for statement in module.statements:
+        if isinstance(statement, ProgramDecl):
+            refuse(
+                statement.draws,
+                frozenset(statement.params or ())
+                | frozenset(p.name for p in statement.value_parameters),
             )
 
 
@@ -560,20 +765,22 @@ def expand_latent_weights(module: Module, heads: Mapping[str, int]) -> Module:
     Raises
     ------
     LatentWeightsError
-        If a network's shape cannot be read off its declaration, or a
-        latent-weight morphism is composed outside a scan.
+        If a network's shape cannot be read off its declaration, a
+        latent-weight morphism is composed outside a scan, or a draw
+        through a latent-weight kernel does not name its inputs.
     """
     layout = latent_weight_layout(module, heads)
     if not layout:
         return module
     _refuse_composite_uses(module, latent_morphisms(module))
+    _refuse_unnamed_kernel_inputs(module, latent_morphisms(module))
     declared = {
         name
         for statement in module.statements
         if isinstance(statement, ObjectDecl)
         for name in statement.names
     }
-    if any(f"{name}__w0_rows" in declared for name in layout):
+    if any(f"{target_identifier(name)}__w0_rows" in declared for name in layout):
         return module
     morphisms = latent_morphisms(module)
     lines: list[str] = []
@@ -582,7 +789,8 @@ def expand_latent_weights(module: Module, heads: Mapping[str, int]) -> Module:
         scale = prior_scale(morphisms[name])
         text: list[str] = []
         for index, (weight, bias, rows, cols) in enumerate(layers):
-            row_axis, col_axis = f"{name}__w{index}_rows", f"{name}__w{index}_cols"
+            stem = target_identifier(name)
+            row_axis, col_axis = f"{stem}__w{index}_rows", f"{stem}__w{index}_cols"
             lines.append(f"object {row_axis} : FinSet {rows}")
             lines.append(f"object {col_axis} : FinSet {cols}")
             text.append(
@@ -593,7 +801,7 @@ def expand_latent_weights(module: Module, heads: Mapping[str, int]) -> Module:
                 f"    let {bias} <- sample Normal(loc=0.0, scale={scale!r}) [over={row_axis}]"
             )
         steps_text[name] = text
-    first_axis = f"{next(iter(layout))}__w0_rows"
+    first_axis = f"{target_identifier(next(iter(layout)))}__w0_rows"
     body = [line for name in layout for line in steps_text[name]]
     first_site = layout[next(iter(layout))][0][0]
     # A carrier program for the generated steps: it is read for its
@@ -617,7 +825,7 @@ def expand_latent_weights(module: Module, heads: Mapping[str, int]) -> Module:
         by_morphism[name] = list(program.draws[cursor : cursor + count])
         cursor += count
     graph = _references(module)
-    statements: list[object] = []
+    statements: list[Statement] = []
     inserted_objects = False
     for statement in module.statements:
         if isinstance(statement, ProgramDecl) and not inserted_objects:

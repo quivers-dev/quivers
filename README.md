@@ -27,13 +27,13 @@
 ---
 
 Quivers is a Python library for constructing and fitting models from typed,
-composable components. It provides weighted relations, Markov kernels, and
+composable components. It provides weighted relations, [Markov kernels](https://en.wikipedia.org/wiki/Markov_kernel), and
 probabilistic programs backed by PyTorch tensors and automatic differentiation.
 The Python API exposes these components directly, while QVR, its typed
 functional probabilistic programming language, lets you describe models in
 source files that can be checked, executed, and translated to other languages.
 
-The library draws on category theory: components have explicit input and output
+The library draws on [category theory](https://ncatlab.org/nlab/show/category): components have explicit input and output
 types, and composition connects compatible components. A choice of algebra
 specifies how weights combine, supporting probabilistic, Boolean, fuzzy, and
 optimization-based interpretations. Applications include Bayesian regression,
@@ -113,7 +113,7 @@ For instance, save this Bayesian linear regression as `regression.qvr`:
 ```R
 object Item : FinSet 100
 
-program regression(x : Tensor[Real]([Item]), y : Tensor[Real]([Item])) : Item -> Item
+program regression(x : Real[Fin Item], y : Real[Fin Item]) : Item -> Item
     let sigma  <- sample HalfNormal(scale=1.0)
     let beta_0 <- sample Normal(loc=0.0, scale=5.0)
     let beta_1 <- sample Normal(loc=0.0, scale=2.0)
@@ -148,14 +148,15 @@ Here `data` maps `x` and `y` to floating tensors. To infer the row count, replac
 `FinSet 100` with `FinSet _`. Typed parameters in the program header state the
 input contract; `observe` identifies the response. Static parameters go in
 brackets before the runtime value parameters, as in
-`program model[Row : FinSet](x : Tensor[Real]([Row])) : Row -> Out`.
+`program model[Row : FinSet](x : Real[Fin Row]) : Row -> Out`.
 The [parameter reference](https://quivers.dev/reference/qvr/#parameter-telescopes)
 explains this convention across computations, programs, and indexed types. The
 [checked fitting tutorial](https://quivers.dev/tutorials/qvr/00-model-interface/)
 gives an executable example and shows input errors before inference.
 
 The [end-to-end quickstart](https://quivers.dev/getting-started/quickstart/)
-shows how to pass data, fit this model, and summarize its posterior. For
+lays out a package of two modules, tests it, and fits a model to pinned data
+with a reproducible experiment. For
 regression from a dataframe, the
 [formula interface](https://quivers.dev/guides/analysis-data-and-formulas/)
 provides an alternative to writing QVR by hand.

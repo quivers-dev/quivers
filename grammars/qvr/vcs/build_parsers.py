@@ -72,6 +72,35 @@ def _materialise_tag(tag: str, dest: Path) -> None:
     )
 
 
+HEAD_SNAPSHOT_IGNORE = (
+    "vcs",
+    "__pycache__",
+    "node_modules",
+    "build",
+    "target",
+    "*.dylib",
+    "*.so",
+    "*.dll",
+    "*.wasm",
+)
+"""Working-tree entries of ``grammars/qvr`` that never enter a snapshot."""
+
+
+def copy_working_grammar(dest: Path) -> None:
+    """Copy the working-tree grammar directory into a fresh ``dest``.
+
+    Parameters
+    ----------
+    dest : Path
+        The snapshot source directory; it must not exist yet.
+    """
+    shutil.copytree(
+        _REPO_ROOT / "grammars" / "qvr",
+        dest,
+        ignore=shutil.ignore_patterns(*HEAD_SNAPSHOT_IGNORE),
+    )
+
+
 def _generate_parser(grammar_dir: Path) -> None:
     """Run ``tree-sitter generate`` inside ``grammar_dir``.
 
@@ -185,13 +214,7 @@ def main(argv: list[str] | None = None) -> int:
     head_dir = _PARSERS_DIR / "HEAD" / "source"
     if head_dir.exists():
         shutil.rmtree(head_dir)
-    head_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(
-        _REPO_ROOT / "grammars" / "qvr",
-        head_dir,
-        dirs_exist_ok=True,
-        ignore=shutil.ignore_patterns("vcs", "__pycache__", "*.dylib", "*.so", "*.dll"),
-    )
+    copy_working_grammar(head_dir)
     _generate_parser(head_dir)
     head_out = _PARSERS_DIR / "HEAD" / f"qvr{_LIB_EXT}"
     _compile_parser(head_dir, head_out)

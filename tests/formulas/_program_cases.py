@@ -42,7 +42,7 @@ AROUND_ROWS = """object Trial : FinSet 6
 object Res : FinSet 3
 object Val : Real 1
 
-program around_rows(trial_idx : Tensor[Int]([Trial])) : Trial -> Val
+program around_rows(trial_idx : Int[Fin Trial]) : Trial -> Val
     let res_logits <- sample Normal(loc=0.0, scale=1.0) [over=Res]
     let noise <- sample Beta(concentration1=1.0, concentration0=20.0)
     let res_probs = softmax(res_logits)
@@ -71,7 +71,7 @@ MIX2 = """object Trial : FinSet 6
 object Cls : FinSet 2
 object Val : Real 1
 
-program mix2(trial_idx : Tensor[Int]([Trial])) : Trial -> Val
+program mix2(trial_idx : Int[Fin Trial]) : Trial -> Val
     let logits <- sample Normal(loc=0.0, scale=1.0) [over=Cls]
     let centers <- sample Normal(loc=0.0, scale=2.0) [over=Cls]
     let sigma <- sample HalfNormal(scale=1.0)
@@ -115,7 +115,7 @@ SIMPLEX = """object Trial : FinSet 6
 object Res : FinSet 3
 object Val : Real 1
 
-program simplex(trial_idx : Tensor[Int]([Trial])) : Trial -> Val
+program simplex(trial_idx : Int[Fin Trial]) : Trial -> Val
     let weights <- sample Dirichlet(concentration=[1.0, 1.0, 1.0]) [over=Res]
     let sigma <- sample HalfNormal(scale=1.0)
     marginalize r : Res <- Categorical(probs=weights) [over=Trial, reduction=logsumexp]

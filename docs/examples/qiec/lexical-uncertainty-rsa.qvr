@@ -67,16 +67,16 @@ define interpret[e : Evidence](response : Interpretation(e), p_all : Real, p_not
             let world <- perform random.sample[Int](site("interpretation"), listener)
             return world
 
-define literal_listener(meaning : Tensor[Real]([2]), world_prior : Tensor[Real]([2])) : Tensor[Real]([2]) !{} =
+define literal_listener(meaning : Real[Fin 2], world_prior : Real[Fin 2]) : Real[Fin 2] !{} =
     let masses = map([0, 1], world -> meaning[world] * world_prior[world])
     let normalizer = fold(masses, 0.0, total -> mass -> total + mass)
     return map(masses, mass -> mass / normalizer)
 
-define utterance_utility(listeners : Tensor[Real]([3, 2]), costs : Tensor[Real]([3]), world : Int, utterance : Int, alpha : Real) : Real !{} =
+define utterance_utility(listeners : Real[Fin 3, Fin 2], costs : Real[Fin 3], world : Int, utterance : Int, alpha : Real) : Real !{} =
     let listener = listeners[utterance]
     return alpha * (log(listener[world]) - costs[utterance])
 
-define speaker_at_world(listeners : Tensor[Real]([3, 2]), costs : Tensor[Real]([3]), world : Int, alpha : Real) : Tensor[Real]([3]) !{} =
+define speaker_at_world(listeners : Real[Fin 3, Fin 2], costs : Real[Fin 3], world : Int, alpha : Real) : Real[Fin 3] !{} =
     let utilities <- traverse(
         [0, 1, 2],
         utterance -> utterance_utility(listeners, costs, world, utterance, alpha),
@@ -84,22 +84,22 @@ define speaker_at_world(listeners : Tensor[Real]([3, 2]), costs : Tensor[Real]([
     let log_normalizer = logsumexp_over(utilities, utility -> utility)
     return map(utilities, utility -> exp(utility - log_normalizer))
 
-define pragmatic_speaker(some_meaning : Tensor[Real]([2]), all_meaning : Tensor[Real]([2]), world_prior : Tensor[Real]([2]), alpha : Real) : Tensor[Real]([2, 3]) !{} =
+define pragmatic_speaker(some_meaning : Real[Fin 2], all_meaning : Real[Fin 2], world_prior : Real[Fin 2], alpha : Real) : Real[Fin 2, Fin 3] !{} =
     let meanings = [some_meaning, all_meaning, [1.0, 1.0]]
     let costs = [1.0, 1.0, 5.0]
     let listeners <- traverse(meanings, meaning -> literal_listener(meaning, world_prior))
     let speaker <- traverse([0, 1], world -> speaker_at_world(listeners, costs, world, alpha))
     return speaker
 
-define some_probability(speaker : Tensor[Real]([2, 3]), world : Int) : Real !{} =
+define some_probability(speaker : Real[Fin 2, Fin 3], world : Int) : Real !{} =
     let utterance_distribution = speaker[world]
     return utterance_distribution[0]
 
-define some_probabilities(speaker : Tensor[Real]([2, 3])) : Tensor[Real]([2]) !{} =
+define some_probabilities(speaker : Real[Fin 2, Fin 3]) : Real[Fin 2] !{} =
     let probabilities <- traverse([0, 1], world -> some_probability(speaker, world))
     return probabilities
 
-define lexical_speakers(alpha : Real, epsilon : Real) : Tensor[Real]([3, 2]) !{} =
+define lexical_speakers(alpha : Real, epsilon : Real) : Real[Fin 3, Fin 2] !{} =
     let world_prior = [0.5, 0.5]
     let all_meaning = [1.0, epsilon]
     let some_meanings = [[1.0, 1.0], [epsilon, 1.0], [1.0, epsilon]]
@@ -110,7 +110,7 @@ define lexical_speakers(alpha : Real, epsilon : Real) : Tensor[Real]([3, 2]) !{}
     let probabilities <- traverse(speakers, speaker -> some_probabilities(speaker))
     return probabilities
 
-define lexical_listener(alpha : Real, epsilon : Real) : Tensor[Real]([2]) !{} =
+define lexical_listener(alpha : Real, epsilon : Real) : Real[Fin 2] !{} =
     let speakers <- lexical_speakers(alpha, epsilon)
     let likelihoods = map(
         [0, 1],
@@ -124,7 +124,7 @@ define lexical_listener(alpha : Real, epsilon : Real) : Tensor[Real]([2]) !{} =
     let normalizer = fold(masses, 0.0, total -> mass -> total + mass)
     return map(masses, mass -> mass / normalizer)
 
-define state_likelihood(speakers : Tensor[Real]([3, 2]), lexicon_index : Tensor[Int]([6]), world_index : Tensor[Int]([6]), state : Int) : Real !{} =
+define state_likelihood(speakers : Real[Fin 3, Fin 2], lexicon_index : Int[Fin 6], world_index : Int[Fin 6], state : Int) : Real !{} =
     let speaker = speakers[lexicon_index[state]]
     return speaker[world_index[state]]
 
@@ -141,7 +141,7 @@ program lexical_uncertainty_rsa : Event -> Posterior
     let p_not_all = posterior[1]
     let choice = int(listener_choice)
     let response <- interpret[Answered](
-        construct Chose(choice) as Interpretation(Answered),
+        (Chose(choice) : Interpretation(Answered)),
         p_all,
         p_not_all,
     )

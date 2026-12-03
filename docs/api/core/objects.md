@@ -3,7 +3,7 @@
 An object names [what a tensor axis ranges over](../../getting-started/concepts.md#1-an-object-names-the-possible-values),
 so a set of three users and a set of three items have the same size and different meanings. The
 module defines finite and enumerated sets, [products and coproducts](../../guides/core.md#productset-and-coproductset)
-(tuples and tagged alternatives) [@maclane1998categories], free monoids, and `FreeResiduated`, the
+(tuples and tagged alternatives) [@maclane1998categories], [free monoids](https://en.wikipedia.org/wiki/Free_monoid), and `FreeResiduated`, the
 categorial (Lambek) types built from a set of atoms with `/`, `\`, and `*` up to a fixed depth
 [@lambek1958mathematics]. Finite objects index tensor axes. A `StringSet` ranges over all
 finite strings on its alphabet. Its `bounded` method returns a `FreeMonoid` after checking

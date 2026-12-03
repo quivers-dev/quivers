@@ -21,21 +21,21 @@ W = [1.0, 2.0]
 CASES: dict[str, tuple[str, str, list[float] | list[list[float]] | float]] = {
     "map returning numbers": (
         "    let d = map(w, x -> x * 2.0)\n    return d",
-        "Tensor[Real]([2])",
+        "Real[Fin 2]",
         [2.0, 4.0],
     ),
     "map returning vectors": (
         "    let t = factor a : A, b : A in w[a] * w[b]\n"
         "    let d = map(t, row -> row * 2.0)\n"
         "    return d",
-        "Tensor[Real]([2, 2])",
+        "Real[Fin 2, Fin 2]",
         [[2.0, 4.0], [4.0, 8.0]],
     ),
     "map of a map": (
         "    let t = factor a : A, b : A in w[a] * w[b]\n"
         "    let d = map(t, row -> map(row, x -> x + 1.0))\n"
         "    return d",
-        "Tensor[Real]([2, 2])",
+        "Real[Fin 2, Fin 2]",
         [[2.0, 3.0], [3.0, 5.0]],
     ),
     "map feeding a reduction": (
@@ -47,7 +47,7 @@ CASES: dict[str, tuple[str, str, list[float] | list[list[float]] | float]] = {
         "    let t = factor a : A, b : A in w[a] * w[b]\n"
         "    let d = map(t, row -> sum(row))\n"
         "    return d",
-        "Tensor[Real]([2])",
+        "Real[Fin 2]",
         [3.0, 6.0],
     ),
 }

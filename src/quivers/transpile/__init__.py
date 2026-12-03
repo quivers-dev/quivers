@@ -54,6 +54,12 @@ if TYPE_CHECKING:
         available_targets,
         transpile,
     )
+    from quivers.transpile.axis_layout import (
+        IndexMap,
+        IndexedAxis,
+        IndexedParameter,
+        index_map,
+    )
     from quivers.transpile._pipeline import (
         EmitPretty,
         parser_registry,
@@ -233,6 +239,7 @@ if TYPE_CHECKING:
         IRQiecNamedComputation,
         IRQiecNamedEffectInstance,
         IRQiecNatSort,
+        IRQiecMask,
         IRQiecNewInstance,
         IRQiecNullLiteral,
         IRQiecObstacle,
@@ -303,6 +310,10 @@ if TYPE_CHECKING:
 # family metadata) while it initializes, so importing them here would
 # close a cycle.
 _LAZY_EXPORTS: dict[str, str] = {
+    "IndexMap": "quivers.transpile.axis_layout",
+    "IndexedAxis": "quivers.transpile.axis_layout",
+    "IndexedParameter": "quivers.transpile.axis_layout",
+    "index_map": "quivers.transpile.axis_layout",
     "Backend": "quivers.transpile._support",
     "BackendRenderer": "quivers.transpile.renderer_registry",
     "CSBoolean": "quivers.transpile.ir",
@@ -420,6 +431,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "IRQiecNamedComputation": "quivers.transpile.qiec_ir",
     "IRQiecNamedEffectInstance": "quivers.transpile.qiec_ir",
     "IRQiecNatSort": "quivers.transpile.qiec_ir",
+    "IRQiecMask": "quivers.transpile.qiec_ir",
     "IRQiecNewInstance": "quivers.transpile.qiec_ir",
     "IRQiecNullLiteral": "quivers.transpile.qiec_ir",
     "IRQiecObstacle": "quivers.transpile.qiec_ir",
@@ -692,6 +704,7 @@ __all__ = [
     "IRQiecNamedComputation",
     "IRQiecNamedEffectInstance",
     "IRQiecNatSort",
+    "IRQiecMask",
     "IRQiecNewInstance",
     "IRQiecNullLiteral",
     "IRQiecObstacle",
@@ -766,6 +779,10 @@ __all__ = [
     "affine_domain_width",
     "analyze_qiec_capabilities",
     "available_targets",
+    "IndexMap",
+    "IndexedAxis",
+    "IndexedParameter",
+    "index_map",
     "bridge_source",
     "can_spell",
     "capabilities_for_target",

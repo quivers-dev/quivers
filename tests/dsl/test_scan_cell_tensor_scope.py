@@ -61,6 +61,8 @@ MEANS = {
     ),
 }
 
+LABELS = {"scalar": "w", "vector": "b", "matrix": "W", "host matrix": "M"}
+
 CELLS = {
     "sample": """
     let s <- sample Normal(loc=m, scale=0.5)
@@ -85,7 +87,7 @@ def _source(binding: str, position: str) -> str:
         + "\ndefine run_all = scan(cell)\n\n"
         + "program model : In -> State\n"
         + declaration
-        + "    let h <- apply run_all\n    return h\n\nexport model\n"
+        + f"    let h <- apply run_all [{LABELS[binding]}]\n    return h\n\nexport model\n"
     )
 
 
@@ -251,7 +253,7 @@ define run_all = scan(cell)
 
 program model : In -> St
     let b : Hid <- sample Normal(loc=0.0, scale=1.0)
-    let h <- apply run_all
+    let h <- apply run_all [b]
     return h
 
 export model

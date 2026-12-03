@@ -44,7 +44,7 @@ SOURCE = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Mix : Token -> Token [semiring=LogProb, start=S]
+deduction Mix : Token -> Token [start=S]
     atoms span, A, B, D, S, same, lex
     rule combine : span(I, K, Left, lex), span(K, J, D, lex) |- span(I, J, S, same) #[weight=mass]
     rule repeated : span(I, K, A, lex), span(K, J, D, lex) |- span(I, J, S, same)
@@ -53,8 +53,8 @@ deduction Mix : Token -> Token [semiring=LogProb, start=S]
         "x" : B = lex #[learnable]
         "y" : D = lex
 
-define mass(i : Int, k : Int, left : Mix__Item, j : Int) : LogWeight !{} =
-    let is_a <- Mix__eq(left, construct Mix__A() as Mix__Item)
+define mass(i : Int, k : Int, left : Mix.Item, j : Int) : LogWeight !{} =
+    let is_a <- Mix.eq(left, (Mix.A() : Mix.Item))
     if k == 1 then
         if is_a then
             return weight(log(0.2))
@@ -73,12 +73,12 @@ program fit : Token -> Result
 CHART = """\
 object Term : FinSet 2
 
-deduction Agree : Term -> Term [semiring=LogProb, start=Goal]
+deduction Agree : Term -> Term [start=Goal]
     atoms P, Q, A, B, Goal
     rule combine : P(X), Q(X) |- Goal #[weight=mass]
 
-define mass(x : Agree__Item) : LogWeight !{} =
-    let is_a <- Agree__eq(x, construct Agree__A() as Agree__Item)
+define mass(x : Agree.Item) : LogWeight !{} =
+    let is_a <- Agree.eq(x, (Agree.A() : Agree.Item))
     if is_a then
         return weight(log(0.5))
     else
@@ -150,7 +150,7 @@ def test_chart_rule_weight_is_constant_within_each_grounded_join() -> None:
     expected = (0.5 * p1 * qa + 0.5 * p2 * qa + 0.25 * pb * qb).log()
     assert any(
         event.event == "call.entered"
-        and event.detail["computation"].startswith("Agree__chart_")
+        and event.detail["computation"].startswith("Agree.chart_")
         for event in result.result.trace
     )
     torch.testing.assert_close(result.weight, expected)
@@ -193,7 +193,7 @@ def test_invalid_log_domain_result_refuses_at_application(invalid) -> None:
         SOURCE.replace("weight=mass", "weight=absent"),
         SOURCE.replace("j : Int) : LogWeight !{}", "j : Int) : Real !{}"),
         SOURCE.replace("define mass(", "define mass[n : Nat]("),
-        SOURCE.replace("k : Int, left : Mix__Item", "left : Mix__Item, k : Int"),
+        SOURCE.replace("k : Int, left : Mix.Item", "left : Mix.Item, k : Int"),
     ],
 )
 def test_weight_operation_has_one_exact_closed_signature(source) -> None:
@@ -216,9 +216,9 @@ def test_equal_shape_weight_fields_keep_their_deduction_identity() -> None:
     source = (
         SOURCE[:end]
         + other
-        + SOURCE[end:].replace("left : Mix__Item", "left : Other__Item")
+        + SOURCE[end:].replace("left : Mix.Item", "left : Other.Item")
     )
-    with pytest.raises(QiecDiagnosticError, match="Left: Mix__Item"):
+    with pytest.raises(QiecDiagnosticError, match="Left: Mix.Item"):
         load_source(source)
 
 
@@ -263,7 +263,14 @@ define intercepted(value : LogWeight) : LogWeight !{} =
             SOURCE.replace("S, same)\n", "S, same) #[parent=combine]\n"),
             "cannot inherit",
         ),
-        (SOURCE.replace("semiring=LogProb", "semiring=Viterbi"), "requires LogProb"),
+        (
+            "import std.semiring\n\n"
+            + SOURCE.replace(
+                "deduction Mix : Token",
+                "deduction Mix[S = std.semiring.Viterbi] : Token",
+            ),
+            "requires LogProb",
+        ),
     ],
 )
 def test_weight_policies_do_not_mix(source, reason) -> None:
@@ -271,7 +278,7 @@ def test_weight_policies_do_not_mix(source, reason) -> None:
         load_source(source)
 
 
-def test_presentation_keeps_weight_requirement_without_legacy_parameter(
+def test_presentation_keeps_the_computed_weight_and_the_agenda_runs_it(
     compiled,
 ) -> None:
     deduction = compiled.deductions["Mix"]
@@ -286,8 +293,18 @@ def test_presentation_keeps_weight_requirement_without_legacy_parameter(
         "lex_weight_1",
     }
 
-    with pytest.raises(ValueError, match="require checked QVR execution"):
-        deduction.run(("x", "y"))
+    # The agenda evaluates the computation on each firing: the split at one
+    # gives combine(A) 0.2, combine(B) 0.6, and repeated(A) one.
+    parameters = dict(deduction.modules["_axiom_module"].named_parameters())
+    weights = torch.tensor([-0.4, 0.25])
+    with torch.no_grad():
+        for parameter, value in zip(parameters.values(), weights, strict=True):
+            parameter.fill_(value)
+    a, b = weights.exp().unbind()
+    goal = deduction(["x", "y"]).goal_weight()
+    torch.testing.assert_close(goal, (0.2 * a + 0.6 * b + a).log())
+    (gradient,) = torch.autograd.grad(goal, [parameters["lex_weight_0"]])
+    torch.testing.assert_close(gradient, (1.2 * a / (0.2 * a + 0.6 * b + a)))
     module = compiled.qiec
     missing = module.with_(
         computations=tuple(item for item in module.computations if item.name != "mass")
@@ -382,7 +399,7 @@ def test_optimized_source_queries_refuse_binding_dependent_weights(
 def test_external_target_refuses_only_reached_native_deduction() -> None:
     with pytest.raises(UnsupportedConstruct, match="Stan has no runtime") as error:
         transpile(parse(SOURCE + "\nexport fit\n"), target="stan")
-    assert error.value.kinds == ["qiec:capability:search:Mix__run"]
+    assert error.value.kinds == ["qiec:capability:search:Mix.run"]
 
     independent = parse(
         SOURCE

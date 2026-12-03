@@ -1,0 +1,21 @@
+# The readouts the experiments use.
+
+import discourse as D
+
+export handler event for D.Readout : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    respond(t : Bool) resumes 1 =>
+        if t then
+            resume(1.0)
+        else
+            resume(0.0)
+
+export handler slider for D.Readout : Real -> Real [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    respond(t : Bool) resumes 1 =>
+        if t then
+            resume(0.9)
+        else
+            resume(0.1)

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from quivers.qiec.elimination import first_order_module
 from quivers.dsl.ast_nodes import (
     CallStep,
     DrawArg,
@@ -925,6 +926,7 @@ class CallLowering:
         occupied: set[str],
     ) -> None:
         self.program = program
+        module = first_order_module(module)
         self.module = module
         self.families = {
             **FAMILIES,

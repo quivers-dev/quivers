@@ -4,16 +4,22 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 
-function extension(settings = {}, files = [], env = {}) {
+function extension(settings = {}, files = [], env = {}, activePath) {
   const clients = [];
   let listener;
   const vscode = {
     workspace: {
-      workspaceFolders: [{ uri: { fsPath: "/project" } }],
+      workspaceFolders: [{ uri: { fsPath: "/project" } }, { uri: { fsPath: "/other" } }],
+      getWorkspaceFolder: ({ fsPath }) => vscode.workspace.workspaceFolders.find(
+        ({ uri }) => fsPath.startsWith(uri.fsPath + "/")
+      ),
       getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }),
       onDidChangeConfiguration: (handler) => { listener = handler; return { dispose() {} }; },
     },
-    window: { showErrorMessage: (text) => { throw new Error(text); } },
+    window: {
+      activeTextEditor: activePath && { document: { languageId: "qvr", uri: { scheme: "file", fsPath: activePath } } },
+      showErrorMessage: (text) => { throw new Error(text); },
+    },
   };
   class LanguageClient {
     constructor(id, name, server, options) { Object.assign(this, {server, options, stops: 0}); clients.push(this); }
@@ -22,8 +28,9 @@ function extension(settings = {}, files = [], env = {}) {
   }
   const exports = {};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../out/extension.js"), "utf8"), {
-    exports, process: { env }, require: (name) => ({
+    exports, process: { env, platform: "linux" }, require: (name) => ({
       fs: { existsSync: (name) => files.includes(name) }, path, vscode,
+      os: { homedir: () => "/user" },
       "vscode-languageclient/node": { LanguageClient, TransportKind: { stdio: 0 } },
     })[name],
   });
@@ -34,6 +41,17 @@ test("unset server setting discovers project and active environments", () => {
   assert.equal(extension({}, ["/project/.venv/bin/qvr-lsp"]).resolveServerCommand(), "/project/.venv/bin/qvr-lsp");
   assert.equal(extension({}, ["/active/Scripts/qvr-lsp.exe"], {VIRTUAL_ENV: "/active"}).resolveServerCommand(), "/active/Scripts/qvr-lsp.exe");
   assert.equal(extension().resolveServerCommand(), "qvr-lsp");
+});
+test("the active QVR worktree's venv takes precedence in a multi-root window", () => {
+  const activePath = "/other/.worktrees/branch/docs/example.qvr";
+  const servers = ["/project/.venv/bin/qvr-lsp", "/other/.worktrees/branch/.venv/bin/qvr-lsp"];
+  assert.equal(extension({}, servers, {}, activePath).resolveServerCommand(), servers[1]);
+  assert.equal(extension({"lsp.path": "${workspaceFolder}/local/qvr-lsp"}, servers, {}, activePath).resolveServerCommand(), "/other/local/qvr-lsp");
+});
+test("desktop launches discover installed user tools with a minimal PATH", () => {
+  const installed = "/user/.local/bin/qvr-lsp";
+  assert.equal(extension({}, [installed], {PATH: "/usr/bin:/bin"}).resolveServerCommand(), installed);
+  assert.equal(extension({}, [installed, "/custom/bin/qvr-lsp"], {PATH: "/custom/bin"}).resolveServerCommand(), "/custom/bin/qvr-lsp");
 });
 test("explicit server commands and workspace paths are honored", () => {
   assert.equal(extension({"lsp.path": "custom-qvr"}).resolveServerCommand(), "custom-qvr");

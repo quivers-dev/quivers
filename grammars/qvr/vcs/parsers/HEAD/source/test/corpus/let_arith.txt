@@ -136,9 +136,7 @@ loss meth
   (loss_decl
     (identifier)
     (let_binop
-      (let_method_call
-        (let_var
-          (identifier))
+      (let_call
         (identifier)
         (let_literal
           (integer)))

@@ -139,7 +139,7 @@ def test_stan_manifest_uses_supported_definitions_and_omits_the_unused_foreign_h
     plan = _program_plan(_STAN, "plain")
     receipt = _roundtrip(plan.target_helper_evidence("stan"))
     assert [(row.computation, row.stage) for row in receipt.helpers] == [
-        (scope["feedback_square"], "handler-discharge"),
+        (scope["feedback_square"], "evidence-passing"),
         (scope["entry"], "direct"),
     ]
     assert receipt.emission.artifact_digest == sha256(artifact).hexdigest()
@@ -212,7 +212,7 @@ def test_standalone_and_helperless_program_preserve_plain_receipt():
     expected = {item.name: item.id for item in plan.bundle.module.computations}
     receipt = _roundtrip(plan.target_helper_evidence("stan"))
     assert [(row.computation, row.stage) for row in receipt.helpers] == [
-        (expected["feedback_square"], "handler-discharge"),
+        (expected["feedback_square"], "evidence-passing"),
         (expected["entry"], "direct"),
     ]
     assert receipt.emission == plan.target_evidence("stan")

@@ -4,10 +4,9 @@ three principal compressible shapes: sequences, trees, and graphs.
 The stdlib shapes are defined directly in Python on top of the
 generic [`quivers.structural.Encoder`][quivers.structural.Encoder] and
 [`quivers.structural.Decoder`][quivers.structural.Decoder] runtimes so users can both
-import them as objects and inspect them. QVR's surface form for
-declaring these is unchanged: users write ``signature``,
-``encoder``, ``decoder`` blocks; the shapes module provides
-ready-made building blocks for the common cases.
+import them as objects and inspect them. QVR declares them with
+``syntax``, ``encoder``, and ``decoder`` blocks; the shapes module
+provides ready-made building blocks for the common cases.
 """
 
 from __future__ import annotations

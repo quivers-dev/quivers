@@ -14,10 +14,28 @@ from quivers.qiec.effects import (
     EffectRow,
     OperationDef,
     RowEntry,
+    RowSubstitution,
 )
 from quivers.qiec.evidence import BranchGiven, EqualityEvidence, Reflexivity
-from quivers.qiec.identifiers import StaticVariableId
+from quivers.qiec.identifiers import RowVariableId, StaticVariableId
+from quivers.qiec.rows import RowCombination, RowContainment, RowPredicate
 from quivers.qiec.terms import (
+    HoleValue,
+    Apply,
+    FieldProjection,
+    Lambda,
+    LetRec,
+    RecordConcat,
+    RecordFieldValue,
+    RecordRestriction,
+    RecordValue,
+    RecursiveBinding,
+    VariantBranch,
+    VariantCase,
+    VariantEmbed,
+    VariantInjection,
+    VariantRest,
+    VariantSplit,
     AttachmentRef,
     Bind,
     ApplyPure,
@@ -39,6 +57,7 @@ from quivers.qiec.terms import (
     LogDensity,
     LogMass,
     ConditionalValue,
+    Mask,
     NewInstance,
     Perform,
     PrimitiveApplication,
@@ -46,6 +65,7 @@ from quivers.qiec.terms import (
     Resume,
     WithTraceAddresses,
     Return,
+    ParameterName,
     SiteValue,
     TransportValue,
     TensorValue,
@@ -82,11 +102,15 @@ from quivers.qiec.types import (
     add_indices,
     IndexTerm,
     IndexVariable,
+    RecordType,
+    RowField,
     ShapeIndex,
     StaticArgument,
     TypeApplication,
     TypeExpr,
+    TypeRow,
     TypeVariable,
+    VariantType,
     check_static_arguments,
 )
 
@@ -97,7 +121,8 @@ class StaticSubstitution(QiecModel):
     Parameters
     ----------
     types
-        Bindings from type-variable names to types.
+        Bindings from type-variable names to types, and from row-variable
+        names to rows.
     indices
         Bindings from index-variable names to index terms.
     effects
@@ -107,9 +132,13 @@ class StaticSubstitution(QiecModel):
         Bindings by stable identity. The evaluator supplies these when a
         selected case branch reveals actual constructor arguments.
         Declaration instantiations leave this empty.
+    effect_rows
+        Bindings for the open tails of effect rows, which a call makes
+        when a function argument's row instantiates the row of a
+        function-typed parameter.
     """
 
-    types: tuple[tuple[str, TypeExpr], ...] = dx.field(
+    types: tuple[tuple[str, TypeExpr | TypeRow], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     indices: tuple[tuple[str, IndexTerm], ...] = dx.field(
@@ -120,6 +149,9 @@ class StaticSubstitution(QiecModel):
     )
     rigid: tuple[tuple[StaticVariableId, StaticArgument], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    effect_rows: RowSubstitution = dx.field(
+        default=RowSubstitution(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
     @dx.model_validator()
@@ -152,8 +184,8 @@ class StaticSubstitution(QiecModel):
         """
         return next((value for key, value in self.rigid if key == identity), None)
 
-    def type(self, name: str) -> TypeExpr | None:
-        """What a type binder of this name is bound to.
+    def type(self, name: str) -> TypeExpr | TypeRow | None:
+        """What a type or row binder of this name is bound to.
 
         Parameters
         ----------
@@ -162,9 +194,9 @@ class StaticSubstitution(QiecModel):
 
         Returns
         -------
-        TypeExpr or None
-            The bound type, or None when this substitution says nothing
-            about the name, in which case the variable stands.
+        TypeExpr or TypeRow or None
+            The bound type or row, or None when this substitution says
+            nothing about the name, in which case the variable stands.
         """
         return next((value for key, value in self.types if key == name), None)
 
@@ -353,7 +385,10 @@ def substitute_type(type_: TypeExpr, substitution: StaticSubstitution) -> TypeEx
         If the expression is of an unknown class.
     """
     if isinstance(type_, TypeVariable) and type_.identity is None:
-        return substitution.type(type_.name) or type_
+        bound = substitution.type(type_.name)
+        if isinstance(bound, TypeRow):
+            raise TypeError(f"row variable {type_.name!r} stands where a type is")
+        return bound or type_
     if isinstance(type_, TypeVariable):
         return cast(TypeExpr | None, substitution.at_identity(type_.identity)) or type_
     if isinstance(type_, TypeApplication):
@@ -367,7 +402,12 @@ def substitute_type(type_: TypeExpr, substitution: StaticSubstitution) -> TypeEx
         return FunctionType(
             parameter=substitute_type(type_.parameter, substitution),
             result=substitute_type(type_.result, substitution),
+            effects=substitute_row(type_.effects, substitution),
         )
+    if isinstance(type_, RecordType):
+        return RecordType(row=substitute_type_row(type_.row, substitution))
+    if isinstance(type_, VariantType):
+        return VariantType(row=substitute_type_row(type_.row, substitution))
     if isinstance(type_, EqualityType):
         return EqualityType(
             kind=type_.kind,
@@ -375,6 +415,179 @@ def substitute_type(type_: TypeExpr, substitution: StaticSubstitution) -> TypeEx
             right=substitute_static(type_.right, substitution),
         )
     raise TypeError(f"unknown type term {type_!r}")
+
+
+def substitute_type_row(row: TypeRow, substitution: StaticSubstitution) -> TypeRow:
+    """Substitute into a row's types and instantiate its tail.
+
+    Parameters
+    ----------
+    row : TypeRow
+        The row to rewrite.
+    substitution : StaticSubstitution
+        The bindings to apply. A binding for the tail's name replaces the
+        tail by the entries and tail of the row it is bound to.
+
+    Returns
+    -------
+    TypeRow
+        The rewritten row.
+
+    Raises
+    ------
+    TypeError
+        If the tail is bound to something other than a row.
+    ValueError
+        If the tail's instantiation repeats a label the row names, which
+        the row's well-formedness says its tail lacks.
+    """
+    fields = tuple(
+        RowField(label=field.label, type=substitute_type(field.type, substitution))
+        for field in row.fields
+    )
+    tail = row.tail
+    if tail is None:
+        return TypeRow(fields=fields)
+    bound = (
+        substitution.type(tail.name)
+        if tail.identity is None
+        else substitution.at_identity(tail.identity)
+    )
+    if bound is None:
+        return TypeRow(fields=fields, tail=tail)
+    if isinstance(bound, TypeVariable):
+        return TypeRow(fields=fields, tail=bound)
+    if not isinstance(bound, TypeRow):
+        raise TypeError(f"row variable {tail.name!r} is bound to a non-row")
+    return TypeRow(fields=(*fields, *bound.fields), tail=bound.tail)
+
+
+def substitute_predicate(
+    predicate: RowPredicate, substitution: StaticSubstitution
+) -> RowPredicate:
+    """Substitute into the rows a row predicate relates.
+
+    Parameters
+    ----------
+    predicate : RowPredicate
+        The predicate.
+    substitution : StaticSubstitution
+        The bindings to apply.
+
+    Returns
+    -------
+    RowPredicate
+        The predicate over the substituted rows.
+    """
+    if isinstance(predicate, RowContainment):
+        return RowContainment(
+            smaller=substitute_type_row(predicate.smaller, substitution),
+            larger=substitute_type_row(predicate.larger, substitution),
+        )
+    return RowCombination(
+        left=substitute_type_row(predicate.left, substitution),
+        right=substitute_type_row(predicate.right, substitution),
+        result=substitute_type_row(predicate.result, substitution),
+    )
+
+
+def _match_effect_row(
+    expected: EffectRow,
+    actual: EffectRow,
+    bindings: dict[RowVariableId, EffectRow],
+) -> None:
+    """Bind the tail of an expected row so that it becomes an actual row.
+
+    Parameters
+    ----------
+    expected : EffectRow
+        A row whose tail, if any, belongs to the callee's declaration.
+    actual : EffectRow
+        The row the argument has.
+    bindings : dict[RowVariableId, EffectRow]
+        Tail bindings made so far, extended in place.
+    """
+    if expected.tail is None:
+        return
+    explicit = {entry.instance for entry in expected.entries}
+    if not explicit <= {entry.instance for entry in actual.entries}:
+        return
+    remainder = EffectRow(
+        entries=tuple(
+            entry for entry in actual.entries if entry.instance not in explicit
+        ),
+        tail=actual.tail,
+    )
+    if remainder.tail is not None and remainder.tail.identity == expected.tail.identity:
+        return
+    bindings.setdefault(expected.tail.identity, remainder)
+
+
+def _match_rows_in(
+    expected: TypeExpr,
+    actual: TypeExpr,
+    bindings: dict[RowVariableId, EffectRow],
+) -> None:
+    """Collect tail bindings from the function types two types share.
+
+    Parameters
+    ----------
+    expected : TypeExpr
+        A parameter type of the callee.
+    actual : TypeExpr
+        The argument's type.
+    bindings : dict[RowVariableId, EffectRow]
+        Tail bindings made so far, extended in place.
+    """
+    if isinstance(expected, FunctionType) and isinstance(actual, FunctionType):
+        _match_effect_row(expected.effects, actual.effects, bindings)
+        _match_rows_in(expected.parameter, actual.parameter, bindings)
+        _match_rows_in(expected.result, actual.result, bindings)
+        return
+    if isinstance(expected, RecordType | VariantType) and isinstance(
+        actual, RecordType | VariantType
+    ):
+        for field in expected.row.fields:
+            other = actual.row.lookup(field.label)
+            if other is not None:
+                _match_rows_in(field.type, other, bindings)
+        return
+    if isinstance(expected, TypeApplication) and isinstance(actual, TypeApplication):
+        for left, right in zip(expected.arguments, actual.arguments, strict=False):
+            if isinstance(
+                left, TypeApplication | FunctionType | RecordType | VariantType
+            ) and isinstance(
+                right, TypeApplication | FunctionType | RecordType | VariantType
+            ):
+                _match_rows_in(left, right, bindings)
+
+
+def match_function_rows(
+    expected: tuple[TypeExpr, ...], actual: tuple[TypeExpr, ...]
+) -> RowSubstitution:
+    """The effect-row instantiation function arguments make at a call.
+
+    A parameter of type ``A -> B !{e | r}`` given a function whose row
+    is ``{e, s}`` instantiates ``r`` to ``{s}``, so a higher-order
+    computation performs the row of the function it is given.
+
+    Parameters
+    ----------
+    expected : tuple[TypeExpr, ...]
+        The callee's parameter types, at the call's static arguments.
+    actual : tuple[TypeExpr, ...]
+        The arguments' types.
+
+    Returns
+    -------
+    RowSubstitution
+        A binding for each open tail of a function-typed parameter whose
+        argument determines it; empty when there is none.
+    """
+    bindings: dict[RowVariableId, EffectRow] = {}
+    for parameter, argument in zip(expected, actual, strict=True):
+        _match_rows_in(parameter, argument, bindings)
+    return RowSubstitution(bindings=tuple(bindings.items()))
 
 
 def substitute_static(
@@ -407,6 +620,8 @@ def substitute_static(
         return substitution.at_identity(term.identity) or term
     if isinstance(term, EffectRef):
         return substitute_effect(term, substitution)
+    if isinstance(term, TypeRow):
+        return substitute_type_row(term, substitution)
     if isinstance(term, (IndexVariable, IndexConstructor, ShapeIndex)) or hasattr(
         term, "sort"
     ):
@@ -427,12 +642,11 @@ def substitute_row(row: EffectRow, substitution: StaticSubstitution) -> EffectRo
     Returns
     -------
     EffectRow
-        The row with each entry's interface rewritten. Instance
-        identities and the open tail are untouched: this substitutes
-        static arguments, and a row variable is solved by unification
-        rather than by this substitution.
+        The row with each entry's interface rewritten and, when the
+        substitution binds the open tail in its effect rows, the tail
+        resolved. Instance identities are untouched.
     """
-    return EffectRow(
+    rewritten = EffectRow(
         entries=tuple(
             RowEntry(
                 instance=entry.instance,
@@ -442,6 +656,9 @@ def substitute_row(row: EffectRow, substitution: StaticSubstitution) -> EffectRo
         ),
         tail=row.tail,
     )
+    if not substitution.effect_rows.bindings:
+        return rewritten
+    return substitution.effect_rows.apply(rewritten)
 
 
 def instantiate_operation(
@@ -747,12 +964,100 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
                 for axis in value.batch
             ),
         )
+    if isinstance(value, ParameterName):
+        return value
     if isinstance(value, SiteValue):
         return SiteValue(
             label=value.label,
             result_type=substitute_type(value.result_type, substitution),
         )
+    if isinstance(value, RecordValue):
+        return RecordValue(
+            fields=tuple(
+                RecordFieldValue(
+                    label=field.label, value=substitute_value(field.value, substitution)
+                )
+                for field in value.fields
+            ),
+            result_type=substitute_type(value.result_type, substitution),
+        )
+    if isinstance(value, FieldProjection):
+        return FieldProjection(
+            record=substitute_value(value.record, substitution),
+            label=value.label,
+            result_type=substitute_type(value.result_type, substitution),
+        )
+    if isinstance(value, RecordRestriction):
+        return RecordRestriction(
+            record=substitute_value(value.record, substitution),
+            result_type=substitute_type(value.result_type, substitution),
+        )
+    if isinstance(value, RecordConcat):
+        return RecordConcat(
+            left=substitute_value(value.left, substitution),
+            right=substitute_value(value.right, substitution),
+            result_type=substitute_type(value.result_type, substitution),
+        )
+    if isinstance(value, VariantInjection):
+        return VariantInjection(
+            label=value.label,
+            payload=substitute_value(value.payload, substitution),
+            result_type=substitute_type(value.result_type, substitution),
+        )
+    if isinstance(value, VariantEmbed):
+        return VariantEmbed(
+            variant=substitute_value(value.variant, substitution),
+            result_type=substitute_type(value.result_type, substitution),
+        )
+    if isinstance(value, Lambda):
+        return substitute_lambda(value, substitution)
+    if isinstance(value, HoleValue):
+        return value.with_(type=substitute_type(value.type, substitution))
     raise TypeError(f"unknown value term {value!r}")
+
+
+def substitute_local(local: Local, substitution: StaticSubstitution) -> Local:
+    """Substitute into a local's type.
+
+    Parameters
+    ----------
+    local : Local
+        The binder.
+    substitution : StaticSubstitution
+        The static bindings to apply.
+
+    Returns
+    -------
+    Local
+        The binder at its substituted type.
+    """
+    return Local(name=local.name, type=substitute_type(local.type, substitution))
+
+
+def substitute_lambda(function: Lambda, substitution: StaticSubstitution) -> Lambda:
+    """Substitute static arguments throughout a function value.
+
+    Parameters
+    ----------
+    function : Lambda
+        The function.
+    substitution : StaticSubstitution
+        The static bindings to apply.
+
+    Returns
+    -------
+    Lambda
+        The function with its parameter, body, and type substituted; its
+        code identity and origin are unchanged.
+    """
+    return Lambda(
+        code=function.code,
+        name=function.name,
+        parameter=substitute_local(function.parameter, substitution),
+        body=substitute_computation(function.body, substitution),
+        result_type=substitute_type(function.result_type, substitution),
+        origin=function.origin,
+    )
 
 
 def substitute_request(
@@ -842,12 +1147,18 @@ def substitute_computation(
             | WithTraceAddresses
             | Resume
             | NewInstance
-            | If,
+            | If
+            | Apply
+            | VariantCase
+            | VariantSplit
+            | LetRec
+            | Mask,
         )
         and not substitution.types
         and not substitution.indices
         and not substitution.effects
         and not substitution.rigid
+        and not substitution.effect_rows.bindings
     ):
         return computation
     if isinstance(computation, Return):
@@ -951,6 +1262,11 @@ def substitute_computation(
                 for argument in computation.arguments
             ),
         )
+    if isinstance(computation, Mask):
+        return Mask(
+            instance=computation.instance,
+            body=substitute_computation(computation.body, substitution),
+        )
     if isinstance(computation, NewInstance):
         return NewInstance(
             instance=computation.instance,
@@ -958,21 +1274,88 @@ def substitute_computation(
             body=substitute_computation(computation.body, substitution),
             origin=computation.origin,
         )
+    if isinstance(computation, Apply):
+        return Apply(
+            function=substitute_value(computation.function, substitution),
+            argument=substitute_value(computation.argument, substitution),
+            result_type=substitute_type(computation.result_type, substitution),
+            effects=substitute_row(computation.effects, substitution),
+            origin=computation.origin,
+        )
+    if isinstance(computation, VariantCase):
+        return VariantCase(
+            scrutinee=substitute_value(computation.scrutinee, substitution),
+            branches=tuple(
+                VariantBranch(
+                    label=branch.label,
+                    binder=substitute_local(branch.binder, substitution),
+                    body=substitute_computation(branch.body, substitution),
+                )
+                for branch in computation.branches
+            ),
+            result_type=substitute_type(computation.result_type, substitution),
+        )
+    if isinstance(computation, VariantSplit):
+        return VariantSplit(
+            scrutinee=substitute_value(computation.scrutinee, substitution),
+            left=_substitute_rest(computation.left, substitution),
+            right=_substitute_rest(computation.right, substitution),
+            result_type=substitute_type(computation.result_type, substitution),
+        )
+    if isinstance(computation, LetRec):
+        return LetRec(
+            bindings=tuple(
+                RecursiveBinding(
+                    binder=substitute_local(binding.binder, substitution),
+                    function=substitute_lambda(binding.function, substitution),
+                )
+                for binding in computation.bindings
+            ),
+            body=substitute_computation(computation.body, substitution),
+        )
     raise TypeError(f"unknown computation term {computation!r}")
+
+
+def _substitute_rest(
+    rest: VariantRest, substitution: StaticSubstitution
+) -> VariantRest:
+    """Substitute into a branch that receives a remaining variant.
+
+    Parameters
+    ----------
+    rest : VariantRest
+        The branch.
+    substitution : StaticSubstitution
+        The static bindings to apply.
+
+    Returns
+    -------
+    VariantRest
+        The branch with its binder and body substituted.
+    """
+    return VariantRest(
+        binder=substitute_local(rest.binder, substitution),
+        body=substitute_computation(rest.body, substitution),
+    )
 
 
 __all__ = [
     "StaticSubstitution",
     "instantiate_operation",
     "instantiate_telescope",
+    "match_function_rows",
     "substitute_computation",
     "substitute_effect",
     "substitute_evidence",
     "substitute_index",
+    "substitute_lambda",
+    "substitute_local",
     "substitute_plate",
+    "substitute_predicate",
     "substitute_request",
     "substitute_row",
     "substitute_static",
     "substitute_type",
+    "substitute_type_row",
     "substitute_value",
 ]

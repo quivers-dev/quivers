@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextvars import ContextVar
 from functools import cached_property
 from typing import cast
 
@@ -35,7 +36,10 @@ from quivers.qiec.effects import (
     OperationDef,
     RowEntry,
     render_instance,
+    elaborated_row,
     render_row,
+    restore_tunneled,
+    tunneled_instance,
 )
 from quivers.qiec.coverage import (
     BranchPattern,
@@ -43,6 +47,8 @@ from quivers.qiec.coverage import (
     Reachability,
     check_indexed_coverage,
     constructor_skolems,
+    equal_under,
+    given_equations,
     join_branch_rows,
     refine_branch,
 )
@@ -63,6 +69,8 @@ from quivers.qiec.identifiers import (
 )
 from quivers.qiec.substitution import (
     StaticSubstitution,
+    match_function_rows,
+    substitute_predicate,
     instantiate_operation,
     instantiate_telescope,
     substitute_effect,
@@ -71,6 +79,7 @@ from quivers.qiec.substitution import (
     substitute_type,
 )
 from quivers.qiec.kinds import (
+    DATA_ROW,
     NAT,
     TYPE,
     ContextSort,
@@ -84,8 +93,30 @@ from quivers.qiec.kinds import (
     TypeBinder,
     UserIndexSort,
 )
+from quivers.qiec.rows import (
+    EMPTY_ROW_THEORY,
+    RowCombination,
+    RowContainment,
+    RowPredicate,
+    RowTheory,
+    entails,
+    render_predicate,
+    render_type_row,
+)
 from quivers.qiec.terms import (
+    Apply,
     ApplyPure,
+    FieldProjection,
+    HoleValue,
+    Lambda,
+    LetRec,
+    RecordConcat,
+    RecordRestriction,
+    RecordValue,
+    VariantCase,
+    VariantEmbed,
+    VariantInjection,
+    VariantSplit,
     CallAddress,
     HandlerClauseAddress,
     HandlerReturnAddress,
@@ -95,6 +126,7 @@ from quivers.qiec.terms import (
     _INSTANCE_ADDRESS,
     _RETURN_ADDRESS,
     Resume,
+    Mask,
     NewInstance,
     Call,
     AttachmentRef,
@@ -115,6 +147,7 @@ from quivers.qiec.terms import (
     PrimitiveApplication,
     Projection,
     Return,
+    ParameterName,
     SiteValue,
     PlateShape,
     Gather,
@@ -136,6 +169,7 @@ from quivers.qiec.terms import (
     Value,
     Var,
 )
+from quivers.qiec.axes import FiniteAxisError, check_axes
 from quivers.qiec.canonical import (
     LOG_WEIGHT,
     SITE_CONSTRUCTOR,
@@ -149,6 +183,7 @@ from quivers.qiec.family_shapes import match_family_shapes
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.types import (
     IndexTerm,
+    RowField,
     BOOL,
     product_type,
     INT,
@@ -163,16 +198,33 @@ from quivers.qiec.types import (
     IndexSum,
     IndexLiteral,
     IndexVariable,
+    RecordType,
     ShapeIndex,
     StaticArgument,
     TypeApplication,
     TypeConstructorRef,
     TypeExpr,
+    TypeRow,
     TypeVariable,
+    VariantType,
     index_sort,
     render_static,
     static_kind,
 )
+
+
+type HoleObserver = Callable[[HoleValue, CheckContext], None]
+"""Receives each typed hole the checker meets, with the context it is in."""
+
+HOLE_OBSERVER: ContextVar[HoleObserver | None] = ContextVar(
+    "HOLE_OBSERVER", default=None
+)
+"""The observer of typed holes for checks in the current context, if any.
+
+A hole checks at its type without consulting the observer; the observer
+only learns where each hole is and what is in scope there, which is how
+[`hole_goals`][quivers.qiec.goals.hole_goals] reports goals.
+"""
 
 
 class KernelError(TypeError):
@@ -352,6 +404,13 @@ class ComputationSignature(QiecModel):
     parameters: tuple[TypeExpr, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     result: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     effects: EffectRow = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    predicates: tuple[RowPredicate, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    """The row predicates the computation assumes, over its row binders.
+
+    A call must entail each predicate at its static arguments.
+    """
 
 
 class _DistributionContracts(Mapping[str, DistributionFamily]):
@@ -435,6 +494,10 @@ class KernelRegistry(QiecModel):
     instance_names
         The source name of each lexical effect instance, for rendering
         rows in diagnostics.
+    elaborated
+        The instances whose higher-order requests elaboration replaces,
+        each with the row its elaborator introduces: a request to one
+        performs that row, which is what the request becomes.
     """
 
     distribution_families: tuple[DistributionFamily, ...] = dx.field(
@@ -465,6 +528,9 @@ class KernelRegistry(QiecModel):
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     instance_names: dict[EffectInstanceId, str] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    elaborated: dict[EffectInstanceId, EffectRow] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
@@ -551,6 +617,15 @@ class KernelRegistry(QiecModel):
         if isinstance(term, FunctionType):
             self._record_type_constructors(term.parameter)
             self._record_type_constructors(term.result)
+            for entry in term.effects.entries:
+                self._record_type_constructors(entry.effect)
+            return
+        if isinstance(term, RecordType | VariantType):
+            self._record_type_constructors(term.row)
+            return
+        if isinstance(term, TypeRow):
+            for field in term.fields:
+                self._record_type_constructors(field.type)
             return
         if isinstance(term, EqualityType):
             self._record_type_constructors(term.left)
@@ -615,6 +690,15 @@ class KernelRegistry(QiecModel):
         if isinstance(term, FunctionType):
             self._validate_effect_references(term.parameter, additional)
             self._validate_effect_references(term.result, additional)
+            for entry in term.effects.entries:
+                self._validate_effect_references(entry.effect, additional)
+            return
+        if isinstance(term, RecordType | VariantType):
+            self._validate_effect_references(term.row, additional)
+            return
+        if isinstance(term, TypeRow):
+            for field in term.fields:
+                self._validate_effect_references(field.type, additional)
             return
         if isinstance(term, EqualityType):
             self._validate_effect_references(term.left, additional)
@@ -670,6 +754,10 @@ class KernelRegistry(QiecModel):
         """
         check_type(type_, scope, registry=self)
         self._record_type_constructors(type_)
+        try:
+            check_axes(type_, self)
+        except FiniteAxisError as error:
+            raise KernelError(error.message, error.code) from error
 
     def validate_effect_row(self, row: EffectRow) -> None:
         """Validate all concrete interface applications in an effect row.
@@ -1068,6 +1156,9 @@ class KernelRegistry(QiecModel):
             self.validate_type(parameter, scope)
         self.validate_type(signature.result, scope)
         self.validate_effect_row(signature.effects)
+        for predicate in signature.predicates:
+            for row in _predicate_rows(predicate):
+                self.validate_static(row, scope)
         self.computations[signature.id] = signature
 
     def computation(self, computation: ComputationId) -> ComputationSignature:
@@ -1262,6 +1353,25 @@ class CheckContext(QiecModel):
     ``None`` everywhere else, which is what makes `resume` outside a
     clause a checker error rather than a term with no meaning.
     """
+    rows: RowTheory = dx.field(
+        default=EMPTY_ROW_THEORY, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    """The row predicates and absences the enclosing computation states."""
+
+    def with_rows(self, rows: RowTheory) -> CheckContext:
+        """Return this context under a theory of rows.
+
+        Parameters
+        ----------
+        rows : RowTheory
+            The row predicates and absences in force.
+
+        Returns
+        -------
+        CheckContext
+            The context, with its other bindings unchanged.
+        """
+        return self.with_(rows=rows)
 
     def extend(self, local: Local) -> CheckContext:
         """Return this context with one more value binding.
@@ -1290,6 +1400,7 @@ class CheckContext(QiecModel):
             static_scopes=self.static_scopes,
             static_variables=self.static_variables,
             resumption=self.resumption,
+            rows=self.rows,
         )
 
     def with_givens(self, givens: tuple[BranchGiven, ...]) -> CheckContext:
@@ -1311,6 +1422,7 @@ class CheckContext(QiecModel):
             static_scopes=self.static_scopes,
             static_variables=self.static_variables,
             resumption=self.resumption,
+            rows=self.rows,
         )
 
     def with_static_scope(
@@ -1350,6 +1462,7 @@ class CheckContext(QiecModel):
             static_scopes=(*self.static_scopes, scope),
             static_variables=(*self.static_variables, *variables),
             resumption=self.resumption,
+            rows=self.rows,
         )
 
     def with_resumption(self, resumption: ResumptionType) -> CheckContext:
@@ -1375,6 +1488,7 @@ class CheckContext(QiecModel):
             static_scopes=self.static_scopes,
             static_variables=self.static_variables,
             resumption=resumption,
+            rows=self.rows,
         )
 
     def local_type(self, name: str) -> TypeExpr | None:
@@ -1524,6 +1638,21 @@ def check_static(
     if isinstance(term, FunctionType):
         check_type(term.parameter, scope)
         check_type(term.result, scope)
+        for entry in term.effects.entries:
+            check_static(entry.effect, scope, registry=registry)
+        return
+    if isinstance(term, RecordType | VariantType):
+        check_static(term.row, scope, registry=registry)
+        return
+    if isinstance(term, TypeRow):
+        for field in term.fields:
+            check_type(field.type, scope, registry=registry)
+        if term.tail is not None:
+            check_static(term.tail, scope)
+            if term.tail.kind != DATA_ROW:
+                raise KernelError(
+                    f"the tail {term.tail.name!r} of a row must have kind Row"
+                )
         return
     if isinstance(term, EqualityType):
         check_static(term.left, scope)
@@ -1650,7 +1779,15 @@ def _check_binder_argument(
     if isinstance(binder, TypeBinder):
         if not isinstance(
             argument,
-            (TypeVariable, TypeApplication, FunctionType, EqualityType),
+            (
+                TypeVariable,
+                TypeApplication,
+                FunctionType,
+                EqualityType,
+                RecordType,
+                VariantType,
+                TypeRow,
+            ),
         ):
             raise KernelError(f"{subject} must be a type argument")
         try:
@@ -1815,7 +1952,7 @@ def _computation_static_scopes(computation: Computation) -> tuple[StaticScopeId,
             | Resume,
         ):
             continue
-        if isinstance(term, NewInstance | WithTraceAddresses):
+        if isinstance(term, NewInstance | WithTraceAddresses | Mask):
             pending.append(term.body)
         elif isinstance(term, Bind):
             pending.append(term.then)
@@ -1829,7 +1966,14 @@ def _computation_static_scopes(computation: Computation) -> tuple[StaticScopeId,
             for branch in reversed(term.branches):
                 pending.append(branch.body)
                 scopes.append(branch.scope)
-        else:
+        elif isinstance(term, VariantCase):
+            pending.extend(branch.body for branch in term.branches)
+        elif isinstance(term, VariantSplit):
+            pending.extend((term.left.body, term.right.body))
+        elif isinstance(term, LetRec):
+            pending.append(term.body)
+            pending.extend(binding.function.body for binding in term.bindings)
+        elif not isinstance(term, Apply):
             raise KernelError(f"unknown computation term {term!r}")
     return tuple(scopes)
 
@@ -1949,6 +2093,10 @@ def _checked_computation_type(
         effect mentions a rigid variable that does not survive out to
         this point.
     """
+    if registry.elaborated:
+        # A request to an elaborated instance, directly or through a call,
+        # becomes its elaboration, so it performs what that introduces.
+        effects = elaborated_row(effects, registry.elaborated)
     type_ = ComputationType(effects=effects, result=result)
     registry.validate_computation_type(type_)
     _check_static_variable_scope(result, context, subject="computation result type")
@@ -2042,7 +2190,7 @@ def _parameter_expectation(
             return None
     if parameter.rank == 0 and not axes:
         return f"a {element.constructor.name}"
-    return f"a Tensor[{element.constructor.name}] of rank {parameter.rank}" + (
+    return f"a {element.constructor.name} tensor of rank {parameter.rank}" + (
         ", or one whose leading dimensions follow the plate" if axes else ""
     )
 
@@ -2162,7 +2310,7 @@ def _plated_sample_type(
                 or len(shape[1]) != len(plate.batch) + family.event_rank
             ):
                 raise ValueError(
-                    f"family event requires a Tensor[{element_name}] of rank {family.event_rank}"
+                    f"family event requires a {element_name} tensor of rank {family.event_rank}"
                 ) from error
             natural = match_family_shapes(
                 signature, actual_shapes, tuple(shape[1][len(plate.batch) :])
@@ -2267,7 +2415,7 @@ def _infer_gather(
     -------
     TypeExpr
         The slice type for an ``Int`` index, or a tensor of slices shaped
-        like a ``Tensor[Int]`` index.
+        like an ``Int`` tensor index.
 
     Raises
     ------
@@ -2287,7 +2435,7 @@ def _infer_gather(
         index_shape = tensor_shape(index)
         if index_shape is None or index_shape[0] != INT:
             raise KernelError(
-                f"gather indexes with an Int or a Tensor[Int], not {index!r}",
+                f"gather indexes with an Int or an Int tensor, not {index!r}",
                 "qiec-primitive",
             )
         expected = tensor_type(element, (*index_shape[1], *rest))
@@ -2318,7 +2466,7 @@ def _infer_segment_sum(
     Returns
     -------
     TypeExpr
-        ``Tensor[LogWeight]([groups])``.
+        ``LogWeight[Fin groups]``.
 
     Raises
     ------
@@ -2338,7 +2486,7 @@ def _infer_segment_sum(
         or weights[1] != index[1]
     ):
         raise KernelError(
-            "a segment sum takes a Tensor[LogWeight] and a Tensor[Int] of one length",
+            "a segment sum takes a LogWeight tensor and an Int tensor of one length",
             "qiec-distribution",
         )
     expected = tensor_type(LOG_WEIGHT, (value.groups,))
@@ -2369,7 +2517,7 @@ def _infer_table_map(
     Returns
     -------
     TypeExpr
-        ``Tensor[Real]([rows])``, or ``Real`` for a one-column head.
+        ``Real[Fin rows]``, or ``Real`` for a one-column head.
 
     Raises
     ------
@@ -2381,7 +2529,7 @@ def _infer_table_map(
     table = tensor_shape(infer_value(value.table, registry, context))
     if table is None or table[0] != REAL or len(table[1]) != 2:
         raise KernelError(
-            "a table map's table is a Tensor[Real] of rank 2", "qiec-primitive"
+            "a table map's table is a Real tensor of rank 2", "qiec-primitive"
         )
     if infer_value(value.index, registry, context) != INT:
         raise KernelError("a table map's index is an Int", "qiec-primitive")
@@ -2427,7 +2575,7 @@ def _infer_affine_map(
     Returns
     -------
     TypeExpr
-        ``Tensor[Real]([rows])``, or ``Real`` for a one-row head.
+        ``Real[Fin rows]``, or ``Real`` for a one-row head.
 
     Raises
     ------
@@ -2441,11 +2589,11 @@ def _infer_affine_map(
     bias = tensor_shape(infer_value(value.bias, registry, context))
     if weight is None or weight[0] != REAL or len(weight[1]) != 2:
         raise KernelError(
-            "an affine map's weight is a Tensor[Real] of rank 2", "qiec-primitive"
+            "an affine map's weight is a Real tensor of rank 2", "qiec-primitive"
         )
     if bias is None or bias[0] != REAL or len(bias[1]) != 1:
         raise KernelError(
-            "an affine map's bias is a Tensor[Real] of rank 1", "qiec-primitive"
+            "an affine map's bias is a Real tensor of rank 1", "qiec-primitive"
         )
     if value.rows <= 0 or value.row_offset < 0:
         raise KernelError(
@@ -2737,6 +2885,12 @@ def infer_value(
         return then
     if isinstance(value, DistributionValue):
         return _infer_distribution(value, registry, context)
+    if isinstance(value, ParameterName):
+        if not value.owner or not value.member:
+            raise KernelError(
+                "a parameter name needs an owner and a member path", "qiec-value"
+            )
+        return STRING
     if isinstance(value, SiteValue):
         if not value.label:
             raise KernelError("a site label cannot be empty", "qiec-distribution")
@@ -2805,7 +2959,7 @@ def infer_value(
         shape = tensor_shape(actual)
         if shape is None or shape[0] != REAL or len(shape[1]) != 1:
             raise KernelError(
-                f"a kernel matrix takes a Tensor[Real] of rank 1, not {actual!r}",
+                f"a kernel matrix takes a Real tensor of rank 1, not {actual!r}",
                 "qiec-distribution",
             )
         if value.kernel != "rbf":
@@ -2846,8 +3000,8 @@ def infer_value(
             or mask != (BOOL, axes)
         ):
             raise KernelError(
-                "directed_tree_log_partition requires nonempty square Tensor[Real] "
-                "scores, an Int root, and an equally shaped Tensor[Bool] mask",
+                "directed_tree_log_partition requires nonempty square Real tensor "
+                "scores, an Int root, and an equally shaped Bool tensor mask",
                 "qiec-primitive",
             )
         return LOG_WEIGHT
@@ -2861,8 +3015,8 @@ def infer_value(
             or membership != (BOOL, features[1][:1])
         ):
             raise KernelError(
-                "dpp_log_prob requires Tensor[Real]([n, r]) features and "
-                "Tensor[Bool]([n]) membership with the same ground-set extent",
+                "dpp_log_prob requires Real[Fin n, Fin r] features and "
+                "Bool[Fin n] membership with the same ground-set extent",
                 "qiec-primitive",
             )
         return REAL
@@ -2876,8 +3030,8 @@ def infer_value(
         integral = value.operator in ("sum", "max", "min", "prod")
         if element != REAL and not (integral and element == INT):
             raise KernelError(
-                f"a {value.operator} reduction takes a Tensor[Real]"
-                + (" or a Tensor[Int]" if integral else "")
+                f"a {value.operator} reduction takes a Real tensor"
+                + (" or an Int tensor" if integral else "")
                 + f", not one of {element!r}",
                 "qiec-primitive",
             )
@@ -2888,7 +3042,7 @@ def infer_value(
             and axes[0].value == 0
         ):
             raise KernelError(
-                "projective_tree_partition requires a nonempty square Tensor[Real]",
+                "projective_tree_partition requires a nonempty square Real tensor",
                 "qiec-primitive",
             )
         if value.result_type != element:
@@ -2903,7 +3057,7 @@ def infer_value(
         shape = tensor_shape(actual)
         if shape is None or shape[0] != REAL:
             raise KernelError(
-                f"a {value.operator} takes a Tensor[Real], not {actual!r}",
+                f"a {value.operator} takes a Real tensor, not {actual!r}",
                 "qiec-primitive",
             )
         if value.result_type != actual:
@@ -2923,7 +3077,7 @@ def infer_value(
             or shape[1][-1] != shape[1][-2]
         ):
             raise KernelError(
-                "cholesky takes a Tensor[Real] whose last two axes have one "
+                "cholesky takes a Real tensor whose last two axes have one "
                 f"extent, not {actual!r}",
                 "qiec-primitive",
             )
@@ -3034,6 +3188,24 @@ def infer_value(
         return component  # type: ignore[return-value]
     if isinstance(value, ConstructorValue):
         return _infer_constructor_tree(value, registry, context)
+    if isinstance(
+        value,
+        RecordValue
+        | FieldProjection
+        | RecordRestriction
+        | RecordConcat
+        | VariantInjection
+        | VariantEmbed
+        | Lambda,
+    ):
+        return _infer_row_or_function_value(value, registry, context)
+    if isinstance(value, HoleValue):
+        registry.validate_type(value.type)
+        _check_static_variable_scope(value.type, context, subject="hole type")
+        observer = HOLE_OBSERVER.get()
+        if observer is not None:
+            observer(value, context)
+        return value.type
     raise KernelError(f"unknown value term {value!r}")
 
 
@@ -3104,7 +3276,7 @@ def _constructor_check(
     for field_value, field in zip(value.fields, constructor.fields, strict=True):
         actual = yield field_value
         expected = substitute_type(field.type, substitution)
-        if actual != expected:
+        if not equal_under(actual, expected, given_equations(context.givens)):
             raise KernelError(
                 f"field {field.name!r} has type {render_static(actual)}, expected {render_static(expected)}"
             )
@@ -3477,6 +3649,7 @@ def _infer_computation(
         constructors = tuple(
             registry.constructor(constructor) for constructor in family.constructors
         )
+        assumptions = given_equations(context.givens)
         coverage = check_indexed_coverage(
             family,
             constructors,
@@ -3485,6 +3658,7 @@ def _infer_computation(
                 BranchPattern(constructor=branch.constructor)
                 for branch in computation.branches
             ),
+            assumptions,
         )
         if coverage.status is not CoverageStatus.COMPLETE:
             raise KernelError(
@@ -3534,6 +3708,7 @@ def _infer_computation(
                 constructor,
                 scrutinee_type,
                 static_arguments,
+                assumptions,
             )
             if refinement.reachability is Reachability.IMPOSSIBLE:
                 continue
@@ -3582,7 +3757,9 @@ def _infer_computation(
                 computation.motive.result_type,
                 motive_at_constructor,
             )
-            if body.result != expected_result:
+            if not equal_under(
+                body.result, expected_result, given_equations(branch_context.givens)
+            ):
                 raise KernelError(
                     f"branch {constructor.name!r} returns {render_static(body.result)}, "
                     f"expected {expected_result!r}"
@@ -3595,6 +3772,13 @@ def _infer_computation(
             context,
         )
     if isinstance(computation, Handle):
+        if computation.instance in registry.elaborated:
+            raise KernelError(
+                "instance "
+                f"{render_instance(computation.instance, registry.instance_names)} "
+                "is elaborated by its higher-order elaborator, so it is not handled",
+                "qiec-elaboration",
+            )
         handler = registry.handler(computation.handler)
         for argument in computation.static_arguments:
             registry.validate_static(argument)
@@ -3633,10 +3817,13 @@ def _infer_computation(
             raise KernelError(
                 f"handler {handler.name!r} does not match the lexical effect instance"
             )
-        residual = (
-            inner.effects.without(computation.instance)
-            if handler.total
-            else inner.effects
+        residual = restore_tunneled(
+            (
+                inner.effects.without(computation.instance)
+                if handler.total
+                else inner.effects
+            ),
+            computation.instance,
         )
         return _checked_computation_type(
             residual.union(introduced),
@@ -3650,8 +3837,12 @@ def _infer_computation(
         return _infer_pure_application(computation, registry, context)
     if isinstance(computation, NewInstance):
         return _infer_new_instance(computation, registry, context)
+    if isinstance(computation, Mask):
+        return _infer_mask(computation, registry, context)
     if isinstance(computation, Resume):
         return _infer_resume(computation, registry, context)
+    if isinstance(computation, Apply | VariantCase | VariantSplit | LetRec):
+        return _infer_row_or_function_computation(computation, registry, context)
     raise KernelError(f"unknown computation term {computation!r}")
 
 
@@ -3912,10 +4103,29 @@ def _infer_call(
             f"argument(s); the declaration takes {len(signature.parameters)}",
             "qiec-call-arity",
         )
-    for position, (argument, declared) in enumerate(
-        zip(call.arguments, signature.parameters, strict=True)
+    for predicate in signature.predicates:
+        instantiated = substitute_predicate(predicate, substitution)
+        if not entails(instantiated, context.rows):
+            raise KernelError(
+                f"call to {signature.name!r} needs {render_predicate(instantiated)}, "
+                "which does not hold at its static arguments",
+                "qiec-row",
+            )
+    actual_arguments = tuple(
+        infer_value(argument, registry, context) for argument in call.arguments
+    )
+    substitution = substitution.with_(
+        effect_rows=match_function_rows(
+            tuple(
+                substitute_type(declared, substitution)
+                for declared in signature.parameters
+            ),
+            actual_arguments,
+        )
+    )
+    for position, (actual, declared) in enumerate(
+        zip(actual_arguments, signature.parameters, strict=True)
     ):
-        actual = infer_value(argument, registry, context)
         expected = substitute_type(declared, substitution)
         if actual != expected:
             raise KernelError(
@@ -3995,6 +4205,528 @@ def _infer_new_instance(
         inner.result,
         registry,
         context,
+    )
+
+
+def _infer_mask(
+    mask: Mask,
+    registry: KernelRegistry,
+    context: CheckContext,
+) -> ComputationType:
+    """Check a mask: its body's requests to the instance tunnel outward.
+
+    Parameters
+    ----------
+    mask : Mask
+        The mask to check.
+    registry : KernelRegistry
+        Registry the body is resolved against.
+    context : CheckContext
+        Scope the mask occurs in.
+
+    Returns
+    -------
+    ComputationType
+        The body's type, with its explicit requests to the instance
+        recorded under `tunneled_instance`, so the handler they skip does
+        not discharge them and restores them for the next one out. A
+        request that reaches the instance through an open tail stays in
+        the tail.
+
+    Raises
+    ------
+    KernelError
+        If the body does not check.
+    """
+    inner = _infer_computation(mask.body, registry, context)
+    effect = inner.effects.lookup(mask.instance)
+    if effect is None:
+        return inner
+    tunneled = inner.effects.without(mask.instance).add(
+        RowEntry(instance=tunneled_instance(mask.instance), effect=effect)
+    )
+    return _checked_computation_type(tunneled, inner.result, registry, context)
+
+
+def _predicate_rows(predicate: RowPredicate) -> tuple[TypeRow, ...]:
+    """The rows a row predicate relates.
+
+    Parameters
+    ----------
+    predicate : RowPredicate
+        The predicate.
+
+    Returns
+    -------
+    tuple[TypeRow, ...]
+        Its rows, in field order.
+    """
+    if isinstance(predicate, RowContainment):
+        return (predicate.smaller, predicate.larger)
+    return (predicate.left, predicate.right, predicate.result)
+
+
+def _record_row(type_: TypeExpr, subject: str) -> TypeRow:
+    """The row of a record type.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A type that must be a record type.
+    subject : str
+        What has the type, for the diagnostic.
+
+    Returns
+    -------
+    TypeRow
+        Its row.
+
+    Raises
+    ------
+    KernelError
+        If the type is not a record type.
+    """
+    if not isinstance(type_, RecordType):
+        raise KernelError(
+            f"{subject} has type {render_static(type_)}, not a record type",
+            "qiec-row",
+        )
+    return type_.row
+
+
+def _variant_row(type_: TypeExpr, subject: str) -> TypeRow:
+    """The row of a variant type.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A type that must be a variant type.
+    subject : str
+        What has the type, for the diagnostic.
+
+    Returns
+    -------
+    TypeRow
+        Its row.
+
+    Raises
+    ------
+    KernelError
+        If the type is not a variant type.
+    """
+    if not isinstance(type_, VariantType):
+        raise KernelError(
+            f"{subject} has type {render_static(type_)}, not a variant type",
+            "qiec-row",
+        )
+    return type_.row
+
+
+def _require_entailed(
+    predicate: RowPredicate, context: CheckContext, subject: str
+) -> None:
+    """Require the predicates in scope to entail one predicate.
+
+    Parameters
+    ----------
+    predicate : RowPredicate
+        The predicate an operation needs.
+    context : CheckContext
+        The scope, whose row theory is consulted.
+    subject : str
+        The operation, for the diagnostic.
+
+    Raises
+    ------
+    KernelError
+        If the predicate is not entailed. A combination of two rows that
+        share explicit labels names those labels.
+    """
+    if entails(predicate, context.rows):
+        return
+    if isinstance(predicate, RowCombination):
+        shared = sorted(set(predicate.left.labels) & set(predicate.right.labels))
+        if shared:
+            raise KernelError(
+                f"{subject} combines rows that both have the label(s) "
+                f"{', '.join(shared)}: {render_type_row(predicate.left)} and "
+                f"{render_type_row(predicate.right)}",
+                "qiec-row-overlap",
+            )
+    raise KernelError(
+        f"{subject} needs {render_predicate(predicate)}, which the row "
+        "predicates in scope do not entail",
+        "qiec-row",
+    )
+
+
+def _row_conforms(actual: EffectRow, declared: EffectRow) -> bool:
+    """Whether a body's row fits a function type's row.
+
+    Parameters
+    ----------
+    actual : EffectRow
+        The row the body performs.
+    declared : EffectRow
+        The row the function type allows.
+
+    Returns
+    -------
+    bool
+        True when every instance the body performs is an entry of the
+        declared row at the same interface or may stand in its tail, and
+        an open body row has the declared row's tail.
+    """
+    declared_entries = {entry.instance: entry.effect for entry in declared.entries}
+    for entry in actual.entries:
+        expected = declared_entries.get(entry.instance)
+        if expected is not None:
+            if expected != entry.effect:
+                return False
+            continue
+        if declared.tail is None or declared.tail.proves_lacks(entry.instance):
+            return False
+    if actual.tail is None:
+        return True
+    return declared.tail is not None and actual.tail.identity == declared.tail.identity
+
+
+def _infer_lambda(
+    function: Lambda, registry: KernelRegistry, context: CheckContext
+) -> FunctionType:
+    """Check a function value against its stated function type.
+
+    Parameters
+    ----------
+    function : Lambda
+        The function.
+    registry : KernelRegistry
+        Declarations the body resolves against.
+    context : CheckContext
+        Scope the function captures.
+
+    Returns
+    -------
+    FunctionType
+        The stated type.
+
+    Raises
+    ------
+    KernelError
+        If the stated type is not a function type, its parameter type is
+        not the parameter's, the body returns another type, or the body
+        performs an instance the type's row does not allow.
+    """
+    type_ = function.result_type
+    if not isinstance(type_, FunctionType):
+        raise KernelError(
+            f"function {function.name!r} has non-function type {render_static(type_)}",
+            "qiec-function",
+        )
+    registry.validate_type(type_)
+    _check_static_variable_scope(type_, context, subject="function type")
+    if function.parameter.type != type_.parameter:
+        raise KernelError(
+            f"function {function.name!r} binds {render_static(function.parameter.type)} "
+            f"where its type takes {render_static(type_.parameter)}",
+            "qiec-function",
+        )
+    # A resumption is not a value: a function built in a handler clause
+    # cannot capture the clause's continuation.
+    inner = context.extend(function.parameter).with_(resumption=None)
+    body = _infer_computation(function.body, registry, inner)
+    if body.result != type_.result:
+        raise KernelError(
+            f"function {function.name!r} returns {render_static(body.result)}, "
+            f"not {render_static(type_.result)}",
+            "qiec-function",
+        )
+    if not _row_conforms(body.effects, type_.effects):
+        raise KernelError(
+            f"function {function.name!r} performs "
+            f"{render_row(body.effects, registry.instance_names)}, which its type's row "
+            f"{render_row(type_.effects, registry.instance_names)} does not allow",
+            "qiec-function",
+        )
+    return type_
+
+
+def _infer_row_or_function_value(
+    value: RecordValue
+    | FieldProjection
+    | RecordRestriction
+    | RecordConcat
+    | VariantInjection
+    | VariantEmbed
+    | Lambda,
+    registry: KernelRegistry,
+    context: CheckContext,
+) -> TypeExpr:
+    """Infer a record, variant, or function value.
+
+    Parameters
+    ----------
+    value : RecordValue or FieldProjection or RecordRestriction or RecordConcat or VariantInjection or VariantEmbed or Lambda
+        The value.
+    registry : KernelRegistry
+        Declarations types are resolved against.
+    context : CheckContext
+        Bindings and row predicates in scope.
+
+    Returns
+    -------
+    TypeExpr
+        The value's type.
+
+    Raises
+    ------
+    KernelError
+        If an operand has the wrong kind of type, a stated type disagrees
+        with the inferred one, or the row predicates in scope do not
+        entail the containment or combination the operation needs. A
+        concatenation of rows sharing a label names the label.
+    """
+    if isinstance(value, Lambda):
+        return _infer_lambda(value, registry, context)
+    registry.validate_type(value.result_type)
+    _check_static_variable_scope(value.result_type, context, subject="row value type")
+    if isinstance(value, RecordValue):
+        row = _record_row(value.result_type, "a record value")
+        if not row.closed or row.labels != tuple(field.label for field in value.fields):
+            raise KernelError(
+                f"a record value with labels {[field.label for field in value.fields]} "
+                f"cannot have type {render_static(value.result_type)}",
+                "qiec-row",
+            )
+        for field in value.fields:
+            actual = infer_value(field.value, registry, context)
+            if actual != row.lookup(field.label):
+                raise KernelError(
+                    f"field {field.label!r} has type {render_static(actual)}, not "
+                    f"{render_static(cast(TypeExpr, row.lookup(field.label)))}",
+                    "qiec-row",
+                )
+        return value.result_type
+    if isinstance(value, FieldProjection):
+        source = _record_row(
+            infer_value(value.record, registry, context), "a projected value"
+        )
+        wanted = TypeRow(fields=(RowField(label=value.label, type=value.result_type),))
+        if source.lookup(value.label) is None and source.tail is None:
+            raise KernelError(
+                f"a record of type {render_static(RecordType(row=source))} has no "
+                f"field {value.label!r}",
+                "qiec-row",
+            )
+        _require_entailed(
+            RowContainment(smaller=wanted, larger=source),
+            context,
+            f"projection of field {value.label!r}",
+        )
+        return value.result_type
+    if isinstance(value, RecordRestriction):
+        source = _record_row(
+            infer_value(value.record, registry, context), "a restricted value"
+        )
+        kept = _record_row(value.result_type, "a restriction")
+        _require_entailed(
+            RowContainment(smaller=kept, larger=source), context, "a restriction"
+        )
+        return value.result_type
+    if isinstance(value, RecordConcat):
+        left = _record_row(
+            infer_value(value.left, registry, context), "a concatenated value"
+        )
+        right = _record_row(
+            infer_value(value.right, registry, context), "a concatenated value"
+        )
+        result = _record_row(value.result_type, "a concatenation")
+        _require_entailed(
+            RowCombination(left=left, right=right, result=result),
+            context,
+            "a record concatenation",
+        )
+        return value.result_type
+    if isinstance(value, VariantInjection):
+        target = _variant_row(value.result_type, "an injection")
+        payload = infer_value(value.payload, registry, context)
+        if target.lookup(value.label) is None and target.tail is None:
+            raise KernelError(
+                f"the variant type {render_static(value.result_type)} has no "
+                f"alternative {value.label!r}",
+                "qiec-row",
+            )
+        _require_entailed(
+            RowContainment(
+                smaller=TypeRow(fields=(RowField(label=value.label, type=payload),)),
+                larger=target,
+            ),
+            context,
+            f"injection into alternative {value.label!r}",
+        )
+        return value.result_type
+    source = _variant_row(
+        infer_value(value.variant, registry, context), "an embedded value"
+    )
+    target = _variant_row(value.result_type, "an embedding")
+    _require_entailed(
+        RowContainment(smaller=source, larger=target), context, "a variant embedding"
+    )
+    return value.result_type
+
+
+def _infer_row_or_function_computation(
+    computation: Apply | VariantCase | VariantSplit | LetRec,
+    registry: KernelRegistry,
+    context: CheckContext,
+) -> ComputationType:
+    """Infer an application, a variant case or split, or local recursion.
+
+    Parameters
+    ----------
+    computation : Apply or VariantCase or VariantSplit or LetRec
+        The computation.
+    registry : KernelRegistry
+        Declarations types are resolved against.
+    context : CheckContext
+        Bindings and row predicates in scope.
+
+    Returns
+    -------
+    ComputationType
+        The result type and the row performed.
+
+    Raises
+    ------
+    KernelError
+        If an application's function or argument has the wrong type or
+        its recorded result or row disagrees, if a variant case names an
+        alternative twice, names one the scrutinee lacks, misses one
+        without a branch for the rest, or has branches of different
+        types, if a split's parts are not entailed to combine into the
+        scrutinee's row, or if a local definition is ill-typed.
+    """
+    if isinstance(computation, Apply):
+        function = infer_value(computation.function, registry, context)
+        if not isinstance(function, FunctionType):
+            raise KernelError(
+                f"application of a value of type {render_static(function)}, not a "
+                "function type",
+                "qiec-function",
+            )
+        argument = infer_value(computation.argument, registry, context)
+        if argument != function.parameter:
+            raise KernelError(
+                f"function of type {render_static(function)} applied to a value of "
+                f"type {render_static(argument)}",
+                "qiec-function",
+            )
+        if computation.result_type != function.result or (
+            computation.effects != function.effects
+        ):
+            raise KernelError(
+                "an application records another result or row than its function's type",
+                "qiec-function",
+            )
+        return _checked_computation_type(
+            function.effects, function.result, registry, context
+        )
+    if isinstance(computation, LetRec):
+        names = [binding.binder.name for binding in computation.bindings]
+        if len(set(names)) != len(names):
+            raise KernelError("local definitions repeat a name", "qiec-function")
+        group = context
+        for binding in computation.bindings:
+            if binding.binder.type != binding.function.result_type:
+                raise KernelError(
+                    f"local definition {binding.binder.name!r} is bound at "
+                    f"{render_static(binding.binder.type)} but has type "
+                    f"{render_static(binding.function.result_type)}",
+                    "qiec-function",
+                )
+            group = group.extend(binding.binder)
+        for binding in computation.bindings:
+            _infer_lambda(binding.function, registry, group)
+        return _infer_computation(computation.body, registry, group)
+    if isinstance(computation, VariantSplit):
+        row = _variant_row(
+            infer_value(computation.scrutinee, registry, context), "a split scrutinee"
+        )
+        left = _variant_row(computation.left.binder.type, "a split part")
+        right = _variant_row(computation.right.binder.type, "a split part")
+        _require_entailed(
+            RowCombination(left=left, right=right, result=row),
+            context,
+            "a variant split",
+        )
+        first = _infer_computation(
+            computation.left.body, registry, context.extend(computation.left.binder)
+        )
+        second = _infer_computation(
+            computation.right.body, registry, context.extend(computation.right.binder)
+        )
+        for side in (first, second):
+            if side.result != computation.result_type:
+                raise KernelError(
+                    f"split branch returns {render_static(side.result)}, not "
+                    f"{render_static(computation.result_type)}",
+                    "qiec-row",
+                )
+        return _checked_computation_type(
+            first.effects.union(second.effects),
+            computation.result_type,
+            registry,
+            context,
+        )
+    row = _variant_row(
+        infer_value(computation.scrutinee, registry, context), "a case scrutinee"
+    )
+    labels = [branch.label for branch in computation.branches]
+    if len(set(labels)) != len(labels):
+        repeated = sorted({label for label in labels if labels.count(label) > 1})
+        raise KernelError(
+            f"variant case repeats the alternative(s) {', '.join(repeated)}",
+            "qiec-coverage",
+        )
+    if row.tail is not None:
+        raise KernelError(
+            f"variant case on {render_static(VariantType(row=row))} cannot name "
+            f"the alternatives of {row.tail.name}; split the row instead",
+            "qiec-coverage",
+        )
+    missing = [label for label in row.labels if label not in labels]
+    if missing:
+        raise KernelError(
+            f"variant case is not exhaustive: missing {', '.join(missing)}",
+            "qiec-coverage",
+        )
+    registry.validate_type(computation.result_type)
+    effects = EMPTY_ROW
+    for branch in computation.branches:
+        payload = row.lookup(branch.label)
+        if payload is None:
+            raise KernelError(
+                f"variant case names {branch.label!r}, which "
+                f"{render_static(VariantType(row=row))} does not have",
+                "qiec-coverage",
+            )
+        if branch.binder.type != payload:
+            raise KernelError(
+                f"alternative {branch.label!r} carries {render_static(payload)}, "
+                f"not {render_static(branch.binder.type)}",
+                "qiec-row",
+            )
+        body = _infer_computation(branch.body, registry, context.extend(branch.binder))
+        if body.result != computation.result_type:
+            raise KernelError(
+                f"variant case branch {branch.label!r} returns "
+                f"{render_static(body.result)}, not "
+                f"{render_static(computation.result_type)}",
+                "qiec-row",
+            )
+        effects = effects.union(body.effects)
+    return _checked_computation_type(
+        effects, computation.result_type, registry, context
     )
 
 
@@ -4107,7 +4839,7 @@ def resumption_use(computation: Computation) -> ResumptionUse:
         return NEVER
     if isinstance(computation, Bind):
         return resumption_use(computation.first).then(resumption_use(computation.then))
-    if isinstance(computation, NewInstance | WithTraceAddresses):
+    if isinstance(computation, NewInstance | WithTraceAddresses | Mask):
         return resumption_use(computation.body)
     if isinstance(computation, Handle):
         # A `resume` inside a handled computation still names this
@@ -4126,6 +4858,21 @@ def resumption_use(computation: Computation) -> ResumptionUse:
         result = uses[0]
         for use in uses[1:]:
             result = result.join(use)
+        return result
+    if isinstance(computation, Apply):
+        # A function's body cannot resume, so applying one resumes nothing.
+        return NEVER
+    if isinstance(computation, LetRec):
+        return resumption_use(computation.body)
+    if isinstance(computation, VariantCase | VariantSplit):
+        bodies = (
+            [branch.body for branch in computation.branches]
+            if isinstance(computation, VariantCase)
+            else [computation.left.body, computation.right.body]
+        )
+        result = resumption_use(bodies[0])
+        for body in bodies[1:]:
+            result = result.join(resumption_use(body))
         return result
     raise KernelError(f"unknown computation term {computation!r}")
 

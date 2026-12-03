@@ -16,7 +16,7 @@ from quivers.qiec.program_runtime import run_program
 MISSING_SOURCE = """object Row:FinSet 4
 object Seen:FinSet 2
 object Missing:FinSet 2
-program p(x_seen:Tensor[Real]([Seen]),y:Tensor[Real]([Row]),order:Tensor[Int]([Row]),a:Real,b:Real):Row->Row
+program p(x_seen:Real[Fin Seen],y:Real[Fin Row],order:Int[Fin Row],a:Real,b:Real):Row->Row
     observe x_seen:Seen <- Normal(loc=a,scale=1.2)
     let x_missing:Missing <- sample Normal(loc=a,scale=1.2)
     let packed = concat(x_seen,x_missing)
@@ -30,7 +30,7 @@ export p
 MEASUREMENT_SOURCE = """object Row:FinSet 4
 object Truth:FinSet 3
 object Seen:FinSet 2
-program p(x_seen:Tensor[Real]([Seen]),error:Tensor[Real]([Seen]),seen:Tensor[Int]([Seen]),row_index:Tensor[Int]([Row]),y:Tensor[Real]([Row]),a:Real,b:Real):Row->Row
+program p(x_seen:Real[Fin Seen],error:Real[Fin Seen],seen:Int[Fin Seen],row_index:Int[Fin Row],y:Real[Fin Row],a:Real,b:Real):Row->Row
     let x:Truth <- sample Normal(loc=a,scale=1.2)
     let measured = factor i:Seen in x[seen[i]]
     observe x_seen:Seen <- Normal(loc=measured,scale=error)

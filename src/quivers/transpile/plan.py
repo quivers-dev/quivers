@@ -60,6 +60,7 @@ from quivers.transpile._resolve import build_let_table, build_morphism_table
 from quivers.transpile._python_calls import PYTHON_TARGETS, python_call_renderable
 from quivers.qiec import QiecModule, validate_module
 from quivers.qiec.discharge import DischargedModule, discharge_module
+from quivers.qiec.holes import hole_sites
 from quivers.qiec._models import QiecModel
 from quivers.qiec.effects import EffectRequest
 from quivers.qiec.module import NamedComputation
@@ -98,7 +99,21 @@ from quivers.qiec.terms import (
     Var,
     WeightSum,
 )
-from quivers.dsl.program_elaboration import GAP_CODE
+from quivers.dsl.program_elaboration import (
+    GAP_CODE,
+    LATENT_WEIGHT_HEADS,
+    MARGINAL_HANDLERS,
+    marginal_helper_name,
+)
+from quivers.dsl.latent_weights import expand_latent_weights
+from quivers.dsl.ast_nodes.theories import THEORY_STATEMENT_TYPES
+from quivers.dsl.semirings import SemiringError, check_instance, declared_instances
+from quivers.dsl.theories import TheoryError, TheoryLayer
+from quivers.dsl.structure_terms import (
+    module_structure_layer,
+    structured_module,
+)
+from quivers.qiec.elimination import EliminationError, first_order_module
 from quivers.dsl.qiec_lowering import (
     QiecDiagnosticError,
     has_qiec_surface,
@@ -181,6 +196,7 @@ from quivers.transpile.lower import (
     scalar_carrier_constraint,
 )
 from quivers.transpile.qiec_ir import (
+    IRQiecId,
     IRQiecModule,
     IRQiecStatic,
     _convert,
@@ -194,6 +210,12 @@ from quivers.transpile._pure_calls import (
     _local_names,
     Callees,
     pure_call_bindings,
+)
+from quivers.qiec.names import (
+    MODULE_SEPARATOR,
+    TARGET_DRAW_SEPARATOR,
+    split_module,
+    target_identifier,
 )
 
 #: The registry's name for a structured family's constructor argument
@@ -227,7 +249,9 @@ class _TargetPreparation:
         *,
         selected: str | None = None,
     ) -> None:
-        self.module = _select_outcome_scope(module, source, selected)
+        self.module = first_order_module(
+            _select_outcome_scope(module, source, selected)
+        )
         self.source = source
         self.target = target
         self.discharged: DischargedModule = discharge_module(self.module)
@@ -306,9 +330,9 @@ class _Planner:
         self.shapes = shapes
         self.sentinel_cache: dict[tuple[str, tuple[str, ...]], Distribution] = {}
         self.marginal_names = {
-            name
-            for name in self.computations
-            if name.endswith("_marginal") and "__" in name
+            computation.name
+            for computation in module.computations
+            if _is_marginal_helper(computation)
         }
 
     # ------------------------------------------------------------------
@@ -365,12 +389,13 @@ class _Planner:
         walk = _ProgramWalk(self, entry, computation, program, ctx)
         body = walk.body()
         inputs = walk.inputs(body)
+        spelled = tuple(_spelled(item) for item in body)
         return IRProgram(
             name=program.name,
             inputs=tuple(_spelled(item) for item in inputs),
-            body=tuple(_spelled(item) for item in body),
+            body=spelled,
             module=self.preparation.projection,
-            cards=dict(self.cards),
+            cards={**_literal_extents(spelled), **self.cards},
         )
 
 
@@ -1017,8 +1042,14 @@ class _ProgramWalk:
                 _lower_static(argument) for argument in call.static_arguments
             ),
             arguments=arguments,
-            random_instance=str(self.entry.random_instance),
-            score_instance=str(self.entry.score_instance),
+            random_instance=IRQiecId(
+                namespace=self.entry.random_instance.namespace,
+                digest=self.entry.random_instance.digest,
+            ),
+            score_instance=IRQiecId(
+                namespace=self.entry.score_instance.namespace,
+                digest=self.entry.score_instance.digest,
+            ),
             plate=plate,
             constraint=scalar_carrier_constraint(binder.type),
         )
@@ -1158,8 +1189,11 @@ class _ProgramWalk:
             raise UnsupportedConstruct(
                 f"qvr-{self.planner.target}", [f"marginalize:shape:{call.name}"]
             )
-        enumeration = handler_names.get(handled.handler, "")
-        reduction = _marginal_reduction(enumeration)
+        reduction = _MARGINAL_REDUCTIONS.get(handler_names.get(handled.handler, ""))
+        if reduction is None:
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}", [f"marginalize:shape:{call.name}"]
+            )
         if reduction != "logsumexp":
             raise UnsupportedConstruct(
                 "qvr-lower",
@@ -2465,24 +2499,10 @@ def _returned_names(value: Value) -> tuple[str, ...] | None:
     return None
 
 
-def _marginal_reduction(handler: str) -> str:
-    """The reduction an enumeration handler's name records.
-
-    Parameters
-    ----------
-    handler : str
-        The handler's name.
-
-    Returns
-    -------
-    str
-        ``logsumexp``, ``sum``, or ``mean``.
-    """
-    if handler.endswith("_sum"):
-        return "sum"
-    if handler.endswith("_mean"):
-        return "mean"
-    return "logsumexp"
+_MARGINAL_REDUCTIONS: dict[str, str] = {
+    handler: reduction for (_, reduction), handler in MARGINAL_HANDLERS.items()
+}
+"""Each marginalization's enumeration handler, with the reduction it applies."""
 
 
 def _dim_names(plate: Plate) -> tuple[str, ...]:
@@ -2894,6 +2914,67 @@ def _structured(distribution: DistributionValue, meta: FamilyMeta) -> bool:
     )
 
 
+def _is_marginal_helper(computation: NamedComputation) -> bool:
+    """Whether a computation is the helper a ``marginalize`` step generates.
+
+    Elaboration records the helper of ``marginalize z`` in program ``p``
+    at the origin ``("programs", p, "marginals", z)`` and names it
+    ``marginal_helper_name(p, z)``.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        A computation of the checked module.
+
+    Returns
+    -------
+    bool
+        Whether its origin is a marginalization's and its name is exactly
+        the helper that marginalization generates.
+    """
+    path = computation.origin.structural_path
+    if not (
+        len(path) == 4
+        and path[0] == "programs"
+        and path[2] == "marginals"
+        and isinstance(path[1], str)
+        and isinstance(path[3], str)
+    ):
+        return False
+    return split_module(computation.name)[1] == marginal_helper_name(path[1], path[3])
+
+
+def _literal_extents(root: object) -> dict[str, int]:
+    """The axes a plan's factors range over by a literal extent.
+
+    A comprehension over an extent no declared object has, such as a
+    tabulation over a finite type, reads back as a factor whose axis is the
+    extent's numeral, and that numeral is its own cardinality.
+
+    Parameters
+    ----------
+    root : object
+        IR nodes.
+
+    Returns
+    -------
+    dict[str, int]
+        Each numeral axis name of a factor binder, with its value.
+    """
+    found: dict[str, int] = {}
+    stack: list[object] = [root]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, tuple):
+            stack.extend(node)
+        elif isinstance(node, LetFactorBinder):
+            if isinstance(node.index, TypeName) and node.index.name.isdigit():
+                found[node.index.name] = int(node.index.name)
+        elif isinstance(node, dx.Model):
+            stack.extend(getattr(node, name) for name in type(node).__field_specs__)
+    return found
+
+
 def _spread_literal(value: Comprehension) -> tuple[int | float, tuple[int, ...]] | None:
     """A literal spread over a vector, as the literal and the shape.
 
@@ -3051,6 +3132,7 @@ def checked_module(
         If a QIEC declaration is rejected.
     """
     if not has_qiec_surface(module):
+        _check_theory_layer(module, None)
         return None
     try:
         qiec_module: QiecModule = lower_qvr_to_qiec(module)
@@ -3060,7 +3142,10 @@ def checked_module(
             # elaboration yet. The module's other declarations still
             # lower; the program itself reaches the renderer through its
             # plan alone, and the gap is recorded on the plan.
-            qiec_module = lower_qvr_to_qiec(module, elaborate_programs=False)
+            partial = lower_qvr_to_qiec(module, elaborate_programs=False)
+            _check_theory_layer(module, partial)
+            _refuse_holes(partial, target)
+            qiec_module = _first_order(partial, target)
             validate_module(qiec_module)
             return qiec_module.with_(gap=error.message)
         if error.code != "qiec-program" and error.program is None:
@@ -3068,10 +3153,124 @@ def checked_module(
         raise UnsupportedConstruct(
             f"qvr-{target}", [_elaboration_kind(error.code, error.message)]
         ) from error
+    _check_theory_layer(module, qiec_module)
+    _refuse_holes(qiec_module, target)
+    qiec_module = _first_order(qiec_module, target)
     validate_module(qiec_module)
     if require_target_runtime:
         _refuse_host_runtime_calls(_select_outcome_scope(qiec_module, module), target)
     return qiec_module
+
+
+def _check_theory_layer(source: Module, checked: QiecModule | None) -> None:
+    """Check a module's theories, views, models, and semiring instances at the boundary.
+
+    They denote no run-time code, so every target renders the module
+    without them; their checks still hold for what is transpiled.
+
+    Parameters
+    ----------
+    source : Module
+        The parsed module.
+    checked : QiecModule or None
+        Its checked core, whose types and computations interpret models.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        With code ``qiec-theory``, at the first declaration the theory layer
+        refuses, or ``qiec-semiring``, at the first semiring instance that
+        does not satisfy its theory.
+    """
+    layer = TheoryLayer()
+    for statement in source.statements:
+        if isinstance(statement, THEORY_STATEMENT_TYPES):
+            layer.add(statement)
+    if not layer.declarations:
+        return
+    try:
+        layer.check(checked)
+    except TheoryError as error:
+        raise QiecDiagnosticError(
+            error.message,
+            code="qiec-theory",
+            file="<source>",
+            line=error.line,
+            column=error.col,
+        ) from error
+    for instance in declared_instances(source.statements).values():
+        theory = layer.theories.get(instance.theory)
+        try:
+            if theory is None:
+                raise SemiringError(
+                    f"semiring {instance.name!r} instantiates {instance.theory!r}, "
+                    "which is not a theory in scope",
+                    instance.line,
+                    instance.col,
+                )
+            check_instance(instance, theory)
+        except SemiringError as error:
+            raise QiecDiagnosticError(
+                error.message,
+                code="qiec-semiring",
+                file="<source>",
+                line=error.line,
+                column=error.col,
+            ) from error
+
+
+def _refuse_holes(module: QiecModule, target: str) -> None:
+    """Refuse a module with typed holes for every target.
+
+    A hole is a stuck term with no compiled form, so no target can render
+    one; the refusal lists every hole of the module.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    target : str
+        The target, named in the refusal.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        With one ``hole:<name>`` kind per hole, explained by its goal and
+        position.
+    """
+    holes = hole_sites(module)
+    if holes:
+        raise UnsupportedConstruct(
+            f"qvr-{target}", [f"hole:{hole.name}: {hole.render()}" for hole in holes]
+        )
+
+
+def _first_order(module: QiecModule, target: str) -> QiecModule:
+    """The first-order module a target reads.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    target : str
+        The target, named in a refusal.
+
+    Returns
+    -------
+    QiecModule
+        The module with its rows and functions eliminated.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the module has no first-order form, naming the computation.
+    """
+    try:
+        return first_order_module(module)
+    except EliminationError as error:
+        raise UnsupportedConstruct(
+            f"qvr-{target}", [f"first-order:{error.computation}"]
+        ) from error
 
 
 def _select_outcome_scope(
@@ -3228,6 +3427,7 @@ class Lower(dx.Mapping[Module, IRProgram]):
             # report the established precise ``program:absent`` error.
             pick_program(module)
             raise UnsupportedConstruct(f"qvr-{target}", ["program:absent"])
+        module = _core_source(qiec_module, module)
         preparation = _TargetPreparation(qiec_module, module, target)
         if not any(
             isinstance(statement, ProgramDecl) for statement in module.statements
@@ -3256,11 +3456,12 @@ class Lower(dx.Mapping[Module, IRProgram]):
         return plan, preparation
 
 
-TARGET_NAME_SEPARATOR = "__"
+TARGET_NAME_SEPARATOR = TARGET_DRAW_SEPARATOR
 """How a target spells the ``$`` of a name a program draw renamed.
 
 ``theta$z`` is the site of the local ``z`` of a program drawn under
-``theta``, and no target language admits ``$`` in an identifier.
+``theta``; no target language admits ``$`` in an identifier, so targets
+spell it ``theta____z``.
 """
 
 
@@ -3275,10 +3476,13 @@ def target_name(name: str) -> str:
     Returns
     -------
     str
-        The name with each ``$`` a program draw introduced spelled as
-        ``TARGET_NAME_SEPARATOR``, two underscores.
+        The injective spelling `quivers.qiec.names.target_identifier`
+        gives it: each ``$`` a program draw introduced is
+        ``TARGET_NAME_SEPARATOR``, and each qualifier of a generated or
+        imported declaration is spelled with underscores, so
+        `quivers.qiec.names.source_name` reads the name back.
     """
-    return name.replace("$", TARGET_NAME_SEPARATOR)
+    return target_identifier(name)
 
 
 def _spelled[NodeT: dx.Model](node: NodeT) -> NodeT:
@@ -3292,8 +3496,9 @@ def _spelled[NodeT: dx.Model](node: NodeT) -> NodeT:
     Returns
     -------
     NodeT
-        The node with ``$`` rewritten in every string field and every
-        nested node, a string literal's text excepted.
+        The node with ``$`` and the module qualifier ``:`` rewritten in
+        every string field and every nested node, a string literal's text
+        excepted.
     """
     if isinstance(node, LetExprString):
         return node
@@ -3301,7 +3506,7 @@ def _spelled[NodeT: dx.Model](node: NodeT) -> NodeT:
     for field in type(node).__field_specs__:
         current = getattr(node, field)
         if isinstance(current, str):
-            if "$" in current:
+            if "$" in current or MODULE_SEPARATOR in current:
                 changes[field] = target_name(current)
         elif isinstance(current, dx.Model):
             spelled = _spelled(current)
@@ -3310,6 +3515,8 @@ def _spelled[NodeT: dx.Model](node: NodeT) -> NodeT:
         elif isinstance(current, tuple) and current:
             items = tuple(
                 target_name(item)
+                if isinstance(item, str) and ("$" in item or MODULE_SEPARATOR in item)
+                else item
                 if isinstance(item, str)
                 else _spelled(item)
                 if isinstance(item, dx.Model)
@@ -3344,6 +3551,12 @@ def program_plan(
     IRProgram
         The plan.
     """
+    source = _core_source(module, source)
+    program = next(
+        statement
+        for statement in source.statements
+        if isinstance(statement, ProgramDecl) and statement.name == program.name
+    )
     return _Planner(
         _TargetPreparation(module, source, target, selected=program.name), source
     ).plan(program)
@@ -3378,7 +3591,46 @@ def checked_program_plan(
         If the program falls in an elaboration gap or its checked computation
         cannot be represented by the target plan.
     """
-    return _TargetPreparation(module, source, target).checked_program_plan()
+    return _TargetPreparation(
+        module, _core_source(module, source), target
+    ).checked_program_plan()
+
+
+def _core_source(module: QiecModule, source: Module) -> Module:
+    """The source a plan reads, with its structure statements from the checked core.
+
+    Every object, program, morphism, and other structure statement a plan
+    reads is the statement the checked module's structure declaration
+    decodes to, so a plan is derived from the checked core and nothing
+    else; the source contributes only its QIEC declarations, which the
+    checked module elaborates itself.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module lowered from ``source``.
+    source : Module
+        The parsed source.
+
+    Returns
+    -------
+    Module
+        The source, with its latent-weight heads expanded as the checked
+        module expands them, and each structure statement replaced by its
+        decoded structure declarations.
+
+    Raises
+    ------
+    LatentWeightsError
+        If a latent-weight head does not expand, which the checked module's
+        own lowering would already have refused.
+    StructureEncodingError
+        If the checked module's structure declarations do not decode to the
+        source's structure statements, so the module was not lowered from
+        this source.
+    """
+    expanded = expand_latent_weights(source, LATENT_WEIGHT_HEADS)
+    return structured_module(expanded, module_structure_layer(module))
 
 
 __all__ = [

@@ -24,8 +24,8 @@ is looked up against the previous binding's *scope view*, a
 * A ``deduction CCG`` exposes ``rules`` and ``atoms`` as
   sub-bindings; each rule under ``rules`` exposes ``premises`` and
   ``conclusion`` for further drill-down.
-* A ``signature LF`` exposes ``sorts`` / ``constructors`` /
-  ``binders`` / ``vertex_kinds`` / ``edge_kinds`` as sub-maps.
+* A ``syntax LF`` exposes ``sorts`` / ``constructors`` /
+  ``vertex_kinds`` / ``edge_kinds`` as sub-maps.
 * ``encoder`` / ``decoder`` / ``bundle`` / inline-bodied
   ``composition`` declarations expose the named entries from their
   bodies (``op_rules``, member rule names, ``tensor_op`` / ``join``
@@ -72,7 +72,7 @@ ScopeKind = Literal[
     "rule",
     "program",
     "deduction",
-    "signature",
+    "syntax",
     "encoder",
     "decoder",
     "loss",
@@ -116,7 +116,7 @@ TOP_LEVEL_KINDS: tuple[ScopeKind, ...] = (
     "rule",
     "program",
     "deduction",
-    "signature",
+    "syntax",
     "encoder",
     "decoder",
     "loss",
@@ -176,7 +176,7 @@ TOP_LEVEL_ACCESSORS: tuple[tuple[str, ScopeKind], ...] = (
     ("morphisms", "morphism"),
     ("rules", "rule"),
     ("deductions", "deduction"),
-    ("signatures", "signature"),
+    ("syntaxes", "syntax"),
     ("encoders", "encoder"),
     ("decoders", "decoder"),
     ("losses", "loss"),
@@ -426,8 +426,8 @@ def _scope_for_deduction(ref: ScopedRef) -> Mapping[str, ScopedRef]:
 
 
 def _scope_for_signature(ref: ScopedRef) -> Mapping[str, ScopedRef]:
-    """A ``signature`` exposes ``sorts`` / ``constructors`` /
-    ``binders`` / ``vertex_kinds`` / ``edge_kinds`` as named
+    """A ``syntax`` declaration exposes ``sorts`` / ``constructors`` /
+    ``vertex_kinds`` / ``edge_kinds`` as named
     sub-maps."""
     decl = ref.node
     out: dict[str, ScopedRef] = {}
@@ -436,8 +436,6 @@ def _scope_for_signature(ref: ScopedRef) -> Mapping[str, ScopedRef]:
         ("sorts_t", "sort"),
         ("constructors", "constructor"),
         ("constructors_t", "constructor"),
-        ("binders", "binder"),
-        ("binders_t", "binder"),
         ("vertex_kinds", "vertex-kind"),
         ("vertex_kinds_t", "vertex-kind"),
         ("edge_kinds", "edge-kind"),
@@ -606,7 +604,7 @@ _SCOPE_DISPATCH: dict[str, object] = {
     "program": _scope_for_program,
     "marginalize-site": _scope_for_program,
     "deduction": _scope_for_deduction,
-    "signature": _scope_for_signature,
+    "syntax": _scope_for_signature,
     "encoder": _scope_for_encoder,
     "decoder": _scope_for_decoder,
     "bundle": _scope_for_bundle,

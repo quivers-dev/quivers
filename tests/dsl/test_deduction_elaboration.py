@@ -20,6 +20,8 @@ import pytest
 import torch
 
 from quivers.dsl import Compiler, parse
+from quivers.dsl import loads as load_program
+from quivers.dsl.modules import interpret_file, interpret_source
 from quivers.dsl.qiec_lowering import QiecDiagnosticError, lower_qvr_to_qiec
 from quivers.qiec import QiecModule, dumps, loads
 from quivers.qiec.execution import run_named
@@ -32,6 +34,8 @@ from quivers.qiec.program_runtime import (
 )
 from quivers.qiec.terms import Bind, Case, If
 from quivers.qiec.types import render_static
+from tests._gallery import gallery_root
+from tests.dsl._semiring_sources import with_semiring
 
 _EXAMPLES = Path(__file__).resolve().parents[2] / "docs" / "examples" / "source"
 
@@ -69,7 +73,7 @@ deduction Attach : Term -> Term [semiring=SEMIRING, start=S, depth=6]
 PROVER = """\
 object Term : FinSet 8
 
-deduction Prover : Term -> Term [semiring=SEMIRING, start=Claim, depth=3]
+deduction Prover : Term -> Term [semiring=SEMIRING, start=Claim, depth=3, tolerance=0.0]
     atoms Claim, Every, Some, Nonempty, dog, animal, mammal
     rule barbara : Claim(Every(P, Q)), Claim(Every(Q, R)) |- Claim(Every(P, R)) #[learnable]
     rule darii : Claim(Some(P, Q)), Claim(Every(Q, R)) |- Claim(Some(P, R)) #[learnable]
@@ -80,7 +84,7 @@ FIT = """\
 object Term : FinSet 16
 object LogWeight : Real 1
 
-deduction AB : Term -> Term [semiring=LogProb, start=S, depth=6]
+deduction AB : Term -> Term [start=S, depth=6]
     atoms S, NP, N, Fwd, Bwd, span, the, dog, runs
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]
@@ -114,7 +118,8 @@ def _module(source: str, semiring: str = "LogProb") -> QiecModule:
         The checked module.
     """
     return lower_qvr_to_qiec(
-        parse(source.replace("SEMIRING", semiring)), file_path="deduction.qvr"
+        interpret_source(with_semiring(source, semiring)).module,
+        file_path="deduction.qvr",
     )
 
 
@@ -135,8 +140,7 @@ def _classic(source: str, name: str, semiring: str = "LogProb"):
     DeductionSystem
         The agenda-driven system.
     """
-    program = Compiler(parse(source.replace("SEMIRING", semiring))).compile()
-    return program.deductions[name]
+    return load_program(with_semiring(source, semiring)).deductions[name]
 
 
 def _render_binding(value: object) -> str:
@@ -164,37 +168,37 @@ def test_a_deduction_becomes_a_checked_family_and_computations() -> None:
     module = _module(AB)
     validate_module(module)
     assert loads(dumps(module)) == module
-    assert [family.name for family in module.families] == ["AB__Item"]
+    assert [family.name for family in module.families] == ["AB.Item"]
     constructors = {
         constructor.name: [render_static(field.type) for field in constructor.fields]
         for constructor in module.constructors
     }
-    assert constructors["AB__span"] == ["Int", "Int", "AB__Item"]
-    assert constructors["AB__Fwd"] == ["AB__Item", "AB__Item"]
-    assert constructors["AB__S"] == []
+    assert constructors["AB.span"] == ["Int", "Int", "AB.Item"]
+    assert constructors["AB.Fwd"] == ["AB.Item", "AB.Item"]
+    assert constructors["AB.S"] == []
     names = [computation.name for computation in module.computations]
     assert names == [
-        "AB__eq",
-        "AB__show",
-        "AB__goal",
-        "AB__fail",
-        "AB__depth",
-        "AB__axiom",
-        "AB__derive",
-        "AB__run",
+        "AB.eq",
+        "AB.show",
+        "AB.goal",
+        "AB.fail",
+        "AB.depth",
+        "AB.axiom",
+        "AB.derive",
+        "AB.run",
     ]
-    entry = next(item for item in module.computations if item.name == "AB__run")
+    entry = next(item for item in module.computations if item.name == "AB.run")
     assert render_static(entry.type.result) == "LogWeight"
     assert [instance.name for instance in module.instances] == [
         "params",
-        "AB__choice",
-        "AB__weight",
-        "AB__settlement",
+        "AB.choice",
+        "AB.weight",
+        "AB.settlement",
     ]
     assert [handler.name for handler in module.handlers] == [
-        "AB__search",
-        "AB__collect",
-        "AB__settle",
+        "AB.search",
+        "AB.collect",
+        "AB.settle",
     ]
 
 
@@ -237,7 +241,7 @@ def test_many_rule_choices_preserve_mass_without_linear_control_depth() -> None:
     source = f"""\
 object Token : FinSet 2
 
-deduction Choices : Token -> Token [semiring=LogProb, start=S]
+deduction Choices : Token -> Token [start=S]
     atoms span, A, B, S, word
 {rules}
     lexicon
@@ -246,7 +250,7 @@ deduction Choices : Token -> Token [semiring=LogProb, start=S]
 """
     module = _module(source)
     derive = next(
-        item.body for item in module.computations if item.name == "Choices__derive"
+        item.body for item in module.computations if item.name == "Choices.derive"
     )
     pending = [(derive, 0)]
     max_depth = 0
@@ -492,8 +496,8 @@ def test_a_program_scores_the_weight_a_deduction_answers() -> None:
     ],
 )
 def test_every_gallery_deduction_elaborates(example: str) -> None:
-    path = _EXAMPLES / f"{example}.qvr"
-    module = lower_qvr_to_qiec(parse(path.read_text()), file_path=str(path))
+    path = gallery_root(example)
+    module = lower_qvr_to_qiec(interpret_file(path).module, file_path=str(path))
     validate_module(module)
     assert loads(dumps(module)) == module
     assert module.gap == ""
@@ -502,34 +506,33 @@ def test_every_gallery_deduction_elaborates(example: str) -> None:
 def test_schema_chart_parser_elaborates_as_a_checked_deduction() -> None:
     path = _EXAMPLES / "schema_chart_parser.qvr"
     module = lower_qvr_to_qiec(
-        parse(path.read_text()),
+        interpret_file(path).module,
         module_name="schema_chart_parser",
         file_path=str(path),
     )
     validate_module(module)
     assert loads(dumps(module)) == module
-    assert [family.name for family in module.families] == ["lp_parser__Item"]
+    assert [family.name for family in module.families] == ["lp_parser.Item"]
     assert [computation.name for computation in module.computations] == [
-        "lp_parser__eq",
-        "lp_parser__show",
-        "lp_parser__goal",
-        "lp_parser__fail",
-        "lp_parser__axiom",
-        "lp_parser__derive",
-        "lp_parser__run",
+        "lp_parser.eq",
+        "lp_parser.show",
+        "lp_parser.goal",
+        "lp_parser.fail",
+        "lp_parser.axiom",
+        "lp_parser.derive",
+        "lp_parser.run",
     ]
     assert [handler.name for handler in module.handlers] == [
-        "lp_parser__search",
-        "lp_parser__collect",
-        "lp_parser__settle",
+        "lp_parser.search",
+        "lp_parser.collect",
+        "lp_parser.settle",
     ]
 
 
 def test_schema_chart_parser_agrees_with_the_classic_chart() -> None:
     path = _EXAMPLES / "schema_chart_parser.qvr"
-    parsed = parse(path.read_text())
     compiler = Compiler(
-        parsed,
+        interpret_file(path).module,
         module_name="schema_chart_parser",
         file_path=str(path),
     )
@@ -573,7 +576,7 @@ export builtin_parser
     validate_module(module)
     assert loads(dumps(module)) == module
     assert any(
-        computation.name == "builtin_parser__run" for computation in module.computations
+        computation.name == "builtin_parser.run" for computation in module.computations
     )
 
 
@@ -589,9 +592,9 @@ export builtin_parser
 def test_gallery_grammars_agree_with_the_agenda(
     example: str, name: str, sentence: str
 ) -> None:
-    path = _EXAMPLES / f"{example}.qvr"
+    path = gallery_root(example)
     compiler = Compiler(
-        parse(path.read_text()), module_name=example, file_path=str(path)
+        interpret_file(path).module, module_name=example, file_path=str(path)
     )
     program = compiler.compile()
     module = compiler.qiec_module
@@ -605,7 +608,6 @@ def test_gallery_grammars_agree_with_the_agenda(
 @pytest.mark.parametrize(
     ("edit", "fragment"),
     [
-        (("semiring=SEMIRING", "semiring=Tropical"), "the semirings are"),
         (
             (
                 "|- span(I, J, X) #[learnable]\n    rule bwd_app",
@@ -631,9 +633,9 @@ def test_a_premise_over_the_whole_span_is_computed_by_the_chart(semiring: str) -
     source = AB.replace(
         "rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y))",
         "rule bwd_app : span(I, J, Y), span(K, J, Bwd(X, Y))",
-    )
+    ).replace("start=S, depth=6]", "start=S, depth=6, tolerance=0.0]")
     module = _module(source, semiring)
-    assert any(item.name == "AB__chart_lexicon" for item in module.computations)
+    assert any(item.name == "AB.chart_lexicon" for item in module.computations)
     for sentence in ("the dog runs", "the dog", "runs"):
         tokens = sentence.split()
         classic = float(_classic(source, "AB", semiring)(tokens).goal_weight())
@@ -646,10 +648,10 @@ def test_an_axiom_source_morphism_leaves_the_axioms_to_the_caller() -> None:
         "\ndeduction", "\nmorphism lexer : Term -> Term [role=parameter]\ndeduction"
     )
     module = _module(source)
-    entry = next(item for item in module.computations if item.name == "Prover__run")
+    entry = next(item for item in module.computations if item.name == "Prover.run")
     assert [render_static(parameter.type) for parameter in entry.parameters] == [
-        "Tensor[Prover__Item]([n])",
-        "Tensor[LogWeight]([n])",
+        "Prover.Item[Fin n]",
+        "LogWeight[Fin n]",
     ]
 
 

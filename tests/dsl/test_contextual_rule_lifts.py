@@ -55,7 +55,7 @@ define picked(p : Real) : Bool !{random} =
 define picked_again(p : Real) : Bool !{random} =
     perform random.sample[Bool](site("fresh"), Bernoulli(probs=p))
 
-define prepared(xs : Tensor[Real]([2])) : Tensor[Real]([2]) !{journal} =
+define prepared(xs : Real[Fin 2]) : Real[Fin 2] !{journal} =
     let marker <- perform journal.prepare()
     return xs
 
@@ -63,7 +63,7 @@ define chosen(flag : Bool) : Bool !{journal} =
     let marker <- perform journal.choose()
     return flag
 
-define measure[n : Nat](xs : Tensor[Real]([n]), keep : Bool) : Real !{journal} =
+define measure[n : Nat](xs : Real[Fin n], keep : Bool) : Real !{journal} =
     let pre <- perform journal.before()
     let post <- perform journal.after()
     if keep then
@@ -217,7 +217,7 @@ def test_contextual_lifts_keep_the_original_static_call_site() -> None:
         assert site.argument_count == 2
         assert call_site_at(syntax, site.line - 1, site.col) == site
         assert instantiated_call_signature(syntax, site) == (
-            "measure[2](xs : Tensor[Real]([2]), keep : Bool) : Real !{journal}"
+            "measure[2](xs : Real[Fin 2], keep : Bool) : Real !{journal}"
         )
 
 

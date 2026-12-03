@@ -1,0 +1,362 @@
+"""Building packages: the three-package example, pins, visibility, and holes.
+
+The example is three packages from three kinds of source: ``worlds``
+published to a local index, ``discourse`` from a git repository (it has a
+hole, ``Worlds``, whose default link is ``worlds.boolean``), and the root
+``experiments``. It resolves, locks with every module's hashes pinned,
+builds, and runs. The rest of the file proves what a build refuses.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from quivers.packages.lockfile import read_lockfile
+from quivers.packages.release import publish
+from quivers.packages.workspace import PackageError, Workspace
+from quivers.qiec.entries import invoke_entry
+
+from tests.packages._support import (
+    LIBRARY,
+    Registry,
+    bare_clone,
+    cache_at,
+    commit_all,
+    git,
+    isolate_git,
+    package_manifest,
+    write_package,
+)
+
+WORLDS = """export define weight(n : Int) : Real !{} =
+    return 0.25
+"""
+
+SIGS = """export signature WorldModel
+    define weight(n : Int) : Real !{}
+
+hole Worlds : WorldModel
+"""
+
+SCORE = """import discourse.sigs
+import Worlds
+
+export define score(n : Int) : Real !{} =
+    let w <- Worlds.weight(n)
+    return w * 2.0
+"""
+
+RUN = """import discourse.score as D
+
+define main() : Real !{} =
+    let s <- D.score(3)
+    return s
+"""
+
+
+@pytest.fixture
+def registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Registry:
+    isolate_git(monkeypatch, tmp_path)
+    return Registry(tmp_path)
+
+
+def _example(registry: Registry, tmp_path: Path) -> Path:
+    registry.published(
+        "worlds",
+        "1.0.0",
+        sources={"worlds.boolean": WORLDS},
+        modules=("worlds.boolean",),
+    )
+    index = registry.index_url
+    discourse = write_package(
+        tmp_path / "discourse-src",
+        package_manifest(
+            "discourse",
+            "0.3.0",
+            'worlds = { version = "1.0.0", index = "main" }\n',
+            f'main = "{index}"\n',
+            modules=("discourse.score", "discourse.sigs"),
+            extra='[holes]\nWorlds = { default = "worlds.boolean" }\n',
+        ),
+        {"discourse.sigs": SIGS, "discourse.score": SCORE},
+    )
+    commit_all(discourse, "discourse 0.3.0", tag="v0.3.0")
+    url = bare_clone(discourse, tmp_path / "discourse.git")
+    return write_package(
+        tmp_path / "experiments",
+        package_manifest(
+            "experiments",
+            "0.1.0",
+            f'discourse = {{ git = "{url}", rev = "v0.3.0" }}\n'
+            'worlds = { version = "1.0.0", index = "main" }\n',
+            f'main = "{index}"\n',
+            modules=("experiments.run",),
+        ),
+        {"experiments.run": RUN},
+    )
+
+
+def test_three_packages_resolve_lock_with_pins_build_and_run(
+    registry: Registry, tmp_path: Path
+) -> None:
+    root = _example(registry, tmp_path)
+    workspace = Workspace(root)
+    locked = workspace.lock()
+    assert locked.dependencies == ("discourse", "std", "worlds")
+    discourse = locked.package("discourse")
+    worlds = locked.package("worlds")
+    assert discourse is not None and worlds is not None
+    assert (discourse.source, discourse.revision, len(discourse.commit)) == (
+        "git",
+        "v0.3.0",
+        40,
+    )
+    assert worlds.source == "index"
+    assert [module.path for module in discourse.modules] == [
+        "discourse.score",
+        "discourse.sigs",
+    ]
+    assert [module.path for module in worlds.modules] == ["worlds.boolean"]
+    for module in (*discourse.modules, *worlds.modules):
+        assert len(module.core) == 64 and len(module.interface) == 64
+    assert read_lockfile(root) == locked
+
+    pinned, modules = workspace.build()
+    assert pinned == locked
+    assert [module.path for module in modules] == ["experiments.run"]
+    assert modules[0].qiec is not None
+    value = invoke_entry(modules[0].qiec, "main").to_data()["value"]
+    assert value == 0.5
+
+
+def test_a_locked_build_needs_no_network(registry: Registry, tmp_path: Path) -> None:
+    root = _example(registry, tmp_path)
+    Workspace(root).lock()
+    for bare in ("discourse.git", "worlds.git", "index.git"):
+        (tmp_path / bare).rename(tmp_path / f"{bare}.gone")
+    _locked, modules = Workspace(root).build()
+    assert [module.path for module in modules] == ["experiments.run"]
+
+
+def test_an_index_entry_whose_pins_disagree_with_its_source_is_refused(
+    registry: Registry, tmp_path: Path
+) -> None:
+    root = _example(registry, tmp_path)
+    entry = registry.index_work / "worlds" / "1.0.0.toml"
+    text = entry.read_text()
+    core = text.split('core = "')[1].split('"')[0]
+    entry.write_text(text.replace(core, "0" * 64))
+    commit_all(registry.index_work, "tamper")
+    git(registry.index_work, "push", "--quiet", "origin", "HEAD")
+    with pytest.raises(PackageError, match="index .* publishes core hash 0000"):
+        Workspace(root).lock()
+
+
+def _local(tmp_path: Path) -> Path:
+    write_package(
+        tmp_path / "worlds",
+        package_manifest("worlds", "1.0.0", modules=("worlds.boolean",)),
+        {"worlds.boolean": WORLDS, "worlds.internal": LIBRARY.format(value=1.0)},
+    )
+    write_package(
+        tmp_path / "discourse",
+        package_manifest(
+            "discourse",
+            "0.3.0",
+            'worlds = { path = "../worlds" }\n',
+            modules=("discourse.lib",),
+        ),
+        {
+            "discourse.lib": "import worlds.boolean as W\n\nexport define d() : Real !{} =\n"
+            "    let w <- W.weight(1)\n    return w\n"
+        },
+    )
+    return tmp_path
+
+
+def test_a_changed_module_under_a_pin_is_refused(tmp_path: Path) -> None:
+    _local(tmp_path)
+    root = write_package(
+        tmp_path / "app",
+        package_manifest("app", "0.1.0", 'worlds = { path = "../worlds" }\n'),
+        {
+            "app.lib": "import worlds.boolean as W\n\ndefine m() : Real !{} =\n"
+            "    let w <- W.weight(2)\n    return w\n"
+        },
+    )
+    Workspace(root).lock()
+    Workspace(root).build()
+    module = tmp_path / "worlds" / "worlds" / "boolean.qvr"
+    module.write_text(WORLDS.replace("0.25", "0.75"))
+    with pytest.raises(PackageError, match=r"package-pin-mismatch.*core hash"):
+        Workspace(root).build()
+    module.write_text(WORLDS + "\n# a comment changes no hash\n")
+    Workspace(root).build()
+
+
+def test_a_manifest_that_moved_away_from_its_lockfile_is_refused(
+    tmp_path: Path,
+) -> None:
+    _local(tmp_path)
+    root = write_package(
+        tmp_path / "app",
+        package_manifest("app", "0.1.0", 'worlds = { path = "../worlds" }\n'),
+        {"app.lib": LIBRARY.format(value=0.0)},
+    )
+    with pytest.raises(PackageError, match="run `qvr lock` first"):
+        Workspace(root).build()
+    Workspace(root).lock()
+    (root / "qvr.toml").write_text(
+        package_manifest(
+            "app",
+            "0.1.0",
+            'worlds = { path = "../worlds" }\ndiscourse = { path = "../discourse" }\n',
+        )
+    )
+    with pytest.raises(PackageError, match="package-lock-stale.*discourse is new"):
+        Workspace(root).build()
+
+
+def test_a_private_module_of_a_dependency_is_refused_at_the_import(
+    tmp_path: Path,
+) -> None:
+    _local(tmp_path)
+    root = write_package(
+        tmp_path / "app",
+        package_manifest("app", "0.1.0", 'worlds = { path = "../worlds" }\n'),
+        {
+            "app.lib": "import worlds.internal\n\ndefine m() : Real !{} =\n    return 1.0\n"
+        },
+    )
+    with pytest.raises(PackageError) as raised:
+        Workspace(root).lock()
+    assert raised.value.code == "package-module-private"
+    assert raised.value.location is not None
+    assert (raised.value.location.line, raised.value.location.column) == (1, 7)
+    assert "it exposes worlds.boolean" in str(raised.value)
+
+
+def test_a_module_of_a_package_that_is_no_dependency_is_refused(tmp_path: Path) -> None:
+    _local(tmp_path)
+    root = write_package(
+        tmp_path / "app",
+        package_manifest("app", "0.1.0", 'discourse = { path = "../discourse" }\n'),
+        {
+            "app.lib": "import worlds.boolean\n\ndefine m() : Real !{} =\n    return 1.0\n"
+        },
+    )
+    with pytest.raises(PackageError) as raised:
+        Workspace(root).lock()
+    assert raised.value.code == "package-not-a-dependency"
+    assert "package app does not depend on" in str(raised.value)
+
+
+def _holed(tmp_path: Path, holes: str) -> Path:
+    write_package(
+        tmp_path / "worlds",
+        package_manifest("worlds", "1.0.0", modules=("worlds.boolean",)),
+        {"worlds.boolean": WORLDS},
+    )
+    return write_package(
+        tmp_path / "discourse",
+        package_manifest(
+            "discourse",
+            "0.3.0",
+            'worlds = { path = "../worlds" }\n',
+            modules=("discourse.score", "discourse.sigs"),
+            extra=holes,
+        ),
+        {"discourse.sigs": SIGS, "discourse.score": SCORE},
+    )
+
+
+def test_a_hole_the_manifest_does_not_list_is_refused(tmp_path: Path) -> None:
+    root = _holed(tmp_path, "")
+    with pytest.raises(PackageError, match="package-hole-unlisted.*the hole Worlds"):
+        Workspace(root).lock()
+
+
+def test_a_listed_hole_no_module_declares_is_refused(tmp_path: Path) -> None:
+    root = _holed(
+        tmp_path,
+        '[holes]\nWorlds = { default = "worlds.boolean" }\nLexicon = {}\n',
+    )
+    with pytest.raises(PackageError, match="package-hole-unknown.*Lexicon"):
+        Workspace(root).lock()
+
+
+def test_a_package_with_holes_checks_without_a_filling(tmp_path: Path) -> None:
+    root = _holed(tmp_path, "[holes]\nWorlds = {}\n")
+    locked = Workspace(root).lock()
+    assert locked.package("worlds") is not None
+    _locked, modules = Workspace(root).build()
+    assert {module.path: module.holes for module in modules}["discourse.score"] == (
+        "Worlds",
+    )
+
+
+def test_two_defaults_for_one_hole_need_the_root_to_link_it(tmp_path: Path) -> None:
+    _holed(tmp_path, '[holes]\nWorlds = { default = "worlds.boolean" }\n')
+    write_package(
+        tmp_path / "other",
+        package_manifest(
+            "other",
+            "1.0.0",
+            'worlds = { path = "../worlds" }\n',
+            modules=("other.sigs",),
+            extra='[holes]\nWorlds = { default = "worlds.other" }\n',
+        ),
+        {"other.sigs": SIGS.replace("discourse", "other")},
+    )
+    dependencies = (
+        'discourse = { path = "../discourse" }\nother = { path = "../other" }\n'
+        'worlds = { path = "../worlds" }\n'
+    )
+    root = write_package(
+        tmp_path / "app",
+        package_manifest("app", "0.1.0", dependencies),
+        {"app.lib": RUN.replace("define main", "export define main")},
+    )
+    workspace = Workspace(root)
+    with pytest.raises(PackageError, match="package-link-conflict"):
+        workspace.links(workspace.resolve())
+    (root / "qvr.toml").write_text(
+        package_manifest(
+            "app",
+            "0.1.0",
+            dependencies,
+            extra='[links]\nWorlds = "worlds.boolean"\n',
+        )
+    )
+    assert Workspace(root).links(Workspace(root).resolve()) == {
+        "Worlds": "worlds.boolean"
+    }
+
+
+def test_publishing_refuses_a_package_that_depends_outside_its_index(
+    registry: Registry, tmp_path: Path
+) -> None:
+    registry.published(
+        "worlds",
+        "1.0.0",
+        sources={"worlds.boolean": WORLDS},
+        modules=("worlds.boolean",),
+    )
+    working = write_package(
+        tmp_path / "loose-src",
+        package_manifest("loose", "1.0.0", 'worlds = { path = "../worlds" }\n'),
+        {"loose.lib": LIBRARY.format(value=1.0)},
+    )
+    commit_all(working, "loose", tag="v1.0.0")
+    url = bare_clone(working, tmp_path / "loose.git")
+    with pytest.raises(ValueError, match="depends only on packages of its index"):
+        publish(registry.index_work, url, "v1.0.0", cache_at(tmp_path, "c"))
+    with pytest.raises(ValueError, match="already lists worlds 1.0.0"):
+        publish(
+            registry.index_work,
+            (tmp_path / "worlds.git").resolve().as_uri(),
+            "v1.0.0",
+            cache_at(tmp_path, "c"),
+        )

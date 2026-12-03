@@ -1,26 +1,42 @@
 """Compile QVR documentation and run tutorials and marked Python examples.
 
-QVR blocks
-----------
+QVR documents
+-------------
 
-Each fenced ```qvr block under ``docs/`` (and ``README.md``) is treated
-as a test case. An uppercase ```R fence is treated the same way; the root
-README uses GitHub's R lexer as the closest available syntax-highlighting
-fallback for QVR. The block's *compile mode* is chosen by an HTML comment on
-the line immediately preceding the opening fence:
+Every Markdown document under ``docs/`` (and ``README.md``) is compiled as
+the modules it contains (`quivers.literate.document_units`). An uppercase
+```R fence is a QVR fence too; the root README uses GitHub's R lexer as the
+closest available syntax-highlighting fallback for QVR. An HTML comment on
+the line before a fence sets the block's *compile mode*:
 
-* ``<!-- compile: false -->``      — not a test case; the block is
-  illustrative prose (e.g. a bind step shown outside any program body).
-* ``<!-- compile: cumulative -->`` — concatenate this block with every
-  prior cumulative block in the same file before compiling. Use when a
-  guide walks the reader through one model in incrementally-elaborated
-  fragments.
-* ``<!-- compile: qiec -->``       — parse and lower the block through the
-  exact QVR to QIEC route beside the categorical Program compiler.
-* ``<!-- compile: qiec-cumulative -->`` — concatenate successive blocks and
-  lower each accumulated source through QIEC.
-* (no marker)                      — ``standalone``: the block must
-  compile on its own.
+* ``<!-- compile: false, because REASON -->`` : not code; the block is an
+  illustrative fragment (e.g. a bind step shown outside any program body),
+  and the marker says why it cannot be a module.
+* ``<!-- compile: cumulative -->`` : the block continues the document's
+  earlier cumulative blocks. The document's cumulative blocks are one
+  module, its tangle. Use when a guide walks the reader through one model
+  in incrementally elaborated fragments.
+* ``<!-- compile: qiec -->``       : the block is a module of its own,
+  lowered through the exact QVR to QIEC route.
+* ``<!-- compile: file PATH -->``  : the block is the file ``PATH`` of the
+  document's package; the document's file blocks are written below one
+  root and each is checked as ``qvr check`` checks a file.
+* ``<!-- compile: refused "TEXT" -->`` : the block is a module shown for the
+  diagnostic it is refused with; it must be refused, with a message that
+  contains ``TEXT``.
+* ``<!-- compile: qiec-cumulative -->`` : a cumulative block whose module
+  is also lowered through the QIEC route.
+* (no marker)                      : ``standalone``: the block is a module of
+  its own. In a literate ``.qvr.md`` module an unmarked block is part of
+  the document's module instead, and the document's prose references and
+  woven experiment results are checked too
+  (`quivers.literate.check_document`).
+
+Every unit keeps its blocks on their document lines, so a failure names the
+document's line. `test_the_document_gate_covers_every_block` pins that the
+units cover exactly the blocks that the per-block gate compiled. The
+```` ```qvr example ```` fences of a literate document are tests of its
+module, and `test_literate_document_examples_pass` runs them.
 
 Python blocks
 -------------
@@ -34,11 +50,11 @@ The block's mode is chosen by
 the same HTML-comment surface, scoped to a separate marker so QVR and
 Python markers don't collide:
 
-* ``<!-- python: skip -->`` — not a test case. Use for blocks that
+* ``<!-- python: skip -->`` : not a test case. Use for blocks that
   reference on-disk files (``open("foo.qvr")``), shell commands, or
   illustrative fragments that aren't meant to run.
-* ``<!-- python: run -->`` — run in any documentation page.
-* (no marker) — run in tutorials; elsewhere remain illustrative.
+* ``<!-- python: run -->`` : run in any documentation page.
+* (no marker) : run in tutorials; elsewhere remain illustrative.
 
 Run with the rest of the suite::
 
@@ -55,7 +71,10 @@ from pathlib import Path
 
 import pytest
 
-from quivers.dsl import loads
+from quivers.dsl.literate import is_literate_path
+from quivers.dsl.literate.blocks import marker_before, scan_blocks
+from quivers.literate import DocumentUnit, check_document, compile_unit, document_units
+from quivers.testing import run_module
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DOC_ROOTS = (_REPO_ROOT / "docs", _REPO_ROOT / "README.md")
@@ -88,19 +107,12 @@ def _dedent_fence_body(indent: str, body: str) -> str:
     return "".join(out_lines)
 
 
-_QVR_MARKER_RE = re.compile(
-    r"<!--\s*compile:\s*"
-    r"(false|standalone|cumulative|qiec|qiec-cumulative)\s*-->"
-)
 _PY_MARKER_RE = re.compile(r"<!--\s*python:\s*(skip|run)\s*-->")
 
 
 def _qvr_marker_before(text: str, fence_start: int) -> str:
     """Return the compile-mode marker on the line preceding ``fence_start``."""
-    line_start = text.rfind("\n", 0, fence_start - 1)
-    prev_line = text[line_start + 1 : fence_start].strip()
-    m = _QVR_MARKER_RE.search(prev_line)
-    return m.group(1) if m else "standalone"
+    return marker_before(text, fence_start) or "standalone"
 
 
 def _py_marker_before(text: str, fence_start: int, *, default: str = "run") -> str:
@@ -161,24 +173,87 @@ def _collect_py_blocks() -> list[tuple[str, int, str, str]]:
     return out
 
 
+def _per_block_gate_lines() -> set[tuple[str, int]]:
+    """The fence lines the per-block gate compiled: every block not marked false."""
+    lines: set[tuple[str, int]] = set()
+    for md in _iter_md_files():
+        text = md.read_text()
+        rel = str(md.relative_to(_REPO_ROOT))
+        for m in _QVR_FENCE_RE.finditer(text):
+            if _qvr_marker_before(text, m.start()) != "false":
+                lines.add((rel, text.count("\n", 0, m.start()) + 1))
+    return lines
+
+
+_UNITS = [
+    (str(md.relative_to(_REPO_ROOT)), unit)
+    for md in _iter_md_files()
+    for unit in document_units(md)
+]
+_LITERATE = [md for md in _iter_md_files() if is_literate_path(md)]
+# Every compiled block on its own, with its compile mode: the emitter's
+# round-trip suite (tests/test_emit_roundtrip.py) reads these sources.
 _QVR_BLOCKS = _collect_qvr_blocks()
 _PY_BLOCKS = _collect_py_blocks()
 
 
 @pytest.mark.parametrize(
-    ("path", "index", "mode", "source"),
-    _QVR_BLOCKS,
-    ids=[f"{p}:blk{i}:{m}" for p, i, m, _ in _QVR_BLOCKS],
+    ("path", "unit"),
+    _UNITS,
+    ids=[f"{path}:{unit.line}:{'+'.join(unit.routes)}" for path, unit in _UNITS],
 )
-def test_qvr_doc_block(path: str, index: int, mode: str, source: str) -> None:
+def test_document_module_compiles(path: str, unit: DocumentUnit) -> None:
     del path  # carried only for readable test ids
-    if mode in ("qiec", "qiec-cumulative"):
-        from quivers.dsl.parser import parse
-        from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
+    compile_unit(unit)
 
-        lower_qvr_to_qiec(parse(source), module_name=f"docs.block.{index}")
-        return
-    loads(source)
+
+def test_the_document_gate_covers_every_block() -> None:
+    covered = {(path, line) for path, unit in _UNITS for line in unit.blocks}
+    assert covered == _per_block_gate_lines()
+    assert len(covered) > 250
+
+
+def test_every_fragment_states_why_it_is_not_a_module() -> None:
+    """A ``compile: false`` block says why it is not a module, so a reviewer
+    can accept the reason or make the block compile."""
+    unexplained = [
+        f"{md.relative_to(_REPO_ROOT)}:{block.line}"
+        for md in _iter_md_files()
+        for block in scan_blocks(md.read_text(), literate=is_literate_path(md))
+        if block.mode == "false" and not block.reason
+    ]
+    assert not unexplained, "compile: false without a reason:\n" + "\n".join(
+        unexplained
+    )
+
+
+@pytest.mark.parametrize(
+    "document",
+    _LITERATE,
+    ids=[str(md.relative_to(_REPO_ROOT)) for md in _LITERATE],
+)
+def test_literate_document_examples_pass(document: Path) -> None:
+    """Every example fence of a literate document passes as a test of its
+    module."""
+    report = run_module(document)
+    assert not report.error, report.error
+    failures = [
+        f"{document.relative_to(_REPO_ROOT)}:{result.line}: {result.message}"
+        for result in report.results
+        if result.status != "passed"
+    ]
+    assert not failures, "\n".join(failures)
+
+
+def test_literate_documents_check() -> None:
+    """Every literate document's prose references resolve and its woven
+    results are current."""
+    problems = [
+        problem.render()
+        for document in _LITERATE
+        for problem in check_document(document)
+    ]
+    assert not problems, "\n".join(problems)
 
 
 # Per-file namespaces accumulated as python blocks execute in file order.
@@ -203,30 +278,27 @@ def test_python_doc_block(path: str, index: int, mode: str, source: str) -> None
 
 
 @pytest.mark.parametrize(
-    ("document", "heading", "fixture", "indent"),
+    ("document", "heading", "fixture"),
     (
         (
             "docs/reference/qvr/generated-computations.md",
             "## Typed score bindings",
             "docs/examples/qiec/typed-score-bindings.qvr",
-            "",
         ),
         (
             "docs/api/qiec/effects.md",
             "### Bounded weighted totals in QVR",
             "docs/examples/qiec/bounded-weighted-total.qvr",
-            "        ",
         ),
     ),
 )
 def test_displayed_qiec_fragment_occurs_in_its_runnable_fixture(
-    document: str, heading: str, fixture: str, indent: str
+    document: str, heading: str, fixture: str
 ) -> None:
     text = (_REPO_ROOT / document).read_text(encoding="utf-8")
     _, marker, section = text.partition(heading + "\n")
     assert marker
     fence = _QVR_FENCE_RE.search(section)
     assert fence is not None
-    block = _dedent_fence_body(*fence.groups())
-    excerpt = "".join(indent + line for line in block.splitlines(keepends=True))
+    excerpt = _dedent_fence_body(*fence.groups())
     assert excerpt in (_REPO_ROOT / fixture).read_text(encoding="utf-8")

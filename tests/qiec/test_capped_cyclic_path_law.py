@@ -48,7 +48,7 @@ def _request(algebra=MARKOV, capacity=1):
 
 
 def _module(capacity):
-    outcome = f"(Bool * Int * Int * Tensor[Int]([{capacity}]))"
+    outcome = f"(Bool * Int * Int * Int[Fin {capacity}])"
     source = f"""
 instance random : Random
 
@@ -343,6 +343,6 @@ def test_original_cyclic_path_wire_is_frozen():
     original = request.request
     assert (
         sha256(dumps(original).encode()).hexdigest()
-        == "85a912f860d1e9a8d5a8acaef96e5b768161c4ca1c7ed632a3b53601ab89ca47"
+        == "1fd80cd2bd321f3121840d1f940dbc0504a40d6fa69de804673eb7e801c0427a"
     )
     assert original.result_type == original.request.result_type

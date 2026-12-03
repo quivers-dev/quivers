@@ -79,7 +79,7 @@ The three latent declarations introduce the two embedding maps and the interacti
 
 The `contraction` declaration types each input wire and names the composition rule:
 
-<!-- compile: false -->
+<!-- compile: false, because it repeats the contraction declaration of the QVR source above, which compiles as a whole with the objects it names -->
 ```qvr
 contraction bilinear_score (
     p : Item -> PredDim,

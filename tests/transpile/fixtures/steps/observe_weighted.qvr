@@ -1,7 +1,7 @@
 # Exercises observation power weights independently of ordinary observations.
 object Row : FinSet 3
 object Out : Real 1
-program weighted(w : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program weighted(w : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     let slope <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Normal(loc=slope, scale=1.0) [weights=w]
     return slope

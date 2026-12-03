@@ -33,15 +33,16 @@ DATA = {"sentence": ("x", "y")}
 
 
 def _source(selector, accepts_off):
-    text = SOURCE.replace(", start=S]", "]").replace(
+    assert " [start=S]\n" in SOURCE
+    text = SOURCE.replace(" [start=S]\n", "\n").replace(
         "    lexicon",
         "    rule alternate : span(I, K, A, On), span(K, J, B, plain) "
         "|- span(I, J, B, On)\n    lexicon",
     )
     if accepts_off:
         text = text.replace(
-            "Forms__On =>\n                    return k == 1\n                Forms__Off =>",
-            "Forms__Off =>\n                    return k == 1\n                Forms__On =>",
+            "Forms.On =>\n                    return k == 1\n                Forms.Off =>",
+            "Forms.Off =>\n                    return k == 1\n                Forms.On =>",
             1,
         )
     return text + PROGRAM.format(selector=selector)

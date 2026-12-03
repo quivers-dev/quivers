@@ -1,0 +1,11 @@
+# Exercises SyntaxDecl (declares an inductive algebra).
+syntax LF
+    sorts
+        Term : object [dim=16]
+    constructors
+        App : Term, Term -> Term
+object Resp : FinSet 4
+program prog : Resp -> Resp
+    let x <- sample Bernoulli(probs=0.5)
+    return x
+export prog

@@ -13,6 +13,7 @@ import didactic.api as dx
 
 from collections.abc import Mapping
 from functools import lru_cache
+from typing import get_args
 
 from quivers.qiec.checking import (
     ComputationSignature,
@@ -22,6 +23,7 @@ from quivers.qiec.checking import (
     infer_computation,
 )
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
+from quivers.qiec.axes import FiniteAxisError, registration_order
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
@@ -41,6 +43,7 @@ from quivers.qiec.effects import (
     render_row,
 )
 from quivers.qiec.programs import ProgramEntry
+from quivers.qiec.structures import StructureDecl, validate_structures
 from quivers.qiec.identifiers import (
     ComputationId,
     EffectInstanceId,
@@ -58,8 +61,15 @@ from quivers.qiec.kinds import (
     UserIndexSort,
     validate_telescope,
 )
+from quivers.qiec.rows import RowPredicate, RowTheory, row_of
+from quivers.qiec.linearity import LinearityViolation, control_flow_violations
+from quivers.qiec.tunneling import check_tunneling
 from quivers.qiec.terms import (
     ApplyPure,
+    Lambda,
+    LetRec,
+    VariantCase,
+    VariantSplit,
     Bind,
     Call,
     CallAddress,
@@ -70,6 +80,7 @@ from quivers.qiec.terms import (
     If,
     InstanceAddress,
     Local,
+    Mask,
     NewInstance,
     Perform,
     WithTraceAddresses,
@@ -77,10 +88,17 @@ from quivers.qiec.terms import (
 from quivers.qiec.types import (
     EffectRef,
     EffectVariable,
+    FunctionType,
     IndexVariable,
+    RecordType,
+    TypeApplication,
+    TypeExpr,
+    TypeRow,
     TypeVariable,
+    VariantType,
     render_static,
 )
+from quivers.qiec.names import member_name
 
 
 type _BinderMaps = tuple[
@@ -140,6 +158,9 @@ class NamedComputation(QiecModel):
         The result type and effect row at the named calling boundary.
     origin
         Where the computation was declared.
+    predicates
+        The row predicates the computation assumes over its row binders:
+        its body may rely on them, and each call must entail them.
     """
 
     id: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -149,6 +170,9 @@ class NamedComputation(QiecModel):
     body: Computation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     type: ComputationType = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    predicates: tuple[RowPredicate, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     @dx.model_validator()
     def _validate_record(self) -> None:
@@ -258,6 +282,11 @@ class QiecModule(QiecModel):
         The named computations.
     entries
         The program entry points, each naming one of the computations.
+    structures
+        The structure declarations: objects, the headers and bodies of
+        programs and deductions, relations, losses, encoders, decoders,
+        and every other declaration the compiled runtime reads beside the
+        computations, in source order.
     gap
         The diagnostic of a program the module lowered without, because
         it uses a construct whose elaboration is not yet defined; empty
@@ -296,6 +325,9 @@ class QiecModule(QiecModel):
     entries: tuple[ProgramEntry, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    structures: tuple[StructureDecl, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     gap: str = ""
     abi: str = QIEC_ABI
 
@@ -309,7 +341,10 @@ class QiecModule(QiecModel):
             If the module name or source protocol is empty, or the ABI is
             not the one this kernel speaks. The ABI is checked here as
             well as at the wire envelope so a module built in process
-            cannot claim a version it was not built for.
+            cannot claim a version it was not built for. Also if a
+            structure declaration's identity is not derived from the
+            module or repeats, or a structure term refers to a
+            declaration the module does not have.
         """
         if not isinstance(self.module, str) or not self.module:
             raise ValueError("a QIEC module name cannot be empty")
@@ -381,6 +416,7 @@ class QiecModule(QiecModel):
                 raise ValueError("source origin belongs to another QIEC module")
             if item.origin.source_protocol != self.source_protocol:
                 raise ValueError("source origin uses another source protocol")
+        validate_structures(self.module, self.structures)
 
 
 def _children(node: object) -> tuple[object, ...]:
@@ -401,6 +437,20 @@ def _children(node: object) -> tuple[object, ...]:
     if isinstance(node, QiecModel):
         return tuple(getattr(node, name) for name in type(node).__field_specs__)
     return ()
+
+
+_COMPUTATION_TERMS: tuple[type[QiecModel], ...] = get_args(Computation.__value__)
+"""Computation classes a value search does not enter."""
+
+_STATIC_TERMS: tuple[type[QiecModel], ...] = (
+    *get_args(TypeExpr.__value__),
+    TypeRow,
+    EffectRow,
+)
+"""Type classes a value search does not enter."""
+
+_UNSEARCHED: tuple[type[QiecModel], ...] = (*_COMPUTATION_TERMS, *_STATIC_TERMS)
+"""Every class a value search stops at."""
 
 
 @lru_cache(maxsize=512)
@@ -429,6 +479,71 @@ def _return_observes_address(handler: HandlerDef) -> bool:
     return False
 
 
+def _value_functions(term: object) -> tuple[Computation, ...]:
+    """The bodies of the function values written in a term's values.
+
+    Parameters
+    ----------
+    term : object
+        A computation or value, whose value positions are searched.
+
+    Returns
+    -------
+    tuple[Computation, ...]
+        The body of every function value found, outermost first; the
+        bodies themselves are not searched.
+    """
+    found: list[Computation] = []
+    pending: list[object] = list(_children(term))
+    while pending:
+        item = pending.pop()
+        if isinstance(item, Lambda):
+            found.append(item.body)
+        elif isinstance(item, tuple):
+            pending.extend(item)
+        elif isinstance(item, QiecModel) and not isinstance(item, _UNSEARCHED):
+            pending.extend(_children(item))
+    return tuple(found)
+
+
+def _structural_children(term: Computation) -> tuple[Computation, ...]:
+    """The computations a computation contains, function bodies included.
+
+    Parameters
+    ----------
+    term : Computation
+        The computation.
+
+    Returns
+    -------
+    tuple[Computation, ...]
+        Its immediate subcomputations, followed by the bodies of the
+        function values it builds.
+    """
+    if isinstance(term, Bind):
+        nested: tuple[Computation, ...] = (term.first, term.then)
+    elif isinstance(term, Handle):
+        nested = (term.computation,)
+    elif isinstance(term, Case):
+        nested = tuple(branch.body for branch in term.branches)
+    elif isinstance(term, If):
+        nested = (term.then, term.otherwise)
+    elif isinstance(term, NewInstance | WithTraceAddresses | Mask):
+        nested = (term.body,)
+    elif isinstance(term, VariantCase):
+        nested = tuple(branch.body for branch in term.branches)
+    elif isinstance(term, VariantSplit):
+        nested = (term.left.body, term.right.body)
+    elif isinstance(term, LetRec):
+        nested = (
+            *(binding.function.body for binding in term.bindings),
+            term.body,
+        )
+    else:
+        nested = ()
+    return (*nested, *_value_functions(term))
+
+
 def called_computations(body: Computation) -> frozenset[ComputationId]:
     """The computations a body calls, directly.
 
@@ -448,18 +563,7 @@ def called_computations(body: Computation) -> frozenset[ComputationId]:
         term = pending.pop()
         if isinstance(term, Call | ApplyPure):
             found.add(term.callee)
-        elif isinstance(term, Bind):
-            pending.append(term.then)
-            pending.append(term.first)
-        elif isinstance(term, Handle):
-            pending.append(term.computation)
-        elif isinstance(term, Case):
-            pending.extend(branch.body for branch in term.branches)
-        elif isinstance(term, If):
-            pending.append(term.otherwise)
-            pending.append(term.then)
-        elif isinstance(term, NewInstance | WithTraceAddresses):
-            pending.append(term.body)
+        pending.extend(_structural_children(term))
     return frozenset(found)
 
 
@@ -482,17 +586,7 @@ def installed_handlers(body: Computation) -> frozenset[HandlerId]:
         term = pending.pop()
         if isinstance(term, Handle):
             found.add(term.handler)
-            pending.append(term.computation)
-        elif isinstance(term, Bind):
-            pending.append(term.then)
-            pending.append(term.first)
-        elif isinstance(term, Case):
-            pending.extend(branch.body for branch in term.branches)
-        elif isinstance(term, If):
-            pending.append(term.otherwise)
-            pending.append(term.then)
-        elif isinstance(term, NewInstance | WithTraceAddresses):
-            pending.append(term.body)
+        pending.extend(_structural_children(term))
     return frozenset(found)
 
 
@@ -679,6 +773,74 @@ _RECHECKED = "_quivers_rechecked"
 """The instance entry that marks a module whose bodies passed the recheck."""
 
 
+def declaration_registry(module: QiecModule) -> KernelRegistry:
+    """Resolve a module's declarations and signatures without its bodies.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module.
+
+    Returns
+    -------
+    KernelRegistry
+        Its families, constructors, effects, instance names, computation
+        signatures, and handlers, against which a body can be checked.
+
+    Raises
+    ------
+    KernelError
+        If a declaration is ill-formed or an instance's interface is
+        unknown.
+    """
+    registry = KernelRegistry(
+        distribution_families=module.distribution_families,
+        computation_bodies={item.id: item.body for item in module.computations},
+    )
+    for family in module.families:
+        registry.register_family(family)
+    # A field indexing a tensor by a finite family is checked against that
+    # family's constructors, so they are registered first.
+    try:
+        constructors = registration_order(module.families, module.constructors)
+    except FiniteAxisError as error:
+        raise KernelError(error.message, error.code) from error
+    for constructor in constructors:
+        registry.register_constructor(constructor)
+    for effect in module.effects:
+        registry.register_effect(effect)
+    for instance in module.instances:
+        _validate_closed_effect_instance(instance)
+        registry.validate_static(instance.entry.effect)
+        declared = registry.effects.get(instance.entry.effect.id)
+        if declared is None or not declared.matches(instance.entry.effect):
+            raise KernelError(
+                f"unknown effect interface for instance {instance.name!r}"
+            )
+        registry.instance_names[instance.entry.instance] = instance.name
+    # Every computation signature is registered before any body is
+    # rechecked, for the same reason the lowerer collects them first: a
+    # body may call a computation declared after it, and two may call
+    # each other.
+    for computation in module.computations:
+        registry.register_computation(
+            ComputationSignature(
+                id=computation.id,
+                name=computation.name,
+                telescope=computation.telescope,
+                parameters=tuple(
+                    parameter.type for parameter in computation.parameters
+                ),
+                result=computation.type.result,
+                effects=computation.type.effects,
+                predicates=computation.predicates,
+            )
+        )
+    for handler in module.handlers:
+        registry.register_handler(handler)
+    return registry
+
+
 def validate_module(module: QiecModule) -> KernelRegistry:
     """Recheck a whole lowered module and return its resolved registry.
 
@@ -720,44 +882,7 @@ def validate_module(module: QiecModule) -> KernelRegistry:
         raise KernelError(
             "custom distribution contracts must have distinct nonbuiltin names"
         )
-    registry = KernelRegistry(
-        distribution_families=module.distribution_families,
-        computation_bodies={item.id: item.body for item in module.computations},
-    )
-    for family in module.families:
-        registry.register_family(family)
-    for constructor in module.constructors:
-        registry.register_constructor(constructor)
-    for effect in module.effects:
-        registry.register_effect(effect)
-    for instance in module.instances:
-        _validate_closed_effect_instance(instance)
-        registry.validate_static(instance.entry.effect)
-        declared = registry.effects.get(instance.entry.effect.id)
-        if declared is None or not declared.matches(instance.entry.effect):
-            raise KernelError(
-                f"unknown effect interface for instance {instance.name!r}"
-            )
-        registry.instance_names[instance.entry.instance] = instance.name
-    # Every computation signature is registered before any body is
-    # rechecked, for the same reason the lowerer collects them first: a
-    # body may call a computation declared after it, and two may call
-    # each other.
-    for computation in module.computations:
-        registry.register_computation(
-            ComputationSignature(
-                id=computation.id,
-                name=computation.name,
-                telescope=computation.telescope,
-                parameters=tuple(
-                    parameter.type for parameter in computation.parameters
-                ),
-                result=computation.type.result,
-                effects=computation.type.effects,
-            )
-        )
-    for handler in module.handlers:
-        registry.register_handler(handler)
+    registry = declaration_registry(module)
     if not rechecked:
         guard_bodies: dict[ComputationId, NamedComputation] | None = None
         for handler in module.handlers:
@@ -796,7 +921,7 @@ def validate_module(module: QiecModule) -> KernelRegistry:
                                     owner = FamilyId.derive(
                                         module.module,
                                         "family",
-                                        f"{presentation.name}__Item",
+                                        member_name(presentation.name, "Item"),
                                     )
                                     family = registry.families.get(guard.item_family.id)
                                     if (
@@ -833,11 +958,54 @@ def validate_module(module: QiecModule) -> KernelRegistry:
 
                 validate_outcome_law(handler, handler.foreign, registry)
         _recheck_bodies(module, registry)
+        require_control_flow_linearity(module)
         from quivers.qiec._resumption_intervals import _check_interval_installations
 
         _check_interval_installations(module)
         module.__dict__[_RECHECKED] = True
     return registry
+
+
+def module_linearity(module: QiecModule) -> tuple[LinearityViolation, ...]:
+    """Every multi-shot installation whose shots can each resume one token.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+
+    Returns
+    -------
+    tuple[LinearityViolation, ...]
+        The violations `control_flow_violations` finds.
+    """
+    return control_flow_violations(
+        {item.id: (item.name, item.body) for item in module.computations},
+        {item.id: item for item in module.handlers},
+        {
+            operation.id: operation.name
+            for effect in module.effects
+            for operation in effect.operations
+        },
+    )
+
+
+def require_control_flow_linearity(module: QiecModule) -> None:
+    """Refuse a module in which a multi-shot handler can copy a one-shot token.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+
+    Raises
+    ------
+    KernelError
+        With code ``qiec-linearity``, naming the first violation.
+    """
+    violations = module_linearity(module)
+    if violations:
+        raise KernelError(violations[0].message(), "qiec-linearity")
 
 
 def _recheck_bodies(module: QiecModule, registry: KernelRegistry) -> None:
@@ -886,6 +1054,12 @@ def _recheck_bodies(module: QiecModule, registry: KernelRegistry) -> None:
         )
         for parameter in computation.parameters:
             registry.validate_type(parameter.type)
+        check_tunneling(
+            computation.type,
+            computation.parameters,
+            computation.body,
+            subject=f"computation {computation.name!r}",
+        )
         actual = _infer_named_body(computation, registry)
         expected = computation.type
         description = "type"
@@ -974,10 +1148,83 @@ def _infer_named_body(
     ComputationType
         The inferred result and outstanding effect row.
     """
-    context = CheckContext()
+    context = CheckContext().with_rows(signature_row_theory(computation))
     for parameter in computation.parameters:
         context = context.extend(parameter)
     return infer_computation(computation.body, registry, context)
+
+
+def _rows_in(type_: TypeExpr) -> tuple[TypeRow, ...]:
+    """Every row written in a type, at any depth.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type.
+
+    Returns
+    -------
+    tuple[TypeRow, ...]
+        The rows of its record and variant types, outermost first.
+    """
+    found: list[TypeRow] = []
+    pending: list[object] = [type_]
+    while pending:
+        item = pending.pop()
+        row = row_of(item) if isinstance(item, RecordType | VariantType) else None
+        if row is not None:
+            found.append(row)
+            pending.extend(field.type for field in row.fields)
+        elif isinstance(item, FunctionType):
+            pending.extend((item.parameter, item.result))
+        elif isinstance(item, TypeApplication):
+            pending.extend(item.arguments)
+    return tuple(found)
+
+
+def row_theory(
+    types: tuple[TypeExpr, ...], predicates: tuple[RowPredicate, ...]
+) -> RowTheory:
+    """The row theory a signature's types and predicates give a body.
+
+    Parameters
+    ----------
+    types : tuple[TypeExpr, ...]
+        The parameter types and the result type.
+    predicates : tuple[RowPredicate, ...]
+        The stated predicates.
+
+    Returns
+    -------
+    RowTheory
+        The predicates, and the absences the types prove: a parameter of
+        type ``{a : T | r}`` proves that ``r`` lacks ``a``.
+    """
+    rows = [row for type_ in types for row in _rows_in(type_)]
+    return RowTheory().extended(predicates, rows)
+
+
+def signature_row_theory(computation: NamedComputation) -> RowTheory:
+    """The row theory a computation's body is checked under.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The computation.
+
+    Returns
+    -------
+    RowTheory
+        Its stated predicates, and the absences its parameter and result
+        types prove.
+    """
+    return row_theory(
+        (
+            *(parameter.type for parameter in computation.parameters),
+            computation.type.result,
+        ),
+        computation.predicates,
+    )
 
 
 def computation_type_conforms(
@@ -1325,8 +1572,10 @@ __all__ = [
     "called_computations",
     "computation_type_conforms",
     "inferred_computation_type",
+    "module_linearity",
     "program_computations",
     "reachable_computations",
     "render_computation_type",
+    "require_control_flow_linearity",
     "validate_module",
 ]

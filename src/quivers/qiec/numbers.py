@@ -29,13 +29,26 @@ positions one at a time instead.
 
 from __future__ import annotations
 
-from typing import Literal
+from fractions import Fraction
+from typing import TYPE_CHECKING, Literal
 
+import didactic.api as dx
 import torch
+
+if TYPE_CHECKING:
+    import numpy as np
+    import numpy.typing as npt
 
 from quivers._positions import depends_on_position
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import LOG_WEIGHT, tensor_shape
+from quivers.core.exact import (
+    NOMINAL_DTYPE,
+    InexactOperation,
+    RationalTensor,
+    entries_of,
+    exact_scalar,
+)
 from quivers.qiec.types import (
     BOOL,
     INT,
@@ -48,8 +61,10 @@ from quivers.qiec.types import (
 type NumberKind = Literal["real", "integer", "truth"]
 """What kind of number a numeric type holds."""
 
-type RealDtype = Literal["float16", "bfloat16", "float32", "float64"]
-"""The floating dtypes a run may carry its real numbers in."""
+type RealDtype = Literal["float16", "bfloat16", "float32", "float64", "rational"]
+"""The representations a run may carry its real numbers in: a floating
+dtype, or ``"rational"`` for exact rational numbers
+(`quivers.core.exact.RationalTensor`)."""
 
 type Number = torch.Tensor
 """A number of the machine."""
@@ -84,16 +99,58 @@ class PositionDependentControl(RuntimeError):
 class NumberDomain(QiecModel):
     """The dtype and device a run carries its numbers in.
 
+    An exact domain (``real="rational"``) carries ``Real`` and ``LogWeight``
+    values as exact rational tensors on the CPU, so a run either computes
+    them exactly or refuses the first operation the rationals are not
+    closed under (`quivers.core.exact`).
+
     Parameters
     ----------
     real
-        The floating dtype of ``Real`` and ``LogWeight`` values.
+        The floating dtype of ``Real`` and ``LogWeight`` values, or
+        ``"rational"`` for exact rationals.
     device
-        The device of every number.
+        The device of every number; an exact domain is on the CPU.
     """
 
     real: RealDtype = "float64"
     device: str = "cpu"
+
+    @dx.model_validator()
+    def _exact_on_host(self) -> None:
+        """Keep an exact domain on the CPU, where its entries live.
+
+        Raises
+        ------
+        ValueError
+            If an exact domain names another device.
+        """
+        if self.real == "rational" and self.device != "cpu":
+            raise ValueError(
+                f"an exact domain holds its rationals on the CPU, not {self.device!r}"
+            )
+
+    @classmethod
+    def exact(cls) -> NumberDomain:
+        """The exact domain of rational numbers.
+
+        Returns
+        -------
+        NumberDomain
+            The domain with ``real="rational"`` on the CPU.
+        """
+        return cls(real="rational")
+
+    @property
+    def is_exact(self) -> bool:
+        """Whether reals are exact rationals.
+
+        Returns
+        -------
+        bool
+            ``True`` for ``real="rational"``.
+        """
+        return self.real == "rational"
 
     @classmethod
     def of(cls, tensor: torch.Tensor) -> NumberDomain:
@@ -110,6 +167,8 @@ class NumberDomain(QiecModel):
             The domain; a tensor that is not floating gives the default
             floating dtype.
         """
+        if isinstance(tensor, RationalTensor):
+            return cls.exact()
         dtype = (
             tensor.dtype if tensor.is_floating_point() else torch.get_default_dtype()
         )
@@ -133,8 +192,11 @@ class NumberDomain(QiecModel):
         Returns
         -------
         torch.dtype
-            The dtype ``real`` names.
+            The dtype ``real`` names; ``float64``, the dtype a rational
+            tensor reports, for an exact domain.
         """
+        if self.is_exact:
+            return NOMINAL_DTYPE
         return getattr(torch, self.real)
 
     @property
@@ -180,9 +242,57 @@ class NumberDomain(QiecModel):
         Returns
         -------
         torch.Tensor
-            A zero-dimensional tensor of the kind's dtype.
+            A zero-dimensional tensor of the kind's dtype; an exact
+            domain's real is a rational tensor, a float read as its
+            shortest decimal.
         """
+        if kind == "real" and self.is_exact:
+            return RationalTensor(exact_scalar(value))
         return torch.tensor(value, dtype=self.dtype(kind), device=self.torch_device)
+
+    def zeros(self, shape: tuple[int, ...], kind: NumberKind) -> torch.Tensor:
+        """A tensor of zeros of one kind of number.
+
+        Parameters
+        ----------
+        shape : tuple[int, ...]
+            The shape.
+        kind : NumberKind
+            The kind of number.
+
+        Returns
+        -------
+        torch.Tensor
+            The zeros in the kind's dtype, rational for an exact domain's
+            reals.
+        """
+        if kind == "real" and self.is_exact:
+            import numpy as np
+
+            return RationalTensor(np.zeros(shape, dtype=object))
+        return torch.zeros(shape, dtype=self.dtype(kind), device=self.torch_device)
+
+    def real_of(self, value: torch.Tensor) -> torch.Tensor:
+        """Integers, truth values, or reals as this domain's reals.
+
+        Parameters
+        ----------
+        value : torch.Tensor
+            A tensor of any numeric dtype.
+
+        Returns
+        -------
+        torch.Tensor
+            The same numbers as reals: exactly, as a rational tensor, for
+            an exact domain; in the real dtype otherwise.
+        """
+        if self.is_exact:
+            if isinstance(value, RationalTensor):
+                return value
+            if value.is_floating_point():
+                return RationalTensor(_decimal_entries(value))
+            return RationalTensor(entries_of(value))
+        return value.to(dtype=self.real_dtype, device=self.torch_device)
 
     def zero(self) -> torch.Tensor:
         """The real zero, which is the log weight of a certain event.
@@ -454,6 +564,8 @@ def _number(
         kind.
     """
     dtype = domain.dtype(kind)
+    if kind == "real" and domain.is_exact:
+        return _exact_number(type_, value)
     if isinstance(value, torch.Tensor):
         if not _kind_admits(kind, value.dtype):
             return value
@@ -470,6 +582,117 @@ def _number(
     if shape is not None and tensor.numel() == 0 and len(shape) > tensor.dim():
         tensor = tensor.reshape(shape)
     return tensor
+
+
+def _decimal_entries(value: torch.Tensor) -> npt.NDArray[np.object_]:
+    """A floating tensor's entries read as their shortest decimals.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        A floating tensor.
+
+    Returns
+    -------
+    numpy.ndarray
+        Its entries as fractions.
+    """
+    import numpy as np
+
+    host = value.detach().cpu().to(torch.float64)
+    flat = [exact_scalar(float(item)) for item in host.reshape(-1).tolist()]
+    entries = np.empty(len(flat), dtype=object)
+    entries[:] = flat
+    return entries.reshape(tuple(host.shape))
+
+
+def _exact_number(type_: TypeExpr, value: object) -> object:
+    """A host real or tensor of reals as an exact rational tensor.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The numeric type.
+    value : object
+        The host value: fractions, integers, floats (read as their
+        shortest decimals), nested sequences of them, or a tensor.
+
+    Returns
+    -------
+    object
+        The rational tensor, or the value unchanged when it is no real, so
+        the type's validator names it.
+    """
+    if isinstance(value, RationalTensor):
+        return value
+    if isinstance(value, torch.Tensor):
+        if value.dtype.is_complex:
+            return value
+        if value.is_floating_point():
+            return RationalTensor(_decimal_entries(value))
+        return RationalTensor(entries_of(value))
+    if not _exact_entries(value):
+        if isinstance(value, tuple | list) and value:
+            parts = [_exact_number(type_, item) for item in value]
+            if all(isinstance(part, RationalTensor) for part in parts):
+                try:
+                    return torch.stack(
+                        [part for part in parts if isinstance(part, RationalTensor)]
+                    )
+                except InexactOperation, ValueError:
+                    return value
+        return value
+    import numpy as np
+
+    tensor = RationalTensor(np.asarray(_host_rationals(value), dtype=object))
+    shape = static_shape(type_)
+    if shape is not None and tensor.numel() == 0 and len(shape) > tensor.dim():
+        tensor = RationalTensor(np.zeros(shape, dtype=object))
+    return tensor
+
+
+def _exact_entries(value: object) -> bool:
+    """Whether nested host sequences hold only exact-readable reals.
+
+    Parameters
+    ----------
+    value : object
+        Nested tuples or lists, or a scalar.
+
+    Returns
+    -------
+    bool
+        Whether every leaf is a fraction, an integer that is no ``bool``,
+        or a float.
+    """
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, tuple | list):
+            pending.extend(item)
+        elif isinstance(item, bool) or not isinstance(item, Fraction | int | float):
+            return False
+    return True
+
+
+def _host_rationals(value: object) -> object:
+    """Nested host reals with every leaf a fraction.
+
+    Parameters
+    ----------
+    value : object
+        Nested tuples or lists of fractions, integers, and floats.
+
+    Returns
+    -------
+    object
+        The same nesting, as lists, with fraction leaves.
+    """
+    if isinstance(value, tuple | list):
+        return [_host_rationals(item) for item in value]
+    if isinstance(value, Fraction | int | float):
+        return exact_scalar(value)
+    return value
 
 
 def _stacked_entries(
@@ -528,6 +751,8 @@ def host_value(value: object) -> object:
         a tensor of higher rank, the components of a tuple converted, and
         any other value itself.
     """
+    if isinstance(value, RationalTensor):
+        return value.exact()
     if isinstance(value, torch.Tensor):
         return _tuples(value.detach().cpu().tolist())
     if isinstance(value, tuple):
@@ -634,7 +859,8 @@ def host_real(value: torch.Tensor, what: str) -> float:
     -------
     float
         The number; the reading keeps no gradient, since a report is not
-        part of the computation.
+        part of the computation. An exact rational is rounded to the
+        nearest float, since a report states it, not the run.
 
     Raises
     ------
@@ -643,6 +869,8 @@ def host_real(value: torch.Tensor, what: str) -> float:
     """
     if depends_on_position(value):
         raise PositionDependentControl(what)
+    if isinstance(value, RationalTensor):
+        return float(exact_scalar(value.entries.item()))
     return float(value.detach())
 
 

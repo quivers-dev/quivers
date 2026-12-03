@@ -1,0 +1,1564 @@
+"""Discover and run a module's tests, properties, and examples.
+
+`run_module` checks one ``.qvr`` module and runs every test it declares
+(`Module.tests`): its ``test``, ``property`` and ``example`` declarations
+and the examples written in its doc comments. `run_paths` does so for
+files and directories (a directory is a package: every module under it),
+and returns a `TestReport` whose `TestReport.to_data` is the
+machine-readable report ``qvr test --json`` prints.
+
+A test's body runs once. A property's body runs once per assignment of its
+variables: every assignment when each variable ranges over a finite set,
+checked exhaustively up to the declaration's ``limit``; otherwise ``cases``
+assignments drawn from the declaration's ``seed``, with sizes growing up to
+``size``, and a failing assignment shrunk to a minimal one. All of these
+are pinned in the declaration's options; nothing on the command line
+changes them.
+
+A test evaluates exactly, over the rationals, unless an expectation states
+a tolerance with ``within``, which makes it floating (``float64``), or its
+options say ``numbers=float64`` or ``numbers=float32``. An equality of
+reals states which it means: ``exactly`` in an exact test, ``within`` in a
+floating one.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from fractions import Fraction
+from itertools import product
+from pathlib import Path
+import random
+import time
+from typing import Literal
+
+import didactic.api as dx
+
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
+from quivers.dsl.notation.rendering import shown_value
+from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.dsl import Compiler, CompileError, ParseError
+from quivers.dsl.ast_nodes import Module
+from quivers.dsl.ast_nodes._shared import OptionName, OptionNumber, OptionString
+from quivers.dsl.ast_nodes.let_expressions import (
+    LetExprBinOp,
+    LetExprCall,
+    LetExprUnit,
+    LetExprVar,
+)
+from quivers.dsl.ast_nodes.qiec import (
+    QiecComputationDecl,
+    QiecEffectRow,
+    QiecReturnComputation,
+    QiecTypeName,
+    QiecValueParameter,
+)
+from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet, TestStep
+from quivers.dsl.meta import expand_meta
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.modules import (
+    ChainLoader,
+    FileSystemLoader,
+    ModuleError,
+    FlatProgram,
+    ModuleSource,
+    SourceModule,
+    StandardLibraryLoader,
+    interpret,
+    load_graph,
+)
+from quivers.dsl.modules.quoted_names import NameResolver, module_name_resolver
+from quivers.packages.workspace import load_package_file
+from quivers.qiec.module import QiecModule
+from quivers.qiec.numbers import NumberDomain
+from quivers.qiec.types import TypeExpr
+from quivers.testing.cache import (
+    RUNNER_PREFIX,
+    ResultCache,
+    code_digest,
+    declaration_digest,
+)
+from quivers.testing.generators import (
+    GenerationError,
+    Generator,
+    ListedGenerator,
+    generator_for,
+)
+from quivers.testing.terms import RunSettings, TermError, TermEvaluator, values_equal
+from quivers.testing.values import TestValue, canonical, render
+
+type Numbers = Literal["exact", "float64", "float32"]
+"""The number domain a test runs in."""
+
+type Status = Literal["passed", "failed", "error"]
+"""How a test ended."""
+
+_COMPARISONS = frozenset({"==", "!=", "<", "<=", ">", ">="})
+
+_DEFAULTS: dict[str, int] = {
+    "cases": 100,
+    "seed": 0,
+    "size": 20,
+    "limit": 10_000,
+    "fuel": 1_000_000,
+    "shrinks": 1_000,
+}
+"""The documented default of each integer option."""
+
+_NUMBER_NAMES: dict[str, Numbers] = {
+    "exact": "exact",
+    "float64": "float64",
+    "float32": "float32",
+}
+"""The number domains a test may declare, by name."""
+
+_DOMAINS: dict[str, NumberDomain] = {
+    "exact": NumberDomain.exact(),
+    "float64": NumberDomain(real="float64"),
+    "float32": NumberDomain(real="float32"),
+}
+
+
+class TestSettings(dx.Model):
+    """A test declaration's pinned options.
+
+    Parameters
+    ----------
+    numbers
+        The number domain: ``exact`` (rational) or a floating dtype.
+    cases
+        How many assignments a property draws when a variable ranges over
+        an infinite type.
+    seed
+        The seed of those draws and of every program run.
+    size
+        The largest size a drawn value has.
+    limit
+        The most assignments an exhaustive check enumerates.
+    fuel
+        The step budget of each run.
+    shrinks
+        The most candidates shrinking tries.
+    """
+
+    __test__ = False
+
+    numbers: Numbers
+    cases: int = 100
+    seed: int = 0
+    size: int = 20
+    limit: int = 10_000
+    fuel: int = 1_000_000
+    shrinks: int = 1_000
+
+
+class TestDeclarationError(ValueError):
+    """A test declaration whose options or expectations are ill-formed."""
+
+    __test__ = False
+
+
+def settings_of(test: TestDecl) -> TestSettings:
+    """Read and check a declaration's options.
+
+    Parameters
+    ----------
+    test : TestDecl
+        The declaration.
+
+    Returns
+    -------
+    TestSettings
+        The settings, with the documented defaults for options not given.
+
+    Raises
+    ------
+    TestDeclarationError
+        If an option is unknown, repeated, or of the wrong kind; or an
+        expectation's ``exactly`` or ``within`` does not fit the test's
+        numbers or its term.
+    """
+    values: dict[str, int] = dict(_DEFAULTS)
+    numbers: Numbers | None = None
+    seen: set[str] = set()
+    for entry in test.options:
+        if entry.key in seen:
+            raise TestDeclarationError(
+                f"line {entry.line}: option {entry.key!r} is given twice"
+            )
+        seen.add(entry.key)
+        if entry.key == "numbers":
+            value = entry.value
+            name = value.value if isinstance(value, OptionName | OptionString) else ""
+            if name not in _NUMBER_NAMES:
+                raise TestDeclarationError(
+                    f"line {entry.line}: numbers is one of {', '.join(_DOMAINS)}"
+                )
+            numbers = _NUMBER_NAMES[name]
+            continue
+        if entry.key not in _DEFAULTS:
+            raise TestDeclarationError(
+                f"line {entry.line}: unknown test option {entry.key!r}; the options "
+                f"are numbers, {', '.join(_DEFAULTS)}"
+            )
+        value = entry.value
+        if not isinstance(value, OptionNumber) or not float(value.value).is_integer():
+            raise TestDeclarationError(
+                f"line {entry.line}: option {entry.key!r} takes an integer"
+            )
+        number = int(value.value)
+        if number < (0 if entry.key == "seed" else 1):
+            raise TestDeclarationError(
+                f"line {entry.line}: option {entry.key!r} must be positive"
+            )
+        values[entry.key] = number
+    expectations = [step for step in test.steps if isinstance(step, TestExpect)]
+    tolerant = any(step.tolerance is not None for step in expectations)
+    if numbers is None:
+        numbers = "float64" if tolerant else "exact"
+    for step in expectations:
+        modified = step.exact or step.tolerance is not None
+        if modified and not (
+            isinstance(step.subject, LetExprBinOp) and step.subject.op in ("==", "!=")
+        ):
+            word = "exactly" if step.exact else "within"
+            raise TestDeclarationError(
+                f"line {step.line}: `{word}` qualifies an equality (== or !=)"
+            )
+        if step.exact and numbers != "exact":
+            raise TestDeclarationError(
+                f"line {step.line}: `exactly` needs exact numbers, but this test runs "
+                f"in {numbers}"
+            )
+        if step.tolerance is not None and numbers == "exact":
+            raise TestDeclarationError(
+                f"line {step.line}: `within` states a floating tolerance, but this "
+                "test declares exact numbers"
+            )
+    return TestSettings(numbers=numbers, **values)
+
+
+class ExpectationResult(dx.Model):
+    """One evaluated expectation.
+
+    Parameters
+    ----------
+    line
+        Its source line.
+    passed
+        Whether it held.
+    relation
+        The comparison it checked, or ``""`` for a truth value.
+    left
+        The rendered left side, or the truth value.
+    right
+        The rendered right side, or ``""``.
+    """
+
+    line: int
+    passed: bool
+    relation: str = ""
+    left: str = ""
+    right: str = ""
+
+    def describe(self) -> str:
+        """The expectation as one line.
+
+        Returns
+        -------
+        str
+            ``left relation right`` with the values it compared.
+        """
+        if not self.relation:
+            return f"line {self.line}: expected true, got {self.left}"
+        verdict = "holds" if self.passed else "does not hold"
+        return f"line {self.line}: {self.left} {self.relation} {self.right} {verdict}"
+
+
+class TestResult(dx.Model):
+    """The outcome of one test, property, or example.
+
+    Parameters
+    ----------
+    kind
+        ``test``, ``property`` or ``example``.
+    name
+        Its title.
+    line
+        Its source line.
+    status
+        ``passed``, ``failed`` (an expectation did not hold) or ``error``
+        (the test could not be evaluated).
+    subject
+        For a doc-comment example, the declaration it documents.
+    numbers
+        The number domain it ran in.
+    message
+        Why it failed or erred; empty when it passed.
+    expectations
+        The expectations evaluated, up to the first that failed.
+    cases
+        How many assignments a property checked (1 for a test).
+    exhaustive
+        Whether a property enumerated every assignment.
+    counterexample
+        A failing property's minimal assignment, rendered by variable.
+    shrinks
+        How many shrinking steps reduced the counterexample.
+    cached
+        Whether the pass was read from the cache.
+    digest
+        The test's own content hash.
+    seconds
+        The wall time it took.
+    """
+
+    __test__ = False
+
+    kind: str
+    name: str
+    line: int
+    status: Status
+    subject: str = ""
+    numbers: str = "exact"
+    message: str = ""
+    expectations: tuple[ExpectationResult, ...] = ()
+    cases: int = 0
+    exhaustive: bool = False
+    counterexample: dict[str, str] = dx.field(default_factory=dict)
+    shrinks: int = 0
+    cached: bool = False
+    digest: str = ""
+    seconds: float = 0.0
+
+    def to_data(self) -> dict[str, str | int | float | bool | list | dict]:
+        """The result as JSON data.
+
+        Returns
+        -------
+        dict
+            Every field, expectations as lists of their fields.
+        """
+        data: dict[str, str | int | float | bool | list | dict] = {
+            "kind": self.kind,
+            "name": self.name,
+            "line": self.line,
+            "status": self.status,
+            "numbers": self.numbers,
+            "cases": self.cases,
+            "exhaustive": self.exhaustive,
+            "cached": self.cached,
+            "digest": self.digest,
+            "seconds": round(self.seconds, 6),
+            "expectations": [
+                {
+                    "line": item.line,
+                    "passed": item.passed,
+                    "relation": item.relation,
+                    "left": item.left,
+                    "right": item.right,
+                }
+                for item in self.expectations
+            ],
+        }
+        if self.subject:
+            data["subject"] = self.subject
+        if self.message:
+            data["message"] = self.message
+        if self.counterexample:
+            data["counterexample"] = dict(self.counterexample)
+            data["shrinks"] = self.shrinks
+        return data
+
+
+class ModuleReport(dx.Model):
+    """The tests of one module and how they ended.
+
+    Parameters
+    ----------
+    path
+        The module's file.
+    digest
+        The content hash of the module's code, tests excluded.
+    results
+        One result per test, in source order.
+    error
+        Why the module could not be tested (a parse or compile error);
+        empty otherwise.
+    """
+
+    path: str
+    digest: str = ""
+    results: tuple[TestResult, ...] = ()
+    error: str = ""
+
+    @property
+    def ok(self) -> bool:
+        """Whether the module loaded and every test passed.
+
+        Returns
+        -------
+        bool
+            The verdict.
+        """
+        return not self.error and all(item.status == "passed" for item in self.results)
+
+    def to_data(self) -> dict[str, str | bool | list]:
+        """The module's report as JSON data.
+
+        Returns
+        -------
+        dict
+            Its path, digest, verdict, error, and results.
+        """
+        data: dict[str, str | bool | list] = {
+            "path": self.path,
+            "digest": self.digest,
+            "ok": self.ok,
+            "results": [item.to_data() for item in self.results],
+        }
+        if self.error:
+            data["error"] = self.error
+        return data
+
+
+class TestReport(dx.Model):
+    """The report of one ``qvr test`` run.
+
+    Parameters
+    ----------
+    modules
+        One report per module, in discovery order.
+    packages
+        The directories given, each a package of the modules under it.
+    """
+
+    __test__ = False
+
+    modules: tuple[ModuleReport, ...] = ()
+    packages: tuple[str, ...] = ()
+
+    @property
+    def ok(self) -> bool:
+        """Whether every module loaded and every test passed.
+
+        Returns
+        -------
+        bool
+            The verdict.
+        """
+        return all(module.ok for module in self.modules)
+
+    def counts(self, modules: Iterable[ModuleReport] | None = None) -> dict[str, int]:
+        """Tests by status.
+
+        Parameters
+        ----------
+        modules : Iterable[ModuleReport] | None
+            The modules counted; every module when ``None``.
+
+        Returns
+        -------
+        dict[str, int]
+            ``passed``, ``failed``, ``error``, ``cached``, and
+            ``modules_failed`` (modules that did not load).
+        """
+        chosen = list(self.modules if modules is None else modules)
+        results = [item for module in chosen for item in module.results]
+        return {
+            "passed": sum(item.status == "passed" for item in results),
+            "failed": sum(item.status == "failed" for item in results),
+            "error": sum(item.status == "error" for item in results),
+            "cached": sum(item.cached for item in results),
+            "modules_failed": sum(bool(module.error) for module in chosen),
+        }
+
+    def to_data(self) -> dict[str, bool | list | dict]:
+        """The machine-readable report.
+
+        Returns
+        -------
+        dict
+            ``ok``, ``summary`` counts, per-package counts, and every
+            module's report.
+        """
+        return {
+            "ok": self.ok,
+            "summary": self.counts(),
+            "packages": {
+                package: self.counts(
+                    module
+                    for module in self.modules
+                    if Path(module.path)
+                    .resolve()
+                    .is_relative_to(Path(package).resolve())
+                )
+                for package in self.packages
+            },
+            "modules": [module.to_data() for module in self.modules],
+        }
+
+
+class _Failure(Exception):
+    """An expectation that did not hold, with the evaluated expectations."""
+
+    def __init__(self, results: tuple[ExpectationResult, ...]) -> None:
+        super().__init__(results[-1].describe())
+        self.results = results
+
+
+def _has_real(value: TestValue) -> bool:
+    """Whether a value is or contains a real number.
+
+    Parameters
+    ----------
+    value : TestValue
+        The value.
+
+    Returns
+    -------
+    bool
+        ``True`` for a fraction or a float, or a tuple holding one.
+    """
+    if isinstance(value, Fraction | float):
+        return True
+    if isinstance(value, tuple):
+        return any(_has_real(item) for item in value)
+    return False
+
+
+def _within(left: TestValue, right: TestValue, tolerance: Fraction | float) -> bool:
+    """Equality up to an absolute tolerance, componentwise.
+
+    Parameters
+    ----------
+    left : TestValue
+        One value.
+    right : TestValue
+        The other.
+    tolerance : Fraction | float
+        The largest admitted absolute difference.
+
+    Returns
+    -------
+    bool
+        Whether every pair of numbers differs by at most ``tolerance`` and
+        everything else is equal.
+    """
+    if isinstance(left, tuple) and isinstance(right, tuple):
+        return len(left) == len(right) and all(
+            _within(a, b, tolerance) for a, b in zip(left, right, strict=True)
+        )
+    numbers = (Fraction, float, int)
+    if (
+        isinstance(left, numbers)
+        and isinstance(right, numbers)
+        and not isinstance(left, bool)
+        and not isinstance(right, bool)
+    ):
+        return abs(float(left) - float(right)) <= float(tolerance)
+    return values_equal(left, right)
+
+
+class _Body:
+    """Evaluate one test body under an assignment of its variables.
+
+    Parameters
+    ----------
+    test : TestDecl
+        The declaration.
+    evaluator : TermEvaluator
+        The module and the run settings.
+    names : Mapping
+        The source name of each constructor, for rendering.
+    """
+
+    def __init__(
+        self,
+        test: TestDecl,
+        evaluator: TermEvaluator,
+        names: Mapping,
+    ) -> None:
+        self.test = test
+        self.evaluator = evaluator
+        self.names = names
+
+    def _render(self, value: TestValue) -> str:
+        """Render a value for the report.
+
+        Parameters
+        ----------
+        value : TestValue
+            The value.
+
+        Returns
+        -------
+        str
+            Its surface spelling: the text of its family's ``show`` when
+            the module declares one, so a signature term prints through the
+            program's open notations.
+        """
+        if isinstance(value, RuntimeConstructor):
+            shown = shown_value(self.evaluator.module, value)
+            if shown is not None:
+                return shown
+        return render(canonical(value, self.names))
+
+    def run(self, assignment: Mapping[str, TestValue]) -> tuple[ExpectationResult, ...]:
+        """Evaluate the body.
+
+        Parameters
+        ----------
+        assignment : Mapping[str, TestValue]
+            The values of the property's variables.
+
+        Returns
+        -------
+        tuple[ExpectationResult, ...]
+            Every expectation, all of which held.
+
+        Raises
+        ------
+        _Failure
+            At the first expectation that does not hold.
+        TermError
+            If a term cannot be evaluated.
+        """
+        scope: dict[str, TestValue] = dict(assignment)
+        results: list[ExpectationResult] = []
+        for step in self.test.steps:
+            if isinstance(step, TestLet):
+                scope[step.name] = self.evaluator.evaluate(step.value, scope)
+                continue
+            if not isinstance(step, TestExpect):
+                raise TermError(f"unknown test step {step.kind!r}")
+            result = self._expect(step, scope)
+            results.append(result)
+            if not result.passed:
+                raise _Failure(tuple(results))
+        return tuple(results)
+
+    def _expect(
+        self, step: TestExpect, scope: Mapping[str, TestValue]
+    ) -> ExpectationResult:
+        """Evaluate one expectation.
+
+        Parameters
+        ----------
+        step : TestExpect
+            The expectation.
+        scope : Mapping[str, TestValue]
+            The bindings.
+
+        Returns
+        -------
+        ExpectationResult
+            Whether it held, with the values compared.
+
+        Raises
+        ------
+        TermError
+            If it is not a truth value, or compares reals for equality
+            without saying ``exactly`` or ``within``.
+        """
+        subject = step.subject
+        if isinstance(subject, LetExprBinOp) and subject.op in _COMPARISONS:
+            left, right = self.evaluator.operands(subject, scope)
+            if subject.op in ("==", "!="):
+                if step.tolerance is not None:
+                    tolerance = self.evaluator.evaluate(step.tolerance, scope)
+                    if not isinstance(tolerance, Fraction | float | int) or isinstance(
+                        tolerance, bool
+                    ):
+                        raise TermError("a tolerance is a number", step.line, step.col)
+                    equal = _within(left, right, tolerance)
+                    relation = f"{subject.op} (within {self._render(tolerance)})"
+                else:
+                    if not step.exact and (_has_real(left) or _has_real(right)):
+                        raise TermError(
+                            "an equality of reals states `exactly` or `within`",
+                            step.line,
+                            step.col,
+                        )
+                    equal = values_equal(left, right)
+                    relation = subject.op + (" (exactly)" if step.exact else "")
+                passed = equal if subject.op == "==" else not equal
+            else:
+                comparison = self.evaluator.evaluate(subject, scope)
+                if not isinstance(comparison, bool):
+                    raise TermError(
+                        "a comparison yields a truth value", step.line, step.col
+                    )
+                passed = comparison
+                relation = subject.op
+            return ExpectationResult(
+                line=step.line,
+                passed=passed,
+                relation=relation,
+                left=self._render(left),
+                right=self._render(right),
+            )
+        value = self.evaluator.evaluate(subject, scope)
+        if not isinstance(value, bool):
+            raise TermError(
+                f"an expectation is a truth value, not {self._render(value)}",
+                step.line,
+                step.col,
+            )
+        return ExpectationResult(line=step.line, passed=value, left=self._render(value))
+
+
+def _binder_declarations(module: Module) -> tuple[QiecComputationDecl, ...]:
+    """Computations whose parameters are the properties' variables.
+
+    Checking them with the module resolves each variable's type in the
+    module's own scope, exactly as a parameter of that type would be.
+
+    Parameters
+    ----------
+    module : Module
+        The parsed module.
+
+    Returns
+    -------
+    tuple[QiecComputationDecl, ...]
+        One computation per property, named ``__test_binders_<n>``.
+    """
+    return tuple(
+        QiecComputationDecl(
+            name=f"{RUNNER_PREFIX}{index}",
+            parameters=tuple(
+                QiecValueParameter(
+                    name=binder.name,
+                    type_expr=binder.type,
+                    line=binder.line,
+                    col=binder.col,
+                )
+                for binder in test.binders
+            ),
+            result_type=QiecTypeName(name="Unit"),
+            effects=QiecEffectRow(),
+            body=QiecReturnComputation(value=LetExprUnit()),
+            line=test.line,
+            col=test.col,
+        )
+        for index, test in enumerate(module.tests)
+        if test.binders
+    )
+
+
+class CheckedModule(ValueModel):
+    """A parsed module and its checked QIEC module, ready for its tests.
+
+    Parameters
+    ----------
+    path
+        The file.
+    parsed
+        The parsed module after its meta phase, tests included: the
+        generated declarations spliced in and generated properties among
+        the tests.
+    checked
+        The checked module, with one computation per property whose
+        parameters are its variables.
+    digest
+        The content hash of the module's code, tests excluded.
+    """
+
+    path: str
+    parsed: Module
+    checked: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    digest: str
+
+    def binder_types(self, test: TestDecl) -> tuple[TypeExpr, ...]:
+        """The checked types of a property's variables.
+
+        Parameters
+        ----------
+        test : TestDecl
+            A property of this module.
+
+        Returns
+        -------
+        tuple[TypeExpr, ...]
+            One type per variable.
+        """
+        index = self.parsed.tests.index(test)
+        name = f"{RUNNER_PREFIX}{index}"
+        computation = next(
+            item for item in self.checked.computations if item.name == name
+        )
+        return tuple(parameter.type for parameter in computation.parameters)
+
+
+def check_module(parsed: Module, path: str) -> CheckedModule:
+    """Check a parsed module for its tests.
+
+    Parameters
+    ----------
+    parsed : Module
+        The parsed module. Its meta phase runs first, so the properties a
+        splice generates are among the tests and the declarations it
+        generates are checked with the module.
+    path : str
+        Its file, for diagnostics.
+
+    Returns
+    -------
+    CheckedModule
+        The checked module.
+
+    Raises
+    ------
+    ValueError
+        If the module has no checked QIEC part to run.
+    """
+    parsed = expand_meta(parsed, module_name=Path(path).stem, file_path=path).module
+    extended = Module(statements=(*parsed.statements, *_binder_declarations(parsed)))
+    compiler = Compiler(extended, module_name=Path(path).stem, file_path=path)
+    checked = compiler.qiec_module
+    if checked is None:
+        raise ValueError(f"{path} has no computations, programs, or data to test")
+    return CheckedModule(
+        path=path, parsed=parsed, checked=checked, digest=code_digest(checked)
+    )
+
+
+def _assignments(
+    generators: Sequence[Generator], names: Sequence[str], settings: TestSettings
+) -> tuple[Iterable[dict[str, TestValue]], int, bool]:
+    """The assignments a property checks.
+
+    Parameters
+    ----------
+    generators : Sequence[Generator]
+        One per variable.
+    names : Sequence[str]
+        The variables.
+    settings : TestSettings
+        The pinned options.
+
+    Returns
+    -------
+    tuple
+        The assignments, their number, and whether they are exhaustive.
+
+    Raises
+    ------
+    GenerationError
+        If an exhaustive check would exceed ``limit``.
+    """
+    counts = [generator.finite() for generator in generators]
+    if all(count is not None for count in counts):
+        total = 1
+        for count in counts:
+            total *= count or 0
+        if total > settings.limit:
+            raise GenerationError(
+                f"an exhaustive check has {total} assignments, more than the "
+                f"declared limit of {settings.limit}; list fewer values with "
+                "`in [...]` or raise [limit=...]"
+            )
+        return (
+            (
+                dict(zip(names, values, strict=True))
+                for values in product(
+                    *(generator.enumerate() for generator in generators)
+                )
+            ),
+            total,
+            True,
+        )
+    source = random.Random(settings.seed)
+
+    def draws() -> Iterable[dict[str, TestValue]]:
+        """Draw ``cases`` assignments with growing size.
+
+        Returns
+        -------
+        Iterable[dict[str, TestValue]]
+            The assignments.
+        """
+        for case in range(settings.cases):
+            size = 1 + (case * settings.size) // max(settings.cases, 1)
+            yield {
+                name: generator.sample(source, size)
+                for name, generator in zip(names, generators, strict=True)
+            }
+
+    return draws(), settings.cases, False
+
+
+def _shrink(
+    body: _Body,
+    generators: Sequence[Generator],
+    names: Sequence[str],
+    failing: dict[str, TestValue],
+    budget: int,
+) -> tuple[dict[str, TestValue], _Failure, int]:
+    """Shrink a failing assignment to a locally minimal one.
+
+    Each step tries the candidates of one variable at a time and keeps the
+    first that still fails an expectation; it stops when no candidate
+    fails or ``budget`` candidates have been tried.
+
+    Parameters
+    ----------
+    body : _Body
+        The property's body.
+    generators : Sequence[Generator]
+        One per variable.
+    names : Sequence[str]
+        The variables.
+    failing : dict[str, TestValue]
+        The failing assignment.
+    budget : int
+        The most candidates to try.
+
+    Returns
+    -------
+    tuple
+        The minimal assignment, its failure, and the number of steps that
+        shrank it.
+    """
+    current = dict(failing)
+    try:
+        body.run(current)
+    except _Failure as failure:
+        latest = failure
+    else:
+        raise RuntimeError("the failing assignment passed when evaluated again")
+    tried = 0
+    steps = 0
+    improved = True
+    while improved and tried < budget:
+        improved = False
+        for name, generator in zip(names, generators, strict=True):
+            for candidate in generator.shrink(current[name]):
+                tried += 1
+                trial = {**current, name: candidate}
+                try:
+                    body.run(trial)
+                except _Failure as failure:
+                    current, latest = trial, failure
+                    steps += 1
+                    improved = True
+                    break
+                except TermError:
+                    pass
+                if tried >= budget:
+                    break
+            if improved or tried >= budget:
+                break
+    return current, latest, steps
+
+
+def run_test(
+    module: CheckedModule, test: TestDecl, cache: ResultCache | None = None
+) -> TestResult:
+    """Run one test, property, or example.
+
+    Parameters
+    ----------
+    module : CheckedModule
+        The checked module it belongs to.
+    test : TestDecl
+        The declaration.
+    cache : ResultCache | None
+        Where passes are remembered by content hash; ``None`` to always run.
+
+    Returns
+    -------
+    TestResult
+        The outcome.
+    """
+    started = time.perf_counter()
+    digest = declaration_digest(test)
+    base = {
+        "kind": test.kind,
+        "name": test.name,
+        "line": test.line,
+        "subject": test.subject,
+        "digest": digest,
+    }
+    try:
+        settings = settings_of(test)
+    except TestDeclarationError as error:
+        return TestResult(status="error", message=str(error), **base)
+    key = (digest, module.digest, settings.model_dump_json())
+    if cache is not None and cache.passed(*key):
+        return TestResult(
+            status="passed",
+            numbers=settings.numbers,
+            cached=True,
+            seconds=time.perf_counter() - started,
+            **base,
+        )
+    evaluator = TermEvaluator(
+        module.checked,
+        RunSettings(
+            numbers=_DOMAINS[settings.numbers], fuel=settings.fuel, seed=settings.seed
+        ),
+    )
+    names = {item.id: item.name for item in module.checked.constructors}
+    body = _Body(test, evaluator, names)
+    result = _evaluate(module, test, settings, evaluator, body)
+    result = result.with_(seconds=time.perf_counter() - started, **base)
+    if cache is not None and result.status == "passed":
+        cache.record(*key)
+    return result
+
+
+def _evaluate(
+    module: CheckedModule,
+    test: TestDecl,
+    settings: TestSettings,
+    evaluator: TermEvaluator,
+    body: _Body,
+) -> TestResult:
+    """Evaluate a test body once, or a property over its assignments.
+
+    Parameters
+    ----------
+    module : CheckedModule
+        The checked module.
+    test : TestDecl
+        The declaration.
+    settings : TestSettings
+        Its options.
+    evaluator : TermEvaluator
+        The term evaluator.
+    body : _Body
+        The body.
+
+    Returns
+    -------
+    TestResult
+        The outcome, without timing or identity.
+    """
+    placeholder = {"kind": test.kind, "name": test.name, "line": test.line}
+    if not test.binders:
+        try:
+            results = body.run({})
+        except _Failure as failure:
+            return TestResult(
+                status="failed",
+                numbers=settings.numbers,
+                message=failure.results[-1].describe(),
+                expectations=failure.results,
+                cases=1,
+                **placeholder,
+            )
+        except (TermError, GenerationError, ArithmeticError) as error:
+            return TestResult(
+                status="error",
+                numbers=settings.numbers,
+                message=str(error),
+                cases=1,
+                **placeholder,
+            )
+        return TestResult(
+            status="passed",
+            numbers=settings.numbers,
+            expectations=results,
+            cases=1,
+            **placeholder,
+        )
+    names = [binder.name for binder in test.binders]
+    try:
+        types = module.binder_types(test)
+        generators: list[Generator] = []
+        for binder, type_ in zip(test.binders, types, strict=True):
+            if binder.domain:
+                generators.append(
+                    ListedGenerator(
+                        [
+                            evaluator.machine_argument(
+                                evaluator.evaluate(item, {}, type_), type_, item
+                            )
+                            for item in binder.domain
+                        ]
+                    )
+                )
+            else:
+                generators.append(generator_for(type_, evaluator))
+        assignments, count, exhaustive = _assignments(generators, names, settings)
+    except (TermError, GenerationError) as error:
+        return TestResult(
+            status="error", numbers=settings.numbers, message=str(error), **placeholder
+        )
+    checked = 0
+    last: tuple[ExpectationResult, ...] = ()
+    for assignment in assignments:
+        checked += 1
+        try:
+            last = body.run(assignment)
+        except _Failure:
+            minimal, failure, steps = _shrink(
+                body, generators, names, assignment, settings.shrinks
+            )
+            return TestResult(
+                status="failed",
+                numbers=settings.numbers,
+                message=failure.results[-1].describe(),
+                expectations=failure.results,
+                cases=checked,
+                exhaustive=exhaustive,
+                counterexample={
+                    name: render(canonical(value, body.names))
+                    for name, value in minimal.items()
+                },
+                shrinks=steps,
+                **placeholder,
+            )
+        except (TermError, GenerationError, ArithmeticError) as error:
+            return TestResult(
+                status="error",
+                numbers=settings.numbers,
+                message=str(error),
+                cases=checked,
+                exhaustive=exhaustive,
+                counterexample={
+                    name: render(canonical(value, body.names))
+                    for name, value in assignment.items()
+                },
+                **placeholder,
+            )
+    return TestResult(
+        status="passed",
+        numbers=settings.numbers,
+        expectations=last,
+        cases=count if exhaustive else checked,
+        exhaustive=exhaustive,
+        **placeholder,
+    )
+
+
+type SourceLoader = Callable[[Path], tuple[bytes, tuple[TestDecl, ...]]]
+"""Read one module file: its QVR source, and any tests its format carries
+beyond the source (the checked examples of a literate module)."""
+
+_LOADERS: dict[str, SourceLoader] = {}
+
+
+def register_source_loader(suffix: str, loader: SourceLoader) -> None:
+    """Teach `run_paths` to read modules of another file format.
+
+    A literate module format registers its suffix here; its loader tangles
+    the file into QVR source and returns the examples its prose blocks
+    declare, which run beside the source's own tests.
+
+    Parameters
+    ----------
+    suffix : str
+        The file suffix, such as ``".qvr.md"``.
+    loader : SourceLoader
+        Reads a file of that format.
+
+    Raises
+    ------
+    ValueError
+        If the suffix is ``.qvr`` or already registered.
+    """
+    if suffix == ".qvr" or suffix in _LOADERS:
+        raise ValueError(f"a loader for {suffix!r} is already registered")
+    _LOADERS[suffix] = loader
+
+
+def _plain_loader(path: Path) -> tuple[bytes, tuple[TestDecl, ...]]:
+    """Read a ``.qvr`` file.
+
+    Parameters
+    ----------
+    path : Path
+        The file.
+
+    Returns
+    -------
+    tuple[bytes, tuple[TestDecl, ...]]
+        Its bytes, and no further tests.
+    """
+    return path.read_bytes(), ()
+
+
+def _suffix_of(path: Path) -> str:
+    """The suffix of a module file's format.
+
+    Parameters
+    ----------
+    path : Path
+        The file.
+
+    Returns
+    -------
+    str
+        The longest registered suffix the name ends in, else ``.qvr``.
+
+    Raises
+    ------
+    ValueError
+        If the file is of no format a loader reads.
+    """
+    name = path.name
+    for suffix in sorted(_LOADERS, key=len, reverse=True):
+        if name.endswith(suffix):
+            return suffix
+    if name.endswith(".qvr"):
+        return ".qvr"
+    raise ValueError(f"{path} is not a module file: no loader reads its format")
+
+
+def _loader_for(path: Path) -> SourceLoader | None:
+    """The loader of a file's format.
+
+    Parameters
+    ----------
+    path : Path
+        The file.
+
+    Returns
+    -------
+    SourceLoader | None
+        The longest registered suffix's loader, the plain one for
+        ``.qvr``, or ``None`` for any other file.
+    """
+    name = path.name
+    for suffix in sorted(_LOADERS, key=len, reverse=True):
+        if name.endswith(suffix):
+            return _LOADERS[suffix]
+    if name.endswith(".qvr"):
+        return _plain_loader
+    return None
+
+
+def discover(paths: Sequence[Path]) -> tuple[Path, ...]:
+    """The module files named by paths: files, and every module under a directory.
+
+    Parameters
+    ----------
+    paths : Sequence[Path]
+        Files and directories.
+
+    Returns
+    -------
+    tuple[Path, ...]
+        The module files, each once, directories expanded in sorted order.
+
+    Raises
+    ------
+    FileNotFoundError
+        If a path does not exist.
+    """
+    found: list[Path] = []
+    for path in paths:
+        if not path.exists():
+            raise FileNotFoundError(f"{path} does not exist")
+        if path.is_dir():
+            found.extend(
+                item
+                for item in sorted(path.rglob("*"))
+                if item.is_file() and _loader_for(item) is not None
+            )
+        else:
+            found.append(path)
+    unique: list[Path] = []
+    for item in found:
+        if item not in unique:
+            unique.append(item)
+    return tuple(unique)
+
+
+def load_program(path: Path) -> FlatProgram:
+    """Read a module file as it runs: its module graph as one flat program.
+
+    The file is the root of its module graph. A module of a package is read
+    in its package's build
+    (`quivers.packages.workspace.load_package_file`), as `qvr check` reads
+    it; any other file's imports are found below its own directory and in
+    the standard library. The
+    graph is interpreted into one flat program, as `quivers.dsl.load`
+    interprets it, so a test names the module's own declarations by their
+    names and an imported one through the import that reaches it. The tests
+    are the root module's, with any tests its file format carries beyond
+    the source.
+
+    Parameters
+    ----------
+    path : Path
+        The module file.
+
+    Returns
+    -------
+    FlatProgram
+        The flat program, with the root module's tests, and the source map
+        from its lines to each module's file.
+
+    Raises
+    ------
+    OSError
+        If a file cannot be read.
+    ParseError
+        If the module or one it imports does not parse.
+    ModuleError
+        If an import names no module, the imports form a cycle, or a name
+        does not resolve.
+    ManifestError
+        If the manifest of the file's package is malformed.
+    PackageError
+        If an import of a package module crosses a package boundary the
+        rules forbid, or its lockfile does not match the packages.
+    ValueError
+        If the file is not a module the loaders read.
+    """
+    suffix = _suffix_of(path)
+    loader = _LOADERS.get(suffix, _plain_loader)
+    source, extra = loader(path)
+    packaged = load_package_file(path)
+    if packaged is not None:
+        graph = packaged
+    else:
+        root = ModuleSource(
+            identity=SourceModule(path=(path.name.removesuffix(suffix),)),
+            label=str(path),
+            text=source.decode("utf-8"),
+        )
+        imports = ChainLoader(
+            (StandardLibraryLoader(), FileSystemLoader((path.parent.resolve(),)))
+        )
+        graph = load_graph(root, imports)
+    flat = interpret(graph)
+    resolve = module_name_resolver(graph, graph.root, 0)
+    tests = (
+        *(
+            _resolved_example(test, resolve) if test.subject else test
+            for test in flat.module.tests
+        ),
+        *(_resolved_example(test, resolve) for test in extra),
+    )
+    return flat.with_(module=flat.module.with_(tests=tests))
+
+
+def _resolved_example(test: TestDecl, resolve: NameResolver) -> TestDecl:
+    """An example whose names read as the module's code reads them.
+
+    An example written in a doc comment, or in a literate document's
+    ```` ```qvr example ```` fence, is outside the code the module system
+    resolves, so its names are resolved here, in the scope of the module it
+    tests: an imported or opened name reaches its flat name through the
+    import, as it would in the module's code. A name the example binds with
+    ``let`` stays the example's own.
+
+    Parameters
+    ----------
+    test : TestDecl
+        The example.
+    resolve : NameResolver
+        The documented module's name resolution.
+
+    Returns
+    -------
+    TestDecl
+        The example with every free name resolved.
+
+    Raises
+    ------
+    TypeError
+        If renaming a step gives something other than a step.
+    """
+    bound: set[str] = {binder.name for binder in test.binders}
+
+    def rename(node: dx.Model) -> dx.Model:
+        if isinstance(node, LetExprVar) and node.name not in bound:
+            resolved = resolve(node.name, node.line, node.col)
+            return node if resolved is None else node.with_(name=resolved)
+        if isinstance(node, LetExprCall):
+            resolved = resolve(node.func, node.line, node.col)
+            node = node if resolved is None else node.with_(func=resolved)
+        changes: dict[str, dx.Model | tuple[dx.Model, ...]] = {}
+        for name in type(node).__field_specs__:
+            value = getattr(node, name)
+            if isinstance(value, dx.Model):
+                changes[name] = rename(value)
+            elif isinstance(value, tuple) and any(
+                isinstance(item, dx.Model) for item in value
+            ):
+                changes[name] = tuple(
+                    rename(item) if isinstance(item, dx.Model) else item
+                    for item in value
+                )
+        return node.with_(**changes) if changes else node
+
+    steps: list[TestStep] = []
+    for step in test.steps:
+        renamed = rename(step)
+        if not isinstance(renamed, TestStep):
+            raise TypeError(f"renaming a test step gave {type(renamed).__name__}")
+        steps.append(renamed)
+        if isinstance(step, TestLet):
+            bound.add(step.name)
+    return test.with_(steps=tuple(steps))
+
+
+def load_module(path: Path) -> Module:
+    """Read a module file as it runs, as `load_program` reads it.
+
+    Parameters
+    ----------
+    path : Path
+        The module file.
+
+    Returns
+    -------
+    Module
+        The flat program, with the root module's tests.
+
+    Raises
+    ------
+    OSError
+        If a file cannot be read.
+    ParseError
+        If the module or one it imports does not parse.
+    ModuleError
+        If an import names no module, the imports form a cycle, or a name
+        does not resolve.
+    ValueError
+        If the file is not a module the loaders read.
+    """
+    return load_program(path).module
+
+
+def run_module(
+    path: Path,
+    cache: ResultCache | None = None,
+    select: Callable[[TestDecl], bool] | None = None,
+) -> ModuleReport:
+    """Run every test of one module file.
+
+    Parameters
+    ----------
+    path : Path
+        The module.
+    cache : ResultCache | None
+        Where passes are remembered; ``None`` to always run.
+    select : Callable[[TestDecl], bool] | None
+        Which tests to run; all when ``None``.
+
+    Returns
+    -------
+    ModuleReport
+        The module's report.
+    """
+    try:
+        flat = load_program(path)
+    except (OSError, ParseError, ModuleError, ValueError) as error:
+        return ModuleReport(path=str(path), error=str(error))
+    try:
+        parsed = expand_meta(
+            flat.module, module_name=path.stem, file_path=str(path)
+        ).module
+    except Exception as error:  # noqa: BLE001 - every meta-phase failure is reported
+        return ModuleReport(path=str(path), error=_reported(error, flat))
+    tests = tuple(test for test in parsed.tests if select is None or select(test))
+    if not tests:
+        return ModuleReport(path=str(path))
+    try:
+        checked = check_module(parsed, str(path))
+    except Exception as error:  # noqa: BLE001 - every compile failure is reported
+        return ModuleReport(path=str(path), error=_reported(error, flat))
+    return ModuleReport(
+        path=str(path),
+        digest=checked.digest,
+        results=tuple(run_test(checked, test, cache) for test in tests),
+    )
+
+
+def _reported(error: Exception, flat: FlatProgram) -> str:
+    """A failure to load a module, at the file and line it concerns.
+
+    The flat program holds every module of the graph, so a diagnostic's
+    line is a flat line; one in an imported module is reported at that
+    module's file and line through the program's source map, and one in the
+    root module keeps its file and line.
+
+    Parameters
+    ----------
+    error : Exception
+        The failure.
+    flat : FlatProgram
+        The module graph the failure arose in.
+
+    Returns
+    -------
+    str
+        The failure as a report shows it.
+    """
+    name = type(error).__name__
+    if isinstance(error, QiecDiagnosticError):
+        line, column = error.line, error.column
+    elif isinstance(error, CompileError):
+        line, column = error.line, error.col
+    else:
+        return f"{name}: {error}"
+    located = flat.source_map.locate(line, column)
+    if located is None or flat.source_map.module_at(line) == flat.root:
+        return f"{name}: {error}"
+    if isinstance(error, QiecDiagnosticError):
+        moved = QiecDiagnosticError(
+            error.message,
+            code=error.code,
+            file=located.file,
+            line=located.line,
+            column=located.column,
+            program=error.program,
+        )
+        return f"{name}: {moved}"
+    message = str(error).removeprefix(f"line {line}, col {column}: ")
+    return f"{name}: {located.file}:{located.line}:{located.column}: {message}"
+
+
+def run_paths(
+    paths: Sequence[Path],
+    cache: ResultCache | None = None,
+    select: Callable[[TestDecl], bool] | None = None,
+) -> TestReport:
+    """Run the tests of every module named by paths.
+
+    Parameters
+    ----------
+    paths : Sequence[Path]
+        Module files and package directories.
+    cache : ResultCache | None
+        Where passes are remembered; ``None`` to always run.
+    select : Callable[[TestDecl], bool] | None
+        Which tests to run; all when ``None``.
+
+    Returns
+    -------
+    TestReport
+        The report.
+    """
+    return TestReport(
+        modules=tuple(run_module(path, cache, select) for path in discover(paths)),
+        packages=tuple(str(path) for path in paths if path.is_dir()),
+    )
+
+
+__all__ = [
+    "CheckedModule",
+    "ExpectationResult",
+    "ModuleReport",
+    "SourceLoader",
+    "TestDeclarationError",
+    "TestReport",
+    "TestResult",
+    "TestSettings",
+    "check_module",
+    "discover",
+    "load_module",
+    "load_program",
+    "register_source_loader",
+    "run_module",
+    "run_paths",
+    "run_test",
+    "settings_of",
+]

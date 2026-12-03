@@ -37,7 +37,8 @@ _REQUIRED_FORMS: dict[str, str] = {
     "qiec_handler_operation_clause": "authored_state_handler",
     "qiec_case_computation": "recursive_indexed_traversal",
     "marginalize_step": "grouped_marginalization",
-    "qiec_constructor_value": "effectful_probabilistic_helper",
+    "qiec_constructor_value": "recursive_indexed_traversal",
+    "qiec_annotated_value": "effectful_probabilistic_helper",
     "call_step": "effectful_probabilistic_helper",
     "deduction_decl": "ambiguous_deduction",
     "morphism_decl": "network_decoder",
@@ -173,13 +174,14 @@ def test_golden_module_lowers_serializes_and_projects(path: pathlib.Path) -> Non
     target, so a form that a later pass silently cannot handle fails here
     with that pass named.
     """
-    from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
+    from quivers.dsl import lower_flat_to_qiec
+    from quivers.dsl.modules import interpret_file
     from quivers.qiec import validate_module
     from quivers.qiec.serialization import dumps, loads
     from quivers.transpile import available_targets
     from quivers.transpile.qiec_ir import analyze_qiec_capabilities, lower_qiec_ir
 
-    module = lower_qvr_to_qiec(parse(path.read_text()), file_path=str(path))
+    module = lower_flat_to_qiec(interpret_file(path), file_path=str(path))
     validate_module(module)
     assert loads(dumps(module)) == module
     ir = lower_qiec_ir(module)

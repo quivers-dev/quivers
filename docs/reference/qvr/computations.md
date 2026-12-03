@@ -49,6 +49,12 @@ define four() : Int !{} =
     return value
 ```
 
+A body may be followed by a `where` block of indented `define`s, visible only in that body and
+able to read its parameters and call one another recursively. A parameter may have a
+[function type](records-variants-and-functions.qvr.md#function-types-and-values) `A -> B !{e}`, and a
+row binder `[r : Row]` makes a computation accept every record or variant with the fields it names;
+both are described in [Records, variants, and function values](records-variants-and-functions.qvr.md).
+
 ## Pure and effectful binding
 
 | Form | Right side | Meaning |
@@ -73,11 +79,11 @@ define penalize(x : Real) : Real !{score} =
     return squared
 ```
 
-The same distinction governs [collections](collection-expressions.md#effect-aware-traverse).
+The same distinction governs [collections](collection-expressions.qvr.md#effect-aware-traverse).
 `map(xs, x -> value)` is pure and uses `=`, and `traverse(xs, x -> helper(x))` sequences calls,
 uses `<-`, and joins `helper`'s effects into the caller's row. Folds,
 [normalization](../../guides/stochastic.md#normalization), and the shape restrictions are
-specified in [Finite collection expressions](collection-expressions.md).
+specified in [Finite collection expressions](collection-expressions.qvr.md).
 
 ## Site estimator policies
 
@@ -173,10 +179,10 @@ tensor premise while preserving a string in the result.
 
 <!-- compile: qiec -->
 ```qvr
-define calibrate[n : Nat](values : Tensor[Real]([n]), center : Real) : Real !{} =
+define calibrate[n : Nat](values : Real[Fin n], center : Real) : Real !{} =
     return values[0] - center
 
-define tagged[n : Nat](tag : String, values : Tensor[Real]([n]), center : Real) : String * Real !{} =
+define tagged[n : Nat](tag : String, values : Real[Fin n], center : Real) : String * Real !{} =
     lift_second[n](calibrate, tag, values, center)
 ```
 
@@ -248,10 +254,42 @@ Coverage, forwarding, and resumption grades are specified in
 `if` branches at the level of computations and evaluates only the selected branch. Both branches
 return the same type, and their [effect rows](effects-and-handlers.md#effect-rows) are joined.
 
-`case` eliminates a value of an indexed family and states a motive. A constructor pattern may bind
+`case` matches a value against [patterns](types-and-indexed-families.md#patterns) in order and
+runs the first branch whose pattern matches and whose guard holds. A constructor pattern may bind
 static indices and runtime fields, and the result of every reachable branch must have the motive's
 type under that branch's refinement
-([indexed case analysis](types-and-indexed-families.md#indexed-case-analysis)).
+([indexed case analysis](types-and-indexed-families.md#indexed-case-analysis)). The motive may be
+left out wherever the `case` is checked against a known type, as the body of a `define` is; every
+branch then produces that type. The branches must cover the scrutinee's type and none may be
+redundant. A `let` destructures a value, or a computation's result with `let p <- ...`, by a
+pattern that matches every value of its type:
+
+<!-- compile: qiec -->
+```qvr
+family Shape : Type
+    constructor Circle : Real -> Shape
+    constructor Rect : Real * Real -> Shape
+
+define area(s : Shape) : Real !{} =
+    case s
+        Circle(r) =>
+            return 3.14159 * r * r
+        Rect(w, h) if w == h =>
+            return w * w
+        Rect(w, h) =>
+            return w * h
+
+define dims(s : Shape) : Real * Real !{} =
+    case s
+        Circle(r) =>
+            return (2.0 * r, 2.0 * r)
+        Rect(w, h) =>
+            return (w, h)
+
+define perimeter(s : Shape) : Real !{} =
+    let (w, h) <- dims(s)
+    return 2.0 * (w + h)
+```
 
 ## Constructor values
 
@@ -261,9 +299,12 @@ Three forms that look like applications stay distinct in the syntax:
 | --- | --- | --- |
 | computation call | computation | `helper[Real](x)` |
 | effect request | computation | `perform random.sample[Real](...)` |
-| constructor | value | `construct Present(x) as Measurement(Observed)` |
+| constructor | value | `Present(x)`, `(Present(x) : Measurement(Observed))` |
 
-An operation without its instance, or a constructor, is thus never resolved as an ordinary call.
+An operation without its instance is thus never resolved as an ordinary call. A constructor is an
+ordinary name in value position, and its family and static arguments come from the type the
+position expects or from its fields
+([family declarations](types-and-indexed-families.md#family-declarations)).
 
 ## Built-in values and distributions
 
@@ -284,7 +325,7 @@ partition. This rule also applies in pure computations:
 
 <!-- compile: qiec -->
 ```qvr
-define product_law() : Sampleable[Tensor[Real]([2])] !{} =
+define product_law() : Sampleable[Real[Fin 2]] !{} =
     return Independent(base=Normal(loc=[0.0, 0.3], scale=0.8), reinterpreted_batch_ndims=1)
 ```
 

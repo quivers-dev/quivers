@@ -21,7 +21,7 @@ from quivers.qiec.program_runtime import run_deduction
 
 CHAIN = """
 object Term : FinSet 4
-deduction G : Term -> Term [semiring=LogProb, start=S, depth=%d]
+deduction G : Term -> Term [start=S, depth=%d]
     atoms S, A, span, a
     rule grow : span(I, K, S), span(K, J, A) |- span(I, J, S)
     rule start : span(I, J, A) |- span(I, J, S)
@@ -29,9 +29,11 @@ deduction G : Term -> Term [semiring=LogProb, start=S, depth=%d]
         "a" : A = a
 """
 
-RAISING = """
+RAISING = """import std.semiring
+
+
 object Term : FinSet 8
-deduction G : Term -> Term [semiring=Counting, start=S, depth=%d]
+deduction G[S = std.semiring.Counting] : Term -> Term [start=S, depth=%d]
     atoms S, NP, Fwd, Bwd, span, john, sleeps
     rule fwd : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X)
     rule bwd : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)
@@ -41,9 +43,11 @@ deduction G : Term -> Term [semiring=Counting, start=S, depth=%d]
         "sleeps" : Bwd(S, NP) = sleeps
 """
 
-ATTACH = """
+ATTACH = """import std.semiring
+
+
 object Term : FinSet 8
-deduction Attach : Term -> Term [semiring=SEMIRING, start=S, depth=1]
+deduction Attach[S = std.semiring.SEMIRING] : Term -> Term [start=S, depth=1]
     atoms S, NP, VP, PP, V, P, span, saw, man, telescope, with, a
     rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S)
     rule vp_v_np : span(I, K, V), span(K, J, NP) |- span(I, J, VP)
@@ -61,7 +65,7 @@ deduction Attach : Term -> Term [semiring=SEMIRING, start=S, depth=1]
 
 MODAL = """
 object Term : FinSet 8
-deduction M : Term -> Term [semiring=LogProb, start=S, depth=1, tolerance=1e-5]
+deduction M : Term -> Term [start=S, depth=1, tolerance=1e-5]
     atoms S, NP, VP, Dia, span, kim, runs
     rule s : span(I, K, NP), span(K, J, VP) |- span(I, J, S)
     rule dia_intro : span(I, J, A) |- span(I, J, Dia(A)) #[learnable, bounded]

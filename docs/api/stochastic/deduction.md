@@ -1,7 +1,7 @@
 # Deduction Systems
 
 A [weighted deduction system](../../guides/deduction.md#the-framework) derives conclusions from
-weighted premises by inference rules, and combines the weights of derivations in a semiring
+weighted premises by inference rules, and combines the weights of derivations in a [semiring](https://en.wikipedia.org/wiki/Semiring)
 [@shieber1995principles; @goodman1999semiring]. `quivers.stochastic.deduction` re-exports the model
 type, its abstract primitives, and the operations below: fitting adjusts rule weights, the Bayesian
 wrapper places priors on them, and sampling draws yields from the normalized distribution over

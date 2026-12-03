@@ -373,7 +373,7 @@ def _projection_entry(
     source = _native_declaration(
         "projected",
         request.handler_name,
-        f"(String * String * Int * Bool * Real * Bool * Tensor[LogWeight]([{n}]) * Int)",
+        f"(String * String * Int * Bool * Real * Bool * LogWeight[Fin {n}] * Int)",
     )
     return request, source
 
@@ -420,7 +420,7 @@ def _verify_native(
         + _native_declaration(
             "pruned",
             pruning.handler_name,
-            f"(String * String * Int * Real * Bool * Tensor[LogWeight]([{n}]) * Bool * Tensor[LogWeight]([4, 3]))",
+            f"(String * String * Int * Real * Bool * LogWeight[Fin {n}] * Bool * LogWeight[Fin 4, Fin 3])",
         )
     )
     compiled = Compiler(parse(source), module_name=_MODULE)

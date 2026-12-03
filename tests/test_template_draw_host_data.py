@@ -25,7 +25,7 @@ program part(tau : Real) : Row -> Val
     return row_effect
 
 program caller : Row -> Val
-    let a <- program part(0.7)
+    let a <- program part(0.7) [group_idx]
     observe y : Row <- Normal(loc=a, scale=1.0)
     return y
 

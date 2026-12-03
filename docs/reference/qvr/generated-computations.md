@@ -11,13 +11,20 @@ to the source line.
 | Source declaration | Principal QIEC graph | Runtime requirement |
 | --- | --- | --- |
 | `program` | one computation over the built-in `random` and `score` instances, with helpers for [marginalization](probabilistic-programs.md#exact-marginalization) and scans | the core handlers, and any model attachments |
-| `deduction` | a family of items, a recursive derivation, `Search`, `Settle`, `Weight[K]`, `Param`, the search, collection, and settlement handlers, and a run entry | the core search, semiring, and parameter providers |
+| `deduction` | a family of items, a recursive derivation, `Search`, `Settle`, `Weight[K]`, `Param`, the search, collection, and settlement handlers, and a run entry | the core search, [semiring](semirings.md), and parameter providers |
 | `interpret` | a checked case fold over a lexical deduction's indexed proof family | the named effects of the rule and axiom operations |
 | `define p = parser(...)` | a finite family of items and a [deduction](../../guides/deduction.md#the-framework) instantiated from rule schemata and bundles, searched from the goal | the search runtime of a deduction |
-| `signature` | an opaque family of terms indexed by the declared sorts | structural term values held in the Python process |
+| `syntax` | a checked family per object sort, its term operations, and, with oriented equations, its normalizer ([Object languages](object-languages.md)) | none: the families and operations are ordinary checked code |
+| `judgment` | a checker, inferencer, and chart over the syntax's terms, run on the host ([Object languages](object-languages.md#judgments)) | the agenda engine of the deduction runtime |
 | `encoder` | a typed `Compute[Term, Code]` request and a named computation | an attached PyTorch [encoder](../../guides/structural-compression-signatures-and-encoders.md#encoder-blocks) |
 | `decoder` | a typed `Compute[Code, Term]` request and computations for the negative log-likelihood | an attached PyTorch [decoder](../../guides/structural-compression-decoders-and-losses.md#decoder-blocks) |
 | `loss` | a named computation that calls its encoder and decoder | the attachments the loss reaches |
+
+The compiler names generated members by their parent and member path, as in
+`G.Item`, `G.run`, `G.read_goal.Outcomes`, and `p.x_corpus`. Source names a member
+the same way and can qualify it through imports, as in `L.G.Item`
+([qualified names](modules.md#qualified-and-generated-names)). An explicit
+[splice](meta-and-deriving.md) can introduce a top-level declaration instead.
 
 `Program.entry_points()` lists the public [entry points](execution-and-tooling.md#list-entry-points)
 of a compiled module. The generated helpers are visible in the checked module, but their names are
@@ -38,9 +45,9 @@ semiring. For a span grammar, elaboration creates:
 4. a `Search` instance for the alternatives;
 5. a `Weight[K]` instance for the rule and lexical weights;
 6. a `Param` instance for learned weights;
-7. three handlers, each declaring what it computes in the semiring: `<D>__search` answers the
-   semiring sum over the alternatives of a choice, `<D>__collect` the semiring product of the
-   weights a derivation adds, and `<D>__settle` the value at which an iteration stops, when the
+7. three handlers, each declaring what it computes in the semiring: `<D>.search` answers the
+   semiring sum over the alternatives of a choice, `<D>.collect` the semiring product of the
+   weights a derivation adds, and `<D>.settle` the value at which an iteration stops, when the
    stop certifies it ([foreign handler semantics](../../api/qiec/foreign.md)); and
 8. a run computation that installs these handlers.
 
@@ -52,15 +59,15 @@ read from `Param` under the stable name that the agenda-based chart parser of th
 Under `normalize=lhs`, the rules that share a left-hand side are normalized as a group
 ([production probabilities](../../guides/deduction.md#production-probabilities-per-left-hand-side)).
 Each left-hand side with several productions, at least one of them learnable, gains a computation
-`<D>__lhs<i>`. It reads the free weights of those productions from `Param` and returns their
-log-sum-exp, computed relative to the largest. Each rule and lexicon entry then adds its own free
+`<D>.lhs<i>`. It reads the free weights of those productions from `Param` and returns their
+[log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp), computed relative to the largest. Each rule and lexicon entry then adds its own free
 weight minus that normalizer, which is its entry of the group's `log_softmax`.
 
 When a program binds the grammar's production probabilities, the deduction is elaborated a second
-time. `<D>__weighted_axiom`, `<D>__weighted_derive`, and the other computations that read weights
+time. `<D>.weighted_axiom`, `<D>.weighted_derive`, and the other computations that read weights
 take a table of the productions' log probabilities as their last argument and read each weight from
-it, and `<D>__weighted_run` is the entry the program calls. A program that parses a corpus gains a
-helper `<program>__<let>_corpus` that calls the entry on each sentence and multiplies the answers in
+it, and `<D>.weighted_run` is the entry the program calls. A program that parses a corpus gains a
+helper `<program>.<let>_corpus` that calls the entry on each sentence and multiplies the answers in
 the semiring.
 
 The result type follows the semiring: a `LogWeight` for `LogProb` and `Viterbi`, a `Bool` for
@@ -82,6 +89,12 @@ The [proof interpretation declaration](../../guides/deduction.md#interpreting-a-
 generates an ordinary checked computation. Its type takes a proof at the
 deduction's indices and returns the declared carrier. Its effect row follows
 from the operations assigned to the proof constructors.
+
+A [reindexed interpretation](../../guides/deduction.md#reindexed-proof-interpretations)
+also generates its own proof rows. If the interpretation is named `meaning`,
+the family is `meaning.Proofs` and its constructors are `meaning.proof_end` and
+`meaning.proof_entry`. Each entry carries the source proof indices, the mapped
+category index, the proof, its weight, and the remaining rows.
 
 The [weighted deduction guide](../../guides/deduction.md) and the
 [parsing tutorial](../../tutorials/qvr/11-parsing-and-search.md) build deductions step by step.
@@ -119,10 +132,14 @@ an *attachment descriptor*, a typed reference to an implementation, and a runtim
 PyTorch object when the module runs. Saving the checked module thus saves neither the learned
 parameters nor a runnable Python module, and both are given at invocation.
 
-A `signature` declares typed terms: data leaves, recursive constructors, binders, and variables
-written as [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index). It lowers to an opaque
-family, because the core tracks a term's sort but does not serialize the Python object that holds
-it.
+A `syntax` declares typed terms: data leaves, recursive constructors whose arguments may bind
+variables, and variables written as [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index).
+Each object sort `S` of a syntax `Σ` lowers to an ordinary checked family `Σ.S` with the variable
+constructor `Σ.S.var`, together with the generated term operations (`Σ.S.shift`, `Σ.S.subst.V`,
+`Σ.S.instantiate.V`, `Σ.S.occurs`, `Σ.S.eq`, `Σ.S.ord`, `Σ.S.hash`, `Σ.S.show`) and, when its
+equations have oriented rules in the supported fragment, `Σ.S.rewrite`, `Σ.S.normalize`, and
+`Σ.S.equal_modulo` ([Object languages](object-languages.md#generated-term-operations)). These are
+checked computations like any `define`, so every target that runs the core runs them.
 
 An encoder or a decoder becomes a `Compute` instance and a named computation. For the term
 autoencoder:
@@ -130,7 +147,7 @@ autoencoder:
 ```text
 reconstruct(term)
   -> Enc.apply(term)
-  -> Dec__nll.apply((term, code))
+  -> Dec.nll.apply((term, code))
   -> LogWeight
 ```
 
@@ -152,10 +169,12 @@ Generated entries compose through ordinary calls. A program can call a deduction
 
 <!-- compile: qiec -->
 ```qvr
+import std.semiring
+
 object Term : FinSet 16
 object Weight : Real 1
 
-deduction AB : Term -> Term [semiring=LogProb, start=S, depth=6]
+deduction AB[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6]
     atoms S, NP, N, Fwd, Bwd, span, the, dog, runs
     rule fwd_app : span(I, K, Fwd(X, Y)), span(K, J, Y) |- span(I, J, X) #[learnable]
     rule bwd_app : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) #[learnable]
@@ -210,24 +229,46 @@ identifies a declared relation or string graph. With empty parentheses,
 the runtime provider determines which relation or graph the computation
 uses.
 
-<!-- compile: false -->
+The [model](../../examples/qiec/typed-score-bindings.qvr) below declares a
+relation `edit` and a graph `chain` whose observed word is `(1)`, and binds
+three scores over them:
+
+<!-- compile: qiec -->
 ```qvr
+object Letters : FinSet 2
+
+relation edit [algebra=markov, states=2]
+    input Letters
+    output Letters
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0, 0), weight=same]
+    arc 0 -> 1 [labels=(0, 1), weight=different]
+    arc 0 -> 1 [labels=(1, 1), weight=same]
+    final 1 [weight=one]
+
+string_graph chain
+    variable source : Letters
+    variable observed : Letters [observed=(1)]
+    factor edit(source, observed)
+
+define invoke() : Real !{} =
+    pair()
+
+#! Pair weight for the fixed channel.
 define pair : Real = pair_weight(edit)
 define evidence : Real = tree_partition(chain)
 define likelihood : LogWeight = conditional_log_prob()
 ```
 
-The [runnable model](../../examples/qiec/typed-score-bindings.qvr)
-declares `edit` and a graph `chain` whose observed word is `(1)`.
 The three entries return the pair weight, the graph's partition and
 the log conditional probability. The same runtime parameter bindings
 serve all three queries.
 
-To update source written against the development grammar with the old score
-declarations, run `qvr migrate --from legacy-score-heads model.qvr`.
-Use `--from weighted-total-long` for source written before the compact
-resumption syntax. The migration preserves the score operation, result type,
-and any named relation or graph.
+`qvr migrate --from legacy-score-heads model.qvr` rewrites source in the
+`legacy-score-heads` grammar, which declares each score with its own head,
+into these bindings, and `--from weighted-total-long` reads the grammar whose
+handler clauses spell resumption in full. Each rewrite keeps the score
+operation, the result type, and any named relation or graph.
 
 <!-- python: run -->
 ```python

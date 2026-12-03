@@ -121,7 +121,7 @@ def test_ordinary_qvr_pruned_handler_preserves_graph_owner_and_live_complements(
         tolerance=None,
     )
     request = PrunedStringGraphRequest(graph=graph, config=config, variable="x")
-    report = "(String * String * Int * Real * Bool * Tensor[LogWeight]([3]) * Bool * Tensor[LogWeight]([6, 3]))"
+    report = "(String * String * Int * Real * Bool * LogWeight[Fin 3] * Bool * LogWeight[Fin 6, Fin 3])"
     name = request.handler_name
     native = (
         _CYCLIC_SOURCE
@@ -387,7 +387,7 @@ string_graph centered
     request = PrunedStringGraphRequest(
         graph=compiler.string_graph_specs["centered"], config=config, variable="x"
     )
-    report = f"(String * String * Int * Real * Bool * Tensor[LogWeight]([{size}]) * Bool * Tensor[LogWeight]([1, 3]))"
+    report = f"(String * String * Int * Real * Bool * LogWeight[Fin {size}] * Bool * LogWeight[Fin 1, Fin 3])"
     name = request.handler_name
     _, parsed = _compile(
         source
@@ -473,11 +473,11 @@ def test_native_raw_candidate_scale_keeps_gauge_and_local_gradients():
     wire = dumps(request)
     assert (
         sha256(wire.encode()).hexdigest()
-        == "92e6f6be4600f5535ca4bd7fdde6f838bf666b51c41e94f32a7c8bac62b213f8"
+        == "cd30aa8d96909a851305d5bcd737a5f68ee34e8c6a38d680019938843b5e19b3"
     )
     assert (
         request.handler_name
-        == "__string_graph_pruned_41adf6bfd803a2029ed529931649b9f340da0a8cae1edbfc895c24703ae4bf00"
+        == "__string_graph_pruned_c9553a59e39d467a3f82c807649e45ded82d35b891a6b1391850510233b082e3"
     )
     decoded = loads(wire)
     assert decoded == request and dumps(decoded) == wire

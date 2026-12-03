@@ -87,6 +87,12 @@ runs:
         path: ~/.cache/quivers
         key: ${{ steps.grammar.outputs.cache-primary-key }}
 
+    # The grammar asset gates regenerate grammar.json from grammar.js with the
+    # generator release that produced the checked-in files.
+    - name: Install the tree-sitter generator
+      shell: bash
+      run: npm install --global tree-sitter-cli@0.26.7
+
     - name: Install Chez Scheme and JAGS
       if: inputs.tools == 'languages'
       shell: bash

@@ -25,12 +25,13 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes import Module
-from quivers.dsl.parser import parse
+from quivers.dsl.modules import interpret_source
 from quivers.transpile import (
     UnsupportedConstruct,
     available_targets,
     transpile,
 )
+from tests._gallery import gallery_module, gallery_stems
 from tests.transpile.fixtures import _load
 
 
@@ -39,7 +40,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCS_DIR = _REPO_ROOT / "docs"
 """Root of the mkdocs source tree."""
 
-GALLERY_DIR = DOCS_DIR / "examples" / "source"
 """Directory holding the documentation gallery's QVR programs."""
 
 DOC_PATH = DOCS_DIR / "transpile-support.md"
@@ -123,9 +123,16 @@ def _label(key: ProgramKey) -> str:
 # ---------------------------------------------------------------------------
 
 
-def gallery_programs() -> list[tuple[str, str]]:
-    """Every gallery program as `(stem, source text)`, stem-sorted."""
-    return [(path.stem, path.read_text()) for path in sorted(GALLERY_DIR.glob("*.qvr"))]
+def gallery_programs() -> list[tuple[str, Module]]:
+    """Every gallery program as `(stem, flat module)`, stem-sorted.
+
+    Returns
+    -------
+    list[tuple[str, Module]]
+        Each example's stem with its module graph interpreted into one
+        flat module, so a package is measured like a single file.
+    """
+    return [(stem, gallery_module(stem)) for stem in gallery_stems()]
 
 
 def construct_fixtures() -> list[_load.Fixture]:
@@ -193,34 +200,80 @@ def _measure_program(
     return cells
 
 
+def fixture_module(fixture: _load.Fixture) -> Module:
+    """A construct fixture as one flat module, its imports interpreted.
+
+    Parameters
+    ----------
+    fixture : _load.Fixture
+        The construct fixture.
+
+    Returns
+    -------
+    Module
+        The flat program of the fixture's module graph, its imports
+        (``import std.semiring``, say) resolved as a user's file's are.
+    """
+    return interpret_source(
+        fixture.source, label=str(fixture.path), roots=(fixture.path.parent,)
+    ).module
+
+
+def measure_fixture(fixture: _load.Fixture, backends: list[str]) -> list[Cell]:
+    """Transpile one construct fixture to every backend.
+
+    Parameters
+    ----------
+    fixture : _load.Fixture
+        The construct fixture.
+    backends : list[str]
+        The targets to transpile to.
+
+    Returns
+    -------
+    list[Cell]
+        One cell per backend: the rendering or the refusal.
+
+    Raises
+    ------
+    RuntimeError
+        If a backend fails with neither a rendering nor a declared refusal.
+    """
+    return _measure_program(
+        group="construct",
+        category=fixture.category,
+        name=fixture.name,
+        module=fixture_module(fixture),
+        backends=backends,
+    )
+
+
 def measure() -> list[Cell]:
     """Transpile every program in both corpora to every backend.
 
-    Each source is parsed once and its read-only `Module` is reused
-    across backends because parsing dominates the cost of a cell.
+    Each source is interpreted once, through its module graph, and its
+    read-only `Module` is reused across backends because interpretation
+    dominates the cost of a cell.
+
+    Returns
+    -------
+    list[Cell]
+        One cell per program and backend.
     """
     backends = available_targets()
     cells: list[Cell] = []
-    for name, source in gallery_programs():
+    for name, module in gallery_programs():
         cells.extend(
             _measure_program(
                 group="gallery",
                 category="gallery",
                 name=name,
-                module=parse(source),
+                module=module,
                 backends=backends,
             )
         )
     for fixture in construct_fixtures():
-        cells.extend(
-            _measure_program(
-                group="construct",
-                category=fixture.category,
-                name=fixture.name,
-                module=parse(fixture.source),
-                backends=backends,
-            )
-        )
+        cells.extend(measure_fixture(fixture, backends))
     return cells
 
 
@@ -589,7 +642,7 @@ def render_page(cells: list[Cell]) -> str:
         "own program can combine several. Run the target check and transpilation "
         "on that complete program before relying on a measured neighboring cell.",
         "",
-        "For instance, `qiec:capability:search:lp_parser__run` says that the target "
+        "For instance, `qiec:capability:search:lp_parser.run` says that the target "
         "cannot preserve the search capability required by the named parser "
         "entry. The identifier points to a missing execution feature, not a "
         "statistical failure of the parser. A refusal shared by every backend "

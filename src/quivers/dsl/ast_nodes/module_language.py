@@ -1,0 +1,356 @@
+"""The module language: signatures, structures, functors, and instances.
+
+A `SignatureDecl` declares a module type: its items are declarations, and
+the specification forms `QiecFamilySpec`, `QiecComputationSpec`, and
+`DeductionSpec` state an item by its kind or type alone. A `ModuleDecl`
+declares a structure (a body), a functor (parameters and a body), or a
+binding of a module expression, optionally ascribed a signature
+transparently or sealed. An `ImplicitDecl` makes a module a candidate for
+implicit module parameters.
+
+Static interpretation of the module graph
+([`quivers.dsl.modules`][quivers.dsl.modules]) consumes every statement of
+this module and removes it from the flat program the compiler sees.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+import didactic.api as dx
+
+from quivers.dsl.ast_nodes._shared import Statement
+from quivers.dsl.ast_nodes.objects import ObjectExpr
+from quivers.dsl.ast_nodes.structural import EquationDecl
+from quivers.dsl.ast_nodes.qiec import (
+    QiecBinder,
+    QiecEffectRow,
+    QiecIndexBinder,
+    QiecKindExpr,
+    QiecTypeExpr,
+    QiecValueParameter,
+)
+
+
+class SharingConstraint(dx.Model):
+    """``with family T = U``: an abstract family of a signature made manifest.
+
+    Attributes
+    ----------
+    name : str
+        The family item of the refined signature.
+    type_expr : QiecTypeExpr
+        The type it equals.
+    line, col : int
+        The location of the constraint.
+    """
+
+    name: str
+    type_expr: QiecTypeExpr
+    line: int = 0
+    col: int = 0
+
+
+class SignatureExpr(dx.Model):
+    """A signature reference refined by sharing constraints.
+
+    Attributes
+    ----------
+    base : str
+        The signature's name, as name resolution reads it.
+    constraints : tuple[SharingConstraint, ...]
+        The ``with family`` constraints, in order.
+    line, col : int
+        The location of the reference.
+    """
+
+    base: str
+    constraints: tuple[SharingConstraint, ...] = ()
+    line: int = 0
+    col: int = 0
+
+
+class ModuleExpr(dx.TaggedUnion, discriminator="kind"):
+    """A module expression: a path, an application, or a sealing."""
+
+
+class ModulePath(ModuleExpr):
+    """A module named by a path (an import, a declared module, a parameter).
+
+    Attributes
+    ----------
+    name : str
+        The path as written.
+    line, col : int
+        Its location.
+    """
+
+    name: str
+    line: int = 0
+    col: int = 0
+    kind: Literal["module_path"] = "module_path"
+
+
+class ModuleApplication(ModuleExpr):
+    """A functor applied to module arguments.
+
+    Attributes
+    ----------
+    functor : str
+        The functor's path as written.
+    arguments : tuple[ModuleExpr, ...]
+        The arguments, in parameter order.
+    line, col : int
+        Its location.
+    """
+
+    functor: str
+    arguments: tuple[ModuleExpr, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["module_application"] = "module_application"
+
+
+class ModuleSeal(ModuleExpr):
+    """``M :> S``: a module sealed by a signature.
+
+    Attributes
+    ----------
+    module : ModuleExpr
+        The sealed module.
+    signature : SignatureExpr
+        The signature it is sealed by.
+    line, col : int
+        Its location.
+    """
+
+    module: ModuleExpr
+    signature: SignatureExpr
+    line: int = 0
+    col: int = 0
+    kind: Literal["module_seal"] = "module_seal"
+
+
+class ModuleParameter(dx.Model):
+    """One parameter of a functor or of a computation.
+
+    Attributes
+    ----------
+    name : str
+        The parameter's name.
+    signature : SignatureExpr
+        The signature its arguments must match.
+    implicit : bool
+        Whether calls leave the argument to instance resolution
+        (``{module S : Sig}``).
+    line, col : int
+        Its location.
+    """
+
+    name: str
+    signature: SignatureExpr
+    implicit: bool = False
+    line: int = 0
+    col: int = 0
+
+
+class SignatureDecl(Statement):
+    """``signature S`` with items, or ``signature S = T with ...``.
+
+    Attributes
+    ----------
+    name : str
+        The signature's name.
+    items : tuple[Statement, ...]
+        Its items, in order.
+    definition : SignatureExpr | None
+        The refined signature it abbreviates, for the ``=`` form.
+    equations : tuple[EquationDecl, ...]
+        The laws of its ``equations`` blocks.
+    docs : tuple[str, ...]
+        Doc-comment lines.
+    line, col : int
+        The location of the declaration.
+    """
+
+    name: str
+    items: tuple[Statement, ...] = ()
+    definition: SignatureExpr | None = None
+    equations: tuple[EquationDecl, ...] = ()
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["signature_decl"] = "signature_decl"
+
+
+class ModuleDecl(Statement):
+    """``module M[(params)] [: S | :> S]`` with a body or ``= E``.
+
+    Attributes
+    ----------
+    name : str
+        The module's name.
+    parameters : tuple[ModuleParameter, ...]
+        The functor parameters (empty for a structure or a binding).
+    signature : SignatureExpr | None
+        The ascribed signature, if any.
+    sealed : bool
+        Whether the ascription seals (``:>``) rather than being
+        transparent (``:``).
+    definition : ModuleExpr | None
+        The bound module expression, for the ``=`` form.
+    body : tuple[Statement, ...]
+        The body's statements, for a structure or a functor.
+    docs : tuple[str, ...]
+        Doc-comment lines.
+    line, col : int
+        The location of the declaration.
+    """
+
+    name: str
+    parameters: tuple[ModuleParameter, ...] = ()
+    signature: SignatureExpr | None = None
+    sealed: bool = False
+    definition: ModuleExpr | None = None
+    body: tuple[Statement, ...] = ()
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["module_decl"] = "module_decl"
+
+
+class ImplicitDecl(Statement):
+    """``implicit module ...``: a module offered to implicit parameters.
+
+    Attributes
+    ----------
+    declaration : ModuleDecl
+        The module.
+    line, col : int
+        The location of ``implicit``.
+    """
+
+    declaration: ModuleDecl
+    line: int = 0
+    col: int = 0
+    kind: Literal["implicit_decl"] = "implicit_decl"
+
+
+class QiecFamilySpec(Statement):
+    """``family T[params](indices) : Type [= U]``, a family without constructors.
+
+    Inside a signature it specifies an abstract family, or, with ``= U``,
+    a manifest one. In a module, the ``= U`` form declares ``T`` a name for
+    the type ``U``.
+
+    Attributes
+    ----------
+    name : str
+        The family's name.
+    parameters : tuple[QiecBinder, ...]
+        Its static parameters.
+    indices : tuple[QiecIndexBinder, ...]
+        Its refinable indices.
+    result_kind : QiecKindExpr
+        Its kind.
+    definition : QiecTypeExpr | None
+        The type it equals, when manifest.
+    docs : tuple[str, ...]
+        Doc-comment lines.
+    line, col : int
+        The location of the declaration.
+    """
+
+    name: str
+    parameters: tuple[QiecBinder, ...] = ()
+    indices: tuple[QiecIndexBinder, ...] = ()
+    result_kind: QiecKindExpr
+    definition: QiecTypeExpr | None = None
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["family_spec"] = "family_spec"
+
+
+class QiecComputationSpec(Statement):
+    """``define f[binders](params) : T !{row}`` without a body.
+
+    Attributes
+    ----------
+    name : str
+        The computation's name.
+    binders : tuple[QiecBinder, ...]
+        The static telescope.
+    parameters : tuple[QiecValueParameter, ...]
+        The value parameters.
+    result_type : QiecTypeExpr
+        The result type.
+    effects : QiecEffectRow
+        The effect row.
+    docs : tuple[str, ...]
+        Doc-comment lines.
+    line, col : int
+        The location of the declaration.
+    """
+
+    name: str
+    binders: tuple[QiecBinder, ...] = ()
+    parameters: tuple[QiecValueParameter, ...] = ()
+    result_type: QiecTypeExpr
+    effects: QiecEffectRow
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["computation_spec"] = "computation_spec"
+
+
+class DeductionSpec(Statement):
+    """``deduction G : A -> B`` without a body.
+
+    Attributes
+    ----------
+    name : str
+        The deduction's name.
+    domain, codomain : ObjectExpr
+        Its header objects.
+    docs : tuple[str, ...]
+        Doc-comment lines.
+    line, col : int
+        The location of the declaration.
+    """
+
+    name: str
+    domain: ObjectExpr
+    codomain: ObjectExpr
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["deduction_spec"] = "deduction_spec"
+
+
+MODULE_LANGUAGE_STATEMENT_TYPES: tuple[type[Statement], ...] = (
+    SignatureDecl,
+    ModuleDecl,
+    ImplicitDecl,
+    QiecComputationSpec,
+    DeductionSpec,
+)
+"""Module-language statements, which static interpretation consumes."""
+
+
+__all__ = [
+    "DeductionSpec",
+    "ImplicitDecl",
+    "MODULE_LANGUAGE_STATEMENT_TYPES",
+    "ModuleApplication",
+    "ModuleDecl",
+    "ModuleExpr",
+    "ModuleParameter",
+    "ModulePath",
+    "ModuleSeal",
+    "QiecComputationSpec",
+    "QiecFamilySpec",
+    "SharingConstraint",
+    "SignatureDecl",
+    "SignatureExpr",
+]

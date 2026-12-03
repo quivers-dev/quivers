@@ -6,7 +6,7 @@ from typing import Callable
 
 from quivers.cli.migrations._common import MigrationError, validate_parsed_schema
 from quivers.cli.migrations._grammar import grammar_identity, parse
-from quivers.cli.migrations._manifest import SCHEMA_COMMITS
+from quivers._grammar_manifest import SCHEMA_COMMITS
 from quivers.cli.migrations._vcs import schemas_identical
 
 

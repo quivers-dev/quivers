@@ -5,6 +5,7 @@ Each tool that reads `.qvr` files highlights them with one of these engines:
 | Consumer | Engine | Comes from |
 |---|---|---|
 | Python tools: mkdocs, Sphinx, Jupyter, IPython, `pygmentize` | [Pygments](https://pygments.org/) | bundled with the `quivers` PyPI package |
+| `qvr repl` (terminal UI and plain prompt) | shared QVR token classification | bundled with the `quivers` PyPI package |
 | Editors: Neovim, Helix, Emacs, Zed | [tree-sitter](https://tree-sitter.github.io/) | the grammar and editor files in the quivers repository |
 | VS Code and Cursor | TextMate grammar for the first render, then semantic tokens from the QVR language server | the `vscode-qvr` extension in the repository |
 | GitHub.com source view, GitHub gists | [Linguist](https://github.com/github-linguist/linguist) | no QVR entry ([below](#github-source-view-linguist)) |
@@ -115,26 +116,40 @@ With [tree-sitter-langs](https://github.com/emacs-tree-sitter/tree-sitter-langs)
                 (treesit-font-lock-rules
                  :language 'qvr
                  :feature 'comment
-                 '((comment) @font-lock-comment-face)
+                 '([(line_comment) (block_comment)] @font-lock-comment-face)
                  :language 'qvr
                  :feature 'keyword
                  '(["morphism" "object" "program"
                     "composition" "category" "contraction" "bundle"
                     "deduction" "atoms" "start" "depth"
-                    "lexicon" "let" "in" "sample" "observe"
+                    "lexicon" "let" "in" "observe"
                     "marginalize" "return" "factor" "score"
                     "index" "family" "constructor" "effect"
                     "instance" "handler" "perform" "handle"
-                    "case" "motive" "resumes" "construct"
+                    "case" "motive" "resumes" "pattern"
                     "for" "with" "lacks"
                     "coverage"
                     "forwards" "introduces" "unknown" "none"
                     "total" "partial"
-                    "aff" "omega" "true" "false" "unit"
+                    "aff" "omega" "true" "false"
                     "export" "as" "over"
-                    "algebra" "semigroupoid" "magmoid"
+                    "import" "open" "module" "signature"
+                    "syntax" "judgment" "notation" "equations"
+                    "interpret" "axiom" "semiring" "theory" "view" "model"
+                    "record" "experiment" "test" "property" "example"
+                    "algebra"
                     "rule"]
-                   @font-lock-keyword-face)))
+                   @font-lock-keyword-face)
+                 :language 'qvr
+                 :feature 'keyword
+                 '((index_map_decl "map" @font-lock-keyword-face)
+                   (sample_step operation: (identifier) @font-lock-keyword-face))
+                 :language 'qvr
+                 :feature 'definition
+                 '((index_map_decl name: (identifier) @font-lock-function-name-face)
+                   (interpretation_decl name: (identifier) @font-lock-function-name-face))))
+    (setq-local treesit-font-lock-feature-list
+                '((comment) (keyword definition)))
     (treesit-major-mode-setup)))
 (add-to-list 'auto-mode-alist '("\\.qvr\\'" . qvr-mode))
 ```
@@ -180,11 +195,11 @@ code --install-extension vscode-qvr-*.vsix
 # or: cursor --install-extension vscode-qvr-*.vsix
 ```
 
-The extension looks for `qvr-lsp` in (1) the `qvr.lsp.path`
-setting when nonempty (with `${workspaceFolder}` expansion), (2)
-`<workspace>/.venv/bin/qvr-lsp`, (3) `$VIRTUAL_ENV/bin/qvr-lsp`, or
-(4) plain `qvr-lsp` on `$PATH`. Install the LSP extra with
-`pip install 'quivers[lsp]'`.
+The extension looks for `qvr-lsp` in the nearest `.venv` between the active
+QVR file and its workspace folder. It then checks other workspace folders,
+`VIRTUAL_ENV`, `PATH`, and the user tool directory (`~/.local/bin` by default).
+An explicit `qvr.lsp.path` takes priority and supports `${workspaceFolder}`.
+Install the server with `pip install 'quivers[lsp]'` in the project's environment.
 
 [Interactive tools](../guides/repl-and-lsp.md#vs-code-cursor) lists the
 extension's settings.
@@ -210,18 +225,15 @@ miscolored. Native highlighting requires a QVR entry in Linguist
 
 Open a file containing this program:
 
-<!-- compile: false -->
 ```qvr
 object Item : FinSet 32
 
-program regression : Item -> Item [effects=[Sample, Score]]
+export program regression(x : Real[Fin Item]) : Item -> Item [effects=[Sample, Score]]
     let sigma <- sample HalfNormal(scale=1.0)
     let beta <- sample Normal(loc=0.0, scale=2.0)
     let mu = beta * x
     observe y : Item <- Normal(loc=mu, scale=sigma)
     return y
-
-export regression
 ```
 
 With highlighting in place, keywords (`object`, `program`,

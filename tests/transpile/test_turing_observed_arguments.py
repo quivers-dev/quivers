@@ -17,7 +17,7 @@ import re
 
 import pytest
 
-from quivers.dsl import parse
+from quivers.dsl.modules import interpret_source
 from quivers.transpile import UnsupportedConstruct, transpile
 
 _FIXTURES = pathlib.Path(__file__).parent / "fixtures"
@@ -62,7 +62,10 @@ def _rendered(fixture: pathlib.Path) -> str | None:
         The source.
     """
     try:
-        source = transpile(parse(fixture.read_text()), target="turing")
+        module = interpret_source(
+            fixture.read_text(), label=str(fixture), roots=(fixture.parent,)
+        ).module
+        source = transpile(module, target="turing")
     except UnsupportedConstruct:
         return None
     return source if isinstance(source, str) else source.decode()

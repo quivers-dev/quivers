@@ -8,6 +8,8 @@ import didactic.api as dx
 
 from enum import Enum
 
+from typing import cast
+
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.effects import EMPTY_ROW, EffectRow
 from quivers.qiec.evidence import BranchGiven
@@ -36,9 +38,13 @@ from quivers.qiec.types import (
     EqualityType,
     IndexConstructor,
     IndexLiteral,
+    IndexSum,
+    IndexTerm,
     IndexVariable,
+    ShapeIndex,
     StaticArgument,
     TypeApplication,
+    TypeExpr,
     TypeVariable,
 )
 
@@ -179,6 +185,302 @@ def _closed_distinct(left: StaticArgument, right: StaticArgument) -> bool:
     return False
 
 
+type IndexEquation = tuple[StaticArgument, StaticArgument]
+"""Two static terms an enclosing branch has shown equal."""
+
+
+def given_equations(givens: tuple[BranchGiven, ...]) -> tuple[IndexEquation, ...]:
+    """The equations a context's branch givens state.
+
+    Parameters
+    ----------
+    givens : tuple[BranchGiven, ...]
+        Evidence introduced by enclosing case branches.
+
+    Returns
+    -------
+    tuple[IndexEquation, ...]
+        Each given's two sides.
+    """
+    return tuple((given.equality.left, given.equality.right) for given in givens)
+
+
+def _variable_key(term: StaticArgument) -> tuple[str, object] | None:
+    """The key a static variable is solved under, or ``None`` for a non-variable.
+
+    Parameters
+    ----------
+    term : StaticArgument
+        A static term.
+
+    Returns
+    -------
+    tuple[str, object] or None
+        A rigid variable's identity, or a named variable's namespace and
+        name.
+    """
+    if isinstance(term, TypeVariable | IndexVariable | EffectVariable):
+        if term.identity is not None:
+            return ("rigid", term.identity)
+        return (term.tag, term.name)
+    return None
+
+
+def _substitution(
+    solution: dict[tuple[str, object], StaticArgument],
+) -> StaticSubstitution:
+    """The substitution a unifier's solution denotes.
+
+    Parameters
+    ----------
+    solution : dict[tuple[str, object], StaticArgument]
+        Solved variables by key.
+
+    Returns
+    -------
+    StaticSubstitution
+        Rigid variables bound by identity, the others by name.
+    """
+    types: list[tuple[str, TypeExpr]] = []
+    indices: list[tuple[str, IndexTerm]] = []
+    effects: list[tuple[str, EffectRef | EffectVariable]] = []
+    rigid: list[tuple[StaticVariableId, StaticArgument]] = []
+    for (namespace, name), value in solution.items():
+        if namespace == "rigid":
+            rigid.append((cast(StaticVariableId, name), value))
+        elif namespace == "index_variable":
+            indices.append((cast(str, name), cast(IndexTerm, value)))
+        elif namespace == "effect_variable":
+            effects.append((cast(str, name), cast(EffectRef | EffectVariable, value)))
+        else:
+            types.append((cast(str, name), cast(TypeExpr, value)))
+    return StaticSubstitution(
+        types=tuple(types),
+        indices=tuple(indices),
+        effects=tuple(effects),
+        rigid=tuple(rigid),
+    )
+
+
+def _resolve(
+    term: StaticArgument, solution: dict[tuple[str, object], StaticArgument]
+) -> StaticArgument:
+    """Apply a solution to a term until nothing more changes.
+
+    Parameters
+    ----------
+    term : StaticArgument
+        The term.
+    solution : dict[tuple[str, object], StaticArgument]
+        Solved variables by key.
+
+    Returns
+    -------
+    StaticArgument
+        The term with every solved variable replaced, transitively.
+    """
+    if not solution:
+        return term
+    substitution = _substitution(solution)
+    current = term
+    for _ in range(len(solution) + 1):
+        following = substitute_static(current, substitution)
+        if following == current:
+            break
+        current = following
+    return current
+
+
+def _mentions(term: StaticArgument, key: tuple[str, object]) -> bool:
+    """Whether a term mentions the variable with a key.
+
+    Parameters
+    ----------
+    term : StaticArgument
+        The term.
+    key : tuple[str, object]
+        The variable's key.
+
+    Returns
+    -------
+    bool
+        True when the variable occurs in the term.
+    """
+    if _variable_key(term) == key:
+        return True
+    return any(_mentions(child, key) for child in _static_children(term))
+
+
+def _static_children(term: StaticArgument) -> tuple[StaticArgument, ...]:
+    """A term's immediate static subterms.
+
+    Parameters
+    ----------
+    term : StaticArgument
+        The term.
+
+    Returns
+    -------
+    tuple[StaticArgument, ...]
+        Its subterms.
+    """
+    if isinstance(term, TypeApplication | EffectRef):
+        return tuple(term.arguments)
+    if isinstance(term, IndexConstructor):
+        return tuple(term.arguments)
+    if isinstance(term, IndexSum):
+        return tuple(term.terms)
+    if isinstance(term, ShapeIndex):
+        return tuple(term.dimensions)
+    if isinstance(term, EqualityType):
+        return (term.left, term.right)
+    return ()
+
+
+class _Contradiction(Exception):
+    """Raised inside unification when two terms can never be equal."""
+
+
+def _unify(
+    left: StaticArgument,
+    right: StaticArgument,
+    solution: dict[tuple[str, object], StaticArgument],
+) -> None:
+    """Extend a solution so two terms become equal, where that is decidable.
+
+    Distinct constructors are distinct and constructors are injective,
+    which is all the unifier assumes. A sum of index variables is not
+    solved: an equation involving one is left undecided, which never
+    yields a contradiction.
+
+    Parameters
+    ----------
+    left, right : StaticArgument
+        The two terms.
+    solution : dict[tuple[str, object], StaticArgument]
+        The solution so far, extended in place.
+
+    Raises
+    ------
+    _Contradiction
+        If the terms are built by distinct constructors.
+    """
+    left = _resolve(left, solution)
+    right = _resolve(right, solution)
+    if left == right:
+        return
+    for variable, other in ((left, right), (right, left)):
+        key = _variable_key(variable)
+        if key is not None:
+            if _mentions(other, key):
+                if isinstance(other, IndexConstructor | TypeApplication):
+                    raise _Contradiction
+                return
+            solution[key] = other
+            return
+    if isinstance(left, IndexSum) or isinstance(right, IndexSum):
+        return
+    if _closed_distinct(left, right):
+        raise _Contradiction
+    if isinstance(left, IndexConstructor) and isinstance(right, IndexConstructor):
+        if len(left.arguments) != len(right.arguments):
+            raise _Contradiction
+        for a, b in zip(left.arguments, right.arguments, strict=True):
+            _unify(a, b, solution)
+        return
+    if isinstance(left, TypeApplication) and isinstance(right, TypeApplication):
+        for a, b in zip(left.arguments, right.arguments, strict=True):
+            _unify(a, b, solution)
+        return
+    if isinstance(left, EffectRef) and isinstance(right, EffectRef):
+        for a, b in zip(left.arguments, right.arguments, strict=True):
+            _unify(a, b, solution)
+        return
+    if isinstance(left, ShapeIndex) and isinstance(right, ShapeIndex):
+        if len(left.dimensions) != len(right.dimensions):
+            raise _Contradiction
+        for a, b in zip(left.dimensions, right.dimensions, strict=True):
+            _unify(a, b, solution)
+
+
+def solve_equations(
+    equations: tuple[IndexEquation, ...],
+) -> StaticSubstitution | None:
+    """The most general unifier of static equations, or ``None`` if they contradict.
+
+    Every static variable, rigid or named, is an unknown. The result is
+    sound for both uses the checker makes of it: when it is ``None`` no
+    instantiation satisfies the equations, so a branch that requires
+    them is unreachable; and two terms it makes syntactically equal are
+    equal under every instantiation that satisfies them.
+
+    Parameters
+    ----------
+    equations : tuple[IndexEquation, ...]
+        The equations.
+
+    Returns
+    -------
+    StaticSubstitution or None
+        The unifier, applied transitively by `apply_unifier`, or ``None``.
+    """
+    solution: dict[tuple[str, object], StaticArgument] = {}
+    try:
+        for left, right in equations:
+            _unify(left, right, solution)
+    except _Contradiction:
+        return None
+    resolved = {key: _resolve(value, solution) for key, value in solution.items()}
+    return _substitution(resolved)
+
+
+def apply_unifier(term: StaticArgument, unifier: StaticSubstitution) -> StaticArgument:
+    """A term with a unifier applied.
+
+    Parameters
+    ----------
+    term : StaticArgument
+        The term.
+    unifier : StaticSubstitution
+        A result of `solve_equations`.
+
+    Returns
+    -------
+    StaticArgument
+        The term with every solved variable replaced.
+    """
+    return substitute_static(term, unifier)
+
+
+def equal_under(
+    left: StaticArgument, right: StaticArgument, equations: tuple[IndexEquation, ...]
+) -> bool:
+    """Whether two static terms are equal given some equations.
+
+    Parameters
+    ----------
+    left, right : StaticArgument
+        The terms.
+    equations : tuple[IndexEquation, ...]
+        Equations known to hold, such as a branch's givens.
+
+    Returns
+    -------
+    bool
+        True when the terms are syntactically equal, when the equations
+        contradict (the position is unreachable), or when the equations'
+        most general unifier makes them equal.
+    """
+    if left == right:
+        return True
+    if not equations:
+        return False
+    unifier = solve_equations(equations)
+    if unifier is None:
+        return True
+    return apply_unifier(left, unifier) == apply_unifier(right, unifier)
+
+
 def check_coverage(
     family: FamilyDecl,
     patterns: tuple[BranchPattern, ...],
@@ -240,12 +542,16 @@ def refine_branch(
     constructor: ConstructorDecl,
     scrutinee: TypeApplication,
     constructor_arguments: tuple[StaticArgument, ...],
+    assumptions: tuple[IndexEquation, ...] = (),
 ) -> BranchRefinement:
     """Introduce constructor skolems and index equalities for a branch.
 
-    The equality solver is intentionally conservative.  Syntactically equal
-    indices are reachable; contradictory closed literals are impossible; all
-    other equations remain ``UNKNOWN`` and must still contribute branch
+    The branch's equations (each scrutinee index equals the constructor's
+    result index) are solved by first-order unification together with the
+    equations of the enclosing branches. Indices the enclosing equations
+    already make equal are reachable; equations with no solution, because
+    distinct constructors would have to be equal at some depth, are
+    impossible; all others remain ``UNKNOWN`` and still contribute branch
     effects and coverage.
 
     Parameters
@@ -260,6 +566,9 @@ def refine_branch(
     constructor_arguments : tuple[StaticArgument, ...]
         Arguments instantiating the constructor's local telescope,
         normally the rigid skolems from `constructor_skolems`.
+    assumptions : tuple[IndexEquation, ...]
+        Equations the enclosing branches established, which the branch's
+        own equations are solved together with.
 
     Returns
     -------
@@ -307,7 +616,7 @@ def refine_branch(
         )
 
     givens: list[BranchGiven] = []
-    states: list[Reachability] = []
+    equations: list[IndexEquation] = []
     for position, (binder, actual, result) in enumerate(
         zip(family.indices, actual_indices, constructor.result_indices, strict=True)
     ):
@@ -317,16 +626,16 @@ def refine_branch(
         )
         equality_id = EqualityId.derive(constructor.id, position, equality)
         givens.append(BranchGiven(id=equality_id, equality=equality))
-        if actual == result:
-            states.append(Reachability.REACHABLE)
-        elif _closed_distinct(actual, result):
-            states.append(Reachability.IMPOSSIBLE)
-        else:
-            states.append(Reachability.UNKNOWN)
+        equations.append((actual, result))
 
-    if any(state is Reachability.IMPOSSIBLE for state in states):
+    unifier = solve_equations((*assumptions, *equations))
+    known = solve_equations(assumptions)
+    if unifier is None or known is None:
         reachability = Reachability.IMPOSSIBLE
-    elif all(state is Reachability.REACHABLE for state in states):
+    elif all(
+        apply_unifier(actual, known) == apply_unifier(result, known)
+        for actual, result in equations
+    ):
         reachability = Reachability.REACHABLE
     else:
         reachability = Reachability.UNKNOWN
@@ -383,6 +692,7 @@ def check_indexed_coverage(
     constructors: tuple[ConstructorDecl, ...],
     scrutinee: TypeApplication,
     patterns: tuple[BranchPattern, ...],
+    assumptions: tuple[IndexEquation, ...] = (),
 ) -> CoverageResult:
     """Coverage with omissions justified by closed-index contradiction.
 
@@ -400,6 +710,8 @@ def check_indexed_coverage(
         The applied family type being matched.
     patterns : tuple[BranchPattern, ...]
         The branch patterns written.
+    assumptions : tuple[IndexEquation, ...]
+        Equations the enclosing branches established.
 
     Returns
     -------
@@ -425,6 +737,7 @@ def check_indexed_coverage(
             constructor,
             scrutinee,
             constructor_skolems(constructor, scope),
+            assumptions,
         )
         if refinement.reachability is Reachability.IMPOSSIBLE:
             impossible.add(constructor.id)
@@ -472,9 +785,14 @@ __all__ = [
     "BranchRefinement",
     "CoverageResult",
     "CoverageStatus",
+    "IndexEquation",
     "Reachability",
+    "apply_unifier",
     "check_coverage",
     "check_indexed_coverage",
+    "equal_under",
+    "given_equations",
+    "solve_equations",
     "constructor_skolems",
     "join_branch_rows",
     "refine_branch",

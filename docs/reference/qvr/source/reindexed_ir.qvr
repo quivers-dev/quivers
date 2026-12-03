@@ -1,0 +1,60 @@
+import std.semiring
+
+index Rep = Bit | WordRep | Function(Rep, Rep)
+
+family Code(t : Rep) : Type
+    constructor ReadFlag : Code(Bit)
+    constructor ReadBool : Code(Bit)
+    constructor Callee : Code(Function(Bit, WordRep))
+    constructor Invoke[a : Rep, b : Rep] : Code(Function(a, b)) * Code(a) -> Code(b)
+
+object Token : FinSet 3
+object Mass : Real 1
+
+deduction Expressions[W = std.semiring.LogProb] : Token -> Token [start=SrcInt]
+    atoms span, Fn, SrcBool, SrcFlag, SrcInt
+    rule invoke : span(I, K, Fn(A, B)), span(K, J, A) |- span(I, J, B)
+    lexicon
+        "f" : Fn(SrcBool, SrcInt) #[entry=callee]
+        "bool" : SrcBool #[entry=boolean]
+        "flag" : SrcFlag = SrcFlag #[entry=flag]
+
+index map Layout : Expressions.Term -> Rep
+    SrcBool => Bit
+    SrcFlag => Bit
+    SrcInt => WordRep
+    Fn(argument, result) => Function(argument, result)
+
+interpret emit_code [reindex=Layout, mapped=representation] : Expressions -> Code(representation)
+    rule invoke = emit_invoke
+    axiom callee = emit_callee
+    axiom boolean = emit_bool
+    axiom flag = emit_flag
+
+define emit_invoke[a : Rep, b : Rep](f : Code(Function(a, b)), x : Code(a)) : Code(b) !{} =
+    return Invoke(f, x)
+
+define emit_callee() : Code(Function(Bit, WordRep)) !{} =
+    return Callee
+
+define emit_bool() : Code(Bit) !{} =
+    return ReadBool
+
+define emit_flag() : Code(Bit) !{} =
+    return ReadFlag
+
+define code_mass(rows : emit_code.Proofs) : Real !{} =
+    case rows
+        emit_code.proof_end =>
+            return 0.0
+        emit_code.proof_entry[i, j, c, layout](proof, weight, tail) =>
+            let code <- emit_code[i, j, c, layout](proof)
+            let rest <- code_mass(tail)
+            return rest + exp(weight)
+
+program example : Token -> Mass
+    let proofs = parse_proofs(Expressions, sentence, 1, emit_code)
+    let mass <- code_mass(proofs)
+    return mass
+
+export example

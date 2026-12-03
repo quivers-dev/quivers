@@ -85,7 +85,7 @@ family IndexedValue(position : Nat) : Type
     constructor stored[at : Nat] : Real -> IndexedValue(at)
 
 define pack[at : Nat](value : Real) : IndexedValue(at) !{} =
-    return construct stored[at](value) as IndexedValue(at)
+    return (stored[at](value) : IndexedValue(at))
 """
     module = load_source(source).qiec
     assert isinstance(module, QiecModule)
@@ -130,7 +130,7 @@ define pack[at : Nat](value : Real) : IndexedValue(at) !{} =
         name="fold",
         carriers={judgment.id: carrier},
     )
-    fold = next(item for item in lowered.computations if item.name == "fold__Proof")
+    fold = next(item for item in lowered.computations if item.name == "fold.Proof")
     assert isinstance(fold.body, Case) and fold.body.motive.result_type == carrier
     assert fold.telescope[0].name != fold.body.motive.indices[0].name == "i0"
     index = IndexLiteral(value=4, sort=NAT)
@@ -255,7 +255,7 @@ def _driver(
         module,
         proof,
         "driver",
-        "interpret__Proof",
+        "interpret.Proof",
         (left, right),
         () if repeated else (IndexBinder(name="j", sort=NAT),),
     )
@@ -543,7 +543,7 @@ def test_one_presentation_drives_weights_meanings_and_proof_encodings() -> None:
         )
     proofs = [closed_derivation_value(presentation, tree) for tree, _, _ in trees]
     drivers = tuple(
-        _call_proof(module, proof, f"{name}_{index}", f"{name}__Proof")
+        _call_proof(module, proof, f"{name}_{index}", f"{name}.Proof")
         for index, proof in enumerate(proofs)
         for name in ("interpret", "truth")
     )

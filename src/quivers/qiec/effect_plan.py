@@ -221,7 +221,7 @@ class EffectExecutionStage:
     ----------
     computation : ComputationId
         The original checked identity, preserved by lowering.
-    stage : {"direct", "handler-discharge", "recursive-state", "reference", "source-handler", "program-plan"}
+    stage : {"direct", "handler-discharge", "recursive-state", "evidence-passing", "reference", "source-handler", "program-plan"}
         `direct` has no local rewrite. Ordinary discharge uses `reference`
         for a retained handler and names its obstacle. A target retaining
         a source handler uses `source-handler` at its original installation.

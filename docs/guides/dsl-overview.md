@@ -2,7 +2,7 @@
 
 QVR is the modeling language of quivers, written in `.qvr` files. A file declares
 types (finite objects and [continuous spaces](continuous-spaces.md#continuousspace-hierarchy)),
-morphisms (parameter tables, Markov kernels, observed data), and usually one or more
+morphisms (parameter tables, [Markov kernels](https://en.wikipedia.org/wiki/Markov_kernel), observed data), and usually one or more
 `program` blocks that draw, observe, and return values. `A -> B` is the type of
 something that takes an input of type `A` and produces an output of type `B`, which
 for a kernel is random. Compiling a file gives a trainable PyTorch
@@ -59,7 +59,10 @@ states the assumptions under which the composition laws hold.
 
 The compiler parses the source with a [tree-sitter](https://tree-sitter.github.io/)
 grammar into an abstract syntax tree (AST), resolves names, checks types, and then
-builds executable values along two routes. *Elaboration* translates convenient
+builds executable values along two routes. A file that imports other
+[modules](../reference/qvr/modules.md) is first interpreted with its imports into one
+flat program, in which every name is resolved and every imported declaration is
+qualified by its module, and that program is what the two routes compile. *Elaboration* translates convenient
 source forms into explicit typed core terms. The core is the Quivers Indexed Effect
 Core (QIEC), the typed language with indexed families, effect rows, and handlers to
 which every executable declaration elaborates
@@ -67,13 +70,13 @@ which every executable declaration elaborates
 
 ```mermaid
 flowchart TB
-    SRC[".qvr source"] -->|"packaged grammar"| PARSE["tree-sitter parse"] --> AST["Typed source AST<br/><small>didactic dx.Model</small>"]
+    SRC[".qvr modules"] -->|"packaged grammar"| PARSE["tree-sitter parse"] --> RESOLVE["Module graph<br/><small>names resolved</small>"] --> AST["Flat source AST<br/><small>didactic dx.Model</small>"]
     AST -->|"compiled runtime"| COMPILER["Probabilistic compiler"] --> PROG["Program<br/><small>torch.nn.Module</small>"]
     AST -->|"elaboration"| ELAB["QIEC elaboration"] --> CORE["Checked QiecModule"]
     PROG -->|"execute"| RUN["Inference runtime"]
     CORE -->|"evaluate or lower"| PORTABLE["Reference machine<br/>or target transpiler"]
     class SRC qv-input
-    class PARSE,AST,COMPILER,ELAB,CORE qv-checked
+    class PARSE,RESOLVE,AST,COMPILER,ELAB,CORE qv-checked
     class PROG,RUN,PORTABLE qv-output
 ```
 
@@ -171,7 +174,7 @@ statement      := index_decl | family_decl | effect_decl | instance_decl
                 | composition_decl | category_decl | rule_decl | schema_decl
                 | object_decl | morphism_decl | bundle_decl | program_decl
                 | contraction_decl | define_decl | export_decl
-                | deduction_decl | signature_decl | encoder_decl
+                | deduction_decl | syntax_decl | judgment_decl | encoder_decl
                 | decoder_decl | loss_decl
                 | pragma_outer | pragma_inner
 
@@ -242,8 +245,29 @@ deduction_body_entry
                := deduction_atoms | deduction_binders | deduction_rule
                 | deduction_lexicon | deduction_lexicon_from_file
 
-signature_decl := 'signature' IDENT ['(' IDENT (',' IDENT)* ')']
-                  INDENT signature_body_entry+ DEDENT
+syntax_decl    := 'syntax' IDENT ['(' IDENT (',' IDENT)* ')']
+                  INDENT syntax_body_entry+ DEDENT
+syntax_body_entry
+               := 'sorts' INDENT sort_decl+ DEDENT
+                | 'constructors' INDENT constructor_decl+ DEDENT
+                | 'equations' [option_block] INDENT equation_entry+ DEDENT
+                | 'vertex_kinds' INDENT vertex_kind_decl+ DEDENT
+                | 'edge_kinds' INDENT edge_kind_decl+ DEDENT
+constructor_decl
+               := IDENT ':' [argument (',' argument)*] '->' IDENT
+argument       := IDENT | '(' IDENT ':' IDENT ')'
+                | '(' bound (',' bound)* ')' '.' IDENT
+bound          := IDENT ':' IDENT [':' IDENT]
+equation_entry := IDENT ':' term ('=' | '~>') term | 'assume' 'terminating'
+term           := IDENT | STRING | INT | IDENT '(' [term_arg (',' term_arg)*] ')'
+                | IDENT '[' term (',' term)* ']'
+term_arg       := term | IDENT+ '.' term | '(' term ',' entry (',' entry)* ')'
+entry          := IDENT ':' term
+judgment_decl  := 'judgment' IDENT '(' judgment_arg (',' judgment_arg)* ')'
+                  [option_block] INDENT judgment_rule+ DEDENT
+judgment_arg   := IDENT ':' IDENT ['[' IDENT ']'] ('in' | 'out')
+judgment_rule  := 'rule' IDENT ['[' IDENT (',' IDENT)* ']'] ':'
+                  [term (',' term)*] '|-' term [pragma]
 encoder_decl   := 'encoder' IDENT ':' IDENT ['(' IDENT (',' IDENT)* ')']
                   [option_block] [INDENT encoder_body_entry+ DEDENT]
 decoder_decl   := 'decoder' IDENT ':' IDENT ['(' IDENT (',' IDENT)* ')']

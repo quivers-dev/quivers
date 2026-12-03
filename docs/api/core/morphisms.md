@@ -14,7 +14,7 @@ morphism utilities.
 A `RationalRelation` assigns a weight to each tuple of words on its ordered tapes. Its topology
 identifies arcs by position in the arc table, so parallel arcs contribute separately, even when
 they read the same symbols and use the same weight slot. Initial and final states have explicit
-weights. Every slot must belong to the declared semiring carrier. The relation checks the
+weights. Every slot must belong to the declared [semiring](https://en.wikipedia.org/wiki/Semiring) carrier. The relation checks the
 current weight vector each time it reads the vector for evaluation.
 The [QIEC codec](../qiec/serialization.md#sparse-relations) records the topology and
 weight identities for later runtime binding.

@@ -33,7 +33,7 @@ GRAMMAR = """
 object Term : FinSet 16
 object Weight : Real 1
 
-deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=4, normalize=lhs]
+deduction PCFG : Term -> Term [start=S, depth=4, normalize=lhs]
     atoms S, NP, VP, Det, N, V, Adv, span, the, a, cat, dog, sleeps, runs, fast, slowly
     rule s_np_vp : span(I, K, NP), span(K, J, VP) |- span(I, J, S)
     rule np_det_n : span(I, K, Det), span(K, J, N) |- span(I, J, NP)
@@ -495,7 +495,7 @@ def test_a_graph_target_refuses_the_weighted_entry_by_name() -> None:
     # A logistic-normal prior: softmax of unconstrained draws.
     with pytest.raises(UnsupportedConstruct) as sentence:
         transpile(parse(LOGISTIC_NORMAL), target="bugs")
-    assert sentence.value.kinds == ["call:graph:PCFG__weighted_run"]
+    assert sentence.value.kinds == ["call:graph:PCFG.weighted_run"]
     corpus_source = LOGISTIC_NORMAL.replace(
         "parse(PCFG, sentence,", "parse(PCFG, corpus, Sentence,"
     ).replace(
@@ -503,7 +503,7 @@ def test_a_graph_target_refuses_the_weighted_entry_by_name() -> None:
     )
     with pytest.raises(UnsupportedConstruct) as corpus:
         transpile(parse(corpus_source), target="bugs")
-    assert corpus.value.kinds == ["call:graph:one__chart_corpus"]
+    assert corpus.value.kinds == ["call:graph:one.chart_corpus"]
 
 
 @pytest.mark.slow

@@ -19,7 +19,7 @@ CLOSED = """object A : FinSet 2
 morphism f : A -> A [role=parameter]
 define closed = f >> f
 """
-PROGRAMS = """program regression(x : Tensor[Real]([Rows])) : Rows -> A
+PROGRAMS = """program regression(x : Real[Fin Rows]) : Rows -> A
     let b <- sample Normal(loc=0.0, scale=1.0)
     observe y : Rows <- Normal(loc=b, scale=1.0)
     return b
@@ -75,7 +75,7 @@ def test_repl_exposes_closed_types_and_keeps_symbolic_program_contracts(reverse)
     inspected = session.type_of("f")
     assert inspected.ok and "A -> A" in inspected.body
     inspected = session.type_of("regression::x")
-    assert inspected.ok and "Tensor[Real]([Rows])" in inspected.body
+    assert inspected.ok and "Real[Fin Rows]" in inspected.body
     run = session.run_computation("concrete --data count=[1,2]")
     assert run.ok, run.diagnostics
 
@@ -116,7 +116,7 @@ def test_runtime_value_names_do_not_capture_unrelated_object_extents():
     source = (
         CLOSED
         + """object Rows : FinSet _
-program generic[G : FinSet](x : Tensor[Real]([G])) : G -> A
+program generic[G : FinSet](x : Real[Fin G]) : G -> A
     return x
 program scalar(Rows : Real) : A -> A
     let value = Rows + 1.0

@@ -178,13 +178,49 @@ type ModelBindOperation = Literal["sample", "program", "apply"]
 MODEL_BIND_OPERATIONS: tuple[ModelBindOperation, ...] = ("sample", "program", "apply")
 
 
+class ApplyBinding(dx.Model):
+    """One binding ``label = value`` of a step's bracket block.
+
+    The label is an input label of what the step runs. For an ``apply``
+    step it is a free data name that one of the applied definition's
+    scan cells reads, or the name a scan's ``init=`` gives its initial
+    state; for a draw from a program (``let x <- program p(a) [...]``)
+    or a call of one (``let y <- p(a) [...]``) it is a data input of the
+    program: a free name its steps read, an index map it reads, or a
+    declared value parameter the arguments leave unsupplied. The value
+    is resolved in the calling program's scope where the step is
+    written: a name bound by an earlier step, else a data input of the
+    calling program, or a numeric literal. The pun ``[label]`` binds the
+    label to the name spelled like it.
+
+    Parameters
+    ----------
+    label : str
+        The input label of the applied definition or the program.
+    value : LetExprNode
+        The bound value: a `LetExprVar` or a `LetExprLiteral`.
+    line : int
+        The 1-based source line, or 0 when unknown.
+    col : int
+        The 0-based source column, or 0 when unknown.
+    """
+
+    label: str
+    value: LetExprNode
+    line: int = 0
+    col: int = 0
+
+
 class SampleStep(ProgramStep):
     """A model bind with an explicit draw, template, or recipe operation.
 
     The optional index and axis options constrain the model's plate.
     A template may destructure its return and may take static arguments.
     A leaf resolved by the recipe expander names a module binding and
-    is independent of the enclosing program's morphism formals.
+    is independent of the enclosing program's morphism formals. The
+    bracket block of an ``apply`` step and of a draw from a program
+    holds `ApplyBinding` entries, which supply the input labels of the
+    applied definition or of the program, in place of options.
     """
 
     vars: tuple[str, ...]
@@ -195,6 +231,7 @@ class SampleStep(ProgramStep):
     index: ObjectExpr | None = None
     axes: AxisSpec | None = None
     options: tuple[OptionEntry, ...] = ()
+    bindings: tuple[ApplyBinding, ...] = ()
     morphism_is_module_bound: bool = False
     line: int = 0
     col: int = 0
@@ -270,14 +307,42 @@ class LetStep(ProgramStep):
 
 
 class CallStep(ProgramStep):
-    """``let name <- computation(args)`` binding step.
+    """``let name <- computation(args) [bindings]`` binding step.
 
     The bound name takes the result of a named computation declared in
-    the module; the computation's effects join the program's row.
+    the module; the computation's effects join the program's row. A
+    call of a program supplies its leading parameters as arguments and
+    binds the program's remaining data inputs, its input labels, in the
+    bracket block; the program's observations and the parameters of
+    the morphisms it draws from, which the module names, are this
+    program's under the same names.
+
+    Attributes
+    ----------
+    name : str
+        The name bound to the result.
+    call : QiecCallComputation
+        The call.
+    bindings : tuple[ApplyBinding, ...]
+        The bindings of the called program's input labels.
+    forwards_inputs : bool
+        Whether every input of the called program the arguments leave
+        unsupplied is an input of this program under its own label.
+        Only the step program a scan generates around its cell forwards
+        its inputs, its own input labels being the cell's; no source
+        spelling sets it.
+    line : int
+        The 1-based source line, or 0 when unknown.
+    col : int
+        The 0-based source column, or 0 when unknown.
+    kind : Literal["call_step"]
+        The variant tag.
     """
 
     name: str
     call: QiecCallComputation
+    bindings: tuple[ApplyBinding, ...] = ()
+    forwards_inputs: bool = False
     line: int = 0
     col: int = 0
     kind: Literal["call_step"] = "call_step"
@@ -396,6 +461,7 @@ class BindStep(ProgramStep):
     reduction: str | None = None
     weights: str | float | None = None
     event: ObservationEvent | None = None
+    bindings: tuple[ApplyBinding, ...] = ()
     line: int = 0
     col: int = 0
     kind: Literal["bind_step"] = "bind_step"
@@ -406,7 +472,8 @@ class DrawStep(ProgramStep):
 
     Synthesised from a `SampleStep`/`ObserveStep` with
     no index annotation; ``is_observed`` distinguishes sample
-    (``False``) from score (``True``).
+    (``False``) from score (``True``). A draw from a program keeps
+    its bindings of the program's input labels.
     """
 
     vars: tuple[str, ...]
@@ -416,6 +483,7 @@ class DrawStep(ProgramStep):
     axes: AxisSpec | None = None
     weights: str | float | None = None
     event: ObservationEvent | None = None
+    bindings: tuple[ApplyBinding, ...] = ()
     line: int = 0
     col: int = 0
     kind: Literal["draw_step"] = "draw_step"
@@ -500,6 +568,7 @@ class GroupedBodyObserveStep(ProgramStep):
 
 
 __all__ = [
+    "ApplyBinding",
     "BindStep",
     "CallStep",
     "DrawArg",

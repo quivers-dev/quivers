@@ -24,7 +24,7 @@ import didactic.api as dx
 import panproto
 
 from quivers.cli.migrations._assets import vcs_root
-from quivers.cli.migrations._manifest import SCHEMA_COMMITS
+from quivers._grammar_manifest import SCHEMA_COMMITS
 
 
 _VCS_ROOT = vcs_root()

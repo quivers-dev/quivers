@@ -29,7 +29,7 @@ _MANUAL = """
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Scope : Token -> Token [semiring=LogProb, start=S]
+deduction Scope : Token -> Token [start=S]
     atoms span, Intro, S, Wrap, lex
     rule combine : span(I, K, Intro, lex), span(K, J, Wrap(S), lex) |- span(I, J, S, lex)
     lexicon
@@ -73,26 +73,26 @@ define read_word(token : String) : Real !{cell, random} =
         let second <- perform random.sample[Bool](site("second"), Bernoulli(probs=stored))
         return real(first) * real(second)
 
-define bind_right[a : Nat, k : Nat, b : Nat](written : Real, child : Scope__SpanProof(k, b, Wrap(S), lex)) : Real !{random} =
+define bind_right[a : Nat, k : Nat, b : Nat](written : Real, child : Scope.SpanProof(k, b, Wrap(S), lex)) : Real !{random} =
     handle cell with thread(written) in
         meaning[k, b, Wrap(S), lex](child)
 
-define scope_proof[i : Nat, j : Nat, c : Scope__Term, f : Scope__Term](proof : Scope__SpanProof(i, j, c, f)) : Real !{cell, random} =
-    case proof motive (start : Nat, end : Nat, cat : Scope__Term, form : Scope__Term) => Real
-        Scope__rule_combine[a, k, b](left, right) =>
+define scope_proof[i : Nat, j : Nat, c : Scope.Term, f : Scope.Term](proof : Scope.SpanProof(i, j, c, f)) : Real !{cell, random} =
+    case proof motive (start : Nat, end : Nat, cat : Scope.Term, form : Scope.Term) => Real
+        Scope.rule_combine[a, k, b](left, right) =>
             let written <- meaning[a, k, Intro, lex](left)
             bind_right[a, k, b](written, right)
-        Scope__axiom_span[a, b, cat, form](token) =>
+        Scope.axiom_span[a, b, cat, form](token) =>
             return 0.0
 
-define select(rows : Scope__Proofs) : Real !{cell, random} =
+define select(rows : Scope.Proofs) : Real !{cell, random} =
     case rows motive => Real
-        Scope__proof_end =>
+        Scope.proof_end =>
             return 0.0
-        Scope__proof_entry[i, j, category, form](proof, weight, tail) =>
+        Scope.proof_entry[i, j, category, form](proof, weight, tail) =>
             scope_proof[i, j, category, form](proof)
 
-define run_rows(rows : Scope__Proofs, p : Real) : Real !{random} =
+define run_rows(rows : Scope.Proofs, p : Real) : Real !{random} =
     handle cell with thread(p) in
         let result <- select(rows)
         let exterior <- perform cell.read()
@@ -241,7 +241,7 @@ def test_authored_binary_prefold_executes_the_same_indexed_scope_as_the_manual_c
     interpretation = names["meaning"]
     assert isinstance(interpretation.body, Case)
     rule = next(
-        item for item in module.constructors if item.name == "Scope__rule_combine"
+        item for item in module.constructors if item.name == "Scope.rule_combine"
     )
     clause = next(
         item for item in interpretation.body.branches if item.constructor == rule.id
@@ -331,8 +331,8 @@ def test_eager_duplicate_and_escaped_read_controls_have_distinct_addressed_runs(
         ),
         (
             _PREFOLD.replace(
-                "written : Real, child : Scope__SpanProof(k, b, Wrap(S), lex)",
-                "child : Scope__SpanProof(k, b, Wrap(S), lex), written : Real",
+                "written : Real, child : Scope.SpanProof(k, b, Wrap(S), lex)",
+                "child : Scope.SpanProof(k, b, Wrap(S), lex), written : Real",
             ),
             "qiec-call",
             "does not match the closed interpretation",
@@ -378,12 +378,12 @@ def test_three_argument_diamond_can_name_an_ordinary_lexical_rule():
     source = (
         _PREFOLD.replace("rule combine", "rule diamond")
         .replace("pre_fold=combine(", "pre_fold=diamond(")
-        .replace("Scope__rule_combine", "Scope__rule_diamond")
+        .replace("Scope.rule_combine", "Scope.rule_diamond")
     )
     compiler, module = _prepare(source)
     (binding,) = compiler._closed_interpretations
     expected = next(
-        item.id for item in module.constructors if item.name == "Scope__rule_diamond"
+        item.id for item in module.constructors if item.name == "Scope.rule_diamond"
     )
     assert binding.interpretation.rule == expected
     loads(dumps(binding)).validate(module)

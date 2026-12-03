@@ -1,0 +1,99 @@
+import std.grammar.ccg as C
+import std.semiring
+
+import std.syntax.typed_lambda as Terms
+
+$Terms.declare_terms(([| index Ty = Entity | Deg | Proposition |] : SynDecl))
+
+family Expr(t : Ty) : Type
+    constructor Pure[a : Ty] : Term(Empty, a) -> Expr(a)
+    constructor ApplyR[a : Ty, b : Ty] : Expr(Arr(a, b)) * Expr(a) -> Expr(b)
+    constructor ApplyL[a : Ty, b : Ty] : Expr(a) * Expr(Arr(a, b)) -> Expr(b)
+    constructor ComposeR[a : Ty, b : Ty, c : Ty] : Expr(Arr(b, c)) * Expr(Arr(a, b)) -> Expr(Arr(a, c))
+    constructor ComposeL[a : Ty, b : Ty, c : Ty] : Expr(Arr(a, b)) * Expr(Arr(b, c)) -> Expr(Arr(a, c))
+
+object Word : FinSet 5
+object Mass : Real 1
+
+deduction Scale[W = std.semiring.LogProb] : Word -> Word [start=Q, proof_nodes=18]
+    extends C.CrossedComposition[n <= 1]
+    atoms NP, AP, DEG, Q
+    lexicon
+        "how" : Fwd(Fwd(Q, Fwd(S, AP)), Bwd(AP, DEG)) #[entry=how_word]
+        "tall" : Bwd(AP, DEG) #[entry=tall_word]
+        "is" : Fwd(Fwd(S, NP), AP) #[entry=is_word]
+        "jo" : Bwd(S, Fwd(S, NP)) #[entry=jo_word, learnable]
+        "jo" : Bwd(S, Fwd(S, NP)) #[entry=bo_word, learnable]
+        "?" : Bwd(Q, Q) #[entry=mark_word]
+
+index map Sem : Scale.Term -> Ty
+    NP => Entity
+    AP => Arr(Entity, Proposition)
+    DEG => Deg
+    S => Proposition
+    Q => Arr(Deg, Proposition)
+    Bwd(result, argument) => Arr(argument, result)
+    Fwd(result, argument) => Arr(argument, result)
+
+interpret meaning [reindex=Sem, mapped=semantic_type] : Scale -> Expr(semantic_type)
+    rule forward_application = apply_right
+    rule backward_application = apply_left
+    rule forward_crossed_1_Bwd = compose_right
+    rule backward_crossed_1_Fwd = compose_left
+    axiom how_word = how_meaning
+    axiom tall_word = tall_meaning
+    axiom is_word = identity_meaning
+    axiom jo_word = jo_meaning
+    axiom bo_word = bo_meaning
+    axiom mark_word = identity_meaning
+
+define apply_right[a : Ty, b : Ty](f : Expr(Arr(a, b)), x : Expr(a)) : Expr(b) !{} =
+    return ApplyR(f, x)
+
+define apply_left[a : Ty, b : Ty](x : Expr(a), f : Expr(Arr(a, b))) : Expr(b) !{} =
+    return ApplyL(x, f)
+
+define compose_right[a : Ty, b : Ty, c : Ty](f : Expr(Arr(b, c)), g : Expr(Arr(a, b))) : Expr(Arr(a, c)) !{} =
+    return ComposeR(f, g)
+
+define compose_left[a : Ty, b : Ty, c : Ty](g : Expr(Arr(a, b)), f : Expr(Arr(b, c))) : Expr(Arr(a, c)) !{} =
+    return ComposeL(g, f)
+
+$Terms.define_named(([|
+    define how_meaning() : Expr(Arr(Arr(Deg, Arr(Entity, Proposition)), Arr(Arr(Arr(Entity, Proposition), Proposition), Arr(Deg, Proposition)))) !{} =
+        return Pure(adjective -> clause -> degree -> clause(adjective(degree)))
+|] : SynDecl))
+
+# λdegree. λperson. AtLeastHeight degree person
+define tall_meaning() : Expr(Arr(Deg, Arr(Entity, Proposition))) !{} =
+    let height = (Const("AtLeastHeight") : Term(Extend(Entity, Extend(Deg, Empty)), Arr(Deg, Arr(Entity, Proposition))))
+    return Pure(Lam(Lam(App(App(height, Var(V1())), Var(V0())))))
+
+define identity_meaning[a : Ty]() : Expr(Arr(a, a)) !{} =
+    return Pure(Lam(Var(V0())))
+
+$Terms.define_named(([|
+    define jo_meaning() : Expr(Arr(Arr(Entity, Proposition), Proposition)) !{} =
+        return Pure(property -> property("Jo"))
+|] : SynDecl))
+
+$Terms.define_named(([|
+    define bo_meaning() : Expr(Arr(Arr(Entity, Proposition), Proposition)) !{} =
+        return Pure(property -> property("OtherJo"))
+|] : SynDecl))
+
+define question_mass(rows : meaning.Proofs) : Real !{} =
+    case rows
+        meaning.proof_end =>
+            return 0.0
+        meaning.proof_entry[i, j, cat, ty](proof, weight, tail) =>
+            let value <- meaning[i, j, cat, ty](proof)
+            let rest <- question_mass(tail)
+            return rest + exp(weight)
+
+program example : Word -> Mass
+    let proofs = parse_proofs(Scale, sentence, 2, meaning)
+    let mass <- question_mass(proofs)
+    return mass
+
+export example

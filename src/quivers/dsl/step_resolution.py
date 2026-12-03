@@ -240,6 +240,64 @@ def _role_of(decl: MorphismDecl) -> str | None:
     return None
 
 
+def latent_prior(decl: MorphismDecl) -> MorphismInitFamily | None:
+    """The ``~ Family(...)`` prior a latent parameter morphism is drawn as.
+
+    A morphism declared ``[role=parameter] ~ Family(args)`` is drawn
+    from as that family, with the arguments its declaration fixes.
+
+    Parameters
+    ----------
+    decl : MorphismDecl
+        The declaration.
+
+    Returns
+    -------
+    MorphismInitFamily | None
+        The declared family clause when the declaration has the
+        ``parameter`` role and a ``~ Family(...)`` initializer, else
+        ``None``.
+    """
+    if _role_of(decl) != "parameter":
+        return None
+    return decl.init_family
+
+
+def prior_draw_refusal(
+    name: str, prior: MorphismInitFamily | None, args: tuple[DrawArg, ...] | None
+) -> str | None:
+    """Explain why a draw from a latent parameter morphism is refused.
+
+    A latent parameter morphism is drawn from as its declared prior,
+    whose arguments the declaration fixes, so a draw that passes
+    arguments to it names parameters no family slot is left to read.
+
+    Parameters
+    ----------
+    name : str
+        The morphism the step draws from.
+    prior : MorphismInitFamily | None
+        Its declared prior, as
+        [`latent_prior`][quivers.dsl.step_resolution.latent_prior] reads
+        it, or ``None`` when it has none.
+    args : tuple[DrawArg, ...] | None
+        The step's arguments.
+
+    Returns
+    -------
+    str | None
+        The refusal when the morphism has a declared prior and the step
+        passes it arguments, else ``None``.
+    """
+    if prior is None or not args:
+        return None
+    return (
+        f"latent morphism {name!r} is drawn from as its prior "
+        f"`{prior.family}(...)`, whose arguments its declaration fixes; "
+        f"draw from it without arguments"
+    )
+
+
 def _weights_latent(decl: MorphismDecl) -> bool:
     """Whether a morphism declares ``[weights=latent]``.
 

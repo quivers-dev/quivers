@@ -48,7 +48,7 @@ GRAMMAR = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Mix : Token -> Token [semiring=LogProb]
+deduction Mix : Token -> Token
     atoms span, A, B, C, D, S, T, same, inverse, lex
     rule first : span(I, K, A, lex), span(K, J, D, lex) |- span(I, J, S, same)
     rule second : span(I, K, B, lex), span(K, J, D, lex) |- span(I, J, T, same)
@@ -61,12 +61,12 @@ deduction Mix : Token -> Token [semiring=LogProb]
 """
 
 QUERY = """\
-define mixture(rows : Mix__Outcomes, a : Real, b : Real) : Real !{} =
+define mixture(rows : Mix.Outcomes, a : Real, b : Real) : Real !{} =
     case rows motive => Real
-        Mix__outcome_end =>
+        Mix.outcome_end =>
             return 0.0
-        Mix__outcome_entry(key, weight, tail) =>
-            let label : String <- Mix__show(key)
+        Mix.outcome_entry(key, weight, tail) =>
+            let label : String <- Mix.show(key)
             let rest : Real <- mixture(tail, a, b)
             if label == "same" then
                 return rest + exp(weight) * a
@@ -89,11 +89,11 @@ export raw
 """
 
 CARDINALITY = """\
-define cardinality(rows : Mix__Outcomes) : Real !{} =
+define cardinality(rows : Mix.Outcomes) : Real !{} =
     case rows motive => Real
-        Mix__outcome_end =>
+        Mix.outcome_end =>
             return 0.0
-        Mix__outcome_entry(key, weight, tail) =>
+        Mix.outcome_entry(key, weight, tail) =>
             let rest : Real <- cardinality(tail)
             return rest + 1.0
 
@@ -107,7 +107,7 @@ PRODUCTION_GRAMMAR = """\
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Mix : Token -> Token [semiring=LogProb, normalize=lhs]
+deduction Mix : Token -> Token [normalize=lhs]
     atoms span, A, B, C, D, S, T, lex
     rule first : span(I, K, A), span(K, J, D) |- span(I, J, S)
     rule second : span(I, K, B), span(K, J, D) |- span(I, J, T)
@@ -133,7 +133,7 @@ PRODUCTION_QUERY = (
 def test_computed_tokens_feed_a_weighted_response_and_its_gradients() -> None:
     """A checked tokenizer selects the sentence before exactly one outcome query."""
     producer = """\
-define choose_tokens(use_x : Bool) : Tensor[String]([2]) !{} =
+define choose_tokens(use_x : Bool) : String[Fin 2] !{} =
     if use_x then
         return ["x", "y"]
     else
@@ -142,7 +142,7 @@ define choose_tokens(use_x : Bool) : Tensor[String]([2]) !{} =
     query = PRODUCTION_QUERY.replace(
         "program example : Token -> Result\n"
         "    let p <- sample Dirichlet(concentration=[2.0, 3.0])",
-        "program example(p : Tensor[Real]([2]), use_x : Bool) : Token -> Result\n"
+        "program example(p : Real[Fin 2], use_x : Bool) : Token -> Result\n"
         "    let sentence <- choose_tokens(use_x)",
     )
     source = PRODUCTION_GRAMMAR + "\n" + producer + "\n" + query
@@ -175,9 +175,9 @@ define choose_tokens(use_x : Bool) : Tensor[String]([2]) !{} =
                     for event in result.result.trace
                     if event.event == "call.entered"
                     and event.detail["computation"]
-                    in ("choose_tokens", "Mix__weighted_outcomes")
+                    in ("choose_tokens", "Mix.weighted_outcomes")
                 ]
-                assert calls == ["choose_tokens", "Mix__weighted_outcomes"]
+                assert calls == ["choose_tokens", "Mix.weighted_outcomes"]
 
             # x y has two proofs, with relative weights p[0]/sum(p) and 1.
             # z y has one proof with weight p[1]/sum(p), which cancels.
@@ -204,7 +204,7 @@ def test_computed_tokens_reuse_a_symbolic_sentence_extent() -> None:
         + "\n"
         + QUERY[: QUERY.index("program example")]
         + """
-program generic[n : Nat](given : Tensor[String]([n])) : Token -> Result
+program generic[n : Nat](given : String[Fin n]) : Token -> Result
     let sentence = given
     let outcomes = parse_outcomes(Mix, sentence, "form")
     let answer <- mixture(outcomes, a, b)
@@ -222,7 +222,7 @@ export generic
     assert isinstance(body.then, Bind)
     call = body.then.first
     assert isinstance(call, Call)
-    assert call.name == "Mix__outcomes"
+    assert call.name == "Mix.outcomes"
     assert call.static_arguments == (IndexVariable(name="n", sort=NAT),)
     assert call.arguments[0] == Var(local=body.binder)
 
@@ -242,12 +242,12 @@ export generic
         (
             '    let sentence = [1, 2]\n    let result = parse_outcomes(Mix, sentence, "form")\n',
             "qiec-deduction-outcomes",
-            "rank-one Tensor",
+            "rank-one String tensor",
         ),
         (
             '    let sentence = [["x", "y"]]\n    let result = parse_outcomes(Mix, sentence, "form")\n',
             "qiec-deduction-outcomes",
-            "rank-one Tensor",
+            "rank-one String tensor",
         ),
         (
             '    let result = parse_outcomes(Mix, ["x", "y"], "form")\n',
@@ -530,7 +530,7 @@ def test_explicit_production_zero_is_a_valid_structural_endpoint() -> None:
         ("item", "", 3.0),
         ("category", "", 2.0),
         ("form", "", 2.0),
-        ("item", ", start=S", 2.0),
+        ("item", "start=S", 2.0),
     ],
 )
 def test_each_key_projects_and_groups_equal_structural_values(
@@ -539,7 +539,13 @@ def test_each_key_projects_and_groups_equal_structural_values(
     """The same span can have two categories, two forms, and three items."""
     module = lower_qvr_to_qiec(
         parse(
-            GRAMMAR.replace("semiring=LogProb]", f"semiring=LogProb{start}]")
+            GRAMMAR.replace(
+                "deduction Mix : Token -> Token\n",
+                f"deduction Mix : Token -> Token [{start}]\n"
+                if start
+                else "deduction Mix : Token -> Token\n",
+                1,
+            )
             + "\n"
             + CARDINALITY.replace('"form"', f'"{selector}"')
         )
@@ -554,7 +560,7 @@ def test_chart_fold_work_tracks_edges_instead_of_proofs(monkeypatch) -> None:
 object Token : FinSet 2
 object Result : Real 1
 
-deduction Mix : Token -> Token [semiring=LogProb]
+deduction Mix : Token -> Token
     atoms span, S, same
     rule first : span(I, K, S, same), span(K, J, S, same) |- span(I, J, S, same)
     rule second : span(I, K, S, same), span(K, J, S, same) |- span(I, J, S, same)
@@ -587,7 +593,11 @@ deduction Mix : Token -> Token [semiring=LogProb]
 def test_acyclic_unary_diamond_preserves_weights_and_gradients() -> None:
     """The two unary paths build fresh forms and coalesce at one goal item."""
     grammar = (
-        GRAMMAR.replace("semiring=LogProb]", "semiring=LogProb, start=Goal]")
+        GRAMMAR.replace(
+            "deduction Mix : Token -> Token\n",
+            "deduction Mix : Token -> Token [start=Goal]\n",
+            1,
+        )
         .replace("same, inverse, lex", "same, inverse, lex, Left, Right, Goal, wrap")
         .replace(
             "    lexicon\n",
@@ -802,7 +812,11 @@ program unrelated : Token -> Result
             "needs fixed category heads",
         ),
         (
-            GRAMMAR.replace("semiring=LogProb]", "semiring=LogProb, depth=0]"),
+            GRAMMAR.replace(
+                "deduction Mix : Token -> Token\n",
+                "deduction Mix : Token -> Token [depth=0]\n",
+                1,
+            ),
             "category depth bound",
         ),
     ],

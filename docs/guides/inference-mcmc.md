@@ -85,7 +85,7 @@ those of
 [`MonadicProgram.log_joint`](../api/continuous/programs.md#quivers.continuous.programs.MonadicProgram.log_joint),
 bit for bit. A program with a scan, whose recursion runs over its
 sequence, is scored by `log_joint` at every evaluation, and so is any
-evaluation made while an effect handler that does more than fix sites is in scope, or of
+evaluation made while an [effect handler](effects.md#algebraic-effects-handlers) that does more than fix sites is in scope, or of
 a program whose `log_joint` is overridden. An intervention by
 [`do`](../api/effects/handlers.md#quivers.effects.do.do), which only fixes sites, is
 replayed like any other evaluation.

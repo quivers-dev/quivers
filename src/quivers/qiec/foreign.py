@@ -324,7 +324,7 @@ class KernelSemiring(QiecModel):
                 ),
             )
             return found.to(torch.int64)
-        return found.to(numbers.real_dtype)
+        return numbers.real_of(found)
 
     def zero(self) -> KernelValue:
         """The additive identity, as a literal of the carrier.

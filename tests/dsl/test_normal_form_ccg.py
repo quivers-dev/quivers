@@ -105,7 +105,7 @@ def checked():
 def _typed_tree(proof, names, tokens, stem):
     """Read nominal rule constructors and lexical occurrences from checked output."""
     assert isinstance(proof, RuntimeConstructor)
-    scope, constructor = names[proof.constructor].split("__", 1)
+    scope, constructor = names[proof.constructor].split(".", 1)
     assert scope == stem
     if constructor == "axiom_span":
         start, end, category, history = proof.static_arguments
@@ -135,7 +135,7 @@ def _rows(result, module, tokens, stem):
     rows = result.value
     while (
         isinstance(rows, RuntimeConstructor)
-        and names[rows.constructor] == f"{stem}__proof_entry"
+        and names[rows.constructor] == f"{stem}.proof_entry"
     ):
         start, end, category, history = rows.static_arguments
         assert (start.value, end.value, category.value, history.value) == (
@@ -148,7 +148,7 @@ def _rows(result, module, tokens, stem):
         yield _typed_tree(proof, names, tokens, stem), weight
     assert (
         isinstance(rows, RuntimeConstructor)
-        and names[rows.constructor] == f"{stem}__proof_end"
+        and names[rows.constructor] == f"{stem}.proof_end"
     )
 
 
@@ -249,7 +249,7 @@ def test_restricted_grammar_can_lose_its_only_recipe():
     restricted = """object Token : FinSet 3
 object Weight : Real 1
 
-deduction Restricted : Token -> Token [semiring=LogProb, start=A]
+deduction Restricted : Token -> Token [start=A]
     atoms span, Fwd, A, B, C, ot, fc
     rule compose : span(I, K, Fwd(A,B), ot), span(K, J, Fwd(B,C), ot) |- span(I, J, Fwd(A,C), fc)
     rule apply_left : span(I, K, Fwd(A,C), H), span(K, J, C, ot) |- span(I, J, A, ot)

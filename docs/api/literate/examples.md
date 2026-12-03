@@ -1,0 +1,3 @@
+# Examples
+
+::: quivers.literate.examples

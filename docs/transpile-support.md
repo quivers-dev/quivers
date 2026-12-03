@@ -17,7 +17,7 @@
     regenerates the page and fails when the result differs from
     what is committed.
 
-`transpile(module, target=...)` has 11 registered backends. Given a program it either returns target source bytes or raises `UnsupportedConstruct` naming the constructs it cannot represent. This page records which of the two happens, for the 49 programs of the [examples gallery](examples/index.md) and for 160 construct fixtures, each isolating a single QVR surface construct.
+`transpile(module, target=...)` has 11 registered backends. Given a program it either returns target source bytes or raises `UnsupportedConstruct` naming the constructs it cannot represent. This page records which of the two happens, for the 50 programs of the [examples gallery](examples/index.md) and for 160 construct fixtures, each isolating a single QVR surface construct.
 
 Support is thus stated as a refusal boundary rather than as a feature list. A construct no backend accepts is a limit of the export surface itself, and reaching any target means writing the model differently; a construct one backend alone refuses is a limit of that target, and another target may take the program unchanged. Sections 2 and 3 separate the two, since the remedies differ.
 
@@ -33,23 +33,23 @@ Transpilation translates a checked QVR program into source for another probabili
 
 Start with a gallery model similar to yours, then inspect the construct rows for the features you need. A fixture isolates one feature; your own program can combine several. Run the target check and transpilation on that complete program before relying on a measured neighboring cell.
 
-For instance, `qiec:capability:search:lp_parser__run` says that the target cannot preserve the search capability required by the named parser entry. The identifier points to a missing execution feature, not a statistical failure of the parser. A refusal shared by every backend requires a supported reformulation or execution in Quivers itself.
+For instance, `qiec:capability:search:lp_parser.run` says that the target cannot preserve the search capability required by the named parser entry. The identifier points to a missing execution feature, not a statistical failure of the parser. A refusal shared by every backend requires a supported reformulation or execution in Quivers itself.
 
 ## Coverage at a glance
 
 | Backend                                               | Gallery programs | Constructs |
 |-------------------------------------------------------|------------------|------------|
-| [bugs](semantics/transpile-correctness/bugs.md)       | 15 / 49          | 73 / 160   |
-| [church](semantics/transpile-correctness/church.md)   | 17 / 49          | 95 / 160   |
-| [edward2](semantics/transpile-correctness/edward2.md) | 24 / 49          | 115 / 160  |
-| [gen](semantics/transpile-correctness/gen.md)         | 22 / 49          | 101 / 160  |
-| [jags](semantics/transpile-correctness/jags.md)       | 21 / 49          | 83 / 160   |
-| [numpyro](semantics/transpile-correctness/numpyro.md) | 25 / 49          | 129 / 160  |
-| [pymc](semantics/transpile-correctness/pymc.md)       | 24 / 49          | 111 / 160  |
-| [pyro](semantics/transpile-correctness/pyro.md)       | 25 / 49          | 132 / 160  |
-| [stan](semantics/transpile-correctness/stan.md)       | 24 / 49          | 101 / 160  |
-| [turing](semantics/transpile-correctness/turing.md)   | 22 / 49          | 105 / 160  |
-| [webppl](semantics/transpile-correctness/webppl.md)   | 24 / 49          | 106 / 160  |
+| [bugs](semantics/transpile-correctness/bugs.md)       | 15 / 50          | 73 / 160   |
+| [church](semantics/transpile-correctness/church.md)   | 17 / 50          | 95 / 160   |
+| [edward2](semantics/transpile-correctness/edward2.md) | 24 / 50          | 115 / 160  |
+| [gen](semantics/transpile-correctness/gen.md)         | 22 / 50          | 101 / 160  |
+| [jags](semantics/transpile-correctness/jags.md)       | 21 / 50          | 83 / 160   |
+| [numpyro](semantics/transpile-correctness/numpyro.md) | 25 / 50          | 129 / 160  |
+| [pymc](semantics/transpile-correctness/pymc.md)       | 24 / 50          | 111 / 160  |
+| [pyro](semantics/transpile-correctness/pyro.md)       | 25 / 50          | 132 / 160  |
+| [stan](semantics/transpile-correctness/stan.md)       | 24 / 50          | 101 / 160  |
+| [turing](semantics/transpile-correctness/turing.md)   | 22 / 50          | 105 / 160  |
+| [webppl](semantics/transpile-correctness/webppl.md)   | 24 / 50          | 106 / 160  |
 
 Each backend links to its transpilation-correctness page, which documents the structure it emits, the parameter conversions it applies, and the evidence exercised for it.
 
@@ -63,6 +63,7 @@ Each backend links to its transpilation-correctness page, which documents the st
 |--------------------------------------------------------------------------------------|------|--------|---------|-----|------|---------|------|------|------|--------|--------|
 | [`ar1`](examples/ar1.md)                                                             | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | [`bayesian_regression`](examples/bayesian-regression.md)                             | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| [`bayesian_semantics_case_study`](examples/bayesian-semantics-case-study.md)         | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
 | [`beta_binomial_ab_test`](examples/beta-binomial-ab-test.md)                         | no   | no     | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | [`beta_regression`](examples/beta-regression.md)                                     | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | [`bidirectional_rnn_lm`](examples/bidirectional-rnn-lm.md)                           | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
@@ -138,7 +139,7 @@ One minimal program per surface construct, so a `no` here isolates the construct
 | `statements/qiec_weight_primitives`     | no   | yes    | yes     | yes | no   | yes     | yes  | yes  | no   | yes    | yes    |
 | `statements/rule_decl`                  | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | no   | yes    | yes    |
 | `statements/schema_decl`                | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | no   | yes    | yes    |
-| `statements/signature_decl`             | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | no   | yes    | yes    |
+| `statements/syntax_decl`                | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | no   | yes    | yes    |
 
 #### 1.2.2 Program steps
 
@@ -435,7 +436,32 @@ Every backend reports it in the same words. `bugs` on `steps/function_self_atten
 a morphism draws its parameters from a `self_attention` network, whose weights are not sites the program declares: the learned function `attn` (line 9, through attn) applies that network, whose weights are not data a target is given either, so no target can compute the value it returns. Only a `param_source=identity` function, which has no weights, transpiles.
 ```
 
-### `qiec:capability:neural-attachment:dec`, `qiec:capability:neural-attachment:dec__nll`, `qiec:capability:neural-attachment:enc`
+### `qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:Dec`, `qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:Dec.nll`, `qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:Enc`, `qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:reconstruct`, `qiec:capability:search:bayesian_semantics_case_study.grammar:SemanticParser.run`
+
+Refused for: [`bayesian_semantics_case_study`](examples/bayesian-semantics-case-study.md).
+
+Reported kinds:
+
+```text
+qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:Dec
+qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:Dec.nll
+qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:Enc
+qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:reconstruct
+qiec:capability:search:bayesian_semantics_case_study.grammar:SemanticParser.run
+```
+
+Each backend words it differently; this is bugs's. `bugs` on `bayesian_semantics_case_study` reports:
+
+```text
+bugs cannot transpile this program:
+  - QIEC computation `bayesian_semantics_case_study.logical_forms:Dec` requires the `neural-attachment` QIEC capability, but BUGS has no semantics-preserving lowering for it. Choose a target whose QIEC capability set includes this feature, or change the computation; silently erasing it would change the program.
+  - QIEC computation `bayesian_semantics_case_study.logical_forms:Dec.nll` requires the `neural-attachment` QIEC capability, but BUGS has no semantics-preserving lowering for it. Choose a target whose QIEC capability set includes this feature, or change the computation; silently erasing it would change the program.
+  - QIEC computation `bayesian_semantics_case_study.logical_forms:Enc` requires the `neural-attachment` QIEC capability, but BUGS has no semantics-preserving lowering for it. Choose a target whose QIEC capability set includes this feature, or change the computation; silently erasing it would change the program.
+  - QIEC computation `bayesian_semantics_case_study.logical_forms:reconstruct` requires the `neural-attachment` QIEC capability, but BUGS has no semantics-preserving lowering for it. Choose a target whose QIEC capability set includes this feature, or change the computation; silently erasing it would change the program.
+  - QIEC computation `bayesian_semantics_case_study.grammar:SemanticParser.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+```
+
+### `qiec:capability:neural-attachment:dec`, `qiec:capability:neural-attachment:dec.nll`, `qiec:capability:neural-attachment:enc`
 
 Refused for: `statements/decoder_decl`.
 
@@ -443,7 +469,7 @@ Reported kinds:
 
 ```text
 qiec:capability:neural-attachment:dec
-qiec:capability:neural-attachment:dec__nll
+qiec:capability:neural-attachment:dec.nll
 qiec:capability:neural-attachment:enc
 ```
 
@@ -452,7 +478,7 @@ Each backend words it differently; this is bugs's. `bugs` on `statements/decoder
 ```text
 bugs cannot transpile this program:
   - QIEC computation `dec` requires the `neural-attachment` QIEC capability, but BUGS has no semantics-preserving lowering for it. Choose a target whose QIEC capability set includes this feature, or change the computation; silently erasing it would change the program.
-  - QIEC computation `dec__nll` requires the `neural-attachment` QIEC capability, but BUGS has no semantics-preserving lowering for it. Choose a target whose QIEC capability set includes this feature, or change the computation; silently erasing it would change the program.
+  - QIEC computation `dec.nll` requires the `neural-attachment` QIEC capability, but BUGS has no semantics-preserving lowering for it. Choose a target whose QIEC capability set includes this feature, or change the computation; silently erasing it would change the program.
   - QIEC computation `enc` requires the `neural-attachment` QIEC capability, but BUGS has no semantics-preserving lowering for it. Choose a target whose QIEC capability set includes this feature, or change the computation; silently erasing it would change the program.
 ```
 
@@ -488,148 +514,148 @@ Each backend words it differently; this is bugs's. `bugs` on `term_autoencoder` 
 QIEC computation `reconstruct` requires the `neural-attachment` QIEC capability, but BUGS has no semantics-preserving lowering for it. Choose a target whose QIEC capability set includes this feature, or change the computation; silently erasing it would change the program.
 ```
 
-### `qiec:capability:search:AB__run`
+### `qiec:capability:search:AB.run`
 
 Refused for: [`custom_rules`](examples/custom-rules.md).
 
 Reported kinds:
 
 ```text
-qiec:capability:search:AB__run
+qiec:capability:search:AB.run
 ```
 
 Each backend words it differently; this is bugs's. `bugs` on `custom_rules` reports:
 
 ```text
-QIEC computation `AB__run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `AB.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
-### `qiec:capability:search:CCG__run`
+### `qiec:capability:search:CCG.run`
 
 Refused for: [`ccg`](examples/ccg.md).
 
 Reported kinds:
 
 ```text
-qiec:capability:search:CCG__run
+qiec:capability:search:CCG.run
 ```
 
 Each backend words it differently; this is bugs's. `bugs` on `ccg` reports:
 
 ```text
-QIEC computation `CCG__run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `CCG.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
-### `qiec:capability:search:Lambek__run`
+### `qiec:capability:search:Lambek.run`
 
 Refused for: [`type_logical`](examples/type-logical.md).
 
 Reported kinds:
 
 ```text
-qiec:capability:search:Lambek__run
+qiec:capability:search:Lambek.run
 ```
 
 Each backend words it differently; this is bugs's. `bugs` on `type_logical` reports:
 
 ```text
-QIEC computation `Lambek__run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `Lambek.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
-### `qiec:capability:search:MMTLG__run`
+### `qiec:capability:search:MMTLG.run`
 
 Refused for: [`multimodal_tlg`](examples/multimodal-tlg.md).
 
 Reported kinds:
 
 ```text
-qiec:capability:search:MMTLG__run
+qiec:capability:search:MMTLG.run
 ```
 
 Each backend words it differently; this is bugs's. `bugs` on `multimodal_tlg` reports:
 
 ```text
-QIEC computation `MMTLG__run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `MMTLG.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
-### `qiec:capability:search:Montague__run`
+### `qiec:capability:search:Montague.run`
 
 Refused for: [`montague_nli`](examples/montague-nli.md).
 
 Reported kinds:
 
 ```text
-qiec:capability:search:Montague__run
+qiec:capability:search:Montague.run
 ```
 
 Each backend words it differently; this is bugs's. `bugs` on `montague_nli` reports:
 
 ```text
-QIEC computation `Montague__run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `Montague.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
-### `qiec:capability:search:PCFG__run`
+### `qiec:capability:search:PCFG.run`
 
 Refused for: `let_expressions/let_expr_method_call`.
 
 Reported kinds:
 
 ```text
-qiec:capability:search:PCFG__run
+qiec:capability:search:PCFG.run
 ```
 
 Each backend words it differently; this is bugs's. `bugs` on `let_expressions/let_expr_method_call` reports:
 
 ```text
-QIEC computation `PCFG__run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `PCFG.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
-### `qiec:capability:search:QScope__run`
+### `qiec:capability:search:QScope.run`
 
 Refused for: [`quantifier_scope`](examples/quantifier-scope.md).
 
 Reported kinds:
 
 ```text
-qiec:capability:search:QScope__run
+qiec:capability:search:QScope.run
 ```
 
 Each backend words it differently; this is bugs's. `bugs` on `quantifier_scope` reports:
 
 ```text
-QIEC computation `QScope__run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `QScope.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
-### `qiec:capability:search:WMCFG__run`
+### `qiec:capability:search:WMCFG.run`
 
 Refused for: [`wmcfg`](examples/wmcfg.md).
 
 Reported kinds:
 
 ```text
-qiec:capability:search:WMCFG__run
+qiec:capability:search:WMCFG.run
 ```
 
 Each backend words it differently; this is bugs's. `bugs` on `wmcfg` reports:
 
 ```text
-QIEC computation `WMCFG__run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `WMCFG.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
-### `qiec:capability:search:lp_parser__run`
+### `qiec:capability:search:lp_parser.run`
 
 Refused for: [`schema_chart_parser`](examples/schema-chart-parser.md).
 
 Reported kinds:
 
 ```text
-qiec:capability:search:lp_parser__run
+qiec:capability:search:lp_parser.run
 ```
 
 Each backend words it differently; this is bugs's. `bugs` on `schema_chart_parser` reports:
 
 ```text
-QIEC computation `lp_parser__run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `lp_parser.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
 ### `qiec:weighted-observe:weighted`
@@ -3545,7 +3571,7 @@ stan cannot emit this `sample` step: Stan has no discrete parameters, so a Categ
 
 **`sample:discrete-latent:x`**
 
-Refused for: `options/option_flag`, `statements/bundle_decl`, `statements/category_decl`, `statements/composition_decl`, `statements/contraction_decl`, `statements/deduction_decl`, `statements/export_decl`, `statements/object_decl_finset`, `statements/rule_decl`, `statements/schema_decl`, `statements/signature_decl`.
+Refused for: `options/option_flag`, `statements/bundle_decl`, `statements/category_decl`, `statements/composition_decl`, `statements/contraction_decl`, `statements/deduction_decl`, `statements/export_decl`, `statements/object_decl_finset`, `statements/rule_decl`, `statements/schema_decl`, `statements/syntax_decl`.
 
 Renders on: `bugs`, `church`, `edward2`, `gen`, `jags`, `numpyro`, `pymc`, `pyro`, `turing`, `webppl`.
 

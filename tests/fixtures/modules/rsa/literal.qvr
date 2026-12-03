@@ -1,0 +1,5 @@
+#! The literal listener L0 of equation (34).
+export define literal_listener(meaning : Real[Fin 2], world_prior : Real[Fin 2]) : Real[Fin 2] !{} =
+    let masses = map([0, 1], world -> meaning[world] * world_prior[world])
+    let normalizer = fold(masses, 0.0, total -> mass -> total + mass)
+    return map(masses, mass -> mass / normalizer)

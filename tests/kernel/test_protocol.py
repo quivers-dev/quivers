@@ -47,7 +47,7 @@ def test_kernel_protocol_executes_qiec_and_preserves_silent_errors(tmp_path) -> 
         reply = client.execute(
             "object Row : FinSet _\n"
             "object Out : Real 1\n"
-            "program regression(x : Tensor[Real]([Row])) : Row -> Out\n"
+            "program regression(x : Real[Fin Row]) : Row -> Out\n"
             "    let b <- sample Normal(loc=0.0, scale=1.0)\n"
             "    let mu = b * x\n"
             "    observe y : Row <- Normal(loc=mu, scale=1.0)\n"
@@ -63,7 +63,7 @@ def test_kernel_protocol_executes_qiec_and_preserves_silent_errors(tmp_path) -> 
             "content"
         ]
         assert inspected["found"]
-        assert "Tensor[Real]([Row])" in inspected["data"]["text/plain"]
+        assert "Real[Fin Row]" in inspected["data"]["text/plain"]
         reply = client.execute(
             "object Closed : FinSet 2\n"
             "morphism closed_arrow : Closed -> Closed [role=parameter]\n"

@@ -13,7 +13,7 @@ two operations:
 The corecursion structure over a signature Σ is:
 
 1. At each sort position, the decoder produces logits over its
-   *choice set*: every constructor and binder whose codomain is
+   *choice set*: every constructor whose codomain is
    that sort, plus the built-in `BOUND_VAR_OP` whenever the
    context Γ contains at least one in-scope variable of that sort.
 2. For the chosen op, the parent vector is split into per-child
@@ -23,8 +23,8 @@ The corecursion structure over a signature Σ is:
 3. Data-sorted children are sampled from a closed vocabulary via
    the per-sort ``primitive`` head; index-sorted children are
    sampled via `binder_select` over the in-scope variables.
-4. Binder ops extend Γ before recursing on their scoped arguments,
-   exactly mirroring the encoder.
+4. An argument that binds variables extends Γ by them before the
+   decoder recurses on it, exactly mirroring the encoder.
 
 Termination is depth-bounded at construction. At the budget limit
 the choice set is restricted to recursion-terminating ops (every
@@ -38,12 +38,15 @@ observed term whose shape doesn't match the canonical form raises.
 from __future__ import annotations
 
 from collections.abc import Callable
+from graphlib import TopologicalSorter
+from itertools import product
 
 import torch
 import torch.nn as nn
 
 from .encoder import BOUND_VAR_OP
 from .signature import (
+    BoundVariable,
     Context,
     DataLeaf,
     EMPTY_CONTEXT,
@@ -128,6 +131,10 @@ class Decoder(nn.Module):
         self.binder_select_fn = binder_select_fn
         self.data_vocab = dict(data_vocab)
         self._candidates_by_sort = self._collect_candidates()
+        # The closed terms of a bounded decoder's complete support and its
+        # bound, set by `bound_support`; a decoder law draws among them.
+        self.support_terms: tuple[Term, ...] | None = None
+        self.support_limit: int | None = None
         for i, m in enumerate(modules_owned or []):
             self.add_module(f"_dec_{i}", m)
 
@@ -135,8 +142,6 @@ class Decoder(nn.Module):
         out: dict[str, list[str]] = {}
         for name, c in self.signature.constructors.items():
             out.setdefault(c.codomain, []).append(name)
-        for name, b in self.signature.binders.items():
-            out.setdefault(b.codomain, []).append(name)
         return out
 
     # -----------------------------------------------------------------
@@ -273,68 +278,63 @@ class Decoder(nn.Module):
         ctx: Context,
         budget: int,
     ) -> Term:
-        sig = self.signature
-        if op in sig.constructors:
-            cons = sig.constructors[op]
-            if cons.arity == 0:
-                return Term(op=op, args=())
-            sub_vecs = self._factor(vec, op, cons.codomain, cons.arity)
-            children = tuple(
-                self._decode_child(sub_vecs[i], ctx, cons.domain[i], budget - 1)
-                for i in range(cons.arity)
+        cons = self.signature.constructors.get(op)
+        if cons is None:
+            raise RuntimeError(f"decoder {self.name!r}: op {op!r} is not a constructor")
+        if cons.arity == 0:
+            return Term(op=op, args=())
+        sub_vecs = self._factor(vec, op, cons.codomain, cons.arity)
+        children: list[TermArg] = []
+        for position, child_sort in enumerate(cons.domain):
+            inner = self._extend(ctx, cons.bound_at(position), children, list(sub_vecs))
+            children.append(
+                self._decode_child(sub_vecs[position], inner, child_sort, budget - 1)
             )
-            return Term(op=op, args=children)
-        if op in sig.binders:
-            b = sig.binders[op]
-            n_annots = sum(1 for s in b.binds if s.annot_sort is not None)
-            sub_vecs = self._factor(vec, op, b.codomain, b.arity)
-            binder_children: list[TermArg] = []
-            # 1. Decode each type annotation in the outer context.
-            annot_terms: list[Term | None] = []
-            annot_vecs: list[torch.Tensor | None] = []
-            ai = 0
-            for spec in b.binds:
-                if spec.annot_sort is not None:
-                    ann_vec = sub_vecs[ai]
-                    ann = self._decode_child(
-                        ann_vec,
-                        ctx,
-                        spec.annot_sort,
-                        budget - 1,
-                    )
-                    binder_children.append(ann)
-                    annot_terms.append(ann if isinstance(ann, Term) else None)
-                    annot_vecs.append(ann_vec)
-                    ai += 1
-                else:
-                    annot_terms.append(None)
-                    annot_vecs.append(None)
-            # 2. Extend the context with one entry per bound variable.
-            ctx_ext = ctx
-            for spec, ann_term, ann_vec in zip(
-                b.binds,
-                annot_terms,
-                annot_vecs,
-            ):
-                slot_vec = (
-                    ann_vec
-                    if ann_vec is not None
-                    else torch.zeros(self.sort_dims[spec.sort])
+        return Term(op=op, args=tuple(children))
+
+    def _extend(
+        self,
+        ctx: Context,
+        scope: tuple[BoundVariable, ...],
+        children: list[TermArg],
+        vectors: list[torch.Tensor],
+    ) -> Context:
+        """Extend a context by the variables one argument binds.
+
+        An annotated variable's slot holds its annotating argument's
+        sub-vector and term; an unannotated one holds zeros. This mirrors
+        the encoder, which mints each variable from its annotation.
+
+        Parameters
+        ----------
+        ctx : Context
+            The outer context.
+        scope : tuple of BoundVariable
+            The variables the argument binds.
+        children : list of TermArg
+            The arguments decoded or observed so far.
+        vectors : list of torch.Tensor
+            The sub-vector of every argument.
+
+        Returns
+        -------
+        Context
+            The extended context.
+        """
+        inner = ctx
+        for variable in scope:
+            if variable.annotation is not None:
+                annotation = children[variable.annotation]
+                inner = inner.push(
+                    variable.sort,
+                    vectors[variable.annotation],
+                    annotation if isinstance(annotation, Term) else None,
                 )
-                ctx_ext = ctx_ext.push(spec.sort, slot_vec, ann_term)
-            # 3. Decode each scoped argument in the extended context.
-            for j, spec in enumerate(b.scoped):
-                child = self._decode_child(
-                    sub_vecs[n_annots + j],
-                    ctx_ext,
-                    spec.sort,
-                    budget - 1,
+            else:
+                inner = inner.push(
+                    variable.sort, torch.zeros(self.sort_dims[variable.sort]), None
                 )
-                binder_children.append(child)
-            return Term(op=op, args=tuple(binder_children))
-        raise RuntimeError(
-            f"decoder {self.name!r}: op {op!r} is not a constructor / binder"
-        )
+        return inner
 
     def _decode_child(
         self,
@@ -363,8 +363,8 @@ class Decoder(nn.Module):
             cands.append(BOUND_VAR_OP)
         if not cands:
             raise RuntimeError(
-                f"decoder {self.name!r}: sort {sort!r} has no constructors, "
-                f"binders, or in-scope variables"
+                f"decoder {self.name!r}: sort {sort!r} has no constructors "
+                f"or in-scope variables"
             )
         if budget <= 0:
             terminating = [
@@ -384,12 +384,9 @@ class Decoder(nn.Module):
 
     def _is_recursion_terminating(self, op: str) -> bool:
         sig = self.signature
-        if op in sig.constructors:
-            domain = sig.constructors[op].domain
-        elif op in sig.binders:
-            domain = sig.binders[op].domain()
-        else:
+        if op not in sig.constructors:
             return False
+        domain = sig.constructors[op].domain
         for s in domain:
             sd = sig.sorts.get(s)
             if sd is None:
@@ -446,6 +443,144 @@ class Decoder(nn.Module):
                 f"{len(result) if isinstance(result, (tuple, list)) else '?'}"
             )
         return result
+
+    def bound_support(self, limit: int) -> tuple[Term, ...]:
+        """Record the complete support at the principal sort, up to a bound.
+
+        Parameters
+        ----------
+        limit : int
+            The most terms the support may have.
+
+        Returns
+        -------
+        tuple of Term
+            The support, also kept as ``support_terms``.
+
+        Raises
+        ------
+        ValueError
+            If the signature binds variables or `complete_support` refuses.
+        """
+        if not self.signature.is_first_order():
+            raise ValueError("finite decoder support requires a first-order signature")
+        terms = self.complete_support(self._resolve_sort(None), limit)
+        self.support_terms = terms
+        self.support_limit = limit
+        return terms
+
+    def complete_support(self, sort: str, limit: int) -> tuple[Term, ...]:
+        """Every closed term the decoder can produce at a sort, counted first.
+
+        Every constructor the decoder can choose at a reachable sort and
+        depth must be productive. Data leaves range over their decoder
+        vocabulary, which must be finite, nonempty and free of duplicates.
+        The support is counted up to ``limit`` before any term is made.
+
+        Parameters
+        ----------
+        sort : str
+            The root object sort.
+        limit : int
+            The most terms to materialize; positive.
+
+        Returns
+        -------
+        tuple of Term
+            The full root support, in constructor and vocabulary order.
+
+        Raises
+        ------
+        ValueError
+            If the limit is not positive, a reachable branch can get stuck,
+            a reachable sort needs a variable, or the support is larger
+            than the limit.
+        """
+        if type(limit) is not int or limit < 1:
+            raise ValueError(
+                "a finite decoder support needs a positive candidate bound"
+            )
+        signature = self.signature
+        root = (sort, self.depth)
+        dependencies: TopologicalSorter[tuple[str, int]] = TopologicalSorter()
+        productions: dict[
+            tuple[str, int], tuple[tuple[str, tuple[tuple[str, int], ...]], ...]
+        ] = {}
+        leaves: dict[tuple[str, int], tuple[TermArg, ...]] = {}
+        pending = [root]
+        while pending:
+            state = pending.pop()
+            if state in productions or state in leaves:
+                continue
+            current, depth = state
+            kind = signature.sorts[current].kind
+            if kind == "data":
+                words = tuple(self.data_vocab.get(current, ()))
+                if not words or len(set(words)) != len(words):
+                    raise ValueError(
+                        f"reachable decoder data sort {current!r} needs a nonempty "
+                        "vocabulary without duplicates"
+                    )
+                leaves[state] = words
+                dependencies.add(state)
+                continue
+            if kind != "object":
+                raise ValueError(
+                    f"reachable decoder sort {current!r} needs a variable in an "
+                    "empty context"
+                )
+            try:
+                choices = self._object_candidates(EMPTY_CONTEXT, current, depth)
+            except RuntimeError as error:
+                raise ValueError(
+                    f"decoder sort {current!r} at depth {depth}: {error}"
+                ) from error
+            rules = tuple(
+                (
+                    name,
+                    tuple(
+                        (
+                            child,
+                            -1 if signature.sorts[child].kind == "data" else depth - 1,
+                        )
+                        for child in signature.constructors[name].domain
+                    ),
+                )
+                for name in choices
+            )
+            children = tuple(child for _, states in rules for child in states)
+            productions[state] = rules
+            dependencies.add(state, *children)
+            pending.extend(children)
+        order = tuple(dependencies.static_order())
+        counts: dict[tuple[str, int], int] = {}
+        overflow = limit + 1
+        for state in order:
+            if state in leaves:
+                counts[state] = min(overflow, len(leaves[state]))
+                continue
+            total = 0
+            for _, states in productions[state]:
+                ways = 1
+                for child in states:
+                    ways = min(overflow, ways * counts[child])
+                total = min(overflow, total + ways)
+            counts[state] = total
+        if counts[root] > limit:
+            raise ValueError(
+                f"complete decoder support exceeds the {limit} candidate limit"
+            )
+        terms: dict[tuple[str, int], tuple[TermArg, ...]] = dict(leaves)
+        for state in order:
+            if state in productions:
+                terms[state] = tuple(
+                    Term(op=name, args=tuple(arguments))
+                    for name, states in productions[state]
+                    for arguments in product(*(terms[child] for child in states))
+                )
+        found = terms[root]
+        assert all(isinstance(term, Term) for term in found)
+        return tuple(term for term in found if isinstance(term, Term))
 
     # -----------------------------------------------------------------
     # log_prob
@@ -538,74 +673,28 @@ class Decoder(nn.Module):
             dim=-1,
         )[cands.index(term.op)]
 
-        sig = self.signature
-        if term.op in sig.constructors:
-            cons = sig.constructors[term.op]
-            if len(term.args) != cons.arity:
-                raise RuntimeError(
-                    f"decoder {self.name!r}: op {term.op!r} expects "
-                    f"{cons.arity} args, got {len(term.args)}"
-                )
-            if cons.arity == 0:
-                return structure_lp
-            sub_vecs = self._factor(vec, term.op, cons.codomain, cons.arity)
-            total = structure_lp
-            for i, child_sort in enumerate(cons.domain):
-                total = total + self._logp_child(
-                    term.args[i],
-                    sub_vecs[i],
-                    ctx,
-                    child_sort,
-                    budget - 1,
-                )
-            return total
-
-        b = sig.binders[term.op]
-        if len(term.args) != b.arity:
+        cons = self.signature.constructors[term.op]
+        if len(term.args) != cons.arity:
             raise RuntimeError(
-                f"decoder {self.name!r}: binder {term.op!r} expects "
-                f"{b.arity} args, got {len(term.args)}"
+                f"decoder {self.name!r}: op {term.op!r} expects "
+                f"{cons.arity} args, got {len(term.args)}"
             )
-        sub_vecs = self._factor(vec, term.op, b.codomain, b.arity)
+        if cons.arity == 0:
+            return structure_lp
+        sub_vecs = self._factor(vec, term.op, cons.codomain, cons.arity)
         total = structure_lp
-        # Score annotation children in outer ctx, then build extended
-        # ctx (so type/var info lines up with the encoder's path),
-        # then score scoped children.
-        annot_terms: list[Term | None] = []
-        annot_vecs: list[torch.Tensor | None] = []
-        ai = 0
-        for spec in b.binds:
-            if spec.annot_sort is not None:
-                child = term.args[ai]
-                total = total + self._logp_child(
-                    child,
-                    sub_vecs[ai],
-                    ctx,
-                    spec.annot_sort,
-                    budget - 1,
-                )
-                annot_terms.append(child if isinstance(child, Term) else None)
-                annot_vecs.append(sub_vecs[ai])
-                ai += 1
-            else:
-                annot_terms.append(None)
-                annot_vecs.append(None)
-        ctx_ext = ctx
-        for spec, ann_term, ann_vec in zip(b.binds, annot_terms, annot_vecs):
-            slot_vec = (
-                ann_vec
-                if ann_vec is not None
-                else torch.zeros(self.sort_dims[spec.sort])
+        for position, child_sort in enumerate(cons.domain):
+            inner = self._extend(
+                ctx,
+                cons.bound_at(position),
+                list(term.args[:position]),
+                list(sub_vecs),
             )
-            ctx_ext = ctx_ext.push(spec.sort, slot_vec, ann_term)
-        n_annots = ai
-        for j, spec in enumerate(b.scoped):
-            idx = n_annots + j
             total = total + self._logp_child(
-                term.args[idx],
-                sub_vecs[idx],
-                ctx_ext,
-                spec.sort,
+                term.args[position],
+                sub_vecs[position],
+                inner,
+                child_sort,
                 budget - 1,
             )
         return total

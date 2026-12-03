@@ -5,15 +5,28 @@ in ``pyproject.toml``.
 
 Subcommands:
 
-- ``qvr check FILES...``: parse and compile every supplied ``.qvr``
-  file, emitting structured diagnostics. Exits 0 on full success,
-  non-zero when any file produces an error.
+- ``qvr check MODULES...``: load, resolve, and compile every supplied
+  ``.qvr`` file or dotted module path with the modules it imports,
+  emitting structured diagnostics. Exits 0 on full success, non-zero
+  when any module produces an error.
 - ``qvr migrate --from VER --to VER PATHS...``: lower ``.qvr``
   source files from one tagged grammar revision to another, via
   panproto migrations composed from the in-tree
   ``grammars/qvr/vcs`` chain.
-- ``qvr run FILE COMPUTATION [ARGS...]``: execute one checked QIEC
-  computation with JSON value arguments and an explicit runtime configuration.
+- ``qvr run MODULE[:ENTRY] [ENTRY] [ARGS...]``: execute one checked QIEC
+  computation or program of a file or a module path
+  (``qvr run pkg.experiments.boolean:fit``) with JSON value arguments and
+  an explicit runtime configuration.
+- ``qvr doc MODULES...``: render each module's public interface.
+- ``qvr test PATHS...``: run the ``test``, ``property`` and ``example``
+  declarations of ``.qvr`` modules and packages; ``--mutate`` reports the
+  mutants of a module's code that its tests do not reject.
+- ``qvr hash FILES...``: print the content hash of every checked
+  declaration, each statement's source hash, and the file's digests;
+  ``--check-migrations`` checks that every syntactic migration hop
+  preserves every core hash.
+- ``qvr cache {info,list,clear,prune,limit}``: inspect and manage the
+  project's persistent cache of checked modules, fits, and runs.
 
 Output format: human-readable by default, structured JSON when
 ``--json`` is supplied. Each diagnostic carries:
@@ -39,10 +52,14 @@ import argparse
 from quivers import __version__
 import importlib
 import sys
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Callable
 
-from quivers.cli.check import CheckDiagnostic, CheckSeverity, check_file
+from quivers.cli.check import CheckDiagnostic, CheckSeverity, check_file, hole_notes
 from quivers.cli.check import main as check_main
+from quivers.cli._targets import search_roots
+from quivers.cli._package_parsers import add_package_parsers
+from quivers.cli._experiment_parsers import add_experiment_parser, add_weave_parser
 from quivers.cli.repl_complete import (
     Completion,
     all_completions,
@@ -108,18 +125,27 @@ _COMMAND_MODULES: dict[str, str] = {
     "migrate": "quivers.cli.migrate",
     "kernel": "quivers.kernel.install",
     "transpile": "quivers.cli.transpile",
+    "doc": "quivers.cli.doc",
+    "test": "quivers.cli.test",
+    "hash": "quivers.cli.hash",
+    "cache": "quivers.cli.cache",
+    "experiment": "quivers.cli.experiment",
+    "weave": "quivers.cli.weave",
+    "lock": "quivers.cli.packages",
+    "build": "quivers.cli.packages",
+    "bump": "quivers.cli.packages",
+    "publish": "quivers.cli.packages",
 }
 
 
-def main() -> int:
-    """Run the ``qvr`` command line on ``sys.argv``.
+def build_parser() -> argparse.ArgumentParser:
+    """The ``qvr`` command line's parser, every subcommand included.
 
     Returns
     -------
-    int
-        The process exit status of the selected subcommand.
+    argparse.ArgumentParser
+        The parser; its subcommand is ``cmd``.
     """
-
     parser = argparse.ArgumentParser(prog="qvr", description=__doc__)
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}"
@@ -130,7 +156,22 @@ def main() -> int:
         "check",
         help="Parse + compile .qvr files and report diagnostics.",
     )
-    check.add_argument("files", nargs="+", help="Paths to .qvr files.")
+    check.add_argument(
+        "files",
+        nargs="+",
+        help=".qvr files or dotted module paths (resolved below --root).",
+    )
+    check.add_argument(
+        "--root",
+        action="append",
+        default=None,
+        metavar="DIR",
+        help=(
+            "A directory module paths are relative to; repeatable. A file's "
+            "own directory, or the working directory for a module path, by "
+            "default."
+        ),
+    )
     check.add_argument(
         "--json",
         action="store_true",
@@ -171,7 +212,20 @@ def main() -> int:
         "run",
         help="Execute one entry point: a `define` computation or a `program`.",
     )
-    run.add_argument("file", help="Path to the .qvr source file.")
+    run.add_argument(
+        "file",
+        help=(
+            "The .qvr file or dotted module path, optionally followed by "
+            ":ENTRY (pkg.experiments.boolean:fit)."
+        ),
+    )
+    run.add_argument(
+        "--root",
+        action="append",
+        default=None,
+        metavar="DIR",
+        help="A directory module paths are relative to; repeatable.",
+    )
     run.add_argument(
         "computation",
         nargs="?",
@@ -215,7 +269,18 @@ def main() -> int:
         metavar="NAME=JSON",
         help=(
             "Condition a program's sample site on a value; every other site "
-            "is drawn. Repeatable."
+            "is drawn. NAME is a site of the program or a path pattern over "
+            "site addresses, such as 'Discourse(*).fit.prior'. Repeatable."
+        ),
+    )
+    run.add_argument(
+        "--replay",
+        default=None,
+        metavar="RECORD",
+        help=(
+            "Condition a program on the site values of a run record written "
+            "by `qvr run --json`, matched to the program's sites by identity, "
+            "so a record survives renamed modules, declarations, and sites."
         ),
     )
     run.add_argument(
@@ -224,6 +289,15 @@ def main() -> int:
         default=None,
         metavar="N",
         help="Seed the reference generator a program run draws with.",
+    )
+    run.add_argument(
+        "--cache",
+        action="store_true",
+        help=(
+            "Reuse a stored run with the same entry hash, arguments, data, "
+            "sites, options, seed, and engine from the project cache, or "
+            "store this one; requires --seed."
+        ),
     )
     run.add_argument(
         "--runtime",
@@ -239,6 +313,23 @@ def main() -> int:
         help=(
             "Stop after this many evaluation steps with a qiec-run-fuel "
             "diagnostic; recursion may otherwise run forever."
+        ),
+    )
+    run.add_argument(
+        "--exact",
+        action="store_true",
+        help=(
+            "Compute a computation's reals exactly, as rationals; an operation "
+            "the rationals are not closed under (exp, log, sqrt, ...) is refused."
+        ),
+    )
+    run.add_argument(
+        "--holes",
+        action="store_true",
+        help=(
+            "Run a computation of a module with typed holes on the reference "
+            "machine: a result that needs a hole's value is reported as "
+            "indeterminate. Without it, a module with holes is refused."
         ),
     )
     run.add_argument(
@@ -271,7 +362,8 @@ def main() -> int:
 
     migrate = sub.add_parser(
         "migrate",
-        help="Migrate .qvr source files between tagged grammar revisions.",
+        help="Migrate .qvr files and the QVR blocks of Markdown files between "
+        "grammar revisions.",
     )
     migrate.add_argument(
         "--from",
@@ -307,9 +399,24 @@ def main() -> int:
         "does not require --from.",
     )
     migrate.add_argument(
+        "--dependency",
+        default=None,
+        metavar="PKG@OLD..NEW",
+        help="Migrate the package's modules, and the run records given as paths, "
+        "from one version of a dependency to another along its interface lens.",
+    )
+    migrate.add_argument(
+        "--package",
+        default=None,
+        metavar="DIR",
+        help="With --dependency: the package directory (default: the one "
+        "containing the working directory).",
+    )
+    migrate.add_argument(
         "paths",
         nargs="*",
-        help=".qvr files or directories to migrate.",
+        help=".qvr files, Markdown or .qvr.md files, or directories to migrate; "
+        "with --dependency, run records.",
     )
 
     kernel = sub.add_parser(
@@ -348,7 +455,42 @@ def main() -> int:
         "file",
         nargs="?",
         default=None,
-        help="Path to the .qvr source file.",
+        help="The .qvr file or dotted module path.",
+    )
+    transpile_sub.add_argument(
+        "--root",
+        action="append",
+        default=None,
+        metavar="DIR",
+        help="A directory module paths are relative to; repeatable.",
+    )
+
+    doc = sub.add_parser(
+        "doc",
+        help="Render the public interface of each module.",
+    )
+    doc.add_argument(
+        "modules",
+        nargs="+",
+        help=".qvr files or dotted module paths (resolved below --root).",
+    )
+    doc.add_argument(
+        "--root",
+        action="append",
+        default=None,
+        metavar="DIR",
+        help="A directory module paths are relative to; repeatable.",
+    )
+    doc.add_argument(
+        "--format",
+        choices=("markdown", "json"),
+        default="markdown",
+        help="Markdown pages (default) or the interface artifacts as JSON.",
+    )
+    doc.add_argument(
+        "--imports",
+        action="store_true",
+        help="Also render every module the named modules import.",
     )
     transpile_sub.add_argument(
         "--to",
@@ -372,6 +514,13 @@ def main() -> int:
         help="Write the single-target output to this path instead of stdout.",
     )
     transpile_sub.add_argument(
+        "--index-map",
+        default=None,
+        metavar="FILE",
+        help="Also write the layout of every tensor-typed parameter (each "
+        "axis's name, extent, and coordinates in position order) as JSON.",
+    )
+    transpile_sub.add_argument(
         "-d",
         "--out-dir",
         default=None,
@@ -379,9 +528,150 @@ def main() -> int:
         "directory (named <stem>.<extension>).",
     )
 
-    args = parser.parse_args()
+    test = sub.add_parser(
+        "test",
+        help="Run the tests, properties, and examples of .qvr modules.",
+    )
+    test.add_argument(
+        "paths",
+        nargs="+",
+        help="Module files and package directories to test.",
+    )
+    test.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the machine-readable report on stdout.",
+    )
+    test.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Run every test, even one whose pass is cached for its content.",
+    )
+    test.add_argument(
+        "--match",
+        default=None,
+        metavar="TEXT",
+        help="Run only the tests whose title contains TEXT.",
+    )
+    test.add_argument(
+        "--mutate",
+        action="store_true",
+        help=(
+            "Run each module's tests against every mutant of its rules, "
+            "lexical entries, and constants, and report the survivors."
+        ),
+    )
+    test.add_argument(
+        "--operators",
+        default=None,
+        metavar="NAMES",
+        help=(
+            "With --mutate, the comma-separated mutation operators to run: "
+            "drop-rule, drop-entry, swap-category, constant (all by default)."
+        ),
+    )
+    test.add_argument(
+        "--mutate-module",
+        action="append",
+        default=None,
+        metavar="MODULE",
+        help=(
+            "With --mutate, mutate the code of this imported module (repeatable) "
+            "instead of the tested module's own, under the tested module's tests."
+        ),
+    )
+
+    hash_sub = sub.add_parser(
+        "hash",
+        help="Print the content hashes of checked .qvr files.",
+    )
+    hash_sub.add_argument(
+        "files",
+        nargs="*",
+        help=".qvr files; with --check-migrations, files or directories "
+        "(the corpus when omitted).",
+    )
+    hash_sub.add_argument("--json", action="store_true", help="Print JSON.")
+    hash_sub.add_argument(
+        "--normal-form",
+        default=None,
+        metavar="KIND:NAME",
+        help="Print the canonical core form one declaration's hash digests.",
+    )
+    hash_sub.add_argument(
+        "--check-migrations",
+        action="store_true",
+        help="Check that every syntactic migration hop preserves every core hash.",
+    )
+
+    cache_sub = sub.add_parser(
+        "cache",
+        help="Inspect and manage the project's persistent cache.",
+    )
+    cache_sub.add_argument(
+        "--dir",
+        default=None,
+        metavar="PATH",
+        help="The cache directory; default $QVR_CACHE_DIR, else .qvr/cache "
+        "at the project root.",
+    )
+    cache_sub.add_argument("--json", action="store_true", help="Print JSON.")
+    cache_actions = cache_sub.add_subparsers(dest="cache_cmd")
+    cache_actions.add_parser("info", help="Show the directory, limit, and usage.")
+    cache_list = cache_actions.add_parser(
+        "list", help="List entries, most recently used first."
+    )
+    cache_list.add_argument("--namespace", default=None, help="Only this namespace.")
+    cache_clear = cache_actions.add_parser("clear", help="Delete entries.")
+    cache_clear.add_argument("--namespace", default=None, help="Only this namespace.")
+    cache_prune = cache_actions.add_parser(
+        "prune", help="Evict unused entries, then the least recently used."
+    )
+    cache_prune.add_argument(
+        "--max-size",
+        default=None,
+        metavar="SIZE",
+        help="Evict down to this size (default: the limit).",
+    )
+    cache_prune.add_argument(
+        "--older-than",
+        default=None,
+        metavar="AGE",
+        help="First evict entries unused for this long (e.g. 7d).",
+    )
+    cache_limit = cache_actions.add_parser("limit", help="Show or set the size limit.")
+    cache_limit.add_argument(
+        "size", nargs="?", default=None, metavar="SIZE", help="The new limit (e.g. 2G)."
+    )
+
+    add_package_parsers(sub)
+    add_experiment_parser(sub)
+    add_weave_parser(sub)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the ``qvr`` command line.
+
+    Parameters
+    ----------
+    argv : Sequence[str] | None
+        The arguments after the program name; ``sys.argv``'s when ``None``.
+
+    Returns
+    -------
+    int
+        The process exit status of the selected subcommand.
+    """
+    parser = build_parser()
+    args = parser.parse_args(argv)
     if args.cmd == "check":
-        return check_main(args.files, json_output=args.json, target=args.target)
+        return check_main(
+            args.files,
+            json_output=args.json,
+            target=args.target,
+            roots=search_roots(args.root),
+        )
     module_name = _COMMAND_MODULES.get(args.cmd)
     if module_name is not None:
         command: Callable[[argparse.Namespace], int] = importlib.import_module(
@@ -393,10 +683,12 @@ def main() -> int:
 
 
 __all__ = [
+    "build_parser",
     "main",
     "CheckDiagnostic",
     "CheckSeverity",
     "check_file",
+    "hole_notes",
     "Diagnostic",
     "ReplResponse",
     "ReplSession",

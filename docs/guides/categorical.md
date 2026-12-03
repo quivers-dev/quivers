@@ -13,7 +13,7 @@ below [@maclane1998categories].
 A [functor](https://ncatlab.org/nlab/show/functor) $F : \mathcal C \to \mathcal D$
 sends each object $X$ to an object $F(X)$ and each morphism $f : X \to Y$ to a
 morphism $F(f) : F(X) \to F(Y)$, so that identities go to identities and
-$F(g \circ f) = F(g) \circ F(f)$. The free monoid construction is the standard
+$F(g \circ f) = F(g) \circ F(f)$. The [free monoid](https://en.wikipedia.org/wiki/Free_monoid) construction is the standard
 example: it sends a set $X$ to the words over $X$ and a function to the map that
 applies it letter by letter.
 
@@ -149,7 +149,7 @@ symmetric monoidal category also has a braiding $X \otimes Y \cong Y \otimes X$.
 [`CartesianProductMonoidal`](../api/categorical/monoidal.md) uses the Cartesian product of
 finite sets, with the one-element set `Unit` as $I$, and gives the `associator`, the
 `left_unitor` and `right_unitor`, and the `braiding`. On functions this product is
-the categorical product. On relations and Markov kernels it is a symmetric monoidal
+the categorical product. On relations and [Markov kernels](https://en.wikipedia.org/wiki/Markov_kernel) it is a symmetric monoidal
 product and not a categorical one: a kernel into a pair is not determined by its two marginals, so there is no
 product in the categorical sense. Markov kernels with this product, together with
 copying and discarding, form a
@@ -283,7 +283,7 @@ $$
 = f_{AB} \oplus f_{AU}\,(f_{UU})^*\,f_{UB}.
 $$
 
-Products and sums use the declared semiring. The first term follows a direct
+Products and sums use the declared [semiring](https://en.wikipedia.org/wiki/Semiring). The first term follows a direct
 edge from $A$ to $B$. The second enters $U$, follows any finite sequence of
 feedback edges, and exits to $B$. This row-domain convention places the entry
 block on the left of the closure.

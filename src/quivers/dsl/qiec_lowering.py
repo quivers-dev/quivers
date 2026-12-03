@@ -8,7 +8,8 @@ responsibilities.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Container, Mapping, Sequence
+from collections.abc import Callable, Container, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NoReturn, cast
 
@@ -39,6 +40,7 @@ from quivers.dsl._effect_law_declarations import (
     _authored_derivative_rules,
     _authored_effect_interchanges,
     _authored_effect_law_obligations,
+    _check_local_effect_theories,
     _authored_implicit_derivatives,
 )
 from quivers.dsl._site_estimator_declarations import _authored_site_estimators
@@ -63,6 +65,7 @@ from quivers.qiec._packed_boolean_interpretation import (
     check_packed_boolean_bindings,
 )
 from quivers.qiec._proof_interpretation import bind_operands
+from quivers.qiec.axes import registration_order
 from quivers.qiec.checking import _plated_sample_type
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.effects import EMPTY_ROW, render_row
@@ -74,6 +77,9 @@ from quivers.qiec.scoped_elaboration import (
 )
 from quivers.qiec.types import render_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.meta.phase import GeneratedDeclaration, expand_meta
+from quivers.dsl.ast_nodes.notation import NameSpelling
+from quivers.dsl.notation.elaborate import expand_notation, name_spellings
 from quivers.transpile._pure_calls import (
     replace_locals as _replace_locals,
 )
@@ -107,7 +113,32 @@ from quivers.dsl._deduction_outcomes import (
     declare_outcome_key_computations,
 )
 from quivers.dsl.structural_elaboration import _StructuralElaboration
+from quivers.dsl.patterns.elaboration import _PatternElaboration
+from quivers.dsl._axis_elaboration import _AxisElaboration
+from quivers.dsl._row_elaboration import _RowElaboration
+from quivers.dsl._hole_elaboration import _HoleElaboration, qualify_holes
+from quivers.qiec.holes import has_holes
+from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
+from quivers.dsl.modules.sites import SiteTies
+from quivers.dsl.ast_nodes.rows import QiecRecordDecl, QiecRowKind, QiecRowPredicate
+from quivers.qiec.kinds import DATA_ROW
+from quivers.qiec.module import row_theory
+from quivers.qiec.hefty import (
+    HigherOrderElaboration,
+    elaborate_higher_order,
+    elaborator_obstacle,
+)
+from quivers.qiec.tunneling import tunnel_body
+from quivers.qiec.types import RecordType, VariantType
+from quivers.dsl.deduction_composition import CompositionError, compose_deductions
+from quivers.dsl.lexical import LexicalError, expand_lexical
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
+from quivers.dsl.structure_terms import (
+    StructureEncodingError,
+    StructureLayer,
+    structure_layer,
+)
+from quivers.qiec.structures import StructureDecl
 from quivers.dsl.program_elaboration import (
     LATENT_WEIGHT_HEADS,
     ObjectInfo,
@@ -160,16 +191,12 @@ from quivers.qiec import (
     UNIT,
     ArgumentDef,
     Bind,
-    Case,
-    CaseBranch,
-    CaseMotive,
     CheckContext,
     Computation,
     ComputationType,
     computation_type_conforms,
     ConstructorDecl,
     ConstructorId,
-    ConstructorValue,
     ContextSort,
     EffectBinder,
     EffectDef,
@@ -219,8 +246,6 @@ from quivers.qiec import (
     SiteProvenance,
     SourceOrigin,
     StaticArgument,
-    StaticScopeId,
-    StaticSubstitution,
     Telescope,
     TelescopeBinder,
     TypeApplication,
@@ -230,7 +255,6 @@ from quivers.qiec import (
     TypeVariable,
     UserIndexSort,
     Var,
-    constructor_skolems,
     dumps,
     infer_computation,
     infer_value,
@@ -243,6 +267,7 @@ from quivers.qiec import (
     substitute_type,
     validate_module,
 )
+from quivers.qiec.names import member_name
 
 
 QVR_SOURCE_VERSION = "qvr-source/v0.22"
@@ -254,7 +279,9 @@ identifier, which names the QVR surface the elaboration reads.
 
 QIEC_STATEMENT_TYPES = (
     surface.QiecIndexDecl,
+    surface.QiecIndexMapDecl,
     surface.QiecFamilyDecl,
+    surface.QiecPatternSynonymDecl,
     surface.QiecEffectDecl,
     surface.QiecEffectInstanceDecl,
     surface.QiecEffectLawDecl,
@@ -267,6 +294,7 @@ QIEC_STATEMENT_TYPES = (
     surface.QiecHandlerInterchangeDecl,
     surface.QiecHandlerDecl,
     surface.QiecComputationDecl,
+    QiecRecordDecl,
     surface.QiecInterpretationDecl,
     surface.QiecRelationDecl,
     surface.QiecRelationComposeDecl,
@@ -274,6 +302,8 @@ QIEC_STATEMENT_TYPES = (
     surface.QiecRelationScoreDecl,
     surface.QiecStringGraphDecl,
     surface.QiecStringGraphScoreDecl,
+    *surface.META_STATEMENT_TYPES,
+    *surface.NOTATION_STATEMENT_TYPES,
 )
 """The declaration classes that make up the QIEC surface of a module.
 
@@ -283,8 +313,11 @@ drops them, so the tuple fixes where the two routes divide a module.
 
 #: Declarations the program elaboration reads beside the QIEC statements:
 #: the programs and deductions themselves and the objects, morphisms, and
-#: let aliases their steps refer to. They stay in the ordinary compiler's
-#: projection as well, since it builds the runtime program from them.
+#: let aliases their steps refer to, the ``share`` statements that tie
+#: their sites and parameters, and the semiring instances deductions run in. They stay in the ordinary compiler's
+#: projection as well, since it builds the runtime program from them. The
+#: judgments over a module's syntaxes are here so that both routes check
+#: them by one function.
 PROGRAM_CONTEXT_TYPES = (
     surface.ProgramDecl,
     surface.DeductionDecl,
@@ -293,10 +326,13 @@ PROGRAM_CONTEXT_TYPES = (
     surface.DefineDecl,
     surface.SchemaDecl,
     surface.BundleDecl,
-    surface.SignatureDecl,
+    surface.SyntaxDecl,
+    surface.JudgmentDecl,
     surface.EncoderDecl,
     surface.DecoderDecl,
     surface.LossDecl,
+    surface.ShareDecl,
+    *surface.SEMIRING_STATEMENT_TYPES,
 )
 
 
@@ -315,6 +351,20 @@ class QvrQiecSource(ValueModel):
         Whether ``program`` declarations become computations. A caller
         that has found a program using a construct the elaboration does
         not yet cover lowers the rest of the module without it.
+    prechecked
+        A module already checked from declarations of this syntax under
+        the same module name, such as a library shared by many modules and
+        checked from its own file. A computation declaration whose name and
+        origin, apart from the file, match one of its computations is not
+        lowered again: that computation is reused, with the families its
+        lowering generated. The module's independent recheck still checks
+        it.
+    structures
+        The module's structure declarations, which the checked module
+        records beside its computations.
+    spellings
+        How the program's root module writes the names other modules
+        declare, which generated printers write them as.
     """
 
     syntax: surface.Module
@@ -324,6 +374,13 @@ class QvrQiecSource(ValueModel):
     distribution_families: tuple[DistributionFamily, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    prechecked: QiecModule | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    structures: tuple[StructureDecl, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    spellings: tuple[NameSpelling, ...] = ()
 
 
 class CheckedQvrQiec(QiecModel):
@@ -337,6 +394,8 @@ class CheckedQvrQiec(QiecModel):
         Source companions retained through checked model schema extraction.
     packed_interpretations : tuple of PackedBooleanInterpretationBinding
         Each verified invocation of a closed interpretation's packed form.
+    generated_declarations : tuple of GeneratedDeclaration
+        Source declarations and their provenance from the checked meta expansion.
     """
 
     module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -344,6 +403,9 @@ class CheckedQvrQiec(QiecModel):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     packed_interpretations: tuple[PackedBooleanInterpretationBinding, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    generated_declarations: tuple[GeneratedDeclaration, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
@@ -372,7 +434,7 @@ def has_qiec_surface(module: surface.Module) -> bool:
             (
                 *QIEC_STATEMENT_TYPES,
                 surface.DeductionDecl,
-                surface.SignatureDecl,
+                surface.SyntaxDecl,
                 surface.EncoderDecl,
                 surface.DecoderDecl,
                 surface.LossDecl,
@@ -671,6 +733,7 @@ class QvrQiecLowerer:
         registry = validate_module(module)
         check_prefold_interpretations(elaborator, module, registry)
         _authored_effect_law_obligations(source.syntax, module, source.file_path)
+        _check_local_effect_theories(source.syntax, module, source.file_path)
         _authored_effect_interchanges(source.syntax, module, source.file_path)
         _authored_derivative_rules(source.syntax, module, source.file_path)
         _authored_bernoulli_completions(source.syntax, module, source.file_path)
@@ -723,6 +786,10 @@ class QvrQiecLowerer:
             the other side of the boundary.
         """
         validate_module(target)
+        if has_holes(target):
+            # A module with typed holes checks but has no stable form; every
+            # export path refuses it, so there is no round trip to confirm.
+            return
         decoded = loads(dumps(target))
         if decoded != target:
             raise KernelError("QIEC module changed during canonical serialization")
@@ -932,7 +999,7 @@ def _pointwise_selection(
     """Select one entry per position of a subscript's index tensors.
 
     ``t[e_1, ..., e_k]`` with two or more indices, at least one of them
-    a ``Tensor[Int]``, reads the indices together, as advanced indexing
+    an ``Int`` tensor, reads the indices together, as advanced indexing
     does in NumPy and ``t[r[n], c[n]]`` does in a Stan loop: every index
     tensor has one shape ``S``, an ``Int`` index stands for the same
     value at every position, and the result has shape ``S`` followed by
@@ -950,7 +1017,7 @@ def _pointwise_selection(
     indices : tuple[Value, ...]
         The indices, outermost axis first.
     index_types : tuple[TypeExpr, ...]
-        Their types: ``Int`` or ``Tensor[Int]``.
+        Their types: ``Int`` or ``Int`` tensor.
     path : tuple[str | int, ...]
         Structural path of the subscript, which names the binders.
     occupied : frozenset[str]
@@ -965,7 +1032,7 @@ def _pointwise_selection(
     ------
     _PointwiseGatherError
         If the tensor has fewer axes than indices, an index is neither
-        an ``Int`` nor a ``Tensor[Int]``, or the index tensors differ in
+        an ``Int`` nor an ``Int`` tensor, or the index tensors differ in
         shape.
     """
     split = tensor_shape(source_type)
@@ -982,7 +1049,7 @@ def _pointwise_selection(
         index_shape = tensor_shape(index_type)
         if index_shape is None or index_shape[0] != INT:
             raise _PointwiseGatherError(
-                f"index {position} of the subscript is neither an Int nor a Tensor[Int]"
+                f"index {position} of the subscript is neither an Int nor an Int tensor"
             )
         if shape is None:
             shape = index_shape[1]
@@ -1058,6 +1125,38 @@ def _reduced_type(element: TypeExpr, dimensions: tuple[IndexTerm, ...]) -> TypeE
     return tensor_type(element, dimensions[:-1])
 
 
+def _refuse_module_statements(module: surface.Module, file_path: str) -> None:
+    """Refuse a module whose module-system statements are uninterpreted.
+
+    An ``import``, ``open``, ``hole``, or ``link`` names modules that only
+    the module graph can supply; lowering the bare parse would drop them.
+
+    Parameters
+    ----------
+    module : surface.Module
+        The module about to be lowered.
+    file_path : str
+        Path recorded on the diagnostic.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        With code ``qiec-module-graph`` if the module holds such a
+        statement.
+    """
+    for statement in module.statements:
+        if isinstance(statement, surface.MODULE_STATEMENT_TYPES):
+            raise QiecDiagnosticError(
+                "this source uses the module system; interpret its module "
+                "graph with quivers.dsl.modules and lower the flat program "
+                "(quivers.dsl.lower_flat_to_qiec does both)",
+                code="qiec-module-graph",
+                file=file_path,
+                line=statement.line,
+                column=statement.col,
+            )
+
+
 def lower_qvr_to_qiec(
     module: surface.Module,
     *,
@@ -1102,7 +1201,10 @@ def lower_qvr_to_qiec(
         code ``qiec-program-gap`` names a program construct, such as a
         parsing chart or a network-parameterized morphism, whose
         elaboration is not yet defined; a caller may lower the module
-        again without its programs.
+        again without its programs. The code ``qiec-module-graph`` names
+        an ``import``, ``open``, ``hole``, or ``link``: a module that
+        uses the module system is lowered through its module graph
+        (`quivers.dsl.lower_flat_to_qiec`).
     KernelError
         If the lowered module fails its independent recheck.
     """
@@ -1116,6 +1218,78 @@ def lower_qvr_to_qiec(
         elaborate_programs=elaborate_programs,
         families=families,
     ).module
+
+
+class DeclaredFamilies(QiecModel):
+    """The families a module declares and generates, before any body is read.
+
+    Parameters
+    ----------
+    families : tuple[FamilyDecl, ...]
+        Every family: declared in source, or generated by a declaration.
+    constructors : tuple[ConstructorDecl, ...]
+        Every constructor of those families.
+    deduction_items : Mapping[str, str]
+        Each deduction's name mapped to the name of the item family it
+        generates.
+    computations : tuple[str, ...]
+        The computations the declarations generate, such as a signature
+        sort's ``Sig.S.show``, by name.
+    """
+
+    families: tuple[FamilyDecl, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    constructors: tuple[ConstructorDecl, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    deduction_items: Mapping[str, str] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    computations: tuple[str, ...] = ()
+
+
+def declared_families(
+    module: surface.Module,
+    *,
+    module_name: str | None = None,
+    file_path: str = "<source>",
+) -> DeclaredFamilies:
+    """Declare a module's families without checking any computation body.
+
+    Parameters
+    ----------
+    module : surface.Module
+        The parsed module.
+    module_name : str or None
+        The name identities derive from; None takes it from `file_path`.
+    file_path : str
+        The path recorded on diagnostics.
+
+    Returns
+    -------
+    DeclaredFamilies
+        The declared and generated families and their constructors.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a declaration is rejected, or with code ``qiec-module-graph`` if
+        the module uses the module system uninterpreted.
+    """
+    _refuse_module_statements(module, file_path)
+    source = QvrQiecSource(
+        syntax=qiec_projection(module),
+        module_name=module_name if module_name is not None else _module_name(file_path),
+        file_path=file_path,
+        elaborate_programs=False,
+    )
+    elaborator = _Elaborator(source)
+    elaborator.declare_data_layer()
+    return DeclaredFamilies(
+        families=tuple(elaborator.families.values()),
+        constructors=tuple(elaborator.constructors.values()),
+        deduction_items=dict(elaborator.deduction_item_families()),
+        computations=tuple(sorted(elaborator.computation_signatures)),
+    )
 
 
 class _QvrQiecCompanionLowerer(QvrQiecLowerer):
@@ -1139,6 +1313,34 @@ def _lower_qvr_with_companions(
     """Run the checked lowering route once, retaining its source companions."""
     if module_name is None:
         module_name = _module_name(file_path)
+    _refuse_module_statements(module, file_path)
+    spellings = name_spellings(module)
+    module = expand_notation(module, file_path=file_path)
+    try:
+        module = compose_deductions(module)
+    except CompositionError as error:
+        raise QiecDiagnosticError(
+            str(error),
+            code="qiec-deduction",
+            file=file_path,
+            line=error.line,
+            column=error.col,
+        ) from error
+    try:
+        module = expand_lexical(
+            module, module_name=module_name, file_path=file_path
+        ).module
+    except LexicalError as error:
+        raise QiecDiagnosticError(
+            error.message,
+            code=LexicalError.code,
+            file=file_path,
+            line=error.line,
+            column=error.col,
+        ) from error
+    structures = _checked_structure_layer(module, module_name, file_path)
+    expansion = expand_meta(module, module_name=module_name, file_path=file_path)
+    module = qualify_holes(expansion.module)
     try:
         module = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
     except LatentWeightsError as error:
@@ -1155,22 +1357,82 @@ def _lower_qvr_with_companions(
         file_path=file_path,
         elaborate_programs=elaborate_programs,
         distribution_families=families.definitions if families is not None else (),
+        structures=structures.structures,
+        spellings=spellings,
     )
     lowerer = _QvrQiecCompanionLowerer()
-    lower_checked(
-        source,
-        lowerer,
-        source_version=source_version,
-        target_version=target_version,
-    )
-    return lowerer.result
+    try:
+        lower_checked(
+            source,
+            lowerer,
+            source_version=source_version,
+            target_version=target_version,
+        )
+    except QiecDiagnosticError as error:
+        located = expansion.locate(error)
+        if located is error:
+            raise
+        raise located from error
+    return lowerer.result.with_(generated_declarations=expansion.generated)
+
+
+def _checked_structure_layer(
+    module: surface.Module, module_name: str, file_path: str
+) -> StructureLayer:
+    """Encode a module's structure statements for its checked core.
+
+    The layer is read from the module as written, before the meta phase,
+    with its latent-weight heads expanded, which is the module the
+    ordinary compiler builds the runtime from.
+
+    Parameters
+    ----------
+    module : surface.Module
+        The parsed module.
+    module_name : str
+        The name identities derive from.
+    file_path : str
+        The path recorded on diagnostics.
+
+    Returns
+    -------
+    StructureLayer
+        The module's structure declarations.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        With code ``qiec-structure`` if a statement holds a value no
+        structure term represents, or code ``qiec-program`` if a latent
+        weight head does not expand.
+    """
+    try:
+        expanded = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
+    except LatentWeightsError as error:
+        raise QiecDiagnosticError(
+            str(error),
+            code="qiec-program",
+            file=file_path,
+            line=error.line,
+            column=error.col,
+        ) from error
+    try:
+        return structure_layer(expanded, module_name=module_name)
+    except StructureEncodingError as error:
+        raise QiecDiagnosticError(
+            str(error), code="qiec-structure", file=file_path, line=1, column=1
+        ) from error
 
 
 def _check_named_law_calls(
     syntax: surface.Module, families: Container[str], file_path: str
 ) -> None:
-    """Refuse names outside the family catalog before specialized consumers run."""
-    pending: list[HeldValue] = [syntax]
+    """Refuse names outside the family catalog before specialized consumers run.
+
+    Only the module's code is checked: in a test body a call with named
+    arguments runs a computation of the module, which is not a law call.
+    """
+    pending: list[HeldValue] = list(syntax.statements)
     while pending:
         node = pending.pop()
         if isinstance(node, surface.LetExprCall) and node.arg_names:
@@ -1436,7 +1698,13 @@ class _DidacticGadtProjection:
         -------
         DidacticFamily
             The family, created on first request and reused after, so one sort projects to one family.
+            Every shape sort projects to the one rank-polymorphic shape family:
+            a shape's rank is a refinement QIEC checks itself (a binder of any
+            rank admits a shape of rank ``k``), which a first-order signature
+            has no subsorting to express.
         """
+        if isinstance(sort, ShapeSort):
+            sort = ShapeSort(rank=None)
         existing = self._sorts.get(sort)
         if existing is not None:
             return existing
@@ -1548,6 +1816,23 @@ class _DidacticGadtProjection:
                 self._static_term(type_.left, scope),
                 self._static_term(type_.right, scope),
             )
+        if isinstance(type_, RecordType | VariantType):
+            category = (
+                "record_type" if isinstance(type_, RecordType) else "variant_type"
+            )
+            fields = type_.row.fields
+            inputs = tuple(self.type_codes() for _ in fields)
+            arguments = tuple(self._type_term(field.type, scope) for field in fields)
+            if type_.row.tail is not None:
+                inputs = (*inputs, self.type_codes())
+                arguments = (*arguments, scope[type_.row.tail.name])
+            operation = self._code_operation(
+                category,
+                (tuple(field.label for field in fields), type_.row.tail is not None),
+                inputs,
+                self.type_codes(),
+            )
+            return operation(*arguments)
         raise GADTDeclarationError(f"unsupported QIEC type projection: {type_!r}")
 
     def _static_sort(self, kind: Kind | IndexSort) -> DidacticSortExpr:
@@ -1722,6 +2007,10 @@ class _Elaborator(
     _ProgramElaboration,
     _DeductionElaboration,
     _StructuralElaboration,
+    _PatternElaboration,
+    _AxisElaboration,
+    _RowElaboration,
+    _HoleElaboration,
 ):
     """Lower one parsed source to a checked kernel module.
 
@@ -1743,18 +2032,45 @@ class _Elaborator(
         self.index_sorts: dict[str, UserIndexSort] = {}
         self.families: dict[str, FamilyDecl] = {}
         self.constructors: dict[str, ConstructorDecl] = {}
+        # Each family's lowered constructors with their written names, and
+        # the families whose constructors are being lowered.
+        self._family_constructors: dict[
+            str, tuple[tuple[str, ConstructorDecl], ...]
+        ] = {}
+        self._declaring_families: set[str] = set()
+        # For each constructor whose fields bind variables, the variable
+        # constructors each field binds, read by binder patterns.
+        self.constructor_bindings: dict[
+            ConstructorId, tuple[tuple[ConstructorId, ...], ...]
+        ] = {}
+        self._synonym_table: dict[str, surface.QiecPatternSynonymDecl] | None = None
         self.effects: dict[str, EffectDef] = {}
         self.instances: dict[str, NamedEffectInstance] = {}
         self.handlers: dict[str, HandlerDef] = {}
         self.scoped_operations: dict[
             str, tuple[ScopedOperation, ScopedHandlerElaboration]
         ] = {}
+        self.higher_order: list[
+            tuple[surface.QiecScopedOperationDecl, HigherOrderElaboration]
+        ] = []
         self.computation_signatures: dict[str, ComputationSignature] = {}
         self._deduction_guard_bodies: dict[str, NamedComputation] = {}
+        self._prechecked: dict[str, NamedComputation] = (
+            {
+                computation.name: computation
+                for computation in source.prechecked.computations
+            }
+            if source.prechecked is not None
+            else {}
+        )
         self.entries: list[ProgramEntry] = []
         self.closed_interpretations: list[ClosedInterpretationBinding] = []
         self.packed_interpretations: list[PackedBooleanInterpretationBinding] = []
         self._lambda_macros: dict[str, surface.LetExprLambda] = {}
+        # The lambda environment and number of value bindings at each definition.
+        self._lambda_macro_scopes: dict[
+            int, tuple[dict[str, surface.LetExprLambda], int]
+        ] = {}
         # Numbers the locals a lowering introduces to share a value, so
         # each such binder is unique across the module.
         self._shared_serial = 0
@@ -1764,9 +2080,11 @@ class _Elaborator(
         self._program_morphisms: dict[str, surface.MorphismDecl] = {}
         self._program_lets: dict[str, surface.Expr] = {}
         self._program_declarations: dict[str, surface.ProgramDecl] = {}
-        # Types fixed for free names of the program being elaborated: a
-        # scan cell specialized to its scanning program reads each name
-        # that program binds before the scan at that binding's type.
+        self._site_ties: SiteTies | None = None
+        # Types fixed for input labels of the program being elaborated: a
+        # scan cell specialized to its scanning program reads each label
+        # its apply step binds to one of that program's bindings at that
+        # binding's type.
         self._pinned_types: dict[str, TypeExpr] = {}
         # The rows of marginalized chains' cells being elaborated, by
         # program name: the latent each row binds to its block's weighted
@@ -1787,6 +2105,45 @@ class _Elaborator(
         self._weighted_totals: list[
             tuple[surface.QiecWeightedTotal, tuple[ComputationId, ComputationId]]
         ] = []
+        self._init_rows()
+        self._init_axes()
+
+    def declare_data_layer(self) -> None:
+        """Declare every family, constructor, effect, and instance of the source.
+
+        This is the declaration prefix of `elaborate`: index sorts,
+        families and their constructors, effects and instances, and the
+        families declarations generate, such as a deduction's item family
+        and a signature's sort families. No computation body is read, so
+        the meta phase can describe generated families before the
+        declarations it generates exist.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a declaration is rejected.
+        """
+        self._declare_index_sorts()
+        self._declare_family_headers()
+        self._declare_type_holes()
+        self._declare_effect_headers()
+        # Instances need only their interface's header, and an operation of
+        # a higher-order interface may take a computation that performs on
+        # one, so instances come before operations.
+        self._declare_instances()
+        self._declare_effect_operations()
+        # A signature's sort families are ordinary families: a user family's
+        # constructor may take a field of a sort, so they are declared first.
+        self._declare_structural_declarations()
+        self._declare_constructors()
+        self._validate_indexed_language()
+        self._declare_program_instances()
+        self._build_registry()
+        term_guards = self._uses_deduction_item_guards()
+        if not term_guards:
+            self._declare_deduction_guard_operations()
+        self._declare_deduction_declarations(defer_guards=term_guards)
+        self._declare_structural_signatures()
 
     def elaborate(self) -> QiecModule:
         """Run every pass and return the checked kernel module.
@@ -1809,22 +2166,9 @@ class _Elaborator(
         QiecDiagnosticError
             If any pass rejects the source.
         """
-        self._declare_index_sorts()
-        self._declare_family_headers()
-        self._declare_effect_headers()
-        self._declare_effect_operations()
-        self._declare_constructors()
-        self._declare_structural_declarations()
-        self._validate_indexed_language()
-        self._declare_instances()
-        self._declare_program_instances()
-        self._build_registry()
-        term_guards = self._uses_deduction_item_guards()
-        if not term_guards:
-            self._declare_deduction_guard_operations()
-        self._declare_deduction_declarations(defer_guards=term_guards)
-        self._declare_structural_signatures()
+        self.declare_data_layer()
         scoped_interpretations = declare_scoped_types(self)
+        self._declare_records()
         self._declare_computation_signatures()
         interpretations = declare_interpretations(self, scoped_interpretations)
         relation_routes = declare_relation_scores(self)
@@ -1852,19 +2196,81 @@ class _Elaborator(
         check_packed_boolean_bodies(self, bodies, boolean_operations)
         self._check_computed_rule_weight_bodies(bodies)
         self._check_weighted_total_operators(bodies)
-        return QiecModule(
-            module=self.source.module_name,
-            source_protocol=QVR_SOURCE_VERSION,
-            distribution_families=self.source.distribution_families,
-            index_sorts=tuple(self.index_sorts.values()),
-            families=tuple(self.families.values()),
-            constructors=tuple(self.constructors.values()),
-            effects=tuple(self.effects.values()),
-            instances=tuple(self.instances.values()),
-            handlers=tuple(self.handlers.values()),
-            computations=bodies,
-            entries=tuple(self.entries),
+        return self._elaborate_higher_order(
+            QiecModule(
+                module=self.source.module_name,
+                source_protocol=QVR_SOURCE_VERSION,
+                distribution_families=self.source.distribution_families,
+                index_sorts=tuple(self.index_sorts.values()),
+                families=tuple(self.families.values()),
+                constructors=tuple(self.constructors.values()),
+                effects=tuple(self.effects.values()),
+                instances=tuple(self.instances.values()),
+                handlers=tuple(self.handlers.values()),
+                computations=bodies,
+                entries=tuple(self.entries),
+                structures=self.source.structures,
+            )
         )
+
+    def _elaborated_later(
+        self, actual: ComputationType, declared: ComputationType
+    ) -> bool:
+        """Whether a body's row is checked only once higher-order requests are elaborated.
+
+        An elaboration introduces effects at each request it replaces, and a
+        handler the body installs may answer them; so when either row names
+        an elaborated instance, the body is held to its declared row in the
+        elaborated module rather than here.
+
+        Parameters
+        ----------
+        actual : ComputationType
+            The body's inferred type.
+        declared : ComputationType
+            The declared type.
+
+        Returns
+        -------
+        bool
+            True when either row names an instance with a higher-order
+            elaborator.
+        """
+        elaborated = {elaboration.instance for _, elaboration in self.higher_order}
+        return any(
+            row.contains(instance)
+            for row in (actual.effects, declared.effects)
+            for instance in elaborated
+        )
+
+    def _elaborate_higher_order(self, module: QiecModule) -> QiecModule:
+        """Elaborate the requests to every instance with a higher-order elaborator.
+
+        Parameters
+        ----------
+        module : QiecModule
+            The lowered module, whose bodies may request higher-order
+            operations.
+
+        Returns
+        -------
+        QiecModule
+            The module with each such request replaced by its elaboration.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the elaboration fails, located at the elaborating
+            declaration.
+        """
+        if not self.higher_order:
+            return module
+        try:
+            return elaborate_higher_order(
+                module, tuple(elaboration for _, elaboration in self.higher_order)
+            )
+        except KernelError as error:
+            self._fail(self.higher_order[0][0], str(error), code="qiec-elaboration")
 
     def _validate_indexed_language(self) -> None:
         """Check the QVR GADT projection through Didactic's public language API."""
@@ -2005,6 +2411,13 @@ class _Elaborator(
     def _declare_constructors(self) -> None:
         """Lower every constructor against the family that declares it.
 
+        A family's constructors are lowered when a tensor axis first ranges
+        over the family, or else in source order, so a field may index a
+        tensor by a finite family or record declared anywhere in the
+        source. Constructors keep their source-order names either way: the
+        first constructor of a name is known by it, a later one by its
+        family's name and its own.
+
         Raises
         ------
         QiecDiagnosticError
@@ -2014,62 +2427,93 @@ class _Elaborator(
             tuple[surface.QiecFamilyDecl, ...], self._items(surface.QiecFamilyDecl)
         )
         for declaration in declarations:
-            family = self.families[declaration.name]
-            family_scope = family.parameters
-            family_binder_names = {
-                binder.name for binder in (*family.parameters, *family.indices)
-            }
-            for position, authored in enumerate(declaration.constructors):
-                if authored.name in self.constructors:
+            self._declare_family_constructors(declaration)
+        for declaration in declarations:
+            for name, constructor in self._family_constructors[declaration.name]:
+                key = name
+                if key in self.constructors:
+                    key = f"{declaration.name}.{name}"
+                self.constructors[key] = constructor
+
+    def _declare_family_constructors(self, declaration: surface.QiecFamilyDecl) -> None:
+        """Lower one family's constructors, once.
+
+        Parameters
+        ----------
+        declaration : surface.QiecFamilyDecl
+            The family.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a constructor is duplicated, does not return its family,
+            or shadows a family binder.
+        """
+        if declaration.name in self._family_constructors:
+            return
+        self._declaring_families.add(declaration.name)
+        declared: list[tuple[str, ConstructorDecl]] = []
+        family = self.families[declaration.name]
+        family_scope = family.parameters
+        family_binder_names = {
+            binder.name for binder in (*family.parameters, *family.indices)
+        }
+        seen: set[str] = set()
+        for position, authored in enumerate(declaration.constructors):
+            if authored.name in seen:
+                self._fail(
+                    authored,
+                    f"duplicate constructor name {authored.name!r} in family "
+                    f"{declaration.name!r}",
+                    code="qiec-index",
+                )
+            seen.add(authored.name)
+            for binder in authored.binders:
+                if binder.name in family_binder_names:
                     self._fail(
-                        authored,
-                        f"duplicate constructor name {authored.name!r}",
+                        binder,
+                        f"constructor {authored.name!r} shadows family binder "
+                        f"{binder.name!r}",
                         code="qiec-index",
                     )
-                for binder in authored.binders:
-                    if binder.name in family_binder_names:
-                        self._fail(
-                            binder,
-                            f"constructor {authored.name!r} shadows family binder "
-                            f"{binder.name!r}",
-                            code="qiec-index",
-                        )
-                telescope = self._lower_telescope(authored.binders)
-                scope = (*family_scope, *telescope)
-                fields = tuple(
-                    FieldDef(
-                        name=f"arg{field_position}", type=self._lower_type(item, scope)
-                    )
-                    for field_position, item in enumerate(authored.arguments)
+            telescope = self._lower_telescope(authored.binders)
+            scope = (*family_scope, *telescope)
+            fields = tuple(
+                FieldDef(
+                    name=f"arg{field_position}", type=self._lower_type(item, scope)
                 )
-                result = self._lower_type(authored.result, scope)
-                if not isinstance(result, TypeApplication) or (
-                    result.constructor != family.type_constructor
-                ):
-                    self._fail(
-                        authored.result,
-                        f"constructor {authored.name!r} must return {family.name!r}",
-                        code="qiec-index",
-                    )
-                parameter_count = len(family.parameters)
-                expected_parameters = tuple(
-                    self._binder_variable(binder) for binder in family.parameters
+                for field_position, item in enumerate(authored.arguments)
+            )
+            result = self._lower_type(authored.result, scope)
+            if not isinstance(result, TypeApplication) or (
+                result.constructor != family.type_constructor
+            ):
+                self._fail(
+                    authored.result,
+                    f"constructor {authored.name!r} must return {family.name!r}",
+                    code="qiec-index",
                 )
-                if result.arguments[:parameter_count] != expected_parameters:
-                    self._fail(
-                        authored.result,
-                        "GADT constructor results must preserve family parameters",
-                        code="qiec-index",
-                    )
-                constructor = ConstructorDecl(
-                    id=family.constructors[position],
-                    family=family.id,
-                    name=authored.name,
-                    telescope=telescope,
-                    fields=fields,
-                    result_indices=result.arguments[parameter_count:],
+            parameter_count = len(family.parameters)
+            expected_parameters = tuple(
+                self._binder_variable(binder) for binder in family.parameters
+            )
+            if result.arguments[:parameter_count] != expected_parameters:
+                self._fail(
+                    authored.result,
+                    "GADT constructor results must preserve family parameters",
+                    code="qiec-index",
                 )
-                self.constructors[authored.name] = constructor
+            constructor = ConstructorDecl(
+                id=family.constructors[position],
+                family=family.id,
+                name=authored.name,
+                telescope=telescope,
+                fields=fields,
+                result_indices=result.arguments[parameter_count:],
+            )
+            declared.append((authored.name, constructor))
+        self._family_constructors[declaration.name] = tuple(declared)
+        self._declaring_families.discard(declaration.name)
 
     def _declare_effect_headers(self) -> None:
         """Collect each effect's name and static telescope.
@@ -2465,7 +2909,13 @@ class _Elaborator(
                 self._fail_kernel(
                     family_nodes[family.name], error, fallback="qiec-index"
                 )
-        for constructor in self.constructors.values():
+        # A field indexing a tensor by a finite family is checked against
+        # that family's constructors, so they are registered first; a
+        # family whose fields index tensors by itself was refused when its
+        # constructors were lowered.
+        for constructor in registration_order(
+            self.families.values(), self.constructors.values()
+        ):
             try:
                 self.registry.register_constructor(constructor)
             except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
@@ -2755,6 +3205,20 @@ class _Elaborator(
                     "scoped elaborator has a different nominal effect application",
                     code=code,
                 )
+            if not declaration.body_effects:
+                reason = elaborator_obstacle(handler)
+                if reason is not None:
+                    self._fail(declaration, reason, code="qiec-elaboration")
+                self.higher_order.append(
+                    (
+                        declaration,
+                        HigherOrderElaboration(
+                            instance=selected.entry.instance, handler=handler.id
+                        ),
+                    )
+                )
+                self.registry.elaborated[selected.entry.instance] = handler.introduced
+                continue
             entries: list[RowEntry] = []
             for instance_name in declaration.body_effects:
                 instance = self.instances.get(instance_name)
@@ -2798,7 +3262,7 @@ class _Elaborator(
             for deduction in deductions
             for name in deduction_guard_names(deduction)
         )
-        item_types = {f"{deduction.name}__Item" for deduction in deductions}
+        item_types = {member_name(deduction.name, "Item") for deduction in deductions}
         return any(
             (
                 isinstance(parameter.type_expr, surface.QiecTypeName)
@@ -2882,6 +3346,7 @@ class _Elaborator(
             if declaration.name in self._deduction_guard_bodies:
                 continue
             telescope = self._lower_telescope(declaration.binders)
+            self._arrow_row_path = ("computations", declaration.name, "effects")
             parameters = tuple(
                 self._lower_type(parameter.type_expr, telescope)
                 for parameter in declaration.parameters
@@ -2900,12 +3365,55 @@ class _Elaborator(
                     declaration.effects,
                     ("computations", declaration.name, "effects"),
                 ),
+                predicates=self._lower_row_predicates(declaration.binders, telescope),
             )
             try:
                 self.registry.register_computation(signature)
             except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
                 self._fail_kernel(declaration, error, fallback="qiec-route")
             self.computation_signatures[declaration.name] = signature
+
+    def _adopt_generated_families(
+        self, computation: NamedComputation, declaration: surface.QiecComputationDecl
+    ) -> None:
+        """Declare the generated families a reused prechecked body refers to.
+
+        Lowering a body may generate families, such as the selector of a
+        match. A body reused from the prechecked module was not lowered
+        here, so the families it refers to that this module has not
+        declared are taken from the prechecked module.
+
+        Parameters
+        ----------
+        computation : NamedComputation
+            The reused computation.
+        declaration : surface.QiecComputationDecl
+            Its declaration, blamed if the kernel rejects a family.
+        """
+        source = self.source.prechecked
+        if source is None:
+            return
+        constructors = {item.id: item for item in source.constructors}
+        families = {item.id: item for item in source.families}
+        pending: list[object] = [computation.body]
+        while pending:
+            node = pending.pop()
+            if isinstance(node, ConstructorId):
+                constructor = constructors.get(node)
+                if constructor is None or constructor.family in self.registry.families:
+                    continue
+                family = families[constructor.family]
+                self._register_generated(
+                    family,
+                    tuple(constructors[identity] for identity in family.constructors),
+                    declaration,
+                )
+            elif isinstance(node, tuple):
+                pending.extend(node)
+            elif isinstance(node, QiecModel):
+                pending.extend(
+                    getattr(node, name) for name in type(node).__field_specs__
+                )
 
     def _declare_computations(
         self, *, only: frozenset[str] | None = None
@@ -2941,80 +3449,146 @@ class _Elaborator(
             if cached is not None:
                 computations.append(cached)
                 continue
-            telescope = self._lower_telescope(declaration.binders)
-            parameter_names: set[str] = set()
-            static_names = {binder.name for binder in telescope}
-            for parameter in declaration.parameters:
-                if parameter.name in parameter_names:
-                    self._fail(
-                        parameter,
-                        f"duplicate parameter {parameter.name!r} in computation "
-                        f"{declaration.name!r}",
-                    )
-                if parameter.name in static_names:
-                    self._fail(
-                        parameter,
-                        f"computation {declaration.name!r} reuses static name "
-                        f"{parameter.name!r} as a parameter",
-                    )
-                parameter_names.add(parameter.name)
-            parameters = tuple(
-                Local(
-                    name=parameter.name,
-                    type=self._lower_type(parameter.type_expr, telescope),
-                )
-                for parameter in declaration.parameters
-            )
-            context = CheckContext(locals=parameters)
-            path = ("computations", declaration.name, "body")
-            self._expected_result = self._lower_type(declaration.result_type, telescope)
-            body = self._lower_computation(declaration.body, telescope, context, path)
-            self._expected_result = None
-            computation = NamedComputation(
-                id=ComputationId.derive(
-                    self.source.module_name,
-                    "computation",
+            prechecked = self._prechecked.get(declaration.name)
+            if prechecked is not None and prechecked.origin.with_(
+                file=self.source.file_path
+            ) == self._origin(
+                declaration, ("computations", declaration.name), "computation"
+            ):
+                self._adopt_generated_families(prechecked, declaration)
+                computations.append(prechecked)
+                continue
+            if self._is_generic(declaration):
+                continue
+            computations.append(
+                self._lower_declared_computation(
+                    declaration,
                     declaration.name,
-                ),
-                name=declaration.name,
-                telescope=telescope,
-                parameters=parameters,
-                body=body,
-                type=ComputationType(
-                    effects=self._lower_row(
-                        declaration.effects,
-                        ("computations", declaration.name, "effects"),
-                    ),
-                    result=self._lower_type(declaration.result_type, telescope),
-                ),
-                origin=self._origin(
-                    declaration,
-                    ("computations", declaration.name),
-                    "computation",
-                ),
+                    self._lower_telescope(declaration.binders),
+                )
             )
-            try:
-                actual = infer_computation(body, self.registry, context)
-            except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
-                self._fail_kernel(declaration.body, error, fallback="qiec-kind")
-            if actual.result != computation.type.result:
+        return (*computations, *self._generic_computations())
+
+    def _lower_declared_computation(
+        self,
+        declaration: surface.QiecComputationDecl,
+        name: str,
+        telescope: Telescope,
+    ) -> NamedComputation:
+        """Lower one declared computation against its signature.
+
+        Parameters
+        ----------
+        declaration : surface.QiecComputationDecl
+            The declaration.
+        name : str
+            The computation's name: the declared one, or the name of an
+            instance of a computation generic over the labels of its rows.
+        telescope : Telescope
+            The static binders the computation keeps.
+
+        Returns
+        -------
+        NamedComputation
+            The checked computation.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the body fails to check, or its inferred type does not
+            conform to the declared one.
+        """
+        parameter_names: set[str] = set()
+        static_names = {binder.name for binder in telescope}
+        for parameter in declaration.parameters:
+            if parameter.name in parameter_names:
                 self._fail(
-                    declaration,
-                    f"computation body returns {render_static(actual.result)}, "
-                    f"expected {render_static(computation.type.result)}",
-                    code="qiec-kind",
+                    parameter,
+                    f"duplicate parameter {parameter.name!r} in computation "
+                    f"{declaration.name!r}",
                 )
-            if not computation_type_conforms(actual, computation.type):
+            if parameter.name in static_names:
                 self._fail(
-                    declaration,
-                    f"computation body has effect row "
-                    f"{render_row(actual.effects, self.registry.instance_names)}, "
-                    f"not declared row "
-                    f"{render_row(computation.type.effects, self.registry.instance_names)}",
-                    code="qiec-row",
+                    parameter,
+                    f"computation {declaration.name!r} reuses static name "
+                    f"{parameter.name!r} as a parameter",
                 )
-            computations.append(computation)
-        return tuple(computations)
+            parameter_names.add(parameter.name)
+        self._arrow_row_path = ("computations", name, "effects")
+        parameters = tuple(
+            Local(
+                name=parameter.name,
+                type=self._lower_type(parameter.type_expr, telescope),
+            )
+            for parameter in declaration.parameters
+        )
+        predicates = self._lower_row_predicates(declaration.binders, telescope)
+        result_type = self._lower_type(declaration.result_type, telescope)
+        context = CheckContext(locals=parameters).with_rows(
+            row_theory(
+                (*(parameter.type for parameter in parameters), result_type),
+                predicates,
+            )
+        )
+        path = ("computations", name, "body")
+        enclosing = self._expected_result
+        self._expected_result = result_type
+        try:
+            body = self._lower_computation_body(declaration, telescope, context, path)
+        finally:
+            self._expected_result = enclosing
+        computation = NamedComputation(
+            id=ComputationId.derive(
+                self.source.module_name,
+                "computation",
+                name,
+            ),
+            name=name,
+            telescope=telescope,
+            parameters=parameters,
+            body=body,
+            type=ComputationType(
+                effects=self._lower_row(
+                    declaration.effects,
+                    ("computations", name, "effects"),
+                ),
+                result=self._lower_type(declaration.result_type, telescope),
+            ),
+            origin=self._origin(
+                declaration,
+                ("computations", name),
+                "computation",
+            ),
+            predicates=predicates,
+        )
+        try:
+            body = tunnel_body(computation.type, parameters, body)
+        except KernelError as error:
+            self._fail_kernel(declaration.body, error, fallback="qiec-tunnel")
+        computation = computation.with_(body=body)
+        try:
+            actual = infer_computation(body, self.registry, context)
+        except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
+            self._fail_kernel(declaration.body, error, fallback="qiec-kind")
+        if actual.result != computation.type.result:
+            self._fail(
+                declaration,
+                f"computation body returns {render_static(actual.result)}, "
+                f"expected {render_static(computation.type.result)}",
+                code="qiec-kind",
+            )
+        if not computation_type_conforms(
+            actual, computation.type
+        ) and not self._elaborated_later(actual, computation.type):
+            self._fail(
+                declaration,
+                f"computation body has effect row "
+                f"{render_row(actual.effects, self.registry.instance_names)}, "
+                f"not declared row "
+                f"{render_row(computation.type.effects, self.registry.instance_names)}",
+                code="qiec-row",
+            )
+        return computation
 
     def _lower_telescope(
         self,
@@ -3042,6 +3616,8 @@ class _Elaborator(
         lowered: list[TelescopeBinder] = []
         seen: set[str] = set()
         for binder in binders:
+            if isinstance(binder, QiecRowPredicate):
+                continue
             name = cast(str, binder.name)
             if name in seen:
                 self._fail(
@@ -3054,6 +3630,8 @@ class _Elaborator(
                 kind = (
                     TYPE
                     if isinstance(binder.binder_kind, surface.QiecTypeKind)
+                    else DATA_ROW
+                    if isinstance(binder.binder_kind, QiecRowKind)
                     else EFFECT
                 )
                 lowered.append(TypeBinder(name=name, kind=kind, refinable=refinable))
@@ -3129,11 +3707,26 @@ class _Elaborator(
         QiecDiagnosticError
             If the type is malformed, or names an unknown constructor or an unbound variable.
         """
+        static_bindings = self._with_instance(static_bindings)
+        if isinstance(authored, QiecTypeHole):
+            return self._lower_type_hole(authored, scope, static_bindings)
+        tensor = self._lower_axis_type(authored, scope, static_bindings)
+        if tensor is not None:
+            return tensor
+        rows = self._lower_row_type(authored, scope, static_bindings)
+        if rows is not None:
+            return rows
         if isinstance(authored, surface.QiecTypeName):
             bound = (static_bindings or {}).get(authored.name)
             if bound is not None:
                 if isinstance(
-                    bound, TypeVariable | TypeApplication | FunctionType | EqualityType
+                    bound,
+                    TypeVariable
+                    | TypeApplication
+                    | FunctionType
+                    | EqualityType
+                    | RecordType
+                    | VariantType,
                 ):
                     return bound
                 self._fail(
@@ -3235,11 +3828,6 @@ class _Elaborator(
                     for item in authored.components
                 )
             )
-        if isinstance(authored, surface.QiecFunctionType):
-            return FunctionType(
-                parameter=self._lower_type(authored.parameter, scope, static_bindings),
-                result=self._lower_type(authored.result, scope, static_bindings),
-            )
         self._fail(authored, "unknown type expression", code="qiec-kind")
 
     def _effect(self, name: str) -> EffectDef | None:
@@ -3286,7 +3874,7 @@ class _Elaborator(
         ----------
         authored : surface.QiecTypeApplication
             The application, such as ``Sampleable[Real]`` or
-            ``Tensor[Real]([3])``.
+            ``Real[Fin 3]``.
         constructor : TypeConstructorRef
             The builtin constructor named.
         scope : Telescope
@@ -3371,6 +3959,7 @@ class _Elaborator(
         QiecDiagnosticError
             If the argument is of the wrong namespace for the binder, or is itself malformed.
         """
+        static_bindings = self._with_instance(static_bindings)
         if isinstance(authored, surface.QiecIndexLiteral):
             if not isinstance(binder, IndexBinder):
                 self._fail(
@@ -3380,6 +3969,8 @@ class _Elaborator(
                     code="qiec-kind",
                 )
             return self._lower_index(authored, binder.sort, scope, static_bindings)
+        if isinstance(binder, TypeBinder) and binder.kind == DATA_ROW:
+            return self._lower_row_argument(authored, scope, static_bindings)
         if isinstance(binder, TypeBinder):
             return self._lower_type(authored, scope, static_bindings)
         if isinstance(binder, IndexBinder):
@@ -3717,7 +4308,7 @@ class _Elaborator(
         except (ValueError, dx.ValidationError) as error:
             self._fail(authored, str(error), code="qiec-row")
 
-    def _lower_value(
+    def _lower_value_head(
         self,
         authored: surface.QiecValue,
         scope: Telescope,
@@ -3762,40 +4353,32 @@ class _Elaborator(
             form QIEC values do not admit.
         """
         if isinstance(authored, surface.QiecConstructorValue):
-            constructor = self.constructors.get(authored.constructor)
-            if constructor is None:
+            candidates = self._constructor_candidates(authored.constructor)
+            if not candidates:
                 self._fail(
                     authored,
                     f"unknown constructor {authored.constructor!r}",
                     code="qiec-index",
                 )
-            family = self.registry.families[constructor.family]
-            binders = (*family.parameters, *constructor.telescope)
-            if len(authored.static_arguments) != len(binders):
-                self._fail(
-                    authored,
-                    f"constructor {constructor.name!r} expects {len(binders)} "
-                    "static arguments",
-                    code="qiec-kind",
-                )
-            static_arguments = tuple(
-                self._lower_static_argument(argument, binder, scope, static_bindings)
-                for argument, binder in zip(
-                    authored.static_arguments, binders, strict=True
-                )
+            return self._lower_constructor_application(
+                authored,
+                authored.constructor,
+                candidates,
+                authored.static_arguments,
+                authored.fields,
+                scope,
+                context,
+                static_bindings,
+                path,
+                expected,
             )
-            return ConstructorValue(
-                constructor=constructor.id,
-                static_arguments=static_arguments,
-                fields=tuple(
-                    self._lower_value(
-                        value, scope, context, static_bindings, (*path, position)
-                    )
-                    for position, value in enumerate(authored.fields)
-                ),
-                result_type=self._lower_type(
-                    authored.result_type, scope, static_bindings
-                ),
+        if isinstance(authored, surface.QiecAnnotatedValue):
+            return self._lower_annotated_value(
+                authored, scope, context, static_bindings, path, expected
+            )
+        if isinstance(authored, LetExprHole):
+            return self._lower_hole_value(
+                authored, scope, context, static_bindings, path, expected
             )
         if isinstance(authored, surface.LetExprVar):
             local = next(
@@ -3807,6 +4390,38 @@ class _Elaborator(
                 None,
             )
             if local is None:
+                candidates, synonym = self._value_name_candidates(authored.name)
+                if candidates and synonym is not None:
+                    self._fail(
+                        authored,
+                        f"{authored.name!r} is both a constructor and a pattern "
+                        "synonym; rename the synonym",
+                        code="qiec-ambiguous",
+                    )
+                if candidates:
+                    return self._lower_constructor_application(
+                        authored,
+                        authored.name,
+                        candidates,
+                        None,
+                        (),
+                        scope,
+                        context,
+                        static_bindings,
+                        path,
+                        expected,
+                    )
+                if synonym is not None:
+                    return self._lower_synonym_value(
+                        authored,
+                        synonym,
+                        (),
+                        scope,
+                        context,
+                        static_bindings,
+                        path,
+                        expected,
+                    )
                 self._fail(authored, f"unbound local {authored.name!r}")
             return Var(local=local)
         if isinstance(authored, surface.LetExprLiteral):
@@ -3864,6 +4479,10 @@ class _Elaborator(
             element, shape = self._broadcast_element(
                 authored, authored.op, (left_type, right_type)
             )
+            if authored.op in ("==", "!=") and left_type == right_type == UNIT:
+                # Unit has one value, so its two operands, which are pure,
+                # are always equal.
+                return LiteralValue(value=authored.op == "==", type=BOOL)
             table = _BINARY_PRIMITIVES.get(authored.op)
             if table is None:
                 self._fail(
@@ -3929,6 +4548,18 @@ class _Elaborator(
                 result_type=cast(TypeExpr, components[position]),
             )
         if isinstance(authored, surface.LetExprCall):
+            candidates, synonym = self._value_name_candidates(authored.func)
+            if candidates or synonym is not None:
+                return self._lower_named_application(
+                    authored,
+                    candidates,
+                    synonym,
+                    scope,
+                    context,
+                    static_bindings,
+                    path,
+                    expected,
+                )
             if (
                 authored.func in self.distribution_families
                 and authored.func not in _BUILTIN_PRIMITIVES
@@ -4043,7 +4674,7 @@ class _Elaborator(
                 ):
                     self._fail(
                         authored,
-                        f"builtin {authored.func!r} takes one Tensor[Real] whose "
+                        f"builtin {authored.func!r} takes one Real tensor whose "
                         "last two axes have one extent",
                         code="qiec-primitive",
                     )
@@ -4052,7 +4683,7 @@ class _Elaborator(
                 if len(arguments) != 1 or tensor_shape(types[0]) is None:
                     self._fail(
                         authored,
-                        f"builtin {authored.func!r} takes one Tensor[Real]",
+                        f"builtin {authored.func!r} takes one Real tensor",
                         code="qiec-primitive",
                     )
                 return Rowwise(
@@ -4105,8 +4736,12 @@ class _Elaborator(
         self,
         authored: surface.LetExprCall,
         position: int,
+        parameters: int = 1,
     ) -> surface.LetExprLambda:
         """Resolve one inline or locally named lambda argument.
+
+        A constructor, or a constructor applied to some of its fields,
+        stands for the lambda applying it to the rest.
 
         Parameters
         ----------
@@ -4114,11 +4749,14 @@ class _Elaborator(
             Source application, retained for diagnostics.
         position : int
             Zero-based argument position containing the lambda.
+        parameters : int
+            How many curried parameters the lambda takes.
 
         Returns
         -------
         surface.LetExprLambda
-            Inline lambda or the body of a resolved local lambda binding.
+            Inline lambda, the body of a resolved local lambda binding, or
+            the eta-expansion of a constructor.
         """
         if position >= len(authored.args):
             self._fail(
@@ -4133,36 +4771,13 @@ class _Elaborator(
             macro = self._lambda_macros.get(argument.name)
             if macro is not None:
                 return macro
+        expanded = self._constructor_lambda(argument, parameters)
+        if expanded is not None:
+            return expanded
         self._fail(
             argument,
             f"argument {position + 1} of {authored.func!r} must be a lambda",
             code="qiec-primitive",
-        )
-
-    def _indexed_collection_item(
-        self,
-        source: surface.LetExprNode,
-        index: surface.LetExprNode,
-    ) -> surface.LetExprIndex:
-        """Build the source expression selecting one leading-axis item.
-
-        Parameters
-        ----------
-        source : surface.LetExprNode
-            Source collection expression.
-        index : surface.LetExprNode
-            Leading-axis index expression.
-
-        Returns
-        -------
-        surface.LetExprIndex
-            Selection preserving the source expression location.
-        """
-        return surface.LetExprIndex(
-            array=source,
-            indices=(index,),
-            line=getattr(source, "line", 0),
-            col=getattr(source, "col", 0),
         )
 
     def _fresh_collection_index(
@@ -4337,13 +4952,16 @@ class _Elaborator(
                 name=shared.name, line=authored.line, col=authored.col
             )
         index = Local(name=self._fresh_collection_index(outer, path), type=INT)
-        indexed = self._indexed_collection_item(
+        indexed = self._collection_item(
             source_expr,
+            source_type,
             surface.LetExprVar(
                 name=index.name,
                 line=authored.line,
                 col=authored.col,
             ),
+            Var(local=index),
+            outer,
         )
         body_expr = substitute_let_expr(function.body, {function.param: indexed})
         body_context = outer.extend(index)
@@ -4549,7 +5167,7 @@ class _Elaborator(
                 "fold requires a statically known leading extent",
                 code="qiec-primitive",
             )
-        accumulator = self._collection_lambda(authored, 2)
+        accumulator = self._collection_lambda(authored, 2, parameters=2)
         if not isinstance(accumulator.body, surface.LetExprLambda):
             self._fail(
                 accumulator.body,
@@ -4610,14 +5228,17 @@ class _Elaborator(
         item_type: TypeExpr | None = None
         result: Value | None = None
         for position in range(count):
-            item_expr = self._indexed_collection_item(
+            item_expr = self._collection_item(
                 source_expr,
+                source_type,
                 surface.LetExprLiteral(
                     value=float(position),
                     integral=True,
                     line=authored.line,
                     col=authored.col,
                 ),
+                LiteralValue(value=position, type=INT),
+                base,
             )
             item = self._lower_value(
                 item_expr, scope, base, static_bindings, (*path, "items", position)
@@ -4752,7 +5373,7 @@ class _Elaborator(
         Returns
         -------
         TensorValue
-            The tensor, typed ``Tensor[E]([n, ...])`` with ``n`` the
+            The tensor, typed ``E[Fin n, Fin ...]`` with ``n`` the
             entry count.
 
         Raises
@@ -5605,7 +6226,7 @@ class _Elaborator(
                 if index_shape is None or index_shape[0] != INT:
                     self._fail(
                         index,
-                        f"a tensor is indexed by an Int or a Tensor[Int], not "
+                        f"a tensor is indexed by an Int or an Int tensor, not "
                         f"{self._render(index_type)}",
                         code="qiec-primitive",
                     )
@@ -5794,7 +6415,7 @@ class _Elaborator(
         argument_type: TypeExpr,
         ranks: tuple[int, ...] | None = None,
     ) -> tuple[IndexTerm, ...]:
-        """The dimensions of a ``Tensor[Real]`` argument of a tensor builtin.
+        """The dimensions of a ``Real`` tensor argument of a tensor builtin.
 
         Parameters
         ----------
@@ -5823,7 +6444,7 @@ class _Elaborator(
         if split is None or split[0] != REAL:
             self._fail(
                 source,
-                f"{authored.func} takes a Tensor[Real] at argument {position + 1}, "
+                f"{authored.func} takes a Real tensor at argument {position + 1}, "
                 f"not {self._render(argument_type)}",
                 code="qiec-primitive",
             )
@@ -6393,7 +7014,7 @@ class _Elaborator(
         ------
         QiecDiagnosticError
             If the tensor has fewer axes than indices, an index is
-            neither an ``Int`` nor a ``Tensor[Int]``, or the index
+            neither an ``Int`` nor an ``Int`` tensor, or the index
             tensors differ in shape.
         """
         try:
@@ -6666,7 +7287,7 @@ class _Elaborator(
         """
         return render_static(type_)
 
-    def _lower_computation(
+    def _lower_computation_head(
         self,
         authored: surface.QiecComputation,
         scope: Telescope,
@@ -6936,6 +7557,10 @@ class _Elaborator(
             )
         if isinstance(authored, surface.QiecCaseComputation):
             return self._lower_case(authored, scope, context, path, static_bindings)
+        if isinstance(authored, surface.QiecPatternBinding | surface.QiecPatternBind):
+            return self._lower_pattern_let(
+                authored, scope, context, path, static_bindings
+            )
         if isinstance(authored, surface.QiecIfComputation):
             condition = self._lower_value(
                 authored.condition,
@@ -6977,15 +7602,18 @@ class _Elaborator(
                 )
             return If(condition=condition, then=then, otherwise=otherwise)
         if isinstance(authored, surface.QiecPureBinding):
-            if isinstance(authored.value, surface.LetExprLambda):
+            binding_value = authored.value
+            if isinstance(binding_value, surface.LetExprLambda):
                 if authored.binder.type_expr is not None:
                     self._fail(
                         authored.binder,
                         "a lambda macro cannot carry a first-order value type",
                         code="qiec-primitive",
                     )
-                previous = self._lambda_macros.get(authored.binder.name)
-                self._lambda_macros[authored.binder.name] = authored.value
+                previous = self._lambda_macros
+                key = id(binding_value)
+                self._lambda_macro_scopes[key] = (previous, len(context.locals))
+                self._lambda_macros = {**previous, authored.binder.name: binding_value}
                 try:
                     return self._lower_computation(
                         authored.then,
@@ -6995,10 +7623,8 @@ class _Elaborator(
                         static_bindings,
                     )
                 finally:
-                    if previous is None:
-                        del self._lambda_macros[authored.binder.name]
-                    else:
-                        self._lambda_macros[authored.binder.name] = previous
+                    self._lambda_macros = previous
+                    del self._lambda_macro_scopes[key]
             # A pure binding is a bind of a returned value. The core has
             # one sequencing form, and keeping it that way means every
             # later pass sees one shape rather than two that behave the
@@ -7298,6 +7924,11 @@ class _Elaborator(
         """
         if authored.callee == "traverse":
             return self._lower_traverse(authored, scope, context, path, static_bindings)
+        owned = self._lower_call_with_functions(
+            authored, scope, context, path, static_bindings
+        )
+        if owned is not None:
+            return owned
         signature = self.computation_signatures.get(authored.callee)
         if signature is None and authored.callee in _CONTEXTUAL_LIFTS:
             return self._lower_contextual_rule(
@@ -7433,6 +8064,20 @@ class _Elaborator(
             ),
         )
 
+    @contextmanager
+    def _lambda_definition_scope(
+        self, function: surface.LetExprLambda
+    ) -> Iterator[None]:
+        """Resolve a macro body in the lambda environment of its definition."""
+        previous = self._lambda_macros
+        captured = self._lambda_macro_scopes.get(id(function))
+        if captured is not None:
+            self._lambda_macros = captured[0]
+        try:
+            yield
+        finally:
+            self._lambda_macros = previous
+
     def _lower_traverse(
         self,
         authored: surface.QiecCallComputation,
@@ -7514,10 +8159,30 @@ class _Elaborator(
             function = function_arg
         elif isinstance(function_arg, surface.LetExprVar):
             function = self._lambda_macros.get(function_arg.name)
+            if function is None and (
+                self._function_value(function_arg.name, context) is not None
+                or function_arg.name in self.computation_signatures
+            ):
+                item = self._fresh_anf_name("item", context)
+                function = surface.LetExprLambda(
+                    param=item,
+                    body=surface.LetExprCall(
+                        func=function_arg.name,
+                        args=(
+                            surface.LetExprVar(
+                                name=item, line=function_arg.line, col=function_arg.col
+                            ),
+                        ),
+                        line=function_arg.line,
+                        col=function_arg.col,
+                    ),
+                    line=function_arg.line,
+                    col=function_arg.col,
+                )
             if function is None:
                 self._fail(
                     function_arg,
-                    f"unknown lambda macro {function_arg.name!r}",
+                    f"{function_arg.name!r} is neither a lambda nor a function",
                     code="qiec-primitive",
                 )
         else:
@@ -7550,14 +8215,17 @@ class _Elaborator(
             )
         occupied = {local.name for local in context.locals}
         for position in range(count):
-            item = self._indexed_collection_item(
+            item = self._collection_item(
                 source_expr,
+                source_type,
                 surface.LetExprLiteral(
                     value=float(position),
                     integral=True,
                     line=authored.line,
                     col=authored.col,
                 ),
+                LiteralValue(value=position, type=INT),
+                context,
             )
             applied = substitute_let_expr(function.body, {function.param: item})
             assert isinstance(applied, surface.LetExprCall)
@@ -7579,13 +8247,14 @@ class _Elaborator(
                     line=applied.line,
                     col=applied.col,
                 )
-            call = self._lower_computation(
-                call_surface,
-                scope,
-                context,
-                (*path, "items", position),
-                static_bindings,
-            )
+            with self._lambda_definition_scope(function):
+                call = self._lower_computation(
+                    call_surface,
+                    scope,
+                    context,
+                    (*path, "items", position),
+                    static_bindings,
+                )
             try:
                 inferred = infer_computation(call, self.registry, context)
             except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
@@ -7625,194 +8294,6 @@ class _Elaborator(
         if shared is not None:
             body = Bind(binder=shared, first=Return(value=source), then=body)
         return body
-
-    def _lower_case(
-        self,
-        authored: surface.QiecCaseComputation,
-        scope: Telescope,
-        context: CheckContext,
-        path: tuple[str | int, ...],
-        static_bindings: Mapping[str, StaticArgument] | None = None,
-    ) -> Case:
-        """Lower a case analysis, refining each branch.
-
-        Each branch gets its own static scope, whose identity derives
-        from the path, so two branches' skolems can never be confused and
-        a type mentioning one cannot escape its branch.
-
-        Parameters
-        ----------
-        authored : surface.QiecCaseComputation
-            The authored case.
-        scope : Telescope
-            Static binders in scope.
-        context : CheckContext
-            Value bindings in scope.
-        path : tuple[str | int, ...]
-            Structural path, entering each branch's scope identity.
-        static_bindings : Mapping[str, StaticArgument] or None
-            Bindings from an enclosing case refinement.
-
-        Returns
-        -------
-        Case
-            The lowered case.
-
-        Raises
-        ------
-        QiecDiagnosticError
-            If the scrutinee is not an indexed family, a branch names an unknown constructor, coverage is incomplete, or a branch body fails to check.
-        """
-        scrutinee = self._lower_value(
-            authored.scrutinee, scope, context, static_bindings, (*path, "scrutinee")
-        )
-        try:
-            scrutinee_type = infer_value(scrutinee, self.registry, context)
-        except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
-            self._fail_kernel(authored.scrutinee, error, fallback="qiec-index")
-        if not isinstance(scrutinee_type, TypeApplication):
-            self._fail(
-                authored.scrutinee,
-                "case scrutinee is not an indexed-family value",
-                code="qiec-index",
-            )
-        try:
-            family = self.registry.family_for_type(scrutinee_type)
-        except KernelError as error:
-            self._fail(authored.scrutinee, str(error), code="qiec-index")
-        motive_indices = self._lower_telescope(authored.motive.indices, refinable=True)
-        motive_bindings = dict(static_bindings or {})
-        for binder in motive_indices:
-            motive_bindings.pop(binder.name, None)
-        motive = CaseMotive(
-            indices=motive_indices,
-            result_type=self._lower_type(
-                authored.motive.result_type,
-                (*scope, *motive_indices),
-                motive_bindings,
-            ),
-        )
-        parameter_count = len(family.parameters)
-        actual_parameters = scrutinee_type.arguments[:parameter_count]
-        parameter_substitution = instantiate_telescope(
-            family.parameters, actual_parameters
-        )
-        branches: list[CaseBranch] = []
-        for position, authored_branch in enumerate(authored.branches):
-            constructor = self.constructors.get(authored_branch.constructor)
-            if constructor is None or constructor.family != family.id:
-                self._fail(
-                    authored_branch,
-                    f"constructor {authored_branch.constructor!r} does not belong "
-                    f"to {family.name!r}",
-                    code="qiec-coverage",
-                )
-            if len(authored_branch.static_arguments) != len(constructor.telescope):
-                self._fail(
-                    authored_branch,
-                    f"branch {constructor.name!r} expects "
-                    f"{len(constructor.telescope)} static binders",
-                    code="qiec-index",
-                )
-            branch_scope = StaticScopeId.derive(
-                self.source.module_name, path, "branch", position, constructor.id
-            )
-            skolems = constructor_skolems(constructor, branch_scope)
-            authored_binders: list[TelescopeBinder] = []
-            branch_bindings = dict(static_bindings or {})
-            branch_names: set[str] = set()
-            for authored_binder, declared_binder, skolem in zip(
-                authored_branch.static_arguments,
-                constructor.telescope,
-                skolems,
-                strict=True,
-            ):
-                if not isinstance(authored_binder, surface.QiecTypeName):
-                    self._fail(
-                        authored_binder,
-                        "case branch static binders must be plain identifiers",
-                        code="qiec-index",
-                    )
-                if authored_binder.name in branch_names:
-                    self._fail(
-                        authored_binder,
-                        f"duplicate case branch static binder {authored_binder.name!r}",
-                        code="qiec-index",
-                    )
-                branch_names.add(authored_binder.name)
-                authored_binders.append(
-                    self._rename_binder(declared_binder, authored_binder.name)
-                )
-                branch_bindings[authored_binder.name] = skolem
-            local_substitution = instantiate_telescope(constructor.telescope, skolems)
-            substitution = StaticSubstitution(
-                types=(*parameter_substitution.types, *local_substitution.types),
-                indices=(*parameter_substitution.indices, *local_substitution.indices),
-                effects=(*parameter_substitution.effects, *local_substitution.effects),
-            )
-            if len(authored_branch.fields) != len(constructor.fields):
-                self._fail(
-                    authored_branch,
-                    f"branch {constructor.name!r} binds "
-                    f"{len(authored_branch.fields)} fields; expected "
-                    f"{len(constructor.fields)}",
-                    code="qiec-coverage",
-                )
-            branch_context = context.with_static_scope(
-                branch_scope,
-                tuple(
-                    argument.identity
-                    for argument in skolems
-                    if isinstance(
-                        argument, TypeVariable | IndexVariable | EffectVariable
-                    )
-                    and argument.identity is not None
-                ),
-            )
-            fields: list[Local] = []
-            seen_fields: set[str] = set()
-            for authored_field, definition in zip(
-                authored_branch.fields, constructor.fields, strict=True
-            ):
-                if authored_field.name in seen_fields:
-                    self._fail(
-                        authored_field,
-                        f"duplicate case branch field {authored_field.name!r}",
-                        code="qiec-kind",
-                    )
-                seen_fields.add(authored_field.name)
-                expected = substitute_type(definition.type, substitution)
-                if authored_field.type_expr is not None:
-                    annotated = self._lower_type(
-                        authored_field.type_expr,
-                        (*scope, *authored_binders),
-                        branch_bindings,
-                    )
-                    if annotated != expected:
-                        self._fail(
-                            authored_field,
-                            f"branch field has type {annotated!r}, expected {expected!r}",
-                            code="qiec-index",
-                        )
-                local = Local(name=authored_field.name, type=expected)
-                fields.append(local)
-                branch_context = branch_context.extend(local)
-            branches.append(
-                CaseBranch(
-                    constructor=constructor.id,
-                    static_arguments=skolems,
-                    fields=tuple(fields),
-                    body=self._lower_computation(
-                        authored_branch.body,
-                        (*scope, *authored_binders),
-                        branch_context,
-                        (*path, "branch", position, "body"),
-                        branch_bindings,
-                    ),
-                    scope=branch_scope,
-                )
-            )
-        return Case(scrutinee=scrutinee, motive=motive, branches=tuple(branches))
 
     def _rename_binder(
         self,

@@ -11,7 +11,10 @@ from quivers.dsl.ast_nodes import (
     QiecBindComputation,
     QiecCaseComputation,
     QiecComputationDecl,
+    QiecAnnotatedValue,
+    QiecConstructorPattern,
     QiecConstructorValue,
+    QiecNamePattern,
     QiecEffectBinder,
     QiecEffectDecl,
     QiecEffectInstanceDecl,
@@ -63,7 +66,7 @@ define swap[cell_effect : Effect](next : Int) : Int !{cell | rho lacks cell} =
     return prior
 
 define singleton[A : Type](value : A) : Vec[A](S(Z)) !{} =
-    return construct Cons[A, Z](value, construct Nil[A]() as Vec[A](Z)) as Vec[A](S(Z))
+    return (Cons[A, Z](value, (Nil[A]() : Vec[A](Z))) : Vec[A](S(Z)))
 
 define head[A : Type, n : Nat](xs : Vec[A](S(n))) : A !{} =
     case xs motive (m : Nat) => A
@@ -133,15 +136,23 @@ def test_computation_surface_covers_stable_qiec_terms() -> None:
     assert isinstance(swap.body.then, QiecSequenceComputation)
 
     assert isinstance(singleton, QiecComputationDecl)
-    assert isinstance(singleton.body.value, QiecConstructorValue)
-    assert isinstance(singleton.body.value.fields[1], QiecConstructorValue)
+    annotated = singleton.body.value
+    assert isinstance(annotated, QiecAnnotatedValue)
+    assert isinstance(annotated.value, QiecConstructorValue)
+    inner = annotated.value.fields[1]
+    assert isinstance(inner, QiecAnnotatedValue)
+    assert isinstance(inner.value, QiecConstructorValue)
 
     assert isinstance(head, QiecComputationDecl)
     assert isinstance(head.body, QiecCaseComputation)
     branch = head.body.branches[0]
-    assert branch.constructor == "Cons"
-    assert len(branch.static_arguments) == 1
-    assert [field.name for field in branch.fields] == ["head", "tail"]
+    pattern = branch.pattern
+    assert isinstance(pattern, QiecConstructorPattern)
+    assert pattern.constructor == "Cons"
+    assert len(pattern.static_binders) == 1
+    assert [
+        field.name for field in pattern.arguments if isinstance(field, QiecNamePattern)
+    ] == ["head", "tail"]
     assert branch.line > 0 and branch.col > 0
 
     assert isinstance(handled, QiecComputationDecl)

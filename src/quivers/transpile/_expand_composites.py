@@ -21,6 +21,7 @@ from quivers.dsl.composite_lets import expand_composite_lets as _expand_composit
 from quivers.dsl.composite_lets import scan_let_call
 from quivers.dsl.step_resolution import StepResolutionError
 from quivers.transpile._api import UnsupportedConstruct
+from quivers.qiec.names import MEMBER_SEPARATOR
 
 
 def expand_composite_lets(module: Module, *, target: str) -> Module:
@@ -92,7 +93,7 @@ def _refuse_scans(steps: tuple[ProgramStep, ...]) -> None:
                     "qvr-transpile", [f"scan:marginal:no-lowering:{scan.step}"]
                 )
             cell = (
-                step.value.args[0].name.split("__scan_step", 1)[0]
+                step.value.args[0].name.split(f"{MEMBER_SEPARATOR}scan_step", 1)[0]
                 if step.value.args and isinstance(step.value.args[0], LetExprVar)
                 else "scan"
             )

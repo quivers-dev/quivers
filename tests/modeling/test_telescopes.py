@@ -11,7 +11,7 @@ from quivers.modeling import Model
 
 
 SOURCE = """object Out : Real 1
-program regression[n : Nat](x : Tensor[Real]([n]), y : Tensor[Real]([n])) : n -> Out
+program regression[n : Nat](x : Real[Fin n], y : Real[Fin n]) : n -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = b * x
     observe y : n <- Normal(loc=mu, scale=1.0)
@@ -25,8 +25,8 @@ def test_static_natural_extent_has_an_independent_density_and_gradient_oracle(si
     data = {"x": torch.linspace(0.5, 1.5, size), "y": torch.linspace(-0.5, 0.5, size)}
     specification = Model(SOURCE)
     bound = specification.bind(data)
-    assert bound.schema.describe()["x"]["type"] == f"Tensor[Real]([{size}])"
-    assert specification.schema.describe()["x"]["type"] == "Tensor[Real]([n])"
+    assert bound.schema.describe()["x"]["type"] == f"Real[Fin {size}]"
+    assert specification.schema.describe()["x"]["type"] == "Real[Fin n]"
     b = torch.tensor([0.25], requires_grad=True)
     density = bound.trace({"b": b}).log_joint.sum()
     expected = -0.5 * (
@@ -44,7 +44,7 @@ def test_static_natural_extent_has_an_independent_density_and_gradient_oracle(si
 def test_static_object_binder_uses_the_same_checked_shape_equations():
     source = SOURCE.replace("n : Nat", "n : FinSet")
     bound = Model(source).bind({"x": torch.ones(3), "y": torch.zeros(3)})
-    assert bound.schema.describe()["x"]["type"] == "Tensor[Real]([3])"
+    assert bound.schema.describe()["x"]["type"] == "Real[Fin 3]"
     assert bound.schema.entry.telescope == ()
 
 
@@ -71,17 +71,17 @@ def test_static_extent_is_a_natural_number(bad):
 def test_static_binders_are_scoped_per_program():
     source = SOURCE.replace("export regression", "") + SOURCE.replace(
         "object Out : Real 1\n", ""
-    ).replace("regression", "other").replace("x : Tensor", "z : Tensor").replace(
+    ).replace("regression", "other").replace("x : Real[", "z : Real[").replace(
         "b * x", "b * z"
-    ).replace("y : Tensor", "w : Tensor").replace("observe y", "observe w")
+    ).replace("y : Real[", "w : Real[").replace("observe y", "observe w")
     bound = Model(source, entry="regression").bind(
         {"x": torch.ones(3), "y": torch.zeros(3)}
     )
-    assert bound.schema.describe()["x"]["type"] == "Tensor[Real]([3])"
+    assert bound.schema.describe()["x"]["type"] == "Real[Fin 3]"
 
 
 def test_scalar_values_are_runtime_inputs_and_preserve_autograd():
-    source = SOURCE.replace("(x : Tensor", "(offset : Real, x : Tensor").replace(
+    source = SOURCE.replace("(x : Real[", "(offset : Real, x : Real[").replace(
         "b * x", "b * x + offset"
     )
     offset = torch.tensor(0.25, requires_grad=True)
@@ -110,7 +110,7 @@ def test_header_roundtrip_and_static_runtime_name_collision():
     canonical = module_to_source(parse(SOURCE))
     assert module_to_source(parse(canonical)) == canonical
     with pytest.raises(QiecDiagnosticError, match="duplicate program parameter"):
-        Model(SOURCE.replace("(x : Tensor", "(n : Real, x : Tensor"))
+        Model(SOURCE.replace("(x : Real[", "(n : Real, x : Real["))
     with pytest.raises(ParseError):
         parse(SOURCE.replace("    let b", "    data z : Real\n    let b"))
 
@@ -120,7 +120,7 @@ def test_inferred_entry_preserves_generic_calls_without_capturing_global_names()
         "define __qvr_template_regression() : Real !{} =\n    return 0.0\n"
         + SOURCE.replace("export regression", "")
         + """object Row : FinSet 3
-program caller(x : Tensor[Real]([Row]), y : Tensor[Real]([Row])) : Row -> Out
+program caller(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
     let b <- program regression[3](x, y)
     return b
 export caller

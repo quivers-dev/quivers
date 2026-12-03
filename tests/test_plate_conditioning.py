@@ -71,7 +71,7 @@ def test_group_conditioning_and_independent_run_axes(runs):
     source = """object Group : FinSet 3
 object Input : Real 1
 object Output : Real 1
-program p(mean : Tensor[Real]([Group]), scale : Tensor[Real]([Group])) : Input -> Output
+program p(mean : Real[Fin Group], scale : Real[Fin Group]) : Input -> Output
     let coefficients : Group <- sample Normal(loc=mean, scale=scale)
     return coefficients
 export p

@@ -39,7 +39,7 @@ def lda():
 
 @pytest.fixture
 def ccg():
-    return _session("docs/examples/source/ccg.qvr")
+    return _session("tests/fixtures/qvr/ccg_rules.qvr")
 
 
 # ---------------------------------------------------------------------------
@@ -131,7 +131,7 @@ def test_resolve_static_program_parameter_keeps_its_declaration():
 
     session = ReplSession()
     response = session.dispatch(
-        "object R:Real 1\nprogram p[n:Nat](x:Tensor[Real]([n])):R->R\n"
+        "object R:Real 1\nprogram p[n:Nat](x:Real[Fin n]):R->R\n"
         "    let b <- sample Normal(loc=0.0,scale=1.0)\n    return b\nexport p\n"
     )
     assert response.ok, response.diagnostics
@@ -300,7 +300,7 @@ def test_scope_for_signature_exposes_sorts_constructors_binders():
         """
         composition product_fuzzy [level=algebra]
 
-        signature LF
+        syntax LF
             sorts
                 Term : object [dim=64]
                 Type : object [dim=32]
@@ -324,7 +324,7 @@ def test_resolve_scoped_path_walks_into_signature_sorts():
         """
         composition product_fuzzy [level=algebra]
 
-        signature LF
+        syntax LF
             sorts
                 Term : object [dim=64]
             constructors
@@ -387,7 +387,7 @@ def test_factory_encoder_has_no_user_named_children():
         """
         composition product_fuzzy [level=algebra]
 
-        signature seq
+        syntax seq
             sorts
                 Seq : object [dim=64]
                 L   : data   [dim=64]
@@ -411,7 +411,7 @@ def test_loss_is_a_leaf_in_the_scope_graph():
         """
         composition product_fuzzy [level=algebra]
 
-        signature LF
+        syntax LF
             sorts
                 Term : object [dim=64]
             constructors
@@ -471,7 +471,7 @@ def test_weighted_observation_exposes_declared_weight_and_computed_local_scopes(
 
     module = parse("""object Row : FinSet 3
 object Out : Real 1
-program main(w : Tensor[Real]([Row])) : Row -> Out
+program main(w : Real[Fin Row]) : Row -> Out
     let adjusted = w * 2.0
     observe y : Row <- Normal(loc=0.0, scale=1.0) [weights=adjusted]
     return y

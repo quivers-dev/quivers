@@ -1,0 +1,12 @@
+# A readout added downstream, without editing the discourse model.
+
+import discourse as D
+
+export handler likert for D.Readout : Real -> Real with (points : Real) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    respond(t : Bool) resumes 1 =>
+        if t then
+            resume(points)
+        else
+            resume(1.0)

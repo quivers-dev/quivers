@@ -1,0 +1,79 @@
+# Finite models with exact expected values, and properties over them.
+
+effect Choice
+    select_reading : Unit -> Bool
+
+instance lexical : Choice
+instance pronoun : Choice
+
+handler weighted for Choice : Real -> Real with (probability : Real) [coverage=total, forwards=none, implementation=authored]
+    return answer =>
+        return answer
+    select_reading resumes omega =>
+        let first <- resume(true)
+        let second <- resume(false)
+        return probability * first + (1.0 - probability) * second
+
+define reading() : Real !{lexical, pronoun} =
+    let strong <- perform lexical.select_reading()
+    let bound <- perform pronoun.select_reading()
+    if strong then
+        if bound then
+            return 0.9
+        else
+            return 0.2
+    else
+        if bound then
+            return 0.6
+        else
+            return 0.3
+
+#! The probability that the sentence is judged true.
+#! example "a quarter and three fifths":
+#!     expect truth(1/4, 3/5) == 103/200 exactly
+define truth(lexical_p : Real, pronoun_p : Real) : Real !{} =
+    handle lexical with weighted(lexical_p) in
+        handle pronoun with weighted(pronoun_p) in
+            reading()
+
+#! The posterior probability of a hypothesis after one observation.
+#! example "a quarter prior":
+#!     expect posterior(1/4, 3/5, 1/5) == 1/2 exactly
+define posterior(prior : Real, hit : Real, false_alarm : Real) : Real !{} =
+    let joint = prior * hit
+    return joint / (joint + (1.0 - prior) * false_alarm)
+
+define both(a : Bool, b : Bool) : Bool !{} =
+    if a then
+        return b
+    else
+        return false
+
+define double(n : Int) : Int !{} =
+    return n + n
+
+test "posterior answer under joint conditioning" =
+    let p = posterior(prior=1/4, hit=3/5, false_alarm=3/5)
+    expect p == 1/4 exactly
+    expect p > 0
+
+test "the floating run agrees within rounding" =
+    expect posterior(0.25, 0.6, 0.2) == 0.5 within 1e-12
+    expect truth(0.25, 0.6) == 0.515 within 1e-12
+
+property "conjunction commutes" forall (x : Bool, y : Bool) =
+    expect both(x, y) == both(y, x)
+
+property "doubling makes even numbers" [cases=50, seed=3] forall (n : Int) =
+    expect double(n) % 2 == 0
+
+property "a posterior is a probability" forall (p : Real in [0, 1/3, 1/2, 1], h : Real in [1/10, 1/2, 1]) =
+    let q = posterior(p, h, 1/2)
+    expect q >= 0 && q <= 1
+
+property "truth is a convex combination" [cases=40, seed=11] forall (a : Real, b : Real) =
+    let t = truth(a, b)
+    expect t == 3/10 - a / 10 + 3 * b / 10 + 4 * a * b / 10 exactly
+
+example "doubling three" =
+    expect double(3) == 6

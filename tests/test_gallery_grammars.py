@@ -19,16 +19,17 @@ against the compiled deduction rather than against its weights:
 from __future__ import annotations
 
 import itertools
-import re
 
 import pytest
 import torch
 
+from quivers._values import HeldValue
 from quivers.dsl import load, loads
+from quivers.dsl.compiler import deductions as deduction_compiler
+from quivers.program import Program
 from quivers.qiec.program_runtime import run_deduction
 from quivers.stochastic.agenda import DeductionSystem, Wildcard
-
-_SOURCE = "docs/examples/source/{stem}.qvr"
+from tests._gallery import gallery_deduction, gallery_root, program_deductions
 
 
 def _deduction(stem: str, name: str) -> DeductionSystem:
@@ -46,7 +47,7 @@ def _deduction(stem: str, name: str) -> DeductionSystem:
     DeductionSystem
         The compiled deduction.
     """
-    return load(_SOURCE.format(stem=stem)).deductions[name]
+    return gallery_deduction(stem, name)
 
 
 def _parses(system: DeductionSystem, sentence: str) -> bool:
@@ -93,16 +94,16 @@ def _without(system: DeductionSystem, rule_name: str) -> DeductionSystem:
 
 
 _NEEDED = [
-    ("ccg", "CCG", "fwd_app", "the cat sleeps"),
-    ("ccg", "CCG", "bwd_app", "the cat sleeps"),
-    ("ccg", "CCG", "fwd_comp", "the dog whom Mary saw sleeps"),
-    ("ccg", "CCG", "bwd_comp", "the cat that sleeps today purrs"),
-    ("ccg", "CCG", "fwd_xcomp", "Mary probably sleeps"),
-    ("ccg", "CCG", "bwd_xcomp", "Mary saw yesterday the cat"),
-    ("custom_rules", "AB", "fwd_app", "the dog runs"),
-    ("custom_rules", "AB", "bwd_app", "the dog runs"),
-    ("custom_rules", "AB", "fwd_comp", "the dog whom Mary saw runs"),
-    ("custom_rules", "AB", "bwd_comp", "the dog that runs today barks"),
+    ("ccg", "CCG", "forward_application", "the cat sleeps"),
+    ("ccg", "CCG", "backward_application", "the cat sleeps"),
+    ("ccg", "CCG", "forward_harmonic_1_Fwd", "the dog whom Mary saw sleeps"),
+    ("ccg", "CCG", "backward_harmonic_1_Bwd", "the cat that sleeps today purrs"),
+    ("ccg", "CCG", "forward_crossed_1_Bwd", "Mary probably sleeps"),
+    ("ccg", "CCG", "backward_crossed_1_Fwd", "Mary saw yesterday the cat"),
+    ("custom_rules", "AB", "forward_application", "the dog runs"),
+    ("custom_rules", "AB", "backward_application", "the dog runs"),
+    ("custom_rules", "AB", "forward_harmonic_1_Fwd", "the dog whom Mary saw runs"),
+    ("custom_rules", "AB", "backward_harmonic_1_Bwd", "the dog that runs today barks"),
 ]
 
 
@@ -123,12 +124,12 @@ def test_every_rule_has_a_showcase_sentence(stem: str, name: str) -> None:
     assert covered == {rule.name for rule in _deduction(stem, name).rules}
 
 
-def _components(pattern: tuple) -> list[tuple[str, str]]:
+def _components(pattern: tuple[HeldValue, ...] | Wildcard) -> list[tuple[str, str]]:
     """The position intervals of a span or rank-2 item pattern.
 
     Parameters
     ----------
-    pattern : tuple
+    pattern : tuple[HeldValue, ...] | Wildcard
         A rule premise or conclusion.
 
     Returns
@@ -142,14 +143,17 @@ def _components(pattern: tuple) -> list[tuple[str, str]]:
         If the pattern is neither a span nor a ``vc`` item, or a position
         is not a variable.
     """
+    assert isinstance(pattern, tuple), pattern
     head = pattern[0]
     if head == "span":
         positions = pattern[1:3]
     else:
         assert head == "vc", pattern
         positions = pattern[1:5]
-    assert all(isinstance(p, Wildcard) for p in positions), pattern
-    names = [p.name for p in positions]
+    names: list[str] = []
+    for position in positions:
+        assert isinstance(position, Wildcard), pattern
+        names.append(position.name)
     return list(zip(names[0::2], names[1::2]))
 
 
@@ -187,7 +191,7 @@ def test_mcfg_rank2_items_are_discontinuous() -> None:
 _NESTED_CFG = """
 object Term : FinSet 16
 
-deduction Nested : Term -> Term [semiring=LogProb, start=S, depth=2]
+deduction Nested : Term -> Term [start=S, depth=2]
     atoms S, VC, Inner, Nom, Dat, Acc, DetDat, DetAcc, Noun, VDat, VAcc, VDatFin, VAccFin, span, mer, chind, em, es, hans, huus, loend, laa, haelfed, haelfe, aastriiche
     rule dat_np : span(I, K, DetDat), span(K, J, Noun) |- span(I, J, Dat)
     rule acc_np : span(I, K, DetAcc), span(K, J, Noun) |- span(I, J, Acc)
@@ -228,7 +232,7 @@ def test_mcfg_and_nested_cfg_disagree_on_crossing(
     """The MCFG accepts exactly the cross-serial order; the nested CFG
     accepts exactly the mirrored one."""
     mcfg = _deduction("wmcfg", "WMCFG")
-    nested = loads(_NESTED_CFG).deductions["Nested"]
+    nested = program_deductions(loads(_NESTED_CFG))["Nested"]
     assert _parses(mcfg, sentence) is cross_serial
     assert _parses(nested, sentence) is not cross_serial
 
@@ -302,80 +306,28 @@ def test_cross_serial_description_parses_at_page_length() -> None:
     assert all(bool(torch.isfinite(system(list(s)).goal_weight())) for s in sentences)
 
 
-def _show(encoded: str) -> str:
-    """Render an agenda parameter's encoded category as the checked search shows it.
-
-    The agenda names a rule weight after its bindings, each category
-    spelled ``TS<head>_<argument>..._E`` with a string atom spelled
-    ``S<text>E`` (``_`` doubled inside it); the checked search keys the
-    same weight by ``show`` of each category, ``Head(argument, ...)``,
-    with an atom shown as its text.
-
-    Parameters
-    ----------
-    encoded : str
-        One binding's encoded category.
-
-    Returns
-    -------
-    str
-        The category as ``show`` renders it.
-    """
-
-    def parse(index: int) -> tuple[str, int]:
-        assert encoded.startswith("TS", index)
-        index += 2
-        head = re.match(r"[A-Za-z]+", encoded[index:])
-        assert head is not None
-        index += len(head.group(0))
-        arguments: list[str] = []
-        while encoded[index] == "_":
-            index += 1
-            if encoded.startswith("TS", index):
-                argument, index = parse(index)
-            else:
-                assert encoded[index] == "S"
-                end = encoded.index("E", index)
-                argument, index = encoded[index + 1 : end].replace("__", "_"), end
-            arguments.append(argument)
-        assert encoded[index] == "E"
-        if head.group(0) == "atom":
-            return arguments[0], index + 1
-        return f"{head.group(0)}({','.join(arguments)})", index + 1
-
-    shown, end = parse(0)
-    assert end == len(encoded)
-    return shown
-
-
-def _checked_key(deduction: str, parameter: str) -> str:
-    """The checked search's key for one agenda parameter.
-
-    Parameters
-    ----------
-    deduction : str
-        The deduction's name.
-    parameter : str
-        The agenda's parameter name.
-
-    Returns
-    -------
-    str
-        ``<deduction>.lex.<i>`` for a lexicon weight, and
-        ``<deduction>.rule.<rule>:<bindings>`` for a rule weight, the
-        non-position bindings sorted by variable and joined by ``|``.
-    """
+def _checked_key(
+    program: Program,
+    deduction: str,
+    parameter: str,
+    recorded: dict[str, dict[str, object]],
+) -> str:
+    """Read an agenda parameter's bindings as the checked search renders them."""
     if parameter.startswith("_axiom_module."):
         index = parameter.removeprefix("_axiom_module.lex_weight_")
         return f"{deduction}.lex.{index}"
-    _, rule, bindings = parameter.split(".")
-    name = rule.removeprefix("rule_")
-    if bindings == "BASE":
-        return f"{deduction}.rule.{name}:"
-    pairs = re.findall(r"([A-Z])_(TS.*?E)(?=_[A-Z]_TS|$)", bindings)
-    return f"{deduction}.rule.{name}:" + "|".join(
-        _show(encoded) for _, encoded in sorted(pairs)
-    )
+    prefix = "_rule_module.rule_"
+    assert parameter.startswith(prefix), parameter
+    name, bindings = parameter.removeprefix(prefix).rsplit(".", 1)
+    parts: list[str] = []
+    if bindings != "BASE":
+        for _, value in sorted(recorded[bindings].items()):
+            assert isinstance(value, tuple), value
+            item = program.chart_item(deduction, value)
+            spelling = program.run(f"{deduction}.show", item).value
+            assert isinstance(spelling, str)
+            parts.append(spelling)
+    return f"{deduction}.rule.{name}:" + "|".join(parts)
 
 
 @pytest.mark.parametrize(
@@ -388,16 +340,27 @@ def _checked_key(deduction: str, parameter: str) -> str:
     ],
 )
 def test_the_agenda_and_the_checked_search_agree(
-    stem: str, name: str, sentence: str
+    stem: str, name: str, sentence: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every learnable weight the sentence's chart reads is set to a
     distinct value on the agenda and passed under its checked key; the
     two evaluators' goal weights agree. A key that did not match its
     agenda weight would read as zero and break the agreement, which the
     perturbed control checks."""
-    program = load(_SOURCE.format(stem=stem))
-    system = program.deductions[name]
+    program = load(gallery_root(stem))
+    system = program_deductions(program)[name]
+    module = program.qiec
+    assert module is not None, f"{stem} has no checked core"
     tokens = sentence.split()
+    encode = deduction_compiler._bindings_key
+    recorded: dict[str, dict[str, object]] = {}
+
+    def record(bindings: dict[str, object]) -> str:
+        key = encode(bindings)
+        assert recorded.setdefault(key, bindings) == bindings
+        return key
+
+    monkeypatch.setattr(deduction_compiler, "_bindings_key", record)
     system(tokens)
     generator = torch.Generator().manual_seed(7)
     values: dict[str, float] = {}
@@ -405,11 +368,11 @@ def test_the_agenda_and_the_checked_search_agree(
         for parameter_name, parameter in system.named_parameters():
             value = float(torch.randn((), generator=generator)) * 0.7
             parameter.fill_(value)
-            values[_checked_key(name, parameter_name)] = value
+            values[_checked_key(program, name, parameter_name, recorded)] = value
     assert any(".rule." in key for key in values)
     agenda = float(system(tokens).goal_weight().detach())
-    checked = run_deduction(program.qiec, name, tokens=tokens, parameters=values).weight
+    checked = run_deduction(module, name, tokens=tokens, parameters=values).weight
     assert checked == pytest.approx(agenda, rel=1e-6, abs=1e-9)
     shifted = {key: value + 0.5 for key, value in values.items()}
-    moved = run_deduction(program.qiec, name, tokens=tokens, parameters=shifted).weight
+    moved = run_deduction(module, name, tokens=tokens, parameters=shifted).weight
     assert moved != pytest.approx(agenda, rel=1e-6, abs=1e-9)

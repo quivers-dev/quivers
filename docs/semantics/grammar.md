@@ -1,19 +1,22 @@
 # Weighted deduction
 
 A `deduction` declaration denotes a weighted deduction system: a set of items, inference rules
-over them, a semiring of weights, the axioms an input gives, and the goal items
+over them, a [semiring](https://en.wikipedia.org/wiki/Semiring) of weights, the axioms an input gives, and the goal items
 [@shieber1995principles; @goodman1999semiring; @nederhof2003weighted]. Its denotation is a
 function from inputs to weights: the chart assigns each item the $\oplus$-sum, over its
 derivations, of the $\otimes$-product of the weights each derivation uses, and the value is the
 sum of the chart over the goal items. The [Weighted deduction systems guide](../guides/deduction.md)
 shows the declarations in use. The same form expresses parsers, proof search, Datalog programs,
 and graph algorithms, which differ in their items, rules, and semiring.
+A deduction composed from signatures, lexicon modules, and rule schemata denotes the ordinary
+deduction its parts compose into ([Composable deductions](composable-deductions.md)), so
+everything on this page applies to it unchanged.
 
 A *chart* is the table of items proved so far and their weights, and an *agenda* is the queue of
 items still to be processed [@eisner2005compiling]. A chart lets a derivation reuse an item
 another derivation has already proved. In a graph, edges $a \to b$ and $b \to c$ of costs $2$ and
 $3$ derive a path $a \to c$ of cost $5$, and a direct edge of cost $4$ derives it again: under
-the tropical semiring the chart keeps $4$, and under the counting semiring it counts two
+the [tropical semiring](https://en.wikipedia.org/wiki/Tropical_semiring) the chart keeps $4$, and under the counting semiring it counts two
 derivations.
 
 ## 1. Items {#1-item-algebra}
@@ -173,7 +176,7 @@ The `semiring` option chooses $K$:
 
 | `semiring` | $\oplus$ | $\otimes$ | Chart value at the goal |
 |-------------|-----------------|--------------------|-----|
-| `LogProb` (default) | log-sum-exp | $+$ | log of the total weight of all derivations |
+| `LogProb` (default) | [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp) | $+$ | log of the total weight of all derivations |
 | `Viterbi` | $\max$ | $+$ | log weight of the best derivation |
 | `Boolean` | or | and | whether a derivation exists |
 | `Counting` | $+$ | $\times$ | number of derivations |
@@ -200,34 +203,59 @@ deduction D : A -> B
     ...
 ```
 
-For $c \in \mathsf{binders}(D)$, the items $c(x, t)$ and $c(y, t[x := y])$ for a fresh $y$ are
+For $c \in \mathsf{binders}(D)$, the items $c(x, t)$ and $c(y, t[x := y])$ are
 [alpha-equivalent](https://en.wikipedia.org/wiki/Lambda_calculus#Alpha_equivalence): they differ
 only in the name of the bound variable. The compiler renames every bound variable of a lexicon
-logical form to a fresh symbol when it builds the form,
+logical form to the canonical name of its [de Bruijn level](https://en.wikipedia.org/wiki/De_Bruijn_index),
+the number of binders outside it,
 
 $$
-c(x, t) \longmapsto c(\mathsf{fresh}, t[x := \mathsf{fresh}]),
+c(x, t) \longmapsto c(\mathsf{v}_k, t[x := \mathsf{v}_k]) \qquad \text{at level } k,
 $$
 
-with $\mathsf{fresh}$ drawn from a pool owned by the deduction. Two lexicon entries that both write
-`Lam(x, body)` thus build items with different bound names, and equality of items in the chart
-agrees with alpha-equivalence of the source terms. The bound names of the lexicon are added to the
-symbols of the deduction while its logical forms are compiled, so they need not be listed in
-`atoms`. A use of a bound name outside its binder is rejected, unless the same name is also a
-declared constant.
+where $\mathsf{v}_k$ is a name no source identifier can spell. Two logical forms that differ only in
+the names of their bound variables thus build the same item, and equality of items in the chart is
+[alpha-equivalence](https://ncatlab.org/nlab/show/alpha-equivalence) of the source terms. Nested binders get distinct levels, so an inner variable is
+never confused with an outer one. The bound names of the lexicon are added to the symbols of the
+deduction while its logical forms are compiled, so they need not be listed in `atoms`. A use of a
+bound name outside its binder is rejected, unless the same name is also a declared constant, and a
+binder whose first argument is not a variable is rejected.
 
 The runtime represents the two kinds of leaf differently:
 
 | Source term | Runtime term |
 |--------------|--------------|
 | constant `dog_p` or `dog_p()` | `("atom", "dog_p")` |
-| bound variable `x` | `("var", "#v1")` after renaming |
+| bound variable `x` | `("var", "#v0")` after renaming, at level 0 |
 | application `App(f, x)` | `("App", f_term, x_term)` |
 
 A rule pattern that mentions `dog_p` has the same runtime shape as `dog_p` in a lexicon, inline or
-read from a file. The tags `atom` and `var` are reserved and cannot be declared in `atoms`. Since
-every bound variable has a name of its own, substituting by structure,
-[`subst(t, v, w)`](#93-let-expression-builtins), does not capture variables.
+read from a file. The tags `atom` and `var` are reserved and cannot be declared in `atoms`. Because
+bound variables are named by level, different forms reuse the same names, and
+[`subst(t, v, w)`](#93-let-expression-builtins) thus renames binders apart wherever a name would
+otherwise be captured (§9.3).
+
+A rule's patterns may use binders too, in a premise or in a conclusion. The name a binder binds in
+a rule is no pattern variable: it is bound by the binder and scoped over the binder's other
+arguments, so a conclusion may introduce an abstraction no premise matches, as composition does:
+
+```
+rule fc : span(I, K, Fwd(X, Y), F), span(K, J, Fwd(Y, Z), G)
+       |- span(I, J, Fwd(X, Z), Lam(z, App(F, App(G, Var(z)))))
+```
+
+Each application builds its own abstraction. The matched terms $F$ and $G$ are closed, and placing
+them under the new binder moves their own binders one level in, so the conclusion is renamed to
+level-canonical form when it is built: composing twice gives the same item as the
+alpha-equivalent form written by hand, and no variable of $F$ or $G$ is captured. The reference
+machine keeps bound variables as de Bruijn indices, the number of binders between an occurrence
+and its own, which a closed term keeps under any binder, so it builds the conclusion as written;
+both engines identify exactly the alpha-equivalent items. A term matched under $k$ binders refers
+to them by number, so the rule must use it under $k$ binders, or outside every binder, where its
+references to them are free: the contraction `App(Lam(V, B), A) |- B` drops the abstraction and
+leaves the occurrences of its variable in $B$ free, alike in both engines. One matched outside
+every binder holds a closed term and may be used anywhere. A bound name that the rule also uses as a pattern
+variable outside its binder is refused, as is a binder whose first argument is not a name.
 
 ### 4.2 The shape of span items {#3b-item-shape-and-pattern-arity}
 
@@ -247,7 +275,8 @@ The compiler decides per deduction whether items carry LFs, by looking for a pat
 The axioms map an input to the weighted items that start the chart. They are given in one of three
 ways:
 
-- a `lexicon` block of entries `"word" : Cat = lf #[learnable]`, looked up by word;
+- a `lexicon` block of entries such as `"word" : Cat = lf #[learnable]` or
+  `"word" : Cat #[entry=word_entry]` for category-only span items, looked up by word;
 - `lexicon from "path.tsv"`, the same table read from a file, whose logical forms get the same
   tagging of constants, renaming of binders, and scope checks as inline entries;
 - the option `axioms = m`, naming a declared morphism from the input to weighted items.
@@ -279,9 +308,9 @@ stops growing. The weights are compared within the declared tolerance in rounded
 A deduction evaluated by its chart compares successive rounds over every item. In
 rounded arithmetic, weight agreement stops that chart only once more rounds have passed than the
 chart has items, which shows a cycle. The stop is handled by the deduction's settlement handler,
-`<D>__settle`. It certifies the value when the number of
+`<D>.settle`. It certifies the value when the number of
 derivations stopped growing, so the value sums every derivation, or when the semiring's arithmetic
-is exact and the two weights agree, since a fixed point reached from below is the least one. A
+is exact and the two weights agree, since a [fixed point](https://en.wikipedia.org/wiki/Fixed_point_(mathematics)) reached from below is the least one. A
 stop by the tolerance in rounded arithmetic, such as under `LogProb`, certifies nothing: the run
 raises [`ContractNotMet`](../api/qiec/contracts.md#quivers.qiec.contracts.ContractNotMet), or, with
 [`run_deduction`](../api/qiec/program_runtime.md#quivers.qiec.program_runtime.run_deduction)`(on_failure=FailurePolicy.RETURN_UNESTABLISHED)`,
@@ -327,9 +356,9 @@ is the log [inside probability](https://en.wikipedia.org/wiki/Inside%E2%80%93out
 The agenda processes rule instances in some order. For an acyclic system, every evaluation that
 processes each item after all items it depends on, and combines every derivation once, computes the
 chart of §6, whatever the order [@goodman1999semiring]. For a cyclic system under an idempotent
-semiring such as `Boolean` or `Viterbi`, the chart is the least fixed point of the equation of §6,
+semiring such as `Boolean` or `Viterbi`, the chart is the [least fixed point](https://en.wikipedia.org/wiki/Least_fixed_point) of the equation of §6,
 which exists by the [Knaster–Tarski theorem](https://en.wikipedia.org/wiki/Knaster%E2%80%93Tarski_theorem)
-when the weights form a complete lattice and the rules are monotone. For a cyclic system under a
+when the weights form a [complete lattice](https://en.wikipedia.org/wiki/Complete_lattice) and the rules are monotone. For a cyclic system under a
 semiring that is not idempotent, the chart is the limit of §5, which depends on convergence.
 
 When the system is linear, so that each rule instance has at most one premise on a cycle through
@@ -459,9 +488,11 @@ length.
 | `compose(D_1, D_2)` | `(DeductionSystem, DeductionSystem) -> DeductionSystem` | §9.1 |
 | `subst(t, v, w)` | `(Term, Term, Term) -> Term` | $t$ with each subterm equal to $v$ replaced by $w$ |
 
-`subst` replaces subterms by structure. Because every binder of a lexicon logical form has been renamed
-to a fresh symbol (§4.1), no two different bound variables share a name, and the replacement does not
-capture a variable.
+Inside a deduction, `subst` is [capture-avoiding substitution](https://en.wikipedia.org/wiki/Lambda_calculus_definition#Substitution) with respect to the declared `binders`
+(§4.1): when `v` is a variable, a binder of the same variable shadows it, a binder whose variable is
+free in `w` is renamed apart before `w` is placed under it, and the result is renamed back to level
+names, so alpha-equivalent results are identical. Another `v` is replaced at every subterm equal to
+it. Outside a deduction no constructor binds, and `subst` replaces subterms by structure.
 
 ### 9.4 Checked weighted outcomes {#94-checked-weighted-outcomes}
 
@@ -513,6 +544,16 @@ weights in $p$. Grouping partitions the positive-weight proof occurrences.
 Summing over the keys thus recovers the total mass of the same goals in §9.4.
 A normalized query divides by that mass when it is positive.
 
+A [reindexed interpretation](../guides/deduction.md#reindexed-proof-interpretations)
+first maps the category index of each proof node using its declared `index map`.
+The original category remains in the proof type. The mapped category determines
+the index available to the carrier, so each $F_r$ is checked against the mapped
+premise and conclusion indices. For lexical leaves the entry name selects the
+axiom operation, including when several entries contribute the same chart item.
+Reindexing preserves the source proof tree and its weight. The
+[developer note](../developer/reindexed-proof-interpretations.md) states the fold
+and the relation between source and mapped indices.
+
 ## 10. Grammar of the program and composition forms {#10-program-fragment-integration}
 
 The forms below are written in EBNF after the tree-sitter grammar `grammars/qvr/grammar.js`, which is
@@ -559,6 +600,9 @@ deduction_binders   := 'binders' IDENT (',' IDENT)*
 deduction_rule      := 'rule' IDENT ':' [ premise_list ] ('|-' | '⊢')
                        conclusion [ '#[' pragma_entry (',' pragma_entry)* ']' ]
 # Rule pragma entries: learnable, bounded, parent = IDENT, weight = expr.
+lexicon_entry       := STRING ':' lexicon_category
+                       ( '=' expression [pragma_outer] | pragma_outer )
+# Omitting the logical form requires entry=IDENT and a category-only deduction.
 
 # Deduction options: semiring, start, depth, tolerance, max_iterations,
 # axioms, signature, encoder, normalize.
@@ -673,6 +717,9 @@ is abridged, and `grammars/qvr/grammar.js` is authoritative:
 
 ```ebnf
 index_decl        := 'index' IDENT '=' index_constructor ('|' index_constructor)*
+index_map_decl    := 'index' 'map' IDENT ':' index_sort '->' index_sort NEWLINE
+                     INDENT index_map_clause+ DEDENT
+index_map_clause  := IDENT ['(' IDENT (',' IDENT)* ')'] '=>' index_term NEWLINE
 static_telescope  := '[' qiec_static_binder (',' qiec_static_binder)* ']'
 qiec_static_binder := IDENT ':' ('Type' | 'Effect' | index_sort)
 index_telescope   := '(' qiec_index_binder (',' qiec_index_binder)* ')'
@@ -681,6 +728,11 @@ family_decl       := 'family' IDENT [static_telescope] [index_telescope]
                      ':' KIND constructor_decl+
 constructor_decl  := 'constructor' IDENT [static_telescope] ':'
                      [type ('*' type)* '->'] type
+
+reindexed_interpretation_decl
+                  := 'interpret' IDENT '[' 'reindex' '=' IDENT [',' 'mapped' '=' IDENT] ']' ':'
+                     IDENT '->' type NEWLINE INDENT interpretation_clause+ DEDENT
+interpretation_clause := ('rule' | 'axiom') IDENT '=' IDENT NEWLINE
 
 effect_decl       := 'effect' IDENT [static_telescope] operation_decl+
 operation_decl    := IDENT [static_telescope] ':' [type ('*' type)* '->'] type
@@ -730,17 +782,29 @@ static_argument   := type | INT
 
 A static argument is type syntax, read as a type or an effect according to the binder it fills, or an
 integer literal, which fills a `Nat` index: `pad[3](xs)` applies a computation declared
-`define pad[n : Nat](xs : Tensor[Real]([n])) ...` at extent three. The `grade` of an operation clause is
+`define pad[n : Nat](xs : Real[Fin n]) ...` at extent three. The `grade` of an operation clause is
 its [resumption grade](typing.md#7-handlers-and-scoped-instances), the number of times the clause may
 resume its continuation: never (`0`), at most once (`aff`), exactly once (`1`), or any number of times
 (`omega`) [@atkey2018syntax].
 
 ### Calls, requests, and constructors
 
-Three forms have the shape `NAME(...)`, and a keyword or a qualifier separates them: a *call* is a bare
+Three forms have the shape `NAME(...)`, and their position or a qualifier separates them: a *call* is
 `NAME(...)` in computation position, an *effect request* is `perform inst.op(...)`, qualified by its
-effect instance, and a *constructor value* is `construct NAME(...) as TYPE` in value position. A handler
-clause resumes its continuation with `resume`, a keyword and not a bound name.
+effect instance, and a *constructor value* is `NAME(...)` in value position, where the name is a
+constructor. Explicit static arguments, `NAME[...](...)`, and an annotation, `(VALUE : TYPE)`, are
+value forms of their own. A handler clause resumes its continuation with `resume`, a keyword and not a
+bound name.
+
+### Patterns
+
+A `case` branch head and a destructuring `let` hold a *pattern*. Its forms are `_`, a name with an
+optional type, a constructor applied to sub-patterns with optional static names `C[k](p, q)`, a literal,
+a tuple, a record `{l = p, m, ..}`, an or-pattern `p | q` (the loosest form), an as-pattern `p as x`,
+and, as a constructor argument only, a binder pattern `x y. p`. `_`, `|`, and `as` have these meanings
+only where a pattern is parsed, so `_` remains a name elsewhere. A branch may follow its pattern with
+a guard `if VALUE`. `pattern NAME(x, ...) = PATTERN` declares a synonym at the top level; `pattern` is a
+keyword only there.
 
 ### Bindings
 
@@ -761,7 +825,7 @@ concatenation, `%` is integer only, `==` and `!=` compare integers, reals, Boole
 target. The builtins `real`, `int`, `exp`, `log`, `sqrt`, `pow`, `abs`, `min`, and `max` resolve the same
 way. A tuple `(a, b)` builds a finite product, and `t[i]` with an integer literal selects a component. A
 list literal `[a, b, c]` is a `Tensor` whose leading dimension is its number of entries and whose entries
-share one type, so `[[1.0, 2.0], [3.0, 4.0]]` is a `Tensor[Real]([2, 2])`, and a numeric list with any
+share one type, so `[[1.0, 2.0], [3.0, 4.0]]` is a `Real[Fin 2, Fin 2]`, and a numeric list with any
 fractional entry is real. A family application such as `Normal(loc=mu, scale=1.0)` or
 `Dirichlet(concentration=[1.0, 2.0])` selects a complete parameterization by name and evaluates
 the arguments in source order to build a `Sampleable`. `site("x")` is a `Site` at the
@@ -812,8 +876,8 @@ of a finite draw, or a semiring sum, a semiring product, or a settlement, each o
 naming its semiring as a [`KernelSemiring`](../api/qiec/foreign.md#quivers.qiec.foreign.KernelSemiring).
 The runtime builds such a handler from that declaration and the laws the semiring establishes,
 never from the handler's name, and refuses a semiring that does not establish the laws the handler
-relies on. The handlers of a deduction $D$ are declared this way: `D__search` sums the derivations,
-`D__collect` multiplies the weights of one derivation, and `D__settle` settles an iteration (§5).
+relies on. The handlers of a deduction $D$ are declared this way: `D.search` sums the derivations,
+`D.collect` multiplies the weights of one derivation, and `D.settle` settles an iteration (§5).
 The full grammar,
 worked examples, and limits are in the [QIEC developer note](../developer/qiec.md).
 

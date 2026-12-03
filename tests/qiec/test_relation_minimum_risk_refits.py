@@ -59,10 +59,10 @@ def _fixture():
     risk_wire = dumps(risk)
     pair_wire = dumps(pair)
     assert sha256(risk_wire.encode()).hexdigest() == (
-        "209c82e46ca6e4b739c9ab194422ade6ca40a8348df6782c8f0bcf2afa2cefd4"
+        "ebb8fb83f3bc67a6e8812392b16105549c58d2763e4b5a8d933b9fefebdcc487"
     )
     assert sha256(pair_wire.encode()).hexdigest() == (
-        "efd14e8473a912c6f6cf4f45af9411904ca2a51470381910dc766f8e40177471"
+        "b85b357454ccca2e531f8e33fc5dd6df4903eab308ad6cc13a1cdb0fbc271415"
     )
     decoded_risk, decoded_pair = loads(risk_wire), loads(pair_wire)
     assert isinstance(decoded_risk, FixedRelationCostRequest)
@@ -72,10 +72,10 @@ def _fixture():
     assert isinstance(module, QiecModule)
     assert {item.name: item.id.digest for item in module.handlers} == {
         "__relation_score_risk": (
-            "1a295fb3291c30ce2a5b49f3462c789c0161ca9cf7352f49ee5670c5eb6fab18"
+            "cf222f6fd05af26ecac9d5341287eb0b48ee3856a02e1c614fa17115a53ab454"
         ),
         "__relation_score_pair": (
-            "16d122031c129c4920b36721119900120cecfea5b57eb1df7019b547d9913bd5"
+            "3ae6ca1b962ae0a1f452b41a5a728e64975063616f23fc3b187dd1354d1b987e"
         ),
     }
 

@@ -1,0 +1,1107 @@
+# Lists, options, results, and finite maps and sets.
+#
+# Every family derives equality, ordering, hashing, printing, folds, maps,
+# and traversals. A derived instance of a parametric family takes the
+# instance at each of its type parameters first, as in
+# `List.eq[Int](eq_int, xs, ys)`; this module exports those instances at the
+# builtin types, and every other family gets its own by deriving.
+#
+# A finite map and a finite set are kept in one canonical form, their keys
+# in strictly increasing order under the order the caller passes (`ord_K`,
+# a derived `Ord` instance or one of the builtin ones below), so two maps
+# with the same entries are the same value and the derived instances
+# compare, hash, and print them by their entries. Every operation here
+# keeps that form; a map built directly from its constructors must keep it
+# too. A key type with finitely many values, such as a family of nullary
+# constructors deriving `Ord`, is ordered like any other, and the
+# operations that need every key (`set_complement`) take the keys as a
+# list.
+
+# ---------------------------------------------------------------------------
+# Instances and operators at the builtin types
+# ---------------------------------------------------------------------------
+
+#! Equality of integers.
+#! example "equal integers":
+#!     expect eq_int(3, 3)
+#!     expect not eq_int(3, 4)
+export define eq_int(a : Int, b : Int) : Bool !{} =
+    return a == b
+
+#! The order of integers: -1, 0, or 1 as `a` is below, equal to, or above
+#! `b`.
+#! example "comparing integers":
+#!     expect ord_int(2, 5) == -1
+#!     expect ord_int(5, 5) == 0
+#!     expect ord_int(7, 5) == 1
+export define ord_int(a : Int, b : Int) : Int !{} =
+    return select(a < b, -1, select(a > b, 1, 0))
+
+#! The hash of an integer: the integer itself, as derived instances hash an
+#! `Int` field.
+#! example "an integer hashes to itself":
+#!     expect hash_int(42) == 42
+export define hash_int(a : Int) : Int !{} =
+    return a
+
+#! An integer in decimal.
+#! example "printing an integer":
+#!     expect show_int(-12) == "-12"
+export define show_int(a : Int) : String !{} =
+    return string(a)
+
+#! Equality of strings.
+#! example "equal strings":
+#!     expect eq_string("dog", "dog")
+#!     expect not eq_string("dog", "cat")
+export define eq_string(a : String, b : String) : Bool !{} =
+    return a == b
+
+#! The lexicographic order of strings: -1, 0, or 1.
+#! example "comparing strings":
+#!     expect ord_string("cat", "dog") == -1
+#!     expect ord_string("dog", "cat") == 1
+#!     expect ord_string("dog", "dog") == 0
+export define ord_string(a : String, b : String) : Int !{} =
+    return string_compare(a, b)
+
+#! The hash of a string, the same on every target.
+#! example "equal strings hash alike":
+#!     expect hash_string("dog") == hash_string("dog")
+export define hash_string(a : String) : Int !{} =
+    return string_hash(a)
+
+#! A string between single quotes, as derived instances print a `String`
+#! field.
+#! example "printing a string":
+#!     expect show_string("dog") == "'dog'"
+export define show_string(a : String) : String !{} =
+    return "'" + a + "'"
+
+#! Equality of truth values.
+#! example "equal truth values":
+#!     expect eq_bool(true, true)
+#!     expect not eq_bool(true, false)
+export define eq_bool(a : Bool, b : Bool) : Bool !{} =
+    return a == b
+
+#! The order of truth values, `false` before `true`.
+#! example "false comes first":
+#!     expect ord_bool(false, true) == -1
+#!     expect ord_bool(true, true) == 0
+export define ord_bool(a : Bool, b : Bool) : Int !{} =
+    return int(a) - int(b)
+
+#! The hash of a truth value: 1 for `true`, 0 for `false`.
+#! example "hashing truth values":
+#!     expect hash_bool(true) == 1
+#!     expect hash_bool(false) == 0
+export define hash_bool(a : Bool) : Int !{} =
+    return int(a)
+
+#! A truth value as `true` or `false`.
+#! example "printing a truth value":
+#!     expect show_bool(false) == "false"
+export define show_bool(a : Bool) : String !{} =
+    if a then
+        return "true"
+    else
+        return "false"
+
+#! The sum of two integers, as a function value.
+#! example "adding":
+#!     expect add_int(2, 3) == 5
+export define add_int(a : Int, b : Int) : Int !{} =
+    return a + b
+
+#! The difference of two integers, as a function value.
+#! example "subtracting":
+#!     expect sub_int(2, 3) == -1
+export define sub_int(a : Int, b : Int) : Int !{} =
+    return a - b
+
+#! The product of two integers, as a function value.
+#! example "multiplying":
+#!     expect mul_int(4, 3) == 12
+export define mul_int(a : Int, b : Int) : Int !{} =
+    return a * b
+
+#! The sum of two reals, as a function value.
+#! example "adding reals":
+#!     expect add_real(0.5, 0.25) == 3/4 exactly
+export define add_real(a : Real, b : Real) : Real !{} =
+    return a + b
+
+#! The product of two reals, as a function value.
+#! example "multiplying reals":
+#!     expect mul_real(0.5, 0.25) == 1/8 exactly
+export define mul_real(a : Real, b : Real) : Real !{} =
+    return a * b
+
+#! The negation of a truth value, as a function value.
+#! example "negating":
+#!     expect not_bool(false)
+export define not_bool(a : Bool) : Bool !{} =
+    return not a
+
+#! The conjunction of two truth values, as a function value.
+#! example "both":
+#!     expect and_bool(true, true)
+#!     expect not and_bool(true, false)
+export define and_bool(a : Bool, b : Bool) : Bool !{} =
+    return a && b
+
+#! The disjunction of two truth values, as a function value.
+#! example "either":
+#!     expect or_bool(false, true)
+#!     expect not or_bool(false, false)
+export define or_bool(a : Bool, b : Bool) : Bool !{} =
+    return a || b
+
+#! The concatenation of two strings, as a function value.
+#! example "joining":
+#!     expect append_string("dog", "s") == "dogs"
+export define append_string(a : String, b : String) : String !{} =
+    return a + b
+
+#! Equality of reals.
+#! example "equal reals":
+#!     expect eq_real(0.5, 1/2)
+export define eq_real(a : Real, b : Real) : Bool !{} =
+    return a == b
+
+#! The order of reals: -1, 0, or 1.
+#! example "comparing reals":
+#!     expect ord_real(0.25, 0.5) == -1
+export define ord_real(a : Real, b : Real) : Int !{} =
+    return select(a < b, -1, select(a > b, 1, 0))
+
+# ---------------------------------------------------------------------------
+# Lists
+# ---------------------------------------------------------------------------
+
+#! A finite sequence: `Nil`, or an element `Cons`ed onto a list.
+#! example "the derived classes":
+#!     expect List.eq(A=Int, eq_A=eq_int, x=Cons(1, Cons(2, Nil)), y=Cons(1, Cons(2, Nil)))
+#!     expect not List.eq(A=Int, eq_A=eq_int, x=Cons(1, Nil), y=Cons(2, Nil))
+#!     expect List.ord(A=Int, ord_A=ord_int, x=Cons(1, Nil), y=Cons(2, Nil)) == -1
+#!     expect List.show(A=Int, show_A=show_int, x=Cons(1, Nil)) == "Cons(1, Nil)"
+#!     expect List.map(A=Int, A_to=Option[Int], f=Some, x=Cons(1, Cons(2, Nil))) == Cons(Some(1), Cons(Some(2), Nil))
+export family List[A : Type] : Type deriving (Eq, Ord, Hash, Show, Fold, Map, Traverse)
+    constructor Nil : List[A]
+    constructor Cons : A * List[A] -> List[A]
+
+#! The number of elements.
+#! example "three elements":
+#!     expect length(A=Int, xs=Cons(4, Cons(5, Cons(6, Nil)))) == 3
+#!     expect length(A=Int, xs=Nil) == 0
+export define length[A : Type](xs : List[A]) : Int !{} =
+    case xs
+        Nil =>
+            return 0
+        Cons(_, rest) =>
+            let n <- length[A](rest)
+            return n + 1
+
+#! The elements of `xs` followed by those of `ys`.
+#! example "appending":
+#!     expect append(A=Int, xs=Cons(1, Nil), ys=Cons(2, Cons(3, Nil))) == Cons(1, Cons(2, Cons(3, Nil)))
+export define append[A : Type](xs : List[A], ys : List[A]) : List[A] !{} =
+    case xs
+        Nil =>
+            return ys
+        Cons(x, rest) =>
+            let tail <- append[A](rest, ys)
+            return Cons(x, tail)
+
+#! The elements in the opposite order.
+#! example "reversing":
+#!     expect reverse(A=Int, xs=Cons(1, Cons(2, Cons(3, Nil)))) == Cons(3, Cons(2, Cons(1, Nil)))
+export define reverse[A : Type](xs : List[A]) : List[A] !{} =
+    let reversed <- onto(xs, Nil)
+    return reversed
+where
+    define onto(rest : List[A], done : List[A]) : List[A] !{} =
+        case rest
+            Nil =>
+                return done
+            Cons(x, more) =>
+                let r <- onto(more, Cons(x, done))
+                return r
+
+#! The lists of `xss` joined in order.
+#! example "joining lists":
+#!     expect concat(A=Int, xss=Cons(Cons(1, Nil), Cons(Nil, Cons(Cons(2, Cons(3, Nil)), Nil)))) == Cons(1, Cons(2, Cons(3, Nil)))
+export define concat[A : Type](xss : List[List[A]]) : List[A] !{} =
+    case xss
+        Nil =>
+            return Nil
+        Cons(xs, rest) =>
+            let tail <- concat[A](rest)
+            let joined <- append[A](xs, tail)
+            return joined
+
+#! A list of `n` copies of `x`; empty when `n` is not positive.
+#! example "three copies":
+#!     expect replicate(A=String, n=3, x="a") == Cons("a", Cons("a", Cons("a", Nil)))
+#!     expect replicate(A=String, n=0, x="a") == Nil
+export define replicate[A : Type](n : Int, x : A) : List[A] !{} =
+    if n <= 0 then
+        return Nil
+    else
+        let rest <- replicate[A](n - 1, x)
+        return Cons(x, rest)
+
+#! The integers from `low` up to, but not including, `high`.
+#! example "a half-open range":
+#!     expect range(2, 5) == Cons(2, Cons(3, Cons(4, Nil)))
+#!     expect range(5, 2) == Nil
+export define range(low : Int, high : Int) : List[Int] !{} =
+    if low >= high then
+        return Nil
+    else
+        let rest <- range(low + 1, high)
+        return Cons(low, rest)
+
+#! The first element, if there is one.
+#! example "the first element":
+#!     expect head(A=Int, xs=Cons(7, Cons(8, Nil))) == Some(7)
+#!     expect head(A=Int, xs=Nil) == None
+export define head[A : Type](xs : List[A]) : Option[A] !{} =
+    case xs
+        Nil =>
+            return None
+        Cons(x, _) =>
+            return Some(x)
+
+#! The last element, if there is one.
+#! example "the last element":
+#!     expect last(A=Int, xs=Cons(7, Cons(8, Nil))) == Some(8)
+export define last[A : Type](xs : List[A]) : Option[A] !{} =
+    case xs
+        Nil =>
+            return None
+        Cons(x, Nil) =>
+            return Some(x)
+        Cons(_, rest) =>
+            let found <- last[A](rest)
+            return found
+
+#! The element at position `index`, counting from zero, if there is one.
+#! example "indexing":
+#!     expect nth(A=String, xs=Cons("a", Cons("b", Nil)), index=1) == Some("b")
+#!     expect nth(A=String, xs=Cons("a", Cons("b", Nil)), index=2) == None
+export define nth[A : Type](xs : List[A], index : Int) : Option[A] !{} =
+    case xs
+        Nil =>
+            return None
+        Cons(x, rest) =>
+            if index == 0 then
+                return Some(x)
+            else
+                if index < 0 then
+                    return None
+                else
+                    let found <- nth[A](rest, index - 1)
+                    return found
+
+#! The first `n` elements, or all of them when there are fewer.
+#! example "taking two":
+#!     expect take(A=Int, n=2, xs=Cons(1, Cons(2, Cons(3, Nil)))) == Cons(1, Cons(2, Nil))
+export define take[A : Type](n : Int, xs : List[A]) : List[A] !{} =
+    if n <= 0 then
+        return Nil
+    else
+        case xs
+            Nil =>
+                return Nil
+            Cons(x, rest) =>
+                let tail <- take[A](n - 1, rest)
+                return Cons(x, tail)
+
+#! The elements after the first `n`.
+#! example "dropping two":
+#!     expect drop(A=Int, n=2, xs=Cons(1, Cons(2, Cons(3, Nil)))) == Cons(3, Nil)
+export define drop[A : Type](n : Int, xs : List[A]) : List[A] !{} =
+    if n <= 0 then
+        return xs
+    else
+        case xs
+            Nil =>
+                return Nil
+            Cons(_, rest) =>
+                let tail <- drop[A](n - 1, rest)
+                return tail
+
+#! Pairs of the elements at each position, as long as the shorter list.
+#! example "zipping":
+#!     expect zip(A=Int, B=String, xs=Cons(1, Cons(2, Nil)), ys=Cons("a", Nil)) == Cons((1, "a"), Nil)
+export define zip[A : Type, B : Type](xs : List[A], ys : List[B]) : List[A * B] !{} =
+    case (xs, ys)
+        (Cons(x, more_x), Cons(y, more_y)) =>
+            let rest <- zip[A, B](more_x, more_y)
+            return Cons((x, y), rest)
+        _ =>
+            return Nil
+
+#! The elements `keep` holds of, in order.
+#! example "keeping the values that are present":
+#!     expect filter(A=Option[Int], keep=is_some, xs=Cons(Some(1), Cons(None, Cons(Some(3), Nil)))) == Cons(Some(1), Cons(Some(3), Nil))
+export define filter[A : Type](keep : A -> Bool !{| rho}, xs : List[A]) : List[A] !{| rho} =
+    case xs
+        Nil =>
+            return Nil
+        Cons(x, rest) =>
+            let kept <- keep(x)
+            let tail <- filter[A](keep, rest)
+            if kept then
+                return Cons(x, tail)
+            else
+                return tail
+
+#! The values `f` returns for the elements it maps to `Some`, in order.
+#! example "the heads of the non-empty lists":
+#!     expect filter_map(A=List[Int], B=Int, f=head, xs=Cons(Cons(1, Nil), Cons(Nil, Cons(Cons(2, Cons(3, Nil)), Nil)))) == Cons(1, Cons(2, Nil))
+export define filter_map[A : Type, B : Type](f : A -> Option[B] !{| rho}, xs : List[A]) : List[B] !{| rho} =
+    case xs
+        Nil =>
+            return Nil
+        Cons(x, rest) =>
+            let mapped <- f(x)
+            let tail <- filter_map[A, B](f, rest)
+            case mapped
+                None =>
+                    return tail
+                Some(y) =>
+                    return Cons(y, tail)
+
+#! The first element `keep` holds of, if there is one.
+#! example "the first value that is present":
+#!     expect find(A=Option[Int], keep=is_some, xs=Cons(None, Cons(Some(2), Cons(Some(3), Nil)))) == Some(Some(2))
+#!     expect find(A=Option[Int], keep=is_some, xs=Cons(None, Nil)) == None
+export define find[A : Type](keep : A -> Bool !{| rho}, xs : List[A]) : Option[A] !{| rho} =
+    case xs
+        Nil =>
+            return None
+        Cons(x, rest) =>
+            let kept <- keep(x)
+            if kept then
+                return Some(x)
+            else
+                let found <- find[A](keep, rest)
+                return found
+
+#! Whether `keep` holds of every element; `true` of the empty list.
+#! example "every value is present":
+#!     expect all(A=Option[Int], keep=is_some, xs=Cons(Some(1), Cons(Some(2), Nil)))
+#!     expect not all(A=Option[Int], keep=is_some, xs=Cons(Some(1), Cons(None, Nil)))
+#!     expect all(A=Option[Int], keep=is_some, xs=Nil)
+export define all[A : Type](keep : A -> Bool !{| rho}, xs : List[A]) : Bool !{| rho} =
+    case xs
+        Nil =>
+            return true
+        Cons(x, rest) =>
+            let kept <- keep(x)
+            if kept then
+                let others <- all[A](keep, rest)
+                return others
+            else
+                return false
+
+#! Whether `keep` holds of some element; `false` of the empty list.
+#! example "some value is present":
+#!     expect any(A=Option[Int], keep=is_some, xs=Cons(None, Cons(Some(1), Nil)))
+#!     expect not any(A=Option[Int], keep=is_some, xs=Cons(None, Nil))
+#!     expect not any(A=Option[Int], keep=is_some, xs=Nil)
+export define any[A : Type](keep : A -> Bool !{| rho}, xs : List[A]) : Bool !{| rho} =
+    case xs
+        Nil =>
+            return false
+        Cons(x, rest) =>
+            let kept <- keep(x)
+            if kept then
+                return true
+            else
+                let others <- any[A](keep, rest)
+                return others
+
+#! Whether `x` is an element, by the equality `eq_A`.
+#! example "membership":
+#!     expect member(A=Int, eq_A=eq_int, x=2, xs=range(0, 3))
+#!     expect not member(A=Int, eq_A=eq_int, x=5, xs=range(0, 3))
+export define member[A : Type](eq_A : A * A -> Bool !{}, x : A, xs : List[A]) : Bool !{} =
+    case xs
+        Nil =>
+            return false
+        Cons(y, rest) =>
+            let same <- eq_A(x, y)
+            if same then
+                return true
+            else
+                let found <- member[A](eq_A, x, rest)
+                return found
+
+#! The value paired with the first occurrence of `key` in an association
+#! list, if there is one.
+#! example "looking up a key":
+#!     expect lookup(K=String, V=Int, eq_K=eq_string, key="b", entries=Cons(("a", 1), Cons(("b", 2), Nil))) == Some(2)
+#!     expect lookup(K=String, V=Int, eq_K=eq_string, key="c", entries=Cons(("a", 1), Nil)) == None
+export define lookup[K : Type, V : Type](eq_K : K * K -> Bool !{}, key : K, entries : List[K * V]) : Option[V] !{} =
+    case entries
+        Nil =>
+            return None
+        Cons((k, v), rest) =>
+            let same <- eq_K(key, k)
+            if same then
+                return Some(v)
+            else
+                let found <- lookup[K, V](eq_K, key, rest)
+                return found
+
+#! The fold from the left: `f(f(f(init, x0), x1), x2)` for the elements
+#! `x0, x1, x2`. The derived `List.fold` folds from the right.
+#! example "subtracting from the left":
+#!     expect fold_left(A=Int, B=Int, f=sub_int, init=10, xs=range(1, 4)) == 4
+export define fold_left[A : Type, B : Type](f : B * A -> B !{| rho}, init : B, xs : List[A]) : B !{| rho} =
+    case xs
+        Nil =>
+            return init
+        Cons(x, rest) =>
+            let next <- f(init, x)
+            let folded <- fold_left[A, B](f, next, rest)
+            return folded
+
+#! The elements in increasing order by `ord_A`, keeping the order of equal
+#! elements (a merge sort).
+#! example "sorting":
+#!     expect sort(A=Int, ord_A=ord_int, xs=Cons(3, Cons(1, Cons(2, Cons(1, Nil))))) == Cons(1, Cons(1, Cons(2, Cons(3, Nil))))
+export define sort[A : Type](ord_A : A * A -> Int !{}, xs : List[A]) : List[A] !{} =
+    let n <- length[A](xs)
+    if n <= 1 then
+        return xs
+    else
+        let front <- take[A](n / 2, xs)
+        let back <- drop[A](n / 2, xs)
+        let left <- sort[A](ord_A, front)
+        let right <- sort[A](ord_A, back)
+        let merged <- merge(left, right)
+        return merged
+where
+    define merge(left : List[A], right : List[A]) : List[A] !{} =
+        case (left, right)
+            (Nil, _) =>
+                return right
+            (_, Nil) =>
+                return left
+            (Cons(x, more_x), Cons(y, more_y)) =>
+                let order <- ord_A(x, y)
+                if order <= 0 then
+                    let rest <- merge(more_x, right)
+                    return Cons(x, rest)
+                else
+                    let rest <- merge(left, more_y)
+                    return Cons(y, rest)
+
+#! The greatest element by `ord_A`, the first of equal greatest ones, if the
+#! list is not empty.
+#! example "the maximum":
+#!     expect maximum(A=Int, ord_A=ord_int, xs=Cons(3, Cons(9, Cons(2, Nil)))) == Some(9)
+#!     expect maximum(A=Int, ord_A=ord_int, xs=Nil) == None
+export define maximum[A : Type](ord_A : A * A -> Int !{}, xs : List[A]) : Option[A] !{} =
+    case xs
+        Nil =>
+            return None
+        Cons(x, rest) =>
+            let best <- nonempty_maximum[A](ord_A, NonEmpty(x, rest))
+            return Some(best)
+
+# ---------------------------------------------------------------------------
+# Non-empty lists
+# ---------------------------------------------------------------------------
+
+#! A list with at least one element: its first element and the rest.
+#! example "the derived classes":
+#!     expect NonEmpty.eq(A=Int, eq_A=eq_int, x=NonEmpty(1, Nil), y=NonEmpty(1, Nil))
+#!     expect NonEmpty.ord(A=Int, ord_A=ord_int, x=NonEmpty(2, Nil), y=NonEmpty(1, Cons(5, Nil))) == 1
+#!     expect NonEmpty.show(A=Int, show_A=show_int, x=NonEmpty(1, Nil)) == "NonEmpty(1, Nil)"
+export family NonEmpty[A : Type] : Type deriving (Eq, Ord, Hash, Show, Fold, Map, Traverse)
+    constructor NonEmpty : A * List[A] -> NonEmpty[A]
+
+#! The elements as a list.
+#! example "two elements":
+#!     expect nonempty_to_list(A=Int, xs=NonEmpty(1, Cons(2, Nil))) == Cons(1, Cons(2, Nil))
+export define nonempty_to_list[A : Type](xs : NonEmpty[A]) : List[A] !{} =
+    case xs
+        NonEmpty(x, rest) =>
+            return Cons(x, rest)
+
+#! The list as a non-empty one, if it is not empty.
+#! example "a non-empty list":
+#!     expect nonempty_from_list(A=Int, xs=Cons(1, Nil)) == Some(NonEmpty(1, Nil))
+#!     expect nonempty_from_list(A=Int, xs=Nil) == None
+export define nonempty_from_list[A : Type](xs : List[A]) : Option[NonEmpty[A]] !{} =
+    case xs
+        Nil =>
+            return None
+        Cons(x, rest) =>
+            return Some(NonEmpty(x, rest))
+
+#! The first element, which always exists.
+#! example "the first element":
+#!     expect nonempty_head(A=Int, xs=NonEmpty(5, Cons(6, Nil))) == 5
+export define nonempty_head[A : Type](xs : NonEmpty[A]) : A !{} =
+    case xs
+        NonEmpty(x, _) =>
+            return x
+
+#! The elements combined from the left by `f`, which needs no starting
+#! value: `f(f(x0, x1), x2)`.
+#! example "summing from the left":
+#!     expect nonempty_reduce(A=Int, f=add_int, xs=NonEmpty(1, Cons(2, Cons(3, Nil)))) == 6
+export define nonempty_reduce[A : Type](f : A * A -> A !{| rho}, xs : NonEmpty[A]) : A !{| rho} =
+    case xs
+        NonEmpty(x, rest) =>
+            let reduced <- fold_left[A, A](f, x, rest)
+            return reduced
+
+#! The greatest element by `ord_A`, the first of equal greatest ones.
+#! example "the maximum":
+#!     expect nonempty_maximum(A=String, ord_A=ord_string, xs=NonEmpty("b", Cons("c", Cons("a", Nil)))) == "c"
+export define nonempty_maximum[A : Type](ord_A : A * A -> Int !{}, xs : NonEmpty[A]) : A !{} =
+    let best <- nonempty_reduce[A](greater, xs)
+    return best
+where
+    define greater(a : A, b : A) : A !{} =
+        let order <- ord_A(a, b)
+        if order < 0 then
+            return b
+        else
+            return a
+
+# ---------------------------------------------------------------------------
+# Options and results
+# ---------------------------------------------------------------------------
+
+#! An optional value: `None`, or `Some` value.
+#! example "the derived classes":
+#!     expect Option.eq(A=Int, eq_A=eq_int, x=Some(1), y=Some(1))
+#!     expect Option.ord(A=Int, ord_A=ord_int, x=None, y=Some(1)) == -1
+#!     expect Option.show(A=Int, show_A=show_int, x=Some(3)) == "Some(3)"
+#!     expect Option.map(A=Int, A_to=Option[Int], f=Some, x=Some(3)) == Some(Some(3))
+export family Option[A : Type] : Type deriving (Eq, Ord, Hash, Show, Fold, Map, Traverse)
+    constructor None : Option[A]
+    constructor Some : A -> Option[A]
+
+#! Whether the option holds a value.
+#! example "a value is present":
+#!     expect is_some(A=Int, o=Some(1))
+#!     expect not is_some(A=Int, o=None)
+export define is_some[A : Type](o : Option[A]) : Bool !{} =
+    case o
+        None =>
+            return false
+        Some(_) =>
+            return true
+
+#! The option's value, or `default` when it holds none.
+#! example "a default":
+#!     expect option_get_or(A=Int, o=None, default=0) == 0
+#!     expect option_get_or(A=Int, o=Some(4), default=0) == 4
+export define option_get_or[A : Type](o : Option[A], default : A) : A !{} =
+    case o
+        None =>
+            return default
+        Some(x) =>
+            return x
+
+#! `f` applied to the option's value, or `None` when it holds none.
+#! example "the head of an optional list":
+#!     expect option_bind(A=List[Int], B=Int, o=Some(Cons(4, Nil)), f=head) == Some(4)
+#!     expect option_bind(A=List[Int], B=Int, o=Some(Nil), f=head) == None
+#!     expect option_bind(A=List[Int], B=Int, o=None, f=head) == None
+export define option_bind[A : Type, B : Type](o : Option[A], f : A -> Option[B] !{| rho}) : Option[B] !{| rho} =
+    case o
+        None =>
+            return None
+        Some(x) =>
+            let next <- f(x)
+            return next
+
+#! The first option that holds a value.
+#! example "an alternative":
+#!     expect option_or(A=Int, first=None, second=Some(2)) == Some(2)
+#!     expect option_or(A=Int, first=Some(1), second=Some(2)) == Some(1)
+export define option_or[A : Type](first : Option[A], second : Option[A]) : Option[A] !{} =
+    case first
+        None =>
+            return second
+        Some(_) =>
+            return first
+
+#! The option's value as a list of zero or one elements.
+#! example "one element":
+#!     expect option_to_list(A=Int, o=Some(3)) == Cons(3, Nil)
+export define option_to_list[A : Type](o : Option[A]) : List[A] !{} =
+    case o
+        None =>
+            return Nil
+        Some(x) =>
+            return Cons(x, Nil)
+
+#! A value, or an error that says why there is none.
+#! example "the derived classes":
+#!     expect Result.eq(E=Bool, A=Int, eq_E=eq_bool, eq_A=eq_int, x=Ok(1), y=Ok(1))
+#!     expect not Result.eq(E=Bool, A=Int, eq_E=eq_bool, eq_A=eq_int, x=Ok(1), y=Err(true))
+#!     expect Result.show(E=Bool, A=Int, show_E=show_bool, show_A=show_int, x=Err(false)) == "Err(false)"
+export family Result[E : Type, A : Type] : Type deriving (Eq, Ord, Hash, Show, Fold, Map, Traverse)
+    constructor Err : E -> Result[E, A]
+    constructor Ok : A -> Result[E, A]
+
+#! Whether the result holds a value.
+#! example "a value or an error":
+#!     expect is_ok(E=String, A=Int, r=Ok(1))
+#!     expect not is_ok(E=String, A=Int, r=Err("none"))
+export define is_ok[E : Type, A : Type](r : Result[E, A]) : Bool !{} =
+    case r
+        Err(_) =>
+            return false
+        Ok(_) =>
+            return true
+
+#! `f` applied to the result's value, or its error unchanged.
+#! example "a step that succeeds and one that fails":
+#!     expect result_bind(E=Int, A=Int, B=Int, r=Ok(3), f=Ok) == Ok(3)
+#!     expect result_bind(E=Int, A=Int, B=Int, r=Ok(3), f=Err) == Err(3)
+#!     expect result_bind(E=Int, A=Int, B=Int, r=Err(5), f=Ok) == Err(5)
+export define result_bind[E : Type, A : Type, B : Type](r : Result[E, A], f : A -> Result[E, B] !{| rho}) : Result[E, B] !{| rho} =
+    case r
+        Err(e) =>
+            return Err(e)
+        Ok(x) =>
+            let next <- f(x)
+            return next
+
+#! The result with `f` applied to its error; a value is unchanged.
+#! example "explaining an error":
+#!     expect result_map_err(E=Int, F=String, A=Int, f=show_int, r=Err(3)) == Err("3")
+#!     expect result_map_err(E=Int, F=String, A=Int, f=show_int, r=Ok(3)) == Ok(3)
+export define result_map_err[E : Type, F : Type, A : Type](f : E -> F !{| rho}, r : Result[E, A]) : Result[F, A] !{| rho} =
+    case r
+        Err(e) =>
+            let explained <- f(e)
+            return Err(explained)
+        Ok(x) =>
+            return Ok(x)
+
+#! The result's value as an option, forgetting the error.
+#! example "forgetting the error":
+#!     expect result_to_option(E=String, A=Int, r=Err("none")) == None
+#!     expect result_to_option(E=String, A=Int, r=Ok(2)) == Some(2)
+export define result_to_option[E : Type, A : Type](r : Result[E, A]) : Option[A] !{} =
+    case r
+        Err(_) =>
+            return None
+        Ok(x) =>
+            return Some(x)
+
+#! The option as a result, with `error` when it holds no value.
+#! example "naming what is missing":
+#!     expect option_to_result(E=String, A=Int, error="missing", o=None) == Err("missing")
+#!     expect option_to_result(E=String, A=Int, error="missing", o=Some(1)) == Ok(1)
+export define option_to_result[E : Type, A : Type](error : E, o : Option[A]) : Result[E, A] !{} =
+    case o
+        None =>
+            return Err(error)
+        Some(x) =>
+            return Ok(x)
+
+# ---------------------------------------------------------------------------
+# Finite maps
+# ---------------------------------------------------------------------------
+
+#! A finite map from keys to values: its entries in strictly increasing
+#! order of their keys.
+#! example "the derived classes":
+#!     expect FiniteMap.eq(K=Int, V=Bool, eq_K=eq_int, eq_V=eq_bool, x=MapCons(1, true, MapNil), y=MapCons(1, true, MapNil))
+#!     expect FiniteMap.ord(K=Int, V=Bool, ord_K=ord_int, ord_V=ord_bool, x=MapNil, y=MapCons(1, true, MapNil)) == -1
+#!     expect FiniteMap.show(K=Int, V=Bool, show_K=show_int, show_V=show_bool, x=MapCons(1, true, MapNil)) == "MapCons(1, true, MapNil)"
+export family FiniteMap[K : Type, V : Type] : Type deriving (Eq, Ord, Hash, Show, Fold, Map, Traverse)
+    constructor MapNil : FiniteMap[K, V]
+    constructor MapCons : K * V * FiniteMap[K, V] -> FiniteMap[K, V]
+
+#! The map with one entry.
+#! example "one entry":
+#!     expect map_singleton(K=String, V=Int, key="a", value=1) == MapCons("a", 1, MapNil)
+export define map_singleton[K : Type, V : Type](key : K, value : V) : FiniteMap[K, V] !{} =
+    return MapCons(key, value, MapNil)
+
+#! The map with `key` bound to `value`, replacing the key's earlier value.
+#! example "inserting in order":
+#!     expect map_insert(K=Int, V=String, ord_K=ord_int, key=2, value="b", m=MapCons(1, "a", MapCons(3, "c", MapNil))) == MapCons(1, "a", MapCons(2, "b", MapCons(3, "c", MapNil)))
+#!     expect map_insert(K=Int, V=String, ord_K=ord_int, key=1, value="z", m=MapCons(1, "a", MapNil)) == MapCons(1, "z", MapNil)
+export define map_insert[K : Type, V : Type](ord_K : K * K -> Int !{}, key : K, value : V, m : FiniteMap[K, V]) : FiniteMap[K, V] !{} =
+    let combined <- map_insert_with[K, V](ord_K, keep_new, key, value, m)
+    return combined
+where
+    define keep_new(new : V, old : V) : V !{} =
+        return new
+
+#! The map with `key` bound to `value`, or to `combine(value, old)` when the
+#! key is bound to `old`.
+#! example "counting":
+#!     expect map_insert_with(K=String, V=Int, ord_K=ord_string, combine=add_int, key="a", value=1, m=MapCons("a", 2, MapNil)) == MapCons("a", 3, MapNil)
+#!     expect map_insert_with(K=String, V=Int, ord_K=ord_string, combine=add_int, key="b", value=1, m=MapCons("a", 2, MapNil)) == MapCons("a", 2, MapCons("b", 1, MapNil))
+export define map_insert_with[K : Type, V : Type](ord_K : K * K -> Int !{}, combine : V * V -> V !{}, key : K, value : V, m : FiniteMap[K, V]) : FiniteMap[K, V] !{} =
+    case m
+        MapNil =>
+            return MapCons(key, value, MapNil)
+        MapCons(k, v, rest) =>
+            let order <- ord_K(key, k)
+            if order < 0 then
+                return MapCons(key, value, m)
+            else
+                if order == 0 then
+                    let both <- combine(value, v)
+                    return MapCons(k, both, rest)
+                else
+                    let tail <- map_insert_with[K, V](ord_K, combine, key, value, rest)
+                    return MapCons(k, v, tail)
+
+#! The value bound to `key`, if there is one.
+#! example "looking up":
+#!     expect map_lookup(K=Int, V=String, ord_K=ord_int, key=3, m=MapCons(1, "a", MapCons(3, "c", MapNil))) == Some("c")
+#!     expect map_lookup(K=Int, V=String, ord_K=ord_int, key=2, m=MapCons(1, "a", MapCons(3, "c", MapNil))) == None
+export define map_lookup[K : Type, V : Type](ord_K : K * K -> Int !{}, key : K, m : FiniteMap[K, V]) : Option[V] !{} =
+    case m
+        MapNil =>
+            return None
+        MapCons(k, v, rest) =>
+            let order <- ord_K(key, k)
+            if order < 0 then
+                return None
+            else
+                if order == 0 then
+                    return Some(v)
+                else
+                    let found <- map_lookup[K, V](ord_K, key, rest)
+                    return found
+
+#! The value bound to `key`, or `default` when it is unbound.
+#! example "a default":
+#!     expect map_get_or(K=Int, V=String, ord_K=ord_int, key=2, default="-", m=MapNil) == "-"
+export define map_get_or[K : Type, V : Type](ord_K : K * K -> Int !{}, key : K, default : V, m : FiniteMap[K, V]) : V !{} =
+    let found <- map_lookup[K, V](ord_K, key, m)
+    let value <- option_get_or[V](found, default)
+    return value
+
+#! Whether `key` is bound.
+#! example "a bound key":
+#!     expect map_member(K=Int, V=String, ord_K=ord_int, key=1, m=MapCons(1, "a", MapNil))
+export define map_member[K : Type, V : Type](ord_K : K * K -> Int !{}, key : K, m : FiniteMap[K, V]) : Bool !{} =
+    let found <- map_lookup[K, V](ord_K, key, m)
+    let present <- is_some[V](found)
+    return present
+
+#! The map without `key`.
+#! example "deleting":
+#!     expect map_delete(K=Int, V=String, ord_K=ord_int, key=1, m=MapCons(1, "a", MapCons(3, "c", MapNil))) == MapCons(3, "c", MapNil)
+export define map_delete[K : Type, V : Type](ord_K : K * K -> Int !{}, key : K, m : FiniteMap[K, V]) : FiniteMap[K, V] !{} =
+    case m
+        MapNil =>
+            return MapNil
+        MapCons(k, v, rest) =>
+            let order <- ord_K(key, k)
+            if order < 0 then
+                return m
+            else
+                if order == 0 then
+                    return rest
+                else
+                    let tail <- map_delete[K, V](ord_K, key, rest)
+                    return MapCons(k, v, tail)
+
+#! The number of entries.
+#! example "two entries":
+#!     expect map_size(K=Int, V=String, m=MapCons(1, "a", MapCons(3, "c", MapNil))) == 2
+export define map_size[K : Type, V : Type](m : FiniteMap[K, V]) : Int !{} =
+    case m
+        MapNil =>
+            return 0
+        MapCons(_, _, rest) =>
+            let n <- map_size[K, V](rest)
+            return n + 1
+
+#! The entries as key-value pairs, in increasing order of their keys.
+#! example "the entries":
+#!     expect map_to_list(K=Int, V=String, m=MapCons(1, "a", MapCons(3, "c", MapNil))) == Cons((1, "a"), Cons((3, "c"), Nil))
+export define map_to_list[K : Type, V : Type](m : FiniteMap[K, V]) : List[K * V] !{} =
+    case m
+        MapNil =>
+            return Nil
+        MapCons(k, v, rest) =>
+            let tail <- map_to_list[K, V](rest)
+            return Cons((k, v), tail)
+
+#! The keys, in increasing order.
+#! example "the keys":
+#!     expect map_keys(K=Int, V=String, m=MapCons(1, "a", MapCons(3, "c", MapNil))) == Cons(1, Cons(3, Nil))
+export define map_keys[K : Type, V : Type](m : FiniteMap[K, V]) : List[K] !{} =
+    case m
+        MapNil =>
+            return Nil
+        MapCons(k, _, rest) =>
+            let tail <- map_keys[K, V](rest)
+            return Cons(k, tail)
+
+#! The values, in increasing order of their keys.
+#! example "the values":
+#!     expect map_values(K=Int, V=String, m=MapCons(1, "a", MapCons(3, "c", MapNil))) == Cons("a", Cons("c", Nil))
+export define map_values[K : Type, V : Type](m : FiniteMap[K, V]) : List[V] !{} =
+    case m
+        MapNil =>
+            return Nil
+        MapCons(_, v, rest) =>
+            let tail <- map_values[K, V](rest)
+            return Cons(v, tail)
+
+#! The map of an association list; a later entry of a key replaces an
+#! earlier one.
+#! example "building a map":
+#!     expect map_from_list(K=Int, V=String, ord_K=ord_int, entries=Cons((3, "c"), Cons((1, "a"), Cons((3, "d"), Nil)))) == MapCons(1, "a", MapCons(3, "d", MapNil))
+export define map_from_list[K : Type, V : Type](ord_K : K * K -> Int !{}, entries : List[K * V]) : FiniteMap[K, V] !{} =
+    let built <- fold_left[K * V, FiniteMap[K, V]](add, MapNil, entries)
+    return built
+where
+    define add(m : FiniteMap[K, V], entry : K * V) : FiniteMap[K, V] !{} =
+        let added <- map_insert[K, V](ord_K, entry[0], entry[1], m)
+        return added
+
+#! The entries of both maps; where both bind a key, the left map's value.
+#! example "a left-biased union":
+#!     expect map_union(K=Int, V=String, ord_K=ord_int, left=MapCons(1, "a", MapNil), right=MapCons(1, "b", MapCons(2, "c", MapNil))) == MapCons(1, "a", MapCons(2, "c", MapNil))
+export define map_union[K : Type, V : Type](ord_K : K * K -> Int !{}, left : FiniteMap[K, V], right : FiniteMap[K, V]) : FiniteMap[K, V] !{} =
+    case (left, right)
+        (MapNil, _) =>
+            return right
+        (_, MapNil) =>
+            return left
+        (MapCons(k, v, more_left), MapCons(j, w, more_right)) =>
+            let order <- ord_K(k, j)
+            if order < 0 then
+                let rest <- map_union[K, V](ord_K, more_left, right)
+                return MapCons(k, v, rest)
+            else
+                if order == 0 then
+                    let rest <- map_union[K, V](ord_K, more_left, more_right)
+                    return MapCons(k, v, rest)
+                else
+                    let rest <- map_union[K, V](ord_K, left, more_right)
+                    return MapCons(j, w, rest)
+
+#! The entries `keep` holds of.
+#! example "keeping the keys bound to themselves":
+#!     expect map_filter(K=Int, V=Int, keep=eq_int, m=MapCons(1, 1, MapCons(2, 5, MapCons(3, 3, MapNil)))) == MapCons(1, 1, MapCons(3, 3, MapNil))
+export define map_filter[K : Type, V : Type](keep : K * V -> Bool !{| rho}, m : FiniteMap[K, V]) : FiniteMap[K, V] !{| rho} =
+    case m
+        MapNil =>
+            return MapNil
+        MapCons(k, v, rest) =>
+            let kept <- keep(k, v)
+            let tail <- map_filter[K, V](keep, rest)
+            if kept then
+                return MapCons(k, v, tail)
+            else
+                return tail
+
+# ---------------------------------------------------------------------------
+# Finite sets
+# ---------------------------------------------------------------------------
+
+#! A finite set: its elements in strictly increasing order.
+#! example "the derived classes":
+#!     expect Set.eq(K=Int, eq_K=eq_int, x=SetCons(1, SetNil), y=SetCons(1, SetNil))
+#!     expect Set.ord(K=Int, ord_K=ord_int, x=SetCons(1, SetNil), y=SetCons(2, SetNil)) == -1
+#!     expect Set.show(K=Int, show_K=show_int, x=SetCons(1, SetNil)) == "SetCons(1, SetNil)"
+export family Set[K : Type] : Type deriving (Eq, Ord, Hash, Show, Fold)
+    constructor SetNil : Set[K]
+    constructor SetCons : K * Set[K] -> Set[K]
+
+#! The set of one element.
+#! example "one element":
+#!     expect set_singleton(K=Int, x=4) == SetCons(4, SetNil)
+export define set_singleton[K : Type](x : K) : Set[K] !{} =
+    return SetCons(x, SetNil)
+
+#! The set with `x` added.
+#! example "adding in order":
+#!     expect set_insert(K=Int, ord_K=ord_int, x=2, s=SetCons(1, SetCons(3, SetNil))) == SetCons(1, SetCons(2, SetCons(3, SetNil)))
+#!     expect set_insert(K=Int, ord_K=ord_int, x=3, s=SetCons(3, SetNil)) == SetCons(3, SetNil)
+export define set_insert[K : Type](ord_K : K * K -> Int !{}, x : K, s : Set[K]) : Set[K] !{} =
+    case s
+        SetNil =>
+            return SetCons(x, SetNil)
+        SetCons(y, rest) =>
+            let order <- ord_K(x, y)
+            if order < 0 then
+                return SetCons(x, s)
+            else
+                if order == 0 then
+                    return s
+                else
+                    let tail <- set_insert[K](ord_K, x, rest)
+                    return SetCons(y, tail)
+
+#! Whether `x` is an element.
+#! example "membership":
+#!     expect set_member(K=String, ord_K=ord_string, x="b", s=SetCons("a", SetCons("b", SetNil)))
+#!     expect not set_member(K=String, ord_K=ord_string, x="c", s=SetCons("a", SetCons("b", SetNil)))
+export define set_member[K : Type](ord_K : K * K -> Int !{}, x : K, s : Set[K]) : Bool !{} =
+    case s
+        SetNil =>
+            return false
+        SetCons(y, rest) =>
+            let order <- ord_K(x, y)
+            if order < 0 then
+                return false
+            else
+                if order == 0 then
+                    return true
+                else
+                    let found <- set_member[K](ord_K, x, rest)
+                    return found
+
+#! The set without `x`.
+#! example "removing":
+#!     expect set_delete(K=Int, ord_K=ord_int, x=1, s=SetCons(1, SetCons(2, SetNil))) == SetCons(2, SetNil)
+export define set_delete[K : Type](ord_K : K * K -> Int !{}, x : K, s : Set[K]) : Set[K] !{} =
+    case s
+        SetNil =>
+            return SetNil
+        SetCons(y, rest) =>
+            let order <- ord_K(x, y)
+            if order < 0 then
+                return s
+            else
+                if order == 0 then
+                    return rest
+                else
+                    let tail <- set_delete[K](ord_K, x, rest)
+                    return SetCons(y, tail)
+
+#! The number of elements.
+#! example "two elements":
+#!     expect set_size(K=Int, s=SetCons(1, SetCons(2, SetNil))) == 2
+export define set_size[K : Type](s : Set[K]) : Int !{} =
+    case s
+        SetNil =>
+            return 0
+        SetCons(_, rest) =>
+            let n <- set_size[K](rest)
+            return n + 1
+
+#! The elements, in increasing order.
+#! example "the elements":
+#!     expect set_to_list(K=Int, s=SetCons(1, SetCons(2, SetNil))) == Cons(1, Cons(2, Nil))
+export define set_to_list[K : Type](s : Set[K]) : List[K] !{} =
+    case s
+        SetNil =>
+            return Nil
+        SetCons(x, rest) =>
+            let tail <- set_to_list[K](rest)
+            return Cons(x, tail)
+
+#! The set of a list's elements.
+#! example "building a set":
+#!     expect set_from_list(K=Int, ord_K=ord_int, xs=Cons(3, Cons(1, Cons(3, Nil)))) == SetCons(1, SetCons(3, SetNil))
+export define set_from_list[K : Type](ord_K : K * K -> Int !{}, xs : List[K]) : Set[K] !{} =
+    let built <- fold_left[K, Set[K]](add, SetNil, xs)
+    return built
+where
+    define add(s : Set[K], x : K) : Set[K] !{} =
+        let added <- set_insert[K](ord_K, x, s)
+        return added
+
+#! The elements of either set.
+#! example "a union":
+#!     expect set_union(K=Int, ord_K=ord_int, left=SetCons(1, SetCons(3, SetNil)), right=SetCons(2, SetCons(3, SetNil))) == SetCons(1, SetCons(2, SetCons(3, SetNil)))
+export define set_union[K : Type](ord_K : K * K -> Int !{}, left : Set[K], right : Set[K]) : Set[K] !{} =
+    case (left, right)
+        (SetNil, _) =>
+            return right
+        (_, SetNil) =>
+            return left
+        (SetCons(x, more_left), SetCons(y, more_right)) =>
+            let order <- ord_K(x, y)
+            if order < 0 then
+                let rest <- set_union[K](ord_K, more_left, right)
+                return SetCons(x, rest)
+            else
+                if order == 0 then
+                    let rest <- set_union[K](ord_K, more_left, more_right)
+                    return SetCons(x, rest)
+                else
+                    let rest <- set_union[K](ord_K, left, more_right)
+                    return SetCons(y, rest)
+
+#! The elements of both sets.
+#! example "an intersection":
+#!     expect set_intersection(K=Int, ord_K=ord_int, left=SetCons(1, SetCons(3, SetNil)), right=SetCons(2, SetCons(3, SetNil))) == SetCons(3, SetNil)
+export define set_intersection[K : Type](ord_K : K * K -> Int !{}, left : Set[K], right : Set[K]) : Set[K] !{} =
+    case (left, right)
+        (SetCons(x, more_left), SetCons(y, more_right)) =>
+            let order <- ord_K(x, y)
+            if order < 0 then
+                let rest <- set_intersection[K](ord_K, more_left, right)
+                return rest
+            else
+                if order == 0 then
+                    let rest <- set_intersection[K](ord_K, more_left, more_right)
+                    return SetCons(x, rest)
+                else
+                    let rest <- set_intersection[K](ord_K, left, more_right)
+                    return rest
+        _ =>
+            return SetNil
+
+#! The elements of `left` that are not in `right`.
+#! example "a difference":
+#!     expect set_difference(K=Int, ord_K=ord_int, left=SetCons(1, SetCons(3, SetNil)), right=SetCons(3, SetNil)) == SetCons(1, SetNil)
+export define set_difference[K : Type](ord_K : K * K -> Int !{}, left : Set[K], right : Set[K]) : Set[K] !{} =
+    case (left, right)
+        (SetNil, _) =>
+            return SetNil
+        (_, SetNil) =>
+            return left
+        (SetCons(x, more_left), SetCons(y, more_right)) =>
+            let order <- ord_K(x, y)
+            if order < 0 then
+                let rest <- set_difference[K](ord_K, more_left, right)
+                return SetCons(x, rest)
+            else
+                if order == 0 then
+                    let rest <- set_difference[K](ord_K, more_left, more_right)
+                    return rest
+                else
+                    let rest <- set_difference[K](ord_K, left, more_right)
+                    return rest
+
+#! Whether every element of `left` is an element of `right`.
+#! example "a subset":
+#!     expect set_subset(K=Int, ord_K=ord_int, left=SetCons(3, SetNil), right=SetCons(1, SetCons(3, SetNil)))
+#!     expect not set_subset(K=Int, ord_K=ord_int, left=SetCons(2, SetNil), right=SetCons(1, SetCons(3, SetNil)))
+export define set_subset[K : Type](ord_K : K * K -> Int !{}, left : Set[K], right : Set[K]) : Bool !{} =
+    let rest <- set_difference[K](ord_K, left, right)
+    case rest
+        SetNil =>
+            return true
+        SetCons(_, _) =>
+            return false
+
+#! The elements of `universe` that are not in `s`: the complement of a set
+#! of a key type whose every value `universe` lists.
+#! example "the complement among three keys":
+#!     expect set_complement(K=Int, ord_K=ord_int, universe=range(0, 3), s=SetCons(1, SetNil)) == SetCons(0, SetCons(2, SetNil))
+export define set_complement[K : Type](ord_K : K * K -> Int !{}, universe : List[K], s : Set[K]) : Set[K] !{} =
+    let everything <- set_from_list[K](ord_K, universe)
+    let rest <- set_difference[K](ord_K, everything, s)
+    return rest

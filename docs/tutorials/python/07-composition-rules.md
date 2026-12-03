@@ -209,24 +209,35 @@ out   = wmi.apply(
 
 ## From QVR
 
-A `composition` declaration selects a built-in rule by name, or defines one inline with an indented body. Each of the following declarations compiles on its own (a module has one):
+A `composition` declaration selects a built-in rule by name, or defines one inline with an indented body. A module has one, so each of the following is a module of its own. An algebra gives its product, its join, and their units:
 
-<!-- compile: false -->
 ```qvr
 composition my_real [level=algebra]
     tensor_op(a, b) = a * b
     join(t)         = sum(t)
     unit            = 1.0
     zero            = 0.0
+```
 
+A semigroupoid needs no units:
+
+```qvr
 composition my_semi [level=semigroupoid]
     tensor_op(a, b) = a * b
     join(t)         = sum(t)
+```
 
+A magmoid's product need not be associative:
+
+```qvr
 composition my_bf [level=magmoid]
     tensor_op(a, b) = (a + b) * 0.5
     join(t)         = sum(t)
+```
 
+A declaration without a body selects a rule from the catalog:
+
+```qvr
 composition product_fuzzy [level=rule]
 ```
 

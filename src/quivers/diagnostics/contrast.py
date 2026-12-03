@@ -158,9 +158,9 @@ def _contrast_plan(
         type_ = (
             scalar
             if not shape
-            else f"Tensor[{scalar}](["
-            + ",".join(nominal[axis] for axis in shape)
-            + "])"
+            else f"{scalar}["
+            + ", ".join(f"Fin {nominal[axis]}" for axis in shape)
+            + "]"
         )
         arguments.append(f"{alias}:{type_}")
     static = (

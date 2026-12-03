@@ -21,6 +21,7 @@ from quivers.qiec.identifiers import (
 )
 from quivers.qiec.kinds import Telescope, validate_telescope
 from quivers.qiec.types import (
+    bind_effect_rows,
     EffectRef,
     StaticArgument,
     TypeExpr,
@@ -344,6 +345,8 @@ class EffectRow(QiecModel):
 
 EMPTY_ROW = EffectRow()
 """The row of a computation that performs no effects."""
+
+bind_effect_rows(EffectRow)
 
 
 class RowSubstitution(QiecModel):
@@ -1159,6 +1162,86 @@ def instantiate_effect(
     return RowEntry(instance=instance, effect=effect)
 
 
+def tunneled_instance(instance: EffectInstanceId) -> EffectInstanceId:
+    """The row entry of requests to an instance that tunnel past one handler.
+
+    A `Mask` of ``instance`` routes its body's requests past the innermost
+    handler of the instance. Its row records them under this derived
+    identity, so the handler they skip does not discharge them; that
+    handler's installation then restores the identity, and the next
+    handler out sees them as requests to ``instance``.
+
+    Parameters
+    ----------
+    instance : EffectInstanceId
+        The masked instance.
+
+    Returns
+    -------
+    EffectInstanceId
+        The identity its tunneled requests carry in a row.
+    """
+    return EffectInstanceId.derive("tunnel", str(instance))
+
+
+def restore_tunneled(row: EffectRow, instance: EffectInstanceId) -> EffectRow:
+    """Give requests that tunneled past a handler their instance back.
+
+    Parameters
+    ----------
+    row : EffectRow
+        The residual row of a handler installation for ``instance``.
+    instance : EffectInstanceId
+        The handled instance.
+
+    Returns
+    -------
+    EffectRow
+        The row with every entry of ``tunneled_instance(instance)`` renamed
+        to ``instance``.
+    """
+    tunneled = tunneled_instance(instance)
+    if not row.contains(tunneled):
+        return row
+    restored = row.without(tunneled)
+    entry = next(item for item in row.entries if item.instance == tunneled)
+    return restored.add(RowEntry(instance=instance, effect=entry.effect))
+
+
+def elaborated_row(
+    row: EffectRow, introduced: Mapping[EffectInstanceId, EffectRow]
+) -> EffectRow:
+    """Replace every elaborated instance of a row by what its elaborator introduces.
+
+    Parameters
+    ----------
+    row : EffectRow
+        The row.
+    introduced : Mapping[EffectInstanceId, EffectRow]
+        Each elaborated instance and its elaborator's introduced row.
+
+    Returns
+    -------
+    EffectRow
+        The row with each elaborated instance removed and the introduced
+        rows added, repeatedly, since an elaboration may introduce another
+        elaborated instance.
+
+    Raises
+    ------
+    ValueError
+        If elaborations introduce each other without end.
+    """
+    result = row
+    for _ in range(len(introduced) + 1):
+        pending = [instance for instance in introduced if result.contains(instance)]
+        if not pending:
+            return result
+        for instance in pending:
+            result = result.without(instance).union(introduced[instance])
+    raise ValueError("elaborations introduce each other without end")
+
+
 def render_instance(
     identity: EffectInstanceId, names: Mapping[EffectInstanceId, str] | None = None
 ) -> str:
@@ -1253,8 +1336,11 @@ __all__ = [
     "RowUnification",
     "RowVariable",
     "instantiate_effect",
+    "elaborated_row",
     "render_instance",
     "render_row",
+    "restore_tunneled",
+    "tunneled_instance",
     "unify_effect_rows",
 ]
 

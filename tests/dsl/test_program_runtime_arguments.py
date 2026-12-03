@@ -31,7 +31,7 @@ from quivers.modeling import Model
 from quivers.qiec.numbers import host_value
 
 HEAD = "object Row : FinSet 3\nobject Out : Real 1\n"
-TENSOR_SUB = """program sub[A : FinSet](x : Tensor[Real]([A]), s : Real) : Row -> Out
+TENSOR_SUB = """program sub[A : FinSet](x : Real[Fin A], s : Real) : Row -> Out
     let z : A <- sample Normal(loc=x, scale=s)
     return z
 """
@@ -69,7 +69,7 @@ def test_typed_tensor_arguments_preserve_shape_and_density() -> None:
     source = (
         HEAD
         + TENSOR_SUB
-        + """program main(x : Tensor[Real]([Row])) : Row -> Out
+        + """program main(x : Real[Fin Row]) : Row -> Out
     let y <- program sub[Row](x, 0.5)
     return y
 export main
@@ -115,13 +115,13 @@ export main
     ("header", "call", "fragment"),
     [
         ("x : Real", "sub[Row](x, 0.5)", "runtime parameter 'x'"),
-        ("x : Tensor[Int]([Row])", "sub[Row](x, 0.5)", "runtime parameter 'x'"),
-        ("x : Tensor[Real]([2])", "sub[Row](x, 0.5)", "runtime parameter 'x'"),
-        ("x : Tensor[Real]([Row])", "sub(x, 0.5)", "static argument"),
-        ("x : Tensor[Real]([Row])", "sub[Row](x)", "runtime argument"),
-        ("x : Tensor[Real]([Row])", "sub[Row, Row](x, 0.5)", "static argument"),
+        ("x : Int[Fin Row]", "sub[Row](x, 0.5)", "runtime parameter 'x'"),
+        ("x : Real[Fin 2]", "sub[Row](x, 0.5)", "runtime parameter 'x'"),
+        ("x : Real[Fin Row]", "sub(x, 0.5)", "static argument"),
+        ("x : Real[Fin Row]", "sub[Row](x)", "runtime argument"),
+        ("x : Real[Fin Row]", "sub[Row, Row](x, 0.5)", "static argument"),
         (
-            "x : Tensor[Real]([Row])",
+            "x : Real[Fin Row]",
             "sub[Row](Row, 0.5)",
             "static and cannot fill runtime",
         ),
@@ -154,11 +154,11 @@ def test_primitive_families_reject_static_arguments(step: str) -> None:
 def test_typed_array_parameter_is_substituted_inside_draw_indexing() -> None:
     source = (
         HEAD
-        + """program sub(x : Tensor[Real]([Row])) : Row -> Out
+        + """program sub(x : Real[Fin Row]) : Row -> Out
     let i = 1
     let z <- sample Normal(loc=x[i], scale=1.0)
     return z
-program main(data : Tensor[Real]([Row])) : Row -> Out
+program main(data : Real[Fin Row]) : Row -> Out
     let y <- program sub(data)
     return y
 export main
@@ -174,10 +174,10 @@ def test_nested_calls_forward_static_object_and_runtime_arguments() -> None:
     source = (
         HEAD
         + TENSOR_SUB
-        + """program outer[B : FinSet](input : Tensor[Real]([B])) : Row -> Out
+        + """program outer[B : FinSet](input : Real[Fin B]) : Row -> Out
     let z <- program sub[B](input, 0.5)
     return z
-program main(data : Tensor[Real]([Row])) : Row -> Out
+program main(data : Real[Fin Row]) : Row -> Out
     let y <- program outer[Row](data)
     return y
 export main
@@ -222,7 +222,7 @@ def test_static_binders_keep_authored_interleaving() -> None:
 def test_template_renaming_captures_the_runtime_actual_name() -> None:
     module = parse(
         HEAD
-        + """program sub(x : Tensor[Real]([Row])) : Row -> Out
+        + """program sub(x : Real[Fin Row]) : Row -> Out
     let data <- sample Normal(loc=x[idx], scale=1.0)
     return data
 """
@@ -348,7 +348,7 @@ def test_native_runtime_tensor_subprogram_matches_the_checked_reference() -> Non
     source = (
         HEAD
         + TENSOR_SUB
-        + """program main(x : Tensor[Real]([Row])) : Row -> Out
+        + """program main(x : Real[Fin Row]) : Row -> Out
     let y <- program sub[Row](x, 0.5)
     return y
 export main
@@ -371,9 +371,9 @@ export main
 def test_native_runtime_direct_return_of_tensor_input() -> None:
     source = (
         HEAD
-        + """program identity(x : Tensor[Real]([Row])) : Row -> Out
+        + """program identity(x : Real[Fin Row]) : Row -> Out
     return x
-program main(features : Tensor[Real]([Row])) : Row -> Out
+program main(features : Real[Fin Row]) : Row -> Out
     let y <- program identity(features)
     return y
 export main
@@ -388,10 +388,10 @@ export main
 def test_static_natural_extent_specializes_an_inlined_sample_plate() -> None:
     source = (
         HEAD
-        + """program sub[n : Nat](x : Tensor[Real]([n])) : Row -> Out
+        + """program sub[n : Nat](x : Real[Fin n]) : Row -> Out
     let z : n <- sample Normal(loc=x, scale=1.0)
     return z
-program main(features : Tensor[Real]([Row])) : Row -> Out
+program main(features : Real[Fin Row]) : Row -> Out
     let y <- program sub[3](features)
     return y
 export main
@@ -419,7 +419,7 @@ export main
         ),
         ("program sub(flag : Bool) : Row -> Out\n    return flag\n", "sub(true)", True),
         (
-            "program sub[A : FinSet](x : Tensor[Real]([A])) : Row -> Out\n    let doubled = x + x\n    return doubled\n",
+            "program sub[A : FinSet](x : Real[Fin A]) : Row -> Out\n    let doubled = x + x\n    return doubled\n",
             "sub[Row]([1.0, 2.0, 3.0])",
             (2.0, 4.0, 6.0),
         ),
@@ -443,13 +443,13 @@ def test_runtime_arguments_use_declared_value_types(
 def test_natural_extent_can_fill_a_forwarded_static_parameter(kind: str) -> None:
     source = (
         HEAD
-        + """program sub[A : FinSet](x : Tensor[Real]([A])) : Row -> Out
+        + """program sub[A : FinSet](x : Real[Fin A]) : Row -> Out
     let z : A <- sample Normal(loc=x, scale=1.0)
     return z
-program outer[n : Nat](x : Tensor[Real]([n])) : Row -> Out
+program outer[n : Nat](x : Real[Fin n]) : Row -> Out
     let z <- program sub[n](x)
     return z
-program main(features : Tensor[Real]([Row])) : Row -> Out
+program main(features : Real[Fin Row]) : Row -> Out
     let y <- program outer[3](features)
     return y
 export main

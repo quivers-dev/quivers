@@ -67,7 +67,7 @@ def test_inputs_are_bound_by_role_axis_and_carrier() -> None:
     assert "object Resp : FinSet 12" in source
     assert "object Res : FinSet 3" in source
     assert "Trial" not in source
-    assert "trial_idx : Tensor[Int]([Resp])" in source
+    assert "trial_idx : Int[Fin Resp]" in source
 
 
 def test_rows_with_a_missing_program_column_are_left_out() -> None:
@@ -158,7 +158,7 @@ def test_weights_do_not_raise_the_conditional_scores_of_a_marginalization() -> N
 def test_a_program_that_couples_its_rows_is_refused() -> None:
     coupled = GAUSS.replace(
         "program gauss : Trial -> Val",
-        "program gauss(w : Tensor[Real]([Trial, Trial])) : Trial -> Val",
+        "program gauss(w : Real[Fin Trial, Fin Trial]) : Trial -> Val",
     )
     with pytest.raises(ValueError, match="uses its row axis 'Trial' twice"):
         _emit(coupled, {"mu": "~ x"}, "y")

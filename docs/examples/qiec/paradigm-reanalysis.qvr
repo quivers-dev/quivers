@@ -35,7 +35,7 @@ define past_01 : LogWeight = conditional_log_prob(past)
 define past_10 : LogWeight = conditional_log_prob(past)
 define past_11 : LogWeight = conditional_log_prob(past)
 
-define spellings() : Tensor[Real]([2, 2, 2]) !{} =
+define spellings() : Real[Fin 2, Fin 2, Fin 2] !{} =
     let present_zero_zero <- present_00()
     let present_zero_one <- present_01()
     let present_one_zero <- present_10()
@@ -48,7 +48,7 @@ define spellings() : Tensor[Real]([2, 2, 2]) !{} =
     let past_rows = [[weight_value(past_zero_zero), weight_value(past_zero_one)], [weight_value(past_one_zero), weight_value(past_one_one)]]
     return [present_rows, past_rows]
 
-define placement_weights(channel : Tensor[Real]([2, 2, 2]), words : Tensor[Int]([3]), tables : Tensor[Int]([3]), seats : Tensor[Int]([3]), held : Int, table_concentration : Real, seat_concentration : Real) : Tensor[Real]([6]) !{} =
+define placement_weights(channel : Real[Fin 2, Fin 2, Fin 2], words : Int[Fin 3], tables : Int[Fin 3], seats : Int[Fin 3], held : Int, table_concentration : Real, seat_concentration : Real) : Real[Fin 6] !{} =
     let positions = [0, 1, 2]
     let bits = [0, 1]
     let valid_indices = min(words) >= 0 && max(words) <= 1 && min(tables) >= 0 && max(tables) <= 2 && min(seats) >= 0 && max(seats) <= 1 && held >= 0 && held <= 2
@@ -57,7 +57,7 @@ define placement_weights(channel : Tensor[Real]([2, 2, 2]), words : Tensor[Int](
     let candidates <- retained_weights(channel, hist, next_word, valid_indices, table_concentration, seat_concentration)
     return candidates
 
-define retained_weights(channel : Tensor[Real]([2, 2, 2]), hist : Tensor[Int]([3, 2, 2]), next_word : Int, valid_indices : Bool, table_concentration : Real, seat_concentration : Real) : Tensor[Real]([6]) !{} =
+define retained_weights(channel : Real[Fin 2, Fin 2, Fin 2], hist : Int[Fin 3, Fin 2, Fin 2], next_word : Int, valid_indices : Bool, table_concentration : Real, seat_concentration : Real) : Real[Fin 6] !{} =
     let positions = [0, 1, 2]
     let bits = [0, 1]
     let joint_index = [0, 0, 1, 1, 2, 2]
@@ -90,7 +90,7 @@ define retained_weights(channel : Tensor[Real]([2, 2, 2]), hist : Tensor[Int]([3
     let proposal = map(positions, table -> map(bits, seat -> table_log_mass[table] + seat_prior[table, seat] + slot_likelihood[table, seat]))
     return map([0, 1, 2, 3, 4, 5], cell -> select(available[joint_index[cell]], proposal[joint_index[cell], slot_index[cell]], minus_inf))
 
-program reassign(words : Tensor[Int]([Token]), tables : Tensor[Int]([Token]), seats : Tensor[Int]([Token]), held : Int, table_concentration : Real, seat_concentration : Real) : Token -> Result
+program reassign(words : Int[Fin Token], tables : Int[Fin Token], seats : Int[Fin Token], held : Int, table_concentration : Real, seat_concentration : Real) : Token -> Result
     let channel <- spellings()
     let candidates <- placement_weights(channel, words, tables, seats, held, table_concentration, seat_concentration)
     let marginal = logsumexp(candidates)
@@ -111,7 +111,7 @@ export reassign
 
 # The retained histogram and spelling define this conditional on their own.
 # The host snapshot owns their relation to the token assignment.
-program reassign_retained(hist : Tensor[Int]([3, 2, 2]), next_word : Int, table_concentration : Real, seat_concentration : Real) : Token -> Result
+program reassign_retained(hist : Int[Fin 3, Fin 2, Fin 2], next_word : Int, table_concentration : Real, seat_concentration : Real) : Token -> Result
     let positions = [0, 1, 2]
     let bits = [0, 1]
     let count_bounds = map(positions, table -> map(bits, seat -> int(min(hist[table, seat]) >= 0 && max(hist[table, seat]) <= 2)))

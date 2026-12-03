@@ -14,6 +14,8 @@ the $i$-th object is governed by the $i$-th verb: *lönd* ("let") takes the accu
 ## QVR source
 
 ```qvr
+import std.semiring
+
 # Weighted Multiple Context-Free Grammar
 #
 # A multiple context-free grammar (MCFG) whose productions carry
@@ -59,7 +61,7 @@ object Term : FinSet 16
 
 object LogWeight : Real 1
 
-deduction WMCFG : Term -> Term [semiring=LogProb, start=S, depth=2]
+deduction WMCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=2]
     atoms S, VC, Nom, Dat, Acc, DetDat, DetAcc, Noun, VDat, VAcc, VDatFin, VAccFin, vc, span, mer, chind, em, es, hans, huus, loend, laa, haelfed, haelfe, aastriiche
     # Noun phrases: the article carries the case.
     rule dat_np : span(I, K, DetDat), span(K, J, Noun) |- span(I, J, Dat) #[learnable]

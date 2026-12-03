@@ -33,7 +33,7 @@ def index_sum(*terms, constant=0):
 def test_checked_ir_retains_nominal_sum_structure():
     compiler = Compiler(
         parse(
-            "define f[n : Nat](x : Tensor[Real]([nat_add(n, 1)])) : Tensor[Real]([nat_add(n, 1)]) !{} =\n    return x\n"
+            "define f[n : Nat](x : Real[Fin nat_add(n, 1)]) : Real[Fin nat_add(n, 1)] !{} =\n    return x\n"
         )
     )
     compiler.compile()

@@ -37,6 +37,7 @@ from typing import Literal, cast
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, HeldValue
+from quivers.qiec.elimination import first_order_module
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import sampled_element, tensor_shape, tensor_type
 from quivers.qiec.checking import KernelRegistry
@@ -52,6 +53,7 @@ from quivers.qiec.effects import (
     _has_resumption_interval,
 )
 from quivers.qiec.evidence import BranchGiven, Reflexivity
+from quivers.qiec.evidence_passing import EvidencePassing, pass_evidence
 from quivers.qiec.handler_carriers import _handler_obstacle
 from quivers.qiec.identifiers import (
     ComputationId,
@@ -113,12 +115,14 @@ from quivers.qiec.terms import (
     LetValue,
     LiteralValue,
     Local,
+    Mask,
     NewInstance,
     Perform,
     PrimitiveApplication,
     Projection,
     Resume,
     Return,
+    ParameterName,
     SiteValue,
     TensorValue,
     TransportValue,
@@ -168,6 +172,7 @@ type ObstacleKind = Literal[
     "growth",
     "address",
     "resumption-grade",
+    "tunnel",
 ]
 """What stops a handler from being discharged."""
 
@@ -193,7 +198,8 @@ class DischargeObstacle(QiecModel):
         ``"resumption-grade"`` means discharge cannot preserve a clause's
         usage check or the runtime's copy permission. Several shots can
         reach the same unspent one-shot token, and a captured opaque
-        sampleable can require permission to copy.
+        sampleable can require permission to copy. ``"tunnel"`` is a mask
+        whose skipped handler is not compiled by evidence passing.
     reason
         The obstacle as a clause naming the handler and the clause, to
         follow "the computation".
@@ -216,15 +222,18 @@ class DischargeRewrite(QiecModel):
     ----------
     computation : ComputationId
         The computation whose body was replaced.
-    method : {"handler-discharge", "recursive-state"}
+    method : {"handler-discharge", "recursive-state", "evidence-passing"}
         The checked transformation that replaced the body.
+        ``"evidence-passing"`` compiles tail-resumptive handlers to inlined
+        clause code (`quivers.qiec.evidence_passing`).
     companions : tuple[ComputationId, ...]
-        First-order computations added by the recursive-state transformation.
-        Companions can also represent acyclic calls or shared pure transitions.
+        First-order computations added by the recursive-state transformation,
+        or callees specialized to evidence. Companions can also represent
+        acyclic calls or shared pure transitions.
     """
 
     computation: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    method: Literal["handler-discharge", "recursive-state"]
+    method: Literal["handler-discharge", "recursive-state", "evidence-passing"]
     companions: tuple[ComputationId, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
@@ -645,7 +654,7 @@ type _Term = (
 """A value term or one of the parts a substitution descends into."""
 
 #: The value terms that are read in place rather than bound to a name.
-_ATOMS = (Var, LiteralValue, SiteValue, EvidenceValue)
+_ATOMS = (Var, LiteralValue, SiteValue, ParameterName, EvidenceValue)
 
 #: The value variants, as one runtime tuple.
 _VALUES: tuple[type, ...] = tuple(
@@ -701,7 +710,7 @@ def _subterms(term: Computation) -> tuple[Computation, ...]:
             pending.extend((item.otherwise, item.then))
         elif isinstance(item, Case):
             pending.extend(branch.body for branch in item.branches)
-        elif isinstance(item, NewInstance | WithTraceAddresses):
+        elif isinstance(item, NewInstance | WithTraceAddresses | Mask):
             pending.append(item.body)
     return tuple(found)
 
@@ -1873,6 +1882,13 @@ class _Discharger:
                     "address",
                     "enters an already discharged region whose restored addresses "
                     "would cross a new handler boundary",
+                    self.owner.origin,
+                )
+            elif isinstance(term, Mask):
+                raise _Undischarged(
+                    "tunnel",
+                    "routes requests that reach it through an open row past a "
+                    "handler that is not compiled by evidence passing",
                     self.owner.origin,
                 )
             else:  # pragma: no cover - closed union
@@ -3475,18 +3491,27 @@ def _has_shared_state_calls(computation: NamedComputation, tables: _Tables) -> b
     return True
 
 
-def discharge_module(module: QiecModule) -> DischargedModule:
+def discharge_module(
+    module: QiecModule, *, evidence_passing: bool = True
+) -> DischargedModule:
     """Discharge the handlers of every computation of a module.
 
-    A shared acyclic call graph or a repeated pure transition under an
-    eligible state handler is specialized before ordinary reduction can
-    copy the bodies. The same companion transform is available after a
-    recursion obstacle.
+    Tail-resumptive handlers are compiled first, by evidence passing
+    (`quivers.qiec.evidence_passing.pass_evidence`), which needs no
+    continuation under any control. The handlers that remain are
+    discharged as follows. A shared acyclic call graph or a repeated pure
+    transition under an eligible state handler is specialized before
+    ordinary reduction can copy the bodies. The same companion transform
+    is available after a recursion obstacle.
 
     Parameters
     ----------
     module : QiecModule
         The checked module.
+    evidence_passing : bool
+        Whether tail-resumptive handlers are compiled by evidence passing.
+        Without it every handler goes through the steps that follow, which
+        is how the two compilations are compared.
 
     Returns
     -------
@@ -3495,11 +3520,16 @@ def discharge_module(module: QiecModule) -> DischargedModule:
         module with every dischargeable computation rewritten and one
         obstacle per computation left as it is.
     """
-    return _discharge_module(module, share_pure_transitions=True)
+    return _discharge_module(
+        module, share_pure_transitions=True, evidence_passing=evidence_passing
+    )
 
 
 def _discharge_module(
-    module: QiecModule, *, share_pure_transitions: bool
+    module: QiecModule,
+    *,
+    share_pure_transitions: bool,
+    evidence_passing: bool = True,
 ) -> DischargedModule:
     """Select shared native transitions or the existing bounded target projection.
 
@@ -3509,16 +3539,31 @@ def _discharge_module(
         The original checked source.
     share_pure_transitions : bool
         Whether the projection can retain address-inert pure applications.
+    evidence_passing : bool
+        Whether tail-resumptive handlers are compiled by evidence passing
+        first.
 
     Returns
     -------
     DischargedModule
         The actual projection with its completed rewrites and refusals.
     """
+    module = first_order_module(module)
+    evidence = (
+        pass_evidence(module) if evidence_passing else EvidencePassing(module=module)
+    )
+    module = evidence.module
     computations: list[NamedComputation] = []
     companions: list[NamedComputation] = []
     obstacles: list[DischargeObstacle] = []
-    rewrites: list[DischargeRewrite] = []
+    rewrites: list[DischargeRewrite] = [
+        DischargeRewrite(
+            computation=rewrite.computation,
+            method="evidence-passing",
+            companions=rewrite.companions,
+        )
+        for rewrite in evidence.rewrites
+    ]
     tables = _Tables(module)
     source = module
     for index, computation in enumerate(module.computations):

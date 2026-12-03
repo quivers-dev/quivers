@@ -1,13 +1,13 @@
-instance edits : Compute[Unit, Tensor[LogWeight]([6])]
-handler name_edit_scores for Compute[Unit, Tensor[LogWeight]([6])] : Tensor[LogWeight]([6]) -> Tensor[LogWeight]([6]) [coverage=total, forwards=none, implementation=foreign]
+instance edits : Compute[Unit, LogWeight[Fin 6]]
+handler name_edit_scores for Compute[Unit, LogWeight[Fin 6]] : LogWeight[Fin 6] -> LogWeight[Fin 6] [coverage=total, forwards=none, implementation=foreign]
     apply resumes 1
 
-define alignment_scores : Tensor[LogWeight]([6]) !{} =
+define alignment_scores : LogWeight[Fin 6] !{} =
     handle edits with name_edit_scores in
         let scores <- perform edits.apply(unit)
         return scores
 
-define likelihood(root_arcs : Tensor[Real]([3]), count_factors : Tensor[Real]([6]), mask : Tensor[Bool]([4, 4])) : LogWeight * Tensor[Real]([4, 4]) !{} =
+define likelihood(root_arcs : Real[Fin 3], count_factors : Real[Fin 6], mask : Bool[Fin 4, Fin 4]) : LogWeight * Real[Fin 4, Fin 4] !{} =
     let scores <- alignment_scores()
     let root_row = [0.0, root_arcs[0], root_arcs[1], root_arcs[2]]
     let ana_row = [0.0, 0.0, weight_value(scores[0]) + count_factors[0], weight_value(scores[1]) + count_factors[1]]

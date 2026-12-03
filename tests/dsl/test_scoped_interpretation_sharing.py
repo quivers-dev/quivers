@@ -18,15 +18,15 @@ effect Experiment
 
 instance events : Experiment
 
-signature Scope
+syntax Scope
     sorts
         Expr : object
     constructors
         Left : Expr -> Expr
         Right : -> Expr
         Fuse : Expr, Expr -> Expr
-    binders
-        Twice : binds (value : Expr) in (body : Expr) -> Expr
+    constructors
+        Twice : (value : Expr).Expr -> Expr
 
 interpret meaning [structure=cartesian, effects=[events]] : Scope -> Real
     rule Left = left
@@ -48,21 +48,21 @@ define right[G : Type]() : Real !{events} =
 define fuse[G : Type](first : Real, second : Real) : Real !{} =
     return first + 2.0 * second
 
-define twice[G : Type](body : Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[G, Real]] * G) : Real !{events} =
-    let first <- meaning__apply_Twice_0[G](body, 2.0)
-    let second <- meaning__apply_Twice_0[G](body, 2.0)
+define twice[G : Type](body : Scope.ScopedProof_Expr[Real, Scope.ScopedFrame_Expr[G, Real]] * G) : Real !{events} =
+    let first <- meaning.apply_Twice_0[G](body, 2.0)
+    let second <- meaning.apply_Twice_0[G](body, 2.0)
     if first == second then
         return 1.0
     else
         return 0.0
 
 define evaluate() : Real !{events} =
-    let here = construct Scope__ScopedHere_Expr[Real, Scope__ScopedEmpty]() as Scope__ScopedMember_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]]
-    let x = construct Scope__ScopedHypothesis_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]](here) as Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]]
-    let head = construct Scope__ScopedRule_Left[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]](x) as Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]]
-    let tail = construct Scope__ScopedRule_Right[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]]() as Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]]
-    let fused = construct Scope__ScopedRule_Fuse[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]](head, tail) as Scope__ScopedProof_Expr[Real, Scope__ScopedFrame_Expr[Scope__ScopedEmpty, Real]]
-    let proof = construct Scope__ScopedRule_Twice[Real, Scope__ScopedEmpty](fused) as Scope__ScopedProof_Expr[Real, Scope__ScopedEmpty]
+    let here = (Scope.ScopedHere_Expr[Real, Scope.ScopedEmpty]() : Scope.ScopedMember_Expr[Real, Scope.ScopedFrame_Expr[Scope.ScopedEmpty, Real]])
+    let x = (Scope.ScopedHypothesis_Expr[Real, Scope.ScopedFrame_Expr[Scope.ScopedEmpty, Real]](here) : Scope.ScopedProof_Expr[Real, Scope.ScopedFrame_Expr[Scope.ScopedEmpty, Real]])
+    let head = (Scope.ScopedRule_Left[Real, Scope.ScopedFrame_Expr[Scope.ScopedEmpty, Real]](x) : Scope.ScopedProof_Expr[Real, Scope.ScopedFrame_Expr[Scope.ScopedEmpty, Real]])
+    let tail = (Scope.ScopedRule_Right[Real, Scope.ScopedFrame_Expr[Scope.ScopedEmpty, Real]]() : Scope.ScopedProof_Expr[Real, Scope.ScopedFrame_Expr[Scope.ScopedEmpty, Real]])
+    let fused = (Scope.ScopedRule_Fuse[Real, Scope.ScopedFrame_Expr[Scope.ScopedEmpty, Real]](head, tail) : Scope.ScopedProof_Expr[Real, Scope.ScopedFrame_Expr[Scope.ScopedEmpty, Real]])
+    let proof = (Scope.ScopedRule_Twice[Real, Scope.ScopedEmpty](fused) : Scope.ScopedProof_Expr[Real, Scope.ScopedEmpty])
     meaning(proof)
 
 handler marginalize for Experiment : Real -> Real with (p : Real) [coverage=total, forwards=none, implementation=authored]
@@ -113,7 +113,7 @@ def test_scoped_applications_share_a_suspension_or_explicitly_share_its_value() 
     independent = _checked(_SOURCE)
     shared = _checked(
         _SOURCE.replace(
-            "let second <- meaning__apply_Twice_0[G](body, 2.0)", "let second = first"
+            "let second <- meaning.apply_Twice_0[G](body, 2.0)", "let second = first"
         )
     )
     for p in (0.5, 0.31):
@@ -165,13 +165,13 @@ def test_nonapplication_rule_keeps_order_even_with_the_same_arguments() -> None:
     (fold,) = [
         definition
         for definition in module.computations
-        if definition.name == "meaning__fold_Expr"
+        if definition.name == "meaning.fold_Expr"
     ]
     assert isinstance(fold.body, Case)
     (fuse,) = [
         constructor.id
         for constructor in module.constructors
-        if constructor.name == "Scope__ScopedRule_Fuse"
+        if constructor.name == "Scope.ScopedRule_Fuse"
     ]
     (branch,) = [branch for branch in fold.body.branches if branch.constructor == fuse]
     left = branch.body

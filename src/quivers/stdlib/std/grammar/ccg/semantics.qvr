@@ -1,0 +1,231 @@
+# [Combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar) with meanings: the combinators of
+# std.grammar.ccg over items that carry a meaning.
+#
+# A chart item `span(I, J, X, M)` says that the words from I up to J derive
+# the category X with the meaning M. Categories are std.grammar.ccg's,
+# result first. Meanings are lambda terms with constants: application
+# builds `App(F, A)`. A grammar extending `Binding` may abstract in a
+# lexical meaning or a rule as `Lam(x, App(bark, x))`. A type-raising
+# rule builds `Lam(f, App(f, M))` itself. Composition of degree n builds the
+# combinator B^n applied to the two meanings, `λz1 ... zn. F (G z1 ... zn)`,
+# as the rule `Lam(z ... n, App(F, G |App z ... n))`: the name sequence
+# binds the n arguments the spine applies G to, harmonic and crossed
+# composition alike. `meaning` gives a meaning its term in
+# std.syntax.lambda, where `Lambda.Term.normalize` computes its normal
+# form:
+#
+# - `App(F, A)` is `F A`, and `Lam(x, B)` and a bare bound `x` are an
+#   abstraction and its variable;
+# - an atom `c` is the constant `c`, of unknown type.
+#
+# Use `Reified` to quote application-only meanings and `ReifiedBinding`
+# to quote meanings with binders. Composition already includes `Binding`.
+# A grammar with its own explicit variable constructor may quote it as
+# `Variable`, which `meaning` reads as the bound variable it contains.
+#
+# The signatures mirror std.grammar.ccg's, and a grammar over them derives
+# exactly the items the same grammar derives over std.grammar.ccg once
+# their meanings are forgotten, with the same number of derivations: each
+# rule here is a rule there with a meaning added that its premises
+# determine.
+
+import std.data as D
+import std.syntax.lambda as L
+import std.grammar.ccg as C
+
+#! A chart item written out: a category or a meaning by its parts, and an
+#! item as the category it spans and its meaning.
+#! example "an item":
+#!     expect sign_category(s=Spanned(Over(Atom("S"), Atom("NP")), Atom("sees"))) == D.Some(C.Over(C.Atom("S"), C.Atom("NP")))
+export family Sign : Type deriving (Eq, Show)
+    constructor Atom : String -> Sign
+    constructor Over : Sign * Sign -> Sign
+    constructor Under : Sign * Sign -> Sign
+    constructor Spanned : Sign * Sign -> Sign
+    constructor Apply : Sign * Sign -> Sign
+    constructor Abstract : Sign * Sign -> Sign
+    constructor Variable : Sign -> Sign
+    constructor Bound : Int -> Sign
+
+#! The clause quoting the item constructor `constructor` as `Atom(label)`.
+export meta define atom(constructor : String, label : String) : MorphClause !{} =
+    return MorphClause(constructor, ValueCall("Atom", SeqCons(ValueString(label), SeqNil)))
+
+#! The clauses quoting each atom `label` that `owner` declares as
+#! `Atom(label)`.
+export meta define atoms(owner : String, labels : Seq[String]) : Seq[MorphClause] !{} =
+    case labels
+        SeqNil =>
+            return SeqNil
+        SeqCons(label, rest) =>
+            let clause <- atom(owner + "." + label, label)
+            let more <- atoms(owner, rest)
+            return SeqCons(clause, more)
+
+#! The quotation of categories, spans, and applications.
+meta define semantic_quote : Morph !{} =
+    let s <- atom("Semantic.S", "S")
+    let fwd = MorphClause("Semantic.Fwd", ValueCall("Over", SeqCons(ValueVar("arg0"), SeqCons(ValueVar("arg1"), SeqNil))))
+    let bwd = MorphClause("Semantic.Bwd", ValueCall("Under", SeqCons(ValueVar("arg0"), SeqCons(ValueVar("arg1"), SeqNil))))
+    let span = MorphClause("Semantic.span", ValueCall("Spanned", SeqCons(ValueVar("arg2"), SeqCons(ValueVar("arg3"), SeqNil))))
+    let app = MorphClause("Semantic.App", ValueCall("Apply", SeqCons(ValueVar("arg0"), SeqCons(ValueVar("arg1"), SeqNil))))
+    return Morph(SeqCons(s, SeqCons(fwd, SeqCons(bwd, SeqCons(span, SeqCons(app, SeqNil))))))
+
+#! The quotation of the core with abstractions and variables.
+meta define binding_quote : Morph !{} =
+    let core <- semantic_quote()
+    case core
+        Morph(clauses) =>
+            let lam = MorphClause("Binding.Lam", ValueCall("Abstract", SeqCons(ValueVar("arg0"), SeqCons(ValueVar("arg1"), SeqNil))))
+            let bound = MorphClause("Binding.bound", ValueCall("Bound", SeqCons(ValueVar("arg0"), SeqNil)))
+            return Morph(SeqCons(lam, SeqCons(bound, clauses)))
+
+#! The sentence category, slashes, chart items, and application of meanings.
+export deduction signature Semantic
+    atoms S, Fwd, Bwd, span, App
+
+#! Abstraction and variables in meanings, for grammars with binders.
+export deduction signature Binding
+    extends Semantic
+    binders Lam
+
+#! Quote chart items with application-only meanings as `Sign` values. The
+#! extending deduction gives a clause for each atom it adds.
+export deduction signature Reified deriving (Quote[Sign via semantic_quote])
+    extends Semantic
+
+#! Quote chart items with abstractions and their variables as `Sign` values.
+export deduction signature ReifiedBinding deriving (Quote[Sign via binding_quote])
+    extends Binding
+
+#! Forward and backward application, whose meaning applies the functor's
+#! meaning to the argument's.
+export deduction signature Application
+    extends Semantic
+    rule forward_application : span(I, K, Fwd(X, Y), F), span(K, J, Y, A) |- span(I, J, X, App(F, A))
+    rule backward_application : span(I, K, Y, A), span(K, J, Bwd(X, Y), F) |- span(I, J, X, App(F, A))
+
+#! Harmonic composition of degree one to three, whose meaning composes.
+export deduction signature HarmonicComposition
+    extends Application, Binding
+    rule forward_harmonic[n : Nat, e : C.Dir] : span(I, K, Fwd(X, Y), F), span(K, J, Y |e Z ... n, G) |- span(I, J, X |e Z ... n, Lam(z ... n, App(F, G |App z ... n)))
+    rule backward_harmonic[n : Nat, e : C.Dir] : span(I, K, Y |e Z ... n, G), span(K, J, Bwd(X, Y), F) |- span(I, J, X |e Z ... n, Lam(z ... n, App(F, G |App z ... n)))
+    rules forward_harmonic[n <= 3, e in {Fwd}] where n > 0, backward_harmonic[n <= 3, e in {Bwd}] where n > 0
+
+#! Crossed composition of degree one to three, whose meaning composes.
+export deduction signature CrossedComposition
+    extends Application, Binding
+    rule forward_crossed[n : Nat, e : C.Dir] : span(I, K, Fwd(X, Y), F), span(K, J, Y |e Z ... n, G) |- span(I, J, X |e Z ... n, Lam(z ... n, App(F, G |App z ... n)))
+    rule backward_crossed[n : Nat, e : C.Dir] : span(I, K, Y |e Z ... n, G), span(K, J, Bwd(X, Y), F) |- span(I, J, X |e Z ... n, Lam(z ... n, App(F, G |App z ... n)))
+    rules forward_crossed[n <= 3, e in {Bwd}] where n > 0, backward_crossed[n <= 3, e in {Fwd}] where n > 0
+
+#! Harmonic and crossed composition together.
+export deduction signature Composition
+    extends HarmonicComposition, CrossedComposition
+
+#! The category of a sign: an atom or a slash of categories, or the
+#! category an item spans; `None` for a meaning.
+#! example "categories":
+#!     expect sign_category(s=Under(Atom("S"), Atom("NP"))) == D.Some(C.Under(C.Atom("S"), C.Atom("NP")))
+#!     expect sign_category(s=Apply(Atom("f"), Atom("a"))) == D.None
+export define sign_category(s : Sign) : D.Option[C.Category] !{} =
+    case s
+        Atom(name) =>
+            return D.Some(C.Atom(name))
+        Over(x, y) =>
+            let pair <- both(x, y)
+            case pair
+                D.Some((cx, cy)) =>
+                    return D.Some(C.Over(cx, cy))
+                D.None =>
+                    return D.None
+        Under(x, y) =>
+            let pair <- both(x, y)
+            case pair
+                D.Some((cx, cy)) =>
+                    return D.Some(C.Under(cx, cy))
+                D.None =>
+                    return D.None
+        Spanned(x, _) =>
+            let c <- sign_category(x)
+            return c
+        _ =>
+            return D.None
+where
+    define both(x : Sign, y : Sign) : D.Option[C.Category * C.Category] !{} =
+        let cx <- sign_category(x)
+        let cy <- sign_category(y)
+        case (cx, cy)
+            (D.Some(a), D.Some(b)) =>
+                return D.Some((a, b))
+            _ =>
+                return D.None
+
+#! The lambda term of a meaning: its applications, its abstractions with
+#! their variables, each `Bound(k)` the variable of the
+#! k-th abstraction out (a de Bruijn index), and each atom a constant of
+#! unknown type; an item's meaning is the meaning it spans. `None` for a
+#! sign that is no meaning: a category, or a variable no abstraction binds.
+#! example "application":
+#!     expect meaning(s=Spanned(Atom("S"), Apply(Atom("sleeps"), Atom("kim")))) == D.Some(L.App(L.Const("sleeps", L.Unknown("sleeps")), L.Const("kim", L.Unknown("kim"))))
+#!     expect meaning(s=Under(Atom("S"), Atom("NP"))) == D.None
+export define meaning(s : Sign) : D.Option[L.Lambda.Term] !{} =
+    case s
+        Spanned(_, m) =>
+            let t <- term(m, 0)
+            return t
+        _ =>
+            let t <- term(s, 0)
+            return t
+where
+    define term(m : Sign, depth : Int) : D.Option[L.Lambda.Term] !{} =
+        case m
+            Atom(name) =>
+                return D.Some(L.Const(name, L.Unknown(name)))
+            Apply(f, a) =>
+                let tf <- term(f, depth)
+                let ta <- term(a, depth)
+                case (tf, ta)
+                    (D.Some(g), D.Some(b)) =>
+                        return D.Some(L.App(g, b))
+                    _ =>
+                        return D.None
+            Abstract(_, body) =>
+                let tb <- term(body, depth + 1)
+                case tb
+                    D.Some(t) =>
+                        return D.Some(L.Lam(t))
+                    D.None =>
+                        return D.None
+            Variable(Bound(k)) =>
+                let found <- index(k, depth)
+                return found
+            Bound(k) =>
+                let found <- index(k, depth)
+                return found
+            _ =>
+                return D.None
+    define index(k : Int, depth : Int) : D.Option[L.Lambda.Term] !{} =
+        if k < depth then
+            return D.Some(L.Lambda.Term.var(k))
+        else
+            return D.None
+
+#! The normal form of a meaning, by `Lambda.Term.normalize`.
+#! example "composition and type raising":
+#!     expect normal_meaning(s=Apply(Abstract(Bound(0), Apply(Atom("not"), Apply(Atom("sleeps"), Bound(0)))), Atom("kim"))) == D.Some(L.App(L.Const("not", L.Unknown("not")), L.App(L.Const("sleeps", L.Unknown("sleeps")), L.Const("kim", L.Unknown("kim")))))
+#!     expect normal_meaning(s=Apply(Abstract(Bound(0), Apply(Variable(Bound(0)), Atom("kim"))), Atom("sleeps"))) == D.Some(L.App(L.Const("sleeps", L.Unknown("sleeps")), L.Const("kim", L.Unknown("kim"))))
+#! example "degree two composition takes two arguments in order":
+#!     expect normal_meaning(s=Apply(Apply(Abstract(Bound(0), Abstract(Bound(0), Apply(Atom("f"), Apply(Apply(Atom("g"), Bound(1)), Bound(0))))), Atom("a")), Atom("b"))) == D.Some(L.App(L.Const("f", L.Unknown("f")), L.App(L.App(L.Const("g", L.Unknown("g")), L.Const("a", L.Unknown("a"))), L.Const("b", L.Unknown("b")))))
+#! example "an abstraction":
+#!     expect normal_meaning(s=Apply(Abstract(Bound(0), Apply(Atom("bark"), Variable(Bound(0)))), Atom("rex"))) == D.Some(L.App(L.Const("bark", L.Unknown("bark")), L.Const("rex", L.Unknown("rex"))))
+#!     expect normal_meaning(s=Abstract(Bound(0), Abstract(Bound(0), Variable(Bound(1))))) == D.Some(L.Lam(L.Lam(L.Lambda.Term.var(1))))
+#!     expect normal_meaning(s=Variable(Bound(0))) == D.None
+export define normal_meaning(s : Sign) : D.Option[L.Lambda.Term] !{} =
+    let m <- meaning(s)
+    case m
+        D.Some(t) =>
+            let n <- L.Lambda.Term.normalize(t)
+            return D.Some(n)
+        D.None =>
+            return D.None

@@ -54,51 +54,36 @@ define m7 = f.freeze
 (source_file
   (define_decl
     (identifier)
-    (postfix_expr
-      (expr_ident
-        (identifier))
-      (method_call
-        (identifier)
-        (identifier))))
+    (morphism_call
+      (identifier)
+      (identifier)
+      (identifier)))
   (define_decl
     (identifier)
-    (postfix_expr
-      (expr_ident
-        (identifier))
-      (method_call)))
+    (expr_ident
+      (identifier)))
   (define_decl
     (identifier)
-    (postfix_expr
-      (expr_ident
-        (identifier))
-      (method_call)))
+    (expr_ident
+      (identifier)))
   (define_decl
     (identifier)
-    (postfix_expr
-      (expr_ident
-        (identifier))
-      (method_call
-        (expr_ident
-          (identifier)))))
+    (morphism_call
+      (identifier)
+      (identifier)))
   (define_decl
     (identifier)
-    (postfix_expr
-      (expr_ident
-        (identifier))
-      (method_call)))
+    (expr_ident
+      (identifier)))
   (define_decl
     (identifier)
-    (postfix_expr
-      (expr_ident
-        (identifier))
-      (method_call
-        (identifier))))
+    (morphism_call
+      (identifier)
+      (identifier)))
   (define_decl
     (identifier)
-    (postfix_expr
-      (expr_ident
-        (identifier))
-      (method_call))))
+    (expr_ident
+      (identifier))))
 
 ==================
 structural intrinsics

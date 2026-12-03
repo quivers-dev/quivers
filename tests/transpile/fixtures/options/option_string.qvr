@@ -1,6 +1,8 @@
+import std.semiring
+
 # Exercises OptionString (`key="literal_string"`).
 object Term : FinSet 16
-deduction PCFG : Term -> Term [semiring=LogProb, start=S, depth=2]
+deduction PCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=2]
     atoms S, the
     rule s_the : the |- S #[learnable]
     lexicon

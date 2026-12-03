@@ -51,25 +51,25 @@ instance store : Cell
 
 handler tags for Throw : Real -> Outcome [coverage=total, forwards=none, implementation=authored]
     return value =>
-        return construct Succeeded(value) as Outcome
+        return (Succeeded(value) : Outcome)
     raise_error(problem : Real) resumes 0 =>
-        return construct Failed(problem) as Outcome
+        return (Failed(problem) : Outcome)
 
 handler wrong_payload for Throw : Real -> Outcome [coverage=total, forwards=none, implementation=authored]
     return value =>
-        return construct Succeeded(value) as Outcome
+        return (Succeeded(value) : Outcome)
     raise_error(problem : Real) resumes 0 =>
-        return construct Failed(problem + 1.0) as Outcome
+        return (Failed(problem + 1.0) : Outcome)
 
 handler repeated_tag for Throw : Real -> Outcome [coverage=total, forwards=none, implementation=authored]
     return value =>
-        return construct Succeeded(value) as Outcome
+        return (Succeeded(value) : Outcome)
     raise_error(problem : Real) resumes 0 =>
-        return construct Succeeded(problem) as Outcome
+        return (Succeeded(problem) : Outcome)
 
 handler resumed for Throw : Real -> Outcome [coverage=total, forwards=none, implementation=authored]
     return value =>
-        return construct Succeeded(value) as Outcome
+        return (Succeeded(value) : Outcome)
     raise_error(problem : Real) resumes 1 =>
         resume(problem)
 

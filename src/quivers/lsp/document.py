@@ -10,18 +10,33 @@ documentSymbol, completion) read from a coherent snapshot.
 from __future__ import annotations
 
 import re
-from typing import Protocol
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
 
 from quivers.cli.repl_session import Diagnostic
 from quivers.dsl import Compiler, ParseError, parse
 from quivers.dsl.ast_nodes import (
     DefineDecl,
+    ExportDecl,
+    ImportDecl,
     Module,
+    OptionName,
     ProgramDecl,
     ProgramParam,
+    SpliceDecl,
     Statement,
 )
+from quivers.dsl.ast_nodes.program_steps import (
+    CallStep,
+    LetStep,
+    MarginalizeStep,
+    ObserveStep,
+    ProgramStep,
+    SampleStep,
+)
 from quivers.dsl.ast_nodes.qiec import (
+    QiecPatternBind,
+    QiecPatternBinding,
     QiecBindComputation,
     QiecBinder,
     QiecCaseComputation,
@@ -35,14 +50,21 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecHandlerOperationClause,
     QiecHandlerReturnClause,
     QiecIfComputation,
+    QiecIndexBinder,
+    QiecIndexMapDecl,
+    QiecInterpretationDecl,
     QiecLocalBinding,
     QiecSequenceComputation,
     QiecTypeName,
     QiecValueParameter,
 )
 from quivers.dsl.constraints import check_constraints
+from quivers.dsl.modules import ModuleError, SourceMap, interpret, interpret_source
+from quivers.lsp.holes import hole_diagnostics
+from quivers.lsp.workspace import Workspace, file_of_uri
 from quivers.dsl.qiec_tooling import (
     QiecBinding,
+    pattern_bound_names,
     analyze_module,
     qiec_binding_candidates,
     qiec_binding_map,
@@ -52,6 +74,10 @@ from quivers.dsl.qiec_tooling import (
 from quivers.qiec import QiecModule
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.module import validate_module
+from quivers.qiec.names import source_spelling
+
+if TYPE_CHECKING:
+    from quivers.dsl.meta.phase import GeneratedDeclaration
 
 
 class EnvBinding(Protocol):
@@ -87,9 +113,23 @@ class DocumentState:
     env: dict[str, EnvBinding]
     diagnostics: list[Diagnostic]
 
-    def __init__(self, uri: str, *, target: str | None = None) -> None:
+    def __init__(
+        self,
+        uri: str,
+        *,
+        target: str | None = None,
+        workspace: Workspace | None = None,
+    ) -> None:
         self.uri = uri
         self.target = target
+        #: The module roots and open buffers a document with imports
+        #: resolves them through; its own directory is the root without one.
+        self.workspace = workspace if workspace is not None else Workspace()
+        self._source_map: SourceMap | None = None
+        self._root_lines = 0
+        #: The program the document's analysis read: its own statements,
+        #: or the flat program of its module graph.
+        self.flat_module: Module | None = None
         self.version = 0
         self.source = ""
         self.module = Module(statements=())
@@ -112,6 +152,8 @@ class DocumentState:
         self.qiec_module = None
         self._registry = None
         self.env = {}
+        self._source_map = None
+        self.flat_module = None
         try:
             module = parse(source, file_path=self.uri)
         except ParseError as e:
@@ -128,8 +170,13 @@ class DocumentState:
             self._base_diagnostics = list(self.diagnostics)
             return
         self.module = module
+        analyzed = self._flat_module(module)
+        self.flat_module = analyzed
+        if analyzed is None:
+            self._base_diagnostics = list(self.diagnostics)
+            return
         analysis = analyze_module(
-            module,
+            analyzed,
             module_name=qiec_module_name(self.uri),
             file_path=self.uri,
         )
@@ -167,8 +214,129 @@ class DocumentState:
         self.env = analysis.env
         self.compiler = analysis.compiler
         self.qiec_module = analysis.qiec_module
+        if analysis.qiec_module is not None:
+            self.diagnostics.extend(hole_diagnostics(analysis.qiec_module))
+        if self._source_map is not None:
+            self.diagnostics = [self._located(item) for item in self.diagnostics]
         self._base_diagnostics = list(self.diagnostics)
         self.retarget(self.target)
+
+    def _located(self, diagnostic: Diagnostic) -> Diagnostic:
+        """Place a diagnostic of an imported module at the first import.
+
+        Parameters
+        ----------
+        diagnostic : Diagnostic
+            A diagnostic whose line is a line of the flat program.
+
+        Returns
+        -------
+        Diagnostic
+            The diagnostic unchanged when it lies in this document;
+            otherwise at the first import, naming the module's file and
+            line.
+        """
+        source_map = self._source_map
+        if source_map is None or diagnostic.line <= self._root_lines:
+            return diagnostic
+        location = source_map.locate(diagnostic.line, diagnostic.col)
+        imports = [
+            item for item in self.module.statements if isinstance(item, ImportDecl)
+        ]
+        if location is None or not imports:
+            return diagnostic
+        return diagnostic.with_(
+            message=f"{location.render()}: {diagnostic.message}",
+            line=imports[0].line,
+            col=imports[0].col,
+        )
+
+    def _flat_module(self, module: Module) -> Module | None:
+        """The program the document's diagnostics are computed on.
+
+        A document with an import or an export is checked as the root of
+        a module graph. The workspace reads open buffers over the files
+        below its roots. A refusal of the module system becomes a
+        diagnostic at its position in this document or at the first
+        import for a refusal elsewhere.
+
+        Parameters
+        ----------
+        module : Module
+            The document's parsed statements.
+
+        Returns
+        -------
+        Module | None
+            The program to analyze, or ``None`` when the graph did not load
+            (the refusal is then recorded).
+        """
+        imports = [item for item in module.statements if isinstance(item, ImportDecl)]
+        if not imports and not any(
+            isinstance(item, ExportDecl) for item in module.statements
+        ):
+            return module
+        file = file_of_uri(self.uri)
+        if imports and file is None:
+            self.diagnostics.append(
+                Diagnostic(
+                    message="a document with imports must be a file below a module root",
+                    severity="error",
+                    code="module-unknown",
+                    line=imports[0].line,
+                    col=imports[0].col,
+                )
+            )
+            return None
+        try:
+            if file is None:
+                flat = interpret_source(self.source, label=self.uri)
+            else:
+                self.workspace.open(file, self.source)
+                flat = interpret(self.workspace.graph_for(file))
+            self._source_map = flat.source_map
+            self._root_lines = flat.source_map.spans[0].line_count
+        except ModuleError as error:
+            location = error.diagnostic.location
+            here = not imports or (
+                file is not None and Path(location.file).resolve() == file.resolve()
+            )
+            self.diagnostics.append(
+                Diagnostic(
+                    message=error.diagnostic.message
+                    if here
+                    else f"{location.render()}: {error.diagnostic.message}",
+                    severity="error",
+                    code=error.code,
+                    line=location.line if here else imports[0].line,
+                    col=location.column if here else imports[0].col,
+                )
+            )
+            return None
+        except (ParseError, ValueError, OSError) as error:
+            self.diagnostics.append(
+                Diagnostic(
+                    message=str(error),
+                    severity="error",
+                    code="parse",
+                    line=imports[0].line if imports else 0,
+                    col=imports[0].col if imports else 0,
+                )
+            )
+            return None
+        return flat.module
+
+    @property
+    def source_map(self) -> SourceMap | None:
+        """Where each line of the analyzed program comes from.
+
+        Returns
+        -------
+        SourceMap | None
+            The module graph's source map, or ``None`` for a document
+            without imports.
+        """
+        return self._source_map
 
     def registry(self) -> KernelRegistry | None:
         """The registry the checked module validates against.
@@ -237,6 +405,76 @@ class DocumentState:
             return binding.declaration
         return _find_non_qiec_decl_in(self.module.statements, name)
 
+    def find_computation_splice(self, name: str) -> SpliceDecl | None:
+        """Find the local source splice that produced a checked computation.
+
+        Parameters
+        ----------
+        name
+            The computation's unqualified source name.
+
+        Returns
+        -------
+        SpliceDecl or None
+            The authored invocation at the origin recorded by the checker.
+        """
+        module = self.qiec_module
+        if module is None or not name.isidentifier():
+            return None
+        origin = next(
+            (item.origin for item in module.computations if item.name == name),
+            None,
+        )
+        if origin is None or origin.file != self.uri:
+            return None
+        return self.splice_at(origin.line, origin.column)
+
+    @property
+    def generated_declarations(self) -> tuple[GeneratedDeclaration, ...]:
+        """The checked declarations produced by this document's splices.
+
+        Returns
+        -------
+        tuple[GeneratedDeclaration, ...]
+            The generated statements in the document's own scope. A flat
+            module locates imported splices outside the root document.
+        """
+        if self.compiler is None:
+            return ()
+        positions = {
+            (item.line, item.col)
+            for item in self.module.statements
+            if isinstance(item, SpliceDecl)
+        }
+        return tuple(
+            item
+            for item in self.compiler.qiec_generated_declarations
+            if (item.provenance.site_line, item.provenance.site_col) in positions
+        )
+
+    def splice_at(self, line: int, col: int) -> SpliceDecl | None:
+        """Find an authored splice by its one-based line and byte column.
+
+        Parameters
+        ----------
+        line, col
+            The source location recorded for the splice during checking.
+
+        Returns
+        -------
+        SpliceDecl or None
+            The matching invocation, when it belongs to this document.
+        """
+        return next(
+            (
+                statement
+                for statement in self.module.statements
+                if isinstance(statement, SpliceDecl)
+                and (statement.line, statement.col) == (line, col)
+            ),
+            None,
+        )
+
     def find_qiec_local(
         self,
         name: str,
@@ -287,13 +525,23 @@ class DocumentState:
                 runtime_program_parameters,
             )
 
+            runtime_parameters = runtime_program_parameters(owner)
             visible.extend(
                 local
                 for local in (
                     *static_program_parameters(owner),
-                    *runtime_program_parameters(owner),
+                    *runtime_parameters,
                 )
                 if _binder_has_entered_scope(local, source_line, source_col)
+            )
+            visible.extend(
+                _visible_step_locals(
+                    owner.draws,
+                    source_lines,
+                    source_line,
+                    source_col,
+                    frozenset(parameter.name for parameter in runtime_parameters),
+                )
             )
         elif isinstance(owner, QiecFamilyDecl):
             visible.extend(
@@ -378,7 +626,89 @@ class DocumentState:
             visible.extend(
                 _visible_computation_locals(owner.body, source_line, source_col)
             )
+        elif isinstance(owner, QiecInterpretationDecl):
+            binder = self._mapped_index_binder(owner, source_lines)
+            if binder is not None and (
+                _position_covers_name(binder, source_line, source_col)
+                or (
+                    source_line == owner.carrier.line
+                    and owner.carrier.col <= source_col
+                )
+            ):
+                visible.append(binder)
         return tuple(visible)
+
+    def _mapped_index_binder(
+        self, declaration: QiecInterpretationDecl, source_lines: list[str]
+    ) -> QiecIndexBinder | None:
+        """Find the declared name and target sort of a reindexed carrier binder.
+
+        Parameters
+        ----------
+        declaration
+            The interpretation containing the map and binder options.
+        source_lines
+            The authored document's lines, used to locate the option value.
+
+        Returns
+        -------
+        QiecIndexBinder or None
+            The named static index, when its options resolve to a map.
+        """
+        options = {option.key: option for option in declaration.options}
+        mapped = options.get("mapped")
+        reindex = options.get("reindex")
+        if (
+            mapped is None
+            or reindex is None
+            or not isinstance(mapped.value, OptionName)
+            or not isinstance(reindex.value, OptionName)
+            or not 1 <= mapped.line <= len(source_lines)
+        ):
+            return None
+        name = mapped.value.value
+        position = (
+            source_lines[mapped.line - 1]
+            .encode("utf-8")
+            .find(name.encode("utf-8"), mapped.col + len(mapped.key))
+        )
+        if position < 0:
+            return None
+
+        maps = {
+            statement.name: statement.target
+            for statement in self.module.statements
+            if isinstance(statement, QiecIndexMapDecl)
+        }
+        target = maps.get(reindex.value.value)
+        if target is None and self.flat_module is not None:
+            map_name = next(
+                (
+                    option.value.value
+                    for item in self.flat_module.statements
+                    if isinstance(item, QiecInterpretationDecl)
+                    and item.name == declaration.name
+                    for option in item.options
+                    if option.key == "reindex" and isinstance(option.value, OptionName)
+                ),
+                None,
+            )
+            target = next(
+                (
+                    item.target
+                    for item in self.flat_module.statements
+                    if isinstance(item, QiecIndexMapDecl) and item.name == map_name
+                ),
+                None,
+            )
+        if target is None:
+            return None
+        return QiecIndexBinder(
+            name=name,
+            sort=target.with_(name=source_spelling(target.name)),
+            line=mapped.line,
+            col=position,
+        )
 
     def find_qiec_binding(
         self,
@@ -574,6 +904,97 @@ def _find_non_qiec_decl_in(
     return None
 
 
+def _step_binder_names(step: ProgramStep) -> tuple[str, ...]:
+    """The names a program step binds.
+
+    Parameters
+    ----------
+    step : ProgramStep
+        The step.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The bound names, in source order; empty for a step that binds
+        none.
+    """
+    if isinstance(step, SampleStep | ObserveStep):
+        return step.vars
+    if isinstance(step, MarginalizeStep):
+        return (step.var,)
+    if isinstance(step, LetStep | CallStep):
+        return (step.name,)
+    return ()
+
+
+def _visible_step_locals(
+    steps: tuple[ProgramStep, ...],
+    source_lines: list[str],
+    source_line: int,
+    source_col: int,
+    runtime_parameters: frozenset[str],
+) -> tuple[QiecLocalBinding, ...]:
+    """Return the program step binders visible at a source position.
+
+    A step's names are in scope from the line after the step, and at
+    their own tokens. A step's right-hand side reads the names bound
+    before it, and an observation of a runtime parameter uses that
+    parameter's binding. The binders of a marginalization's scope are
+    visible after them in the same way.
+
+    Parameters
+    ----------
+    steps : tuple[ProgramStep, ...]
+        The program's steps, in source order.
+    source_lines : list[str]
+        The document's lines.
+    source_line : int
+        The 1-based line of the position.
+    source_col : int
+        The 0-based byte column of the position.
+    runtime_parameters : frozenset[str]
+        The names bound in the program's runtime telescope.
+
+    Returns
+    -------
+    tuple[QiecLocalBinding, ...]
+        One binding per visible name, with the line and byte column of
+        its binding token, outermost first.
+    """
+    visible: list[QiecLocalBinding] = []
+    for step in steps:
+        line = getattr(step, "line", 0)
+        if not line or line > len(source_lines):
+            continue
+        encoded = source_lines[line - 1].encode("utf-8")
+        cursor = len(source_lines[line - 1][: getattr(step, "col", 0)].encode("utf-8"))
+        for name in _step_binder_names(step):
+            match = re.compile(
+                rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])".encode()
+            ).search(encoded, cursor)
+            if match is None:
+                continue
+            cursor = match.end()
+            if isinstance(step, ObserveStep) and name in runtime_parameters:
+                continue
+            binding = QiecLocalBinding(name=name, line=line, col=match.start())
+            if source_line > line or _position_covers_name(
+                binding, source_line, source_col
+            ):
+                visible.append(binding)
+        if isinstance(step, MarginalizeStep):
+            visible.extend(
+                _visible_step_locals(
+                    step.scope,
+                    source_lines,
+                    source_line,
+                    source_col,
+                    runtime_parameters,
+                )
+            )
+    return tuple(visible)
+
+
 def _visible_computation_locals(
     computation: QiecComputation,
     source_line: int,
@@ -591,6 +1012,18 @@ def _visible_computation_locals(
         if _position_covers_name(computation.binder, source_line, source_col):
             return (computation.binder,)
         return _visible_computation_locals(computation.first, source_line, source_col)
+    if isinstance(computation, QiecPatternBinding | QiecPatternBind):
+        then_line = getattr(computation.then, "line", 0)
+        if then_line and source_line >= then_line:
+            return (
+                *pattern_bound_names(computation.pattern),
+                *_visible_computation_locals(computation.then, source_line, source_col),
+            )
+        if isinstance(computation, QiecPatternBind):
+            return _visible_computation_locals(
+                computation.first, source_line, source_col
+            )
+        return ()
     if isinstance(computation, QiecSequenceComputation):
         then_line = getattr(computation.then, "line", 0)
         child = (
@@ -612,7 +1045,7 @@ def _visible_computation_locals(
     if isinstance(computation, QiecCaseComputation):
         # Motive indices scope only over the motive result on the case line;
         # branches receive fresh constructor-pattern statics instead.
-        if source_line == computation.motive.line:
+        if computation.motive is not None and source_line == computation.motive.line:
             return tuple(
                 binder
                 for binder in computation.motive.indices
@@ -624,18 +1057,10 @@ def _visible_computation_locals(
         if not eligible:
             return ()
         branch = max(eligible, key=lambda candidate: candidate.line)
-        branch_locals: tuple[QiecLocalDecl, ...] = (
-            *(
-                binder
-                for binder in branch.static_arguments
-                if isinstance(binder, QiecTypeName)
-                and _binder_has_entered_scope(binder, source_line, source_col)
-            ),
-            *(
-                field
-                for field in branch.fields
-                if _binder_has_entered_scope(field, source_line, source_col)
-            ),
+        branch_locals: tuple[QiecLocalDecl, ...] = tuple(
+            binder
+            for binder in pattern_bound_names(branch.pattern)
+            if _binder_has_entered_scope(binder, source_line, source_col)
         )
         return (
             *branch_locals,

@@ -62,10 +62,10 @@ from quivers.dsl.pure_builtins import PURE_BUILTINS
 
 _EFFECT_TOKENS = frozenset({"Pure", "Sample", "Score", "Marginal"})
 
-# Algebra / semiring identifiers carried by option-block values (e.g.
-# ``[semiring=LogProb]``). These live in option-entry value position,
-# so they don't surface as grammar literals; the registry below
-# mirrors the runtime registry.
+# Algebra and semiring identifiers carried by option-block values and by
+# ``semiring`` declarations (``algebra LogProb on LogWeight``). They are
+# identifiers, so they don't surface as grammar literals; the registry
+# below mirrors the runtime registry.
 _ALGEBRA_NAMES = frozenset(
     {
         "product_fuzzy",
@@ -113,7 +113,9 @@ def _node_kind_to_pygments_token(
         return Comment.Single
     if kind == "block_comment":
         return Comment.Multiline
-    if kind in {"pragma_outer", "pragma_inner"}:
+    if kind in {"pragma_outer", "pragma_inner"} or (
+        kind == "#[" and parent_kind == "lexicon_pragma"
+    ):
         return Name.Decorator
     if kind == "integer":
         return Number.Integer
@@ -133,15 +135,27 @@ def _node_kind_to_pygments_token(
             and text in MODEL_BIND_OPERATIONS
         ):
             return Keyword
-        if parent_kind == "qiec_effect_request":
-            if field_name == "operation":
-                return Name.Function
-            if field_name == "instance":
-                return Name.Variable
+        if parent_kind == "qiec_effect_request" and field_name == "target":
+            return Name.Function
+        if parent_kind in ("import_decl", "open_decl") and field_name in (
+            "path",
+            "alias",
+            "module",
+        ):
+            return Name.Namespace
         if parent_kind == "qiec_handler_operation_clause" and field_name == "operation":
             return Name.Function
         if parent_kind == "qiec_call_computation" and field_name == "callee":
             return Name.Builtin if text == "traverse" else Name.Function
+        if parent_kind == "qiec_index_map_clause" and field_name == "constructor":
+            return Name.Function
+        if parent_kind == "interpretation_decl" and field_name == "name":
+            return Name.Function
+        if parent_kind == "interpretation_clause" and field_name in {
+            "constructor",
+            "operation",
+        }:
+            return Name.Function
         if parent_kind == "let_call" and field_name == "func":
             return Name.Builtin if text in PURE_BUILTINS else Name.Function
         if text in _STATIC_INDEX_FUNCTION_TOKENS:
@@ -178,14 +192,17 @@ def _node_kind_to_pygments_token(
             "qiec_type_application",
             "qiec_type_binder",
             "qiec_effect_ref",
+            "qiec_user_index_sort",
         }:
             return Name.Class
         if parent_kind in {
+            "index_map_decl",
             "qiec_index_constructor",
             "qiec_index_application",
             "qiec_constructor_decl",
             "qiec_constructor_value",
-            "qiec_case_branch",
+            "qiec_constructor_pattern",
+            "pattern_synonym_decl",
             "qiec_operation_decl",
             "qiec_handler_application",
             "effect_law_decl",
@@ -226,6 +243,9 @@ def _node_kind_to_pygments_token(
         return Keyword
     if kind in {"qiec_bool_literal", "qiec_unit_literal"}:
         return Keyword.Constant
+    if kind == "test_exact":
+        # ``exactly`` is a named node so an expectation records it.
+        return Keyword
     if kind in {"(", ")", "[", "]", "{", "}", ",", ":", "."}:
         return Punctuation
     if kind in _KEYWORD_TOKENS:
@@ -237,6 +257,102 @@ def _node_kind_to_pygments_token(
     if kind in _BUILTIN_FUNCTION_TOKENS:
         return Name.Builtin
     return Text
+
+
+def _contextual_token_parts(
+    node: tree_sitter.Node, text: str, parent_kind: str | None, field_name: str | None
+) -> tuple[tuple[_TokenType, str], ...]:
+    """Style identifiers whose role depends on their enclosing syntax.
+
+    Parameters
+    ----------
+    node
+        The leaf to classify.
+    text
+        Its spelling in the source.
+    parent_kind, field_name
+        Its enclosing production and the field it fills.
+
+    Returns
+    -------
+    tuple
+        Styled parts, or an empty tuple to use the ordinary leaf classifier.
+    """
+    if node.type != "identifier":
+        return ()
+    if (parent_kind, field_name) == ("qiec_effect_request", "target"):
+        instance, dot, operation = text.rpartition(".")
+        if dot:
+            return (
+                (Name.Variable, instance),
+                (Punctuation, dot),
+                (Name.Function, operation),
+            )
+    if parent_kind in {"qiec_index_name", "qiec_type_name"} and _mapped_carrier_index(
+        node
+    ):
+        return ((Name.Variable.Parameter, text),)
+    if parent_kind not in {"option_entry", "pragma_entry"}:
+        return ()
+    entry = node.parent
+    assert entry is not None
+    group = entry.parent
+    key = entry.child_by_field_name("key")
+    if group is None or key is None:
+        return ()
+    owner = group.parent
+    if key.text == b"entry" and group.type == "lexicon_pragma":
+        return ((Name.Decorator if field_name == "key" else Name.Function, text),)
+    if (
+        group.type == "option_block"
+        and owner is not None
+        and owner.type == "interpretation_decl"
+    ):
+        if key.text == b"reindex":
+            return ((Name.Decorator if field_name == "key" else Name.Function, text),)
+        if key.text == b"mapped":
+            return (
+                (
+                    Name.Decorator if field_name == "key" else Name.Variable.Parameter,
+                    text,
+                ),
+            )
+    return ()
+
+
+def _mapped_carrier_index(node: tree_sitter.Node) -> bool:
+    """Recognize uses of the named mapped index in an interpretation carrier.
+
+    Parameters
+    ----------
+    node
+        An identifier in an index or type expression.
+
+    Returns
+    -------
+    bool
+        Whether the identifier spells the binder declared by the enclosing
+        interpretation's ``mapped`` option and occurs inside its carrier.
+    """
+    owner = node.parent
+    while owner is not None and owner.type != "interpretation_decl":
+        owner = owner.parent
+    if owner is None:
+        return False
+    carrier = owner.child_by_field_name("carrier")
+    options = owner.child_by_field_name("options")
+    if (
+        carrier is None
+        or options is None
+        or not carrier.start_byte <= node.start_byte < carrier.end_byte
+    ):
+        return False
+    for entry in options.named_children:
+        key = entry.child_by_field_name("key")
+        value = entry.child_by_field_name("value")
+        if key is not None and key.text == b"mapped" and value is not None:
+            return value.text == node.text
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -347,13 +463,17 @@ class QvrLexer(Lexer):
                 if gap:
                     yield (_byte_to_char_offset(src_bytes, cursor), Text, gap)
             node_text = src_bytes[start:end].decode("utf-8")
-            token = _node_kind_to_pygments_token(
-                node.type,
-                node_text,
-                parent_kind,
-                field_name,
-            )
-            yield (_byte_to_char_offset(src_bytes, start), token, node_text)
+            parts = _contextual_token_parts(node, node_text, parent_kind, field_name)
+            offset = _byte_to_char_offset(src_bytes, start)
+            if parts:
+                for token, part in parts:
+                    yield (offset, token, part)
+                    offset += len(part)
+            else:
+                token = _node_kind_to_pygments_token(
+                    node.type, node_text, parent_kind, field_name
+                )
+                yield (offset, token, node_text)
             cursor = end
         if cursor < len(src_bytes):
             tail = src_bytes[cursor:].decode("utf-8")

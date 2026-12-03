@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from quivers.dsl import loads as load_source
-from quivers.dsl.parser import parse
+from quivers.dsl.modules import interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import (
     DeductionBooleanOutcomes,
@@ -29,11 +29,11 @@ SOURCE = (
 
 
 EXPLICIT = """
-define explicit_mass(rows : Parity__parity__Outcomes) : Real !{} =
+define explicit_mass(rows : Parity.parity.Outcomes) : Real !{} =
     case rows motive => Real
-        Parity__parity__outcome_end =>
+        Parity.parity.outcome_end =>
             return 0.0
-        Parity__parity__outcome_entry(key, weight, tail) =>
+        Parity.parity.outcome_entry(key, weight, tail) =>
             if key then
                 return exp(weight)
             else
@@ -328,7 +328,7 @@ define intercepted(value : Bool) : Bool !{} =
 
 def test_native_target_refuses_packed_query_and_can_render_unrelated_export():
     with pytest.raises(UnsupportedConstruct, match="deduction-outcomes") as error:
-        transpile(parse(SOURCE), target="stan")
+        transpile(interpret_source(SOURCE).module, target="stan")
     assert "qiec:capability:deduction-outcomes:fit" in error.value.kinds
 
     independent = SOURCE.replace(
@@ -341,7 +341,7 @@ program independent : Token -> Result
 export independent
 """,
     )
-    assert b"normal" in transpile(parse(independent), target="stan")
+    assert b"normal" in transpile(interpret_source(independent).module, target="stan")
 
 
 def test_ordered_truth_operands_distinguish_left_from_right():
@@ -426,7 +426,7 @@ def test_same_carrier_interpretation_from_another_deduction_is_refused():
     end = SOURCE.index("define lexical")
     nominally_other = (
         SOURCE[start:end]
-        .replace("deduction Parity :", "deduction Other :")
+        .replace("deduction Parity[", "deduction Other[")
         .replace("interpret parity : Parity", "interpret other : Other")
     )
     source = (

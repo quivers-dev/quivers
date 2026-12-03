@@ -325,12 +325,12 @@ def test_a_choice_among_the_entries_of_a_tensor_is_a_log_sum() -> None:
     """A clause that resumes once per entry is the marginal of the choice."""
     source = """
 effect Choose
-    choose : Tensor[Real]([3]) -> Int
+    choose : Real[Fin 3] -> Int
 
 handler marginal for Choose : Real -> Real [coverage=total, forwards=none, implementation=authored]
     return x =>
         return x
-    choose(logits : Tensor[Real]([3])) resumes omega =>
+    choose(logits : Real[Fin 3]) resumes omega =>
         let options = [0, 1, 2]
         let answers <- traverse(options, k -> resume(k))
         let weights = log_softmax(logits)
@@ -338,7 +338,7 @@ handler marginal for Choose : Real -> Real [coverage=total, forwards=none, imple
 
 instance component : Choose
 
-define mixture(y : Real, logits : Tensor[Real]([3]), mean : Tensor[Real]([3])) : Real !{} =
+define mixture(y : Real, logits : Real[Fin 3], mean : Real[Fin 3]) : Real !{} =
     handle component with marginal in
         let k <- perform component.choose(logits)
         return 0.0 - 0.5 * (y - mean[k]) * (y - mean[k])
@@ -400,7 +400,7 @@ define scored(x : Real, a : Real) : Real !{} =
 
 object Row : FinSet 4
 
-program fitted(t : Tensor[Real]([Row])) : Row -> Row
+program fitted(t : Real[Fin Row]) : Row -> Row
     let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- traverse(t, x -> scored(x, a))
     observe y : Row <- Normal(loc=m, scale=1.5)
@@ -412,7 +412,7 @@ export fitted
     by_hand = """
 object Row : FinSet 4
 
-program fitted(t : Tensor[Real]([Row])) : Row -> Row
+program fitted(t : Real[Fin Row]) : Row -> Row
     let a <- sample Normal(loc=0.0, scale=1.0)
     let m = (a + t) * t + 0.5 * (a + t)
     observe y : Row <- Normal(loc=m, scale=1.5)

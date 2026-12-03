@@ -38,7 +38,7 @@ export p
 """
 PLATED = """object Row:FinSet 3
 object Out:Real 1
-program p(x:Tensor[Real]([Row]),y:Tensor[Real]([Row])):Row->Out
+program p(x:Real[Fin Row],y:Real[Fin Row]):Row->Out
     let flag = not (x > 0.0)
     let mu = select(flag,3.0,-2.0)
     observe y:Row <- Normal(loc=mu,scale=1.0)
@@ -56,7 +56,7 @@ export p
 """
 INTEGER_PLATE = """object Row:FinSet 3
 object Out:Real 1
-program p(n:Tensor[Int]([Row]),y:Tensor[Real]([Row])):Row->Out
+program p(n:Int[Fin Row],y:Real[Fin Row]):Row->Out
     let shifted = n - 2
     let flag = shifted < 0
     let mu = select(flag,real(shifted),-2.0)

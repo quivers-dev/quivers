@@ -1,0 +1,15 @@
+#! A typed logic for lexical meanings: lambda terms over constants, with a
+#! unit for the meaning monad.
+export syntax Logic
+    sorts
+        Term : object [dim=8]
+        Name : data
+    constructors
+        Const : Name -> Term
+        Forall : -> Term
+        Exists : -> Term
+        Impl : -> Term
+        Conj : -> Term
+        Lam : (x : Term).Term -> Term
+        App : Term, Term -> Term
+        Pure : Term -> Term

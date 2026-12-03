@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import importlib.util
+import shutil
+import subprocess
 from pathlib import Path
 
-from quivers.cli.migrations import _manifest
+from quivers import _grammar_manifest as _manifest
+from tools.grammar_assets import parse_actions
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -16,6 +19,29 @@ def test_packaged_grammar_json_matches_generated_source() -> None:
     generated = GRAMMAR_ROOT / "src/grammar.json"
     packaged = REPO_ROOT / "src/quivers/dsl/_grammar_data/grammar.json"
     assert packaged.read_bytes() == generated.read_bytes()
+
+
+def test_grammar_js_generates_the_checked_in_grammar_data(tmp_path: Path) -> None:
+    for name in ("grammar.js", "tree-sitter.json", "package.json"):
+        shutil.copy2(GRAMMAR_ROOT / name, tmp_path / name)
+    subprocess.run(
+        ["tree-sitter", "generate", "--no-parser"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    for name in ("grammar.json", "node-types.json"):
+        generated = (tmp_path / "src" / name).read_bytes()
+        assert generated == (GRAMMAR_ROOT / "src" / name).read_bytes(), name
+    packaged = REPO_ROOT / "src/quivers/dsl/_grammar_data/grammar.json"
+    assert packaged.read_bytes() == (tmp_path / "src/grammar.json").read_bytes()
+
+
+def test_parse_table_keeps_its_headroom() -> None:
+    # tree-sitter refuses a parse-action table above 65535 entries; the
+    # ceiling keeps room for future syntax and makes a costly rule visible
+    # in the change that adds it (see docs/developer/grammar-assets.md).
+    assert parse_actions(GRAMMAR_ROOT / "src/parser.c") <= 35000
 
 
 def test_highlight_query_is_generated_and_zed_uses_the_same_bytes() -> None:

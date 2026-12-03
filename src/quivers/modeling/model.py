@@ -10,7 +10,8 @@ import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.continuous import ContinuousSpace, MonadicProgram
-from quivers.dsl import Compiler, CompileError, Module, parse
+from quivers.dsl import Compiler, CompileError, Module, check_signature_laws
+from quivers.dsl.modules import FlatProgram
 from quivers.dsl.qiec_lowering import _lower_qvr_with_companions
 from quivers.dsl._scoped_interpretations import selected_scoped_interpretations
 from quivers.family_catalog import FamilyCatalog
@@ -50,7 +51,10 @@ from quivers.qiec import (
     render_static,
     tensor_shape,
 )
+from quivers.qiec.axis_data import ModuleDeclarations, align_value, labeled
 from quivers.qiec.module import _execution_reachability
+from quivers.qiec.program_runtime import program_entry
+from quivers.qiec.holes import refuse_holes
 
 
 from quivers.diagnostics.posterior import PosteriorAnalysis
@@ -62,10 +66,52 @@ from quivers.modeling._replay import (
     source_unit_log_likelihood,
 )
 from quivers.modeling.refit import RefitRecipe, SnapshotPolicy
+from quivers.modeling.source import ProgramSource
 
 # Pathfinder draws report variational provenance.
 from quivers.inference.pathfinder import draw_provenance
 from quivers.inference.units import UnitLogLikelihood
+
+
+def _labeled_data_tensors(
+    module: QiecModule, entry: str, data: Mapping[str, object]
+) -> dict[str, object]:
+    """A program's data with labeled data aligned to its parameter types.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    entry : str
+        The program.
+    data : Mapping[str, object]
+        Its data by parameter name.
+
+    Returns
+    -------
+    dict[str, object]
+        Each labeled datum (an xarray array, a table, or their dictionary
+        forms) of a tensor-typed parameter as a tensor in the canonical
+        order its type fixes; every other datum unchanged.
+
+    Raises
+    ------
+    ValueError
+        If labeled data does not match its parameter's axes, naming the
+        axis and the coordinate.
+    """
+    program = program_entry(module, entry)
+    types = {parameter.name: parameter.type for parameter in program.parameters}
+    declarations = ModuleDeclarations(module)
+    values: dict[str, object] = {}
+    for name, value in data.items():
+        if name in types and labeled(value):
+            values[name] = torch.as_tensor(
+                align_value(value, types[name], declarations, name=name)
+            )
+        else:
+            values[name] = value
+    return values
 
 
 class ModelSchema(ValueModel):
@@ -211,13 +257,104 @@ class InferenceMethod[Result](Protocol):
         ...
 
 
+class ArrayLike(Protocol):
+    """A value that exposes an array view, such as a NumPy array."""
+
+    def __array__(self) -> ArrayLike:
+        """The value as an array.
+
+        Returns
+        -------
+        ArrayLike
+            The array view.
+        """
+        ...
+
+
+type ExternalValue = (
+    None
+    | bool
+    | int
+    | float
+    | str
+    | torch.Tensor
+    | dx.Model
+    | ArrayLike
+    | Sequence[ExternalValue]
+    | Mapping[str, ExternalValue]
+)
+"""A value supplied to a fit or run from outside the program: a datum, a site
+value, a static argument, or a configuration record."""
+
+
+class FitStore(Protocol):
+    """A store of fits that `Model.fit` reuses a stored fit from.
+
+    The store returns the fit it holds for a call it has seen, and otherwise
+    fits the model and keeps the result.
+    [`FitCache`][quivers.incremental.FitCache], keyed by content hashes in
+    an artifact store, is the store quivers provides.
+    """
+
+    def fit(
+        self,
+        model: Model,
+        data: Mapping[str, ExternalValue],
+        *,
+        method: InferenceMethod[ModelFit],
+        parameters: Mapping[str, ExternalValue] | None,
+        input: torch.Tensor | None,
+        seed: int,
+        sample_prior: PriorMode,
+        num_prior_samples: int,
+        prior_seed: int,
+        snapshot_policy: SnapshotPolicy,
+    ) -> ModelFit:
+        """Fit a model, or return the stored fit of the same call.
+
+        Parameters
+        ----------
+        model : Model
+            The checked model.
+        data : Mapping[str, ExternalValue]
+            The external data.
+        method : InferenceMethod[ModelFit]
+            The inference method.
+        parameters : Mapping[str, ExternalValue] or None
+            Static specialization arguments.
+        input : torch.Tensor or None
+            The domain input.
+        seed : int
+            The compilation seed.
+        sample_prior : PriorMode
+            The prior-sampling mode.
+        num_prior_samples : int
+            The prior draw budget.
+        prior_seed : int
+            The prior stream's seed.
+        snapshot_policy : SnapshotPolicy
+            The refit-data ownership.
+
+        Returns
+        -------
+        ModelFit
+            The stored or new fit.
+        """
+        ...
+
+
 class Model:
-    """A reusable QVR source whose finite dimensions specialize at data binding.
+    """A reusable QVR program whose finite dimensions specialize at data binding.
+
+    The program is compiled from its `ProgramSource`: the root module and every
+    module it imports, interpreted as one flat program. Source text is the
+    program source of a root that imports nothing.
 
     Parameters
     ----------
-    source : str
-        QVR source, optionally declaring objects as ``FinSet _``.
+    source : str or ProgramSource
+        QVR source text, optionally declaring objects as ``FinSet _``, or a
+        program source with the modules the root imports.
     entry : str or None
         Program to select. Defaults to the first exported program, or the
         only program when none is exported.
@@ -227,14 +364,19 @@ class Model:
 
     def __init__(
         self,
-        source: str,
+        source: str | ProgramSource,
         *,
         entry: str | None = None,
         families: FamilyCatalog | None = None,
     ) -> None:
         self.families = families
-        self.source = source
-        self.syntax: Module = parse(source)
+        self.source = (
+            source
+            if isinstance(source, ProgramSource)
+            else ProgramSource.of_text(source)
+        )
+        self.flat: FlatProgram = self.source.program()
+        self.syntax: Module = self.flat.module
         names = [s.name for s in self.syntax.statements if isinstance(s, ProgramDecl)]
         if entry is None:
             exported = [
@@ -255,6 +397,8 @@ class Model:
         self.entry = entry
         artifacts = _lower_qvr_with_companions(self.syntax, families=families)
         checked = artifacts.module
+        if self.flat.laws:
+            check_signature_laws(self.flat, checked)
         self.checked_module = checked
         self._checked_source = (
             self.syntax,
@@ -283,12 +427,13 @@ class Model:
         entry: str | None = None,
         families: FamilyCatalog | None = None,
     ) -> Model:
-        """Read a QVR model from a file.
+        """Read a QVR model from a module file and the modules it imports.
 
         Parameters
         ----------
         path : str or Path
-            UTF-8 source file.
+            A ``.qvr`` or ``.qvr.md`` file; the modules it imports are found
+            below its directory.
         entry : str or None
             Program to select.
         families : FamilyCatalog or None
@@ -299,9 +444,7 @@ class Model:
         Model
             Parsed reusable model.
         """
-        return cls(
-            Path(path).read_text(encoding="utf-8"), entry=entry, families=families
-        )
+        return cls(ProgramSource.of_file(path), entry=entry, families=families)
 
     def fit[Result](
         self,
@@ -315,6 +458,7 @@ class Model:
         num_prior_samples: int = 100,
         prior_seed: int = 1,
         snapshot_policy: SnapshotPolicy = "clone",
+        cache: FitStore | None = None,
     ) -> Result:
         """Bind external data and apply an inference method in one call.
 
@@ -341,12 +485,44 @@ class Model:
         snapshot_policy : {"clone", "reference"}
             Refit-data ownership. Clone retains one independent training-data
             copy; reference explicitly shares later caller mutations.
+        cache : FitStore or None
+            A store to reuse a stored fit from, or None to fit
+            unconditionally. A
+            [`FitCache`][quivers.incremental.fits.FitCache] keys a fit by the
+            content hash of the entry, the data, the method, every option
+            here, the seeds, and the engine. A cached fit requires a method
+            returning [`ModelFit`][quivers.modeling.model.ModelFit].
 
         Returns
         -------
         Result
             The method's result with its own type and semantics.
+
+        Raises
+        ------
+        FitCacheError
+            When ``cache`` is given and the fit has no content identity.
+        HoleError
+            When the model has typed holes: a fit of an incomplete model
+            would be a number about no model, so every hole is listed.
         """
+        refuse_holes(self.checked_module, action="fitting")
+        if cache is not None:
+            return cast(
+                Result,
+                cache.fit(
+                    self,
+                    cast(Mapping[str, ExternalValue], data),
+                    method=cast(InferenceMethod[ModelFit], method),
+                    parameters=cast(Mapping[str, ExternalValue] | None, parameters),
+                    input=input,
+                    seed=seed,
+                    sample_prior=sample_prior,
+                    num_prior_samples=num_prior_samples,
+                    prior_seed=prior_seed,
+                    snapshot_policy=snapshot_policy,
+                ),
+            )
         return self.bind(data, parameters=parameters, input=input, seed=seed).infer(
             method,
             sample_prior=sample_prior,
@@ -398,6 +574,29 @@ class Model:
             require_observations=True,
         )
 
+    def aligned_data(self, data: Mapping[str, object]) -> dict[str, object]:
+        """The data with labeled data aligned to the entry's parameter types.
+
+        Parameters
+        ----------
+        data : Mapping[str, object]
+            The entry's data by parameter name.
+
+        Returns
+        -------
+        dict[str, object]
+            Each labeled datum (an xarray array, a table, or their
+            dictionary forms) of a tensor-typed parameter as a tensor in the
+            canonical order its type fixes; every other datum unchanged.
+
+        Raises
+        ------
+        ValueError
+            If labeled data does not match its parameter's axes, naming the
+            axis and the coordinate.
+        """
+        return _labeled_data_tensors(self.checked_module, self.entry, data)
+
     def _bind(
         self,
         data: Mapping[str, object],
@@ -408,7 +607,7 @@ class Model:
         require_observations: bool,
     ) -> BoundModel:
         """Specialize one binding, optionally leaving responses to prediction."""
-        values = dict(data)
+        values = _labeled_data_tensors(self.checked_module, self.entry, data)
         arguments = {} if parameters is None else dict(parameters)
         declaration = next(
             statement
@@ -1433,4 +1632,13 @@ class ModelFit(ValueModel):
         return summary(self.samples)
 
 
-__all__ = ["BoundModel", "InferenceMethod", "Model", "ModelFit", "ModelSchema"]
+__all__ = [
+    "ArrayLike",
+    "BoundModel",
+    "ExternalValue",
+    "FitStore",
+    "InferenceMethod",
+    "Model",
+    "ModelFit",
+    "ModelSchema",
+]

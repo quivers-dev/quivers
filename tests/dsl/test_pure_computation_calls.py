@@ -101,7 +101,7 @@ def test_the_compiled_log_joint_is_differentiable() -> None:
 
 
 LINE = """
-define line(a : Real, b : Real, t : Tensor[Real]([8])) : Tensor[Real]([8]) !{} =
+define line(a : Real, b : Real, t : Real[Fin 8]) : Real[Fin 8] !{} =
     let at = v -> a + b * v
     return map(t, at)
 

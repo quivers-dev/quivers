@@ -16,8 +16,9 @@ import pytest
 import torch
 
 from quivers.cli import check_file
-from quivers.dsl import CompileError, loads
+from quivers.dsl import loads
 from quivers.dsl.parser import parse
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.inference.trace import trace
 from quivers.transpile import UnsupportedConstruct, transpile
 
@@ -70,19 +71,24 @@ def test_a_kernel_argument_that_reads_a_name_is_refused_at_the_argument(
     family: str, argument: str, options: str
 ) -> None:
     source = _source(family, options)
-    with pytest.raises(CompileError) as caught:
+    with pytest.raises(QiecDiagnosticError) as caught:
         loads(source)
     error = caught.value
+    assert error.code == "qiec-program"
     assert f"family argument `{argument}`" in str(error)
     assert "is not a literal" in str(error)
-    assert (error.line, error.col) == (3, _argument_column(source, argument))
+    assert (error.line, error.column) == (3, _argument_column(source, argument))
 
 
-def test_the_compiled_runtime_refuses_a_partial_argument_list_it_cannot_read() -> None:
+def test_a_partial_argument_list_is_refused_rather_than_learned() -> None:
     """The partial list is refused rather than compiled to a learned kernel."""
     source = _source("Normal(scale=q)", "[param_source=linear]")
-    with pytest.raises(CompileError, match="`scale=q`"):
+    with pytest.raises(QiecDiagnosticError, match="`scale=q`") as caught:
         loads(source)
+    assert (caught.value.line, caught.value.column) == (
+        3,
+        _argument_column(source, "scale=q"),
+    )
     # Without the argument list the kernel is the learned one.
     learned = loads(_source("Normal", "[param_source=linear]")).morphism
     assert [name for name, _ in learned.named_parameters()]

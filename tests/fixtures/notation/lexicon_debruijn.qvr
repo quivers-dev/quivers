@@ -1,0 +1,25 @@
+# A generalized-quantifier lexicon, each meaning a de Bruijn constructor tree.
+import logic as L
+
+open L
+
+define every() : L.Logic.Term !{} =
+    return Pure(Lam(Lam(App(Forall, Lam(App(App(Impl, App(L.Logic.Term.var(2), L.Logic.Term.var(0))), App(L.Logic.Term.var(1), L.Logic.Term.var(0))))))))
+
+define some() : L.Logic.Term !{} =
+    return Pure(Lam(Lam(App(Exists, Lam(App(App(Conj, App(L.Logic.Term.var(2), L.Logic.Term.var(0))), App(L.Logic.Term.var(1), L.Logic.Term.var(0))))))))
+
+define no() : L.Logic.Term !{} =
+    return Pure(Lam(Lam(App(Forall, Lam(App(App(Impl, App(L.Logic.Term.var(2), L.Logic.Term.var(0))), App(App(Impl, App(L.Logic.Term.var(1), L.Logic.Term.var(0))), Const("false"))))))))
+
+define dog() : L.Logic.Term !{} =
+    return Pure(Lam(App(Const("dog"), L.Logic.Term.var(0))))
+
+define barks() : L.Logic.Term !{} =
+    return Pure(Lam(App(Const("barks"), L.Logic.Term.var(0))))
+
+define chases() : L.Logic.Term !{} =
+    return Pure(Lam(Lam(App(App(Const("chases"), L.Logic.Term.var(0)), L.Logic.Term.var(1)))))
+
+define itself() : L.Logic.Term !{} =
+    return Pure(Lam(Lam(App(App(L.Logic.Term.var(1), L.Logic.Term.var(0)), L.Logic.Term.var(0)))))

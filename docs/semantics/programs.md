@@ -14,7 +14,7 @@ denotes, at fixed static and runtime arguments, an [s-finite kernel](setting.md#
 $\llbracket P \rrbracket$ from $\llbracket \tau_1 \rrbracket$ to $\llbracket \tau_2 \rrbracket$
 [@staton2017commutative]. Each step denotes a kernel from the values bound before it to the
 values bound after it, and the body denotes the composite of these kernels. A body with no
-`observe` or `score` step denotes a Markov kernel [@kozen1981semantics]. Otherwise the kernel
+`observe` or `score` step denotes a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) [@kozen1981semantics]. Otherwise the kernel
 multiplies the probability of each run by its likelihood, so its total mass need not be one, and
 normalizing it, when the mass is finite and positive, gives the posterior. The typing rules for
 steps and their elaboration to the Quivers Indexed Effect Core (QIEC) are on
@@ -154,8 +154,8 @@ at a sampling or scoring boundary divides by the resulting total mass once.
 
 Checked source reserves the trailing base batch axes before consuming the
 explicit enclosing observation axes. Thus a parameter declared
-`Tensor[Real]([Row, Coordinate])` can give one vector per `Row`, while
-`Tensor[Real]([Coordinate])` gives a vector shared across rows. Equal extents
+`Real[Fin Row, Fin Coordinate]` can give one vector per `Row`, while
+`Real[Fin Coordinate]` gives a vector shared across rows. Equal extents
 leave these roles distinct. The runtime `(...)` telescope declares the values
 and their shapes; static `[...]` binders specialize dimensions under the same
 rules as other program parameters. Neither declaration creates a random effect.
@@ -1190,7 +1190,7 @@ score steps retain their original factors. The powered factor need not
 integrate to one as a response density; sampling at fixed parameters continues
 to use the original distribution. Its fitted posterior, and thus posterior
 predictive distribution, may change. An input annotation adds no factor:
-`w : Real` or `w : Tensor[Real]([Row])` provides an admissible value, and the
+`w : Real` or `w : Real[Fin Row]` provides an admissible value, and the
 observation option applies it to a likelihood.
 
 ### 2.3 Deterministic bindings
@@ -1245,7 +1245,7 @@ $$
 $$
 
 `map` elaborates to a QIEC comprehension. `fold`, written `fold(xs, init, acc -> item -> body)`, is
-a left fold elaborated at its fixed extent. When the body reads the accumulator more than once, or
+a [left fold](https://en.wikipedia.org/wiki/Fold_(higher-order_function)) elaborated at its fixed extent. When the body reads the accumulator more than once, or
 inside a lambda or a factor expression, each intermediate accumulator is bound once by a QIEC
 [`LetValue`](../api/qiec/terms.md) and read through that binding, so the elaborated term grows
 linearly in $n$. A source of `map` or `fold` that is not a variable, and the argument of a lambda
@@ -1256,10 +1256,10 @@ evaluates it.
 For a computation $k$ from $A$ to $B$ given by a lambda, `traverse(x, k)` runs $k$ on each element
 in order and collects the results. Its denotation is the composite of the kernels
 $k(x_0), \ldots, k(x_{n-1})$ in that order, each extending the context with its result $b_i$,
-followed by the deterministic kernel that returns $(b_0, \ldots, b_{n-1})$. This is the traversal of an applicative
-functor over a list [@mcbride2008applicative]. The elaborator expands it into calls and draws in
+followed by the deterministic kernel that returns $(b_0, \ldots, b_{n-1})$. This is the traversal of an [applicative
+functor](https://ncatlab.org/nlab/show/applicative+functor) over a list [@mcbride2008applicative]. The elaborator expands it into calls and draws in
 source order, so the callee's effects join the enclosing row and each call has its own site
-addresses. The [collection reference](../reference/qvr/collection-expressions.md) gives the
+addresses. The [collection reference](../reference/qvr/collection-expressions.qvr.md) gives the
 restrictions on the form.
 
 #### 2.3.3 Calls of morphisms and other declarations
@@ -1349,7 +1349,7 @@ $$
 $$
 
 In log space, the scope's weight for each value $c$, added to the log prior of $c$, is reduced
-over the support by log-sum-exp, which is the
+over the support by [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp), which is the
 [marginal likelihood](https://en.wikipedia.org/wiki/Marginal_likelihood) with $c$ summed out. This
 is the enumeration of Pyro [@pyroEnumeration] and the marginalization of a mixture in Stan
 [@stanFiniteMixtures]. The option `reduction = R` replaces log-sum-exp by `sum` or `mean` of the log
@@ -1703,7 +1703,7 @@ but in general not finite [@staton2017commutative], and a program with a score n
 finite normalizing constant. Its main use is to add a differentiable quantity computed elsewhere,
 such as the goal weight of a [deduction chart](grammar.md#9-chart-access-from-program-bodies), to the
 program's log joint density. With $\mathit{expr} = \mathit{chart}.\mathsf{goal\_weight}()$ under the
-log semiring, the score is the log inside weight of the sentence. A score step contributes the
+[log semiring](https://en.wikipedia.org/wiki/Log_semiring), the score is the log inside weight of the sentence. A score step contributes the
 effect `Score` (§2.8).
 
 ### 2.11 Return
@@ -1749,7 +1749,7 @@ structure inherited from the integer carrier. Lowering records the carrier as
 enforce both integrality and nonnegativity. The corresponding static `Nat`
 parameter instead ranges over index valuations in $\Delta$.
 Static shape dependencies may also use Nat addition. For instance,
-`Tensor[Real]([nat_add(n, 1)])` denotes vectors whose length is exactly
+`Real[Fin nat_add(n, 1)]` denotes vectors whose length is exactly
 one more than the extent selected by `n`. This relation remains symbolic
 until specialization and can provide exact binding evidence. It does not
 introduce a runtime count, identify independently named axes, or add a
@@ -1807,9 +1807,19 @@ and the body's denotation is built from the denotations of its steps, and renami
 consistently does not change a denotation. Two calls of one program thus contribute separate
 factors with their own latent variables, as in a hierarchical model.
 
+The body's free names are bound the same way. A name the body reads without binding it, which no
+declaration declares, is an input label $\ell$ of the program, and the call binds each label in a
+bracket block `[ℓ₁ = e₁, ..., ℓₙ = eₙ]`, where each $e_i$ is a name of the caller's scope or a
+number; `[ℓ]` abbreviates `[ℓ = ℓ]`. Inlining substitutes $e_i$ for $\ell_i$ along with the
+arguments, so the body reaches the caller's context only through the substitution: a label the call
+does not bind is refused rather than resolved to a caller binding of the same spelling. The
+substitution argument above thus holds for the caller as well. Renaming a caller binding
+consistently, including the right side $e_i$ that names it, renames a bound variable of the caller
+and leaves its denotation unchanged.
+
 Static substitution recurses through categorical object expressions,
 including constructor dimensions such as `FinSet n` and `Real n`, products,
-coproducts, slash types, and applied effects. It is not restricted to bare
+[coproducts](https://ncatlab.org/nlab/show/coproduct), slash types, and applied effects. It is not restricted to bare
 axis names. The source program-call grammar admits only names
 and signed numeric literals as static actuals; kind checking further
 restricts which a binder accepts. This source restriction is separate from
@@ -1889,8 +1899,14 @@ $$
 
 A composite is named with `define` and made public with `export`:
 
-<!-- compile: false -->
 ```qvr
+object A : FinSet 2
+object B : FinSet 3
+object C : FinSet 2
+
+morphism p : A -> B
+morphism q : B -> C
+
 define pq = p >> q
 export pq
 ```
@@ -1916,7 +1932,7 @@ Write $\eta$ for the deterministic kernel $\phi \mapsto \delta_\phi$ and $;$ for
 | Commutativity | $\mathsf{sample}\ x \leftarrow t;\ \mathsf{sample}\ y \leftarrow u;\ s \;=\; \mathsf{sample}\ y \leftarrow u;\ \mathsf{sample}\ x \leftarrow t;\ s$ when $t$ does not read $y$ and $u$ does not read $x$ |
 
 For the steps `sample`, `let`, and `return`, which denote Markov kernels, the first three equations
-are the laws of the Kleisli category of the Giry monad, and commutativity holds because the Giry
+are the laws of the [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of the Giry monad, and commutativity holds because the Giry
 monad is commutative, which is Fubini's theorem for probability measures
 [@giry1982categorical; @kock1972strong]. The commutation is what lets two independent draws be
 reordered without changing the denotation.
@@ -2134,8 +2150,8 @@ compares the symmetrized density $\tfrac12\bigl(q(u)+q(2m-u)\bigr)$ with the
 standard normal after $u\mapsto L^{-1}(u-m)$. With $N_1$ draws $u_j$ of the
 second half, $N_2$ proposal draws $\tilde u_i$, the ratios
 $\ell_{1j}=q(u_j)/g(u_j)$ and $\ell_{2i}=q(\tilde u_i)/g(\tilde u_i)$, and
-$s_1=N_\text{eff}/(N_\text{eff}+N_2)$, $s_2=1-s_1$, the estimate is the fixed
-point
+$s_1=N_\text{eff}/(N_\text{eff}+N_2)$, $s_2=1-s_1$, the estimate is the [fixed
+point](https://en.wikipedia.org/wiki/Fixed_point_(mathematics))
 
 $$
 \hat p(y) = \frac{N_1}{N_2}\,

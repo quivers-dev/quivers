@@ -170,9 +170,10 @@ jobs:
           UV_TORCH_BACKEND: cpu
         run: |
           uv pip install \
+            "blake3==1.0.11" \
             "didactic==0.18.2" \
-            "panproto==0.77.0" \
-            "panproto-grammars-all==0.77.0" \
+            "panproto==0.79.0" \
+            "panproto-grammars-all==0.79.0" \
             dist/*.whl
       - name: Validate current and migration parsers without a compiler
         run: python tools/release_wheel_smoke.py .
@@ -190,6 +191,9 @@ jobs:
         job: ${{ fromJson(needs.plan.outputs.tests) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the release used by the notation migration tests
+        if: startsWith(matrix.job.name, 'library ')
+        run: git fetch --depth=1 --no-tags origin tag v0.72.0
       - uses: ./.github/actions/setup-environment
         with:
           tools: ${{ matrix.job.tools }}

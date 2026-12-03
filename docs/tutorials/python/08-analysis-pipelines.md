@@ -175,7 +175,7 @@ object Resp : FinSet 96
 
 object g : FinSet 8
 
-program model(g_idx : Tensor[Int]([Resp])) : Resp -> Resp
+program model(g_idx : Int[Fin Resp]) : Resp -> Resp
     let intercept <- sample Normal(loc=0.0, scale=5.0)
     let beta_x <- sample Normal(loc=0.0, scale=5.019989651784464)
     let beta_x_per_row = beta_x * x

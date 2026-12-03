@@ -94,7 +94,7 @@ def test_a_vector_family_takes_its_event_shape_from_its_source_parameter() -> No
         result_type=product_type(REAL, REAL, REAL),
     )
     # A product is not a tensor, so the argument is rejected on its type.
-    with pytest.raises(KernelError, match="Tensor\\[Real\\] of rank 1"):
+    with pytest.raises(KernelError, match="Real tensor of rank 1"):
         infer_value(
             DistributionValue(
                 family=family("Dirichlet").id,
@@ -405,7 +405,7 @@ def _vector(*entries: float) -> TensorValue:
     Returns
     -------
     TensorValue
-        The vector at ``Tensor[Real]([n])``.
+        The vector at ``Real[Fin n]``.
     """
     return TensorValue(
         items=tuple(LiteralValue(value=entry, type=REAL) for entry in entries),

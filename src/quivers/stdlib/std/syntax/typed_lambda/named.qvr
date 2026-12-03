@@ -1,0 +1,70 @@
+# Author closed intrinsically typed lambda terms with named binders.
+# A declaration splice resolves binders to the typed term constructors
+# declared by the caller. The generated declaration is checked normally.
+
+meta define lookup(name : String, context : Seq[String]) : SynValue !{refusal} =
+    case context
+        SeqNil =>
+            let missing <- refuse[SynValue]("unbound lambda variable: " + name)
+            return missing
+        SeqCons(binder, outer) =>
+            if name == binder then
+                return ValueCall("Here", SeqNil)
+            else
+                let index <- lookup(name, outer)
+                return ValueCall("There", SeqCons(index, SeqNil))
+
+meta define lower_term(term : SynValue, context : Seq[String]) : SynValue !{refusal} =
+    case term
+        ValueLambda(name, body) =>
+            let lowered <- lower_term(body, SeqCons(name, context))
+            return ValueCall("Lam", SeqCons(lowered, SeqNil))
+        ValueVar(name) =>
+            let index <- lookup(name, context)
+            return ValueCall("Var", SeqCons(index, SeqNil))
+        ValueString(label) =>
+            return ValueCall("Const", SeqCons(ValueString(label), SeqNil))
+        ValueCall(name, arguments) =>
+            let index <- lookup(name, context)
+            let function = ValueCall("Var", SeqCons(index, SeqNil))
+            let applied <- lower_arguments(function, arguments, context)
+            return applied
+        _ =>
+            let invalid <- refuse[SynValue]("expected a named lambda, variable, string constant, or application")
+            return invalid
+
+meta define lower_arguments(function : SynValue, arguments : Seq[SynValue], context : Seq[String]) : SynValue !{refusal} =
+    case arguments
+        SeqNil =>
+            return function
+        SeqCons(argument, tail) =>
+            let value <- lower_term(argument, context)
+            let applied = ValueCall("App", SeqCons(function, SeqCons(value, SeqNil)))
+            let body <- lower_arguments(applied, tail, context)
+            return body
+
+meta define lower_return(term : SynValue) : SynValue !{refusal} =
+    let empty = (SeqNil : Seq[String])
+    case term
+        ValueCall(wrapper, SeqCons(body, SeqNil)) =>
+            let result <- lower_term(body, empty)
+            return ValueCall(wrapper, SeqCons(result, SeqNil))
+        _ =>
+            let result <- lower_term(term, empty)
+            return result
+
+#! Splice a nullary definition returning a closed lambda term. Write
+#! `p -> p("Jo")` for an abstraction whose body applies `p` to the typed
+#! constant `"Jo"`. Declare the result as `Term(Empty, t)` or as a local
+#! indexed carrier over the same type indices. The caller provides the
+#! term constructors, for instance with `std.syntax.typed_lambda.derive`.
+#! A single outer constructor
+#! can embed the term in that carrier, as in `Pure(p -> p("Jo"))`.
+export meta define define_named(declaration : SynDecl) : SynDecl !{refusal} =
+    case declaration
+        DeclComputation(name, SeqNil, SeqNil, result, row, CompReturn(term)) =>
+            let body <- lower_return(term)
+            return DeclComputation(name, SeqNil, SeqNil, result, row, CompReturn(body))
+        _ =>
+            let invalid <- refuse[SynDecl]("expected a nullary definition returning a named lambda term")
+            return invalid

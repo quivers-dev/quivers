@@ -186,7 +186,7 @@ def test_plain_latent_kernel_alias_uses_the_same_sampled_heads():
 object Output:Real 1
 morphism net:Input->Output [weights=latent,prior_scale=0.5] ~ Normal
 define alias = net
-program model(x:Tensor[Real]([2])):Input->Output
+program model(x:Real[Fin 2]):Input->Output
     let b <- sample alias(x)
     return b
 export model

@@ -32,8 +32,11 @@ type LetBinaryOperator = Literal[
     ">=",
     "&&",
     "||",
+    "++",
+    "\\",
 ]
-"""The operator of a binary let expression: arithmetic, comparison, or boolean."""
+"""The operator of a binary let expression: arithmetic, comparison, boolean,
+concatenation of records or of case functions, or restriction of a record."""
 
 
 class LetExprBinOp(LetExprNode):

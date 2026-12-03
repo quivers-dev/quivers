@@ -8,9 +8,9 @@ via the `_Tree` view, and emits a fully constructed AST node.
 from __future__ import annotations
 
 from quivers.dsl.ast_nodes import (
-    BinderArg,
-    BinderDecl,
-    BinderVar,
+    EquationDecl,
+    ArgumentDecl,
+    BoundVariableDecl,
     BundleDecl,
     CategoryDecl,
     CompositionDecl,
@@ -54,8 +54,7 @@ from quivers.dsl.ast_nodes import (
     RuleDecl,
     SchemaDecl,
     SchemaParameter,
-    SequentRule,
-    SignatureDecl,
+    SyntaxDecl,
     SortDecl,
     SortDim,
     Statement,
@@ -75,17 +74,42 @@ from quivers.dsl.parser._helpers import (
 )
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_expr, _walk_let_arith, _walk_type
+from quivers.dsl.parser.deduction_modules import (
+    walk_deduction_body,
+    walk_deduction_signature_decl,
+    walk_lexicon_decl,
+)
+from quivers.dsl.parser.lexical import walk_lexical_body, walk_polymorphic_category
+from quivers.dsl.parser.module_language import (
+    MODULE_LANGUAGE_KINDS,
+    walk_module_language_statement,
+)
+from quivers.dsl.parser.object_terms import (
+    walk_judgment_decl,
+    walk_syntax_equations,
+)
 from quivers.dsl.parser.options import _walk_option_block, _walk_option_value
+from quivers.dsl.parser.theories import THEORY_WALKERS
+from quivers.dsl.parser.semirings import (
+    walk_deduction_semiring,
+    walk_semiring_decl,
+)
 from quivers.dsl.parser.program_steps import (
     _walk_program_param,
     _walk_program_step,
     _walk_return_pattern,
+)
+from quivers.dsl.parser.meta import META_STATEMENT_KINDS, walk_meta_statement
+from quivers.dsl.parser.notation import (
+    NOTATION_STATEMENT_KINDS,
+    walk_notation_statement,
 )
 from quivers.dsl.parser.qiec import (
     _QIEC_STATEMENT_KINDS,
     _walk_qiec_statement,
     _walk_binder,
     _walk_type as _walk_qiec_type,
+    walk_deriving_field,
 )
 
 # ---------------------------------------------------------------------------
@@ -98,8 +122,9 @@ def _decl_docs(t: _Tree, vid: str) -> tuple[str, ...]:
 
     Doc comments ride the declaration's ``docs`` field as a
     ``doc_comment_group`` vertex whose children are the individual
-    ``doc_comment`` tokens; each line's ``#!`` opener and surrounding
-    whitespace are stripped.
+    ``doc_comment`` tokens; each line's ``#!`` opener, the one space
+    after it, and trailing whitespace are stripped, so a line indented
+    further (the body of a doc-comment example) keeps its indentation.
     """
     group_vid = t.field(vid, "docs")
     if group_vid is None:
@@ -111,7 +136,7 @@ def _decl_docs(t: _Tree, vid: str) -> tuple[str, ...]:
         text = t.text(line_vid)
         if text.startswith("#!"):
             text = text[2:]
-        out.append(text.strip())
+        out.append((text[1:] if text.startswith(" ") else text).rstrip())
     return tuple(out)
 
 
@@ -120,6 +145,12 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
     line, col = t.line_col(vid)
     if k in _QIEC_STATEMENT_KINDS:
         return _walk_qiec_statement(t, vid)
+    if k in META_STATEMENT_KINDS:
+        return walk_meta_statement(t, vid)
+    if k in MODULE_LANGUAGE_KINDS:
+        return walk_module_language_statement(t, vid, _walk_statement)
+    if k in NOTATION_STATEMENT_KINDS:
+        return walk_notation_statement(t, vid)
     if k == "composition_decl":
         return _walk_composition_decl(t, vid, line, col)
     if k == "category_decl":
@@ -151,8 +182,33 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
         return _walk_export_decl(t, vid, line, col)
     if k == "deduction_decl":
         return _walk_deduction_decl(t, vid, line, col)
-    if k == "signature_decl":
-        return _walk_signature_decl(t, vid, line, col)
+    if k == "deduction_signature_decl":
+        return walk_deduction_signature_decl(
+            t,
+            vid,
+            docs=_decl_docs(t, vid),
+            entry=_walk_lexicon_entry,
+            pragma=_walk_lexicon_pragma,
+        )
+    if k == "lexicon_decl":
+        return walk_lexicon_decl(
+            t, vid, docs=_decl_docs(t, vid), entry=_walk_lexicon_entry
+        )
+    if k == "syntax_decl":
+        return _walk_syntax_decl(t, vid, line, col)
+    if k == "judgment_decl":
+        return walk_judgment_decl(
+            t,
+            vid,
+            line,
+            col,
+            docs=_decl_docs(t, vid),
+            pragma=_walk_lexicon_pragma,
+        )
+    if k in THEORY_WALKERS:
+        return THEORY_WALKERS[k](t, vid, docs=_decl_docs(t, vid))
+    if k == "semiring_decl":
+        return walk_semiring_decl(t, vid, docs=_decl_docs(t, vid))
     if k == "encoder_decl":
         return _walk_encoder_decl(t, vid, line, col)
     if k == "decoder_decl":
@@ -516,65 +572,35 @@ def _walk_deduction_decl(t: _Tree, vid: str, line: int, col: int) -> DeductionDe
         raise ParseError(f"deduction_decl missing required field at {vid}")
     opt_vid = t.field(vid, "options")
     options = _walk_option_block(t, opt_vid) if opt_vid else ()
-    atoms: list[str] = []
-    rules: list[SequentRule] = []
-    lex_entries: list[LexiconEntry] = []
-    lex_from_file: str | None = None
-    lex_from_file_options: tuple = ()
-    binders: list[str] = []
-    for child in t.positional(vid):
-        kk = t.kind(child)
-        if kk == "deduction_atoms":
-            for av in t.fields(child, "atoms"):
-                atoms.append(t.text(av))
-        elif kk == "deduction_binders":
-            for bv in t.fields(child, "binders"):
-                binders.append(t.text(bv))
-        elif kk == "deduction_rule":
-            rname = _required_text(t, t.field(child, "name"), child, "name")
-            premises = tuple(_walk_type(t, p) for p in t.fields(child, "premises"))
-            conc_vid = t.field(child, "conclusion")
-            if conc_vid is None:
-                raise ParseError(f"deduction_rule missing conclusion at {child}")
-            rl, rc = t.line_col(child)
-            rule_options = _walk_lexicon_pragma(t, t.field(child, "pragma"))
-            rules.append(
-                SequentRule(
-                    name=rname,
-                    premises=premises,
-                    conclusion=_walk_type(t, conc_vid),
-                    options=rule_options,
-                    line=rl,
-                    col=rc,
-                )
-            )
-        elif kk == "deduction_lexicon":
-            for entry_vid in t.positional(child):
-                if t.kind(entry_vid) == "lexicon_entry":
-                    lex_entries.append(_walk_lexicon_entry(t, entry_vid))
-        elif kk == "deduction_lexicon_from_file":
-            path_raw = _required_text(t, t.field(child, "path"), child, "path")
-            if path_raw.startswith('"') and path_raw.endswith('"'):
-                path_raw = path_raw[1:-1]
-            lex_from_file = path_raw
-            sub_opt_vid = t.field(child, "options")
-            lex_from_file_options = (
-                _walk_option_block(t, sub_opt_vid) if sub_opt_vid else ()
-            )
+    body = walk_deduction_body(
+        t, vid, entry=_walk_lexicon_entry, pragma=_walk_lexicon_pragma
+    )
+    lexical = walk_lexical_body(t, vid, pragma=_walk_lexicon_pragma)
     return DeductionDecl(
         name=t.text(name_vid),
         domain=_walk_type(t, dom_vid),
         codomain=_walk_type(t, cod_vid),
         options=options,
-        atoms=tuple(atoms),
-        binders=tuple(binders),
-        rules=tuple(rules),
-        lexicon=tuple(lex_entries),
-        lexicon_from_file=lex_from_file,
-        lexicon_from_file_options=lex_from_file_options,
+        atoms=lexical.atoms,
+        binders=body.binders,
+        rules=body.rules,
+        lexicon=body.lexicon,
+        lexicon_from_file=body.lexicon_from_file,
+        lexicon_from_file_options=body.lexicon_from_file_options,
         docs=_decl_docs(t, vid),
         line=line,
         col=col,
+        deriving=walk_deriving_field(t, vid),
+        extends=body.extends,
+        lexicons=body.lexicons,
+        instantiations=body.instantiations,
+        semiring=walk_deduction_semiring(t, t.field(vid, "semiring")),
+        category_sets=lexical.category_sets,
+        semantics=lexical.semantics,
+        templates=lexical.templates,
+        lexical_rules=lexical.lexical_rules,
+        features=lexical.features,
+        refines=lexical.refines,
     )
 
 
@@ -582,7 +608,7 @@ def _walk_lexicon_entry(t: _Tree, vid: str) -> LexiconEntry:
     cat_vid = t.field(vid, "category")
     lf_vid = t.field(vid, "lf")
     words_raw = [t.text(wv) for wv in t.fields(vid, "words")]
-    if not words_raw or lf_vid is None:
+    if not words_raw:
         raise ParseError(f"lexicon_entry malformed at {vid}")
     words = tuple(
         w[1:-1] if w.startswith('"') and w.endswith('"') else w for w in words_raw
@@ -594,6 +620,14 @@ def _walk_lexicon_entry(t: _Tree, vid: str) -> LexiconEntry:
     # extend any let expression, so the surface is unambiguous.
     options = _walk_lexicon_pragma(t, t.field(vid, "pragma"))
     line, col = t.line_col(vid)
+    if lf_vid is None and not any(
+        option.key == "entry" and isinstance(option.value, OptionName)
+        for option in options
+    ):
+        raise ParseError(
+            f"lexicon entry at line {line}, col {col} without a logical form "
+            "requires #[entry=NAME]"
+        )
 
     # Three category shapes:
     #
@@ -613,6 +647,8 @@ def _walk_lexicon_entry(t: _Tree, vid: str) -> LexiconEntry:
     elif cat_vid is not None and t.kind(cat_vid) == "enum_set_literal":
         atoms = tuple(t.text(av) for av in t.fields(cat_vid, "elements"))
         category = LexiconCategoryRestricted(atoms=atoms)
+    elif cat_vid is not None and t.kind(cat_vid) == "lexicon_polymorphic_category":
+        category = walk_polymorphic_category(t, cat_vid)
     elif cat_vid is not None:
         category = LexiconCategoryFixed(category=_walk_type(t, cat_vid))
     else:
@@ -623,7 +659,7 @@ def _walk_lexicon_entry(t: _Tree, vid: str) -> LexiconEntry:
     return LexiconEntry(
         words=words,
         category=category,
-        lf=_walk_let_arith(t, lf_vid),
+        lf=_walk_let_arith(t, lf_vid) if lf_vid is not None else None,
         options=options,
         line=line,
         col=col,
@@ -655,49 +691,54 @@ def _walk_lexicon_pragma(
 
 
 # ---------------------------------------------------------------------------
-# signature
+# syntax
 # ---------------------------------------------------------------------------
 
 
-def _walk_signature_decl(t: _Tree, vid: str, line: int, col: int) -> SignatureDecl:
+def _walk_syntax_decl(t: _Tree, vid: str, line: int, col: int) -> SyntaxDecl:
     name_vid = t.field(vid, "name")
     if name_vid is None:
-        raise ParseError(f"signature_decl missing name at {vid}")
+        raise ParseError(f"syntax_decl missing name at {vid}")
     name = t.text(name_vid)
     params = tuple(t.text(c) for c in t.fields(vid, "params"))
     sorts: list[SortDecl] = []
     constructors: list[ConstructorDecl] = []
-    binders: list[BinderDecl] = []
+    equations: list[EquationDecl] = []
+    options_found: list[OptionEntry] = []
+    assume_terminating = False
     vertex_kinds: list[VertexKindDecl] = []
     edge_kinds: list[EdgeKindDecl] = []
     for child in t.positional(vid):
         ck = t.kind(child)
-        if ck == "signature_sorts":
+        if ck == "syntax_sorts":
             for s in t.positional(child):
                 if t.kind(s) == "sort_decl":
                     sorts.append(_walk_sort_decl(t, s))
-        elif ck == "signature_constructors":
+        elif ck == "syntax_constructors":
             for c in t.positional(child):
                 if t.kind(c) == "constructor_decl":
                     constructors.append(_walk_constructor_decl(t, c))
-        elif ck == "signature_binders":
-            for b in t.positional(child):
-                if t.kind(b) == "binder_decl":
-                    binders.append(_walk_binder_decl(t, b))
-        elif ck == "signature_vertex_kinds":
+        elif ck == "syntax_equations":
+            found, equation_options, assumed = walk_syntax_equations(t, child)
+            equations.extend(found)
+            options_found.extend(equation_options)
+            assume_terminating = assume_terminating or assumed
+        elif ck == "syntax_vertex_kinds":
             for v in t.positional(child):
                 if t.kind(v) == "vertex_kind_decl":
                     vertex_kinds.append(_walk_vertex_kind_decl(t, v))
-        elif ck == "signature_edge_kinds":
+        elif ck == "syntax_edge_kinds":
             for e in t.positional(child):
                 if t.kind(e) == "edge_kind_decl":
                     edge_kinds.append(_walk_edge_kind_decl(t, e))
-    return SignatureDecl(
+    return SyntaxDecl(
         name=name,
         params=params,
         sorts=tuple(sorts),
         constructors=tuple(constructors),
-        binders=tuple(binders),
+        equations=tuple(equations),
+        equation_options=tuple(options_found),
+        assume_terminating=assume_terminating,
         vertex_kinds=tuple(vertex_kinds),
         edge_kinds=tuple(edge_kinds),
         docs=_decl_docs(t, vid),
@@ -723,51 +764,66 @@ def _walk_sort_decl(t: _Tree, vid: str) -> SortDecl:
 
 def _walk_constructor_decl(t: _Tree, vid: str) -> ConstructorDecl:
     name = _field_text(t, vid, "name")
-    domain = tuple(t.text(d) for d in t.fields(vid, "domain"))
+    arguments = tuple(
+        _walk_constructor_argument(t, argument)
+        for argument in t.fields(vid, "arguments")
+    )
     codomain = _field_text(t, vid, "codomain")
     ln, cl = t.line_col(vid)
     return ConstructorDecl(
         name=name,
-        domain=domain,
+        arguments=arguments,
         codomain=codomain,
         line=ln,
         col=cl,
     )
 
 
-def _walk_binder_decl(t: _Tree, vid: str) -> BinderDecl:
-    name = _field_text(t, vid, "name")
-    binds_list: list[BinderVar] = []
-    for b in t.fields(vid, "binds"):
-        annot_vid = t.field(b, "annot")
-        annot_sort_vid = t.field(b, "annot_sort")
-        binds_list.append(
-            BinderVar(
-                var=_field_text(t, b, "var"),
-                sort=_field_text(t, b, "sort"),
-                annot=t.text(annot_vid) if annot_vid is not None else None,
-                annot_sort=(
-                    t.text(annot_sort_vid) if annot_sort_vid is not None else None
-                ),
-            )
+def _walk_constructor_argument(t: _Tree, vid: str) -> ArgumentDecl:
+    """Read one argument arity: ``S``, ``(label : S)``, or ``(x : S).S``.
+
+    A parenthesized list without a following ``.`` and sort is a labeled
+    unbound argument, so it names exactly one sort.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``constructor_argument`` vertex.
+
+    Returns
+    -------
+    ArgumentDecl
+        The argument.
+
+    Raises
+    ------
+    ParseError
+        If a labeled argument lists more than one name or an annotation.
+    """
+    variables = tuple(
+        BoundVariableDecl(
+            name=_field_text(t, variable, "name"),
+            sort=_field_text(t, variable, "sort"),
+            annotation=(
+                t.text(annotation)
+                if (annotation := t.field(variable, "annotation")) is not None
+                else None
+            ),
         )
-    scoped = tuple(
-        BinderArg(
-            arg=_field_text(t, a, "arg"),
-            sort=_field_text(t, a, "sort"),
+        for variable in t.fields(vid, "binds")
+    )
+    sort_vid = t.field(vid, "sort")
+    if sort_vid is not None:
+        return ArgumentDecl(sort=t.text(sort_vid), binds=variables)
+    if len(variables) != 1 or variables[0].annotation is not None:
+        ln, cl = t.line_col(vid)
+        raise ParseError(
+            f"line {ln}, col {cl}: a labeled argument is written `(label : Sort)`; "
+            "an argument that binds variables is written `(x : Sort).Sort`"
         )
-        for a in t.fields(vid, "scoped")
-    )
-    codomain = _field_text(t, vid, "codomain")
-    ln, cl = t.line_col(vid)
-    return BinderDecl(
-        name=name,
-        binds=tuple(binds_list),
-        scoped=scoped,
-        codomain=codomain,
-        line=ln,
-        col=cl,
-    )
+    return ArgumentDecl(sort=variables[0].sort, label=variables[0].name)
 
 
 def _walk_vertex_kind_decl(t: _Tree, vid: str) -> VertexKindDecl:
