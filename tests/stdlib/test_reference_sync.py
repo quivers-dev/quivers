@@ -107,7 +107,8 @@ WITHOUT_EXAMPLES: dict[str, dict[str, str]] = {
         "V0",
         "V1",
         "V2",
-    ) | _reasons(
+    )
+    | _reasons(
         "a declaration splice is checked by {spec}",
         "docs/reference/qvr/object-languages.md",
         "declare_terms",
