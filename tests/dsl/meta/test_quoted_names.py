@@ -120,6 +120,31 @@ define size() : Int !{} =
     assert as_int(program.run("size").value) == 3
 
 
+def test_a_reflected_pattern_synonym_resolves_constructors_where_written() -> None:
+    library = """export family Remote : Type
+    constructor Box : Int -> Remote
+
+export meta define make() : SynDecl !{} =
+    let body = PatternConstructor("Box", SeqNil, SeqCons(PatternName("x"), SeqNil))
+    return DeclPattern("RemoteBox", SeqNil, SeqCons("x", SeqNil), body)
+"""
+    root = """import lib
+
+family Local : Type
+    constructor Box : String -> Local
+
+$lib.make()
+
+define probe() : Int !{} =
+    let item = (RemoteBox(42) : lib.Remote)
+    case item
+        RemoteBox(n) =>
+            return n
+"""
+    program = loads(root, modules={"lib": library})
+    assert as_int(program.run("probe").value) == 42
+
+
 def test_a_qualified_name_resolves_through_the_writing_module_import() -> None:
     root = """import lib
 import base

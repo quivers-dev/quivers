@@ -183,7 +183,7 @@ $shifted("bumped", ([| 7 |] : SynValue))
 
 | Annotation | The contents are |
 | --- | --- |
-| `SynDecl` | one declaration: a computation, a family, or a property |
+| `SynDecl` | one declaration: a computation, a family, an index, a pattern synonym, or a property |
 | `SynComp` | a computation, on one line or several |
 | `SynValue` | a value, on one line |
 | `SynType` | a type, on one line |

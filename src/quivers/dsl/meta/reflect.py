@@ -71,6 +71,8 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecIfComputation,
     QiecIndexApplication,
     QiecIndexBinder,
+    QiecIndexConstructor,
+    QiecIndexDecl,
     QiecIndexExpr,
     QiecIndexLiteral,
     QiecIndexName,
@@ -78,6 +80,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecNamePattern,
     QiecNatSort,
     QiecPattern,
+    QiecPatternSynonymDecl,
     QiecPerformComputation,
     QiecProductType,
     QiecPureBinding,
@@ -1145,8 +1148,8 @@ class _Reader:
         Returns
         -------
         Statement | TestDecl
-            A computation or family declaration, or a property, which a
-            module keeps beside its declarations.
+            A source declaration or a property, which a module keeps beside
+            its declarations.
 
         Raises
         ------
@@ -1190,6 +1193,29 @@ class _Reader:
                 line=self.line,
                 col=self.col,
             )
+        if name == "DeclIndex":
+            decl_name, constructors = fields
+            return QiecIndexDecl(
+                name=read_string(decl_name),
+                constructors=tuple(
+                    self.index_constructor(c) for c in self.seq(constructors)
+                ),
+                line=self.line,
+                col=self.col,
+            )
+        if name == "DeclPattern":
+            decl_name, binders, parameters, pattern = fields
+            return QiecPatternSynonymDecl(
+                name=read_string(decl_name),
+                static_binders=tuple(
+                    QiecTypeName(name=binder, line=self.line, col=self.col)
+                    for binder in self.strings(binders)
+                ),
+                parameters=self.strings(parameters),
+                pattern=self.pattern(pattern),
+                line=self.line,
+                col=self.col,
+            )
         if name == "DeclProperty":
             title, variables, condition = fields
             return TestDecl(
@@ -1215,6 +1241,35 @@ class _Reader:
                 col=self.col,
             )
         raise ReflectionError(f"{name} is not a declaration")
+
+    def index_constructor(self, value: object) -> QiecIndexConstructor:
+        """Read one ``SynIndexConstructor``.
+
+        Parameters
+        ----------
+        value : object
+            The constructor value.
+
+        Returns
+        -------
+        QiecIndexConstructor
+            The constructor signature, including its argument sorts.
+
+        Raises
+        ------
+        ReflectionError
+            If the value is not an index constructor signature.
+        """
+        name, fields = self._case(value)
+        if name != "IndexConstructorSig":
+            raise ReflectionError(f"{name} is not an index constructor signature")
+        constructor, arguments = fields
+        return QiecIndexConstructor(
+            name=read_string(constructor),
+            arguments=tuple(self.sort(a) for a in self.seq(arguments)),
+            line=self.line,
+            col=self.col,
+        )
 
     def row(self, value: object) -> QiecEffectRow:
         """Read one ``SynRow``.

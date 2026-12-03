@@ -117,6 +117,66 @@ def test_a_splice_generates_a_checked_declaration() -> None:
     assert all(item.name != "square" for item in module.computations)
 
 
+def test_quoted_index_sort_keeps_constructor_argument_sorts() -> None:
+    source = """meta define declare(declaration : SynDecl) : SynDecl !{} =
+    return declaration
+
+$declare(([| index Depth = Root | Step(Depth) | Pair(Depth, Depth) |] : SynDecl))
+
+family Witness(d : Depth) : Type
+    constructor Reached : Witness(Pair(Step(Root), Root))
+
+define probe() : Int !{} =
+    let witness = (Reached : Witness(Pair(Step(Root), Root)))
+    case witness
+        Reached =>
+            return 42
+"""
+    assert as_int(run(compile_source(source), "probe")) == 42
+
+
+def test_quoted_pattern_synonyms_support_construction_and_matching() -> None:
+    source = """family Item : Type
+    constructor Zero : Item
+    constructor Box : Int * Item -> Item
+
+meta define declare() : Seq[SynDecl] !{} =
+    let zero = ([| pattern V0() = Zero |] : SynDecl)
+    let boxed = ([| pattern V1(x) = Box(x, Zero) |] : SynDecl)
+    return SeqCons(zero, SeqCons(boxed, SeqNil))
+
+$declare()
+
+define unbox(item : Item) : Int !{} =
+    case item
+        V0 =>
+            return 0
+        V1(x) =>
+            return x
+        _ =>
+            return -1
+
+define probe() : Int !{} =
+    let zero <- unbox(V0())
+    let answer <- unbox(V1(42))
+    return zero + answer
+"""
+    assert as_int(run(compile_source(source), "probe")) == 42
+
+
+def test_quoted_pattern_synonym_preserves_static_binders() -> None:
+    source = """meta define declare() : SynDecl !{} =
+    return ([| pattern CellAt[m](value) = Cell[m](value) |] : SynDecl)
+
+$declare()
+"""
+    expansion = _expand(source)
+    (alias,) = expansion.generated
+    expected = parse("pattern CellAt[m](value) = Cell[m](value)\n")
+    assert alias.name == "CellAt"
+    assert module_to_source(expansion.module) == module_to_source(expected)
+
+
 def test_an_ill_typed_generated_declaration_names_generator_and_splice() -> None:
     source = """meta define broken(name : String) : SynDecl !{} =
     return DeclComputation(name, SeqNil, SeqNil, TypeName("Int"), RowClosed(SeqNil), CompReturn(ValueString("no")))

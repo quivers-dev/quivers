@@ -317,7 +317,7 @@ ordinary QVR in the same library, so they read as examples of the protocol
 
 | Family | Quotes |
 | --- | --- |
-| `SynDecl` | a computation (`DeclComputation`), a family (`DeclFamily`), or a property (`DeclProperty`), which joins the module's tests |
+| `SynDecl` | a computation (`DeclComputation`), a family (`DeclFamily`), an index (`DeclIndex`), a pattern synonym (`DeclPattern`), or a property (`DeclProperty`), which joins the module's tests |
 | `SynComp` | `return`, pure and monadic `let`, calls, requests, `if`, and `case` with or without a motive |
 | `SynValue` | variables, literals, operators, builtin calls, tuples, projections, constructor values, lambdas, tensor selection (`ValueIndex`), reductions (`ValueReduce`), tabulations (`ValueTabulate`) |
 | `SynPattern` | constructor, name, wildcard, and literal patterns |

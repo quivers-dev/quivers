@@ -119,11 +119,17 @@ family SynParam : Type
 family SynConstructor : Type
     constructor ConstructorSig : String * Seq[SynBinder] * Seq[SynType] * SynType -> SynConstructor
 
+#! One constructor of an index sort: its name and argument sorts.
+family SynIndexConstructor : Type
+    constructor IndexConstructorSig : String * Seq[SynSort] -> SynIndexConstructor
+
 #! A quoted declaration, spliced and then checked like a hand-written one.
 family SynDecl : Type
     constructor DeclComputation : String * Seq[SynBinder] * Seq[SynParam] * SynType * SynRow * SynComp -> SynDecl
     constructor DeclFamily : String * Seq[SynBinder] * Seq[SynBinder] * Seq[SynConstructor] -> SynDecl
     constructor DeclProperty : String * Seq[SynParam] * SynValue -> SynDecl
+    constructor DeclIndex : String * Seq[SynIndexConstructor] -> SynDecl
+    constructor DeclPattern : String * Seq[String] * Seq[String] * SynPattern -> SynDecl
 
 #! How a constructor field relates to its family: a recursive occurrence,
 #! an occurrence of the named type parameter, or any other type.
@@ -236,6 +242,10 @@ define decl_name(d : SynDecl) : String !{} =
             return name
         DeclProperty(title, _, _) =>
             return title
+        DeclIndex(name, _) =>
+            return name
+        DeclPattern(name, _, _, _) =>
+            return name
 
 #! The names a sequence of declarations declares.
 define decl_names(ds : Seq[SynDecl]) : Seq[String] !{} =

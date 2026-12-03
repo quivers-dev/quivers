@@ -20,6 +20,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecFamilyDecl,
     QiecHandlerDecl,
     QiecIndexDecl,
+    QiecPatternSynonymDecl,
 )
 from quivers.dsl.parser import parse
 from quivers.qiec.content_hash import CoreJson, tagged_digest
@@ -68,14 +69,19 @@ def declared_names(statement: Statement) -> tuple[str, ...]:
     tuple[str, ...]
         A family's name and its constructors' names, an index sort's name and
         its constructors' names, or the name of a computation, effect
-        instance, or handler; nothing for other statements.
+        instance, handler, or pattern synonym. Other statements contribute
+        no names.
     """
     if isinstance(statement, QiecFamilyDecl):
         return (statement.name, *(c.name for c in statement.constructors))
     if isinstance(statement, QiecIndexDecl):
         return (statement.name, *(c.name for c in statement.constructors))
     if isinstance(
-        statement, QiecComputationDecl | QiecEffectInstanceDecl | QiecHandlerDecl
+        statement,
+        QiecComputationDecl
+        | QiecEffectInstanceDecl
+        | QiecHandlerDecl
+        | QiecPatternSynonymDecl,
     ):
         return (statement.name,)
     return ()

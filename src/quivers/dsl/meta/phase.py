@@ -76,6 +76,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecTypeBinder,
     QiecTypeExpr,
     QiecTypeName,
+    QiecUserIndexSort,
     QiecValueParameter,
 )
 from quivers.dsl.emit import static_argument_to_source
@@ -188,7 +189,9 @@ class MetaExpansion(ValueModel):
     """
 
     module: Module = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    generated: tuple[GeneratedDeclaration, ...] = ()
+    generated: tuple[GeneratedDeclaration, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     assertions: tuple[StaticAssertion, ...] = ()
 
     def locate(self, error: QiecDiagnosticError) -> QiecDiagnosticError:
@@ -2288,7 +2291,7 @@ def _node_col(node: HeldValue, fallback: int) -> int:
 
 
 def _type_names(family: QiecFamilyDecl) -> frozenset[str]:
-    """The type names a family's declaration mentions.
+    """The type and index sort names a family's declaration mentions.
 
     Parameters
     ----------
@@ -2298,11 +2301,11 @@ def _type_names(family: QiecFamilyDecl) -> frozenset[str]:
     Returns
     -------
     frozenset[str]
-        Every name that a type in it refers to.
+        Every name that a type or index binder in it refers to.
     """
     names: set[str] = set()
-    for node in _nodes(family.constructors):
-        if isinstance(node, QiecTypeName):
+    for node in _nodes(family):
+        if isinstance(node, QiecTypeName | QiecUserIndexSort):
             names.add(node.name)
         elif isinstance(node, QiecTypeApplication):
             names.add(node.constructor)

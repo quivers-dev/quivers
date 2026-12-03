@@ -58,6 +58,7 @@ from quivers.dsl.ast_nodes import (
     QiecIfComputation,
     QiecIndexApplication,
     QiecIndexBinder,
+    QiecIndexDecl,
     QiecIndexExpr,
     QiecIndexLiteral,
     QiecIndexName,
@@ -66,6 +67,7 @@ from quivers.dsl.ast_nodes import (
     QiecNamePattern,
     QiecNatSort,
     QiecPattern,
+    QiecPatternSynonymDecl,
     QiecPerformComputation,
     QiecProductType,
     QiecPureBinding,
@@ -274,6 +276,29 @@ class _Writer:
                         for c in statement.constructors
                     )
                 ),
+            )
+        if isinstance(statement, QiecIndexDecl):
+            return self.node(
+                "DeclIndex",
+                self.string(statement.name),
+                self.seq(
+                    tuple(
+                        self.node(
+                            "IndexConstructorSig",
+                            self.string(c.name),
+                            self.seq(tuple(self.sort(a) for a in c.arguments)),
+                        )
+                        for c in statement.constructors
+                    )
+                ),
+            )
+        if isinstance(statement, QiecPatternSynonymDecl):
+            return self.node(
+                "DeclPattern",
+                self.string(statement.name),
+                self.seq(tuple(self.string(b.name) for b in statement.static_binders)),
+                self.seq(tuple(self.string(name) for name in statement.parameters)),
+                self.pattern(statement.pattern),
             )
         raise self.refuse(f"the declaration form {statement.kind}")
 
