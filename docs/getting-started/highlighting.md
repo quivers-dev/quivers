@@ -195,11 +195,11 @@ code --install-extension vscode-qvr-*.vsix
 # or: cursor --install-extension vscode-qvr-*.vsix
 ```
 
-The extension looks for `qvr-lsp` in (1) the `qvr.lsp.path`
-setting when nonempty (with `${workspaceFolder}` expansion), (2)
-`<workspace>/.venv/bin/qvr-lsp`, (3) `$VIRTUAL_ENV/bin/qvr-lsp`, or
-(4) plain `qvr-lsp` on `$PATH`. Install the LSP extra with
-`pip install 'quivers[lsp]'`.
+The extension looks for `qvr-lsp` in the nearest `.venv` between the active
+QVR file and its workspace folder. It then checks other workspace folders,
+`VIRTUAL_ENV`, `PATH`, and the user tool directory (`~/.local/bin` by default).
+An explicit `qvr.lsp.path` takes priority and supports `${workspaceFolder}`.
+Install the server with `pip install 'quivers[lsp]'` in the project's environment.
 
 [Interactive tools](../guides/repl-and-lsp.md#vs-code-cursor) lists the
 extension's settings.

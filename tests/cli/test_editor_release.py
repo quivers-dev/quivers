@@ -34,6 +34,29 @@ def _repository() -> dict[str, object]:
     return grammar["repository"]
 
 
+def test_textmate_module_inclusion_scopes_keywords_and_module_names() -> None:
+    blocks = _repository()["module-inclusion"]
+    pattern = re.compile(blocks["match"])
+    imported = pattern.match("import std.syntax.typed_lambda as Terms (Term)")
+    assert imported is not None
+    assert imported.groups() == (
+        "import",
+        "std.syntax.typed_lambda",
+        "as",
+        "Terms",
+        None,
+    )
+    opened = pattern.match("open Terms hiding (Term)")
+    assert opened is not None
+    assert opened.groups() == ("open", "Terms", None, None, "hiding")
+    assert pattern.match("define f(import : Bool) : Bool !{} =") is None
+    assert pattern.match("    let open = value") is None
+    for group in ("1", "3", "5"):
+        assert blocks["captures"][group]["name"] == "keyword.control.import.qvr"
+    for group in ("2", "4"):
+        assert blocks["captures"][group]["name"] == "entity.name.namespace.qvr"
+
+
 def test_textmate_effect_law_keyword_is_contextual() -> None:
     declaration = re.compile(_repository()["effect-law-declaration"]["match"])
     law = declaration.match("effect_law read_after_write [instance=cell]")

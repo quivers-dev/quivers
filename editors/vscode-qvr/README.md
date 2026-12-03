@@ -25,13 +25,13 @@ pip install 'quivers[lsp]'
 qvr-lsp --help
 ```
 
-Then install `vscode-qvr-0.8.1.vsix` from the corresponding Quivers GitHub
+Then install `vscode-qvr-0.8.2.vsix` from the corresponding Quivers GitHub
 release:
 
 ```sh
-code --install-extension vscode-qvr-0.8.1.vsix
+code --install-extension vscode-qvr-0.8.2.vsix
 # or
-cursor --install-extension vscode-qvr-0.8.1.vsix
+cursor --install-extension vscode-qvr-0.8.2.vsix
 ```
 
 To package the extension from a checkout:
@@ -40,7 +40,7 @@ To package the extension from a checkout:
 cd editors/vscode-qvr
 npm ci
 npm run package
-code --install-extension vscode-qvr-0.8.1.vsix
+code --install-extension vscode-qvr-0.8.2.vsix
 ```
 
 ## Language features
@@ -67,8 +67,10 @@ of the language's type-and-effect rules.
 | `qvr.lsp.args` | `[]` | Extra arguments passed when the server starts. |
 | `qvr.transpileTarget` | none | Publish live capability diagnostics for one target. |
 
-The extension resolves the server from the configured path, a workspace
-`.venv`, the active `VIRTUAL_ENV`, and finally `PATH`. Changing
+The extension looks for the nearest `.venv` between the active QVR file and
+its workspace folder. It then looks in the other workspace folders, the
+active `VIRTUAL_ENV`, `PATH`, and the user tool directory. A configured path
+takes priority. Changing
 `qvr.transpileTarget` rechecks open files without reparsing them. Valid targets
 are `bugs`, `church`, `edward2`, `gen`, `jags`, `numpyro`, `pymc`, `pyro`,
 `stan`, `turing`, and `webppl`.

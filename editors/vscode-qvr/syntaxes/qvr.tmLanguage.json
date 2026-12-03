@@ -31,6 +31,9 @@
       "include": "#interpretation-declaration"
     },
     {
+      "include": "#module-inclusion"
+    },
+    {
       "include": "#keyword-control"
     },
     {
@@ -206,6 +209,26 @@
           "match": "\\\\."
         }
       ]
+    },
+    "module-inclusion": {
+      "match": "^[ \\t]*(import|open)[ \\t]+([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)(?:[ \\t]+(as)[ \\t]+([A-Za-z_][A-Za-z0-9_]*))?(?:[ \\t]+(hiding)(?=[ \\t]*\\())?",
+      "captures": {
+        "1": {
+          "name": "keyword.control.import.qvr"
+        },
+        "2": {
+          "name": "entity.name.namespace.qvr"
+        },
+        "3": {
+          "name": "keyword.control.import.qvr"
+        },
+        "4": {
+          "name": "entity.name.namespace.qvr"
+        },
+        "5": {
+          "name": "keyword.control.import.qvr"
+        }
+      }
     },
     "keyword-control": {
       "name": "keyword.control.qvr",
