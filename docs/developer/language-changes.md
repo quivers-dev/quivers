@@ -124,9 +124,11 @@ released revisions and breaks their pins. The
 [grammar asset procedure](grammar-assets.md) lists each asset, its readers, and the tests that pin
 it, and explains how to keep the parse table small.
 
-The migration is a *feature module* in the open release hop package of
-[`quivers.cli.migrations`](../api/cli.md), the package that migrates the newest released grammar
-to `HEAD`. The module defines one `FEATURE`:
+Write the migration as a *feature module* in the open release hop package of
+[`quivers.cli.migrations`](../api/cli.md). During development this package migrates the
+newest released grammar to `HEAD`. Release preparation freezes its target at the new
+grammar revision and connects that revision to `HEAD` with an identity hop. The
+module defines one `FEATURE`:
 
 | Field | States |
 | --- | --- |
@@ -145,8 +147,8 @@ outside the rewritten tokens survive byte for byte. Two edits from any features 
 bytes or insertion point are refused rather than ordered, so the result does not depend on the
 order of the features; a feature keeps its edits token-local so another feature can edit inside the
 same construct. A construct with no mechanical rewrite is refused with its location and what to
-write instead, and is never approximated or dropped. The output must parse at `HEAD` and must not
-end a line in whitespace the source did not.
+write instead, and is never approximated or dropped. The output must parse at the hop's
+`TARGET_REVISION` and must not end a line in whitespace the source did not.
 
 With the feature written, the repository is migrated in place:
 

@@ -151,17 +151,17 @@ has one of three kinds of hop:
 - a converter that rewrites the declarations whose syntax changed;
 - an empty converter table, for a pair whose changes need no rewriting, with both
   endpoints still parsed;
-- an identity hop, for grammars that are byte-identical or where the later grammar
-  only adds forms, which checks the source against the next grammar and keeps its
-  bytes.
+- an identity hop, for revisions with identical parser assets and schema, which
+  checks the source against the next revision and keeps its bytes.
 
 A hop that only adds forms does not invent indices,
 [effect rows](../reference/qvr/effects-and-handlers.md#effect-rows), or handlers in older
 source. Several releases may share one grammar, and then one parser serves them all.
 `qvr migrate --check` lists every hop.
 
-The newest release migrates to `HEAD`, the grammar of the source tree, through one *release hop*
-that collects the rewrites of every language feature changed since that release. Each feature
+The frozen 0.72.0 to 0.73.0 hop contains the changes between those grammars.
+The `v0.73.0` to `HEAD` hop is an identity until development opens the next
+release hop. During development, that hop collects the rewrites of each changed feature. Each feature
 contributes span edits over one parse of the file; edits of two features that touch the same
 bytes are refused rather than ordered, so the result does not depend on the order in which the
 features are applied, and a construct that has no mechanical rewrite is refused with its line,

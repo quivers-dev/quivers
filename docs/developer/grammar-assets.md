@@ -104,11 +104,13 @@ merged commit so the released extension can fetch the grammar from main history.
 
 ## The release migration hop
 
-The newest released revision migrates to `HEAD` through one hop package,
-`src/quivers/cli/migrations/v<released>_to_v<next>/`. Each public module of the
-package describes one language feature as a `Feature` from
-`quivers.cli.migrations._features`, and the hop loads every such module in name
-order:
+During development, one hop package migrates the newest released revision to
+`HEAD`. Release preparation freezes that package under
+`src/quivers/cli/migrations/v<released>_to_v<next>/`. The new release then
+migrates to `HEAD` through an identity hop until the next development hop opens.
+Each public module of the release hop package describes one language feature as
+a `Feature` from `quivers.cli.migrations._features`. The hop loads these modules
+in name order:
 
 ```python
 FEATURE = Feature(
@@ -129,9 +131,10 @@ refused by raising `refusal(view, position, message, replacement)`, which report
 line, the column, and what to write instead. The hop parses the source at the released
 revision, collects every feature's edits, refuses any two edits that touch the same
 bytes or insertion point, applies them, refuses an introduced trailing space, and
-parses the result at `HEAD`. Because edits never overlap, the result does not depend
-on the order of the features; a feature makes its edits token-local so that another
-feature can edit inside the same construct.
+parses the result at the hop's `TARGET_REVISION`. This is `HEAD` during
+development and the frozen grammar revision at release. Because edits never
+overlap, feature order does not affect the result. A feature makes its edits
+token-local so that another feature can edit inside the same construct.
 
 A feature's declarations are its tests. `tests/cli/test_migrate_release_hop.py`
 checks that every `IdentityProbe` parses to the same tree at both revisions and
