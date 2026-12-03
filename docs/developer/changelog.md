@@ -4,7 +4,7 @@ All notable changes to the quivers library are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.74.0] - 2026-12-03
 
 ### Added
 
@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - **Functions in generic fields.** Closure conversion preserves captures and effects when a function flows through a type parameter. A lambda passed at an explicitly instantiated function type receives that type's argument and effect row.
 - **Discharged case branches.** A case join retains the scope of values bound in its branches, including results returned by a forwarded effect.
+- **Authored operation replay.** An operation clause receives the request's concrete type arguments, including when it forwards a generic random draw to the command-line replay handler.
+- **Stan reductions and native truncation.** Stan emits `log_sum_exp` for log-sum-exp reductions. Native tensor replay scores the same support for checked truncated Normal laws.
 
 ## [0.73.0] - 2026-12-02
 
