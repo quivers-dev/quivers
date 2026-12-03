@@ -1,0 +1,130 @@
+"""Stan keeps Normal interval supports and log masses through lowering."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+
+import pytest
+
+from quivers.dsl import parse
+from quivers.transpile import UnsupportedConstruct, transpile
+
+_DOMAIN = "object Row : FinSet 3\n"
+
+
+def _stan(steps: str, *, parameters: str = "location : Real") -> str:
+    source = _DOMAIN + f"export program model({parameters}) : Row -> Row\n" + steps
+    return transpile(parse(source), target="stan").decode()
+
+
+def _stanc(rendered: str) -> None:
+    binary = shutil.which("stanc")
+    assert binary is not None
+    result = subprocess.run(
+        [binary, "--info", "-"],
+        input=rendered,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.requires_tool("stanc")
+@pytest.mark.parametrize(
+    "marginalize,centre,branches",
+    [
+        ("marginalize z <- Bernoulli(probs=0.4)", "select(z, location, 0.0)", 2),
+        (
+            "marginalize z : Row <- Categorical(probs=[0.2, 0.3, 0.5])",
+            "location + real(z)",
+            1,
+        ),
+    ],
+)
+def test_truncated_normal_scores_each_finite_branch(
+    marginalize: str, centre: str, branches: int
+) -> None:
+    rendered = _stan(
+        f"    {marginalize}\n"
+        f"        let centre = {centre}\n"
+        "        observe measured <- TruncatedNormal(mu=centre, sigma=1.0, "
+        "low=0.0, high=1.0)\n"
+        "    return location\n"
+    )
+    assert rendered.count("+= qvr_truncated_normal_lpdf(") == branches
+    _stanc(rendered)
+
+
+@pytest.mark.requires_tool("stanc")
+def test_restricted_normal_product_scores_one_normalized_density_per_row() -> None:
+    rendered = _stan(
+        "    observe measured : Row <- Restrict("
+        "base=Normal(loc=location, scale=1.0), low=0.5)\n"
+        "    return measured\n",
+        parameters="location : Real[Fin 3]",
+    )
+    assert "qvr_truncated_normal_lpdf(measured[m_Row] | location[m_Row]" in rendered
+    _stanc(rendered)
+
+
+@pytest.mark.requires_tool("stanc")
+def test_nested_restrictions_intersect_the_checked_bounds_before_normalizing() -> None:
+    rendered = _stan(
+        "    observe measured <- Normalize(base=Restrict(base=Restrict("
+        "base=Normal(loc=0.0, scale=1.0), low=location), low=0.5, high=1.5))\n"
+        "    return measured\n"
+    )
+    assert "fmax(location,0.5)" in rendered
+    assert "qvr_truncated_normal_lpdf(measured | 0,1,measured_low,1.5)" in rendered
+    _stanc(rendered)
+
+
+@pytest.mark.requires_tool("stanc")
+def test_log_mass_and_log_prob_lower_through_local_measure_names() -> None:
+    rendered = _stan(
+        "    let base = Normal(loc=location, scale=1.0)\n"
+        "    let measure = Restrict(base=base, low=0.0, lower_closed=false)\n"
+        "    let mass = weight_value(log_mass(measure))\n"
+        "    score answer = weight_value(log_prob(measure, reading)) - mass\n"
+        "    return reading\n",
+        parameters="location : Real, reading : Real",
+    )
+    assert (
+        "qvr_normal_interval_log_mass(location,1.0,0.0,positive_infinity())" in rendered
+    )
+    assert "qvr_normal_interval_log_density(reading,location,1.0,0.0," in rendered
+    assert "(reading != 0.0)" in rendered
+    _stanc(rendered)
+
+
+@pytest.mark.requires_tool("stanc")
+def test_truncated_score_and_authored_function_share_one_functions_block() -> None:
+    source = (
+        _DOMAIN
+        + """define square(x : Real) : Real !{} =
+    return x * x
+
+export program model(reading : Real) : Row -> Row
+    let raw <- sample Normal(loc=0.0, scale=1.0)
+    let centre <- square(raw)
+    let interval = TruncatedNormal(mu=centre, sigma=1.0, low=0.0, high=1.0)
+    score density = weight_value(log_prob(interval, reading))
+    return raw
+"""
+    )
+    rendered = transpile(parse(source), target="stan").decode()
+    assert rendered.count("functions {") == 1
+    assert "qiec_square" in rendered
+    assert "model {" in rendered and "qvr_normalized_log_mass(" in rendered
+    _stanc(rendered)
+
+
+def test_open_endpoint_draw_refusal_names_the_site() -> None:
+    with pytest.raises(UnsupportedConstruct, match=r"draw at 'measured'.*closed"):
+        _stan(
+            "    observe measured <- Restrict("
+            "base=Normal(loc=location, scale=1.0), low=0.5, lower_closed=false)\n"
+            "    return measured\n"
+        )

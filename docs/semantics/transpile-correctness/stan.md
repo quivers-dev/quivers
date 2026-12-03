@@ -56,6 +56,27 @@ coordinatewise constraint and thus Stan's corresponding change of
 variables ([constrained vector declarations](https://mc-stan.org/docs/reference-manual/types.html#vectors)).
 It contributes no additional distribution factor.
 
+## Normal interval measures
+
+`TruncatedNormal` uses the base Normal log density minus the log mass of its
+interval, with zero density outside the interval. The same density is used
+in an ordinary observation and inside each branch of `marginalize`. The
+normalizer evaluates one-sided intervals in the appropriate tail and
+integrates very narrow finite intervals directly.
+
+Stan also lowers closed Normal restrictions in sample and observe steps,
+including independent plates with row-specific parameters. Those steps
+normalize the law at their boundary. In pure scalar expressions,
+`log_mass(Restrict(...))` measures the raw interval and `log_prob` scores
+its raw density. `Normalize` subtracts the retained log mass. A local
+name can bind the measure before either query. Scalar density queries
+respect open endpoints. The direct draw lowering currently requires
+closed endpoints and works for Normal interval laws.
+
+Stan programs take numerical data. A QVR preprocessing program can
+interpret text or proofs and materialize the quantities needed by a
+separate numerical program, which can then be transpiled to Stan.
+
 ## Family parameterizations
 
 Stan's families are parameterized as in the

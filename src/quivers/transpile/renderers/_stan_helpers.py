@@ -35,6 +35,8 @@ through its axis's static cardinality (looked up via the
 
 from __future__ import annotations
 
+import math
+
 from quivers.dsl.ast_nodes import (
     LetExprBinOp,
     LetExprCall,
@@ -250,6 +252,10 @@ def _emit_literal(ctx, value: float, *, integral: bool) -> tuple[str, str]:
         vid = ctx.vertex(ctx.fresh("il"), "integer_literal")
         ctx.literal(vid, str(int(value)))
         return vid, "integer_literal"
+    if math.isinf(value):
+        return _emit_call_rendered(
+            ctx, "positive_infinity" if value > 0 else "negative_infinity", ()
+        )
     vid = ctx.vertex(ctx.fresh("rl"), "real_literal")
     ctx.literal(vid, repr(float(value)))
     return vid, "real_literal"

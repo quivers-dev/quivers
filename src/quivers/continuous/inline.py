@@ -3183,6 +3183,12 @@ def _raw_distribution_value(
                 high=_restriction_bound(high, family),
             )
         )
+    if family == "TruncatedNormal":
+        # The registry describes the base Normal. Its constructor does
+        # not accept the checked law's interval endpoints.
+        return _truncated_normal_builder(
+            [torch.as_tensor(values[name]) for name in ("loc", "scale", "low", "high")]
+        )
     if family in _OPERATOR_FAMILIES:
         return _build_operator_value(
             family,

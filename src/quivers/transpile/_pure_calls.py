@@ -110,6 +110,7 @@ from quivers.qiec.types import (
 )
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile._builtin_spellings import RUNTIME_TARGET, spell_builtin
+from quivers.transpile._stan_measures import normal_interval_query
 from quivers.transpile.ir import IRQiecValueExpr
 from quivers.transpile.qiec_ir import IRQiecValue, _convert
 
@@ -1029,6 +1030,15 @@ def _expression(
             ),
         )
         return call
+    if isinstance(value, LogMass | LogDensity) and target == "stan":
+        expression = normal_interval_query(
+            value,
+            lambda argument: _expression(
+                argument, cards, target, program, families=families
+            ),
+        )
+        if expression is not None:
+            return expression
     if isinstance(value, LogMass):
         return IRQiecValueExpr(value=cast(IRQiecValue, _convert(value)))
     if isinstance(value, LogDensity) and target == RUNTIME_TARGET:

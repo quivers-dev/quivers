@@ -81,6 +81,8 @@ from quivers.dsl.ast_nodes.let_expressions import (
 from quivers.dsl.draw_args import atom_value, bind_family_arguments
 from quivers.transpile.lower import free_vars_in_let
 from quivers.transpile._builtin_spellings import _probability_builtins_used
+from quivers.transpile._stan_measures import STAN_INTERVAL_HELPERS
+from quivers.dsl.let_expr_traversal import let_expr_children
 
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile._pipeline import parser_registry, target_protocol
@@ -254,12 +256,6 @@ def _stan_parameterized_name(
         if selected is not None:
             return selected
     return default
-
-
-def _is_infinite_bound(bound: IRArg) -> bool:
-    """Whether a truncation bound is an infinite literal, i.e. the
-    corresponding side of the support is not actually truncated."""
-    return isinstance(bound, IRArgNumber) and math.isinf(bound.value)
 
 
 class _StanLetCtx:
@@ -526,10 +522,14 @@ class StanRenderer(RendererBase):
         # into the program above the data block so the sampling
         # statement `y ~ kumaraswamy(a, b);` resolves through Stan's
         # `<family>_lpdf` lookup convention.
-        if any(
-            _ir_uses_family(ir.body, f) for f in _STAN_RUNTIME_HELPER_FAMILIES
-        ) or _probability_builtins_used(ir.body):
-            _graft_runtime_stan_helper(ctx.sb, self, "prog")
+        if (
+            any(_ir_uses_family(ir.body, f) for f in _STAN_RUNTIME_HELPER_FAMILIES)
+            or _probability_builtins_used(ir.body)
+            or _uses_normal_interval_helpers(ir.body)
+        ):
+            _graft_runtime_stan_helper(
+                ctx.sb, self, self._ensure_block(ctx, "function_body")
+            )
         # Pre-create blocks in canonical Stan order so emit_pretty
         # honours the `data? transformed_data? parameters?
         # transformed_parameters? model? generated_quantities?`
@@ -1486,24 +1486,7 @@ class StanRenderer(RendererBase):
         innermost_parent = self._wrap_in_for_loops(
             ctx, parent, plate.batch_dims, loop_names
         )
-        # Args + optional truncation correction.
-        # TruncatedNormal: split (loc, scale, low, high) -> two args
-        # to `normal_lpdf()` plus an explicit log-mass correction.
-        if family == "TruncatedNormal":
-            if len(args) != 4:
-                raise UnsupportedConstruct(
-                    "qvr-stan",
-                    [
-                        f"family:TruncatedNormal: expected 4 args "
-                        f"(loc, scale, low, high), got {len(args)}"
-                    ],
-                )
-            family_args = args[:2]
-            truncation_args: tuple[IRArg, ...] | None = args[2:]
-        else:
-            family_args = args
-            truncation_args = None
-        injected = self._inject_stan_specific_args(family, family_args)
+        injected = self._inject_stan_specific_args(family, args)
         rewritten = self._broadcast_scalar_refs(injected, meta, plate)
         # `<density_name>(<lhs> | <args>)`.
         de = self._fresh(ctx, "de")
@@ -1546,21 +1529,9 @@ class StanRenderer(RendererBase):
                     )
                 ctx.sb.edge(dal, arg_vid, "child_of")
         ctx.sb.edge(de, dal, "child_of")
-        if truncation_args is None:
-            rhs = de
-        else:
-            rhs = self._apply_truncation_correction(
-                ctx,
-                de,
-                stan_name,
-                rewritten,
-                truncation_args,
-                plate,
-                loop_names,
-            )
         ts = self._fresh(ctx, "sts")
         ctx.sb.vertex(ts, "target_statement")
-        ctx.sb.edge(ts, rhs, "child_of")
+        ctx.sb.edge(ts, de, "child_of")
         ctx.sb.edge(innermost_parent, ts, "child_of")
         return ts
 
@@ -1670,109 +1641,6 @@ class StanRenderer(RendererBase):
                 ],
             )
         return self._build_indexed_arg_expression(ctx, arg.name, ("k",))
-
-    def _apply_truncation_correction(
-        self,
-        ctx: RenderContext,
-        density_vid: str,
-        stan_name: str,
-        family_args: tuple[IRArg, ...],
-        bounds: tuple[IRArg, ...],
-        plate: Plate,
-        loop_names: tuple[str, ...],
-    ) -> str:
-        """Subtract the log-mass of the retained interval from an
-        already-rendered log-density expression.
-
-        A truncated draw on `(low, high)` has log-density
-        `base_lpdf(y) - log(F(high) - F(low))`. Stan spells the two
-        tail quantities `<family>_lcdf` and `<family>_lccdf`, and
-        `log_diff_exp` forms the two-sided log-mass without leaving
-        the log scale. An infinite bound drops the corresponding
-        term: a `(-inf, high)` support corrects by `_lcdf(high)`
-        alone, a `(low, inf)` support by `_lccdf(low)` alone, and an
-        unbounded support needs no correction at all.
-        """
-        low, high = bounds
-        low_infinite = _is_infinite_bound(low)
-        high_infinite = _is_infinite_bound(high)
-        if low_infinite and high_infinite:
-            return density_vid
-        if high_infinite:
-            correction = self._build_tail_mass_call(
-                ctx,
-                f"{stan_name}_lccdf",
-                low,
-                family_args,
-                plate,
-                loop_names,
-            )
-        elif low_infinite:
-            correction = self._build_tail_mass_call(
-                ctx,
-                f"{stan_name}_lcdf",
-                high,
-                family_args,
-                plate,
-                loop_names,
-            )
-        else:
-            correction = self._stan_call(
-                ctx,
-                "log_diff_exp",
-                (
-                    self._build_tail_mass_call(
-                        ctx,
-                        f"{stan_name}_lcdf",
-                        high,
-                        family_args,
-                        plate,
-                        loop_names,
-                    ),
-                    self._build_tail_mass_call(
-                        ctx,
-                        f"{stan_name}_lcdf",
-                        low,
-                        family_args,
-                        plate,
-                        loop_names,
-                    ),
-                ),
-            )
-        return self._stan_binop(ctx, density_vid, "-", correction)
-
-    def _build_tail_mass_call(
-        self,
-        ctx: RenderContext,
-        function_name: str,
-        bound: IRArg,
-        family_args: tuple[IRArg, ...],
-        plate: Plate,
-        loop_names: tuple[str, ...],
-    ) -> str:
-        """Build `<function_name>(<bound> | <family args>)`, the
-        `_lcdf` / `_lccdf` companion of a truncated family's
-        log-density."""
-        de = self._fresh(ctx, "tde")
-        ctx.sb.vertex(de, "distr_expression")
-        fnid = self._fresh(ctx, "tdeid")
-        ctx.sb.vertex(fnid, "identifier")
-        ctx.sb.constraint(fnid, "literal-value", function_name)
-        ctx.sb.edge(de, fnid, "name")
-        dal = self._fresh(ctx, "tdal")
-        ctx.sb.vertex(dal, "distr_argument_list")
-        bound_vid = self._render_arg(
-            ctx,
-            self._substitute_for_loops(bound, plate, loop_names, scalar_slot=True),
-        )
-        ctx.sb.edge(dal, bound_vid, "child_of")
-        for arg in family_args:
-            substituted = self._substitute_for_loops(
-                arg, plate, loop_names, scalar_slot=True
-            )
-            ctx.sb.edge(dal, self._render_arg(ctx, substituted), "child_of")
-        ctx.sb.edge(de, dal, "child_of")
-        return de
 
     def _stan_call(
         self,
@@ -2918,6 +2786,8 @@ class StanRenderer(RendererBase):
         increment, and dropping back to `~` would silently discard
         normalizing constants, so it raises instead.
         """
+        if family == "TruncatedNormal":
+            return "qvr_truncated_normal_lpdf"
         suffix = _STAN_LOG_DENSITY_SUFFIX.get(stan_family_name)
         if suffix is None:
             raise UnsupportedConstruct(
@@ -3420,6 +3290,10 @@ class StanRenderer(RendererBase):
         return sum_v
 
     def _render_number(self, ctx: RenderContext, value: float) -> str:
+        if math.isinf(value):
+            return self._stan_call(
+                ctx, "positive_infinity" if value > 0 else "negative_infinity", ()
+            )
         if float(value).is_integer():
             return self._int_literal(ctx, int(value))
         v = self._fresh(ctx, "rl")
@@ -4581,6 +4455,7 @@ _STAN_RUNTIME_HELPER_FAMILIES: frozenset[str] = frozenset(
     {
         "Kumaraswamy",
         "ContinuousBernoulli",
+        "TruncatedNormal",
         "MatrixNormal",
         "LogitNormal",
         "LogGamma",
@@ -4589,16 +4464,14 @@ _STAN_RUNTIME_HELPER_FAMILIES: frozenset[str] = frozenset(
 )
 
 
-def _load_runtime_stan_schema() -> tuple[panproto.Schema, str, tuple[str, ...]]:
+def _load_runtime_stan_schema() -> tuple[panproto.Schema, tuple[str, ...]]:
     """Parse
     [`runtime_stan_functions.stan`][quivers.transpile.runtime_stan_functions]
     through panproto's Stan tree-sitter grammar at module-load time.
 
-    Returns the parsed schema, the parsed `program` vertex id, and
-    the tuple of top-level child ids in source order (sorted by
-    `start-byte`). The graft replays these children in order beneath
-    the per-render `program` so the emit's top-level statements
-    appear in the original file's layout.
+    Return the parsed schema and the declarations in its functions block,
+    in source order. Both runtime and authored functions share one block
+    in the emitted program.
     """
     schema = parser_registry().parse_with_protocol(
         "stan",
@@ -4606,11 +4479,11 @@ def _load_runtime_stan_schema() -> tuple[panproto.Schema, str, tuple[str, ...]]:
         str(_RUNTIME_STAN_PATH),
     )
     src_id = next(
-        (v.id for v in schema.vertices if v.kind == "program"),
+        (v.id for v in schema.vertices if v.kind == "functions"),
         None,
     )
     if src_id is None:
-        raise RuntimeError(f"`program` not found in parse of {_RUNTIME_STAN_PATH}")
+        raise RuntimeError(f"`functions` not found in parse of {_RUNTIME_STAN_PATH}")
     children_with_sb: list[tuple[int, str]] = []
     for edge in schema.edges:
         if edge.src != src_id:
@@ -4625,15 +4498,13 @@ def _load_runtime_stan_schema() -> tuple[panproto.Schema, str, tuple[str, ...]]:
         )
         children_with_sb.append((sb_val, edge.tgt))
     children_with_sb.sort()
-    return schema, src_id, tuple(child for _, child in children_with_sb)
+    return schema, tuple(child for _, child in children_with_sb)
 
 
-_RUNTIME_STAN_SCHEMA, _RUNTIME_STAN_PROGRAM_ID, _RUNTIME_STAN_TOP_LEVEL = (
-    _load_runtime_stan_schema()
-)
+_RUNTIME_STAN_SCHEMA, _RUNTIME_STAN_FUNCTIONS = _load_runtime_stan_schema()
 
 
-_RUNTIME_STAN_SUBTREE = subtree_vertices(_RUNTIME_STAN_SCHEMA, _RUNTIME_STAN_TOP_LEVEL)
+_RUNTIME_STAN_SUBTREE = subtree_vertices(_RUNTIME_STAN_SCHEMA, _RUNTIME_STAN_FUNCTIONS)
 
 
 def _iter_ir_nodes(body: tuple[IRNode, ...]) -> list[IRNode]:
@@ -4644,6 +4515,24 @@ def _iter_ir_nodes(body: tuple[IRNode, ...]) -> list[IRNode]:
         if isinstance(node, IRMarginalize):
             out.extend(_iter_ir_nodes(node.scope))
     return out
+
+
+def _uses_normal_interval_helpers(body: tuple[IRNode, ...]) -> bool:
+    """Find a scalar interval query in the original and nested plan scopes."""
+    pending = [
+        node.expr
+        for node in _iter_ir_nodes(body)
+        if isinstance(node, IRDeterministic | IRScore)
+    ]
+    while pending:
+        expression = pending.pop()
+        if (
+            isinstance(expression, LetExprCall)
+            and expression.func in STAN_INTERVAL_HELPERS
+        ):
+            return True
+        pending.extend(let_expr_children(expression))
+    return False
 
 
 def _ir_uses_family(body: tuple[IRNode, ...], family: str) -> bool:
@@ -4672,17 +4561,9 @@ def _ir_uses_family(body: tuple[IRNode, ...], family: str) -> bool:
 def _graft_runtime_stan_helper(
     sb: panproto.SchemaBuilder,
     renderer: StanRenderer,
-    program_vid: str,
+    functions: str,
 ) -> None:
-    """Graft the runtime-helper subtree onto the per-render schema.
-
-    Copies every vertex, every constraint, and every internal edge of
-    the parsed `runtime_stan_functions.stan` subtree into the per-render
-    `SchemaBuilder` with fresh vertex ids, then attaches each top-level
-    child as a `child_of` of `program_vid` in source order. The grafted
-    `functions { ... }` block appears above the data block in the
-    emit, satisfying Stan's `functions? data? ...` grammar production.
-    """
+    """Append runtime declarations to the renderer's functions block."""
     src_schema = _RUNTIME_STAN_SCHEMA
     subtree = _RUNTIME_STAN_SUBTREE
     id_map: dict[str, str] = {}
@@ -4698,8 +4579,8 @@ def _graft_runtime_stan_helper(
     for edge in src_schema.edges:
         if edge.src in id_map and edge.tgt in id_map:
             sb.edge(id_map[edge.src], id_map[edge.tgt], edge.kind)
-    for child_old in _RUNTIME_STAN_TOP_LEVEL:
-        sb.edge(program_vid, id_map[child_old], "child_of")
+    for child_old in _RUNTIME_STAN_FUNCTIONS:
+        sb.edge(functions, id_map[child_old], "child_of")
 
 
 __all__ = ["StanRenderer"]
