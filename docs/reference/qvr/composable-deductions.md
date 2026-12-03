@@ -379,6 +379,11 @@ conservative as a note with code `deduction-extension`: a result of generic code
 signature holds for the signature only. Composition is not conservative over application: on
 `Mary saw` it derives `S/NP`, which application alone does not.
 
+A guarded rule inherited through a signature uses the guard defined in the rule's module.
+When a bounded witness search compares a guarded deduction with its core,
+both charts use the same checked constructor vocabulary and guard bodies.
+The core chart admits only the rules inherited from the signature.
+
 ## Refusals
 
 | Code | Refused |

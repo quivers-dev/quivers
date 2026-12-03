@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
-- **Guarded lexical proofs.** `parse_proofs` checks a rule's guard before admitting its edge to the proof forest. The guard's rejected instances contribute neither weight nor proof work. Reindexed folds use the same checked search as unindexed proof queries.
+- **Guarded lexical proofs.** `parse_proofs` checks a rule's guard before admitting its edge to the proof forest. The guard's rejected instances contribute neither weight nor proof work. Reindexed folds use the same checked search as unindexed proof queries. Guarded rules can be inherited from another module, and the extension advisories in `qvr check` account for guards.
 - **Structural equality.** Compare values of a closed regular algebraic data type with `==` and `!=` when all fields have exact discrete equality. This includes the recursive `Item` values bound by a deduction rule's guard.
 - **Stan interval laws.** Emit scalar Normal interval mass and density queries, including normalized restrictions. A truncated Normal observation inside a finite marginalization keeps its interval support and density normalization.
 
