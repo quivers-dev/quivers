@@ -1074,13 +1074,13 @@ Settings:
 | `qvr.lsp.args` | `[]` | Extra CLI arguments |
 | `qvr.transpileTarget` | `""` | A transpile target whose limits the server reports as diagnostics, or an empty string to turn them off |
 
-To build the extension from source and install it:
+Install the VSIX from the corresponding Quivers release, or build it from
+the checkout using its dependency lockfile:
 
 ```bash
 cd editors/vscode-qvr
-npm install
-npx tsc -p .
-npx @vscode/vsce package --allow-missing-repository --no-yarn
+npm ci
+npm run package
 code --install-extension vscode-qvr-*.vsix         # or cursor --install-extension
 ```
 

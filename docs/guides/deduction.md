@@ -1268,9 +1268,10 @@ machine function type over their images.
 
 A lexical span deduction can map the category index `x2` of its generated
 term sort. Its map must cover the constructors that can occur in derived
-categories. A lexical production gives its axiom a name with
-`#[entry=NAME]`. It may omit a logical form when its deduction has no
-logical-form slot. Distinct entries can share a word and a category.
+categories. Each production in the interpreted lexicon needs a fixed
+category and a distinct `#[entry=NAME]` name. It may omit a logical form
+when its deduction has no logical-form slot. Distinct entries can share a
+word and a category.
 
 An interpretation selects the map and can name its result with
 `[reindex=Sem, mapped=semantic_type]`. The name is in scope in the carrier

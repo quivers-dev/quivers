@@ -112,8 +112,8 @@ value of the family its position takes.
 A meta computation may refuse with a message through the prelude's `refusal` instance
 (`refuse[A](message)`); the check then fails at the splice with that message.
 
-A quoted name means what it means where it is written. A string literal in a name position of
-quoted syntax (the callee of `ValueCall` or `CompCall`, the constructor of `ValueConstruct`,
+A string literal explicitly written in a name position of reflected syntax
+(the callee of `ValueCall` or `CompCall`, the constructor of `ValueConstruct`,
 `PatternConstructor`, or `IndexApply`, the type of `TypeName` or `TypeApply`, the source
 constructor of a `MorphClause`) is resolved in the scope of the module whose meta declaration
 contains it, like an identifier written there [@flatt2016binding]. A generator in `geometry` that
@@ -122,6 +122,8 @@ wherever it is spliced, a qualified `"base.Point"` resolves through `geometry`'s
 `base`, and a name `geometry` does not bind is resolved at the splice site. A qualified name whose
 module lacks the member is refused where the literal is written
 ([`resolve_quoted_names`][quivers.dsl.modules.resolve_quoted_names]).
+See [Object languages](object-languages.md#syntax-declarations) for the root
+scope used by the typed lambda declaration splices with textual code quotations.
 
 A string is a quoted name because of how it is used, so a name may also reach its position through
 a helper. A parameter of a meta computation is a name parameter when its value reaches a

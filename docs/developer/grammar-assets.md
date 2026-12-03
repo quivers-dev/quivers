@@ -97,9 +97,10 @@ git tags alone, which assigns every released revision a new commit id and drops 
 named revisions that are not git tags, so every pin in `SCHEMA_COMMITS` stops
 matching. Released history is immutable; only the working grammar is appended.
 
-The Zed extension pins its grammar to a commit of the repository, so its pin can name
-the current parser only once that parser is merged. Release preparation updates
-`editors/zed-extension-qvr/extension.toml` to the merged commit.
+The Zed extension pins a fetchable commit whose parser and query bytes match
+the checkout. Pull-request CI can use an immutable commit on the feature branch.
+Release preparation updates `editors/zed-extension-qvr/extension.toml` to the
+merged commit so the released extension can fetch the grammar from main history.
 
 ## The release migration hop
 

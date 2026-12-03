@@ -26,8 +26,8 @@ grammars/qvr/vcs/
 
 ## Release workflow
 
-Grammar work is prepared under the explicit `HEAD` revision. A release then
-freezes that revision under its git tag. The complete workflow is:
+Grammar work is prepared under the explicit `HEAD` revision. Release
+preparation freezes that parser and schema under the upcoming version.
 
 1. While developing, run `python tools/grammar_assets.py regenerate` after each
    grammar edit and `python tools/grammar_assets.py ritual` before committing a
@@ -37,35 +37,23 @@ freezes that revision under its git tag. The complete workflow is:
    `python grammars/qvr/vcs/build_parsers.py --revision HEAD`, and pins both in the
    migration manifest. Do not use `--reset` or rewrite historical
    `SCHEMA_COMMITS` entries. Test the previous release to `HEAD` path.
-2. Commit the tested feature changes, then make a separate version and
-   changelog preparation commit and open the pull request. Tag the git release
-   only after merging and successful main-branch CI, as part of the authorized
-   release. Development preparation creates no release tag.
-3. Run `python grammars/qvr/vcs/build_schemas.py`. The script tags an existing
-   untagged content commit when the release freezes the prior `HEAD`, preserves
-   existing tagged schema identities, appends
-   only genuinely new authored grammars, and is idempotent. History is keyed
-   by `grammar.js`; regenerated `grammar.json` serialization alone does not
-   constitute a language revision.
-4. Run `python grammars/qvr/vcs/build_parsers.py --revision <tag>`.
-   The generated C source, grammar metadata, and node types form the
-   platform-neutral immutable snapshot. Platform wheels carry a matching
-   native library and a manifest bound to these source bytes. An installed
-   package requires that verified trio and fails closed if any part is absent
-   or inconsistent. A source checkout may compile the snapshot into its local
-   cache for development.
-5. Run the batch migration over `.qvr` sources:
-   `qvr migrate --from <prior-tag> --to HEAD <paths>`. The CLI
-   composes the registered one-hop panproto migrations. The chain
-   may name multiple releases separately even when they share an authored
-   grammar. An additive hop may be byte-preserving, but it is still validated
-   and is not declared as an identity edge. The chain always ends in an
-   explicit `HEAD`.
-
-The tagged snapshot produced in steps 3–4 is normally committed as preparation
-for the next Quivers release. The release being tagged already contains the
-tested `HEAD` snapshot, so this bookkeeping does not make runtime parsing
-depend on a post-tag commit.
+2. Before the Git tag, freeze the checked parser and schema under the upcoming
+   version. Register the snapshot in `GRAMMAR_ASSETS`, `REVISION_SNAPSHOTS`,
+   and `SCHEMA_COMMITS`, add the version to the migration chain, and keep the
+   identity hop from that version to `HEAD`. See
+   [Preparing a release](../../../docs/developer/grammar-assets.md#preparing-a-release).
+   The schema history tracks authored `grammar.js` changes. Use the explicit
+   revision form of `build_schemas.py` to preserve earlier schema identities.
+3. Check the frozen hop with `qvr migrate --check` and
+   `qvr hash --check-migrations`. Migrate affected source using
+   `qvr migrate --from <prior-tag> --to HEAD <paths>`. The chain composes its
+   registered one-hop migrations and can name several releases that share a
+   grammar. Each platform wheel includes that platform's compiled parser and a
+   manifest bound to the checked snapshot.
+4. Commit the tested feature changes and version preparation separately and
+   open the pull request. Create the authorized release tag after merge and
+   successful main-branch CI. The tagged checkout contains the frozen snapshots
+   and their migration registrations.
 
 ## Why a VCS instead of hand-editing files
 
@@ -80,8 +68,7 @@ flattening every `.qvr` file into one directory.
 
 ## Out of scope
 
-This VCS migrates `.qvr` source files only. Grammar-derived assets such as the
-generated parser and tree-sitter highlight queries are regenerated from the
-authored grammar tooling. Semantic mappings in the TUI, CLI, LSP server,
-Pygments lexer, and TextMate grammar still require deliberate updates. The
-migration engine does not modify those surfaces.
+`qvr migrate` rewrites `.qvr` source and fenced QVR blocks in Markdown,
+including literate modules. The grammar tooling regenerates parsers and
+Tree-sitter queries. Update semantic mappings in the TUI, CLI, language server,
+Pygments lexer, and TextMate grammar alongside the migration.

@@ -107,9 +107,10 @@ the member path of a generated declaration:
 | `L.G.Item` | the item family of the deduction `G` of the module `L` |
 | `Vec.Cons` | the constructor `Cons` of the family `Vec` |
 
-Generated declarations are named by their parent and member path, so no authored name can collide
-with one. The [generated computation graphs](generated-computations.md) list what each declaration
-generates. Trailing segments after a *value* select its members instead: `chart.goal_weight()`
+Compiler-generated members use their parent and member path. The
+[generated computation graphs](generated-computations.md) list what each declaration generates.
+An explicit [splice](meta-and-deriving.md) can introduce a top-level name, such as `Term`.
+Trailing segments after a *value* select its members: `chart.goal_weight()`
 calls a method of the local `chart`, and `f.dagger` or `f.change_base(phi)` is a postfix form of
 the morphism `f`.
 

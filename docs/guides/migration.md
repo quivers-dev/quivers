@@ -77,6 +77,13 @@ Migrate one file in place:
 qvr migrate --from vX.Y.Z model.qvr
 ```
 
+Quivers 0.72.1 uses the `v0.72.0` grammar revision. To migrate a model written
+for either 0.72 release into 0.73.0, run:
+
+```bash
+qvr migrate --from v0.72.0 --to v0.73.0 model.qvr
+```
+
 Migrate every `.qvr` file under a directory:
 
 ```bash

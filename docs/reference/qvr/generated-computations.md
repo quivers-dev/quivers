@@ -20,10 +20,11 @@ to the source line.
 | `decoder` | a typed `Compute[Code, Term]` request and computations for the negative log-likelihood | an attached PyTorch [decoder](../../guides/structural-compression-decoders-and-losses.md#decoder-blocks) |
 | `loss` | a named computation that calls its encoder and decoder | the attachments the loss reaches |
 
-A generated declaration is named by the declaration that generates it and a member path:
-`G.Item`, `G.run`, `G.read_goal.Outcomes`, `p.x_corpus`. Source names it the same way, and through
-an import as `L.G.Item` ([qualified names](modules.md#qualified-and-generated-names)). No authored
-name contains a `.`, so a generated name never collides with one.
+The compiler names generated members by their parent and member path, as in
+`G.Item`, `G.run`, `G.read_goal.Outcomes`, and `p.x_corpus`. Source names a member
+the same way and can qualify it through imports, as in `L.G.Item`
+([qualified names](modules.md#qualified-and-generated-names)). An explicit
+[splice](meta-and-deriving.md) can introduce a top-level declaration instead.
 
 `Program.entry_points()` lists the public [entry points](execution-and-tooling.md#list-entry-points)
 of a compiled module. The generated helpers are visible in the checked module, but their names are

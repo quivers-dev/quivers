@@ -88,7 +88,7 @@ The work proceeds from the surface inward, with each layer's tests green before 
 | checked core, only when unavoidable | `src/quivers/qiec/` (checker, evaluator, serialization, content hashing) |
 | transpile | `src/quivers/transpile/` |
 | tooling | the language server (`src/quivers/lsp/`), the REPL, the Pygments lexer, the editor grammars |
-| printing | `quivers.dsl.emit`, so that `qvr fmt` writes every new form back as a fixed point |
+| printing | `quivers.dsl.emit`, so that LSP formatting writes every new form back as a fixed point |
 
 Two rules hold across the layers.
 
@@ -118,9 +118,9 @@ regenerates the highlight queries and TextMate vocabularies, refreshes the `HEAD
 snapshot and its hashes, and reports the parse-action table against its budget. `ritual` also
 rebuilds the `HEAD` parser library, appends the working grammar to the schema history with
 `grammars/qvr/vcs/build_schemas.py --revision HEAD` and pins the new commit in `SCHEMA_COMMITS`,
-and repackages the VS Code extension. Neither ever runs `build_schemas.py` bare or with `--reset`:
-the bare form re-commits every revision and stops at the first existing one, and `--reset`
-re-identifies every released revision, which breaks every pin. The
+and repackages the VS Code extension. Use the explicit `--revision HEAD` form
+so development updates only the working revision. `--reset` re-identifies
+released revisions and breaks their pins. The
 [grammar asset procedure](grammar-assets.md) lists each asset, its readers, and the tests that pin
 it, and explains how to keep the parse table small.
 
