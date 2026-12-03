@@ -160,8 +160,10 @@ source. Several releases may share one grammar, and then one parser serves them 
 `qvr migrate --check` lists every hop.
 
 The frozen 0.72.0 to 0.73.0 hop contains the changes between those grammars.
-The `v0.73.0` to `HEAD` hop is an identity until development opens the next
-release hop. During development, that hop collects the rewrites of each changed feature. Each feature
+The 0.74.0 release shares the 0.73.0 grammar. Its migration checks the
+source and preserves its bytes. The `v0.74.0` to `HEAD` hop is an identity
+until development opens the next release hop. During development, that hop
+collects the rewrites of each changed feature. Each feature
 contributes span edits over one parse of the file; edits of two features that touch the same
 bytes are refused rather than ordered, so the result does not depend on the order in which the
 features are applied, and a construct that has no mechanical rewrite is refused with its line,

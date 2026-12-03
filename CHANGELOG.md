@@ -4,6 +4,19 @@ All notable changes to the quivers library are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Guarded lexical proofs.** `parse_proofs` checks a rule's guard before admitting its edge to the proof forest. The guard's rejected instances contribute neither weight nor proof work. Reindexed folds use the same checked search as unindexed proof queries.
+- **Structural equality.** Compare values of a closed regular algebraic data type with `==` and `!=` when all fields have exact discrete equality. This includes the recursive `Item` values bound by a deduction rule's guard.
+- **Stan interval laws.** Emit scalar Normal interval mass and density queries, including normalized restrictions. A truncated Normal observation inside a finite marginalization keeps its interval support and density normalization.
+
+### Fixed
+
+- **Functions in generic fields.** Closure conversion preserves captures and effects when a function flows through a type parameter. A lambda passed at an explicitly instantiated function type receives that type's argument and effect row.
+- **Discharged case branches.** A case join retains the scope of values bound in its branches, including results returned by a forwarded effect.
+
 ## [0.73.0] - 2026-12-02
 
 ### Added
