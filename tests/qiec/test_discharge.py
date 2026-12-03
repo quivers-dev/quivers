@@ -18,6 +18,7 @@ import pytest
 import torch
 
 import quivers.qiec.discharge as discharge
+from quivers.cli import main as cli_main
 from quivers.dsl import Compiler, lower_flat_to_qiec, parse
 from quivers.dsl.modules import interpret_file
 from quivers.qiec import (
@@ -2639,7 +2640,9 @@ define subject(a : Real, b : Real) : Real !{} =
     assert value == pytest.approx(b - 2.0 * a + a + 0.5 * b)
 
 
-def test_discharge_carries_values_out_of_a_forwarded_case(tmp_path: Path) -> None:
+def test_discharge_carries_values_out_of_a_forwarded_case(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     (tmp_path / "draws.qvr").write_text("""
 export instance forwarded : Random
 
@@ -2711,6 +2714,24 @@ export program probe(centre : Real) : Trial -> Observation
         )
     assert len(addresses[0]) == 2
     assert addresses[0] == addresses[1]
+
+    assert (
+        cli_main(
+            [
+                "run",
+                str(path),
+                "probe",
+                "--data",
+                "centre=0.5",
+                "--site",
+                "first=0.25",
+                "--site",
+                "second=1.25",
+            ]
+        )
+        == 0
+    )
+    assert "probe = [0.25, 1.25]" in capsys.readouterr().out
 
 
 def test_the_bound_holds_of_the_body_and_not_of_the_steps_taken(

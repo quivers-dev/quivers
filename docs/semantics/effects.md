@@ -353,6 +353,10 @@ share a value across its branches when the value is available at their join. A r
 pattern field or a local bound inside a branch is carried to the join as part of the conditional's
 result. This applies even to a case with one constructor.
 
+An authored operation clause runs at the static arguments of the request. Both execution and discharge
+substitute them into the clause's argument types and body. If the clause performs a new request carrying
+the same type arguments, its provider receives the instantiated request.
+
 **Proposition.** Let $\Gamma \vdash c : A \mathbin{!} \epsilon$ and let the checked discharge
 fragment eliminate the selected handler, yielding $\Gamma \vdash c' : A \mathbin{!} \epsilon'$
 with $\epsilon' \subseteq \epsilon$. Fix a closing substitution, one numerical interpretation, and matching replies to

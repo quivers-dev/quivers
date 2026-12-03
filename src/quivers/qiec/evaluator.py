@@ -2841,6 +2841,12 @@ class Evaluator:
         self._pure_callees: set[ComputationId] = set()
         self._pure_records: _RecordLayouts | None = None
         self._module = module
+        self._registry: KernelRegistry | None = None
+        self._operation_telescopes = {
+            operation.id: operation.telescope
+            for effect in (() if module is None else module.effects)
+            for operation in effect.operations
+        }
         self._handler_definitions: Mapping[HandlerId, HandlerDef] = {}
         self._native_families: frozenset[str] = frozenset()
         if module is not None:
@@ -2920,6 +2926,7 @@ class Evaluator:
         """
         if self.handler_manifest is not None:
             self._validate_handler_manifest(self.handler_manifest)
+        self._registry = None
         self._begin_run()
         self._arm_holes(computation)
         stack: list[_Frame] = []
@@ -3017,6 +3024,7 @@ class Evaluator:
         runtime_environment: Scope[Local, HeldValue] = Scope.of(environment or {})
         manifest = HandlerManifest.from_registry(registry)
         self._validate_handler_manifest(manifest)
+        self._registry = registry
         self._begin_run()
         self._arm_holes(computation)
         stack: list[_Frame] = []
@@ -5141,6 +5149,28 @@ class Evaluator:
                         f"{len(structural_clause.parameters)} parameters; the "
                         f"request carries {len(request.arguments)}"
                     )
+                parameters = structural_clause.parameters
+                if request.core.static_arguments:
+                    telescope = (
+                        self._operation_telescopes.get(request.operation, ())
+                        if self._registry is None
+                        else self._registry.operation(request.operation)[1].telescope
+                    )
+                    if not telescope:
+                        raise InvalidHandlerError(
+                            f"no checked telescope for operation {request.operation}"
+                        )
+                    statics = instantiate_telescope(
+                        telescope, request.core.static_arguments
+                    )
+                    parameters = tuple(
+                        Local(
+                            name=parameter.name,
+                            type=substitute_type(parameter.type, statics),
+                        )
+                        for parameter in parameters
+                    )
+                    body = substitute_computation(body, statics)
                 resumption = Resumption(
                     self,
                     request,
@@ -5213,7 +5243,7 @@ class Evaluator:
                         },
                     )
                 clause_environment = frame.bindings().extend(
-                    zip(structural_clause.parameters, request.arguments, strict=True)
+                    zip(parameters, request.arguments, strict=True)
                 )
                 return _Continue(
                     current=body,
