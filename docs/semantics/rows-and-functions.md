@@ -226,10 +226,12 @@ reads the module $\mathcal E(M)$ produced from the checked module $M$ by five pa
    on the constructor followed by a call of the lifted computation [@reynolds1972definitional].
 4. **Erasure.** Records become tuples (a single field becomes the field itself), each variant type
    becomes a generated family with one constructor per label, and each function type becomes its
-   closure family.
+   closure family, including when it instantiates a parameter of a family or computation.
 5. **Function specialization.** A call whose function argument is a known constructor is replaced by
-   a call of a copy of the callee with that constructor fixed, so a function known at its call
-   leaves no `case`. Copies are keyed by the constructor, and the keys of one module are finite.
+   a call of a copy of the callee with that constructor fixed when the parameter's declared erased
+   type is the closure family. Generic computations retain their abstract type parameters and pass
+   the corresponding closure family as a static argument. Copies are keyed by the constructor,
+   and the keys of one module are finite.
 
 The result is validated by the same checker as any module, and contains no record, variant, row,
 predicate, lambda, or application; `quivers.qiec.elimination.is_first_order` decides this.

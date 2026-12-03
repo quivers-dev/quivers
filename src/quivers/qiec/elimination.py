@@ -1817,9 +1817,10 @@ class _FunctionSpecializer:
     (one the module declares, or a lifted function) whose argument at a
     closure-typed parameter is known is redirected to a copy of the
     callee specialized to that constructor, its captured values passed in
-    place of the closure. Copies are keyed by the callee, the parameter,
-    and the constructor, all of which a module has finitely many of, so
-    the specialization terminates.
+    place of the closure. An argument passed to a generic parameter keeps
+    its closure representation at that instantiation. Copies are keyed
+    by the callee, the parameter, and the constructor, all of which a
+    module has finitely many of, so the specialization terminates.
 
     Parameters
     ----------
@@ -1936,10 +1937,15 @@ class _FunctionSpecializer:
                 branch.body, dict(zip(branch.fields, closure.fields, strict=True))
             )
         if isinstance(node, Call) and node.callee in self.source_ids:
+            callee = self.by_id[node.callee]
+            # A generic parameter can accept a closure at one call, but its
+            # unspecialized body still expects the abstract parameter type.
             known = tuple(
                 (position, cast(ConstructorValue, argument))
-                for position, argument in enumerate(node.arguments)
-                if self._known(argument)
+                for position, (parameter, argument) in enumerate(
+                    zip(callee.parameters, node.arguments, strict=True)
+                )
+                if self._known(argument) and parameter.type == _annotated_type(argument)
             )
             if known:
                 return self._redirect(node, known)

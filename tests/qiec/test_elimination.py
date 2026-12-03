@@ -35,10 +35,60 @@ from tests.dsl.test_function_values import (
 )
 from tests.dsl.test_records_and_variants import RECORDS, ROW_POLYMORPHIC, SCORER
 
+GENERIC_BOX = """
+family Box[A : Type] : Type
+    constructor Boxed : A -> Box[A]
+
+define pack[A : Type](value : A) : Box[A] !{} =
+    return Boxed(value)
+
+define unpack[A : Type](box : Box[A]) : A !{} =
+    case box motive => A
+        Boxed(value) =>
+            return value
+"""
+
+GENERIC_CLOSURES = (
+    GENERIC_BOX
+    + """
+define choose(offset : Real, add_offset : Bool) : Box[Real -> Real !{}] !{} =
+    if add_offset then
+        pack[Real -> Real !{}](value -> value + offset)
+    else
+        pack[Real -> Real !{}](value -> value * offset)
+
+define main() : Real !{} =
+    let first <- choose(3.0, true)
+    let second <- choose(4.0, false)
+    let add <- unpack[Real -> Real !{}](first)
+    let multiply <- unpack[Real -> Real !{}](second)
+    let two <- pack[Real](2.0)
+    let constant <- unpack[Real](two)
+    let left <- add(constant)
+    let right <- multiply(constant)
+    return left + right
+"""
+)
+
+GENERIC_EFFECTFUL_CLOSURES = GENERIC_BOX + TALLY.replace(
+    """define make() : Real -> Real !{tally} !{} =
+    return x -> ticking(x)""",
+    """define make(offset : Real) : Box[Real -> Real !{tally}] !{} =
+    pack[Real -> Real !{tally}](x -> ticking(x + offset))""",
+).replace(
+    """    let f <- make()
+    handle tally""",
+    """    let wrapped <- make(1.0)
+    let f <- unpack[Real -> Real !{tally}](wrapped)
+    handle tally""",
+)
+
 PROGRAMS = {
     "static": HIGHER_ORDER,
     "dynamic": DYNAMIC,
     "effectful": TALLY,
+    "generic_closures": GENERIC_CLOSURES,
+    "generic_effectful_closures": GENERIC_EFFECTFUL_CLOSURES,
     "local": LOCAL,
     "collections": COLLECTIONS,
     "scorer": SCORER,
@@ -87,6 +137,28 @@ def test_a_first_order_module_is_its_own_translation() -> None:
     module = _module("define main() : Real !{} =\n    return 1.0\n")
     assert is_first_order(module)
     assert first_order_module(module) is module
+
+
+def test_a_program_applies_closures_passed_through_a_generic_family() -> None:
+    source = (
+        GENERIC_CLOSURES
+        + """
+object Trial : FinSet 1
+object Result : Real 1
+
+program boxed : Trial -> Result
+    let value <- main()
+    return value
+
+export boxed
+"""
+    )
+    assert _flat(loads(source).run("boxed").value) == [13.0]
+
+
+def test_a_generic_box_keeps_effects_at_the_point_of_application() -> None:
+    module = first_order_module(_module(GENERIC_EFFECTFUL_CLOSURES))
+    assert _flat(run_named(module, "main").value) == [10.0, 7.0]
 
 
 def _closure_cases(module: QiecModule) -> int:

@@ -316,6 +316,31 @@ In a result position, `define f() : A -> B !{} =` reads `!{}` as the row of `f` 
 has, so `f` returns a pure function. A function result that performs effects writes both rows,
 `A -> B !{e} !{}`.
 
+### Functions in generic families
+
+A type parameter can take a function type, including its effect row. This example stores a
+function in a `Box[A]`, retrieves it, and then applies it. The static argument to `pack` fixes
+the type of the lambda. Its captured offset travels with the function through the box.
+
+<!-- compile: qiec-cumulative -->
+```qvr
+family Box[A : Type] : Type
+    constructor Boxed : A -> Box[A]
+
+define pack[A : Type](value : A) : Box[A] !{} =
+    return Boxed(value)
+
+define unpack[A : Type](box : Box[A]) : A !{} =
+    case box motive => A
+        Boxed(value) =>
+            return value
+
+define apply_boxed_offset(by : Real, x : Real) : Real !{} =
+    let box <- pack[Real -> Real !{}](value -> value + by)
+    let apply <- unpack[Real -> Real !{}](box)
+    apply(x)
+```
+
 ## Local definitions
 
 A `where` block after a computation's body holds definitions visible only in that body. They may
@@ -386,13 +411,13 @@ transpiled reads a first-order translation instead, which the checker validates 
    the rows.
 2. Records become tuples, and each variant type becomes a generated family with one constructor
    per alternative.
-3. A function argument known at the call is specialized into a copy of the callee. A function chosen
-   at run time becomes a constructor of a generated family `__Closure_n` holding its captured
-   values, and each application becomes a `case` on that family.
+3. A function value becomes a constructor of a generated family `__Closure_n` holding its captured
+   values. Function types passed as generic type arguments become those same closure family types.
+   An application becomes a `case` on the closure family. A call with a known constructor at a
+   parameter declared at that closure type can specialize the callee and remove the dispatch.
 
-A target without `case` on families, such as Stan, BUGS, or JAGS, therefore accepts every program
-whose functions are known at their calls and refuses one that chooses a function at run time,
-naming the capability it lacks. A computation of the module that takes a function keeps a
+A target without `case` on families, such as Stan, BUGS, or JAGS, requires closure dispatch
+to have been resolved before export. A computation of the module that takes a function keeps a
 general form beside its specializations, since it remains callable with any function. The
 [semantics of rows and functions](../../semantics/rows-and-functions.md) states the typing rules
 and why the translation preserves meaning.

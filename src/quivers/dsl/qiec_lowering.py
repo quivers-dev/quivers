@@ -7913,6 +7913,8 @@ class _Elaborator(
         declared later in the module resolves like any other. An operand
         that calls a named computation is evaluated before the outer
         call. All operands are evaluated once, in their written order.
+        An explicit static argument can fix the expected type of a
+        function operand passed to a generic parameter.
 
         Parameters
         ----------
@@ -8008,8 +8010,18 @@ class _Elaborator(
                 # recursive call checks this against the operand's telescope.
                 type_ = self.computation_signatures[application.func].result
             else:
+                parameter = (
+                    substitute_type(signature.parameters[position], substitution)
+                    if static_arguments and position < len(signature.parameters)
+                    else None
+                )
                 lowered = self._lower_value(
-                    value, scope, context, static_bindings, argument_path
+                    value,
+                    scope,
+                    context,
+                    static_bindings,
+                    argument_path,
+                    parameter if isinstance(parameter, FunctionType) else None,
                 )
                 if not bind_arguments:
                     arguments.append(lowered)
