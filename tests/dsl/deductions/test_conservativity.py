@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from quivers.cli.check import check_file
 from quivers.dsl import parse
 from quivers.dsl.ast_nodes import DeductionDecl
@@ -128,3 +130,49 @@ def test_qvr_check_notes_an_extension_whose_core_results_do_not_carry_over(
     assert [note.severity for note in notes] == ["note"]
     assert "deduction CCG extends CCGCore: neither" in notes[0].message
     assert "hold for CCGCore only" in notes[0].message
+
+
+GUARDED = """\
+object Word : FinSet 4
+
+deduction signature Core
+    atoms span, A, B, S, Box, word
+    rule keep : span(I, K, X), span(K, J, Y) |- span(I, J, X) #[guard=agree]
+
+deduction Guarded : Word -> Word [start=S]
+    extends Core
+    rule wrap : span(I, J, B) |- span(I, J, Box(B))
+    rule join : span(I, K, A), span(K, J, A) |- span(I, J, S) #[guard=permit]
+    lexicon
+        "x" : A = word
+
+define agree(i : Int, k : Int, x : Guarded.Item, j : Int, y : Guarded.Item) : Bool !{} =
+    case x motive => Bool
+        Guarded.Box(item) =>
+            return false
+        _ =>
+            return x == y
+
+define permit(i : Int, k : Int, j : Int) : Bool !{} =
+    return i < j
+"""
+
+
+@pytest.mark.parametrize("admit", (False, True))
+def test_guarded_extension_witness_preserves_the_full_checked_item_type(
+    tmp_path: Path, admit: bool
+) -> None:
+    # The `wrap` extension establishes the arity of Box. The inherited
+    # guard still inspects that constructor when the core runs alone.
+    source = GUARDED if admit else GUARDED.replace("return i < j", "return false")
+    classification = "neither" if admit else "undetermined"
+    verdict = _verdicts(source)[("Guarded", "Core")]
+    assert verdict.classification == classification
+    assert verdict.sentence == (("x", "x") if admit else ())
+
+    path = tmp_path / "guarded.qvr"
+    path.write_text(source)
+    (note,) = check_file(path)
+    assert note.code == "deduction-extension"
+    assert note.severity == "note"
+    assert f"Guarded extends Core: {classification}" in note.message

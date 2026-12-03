@@ -33,7 +33,7 @@ about the core does not carry over.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from itertools import product
 
 import didactic.api as dx
@@ -50,6 +50,7 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.compiler import Compiler
 from quivers.dsl.compiler._deduction_positions import PositionSlots, position_slots
+from quivers.dsl.compiler._deduction_presentation import deduction_guard_names
 from quivers.dsl.deduction_composition import compose_deductions
 from quivers.dsl.theories.values import Classification
 from quivers.stochastic.agenda import DeductionSystem
@@ -211,7 +212,11 @@ def _system(module: Module, deduction: DeductionDecl) -> DeductionSystem:
 
 
 def classify_extension(
-    module: Module, deduction: DeductionDecl, signature: str
+    module: Module,
+    deduction: DeductionDecl,
+    signature: str,
+    *,
+    checked_env: Mapping[str, object] | None = None,
 ) -> ExtensionVerdict:
     """Classify a composed deduction's extension of one of its signatures.
 
@@ -223,6 +228,8 @@ def classify_extension(
         A composed deduction.
     signature : str
         A signature it extends.
+    checked_env
+        The complete module's compiled environment, when the caller has it.
 
     Returns
     -------
@@ -283,8 +290,25 @@ def classify_extension(
         )
     )
     if words:
-        core = _system(module, deduction.with_(rules=core_rules, deriving=()))
-        extended = _system(module, deduction.with_(deriving=()))
+        if deduction_guard_names(deduction):
+            if checked_env is None:
+                checked_env = Compiler(module).compile_env(defer_unresolved=True)
+            extended = checked_env.get(deduction.name)
+            if not isinstance(extended, DeductionSystem) or extended.reveal is not None:
+                return base.with_(
+                    reason="guarded witness search requires a checked unspecialized chart"
+                )
+            # Keep the checked guard closures and their original Item type.
+            # Rebuilding the source with fewer rules can change its vocabulary.
+            extended = extended.with_(item_encoder=None, losses={})
+            core_names = frozenset(rule.name for rule in core_rules)
+            core = extended.with_(
+                rules=tuple(rule for rule in extended.rules if rule.name in core_names),
+                presentation=None,
+            )
+        else:
+            core = _system(module, deduction.with_(rules=core_rules, deriving=()))
+            extended = _system(module, deduction.with_(deriving=()))
         for sentence in _sentences(words):
             known = {repr(item) for item, _ in core(list(sentence)).chart.items()}
             for item, weight in extended(list(sentence)).chart.items():
@@ -311,13 +335,17 @@ def classify_extension(
     )
 
 
-def classify_extensions(module: Module) -> tuple[ExtensionVerdict, ...]:
+def classify_extensions(
+    module: Module, *, checked_env: Mapping[str, object] | None = None
+) -> tuple[ExtensionVerdict, ...]:
     """Classify every extension of a signature by a deduction of a module.
 
     Parameters
     ----------
     module : Module
         A module; its deductions are composed first.
+    checked_env
+        The full module's compiled environment, used by guarded witness search.
 
     Returns
     -------
@@ -325,21 +353,32 @@ def classify_extensions(module: Module) -> tuple[ExtensionVerdict, ...]:
         One verdict per deduction and signature it extends, in order.
     """
     composed = compose_deductions(module)
+    if checked_env is None and any(
+        isinstance(statement, DeductionDecl)
+        and statement.cores
+        and deduction_guard_names(statement)
+        for statement in composed.statements
+    ):
+        checked_env = Compiler(composed).compile_env(defer_unresolved=True)
     return tuple(
-        classify_extension(composed, statement, core.name)
+        classify_extension(composed, statement, core.name, checked_env=checked_env)
         for statement in composed.statements
         if isinstance(statement, DeductionDecl)
         for core in statement.cores
     )
 
 
-def extension_notes(module: Module) -> tuple[ExtensionVerdict, ...]:
+def extension_notes(
+    module: Module, *, checked_env: Mapping[str, object] | None = None
+) -> tuple[ExtensionVerdict, ...]:
     """The extensions whose generic results do not carry over from the core.
 
     Parameters
     ----------
     module : Module
         A module.
+    checked_env
+        The full module's compiled environment, used by guarded witness search.
 
     Returns
     -------
@@ -350,7 +389,7 @@ def extension_notes(module: Module) -> tuple[ExtensionVerdict, ...]:
     """
     return tuple(
         verdict
-        for verdict in classify_extensions(module)
+        for verdict in classify_extensions(module, checked_env=checked_env)
         if verdict.classification not in ("definitional", "conservative")
     )
 
