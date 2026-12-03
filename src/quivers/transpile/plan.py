@@ -30,7 +30,8 @@ hole in it.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from math import isfinite
 from typing import cast
 
 from torch.distributions import Distribution
@@ -136,6 +137,7 @@ from quivers.transpile.qiec_ir import (
     outcome_target_scope,
 )
 from quivers.transpile._expand_composites import expand_composite_lets
+from quivers.transpile._stan_measures import lower_normalized_interval
 from quivers.transpile.family_meta import (
     FAMILY_META,
     FamilyMeta,
@@ -143,6 +145,7 @@ from quivers.transpile.family_meta import (
     marginalize_support,
 )
 from quivers.transpile.ir import (
+    CSInterval,
     CSIntegerInterval,
     CSNonnegativeInteger,
     CSPositive,
@@ -461,6 +464,9 @@ class _ProgramWalk:
         # The components of every local bound to a tuple of bindings,
         # which the plan holds as the bindings themselves.
         self.tuples: dict[str, tuple[Value, ...]] = {}
+        # Stan has no distribution object. A pure local construction is
+        # substituted into its observations and mass queries before planning.
+        self.measures: dict[str, DistributionValue] = {}
         self.floater = _LetFloater(
             _local_names(computation.body)
             | {parameter.name for parameter in computation.parameters}
@@ -585,7 +591,9 @@ class _ProgramWalk:
         IRNode
             The head bindings of a parameter map, then the sample.
         """
-        site, distribution = _site_and_distribution(request, self.planner.target)
+        site, distribution = _site_and_distribution(
+            request, self.planner.target, resolve=self._resolved
+        )
         name = site.label
         family, args, arg_names, plate, constraint = self._distribution(
             distribution, name
@@ -669,9 +677,10 @@ class _ProgramWalk:
             )
         if isinstance(density, LogDensity) and isinstance(density.value, Var):
             observation = density.value.local.name
-            if isinstance(density.sampleable, DistributionValue):
+            sampleable = self._resolved(density.sampleable)
+            if isinstance(sampleable, DistributionValue):
                 family, args, arg_names, plate, constraint = self._distribution(
-                    density.sampleable, observation, via=via
+                    sampleable, observation, via=via
                 )
                 yield from self._flush_heads()
                 node = IRObserve(
@@ -708,6 +717,9 @@ class _ProgramWalk:
             The deterministic binding.
         """
         value = self._resolved(value)
+        if self.planner.target == "stan" and isinstance(value, DistributionValue):
+            self.measures[binder.name] = value
+            return
         if isinstance(value, TupleValue):
             # A pair of bindings has no expression on any target; its
             # components are read back where the pair is projected.
@@ -748,12 +760,21 @@ class _ProgramWalk:
                 return inner.items[value.position]
             return value.with_(value=inner)
         if isinstance(value, Var):
+            if value.local.name in self.measures:
+                return self.measures[value.local.name]
             items = self.tuples.get(value.local.name)
             if items is None:
                 return value
             return TupleValue(items=items, result_type=value.local.type)
         if isinstance(value, LiteralValue):
             return value
+        if isinstance(value, DistributionValue) and self.planner.target == "stan":
+            return value.with_(
+                arguments=tuple(
+                    (name, self._resolved(argument))
+                    for name, argument in value.arguments
+                )
+            )
         changes: dict[str, Value | tuple[Value, ...]] = {}
         for name in type(value).__field_specs__:
             current = getattr(value, name)
@@ -1439,6 +1460,27 @@ class _ProgramWalk:
             If the family is outside the target vocabulary or an
             argument has no wire form.
         """
+        if self.planner.target == "stan":
+            resolved = self._resolved(distribution)
+            assert isinstance(resolved, DistributionValue)
+            distribution = lower_normalized_interval(resolved, site)
+            if distribution != resolved and distribution.name == "TruncatedNormal":
+                bounds: list[tuple[str, Value]] = []
+                for name, value in distribution.arguments:
+                    if name in {"low", "high"} and isinstance(
+                        value, PrimitiveApplication
+                    ):
+                        # Intersected limits are a scalar min or max. Bind
+                        # them before passing the limits to the density.
+                        local = Local(
+                            name=self.floater.fresh(f"{site}_{name}"),
+                            type=value.result_type,
+                        )
+                        self.local_types[local.name] = local.type
+                        self.head_nodes.extend(self._deterministic(local, value))
+                        value = Var(local=local)
+                    bounds.append((name, value))
+                distribution = distribution.with_(arguments=tuple(bounds))
         family = distribution.name
         meta = FAMILY_META.get(family)
         if meta is None:
@@ -1485,6 +1527,21 @@ class _ProgramWalk:
                 [f"family:{family}:support:{type(support).__name__}: {error}"],
             ) from error
         constraint = _apply_declared_bounds(symbolic_support, plate, self.ctx, site)
+        if (
+            self.planner.target == "stan"
+            and family == "TruncatedNormal"
+            and isinstance(step, SampleStep | MarginalizeStep)
+        ):
+            limits = dict(zip(arg_names, args, strict=True))
+            low, high = limits["low"], limits["high"]
+            if (
+                isinstance(low, IRArgNumber)
+                and isinstance(high, IRArgNumber)
+                and isfinite(low.value)
+                and isfinite(high.value)
+                and low.value < high.value
+            ):
+                constraint = CSInterval(lower=low.value, upper=high.value)
         args, constraint = self._class_index(
             morphism, meta, args, arg_names, constraint, site
         )
@@ -2253,7 +2310,10 @@ class _ProgramWalk:
             The expression the renderers translate.
         """
         return _expression(
-            value, self.ctx.cards, self.planner.target, self.program.name
+            self._resolved(value) if self.measures else value,
+            self.ctx.cards,
+            self.planner.target,
+            self.program.name,
         )
 
     # ------------------------------------------------------------------
@@ -2446,7 +2506,10 @@ def _collect_factor_axes(
 
 
 def _site_and_distribution(
-    request: EffectRequest, target: str
+    request: EffectRequest,
+    target: str,
+    *,
+    resolve: Callable[[Value], Value] | None = None,
 ) -> tuple[SiteValue, DistributionValue]:
     """The site and construction of a sample request.
 
@@ -2456,6 +2519,8 @@ def _site_and_distribution(
         The request.
     target : str
         The transpile target, for the diagnostic.
+    resolve : callable or None
+        Read back a bound local distribution for a static target.
 
     Returns
     -------
@@ -2467,12 +2532,12 @@ def _site_and_distribution(
     UnsupportedConstruct
         If the request's arguments are not a site and a construction.
     """
-    if (
-        len(request.arguments) == 2
-        and isinstance(request.arguments[0], SiteValue)
-        and isinstance(request.arguments[1], DistributionValue)
-    ):
-        return request.arguments[0], request.arguments[1]
+    if len(request.arguments) == 2:
+        site, value = request.arguments
+        if resolve is not None and target == "stan":
+            value = resolve(value)
+        if isinstance(site, SiteValue) and isinstance(value, DistributionValue):
+            return site, value
     raise UnsupportedConstruct(f"qvr-{target}", ["qiec:sample:unstructured"])
 
 

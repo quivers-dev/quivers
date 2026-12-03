@@ -77,10 +77,11 @@ entries with the same spelling and category can name different
 operations. This lets the existing QIEC proof fold check both rule
 and input operations against their indexed types.
 
-The interpretation handles closed proofs of unconditional
-presentations without proof equations. It rejects a companion rule
-if its conclusion would need an image variable that no premise
-determines. This can happen
+The companion describes the structure of closed proofs without proof
+equations. When a lexical query has guards, the source presentation checks
+each candidate edge before the companion interprets it. The compiler
+rejects a companion rule if its conclusion would need an image variable
+that no premise determines. This can happen
 when a map drops an argument of a constructor and a rule then
 exposes that argument in its conclusion.
 

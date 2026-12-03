@@ -36,7 +36,60 @@ functions {
       tail = -0.5 * magnitude * magnitude - 0.9189385332046727 - log(denominator);
       return x < 0 ? tail : log1m_exp(tail);
     }
-    return std_normal_lcdf(x);
+    // The erfc branch is well-conditioned here and keeps its exact derivative.
+    return log(0.5 * erfc(-x / sqrt(2.0)));
+  }
+
+  real qvr_normal_interval_log_mass(real mu, real sigma, real lo, real hi) {
+    if (is_nan(lo) || is_nan(hi)) reject("interval endpoints must not be NaN");
+    if (is_nan(mu) || is_inf(mu)) reject("Normal location must be finite");
+    if (is_nan(sigma) || is_inf(sigma) || sigma <= 0) reject("Normal scale must be finite and positive");
+    if (lo >= hi) return negative_infinity();
+    if (lo == negative_infinity()) {
+      if (hi == positive_infinity()) return 0.0;
+      return qvr_log_ndtr((hi - mu) / sigma);
+    }
+    if (hi == positive_infinity()) return qvr_log_ndtr((mu - lo) / sigma);
+    {
+      real a = (lo - mu) / sigma;
+      real b = (hi - mu) / sigma;
+      real width = (hi - lo) / sigma;
+      // Integrate directly when subtracting nearly equal tails loses digits.
+      if (width > 0 && width < 0.01 / (1 + fmax(abs(a), abs(b)))) {
+        array[4] real nodes = {0.1834346424956498, 0.5255324099163290,
+                              0.7966664774136267, 0.9602898564975363};
+        array[4] real weights = {0.3626837833783620, 0.3137066458778873,
+                                0.2223810344533745, 0.1012285362903763};
+        real half_width = width / 2;
+        real midpoint = a + half_width;
+        vector[8] terms;
+        for (i in 1:4) {
+          terms[i] = log(weights[i]) + std_normal_lpdf(midpoint - half_width * nodes[i]);
+          terms[i + 4] = log(weights[i]) + std_normal_lpdf(midpoint + half_width * nodes[i]);
+        }
+        return log(width) - log(2.0) + log_sum_exp(terms);
+      }
+      if (a <= 0 && b >= 0)
+        return log(0.5 * (erf(b / sqrt(2.0)) - erf(a / sqrt(2.0))));
+      if (a > 0) return log_diff_exp(qvr_log_ndtr(-a), qvr_log_ndtr(-b));
+      return log_diff_exp(qvr_log_ndtr(b), qvr_log_ndtr(a));
+    }
+  }
+
+  real qvr_truncated_normal_lpdf(real y, real mu, real sigma, real lo, real hi) {
+    if (y < lo || y > hi || lo >= hi) return negative_infinity();
+    return normal_lpdf(y | mu, sigma) - qvr_normal_interval_log_mass(mu, sigma, lo, hi);
+  }
+
+  real qvr_normal_interval_log_density(real y, real mu, real sigma, real lo, real hi) {
+    if (is_nan(lo) || is_nan(hi)) reject("interval endpoints must not be NaN");
+    if (y < lo || y > hi || lo > hi) return negative_infinity();
+    return normal_lpdf(y | mu, sigma);
+  }
+
+  real qvr_normalized_log_mass(real raw_mass, real normalizer) {
+    if (is_inf(normalizer) || is_nan(normalizer)) reject("Normalize requires finite positive mass");
+    return raw_mass - normalizer;
   }
 
   real kumaraswamy_lpdf(real y, real a, real b) {

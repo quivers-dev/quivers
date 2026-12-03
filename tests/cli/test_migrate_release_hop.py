@@ -321,7 +321,8 @@ def _rename_first_object(new: str) -> Feature:
 
 def test_release_hop_is_the_edge_into_the_frozen_grammar() -> None:
     edge = (release.SOURCE_REVISION, release.TARGET_REVISION)
-    assert edge == CHAIN[-3:-1] == ("v0.72.0", "v0.73.0")
+    assert edge == ("v0.72.0", "v0.73.0")
+    assert edge in set(zip(CHAIN, CHAIN[1:]))
     assert MIGRATORS[edge] is release.migrate
     assert COVERAGE[edge] == release.SOURCE_RULE_COVERAGE
     assert edge not in IDENTITY_PAIRS

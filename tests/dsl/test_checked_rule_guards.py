@@ -27,6 +27,7 @@ from quivers.qiec import (
     validate_module,
 )
 from quivers.qiec.execution import ExecutionFailure
+from quivers.qiec.foreign import DeductionProofs
 from quivers.qiec.kinds import NAT
 from quivers.qiec.types import BOOL, INT
 from quivers.stochastic.planning import PlanRecord
@@ -64,6 +65,14 @@ define mass(rows : Guarded.Outcomes) : Real !{} =
         Guarded.outcome_entry(key, weight, tail) =>
             return exp(weight)
 
+define proof_mass(rows : Guarded.Proofs) : Real !{} =
+    case rows
+        Guarded.proof_end =>
+            return 0.0
+        Guarded.proof_entry[i, j, c](proof, weight, tail) =>
+            let rest <- proof_mass(tail)
+            return rest + exp(weight)
+
 program scalar : Token -> Result
     let p_a <- sample Dirichlet(concentration=[1.0, 1.0])
     let p_s <- sample Dirichlet(concentration=[1.0, 1.0, 1.0])
@@ -76,6 +85,14 @@ program packed : Token -> Result
     let p_s <- sample Dirichlet(concentration=[1.0, 1.0, 1.0])
     let rows = parse_outcomes(Guarded, sentence, "item", ("A", p_a), ("S", p_s))
     let observed <- mass(rows)
+    score response = log(observed)
+    return response
+
+program listed(limit : Int) : Token -> Result
+    let p_a <- sample Dirichlet(concentration=[1.0, 1.0])
+    let p_s <- sample Dirichlet(concentration=[1.0, 1.0, 1.0])
+    let proofs = parse_proofs(Guarded, sentence, limit, ("A", p_a), ("S", p_s))
+    let observed <- proof_mass(proofs)
     score response = log(observed)
     return response
 
@@ -147,7 +164,7 @@ define both(i : Int, k : Int, j : Int) : Bool !{} =
     logits_s = torch.tensor((-0.4, 0.2, 0.7), dtype=torch.float64, requires_grad=True)
     for _ in range(2):
         p_a, p_s = (values.softmax(0) for values in (logits_a, logits_s))
-        data = {"sentence": ("x", "x", "x")}
+        data = {"sentence": ("x", "x", "x"), "limit": 2 + chooses_second_split}
         sites = {"p_a": p_a, "p_s": p_s}
         expected = (
             p_a[0] * p_a[1] ** 3 * (p_s[0] + (1 + chooses_second_split) * p_s[1])
@@ -160,7 +177,7 @@ define both(i : Int, k : Int, j : Int) : Bool !{} =
         ]
         assert expected_rule_gradient[0] > 0 and expected_rule_gradient[1] > 0
         assert expected_rule_gradient[2] == 0
-        for entry in ("scalar", "packed"):
+        for entry in ("scalar", "packed", "listed"):
             run = run_program(
                 module, entry, data=data, sites=sites, distributions=TensorBackend()
             )
@@ -206,6 +223,36 @@ define both(i : Int, k : Int, j : Int) : Bool !{} =
                     local.type == INT for body in bodies for local in body.parameters
                 )
                 assert isinstance(loads(report["plan"]), PlanRecord)
+            if entry == "listed":
+                (proofs,) = (
+                    event.detail
+                    for event in run.result.trace
+                    if event.event == "deduction.proofs"
+                )
+                (proof_plan,) = (
+                    event.detail
+                    for event in run.result.trace
+                    if event.event == "deduction.proofs.plan"
+                )
+                assert (
+                    proofs["checked_rule_guards"] == proof_plan["checked_rule_guards"]
+                )
+                assert proofs["checked_rule_guards"] == 12
+                assert proofs["structural_goal_proofs"] == data["limit"]
+                assert proofs["positive_rows"] == data["limit"]
+                assert loads(proof_plan["guard_bindings"]) == (
+                    tuple(
+                        (rule.id, rule.side_condition, rule.telescope)
+                        for rule in presentation.rules
+                        if rule.side_condition is not None
+                    ),
+                    presentation.conditions,
+                )
+                record = loads(proof_plan["plan"])
+                assert isinstance(record, PlanRecord) and record.complexity is not None
+                assert any(
+                    parameter.name == "D" for parameter in record.complexity.parameters
+                )
             for actual, wanted in zip(gradient, expected_gradient, strict=True):
                 torch.testing.assert_close(actual, wanted, atol=1e-12, rtol=1e-12)
         with torch.no_grad():
@@ -245,9 +292,20 @@ def test_guarded_presentation_survives_schema_and_runs_on_the_agenda(compiled):
     ) == [("first", (left, right)), ("second", (left, right))]
 
 
-def test_guard_binding_refuses_a_different_body_with_the_same_identity(compiled):
+@pytest.mark.parametrize("proofs", (False, True))
+def test_guard_binding_refuses_a_different_body_with_the_same_identity(
+    compiled, proofs
+):
     module = compiled.qiec
-    original, descriptor = _descriptor(module)
+    if proofs:
+        (original,) = (
+            handler
+            for handler in module.handlers
+            if isinstance(handler.foreign, DeductionProofs)
+        )
+        descriptor = original.foreign.chart
+    else:
+        original, descriptor = _descriptor(module)
     presentation = descriptor.presentation
     guard = next(guard for guard in presentation.conditions if guard.name == "forward")
     rewritten = guard.with_(body=Return(value=LiteralValue(value=False, type=BOOL)))
@@ -258,11 +316,11 @@ def test_guard_binding_refuses_a_different_body_with_the_same_identity(compiled)
             for computation in presentation.conditions
         )
     )
+    chart = descriptor.with_(presentation=wrong)
+    replacement = original.foreign.with_(chart=chart) if proofs else chart
     modified = module.with_(
         handlers=tuple(
-            handler.with_(foreign=descriptor.with_(presentation=wrong))
-            if handler is original
-            else handler
+            handler.with_(foreign=replacement) if handler is original else handler
             for handler in module.handlers
         )
     )
@@ -316,7 +374,6 @@ def test_guard_rejects_unavailable_names_or_carriers(old, new, message):
 @pytest.mark.parametrize(
     "call",
     (
-        "parse_proofs(Guarded, sentence, 8)",
         "parse_linear(Guarded, sentence, 8)",
         "parse_packed_boolean_outcomes(Guarded, sentence, meaning)",
     ),
@@ -357,13 +414,13 @@ def test_native_target_refusal_remains_specific_to_reached_guard(compiled):
 def test_unsupported_guard_evaluation_fails_the_query():
     source = SOURCE.replace("return i > j", "return i > 9223372036854775808")
     module = load_source(source + "\nexport scalar\n").qiec
-    for entry in ("scalar", "packed"):
+    for entry in ("scalar", "packed", "listed"):
         seen = []
         with pytest.raises(ExecutionFailure, match="Overflow"):
             run_program(
                 module,
                 entry,
-                data={"sentence": ("x", "x", "x")},
+                data={"sentence": ("x", "x", "x"), "limit": 2},
                 sites={"p_a": (0.35, 0.65), "p_s": (0.2, 0.3, 0.5)},
                 distributions=TensorBackend(),
                 observer=seen.append,

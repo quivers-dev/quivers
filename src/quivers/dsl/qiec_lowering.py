@@ -4483,6 +4483,23 @@ class _Elaborator(
                 # Unit has one value, so its two operands, which are pure,
                 # are always equal.
                 return LiteralValue(value=authored.op == "==", type=BOOL)
+            if (
+                authored.op in ("==", "!=")
+                and left_type == right_type
+                and isinstance(element, TypeApplication)
+                and shape is None
+                and element not in _BINARY_PRIMITIVES[authored.op]
+                and any(
+                    family.type_constructor == element.constructor
+                    for family in self.registry.families.values()
+                )
+            ):
+                equal = self._primitive(
+                    "structural_equal", (left, right), authored, path
+                )
+                if authored.op == "==":
+                    return equal
+                return self._primitive("not", (equal,), authored, path)
             table = _BINARY_PRIMITIVES.get(authored.op)
             if table is None:
                 self._fail(
@@ -7896,6 +7913,8 @@ class _Elaborator(
         declared later in the module resolves like any other. An operand
         that calls a named computation is evaluated before the outer
         call. All operands are evaluated once, in their written order.
+        An explicit static argument can fix the expected type of a
+        function operand passed to a generic parameter.
 
         Parameters
         ----------
@@ -7991,8 +8010,18 @@ class _Elaborator(
                 # recursive call checks this against the operand's telescope.
                 type_ = self.computation_signatures[application.func].result
             else:
+                parameter = (
+                    substitute_type(signature.parameters[position], substitution)
+                    if static_arguments and position < len(signature.parameters)
+                    else None
+                )
                 lowered = self._lower_value(
-                    value, scope, context, static_bindings, argument_path
+                    value,
+                    scope,
+                    context,
+                    static_bindings,
+                    argument_path,
+                    parameter if isinstance(parameter, FunctionType) else None,
                 )
                 if not bind_arguments:
                     arguments.append(lowered)

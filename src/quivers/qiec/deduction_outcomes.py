@@ -271,7 +271,12 @@ def validate_outcome_adapter(
         raise KernelError("deduction outcome adapter has an invalid query signature")
 
 
-def validate_outcome_key(type_: TypeExpr, registry: KernelRegistry) -> None:
+def validate_outcome_key(
+    type_: TypeExpr,
+    registry: KernelRegistry,
+    *,
+    requirement: str = "deduction outcome keys require exact structural equality",
+) -> None:
     """Require a discrete scalar or a closed regular algebraic data type.
 
     On this domain constructor values compare their nominal identities and
@@ -285,6 +290,8 @@ def validate_outcome_key(type_: TypeExpr, registry: KernelRegistry) -> None:
         The checked result type of the key computation.
     registry : KernelRegistry
         The closed families and constructor declarations used by the type.
+    requirement : str
+        The exact equality requirement, used in diagnostics.
 
     Raises
     ------
@@ -308,14 +315,14 @@ def validate_outcome_key(type_: TypeExpr, registry: KernelRegistry) -> None:
         )
         if family is None or not family.closed or family.parameters or family.indices:
             raise KernelError(
-                "deduction outcome keys require exact structural equality; "
+                f"{requirement}; "
                 f"{render_static(current)} is outside the supported key types"
             )
         for identity in family.constructors:
             constructor = registry.constructors.get(identity)
             if constructor is None or constructor.telescope:
                 raise KernelError(
-                    "deduction outcome keys require exact structural equality; "
+                    f"{requirement}; "
                     f"{family.name!r} must have ordinary closed constructors"
                 )
             pending.extend(field.type for field in constructor.fields)
@@ -1448,6 +1455,7 @@ def deduction_proofs_handler(
                 limit,
                 node_limit,
                 normalized,
+                forest.work.conditions,
             ),
         )
         return TailResume(value=result)

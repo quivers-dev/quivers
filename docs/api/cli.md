@@ -384,8 +384,8 @@ lives in `quivers.kernel`.
 
 The frozen 0.72.0 to 0.73.0 release hop is a package of feature modules.
 It loads them in name order into `FEATURES` and applies them over one parse
-of each file. The following hop from `v0.73.0` to `HEAD` is an identity
-until development opens a new release hop
+of each file. Both the hop from `v0.73.0` to `v0.74.0` and the hop from
+`v0.74.0` to `HEAD` preserve source bytes and use the same grammar
 ([changing the QVR language](../developer/language-changes.md#5-grammar-assets-and-the-migration-feature)).
 
 ::: quivers.cli.migrations.v0_72_0_to_v0_73_0

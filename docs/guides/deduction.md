@@ -289,10 +289,9 @@ $a$, then `x x s` has full mass $a(2p^2+pq)$ and normal mass $a(p^2+pq)$.
 This changes the posterior on the lexical choices and the gradients of the
 inside score. The rule presentations themselves specify those proof spaces.
 
-Each pair of admitted primary histories is written as disjoint rule patterns,
-so the checked proof query can return the surviving proof values. A checked
-term guard gives the same local decision for inside queries. Proof values
-currently require unconditional rules. For fixed categories and sentence
+Each pair of admitted primary histories is written as disjoint rule patterns.
+A checked term guard can make the same local decision for inside and proof
+queries. For fixed categories and sentence
 length $n$, there are $O(n^2)$ tagged span items and $O(n^3)$ possible
 indexed binary matches. An explicit proof query also pays for the returned
 proof occurrences.
@@ -688,9 +687,9 @@ for each symbol. A constructor can occur only in the lexicon. The
 grounded route reconstructs each matched term once per argument
 occurrence, checking its constructors in field order.
 
-Checked scalar `parse`, `run_deduction`, and packed lexical outcome queries
-use the same checked guard body. The packed query evaluates the guard once
-per completed match before adding an edge. Removing edges preserves the
+Checked scalar `parse`, `run_deduction`, and lexical outcome and proof
+queries use the same checked guard body. A packed chart evaluates the guard
+once per completed match before adding an edge. Removing edges preserves the
 span order certified from the unfiltered rule patterns. The production
 probabilities of a locally normalized grammar still use their original groups.
 
@@ -721,10 +720,9 @@ Refits reconstruct the chart and repeat the guards. Their decisions fix
 support for the weight derivative and add no reverse tape.
 
 The agenda engine evaluates a guard when its rule fires and adds no
-hyperedge when it is false, as the reference machine does; external
-targets refuse guarded executions. Proof values, packed Boolean proof
-interpretations, and the linear-cycle executor require unconditional
-rules.
+hyperedge when it is false, as the reference machine does. External targets,
+packed Boolean proof interpretations, and the linear-cycle executor require
+unconditional rules.
 
 ### Cyclic inside weights and finite-height proofs
 
@@ -1054,6 +1052,9 @@ first-occurrence order.
 
 Use `parse_proofs(D, sentence, limit)` when a later computation needs to
 inspect the rule applications of each proof. `limit` is a positive `Int`.
+The chart evaluates checked rule guards on each complete match and records an
+edge only when the guard holds. The proof count and any node limit count the
+derivations that these admitted edges form.
 The runtime counts the structural proofs of all selected goals against
 this limit before constructing any proof values. The count includes
 zero-weight proofs. An exceeded limit raises an error, and a successful
@@ -1085,7 +1086,9 @@ For a deduction without forms, the entry has three indices. The category
 and form indices inhabit `D.Term`. The proof's constructors include
 `D.rule_<name>` for each rule and `D.axiom_span` for a lexical occurrence.
 A QVR `case` can bind these indices and pass the proof to another checked
-computation. Enumeration makes no requests on behalf of that computation.
+computation. The proof constructors record the rule's structural premises
+and indices. Admission by a guard is a property of the chart result.
+Enumeration makes no requests on behalf of the consuming computation.
 Reifying positive-weight proofs takes work proportional to their explicit
 proof sizes.
 
@@ -1096,6 +1099,8 @@ counters. Reification work and backward storage are unmeasured. If the
 budget is exceeded, `deduction.proofs.refused` records the budget and the
 reason. With only a proof-count limit, the check saturates counts at the
 limit plus one. A refusal can report a lower bound on the total.
+For a guarded deduction, `deduction.proofs.plan` also records the number
+of guard decisions and the checked guard bodies with their matched fields.
 
 A successful run also emits `deduction.proofs.plan`. As with the item
 query, decode its `plan` field with `quivers.qiec.loads`. Its
@@ -1295,7 +1300,8 @@ is `meaning.Proofs`, with constructors `meaning.proof_end` and
 `meaning.proof_entry`. Each row binds the additional index and keeps the
 original derivation's weight. Pass the proof and all its indices to
 `meaning` to evaluate it. A three-argument proof query returns the
-deduction's original proof family.
+deduction's original proof family. Both forms use the same guarded chart;
+the reindexed interpretation folds only admitted derivations.
 
 The [typed IR example](../reference/qvr/source/reindexed_ir.qvr) maps two
 source types to a single target representation. The

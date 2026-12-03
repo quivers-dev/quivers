@@ -309,6 +309,10 @@ def _check_guard_body(
                 name in _OPERATIONS
             ):
                 pending.extend(arguments)
+            case PrimitiveApplication(
+                name="structural_equal", arguments=(Var(local=left), Var(local=right))
+            ) if item_type is not None and left.type == right.type == item_type:
+                pending.extend(term.arguments)
             case Case(scrutinee=Var(local=local), motive=motive, branches=branches) if (
                 item_type is not None
                 and local.type == item_type

@@ -348,7 +348,14 @@ equations besides:
   as a request to an instance the computation does not handle.
 
 A call whose row names a handled instance is replaced by the body of its callee. A `case` on a constructor
-application is its branch, and any other `case` is treated as a conditional.
+application is its branch, and any other `case` is treated as a conditional. A conditional can
+share a value across its branches when the value is available at their join. A result that reads a
+pattern field or a local bound inside a branch is carried to the join as part of the conditional's
+result. This applies even to a case with one constructor.
+
+An authored operation clause runs at the static arguments of the request. Both execution and discharge
+substitute them into the clause's argument types and body. If the clause performs a new request carrying
+the same type arguments, its provider receives the instantiated request.
 
 **Proposition.** Let $\Gamma \vdash c : A \mathbin{!} \epsilon$ and let the checked discharge
 fragment eliminate the selected handler, yielding $\Gamma \vdash c' : A \mathbin{!} \epsilon'$

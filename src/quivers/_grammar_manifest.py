@@ -202,6 +202,7 @@ REVISION_SNAPSHOTS: dict[str, str] = {
     "explicit-model-bindings": "explicit-model-bindings",
     "v0.72.0": "v0.72.0",
     "v0.73.0": "v0.73.0",
+    "v0.74.0": "v0.73.0",
     "HEAD": "HEAD",
 }
 
@@ -237,6 +238,7 @@ SCHEMA_COMMITS: dict[str, str] = {
     "explicit-model-bindings": "c9fa87497f27f0fb862561602731a2c68def76d643616c5777d247354fe0aeb5",
     "v0.72.0": "cc279318096d3438f001eac32796de7ee48f84dda8ca088ebe5119dcc0a26dc4",
     "v0.73.0": "5ddedc11e69e44da697f01cbdb490597fc0fdb0bd58343322489fbd8d50f002d",
+    "v0.74.0": "5ddedc11e69e44da697f01cbdb490597fc0fdb0bd58343322489fbd8d50f002d",
     "HEAD": "5ddedc11e69e44da697f01cbdb490597fc0fdb0bd58343322489fbd8d50f002d",
 }
 

@@ -429,6 +429,12 @@ Operators associate to the left within each precedence level:
 | multiplicative | `*`, `/`, `%` |
 | unary | `-`, `not` |
 
+For a closed family without parameters or indices, `==` compares constructor
+identities and their fields recursively. Fields must be `Bool`, `Int`,
+`String`, `Unit`, or another such family. Use `!=` for the negation of
+this comparison. A rule guard can use these operators on two matched
+`Item` values, including recursive categories or object terms.
+
 The registry holds typed scalar primitives, reductions, rowwise operations, and the collection forms
 of fixed shape `map`, `fold`, `length`, and `logsumexp_over`.
 

@@ -420,12 +420,8 @@ def lexical_outcome_plan_trace(
         alternatives=(
             Alternative(
                 algorithm="proof enumeration",
-                reason=(
-                    "the checked proof-row provider requires unconditional rules"
-                    if guarded
-                    else "it preserves the finite mass but requires work in the "
-                    "unfolded proof sizes and an explicit proof budget"
-                ),
+                reason="it preserves the finite mass but requires work in the "
+                "unfolded proof sizes and an explicit proof budget",
             ),
             Alternative(
                 algorithm="two-pass weight evaluation",
@@ -558,6 +554,7 @@ def proof_rows_plan_trace(
     max_proofs: int,
     max_nodes: int | None,
     normalized: bool,
+    guard_decisions: int,
 ) -> dict[str, object]:
     """Describe the checked lexical proof enumeration that produced the rows.
 
@@ -576,6 +573,8 @@ def proof_rows_plan_trace(
         unfolded size at the declared row count.
     normalized
         Whether the returned weights share a positive normalizer.
+    guard_decisions
+        The indexed chart's actual number of checked guard calls.
 
     Returns
     -------
@@ -590,6 +589,7 @@ def proof_rows_plan_trace(
     assert isinstance(presentation, RulePresentation)
     numerics = NumberDomain.of(weights)
     retention = NoRetention()
+    guarded = bool(presentation.conditions)
     controls = (Control(name="max_proofs", value=Rational(numerator=max_proofs)),)
     if max_nodes is not None:
         controls += (Control(name="proof_nodes", value=Rational(numerator=max_nodes)),)
@@ -631,9 +631,17 @@ def proof_rows_plan_trace(
             "normalization requires positive total mass",
             "the host fold has no general compute or memory budget; its controls cap "
             "the structural proof list and, when requested, its unfolded nodes",
+            *(
+                (
+                    "guards use the trace's checked rule bindings and bodies; "
+                    "only guard-admitted derivations count toward either cap",
+                )
+                if guarded
+                else ()
+            ),
         ),
         structure=presentation.analysis,
-        complexity=_PROOF_WORK,
+        complexity=_guarded_complexity(_PROOF_WORK) if guarded else _PROOF_WORK,
         alternatives=(
             Alternative(
                 algorithm=OUTCOME_ALGORITHM,
@@ -667,6 +675,7 @@ def proof_rows_plan_trace(
         "temporary_provenance": "packed-forest-and-shared-derivations",
         "derivative": dumps(DerivativeSemantics()),
         "derivative_inputs": "ordered finite log weights at fixed support",
+        **(_guard_trace(presentation, guard_decisions) if guarded else {}),
         "plan": dumps(record),
     }
 
