@@ -11,12 +11,15 @@ from __future__ import annotations
 
 from fractions import Fraction
 from itertools import product
+from math import log, pi
+from pathlib import Path
 
 import pytest
 import torch
 
 import quivers.qiec.discharge as discharge
-from quivers.dsl import Compiler, parse
+from quivers.dsl import Compiler, lower_flat_to_qiec, parse
+from quivers.dsl.modules import interpret_file
 from quivers.qiec import (
     RANDOM_SAMPLE,
     REAL,
@@ -45,6 +48,7 @@ from quivers.qiec import (
     discharge_module,
     infer_computation,
     run_named,
+    run_program,
     validate_module,
 )
 from quivers.qiec.evidence_passing import is_tail_resumptive
@@ -2633,6 +2637,80 @@ define subject(a : Real, b : Real) : Real !{} =
     a, b = 0.3137, -0.7171
     value = _agree(module, "subject", (a, b))
     assert value == pytest.approx(b - 2.0 * a + a + 0.5 * b)
+
+
+def test_discharge_carries_values_out_of_a_forwarded_case(tmp_path: Path) -> None:
+    (tmp_path / "draws.qvr").write_text("""
+export instance forwarded : Random
+
+export family Source[A : Type] : Type
+    constructor From : Sampleable[A] -> Source[A]
+
+define select_draw[A : Type](source : Source[A], label : Site[A]) : A * Sampleable[A] !{forwarded} =
+    case source
+        From(law) =>
+            let drawn <- perform forwarded.sample[A](label, law)
+            return (drawn, law)
+
+export define select_pair[A : Type](source : Source[A], first : Site[A], second : Site[A]) : A * A !{forwarded} =
+    let left <- select_draw[A](source, first)
+    let right <- perform forwarded.sample[A](second, left[1])
+    return (left[0], right)
+""")
+    path = tmp_path / "probe.qvr"
+    path.write_text("""
+import draws as F
+
+handler bridge[Result : Type] for Random : Result -> Result [coverage=total, forwards=none, introduces=!{random}, implementation=authored]
+    return value =>
+        return value
+    sample[a : Type](label : Site[a], law : Sampleable[a]) resumes 1 =>
+        let value <- perform random.sample[a](label, law)
+        resume(value)
+
+define sampled(source : F.Source[Real]) : Real * Real !{random} =
+    handle F.forwarded with bridge[Real * Real] in
+        F.select_pair[Real](source, (site("first") : Site[Real]), (site("second") : Site[Real]))
+
+object Trial : FinSet 1
+object Observation : Real 1
+
+export program probe(centre : Real) : Trial -> Observation
+    let result <- sampled((F.From(Normal(loc=centre, scale=1.0)) : F.Source[Real]))
+    return result
+""")
+    source = lower_flat_to_qiec(
+        interpret_file(path), module_name=path.stem, file_path=str(path)
+    )
+    reduced = discharge_module(source)
+    assert reduced.obstacle("sampled") is None
+    assert not discharge.installs_handler(_computation(reduced.module, "sampled"))
+    validate_module(reduced.module)
+
+    native = str(
+        next(item.entry.instance for item in source.instances if item.name == "random")
+    )
+    sites = {
+        "first": torch.tensor(0.25, dtype=torch.float64),
+        "second": torch.tensor(1.25, dtype=torch.float64),
+    }
+    addresses = []
+    for graph in (source, reduced.module):
+        result = run_program(graph, "probe", data={"centre": 0.5}, sites=sites)
+        assert tuple(float(value) for value in result.value) == (0.25, 1.25)
+        assert float(result.log_joint) == pytest.approx(
+            -log(2.0 * pi) - 0.5 * (0.25**2 + 0.75**2)
+        )
+        addresses.append(
+            tuple(
+                event.detail["address"]
+                for event in result.result.trace
+                if event.event == "operation.requested"
+                and event.detail["instance"] == native
+            )
+        )
+    assert len(addresses[0]) == 2
+    assert addresses[0] == addresses[1]
 
 
 def test_the_bound_holds_of_the_body_and_not_of_the_steps_taken(

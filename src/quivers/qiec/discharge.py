@@ -584,6 +584,8 @@ class _Fork(QiecModel):
         Whether the conditional may be stated more than once.
     test_may_fail
         Whether evaluation of the scrutinee must retain its domain checks.
+    pattern_locals
+        Names bound by the conditional's case patterns, if any.
     """
 
     statements: _Statements = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
@@ -595,6 +597,7 @@ class _Fork(QiecModel):
     )
     duplicable: bool
     test_may_fail: bool
+    pattern_locals: frozenset[str] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
 class _Difference(QiecModel):
@@ -2268,6 +2271,7 @@ class _Discharger:
         *,
         duplicable: bool,
         test_may_fail: bool = False,
+        pattern_locals: frozenset[str] = frozenset(),
     ) -> _Path | _Meeting:
         """Reduce the branches of a conditional, and bring them together.
 
@@ -2294,6 +2298,8 @@ class _Discharger:
             Whether the conditional may be stated more than once.
         test_may_fail : bool
             Whether the scrutinee must keep its domain checks.
+        pattern_locals : frozenset[str]
+            The names in scope only within the conditional's case patterns.
 
         Returns
         -------
@@ -2325,6 +2331,7 @@ class _Discharger:
             ),
             duplicable=duplicable,
             test_may_fail=test_may_fail,
+            pattern_locals=pattern_locals,
         )
         for serial in joins:
             path = self.settled(path)
@@ -2428,11 +2435,15 @@ class _Discharger:
         ):
             return None
         differing: list[_Difference] = []
+        branch_locals = fork.pattern_locals.union(
+            local.name for item in arrivals for local, _ in item.statements
+        )
         value = self.reconciled(
             tuple(item.value for item in arrivals),
             self.accepts(first.stack),
             "chosen",
             differing,
+            branch_locals,
         )
         frames: list[_Frame] = []
         for position, frame in enumerate(first.stack):
@@ -2448,6 +2459,7 @@ class _Discharger:
                     substitute_type(parameter.type, frame.statics),
                     parameter.name,
                     differing,
+                    branch_locals,
                 )
                 for slot, parameter in enumerate(frame.handler.parameters)
             )
@@ -2491,6 +2503,7 @@ class _Discharger:
         type_: TypeExpr,
         hint: str,
         differing: list[_Difference],
+        branch_locals: frozenset[str],
     ) -> Value:
         """The value a conditional gives from the value of each branch.
 
@@ -2505,16 +2518,20 @@ class _Discharger:
         differing : list[_Difference]
             What the branches differ in, extended with the parts of the
             values that do.
+        branch_locals : frozenset[str]
+            Names bound within a branch that are unavailable at the join.
 
         Returns
         -------
         Value
-            The value: the branches' own where they agree, and otherwise a
-            local standing for the conditional, component by component of
-            tuples and of applications of one constructor.
+            The value the branches agree on when it is in scope at the
+            join, or a local standing for the conditional. Tuples and
+            applications of one constructor are reconciled field by field.
         """
         first = values[0]
-        if all(item == first for item in values):
+        if all(item == first for item in values) and _read(first).isdisjoint(
+            branch_locals
+        ):
             return first
         if all(isinstance(item, TupleValue) for item in values):
             rows = [cast(TupleValue, item).items for item in values]
@@ -2525,6 +2542,7 @@ class _Discharger:
                         cast(TypeExpr, component),
                         hint,
                         differing,
+                        branch_locals,
                     )
                     for slot, component in enumerate(_arguments(type_))
                 )
@@ -2540,7 +2558,11 @@ class _Discharger:
             return head.with_(
                 fields=tuple(
                     self.reconciled(
-                        tuple(row[slot] for row in rows), component, hint, differing
+                        tuple(row[slot] for row in rows),
+                        component,
+                        hint,
+                        differing,
+                        branch_locals,
                     )
                     for slot, component in enumerate(self.tables.field_types(head))
                 )
@@ -2803,6 +2825,9 @@ class _Discharger:
             resumptions,
             duplicable=False,
             test_may_fail=_value_may_fail(scrutinee),
+            pattern_locals=frozenset(
+                field.name for pattern in patterns for field in pattern.fields
+            ),
         )
         if isinstance(path, _Fork) and stack:
             raise _Undischarged(
