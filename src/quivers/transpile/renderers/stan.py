@@ -117,6 +117,7 @@ from quivers.transpile.ir import (
     IRNode,
     IRObserve,
     IRProgram,
+    IRQiecValueExpr,
     IRReturn,
     IRSample,
     IRScore,
@@ -146,6 +147,7 @@ from quivers.transpile.renderers._base import (
     mixture_component_count,
     mixture_normal_components,
 )
+from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
 from quivers.transpile.renderers._qiec import (
     _checked_static_computations,
     render_computations_static,
@@ -4525,12 +4527,14 @@ def _uses_normal_interval_helpers(body: tuple[IRNode, ...]) -> bool:
     ]
     while pending:
         expression = pending.pop()
+        if isinstance(expression, IRQiecValueExpr):
+            continue  # The Stan expression renderer diagnoses opaque values.
         if (
             isinstance(expression, LetExprCall)
             and expression.func in STAN_INTERVAL_HELPERS
         ):
             return True
-        pending.extend(let_expr_children(expression))
+        pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))
     return False
 
 
