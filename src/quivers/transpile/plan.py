@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator, Sequence
+from math import isfinite
 from typing import cast
 
 from torch.distributions import Distribution
@@ -144,6 +145,7 @@ from quivers.transpile.family_meta import (
     marginalize_support,
 )
 from quivers.transpile.ir import (
+    CSInterval,
     CSIntegerInterval,
     CSNonnegativeInteger,
     CSPositive,
@@ -1525,6 +1527,21 @@ class _ProgramWalk:
                 [f"family:{family}:support:{type(support).__name__}: {error}"],
             ) from error
         constraint = _apply_declared_bounds(symbolic_support, plate, self.ctx, site)
+        if (
+            self.planner.target == "stan"
+            and family == "TruncatedNormal"
+            and isinstance(step, SampleStep | MarginalizeStep)
+        ):
+            limits = dict(zip(arg_names, args, strict=True))
+            low, high = limits["low"], limits["high"]
+            if (
+                isinstance(low, IRArgNumber)
+                and isinstance(high, IRArgNumber)
+                and isfinite(low.value)
+                and isfinite(high.value)
+                and low.value < high.value
+            ):
+                constraint = CSInterval(lower=low.value, upper=high.value)
         args, constraint = self._class_index(
             morphism, meta, args, arg_names, constraint, site
         )

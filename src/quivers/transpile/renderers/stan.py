@@ -31,10 +31,9 @@ The Stan-specific layout decisions:
   plate becomes a nested `for (m_<axis> in 1:<size>)` loop, with the
   variate and every same-axis-indexed arg rewritten through
   [`substitute_indices`][quivers.transpile.renderers.RendererBase.substitute_indices].
-* Truncated families: the retained interval's log-mass is subtracted
-  explicitly through `<family>_lcdf` / `<family>_lccdf` and
-  `log_diff_exp`, since Stan's `T[low, high]` suffix attaches only to
-  a `~` statement.
+* Truncated Normal: a shared density helper checks support and
+  subtracts the retained interval's log mass. Both ordinary and
+  marginalized observations use this density.
 * Marginalize: per spec, Stan emits
   `log_sum_exp` per-group enumeration. The per-call
   [`finite_enumerable_at_call_site`][quivers.transpile.family_meta.finite_enumerable_at_call_site]

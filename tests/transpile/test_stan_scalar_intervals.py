@@ -6,8 +6,12 @@ import shutil
 import subprocess
 
 import pytest
+import torch
 
+from quivers.continuous import TensorBackend
 from quivers.dsl import parse
+from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
+from quivers.qiec import run_program
 from quivers.transpile import UnsupportedConstruct, transpile
 
 _DOMAIN = "object Row : FinSet 3\n"
@@ -128,3 +132,79 @@ def test_open_endpoint_draw_refusal_names_the_site() -> None:
             "base=Normal(loc=location, scale=1.0), low=0.5, lower_closed=false)\n"
             "    return measured\n"
         )
+
+
+@pytest.mark.requires_tool("stanc")
+def test_truncated_latent_uses_finite_literal_parameter_bounds() -> None:
+    rendered = _stan(
+        "    let measured <- sample Restrict("
+        "base=Normal(loc=location, scale=1.0), low=3.0, high=4.0)\n"
+        "    return measured\n"
+    )
+    assert "real <lower = 3 , upper = 4> measured;" in rendered
+    _stanc(rendered)
+
+
+def test_checked_truncated_normal_scores_and_differentiates_with_tensor_backend() -> (
+    None
+):
+    source = (
+        _DOMAIN
+        + """export program model(location : Real) : Row -> Row
+    observe measured <- TruncatedNormal(mu=location, sigma=1.0, low=0.0, high=1.0)
+    return measured
+"""
+    )
+    location = torch.tensor(0.2, dtype=torch.float64, requires_grad=True)
+    measured = torch.tensor(0.7, dtype=torch.float64)
+    execution = run_program(
+        lower_qvr_to_qiec(parse(source)),
+        "model",
+        data={"location": location, "measured": measured},
+        sites={},
+        distributions=TensorBackend(),
+    )
+    actual = execution.log_joint
+    assert isinstance(actual, torch.Tensor)
+    expected = (
+        torch.distributions.Normal(location, 1.0).log_prob(measured)
+        - (torch.special.ndtr(1.0 - location) - torch.special.ndtr(-location)).log()
+    )
+    torch.testing.assert_close(actual, expected, rtol=1e-12, atol=1e-12)
+    (actual_derivative,) = torch.autograd.grad(actual, location)
+    (expected_derivative,) = torch.autograd.grad(expected, location)
+    torch.testing.assert_close(
+        actual_derivative, expected_derivative, rtol=1e-12, atol=1e-12
+    )
+    unsupported = run_program(
+        lower_qvr_to_qiec(parse(source)),
+        "model",
+        data={"location": location, "measured": measured + 1.0},
+        sites={},
+        distributions=TensorBackend(),
+    )
+    assert isinstance(unsupported.log_joint, torch.Tensor)
+    assert torch.isneginf(unsupported.log_joint)
+
+
+@pytest.mark.requires_tool("stanc")
+@pytest.mark.parametrize(
+    "parameters,terms",
+    [
+        ("location : Real", "[location, location + 1.0]"),
+        ("location : Real[Fin 3]", "location"),
+        ("location : Real[Fin 3, Fin 3]", "location"),
+    ],
+)
+def test_logsumexp_uses_native_last_axis_log_sum_exp(
+    parameters: str, terms: str
+) -> None:
+    rendered = _stan(
+        f"    let marginal = logsumexp({terms})\n    return marginal\n",
+        parameters=parameters,
+    )
+    assert "log_sum_exp(" in rendered
+    assert "logsumexp(" not in rendered
+    if "Fin 3, Fin 3" in parameters:
+        assert "log_sum_exp(location[m_" in rendered
+    _stanc(rendered)

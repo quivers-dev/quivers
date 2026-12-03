@@ -36,7 +36,8 @@ functions {
       tail = -0.5 * magnitude * magnitude - 0.9189385332046727 - log(denominator);
       return x < 0 ? tail : log1m_exp(tail);
     }
-    return std_normal_lcdf(x);
+    // The erfc branch is well-conditioned here and keeps its exact derivative.
+    return log(0.5 * erfc(-x / sqrt(2.0)));
   }
 
   real qvr_normal_interval_log_mass(real mu, real sigma, real lo, real hi) {
@@ -68,6 +69,8 @@ functions {
         }
         return log(width) - log(2.0) + log_sum_exp(terms);
       }
+      if (a <= 0 && b >= 0)
+        return log(0.5 * (erf(b / sqrt(2.0)) - erf(a / sqrt(2.0))));
       if (a > 0) return log_diff_exp(qvr_log_ndtr(-a), qvr_log_ndtr(-b));
       return log_diff_exp(qvr_log_ndtr(b), qvr_log_ndtr(a));
     }

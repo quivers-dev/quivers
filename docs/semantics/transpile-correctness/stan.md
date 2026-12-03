@@ -62,7 +62,9 @@ It contributes no additional distribution factor.
 interval, with zero density outside the interval. The same density is used
 in an ordinary observation and inside each branch of `marginalize`. The
 normalizer evaluates one-sided intervals in the appropriate tail and
-integrates very narrow finite intervals directly.
+integrates very narrow finite intervals directly. A sampled truncated
+Normal with finite literal endpoints also uses those bounds in the
+parameter declaration.
 
 Stan also lowers closed Normal restrictions in sample and observe steps,
 including independent plates with row-specific parameters. Those steps

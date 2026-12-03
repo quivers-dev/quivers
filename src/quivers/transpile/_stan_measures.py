@@ -163,7 +163,7 @@ def lower_normalized_interval(
         raise UnsupportedConstruct(
             "qvr-stan",
             [
-                f"stan-normal-interval: {path}: draw at {site!r} requires "
+                f"truncated:open-endpoint: {path}: draw at {site!r} requires "
                 "closed endpoints; scalar log_prob can score an open endpoint"
             ],
         )

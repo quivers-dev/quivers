@@ -1749,10 +1749,18 @@ def _bernoulli_builder(params: list[torch.Tensor]) -> D.Distribution:
     )
 
 
-def _truncated_normal_builder(params: list[torch.Tensor]) -> D.Distribution:
+def _truncated_normal_builder(
+    params: list[torch.Tensor], *, validate_args: bool | None = None
+) -> D.Distribution:
     """Build TruncatedNormal from [mu, sigma, low, high]."""
     mu, sigma, low, high = params
-    return TruncatedNormal(mu, parameter_domains.positive_parameter(sigma), low, high)
+    return TruncatedNormal(
+        mu,
+        parameter_domains.positive_parameter(sigma),
+        low,
+        high,
+        validate_args=validate_args,
+    )
 
 
 class _LogitNormal(D.TransformedDistribution):
@@ -3187,7 +3195,8 @@ def _raw_distribution_value(
         # The registry describes the base Normal. Its constructor does
         # not accept the checked law's interval endpoints.
         return _truncated_normal_builder(
-            [torch.as_tensor(values[name]) for name in ("loc", "scale", "low", "high")]
+            [torch.as_tensor(values[name]) for name in ("loc", "scale", "low", "high")],
+            validate_args=False,
         )
     if family in _OPERATOR_FAMILIES:
         return _build_operator_value(

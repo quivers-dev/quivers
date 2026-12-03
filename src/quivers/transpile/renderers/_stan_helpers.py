@@ -124,6 +124,20 @@ def _render(ctx, expr: LetExprNode) -> tuple[str, str]:
     if isinstance(expr, LetExprUnaryOp):
         return _emit_prefix(ctx, expr)
     if isinstance(expr, LetExprCall):
+        if expr.func == "logsumexp" and len(expr.args) == 1:
+            operand = expr.args[0]
+            rank = _rank(ctx, operand)
+            if rank == 0:
+                return _render(ctx, operand)
+            if rank > 1:
+                raise UnsupportedConstruct(
+                    "qvr-stan",
+                    [
+                        "let-expr:axis-reduction:stan: logsumexp reduces the "
+                        "last axis and requires one row at a time"
+                    ],
+                )
+            return _emit_function_expression(ctx, "log_sum_exp", expr.args)
         # `sum(<a> * <b>)` over two vector operands maps cleanly to
         # Stan's `dot_product(<a>, <b>)`; emitting it as
         # `sum(a * b)` makes stanc reject `vector * vector` (Stan

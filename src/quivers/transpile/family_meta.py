@@ -508,12 +508,9 @@ FAMILY_META: dict[str, FamilyMeta] = {
         qvr_name="TruncatedNormal",
         distribution_class=_TruncatedNormal,
         quivers_class=ConditionalTruncatedNormal,
-        # Stan / BUGS / JAGS use truncation-suffix syntax on the
-        # sampling statement (`theta ~ normal(loc, scale) T[low, high]`
-        # for Stan; `I(low, high)` for BUGS; `T(low, high)` for JAGS).
-        # The `target_name` is the underlying base family; the per-
-        # renderer sample path detects `family == "TruncatedNormal"`
-        # and emits the suffix after the family call.
+        # BUGS / JAGS use truncation-suffix syntax for the base
+        # family. Stan uses a helper for the supported and normalized
+        # density on both ordinary and marginalized observations.
         #
         # Gen.jl has no built-in `truncated_normal`. The renderer
         # grafts a `Gen.Distribution` subclass plus a callable instance
