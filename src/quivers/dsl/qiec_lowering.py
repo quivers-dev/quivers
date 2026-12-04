@@ -114,7 +114,7 @@ from quivers.dsl._deduction_outcomes import (
 )
 from quivers.dsl.structural_elaboration import _StructuralElaboration
 from quivers.dsl.patterns.elaboration import _PatternElaboration
-from quivers.dsl.patterns.unification import StaticInference, unsolved
+from quivers.dsl.patterns.unification import _StaticInference, unsolved
 from quivers.dsl._axis_elaboration import _AxisElaboration
 from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl._hole_elaboration import _HoleElaboration, qualify_holes
@@ -8001,7 +8001,7 @@ class _Elaborator(
         evidence: tuple[tuple[StaticArgument, StaticArgument], ...] = (),
     ) -> tuple[StaticArgument, ...]:
         """Infer an application from its expected result and operands."""
-        inference = StaticInference(telescope)
+        inference = _StaticInference(telescope)
 
         def constrain(pattern: StaticArgument, actual: StaticArgument) -> None:
             wanted = inference.instantiate(pattern)

@@ -64,7 +64,7 @@ from quivers.cli.migrations import named_law_values_to_model_binds as _hop_model
 from quivers.cli.migrations import v0_71_0_to_named_law_values as _hop_law_values
 from quivers.cli.migrations import weighted_total_long_to_head as _hop_weighted_total
 from quivers.cli.migrations import v0_72_0_to_v0_73_0 as _hop_release
-from quivers.cli.migrations import v0_74_0_to_v0_75_0 as _hop_74_75
+from quivers.cli.migrations import _v0_74_0_to_v0_75_0 as _hop_74_75
 from quivers.cli.migrations._common import MigrationError
 from quivers._grammar_manifest import SCHEMA_COMMITS, revisions_are_identical
 from quivers.cli.migrations._vcs import (

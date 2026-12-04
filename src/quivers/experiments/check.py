@@ -31,7 +31,7 @@ import didactic.api as dx
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.experiments.data import check_pin, file_digest, render_pin
 from quivers.experiments.errors import ExperimentError
-from quivers.experiments.lockfile import resolve_pin, update_command
+from quivers.experiments._lockfile import resolve_pin, update_command
 from quivers.experiments.plan import ExperimentPlan, declared_experiments
 from quivers.experiments.runner import PointRun
 from quivers.qiec.serialization import JsonValue

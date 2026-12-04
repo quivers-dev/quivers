@@ -34,7 +34,7 @@ Quick start
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 import didactic.api as dx
 
@@ -152,9 +152,7 @@ from quivers.dsl.qiec_lowering import (
 )
 from quivers.family_catalog import FamilyCatalog
 from quivers.program import Program
-
-if TYPE_CHECKING:
-    from quivers.stochastic.agenda import DeductionSystem
+from quivers.stochastic.agenda import DeductionSystem
 
 
 def _refuse_unfilled(flat: FlatProgram, file_path: str) -> None:

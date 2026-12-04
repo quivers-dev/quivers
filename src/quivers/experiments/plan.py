@@ -64,7 +64,7 @@ from quivers.dsl.modules import (
 from quivers.dsl.parser import parse
 from quivers.experiments.data import data_reader_key
 from quivers.experiments.errors import ExperimentError
-from quivers.experiments.lockfile import resolve_pin, write_lock
+from quivers.experiments._lockfile import resolve_pin, write_lock
 from quivers.experiments.methods import (
     ExperimentMethod,
     MethodKind,

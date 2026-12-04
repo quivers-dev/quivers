@@ -38,7 +38,7 @@ from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.diagnostics.convergence import summary
 from quivers.experiments.data import read_pinned
 from quivers.experiments.errors import ExperimentError
-from quivers.experiments.lockfile import update_command
+from quivers.experiments._lockfile import update_command
 from quivers.experiments.methods import experiment_method
 from quivers.experiments.plan import ExperimentPlan, ExperimentPoint
 from quivers.incremental.engine import engine_identity

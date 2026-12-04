@@ -23,7 +23,7 @@ from quivers.dsl.modules import FileSystemLoader, ModuleError, parse_module_path
 from quivers.dsl.parser import ParseError
 from quivers.experiments.check import check_experiment, write_reference
 from quivers.experiments.errors import ExperimentError
-from quivers.experiments.lockfile import write_lock
+from quivers.experiments._lockfile import write_lock
 from quivers.experiments.plan import (
     ExperimentPlan,
     declared_experiments,

@@ -45,7 +45,7 @@ type Solution = dict[str, StaticArgument]
 """Metavariable names and the static terms they are solved to."""
 
 
-class StaticInference:
+class _StaticInference:
     """An application of a telescope whose static arguments are inferred."""
 
     def __init__(self, telescope: Telescope) -> None:
@@ -323,7 +323,6 @@ def _unify_shift(
 __all__ = [
     "META",
     "Solution",
-    "StaticInference",
     "apply",
     "metavariables",
     "unify",
