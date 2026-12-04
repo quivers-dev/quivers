@@ -2,12 +2,6 @@
 
 Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
-
-### Changed
-
-- **Documentation readability.** Reworked explanations across the site to put conditions, mechanisms, and results where readers need them. Shortened repetitive introductions and recaps in guides, references, tutorials, and examples.
-
 ## [0.75.0] - 2026-12-04
 
 ### Added
@@ -16,6 +10,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - **Inline deduction guards.** Write `when CONDITION` after a rule's conclusion. Guards in deduction signatures carry over to extensions. Reindexed interpretations can select named polymorphic lexical entries and rule schemata.
 - **Experiment input locks.** Declare data and reference files by path. Run `qvr experiment lock FILE:NAME` to record their digests and pass `--locked` to require pins.
 - **Standalone deduction loading.** Load a named deduction with `quivers.dsl.load_deduction`. Pass input-specific facts as weighted `extra_axioms`.
+
+### Changed
+
+- **Documentation readability.** Reworked explanations across the site to put conditions, mechanisms, and results where readers need them. Shortened repetitive introductions and recaps in guides, references, tutorials, and examples.
 
 ### Fixed
 
