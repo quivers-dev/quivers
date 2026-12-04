@@ -102,7 +102,7 @@ export program bias : Flip -> Flip
 
 experiment posterior
     program bias
-    data y <- "flips.json" @blake3:cdad2a7b793c34d762026e2399b1f27ba6b2d8c386e7f52448770c57a24ede54
+    data y <- "flips.json"
     infer nuts(warmup = 300, draws = 500, chains = 2)
     seed 0
 ```
@@ -116,21 +116,9 @@ The flips are independent conditional on the bias. Since `y` is free in the
 program, the run binds it as a
 [data input](../reference/qvr/probabilistic-programs.md#host-data).
 
-The `experiment` binds the program to its data, its inference method, and its seed. It is a
-checked declaration of the module, so every run it describes has a content hash, and every
-number a run reports traces to the exact program, data, and configuration behind it
-([Experiments](../reference/qvr/experiments.md)). The `data` clause pins the
-[BLAKE3](https://github.com/BLAKE3-team/BLAKE3-specs) hash of its file, so the experiment's hash
-covers the data without reading them. Write the clause without the pin first, and `qvr` refuses
-it with the pin to write:
-
-```text
-error[experiment-data-pin]: coins/model.qvr:15:4: data y is not pinned, so the experiment's hash would not cover its content; write @blake3:cdad2a7b793c34d762026e2399b1f27ba6b2d8c386e7f52448770c57a24ede54 after the path
-```
-
-A file whose content later changes is refused the same way, naming the hash it has.
-`nuts(...)` fits the posterior with the No-U-Turn Sampler (NUTS) [@hoffman2014nuts], here two
-chains of 500 draws each after 300 steps of adaptation.
+The experiment reads `y` from `flips.json`, relative to `coins/model.qvr`. The
+No-U-Turn Sampler (NUTS) [@hoffman2014nuts] runs two chains, each with 300 adaptation
+steps and 500 retained draws. [Experiments](../reference/qvr/experiments.md)
 
 ## 5. Check, lock, and test
 
@@ -160,18 +148,23 @@ ok    coins/prior.qvr:15 test 'seven heads in ten flips'
 1 passed (0 cached), 0 failed, 0 errors, 0 modules failed to load
 ```
 
-A test passes once per content: its pass is cached under the hashes of the test and of the code
-it tests, so a second `qvr test .` reports it as cached until either changes.
+`qvr test .` reuses a passing result until the test or the code it checks changes.
+
+Record the experiment's data digest in `qvr.experiments.lock`.
+
+```bash
+qvr experiment lock coins/model.qvr:posterior
+```
 
 ## 6. Run the experiment
 
 ```bash
-qvr experiment run coins/model.qvr:posterior
+qvr experiment run coins/model.qvr:posterior --locked
 ```
 
 ```text
-experiment posterior 2452716be987…
-point 8790087e8074…: computed
+experiment posterior 062b615d2188…
+point 1680ce65c1d0…: computed
     p: mean 0.6563 sd 0.1191
 ```
 
@@ -182,19 +175,17 @@ checked, $9/14 \approx 0.643$, and its standard deviation lies near the exact on
 $\sqrt{9 \cdot 5 / (14^2 \cdot 15)} \approx 0.124$. `coins/model.qvr:posterior` names the
 module file and, after the colon, the experiment.
 
-The run is stored under its hash in the package's cache, `.qvr/cache`. Running the experiment
-again reads the stored record instead of sampling:
+Run the same command again to read the stored record from `.qvr/cache`.
 
 ```text
-experiment posterior 2452716be987…
-point 8790087e8074…: stored
+experiment posterior 062b615d2188…
+point 1680ce65c1d0…: stored
     p: mean 0.6563 sd 0.1191
 ```
 
-Editing the program, the prior module it imports, the data, or the experiment's clauses changes
-the hash, and the next run computes the posterior again. `qvr experiment hash` prints the hashes
-without running anything, and `qvr experiment export` writes the runs with an account of their
-provenance ([Experiments](../reference/qvr/experiments.md#running)).
+Quivers checks the data digest even when it reads a cached result. After changing
+`flips.json`, run `qvr experiment lock coins/model.qvr:posterior --update` to accept the
+new file. The next run fits the posterior with those data.
 
 ## Next
 
