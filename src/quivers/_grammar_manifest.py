@@ -162,11 +162,17 @@ GRAMMAR_ASSETS: dict[str, GrammarAsset] = {
         parser_c_sha256="93f8d4c4812bbf4457675ceba9d170b868065cb14185bb4a46c775a05d4a169e",
         compiled_inputs_sha256="d30b8c4a62ef77ba6269c603018a50bc12980fd222905bc4102655f5f5a500e7",
     ),
+    "v0.75.0": GrammarAsset(
+        grammar_json_sha256="08c2adb6936baeccd6ba048171052b7b653195867882521e533c476d504f463a",
+        node_types_sha256="b4f2e51ce22af83d7ee8681b1353bb204db3f4e4ccd55b8f57a302d2d19aa36b",
+        parser_c_sha256="2d0bc697a75f483db898c4816ca4e316971179e3aebfeb97ec8ede00e1f25f77",
+        compiled_inputs_sha256="53a183194ef2887d7fa42fa500aa2e4762a86da5cbd0d6eed7978b978acda1dd",
+    ),
     "HEAD": GrammarAsset(
-        grammar_json_sha256="5619f30a70861659d90f607f5a939ec922f60ecc2d6a2d67dd5b4783e935d3be",
-        node_types_sha256="2396aee8fb9880baf83f511e2fb8c0294280641ee45edca160bee8cdc8597e65",
-        parser_c_sha256="93f8d4c4812bbf4457675ceba9d170b868065cb14185bb4a46c775a05d4a169e",
-        compiled_inputs_sha256="d30b8c4a62ef77ba6269c603018a50bc12980fd222905bc4102655f5f5a500e7",
+        grammar_json_sha256="08c2adb6936baeccd6ba048171052b7b653195867882521e533c476d504f463a",
+        node_types_sha256="b4f2e51ce22af83d7ee8681b1353bb204db3f4e4ccd55b8f57a302d2d19aa36b",
+        parser_c_sha256="2d0bc697a75f483db898c4816ca4e316971179e3aebfeb97ec8ede00e1f25f77",
+        compiled_inputs_sha256="53a183194ef2887d7fa42fa500aa2e4762a86da5cbd0d6eed7978b978acda1dd",
     ),
 }
 
@@ -203,6 +209,7 @@ REVISION_SNAPSHOTS: dict[str, str] = {
     "v0.72.0": "v0.72.0",
     "v0.73.0": "v0.73.0",
     "v0.74.0": "v0.73.0",
+    "v0.75.0": "v0.75.0",
     "HEAD": "HEAD",
 }
 
@@ -239,7 +246,8 @@ SCHEMA_COMMITS: dict[str, str] = {
     "v0.72.0": "cc279318096d3438f001eac32796de7ee48f84dda8ca088ebe5119dcc0a26dc4",
     "v0.73.0": "5ddedc11e69e44da697f01cbdb490597fc0fdb0bd58343322489fbd8d50f002d",
     "v0.74.0": "5ddedc11e69e44da697f01cbdb490597fc0fdb0bd58343322489fbd8d50f002d",
-    "HEAD": "5ddedc11e69e44da697f01cbdb490597fc0fdb0bd58343322489fbd8d50f002d",
+    "v0.75.0": "a98a1ce1ce32cf7abdddf9eda7f36b78f57466004fb09f35c2c3a8352fa9545f",
+    "HEAD": "a98a1ce1ce32cf7abdddf9eda7f36b78f57466004fb09f35c2c3a8352fa9545f",
 }
 
 
