@@ -1,6 +1,6 @@
 # Project store
 
-The persistent, size-limited, content-addressed directory every cache of a project lives in,
-managed from the command line by [`qvr cache`](../cli.md#qvr-cache).
+Caches for one project share a size-limited directory of artifacts addressed by content hash.
+Inspect or manage the directory with [`qvr cache`](../cli.md#qvr-cache).
 
 ::: quivers.incremental.store

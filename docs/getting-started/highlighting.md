@@ -1,6 +1,7 @@
 # Editor support and syntax highlighting
 
-Each tool that reads `.qvr` files highlights them with one of these engines:
+The source viewer determines which engine highlights your `.qvr` file. The table
+lists the engines and where they are distributed.
 
 | Consumer | Engine | Comes from |
 |---|---|---|

@@ -1,9 +1,10 @@
 # Family spelling
 
-`spell_distribution` writes a [Quivers Indexed Effect Core](../qiec/index.md) (QIEC) distribution construction in a dynamic target's own
-[distribution constructors](../../semantics/transpile-architecture.md#7-adding-a-new-family) and
-expression syntax, for a family and parameters already identified. A correct spelling is one part
-of a correct translation, and the support, normalization, and parameter conventions must also
-[agree](../../semantics/transpile-correctness/index.md#2-correctness-criterion).
+Given the family and arguments of a [Quivers Indexed Effect Core](../qiec/index.md) (QIEC)
+distribution, `spell_distribution` writes the corresponding
+[constructor and expressions](../../semantics/transpile-architecture.md#7-adding-a-new-family)
+for a dynamic target. Check that the
+[translation agrees](../../semantics/transpile-correctness/index.md#2-correctness-criterion) on
+support, normalization, and parameter conventions as well as syntax.
 
 ::: quivers.transpile.family_spelling

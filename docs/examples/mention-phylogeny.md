@@ -2,12 +2,12 @@
 
 ## Overview
 
-An entity may be mentioned under several names. Conversely, two observed
-mentions with the same name may have different referents. In a mention
-phylogeny, each mention either starts an entity or copies an earlier mention
-from a latent ordering, with a stochastic edit channel relating the two
-names. We use observed contexts and a single entity type in this example.
-[Andrews, Eisner, and Dredze (2014), §§3–5](https://aclanthology.org/P14-1073/)
+When two mentions use the same name they may still refer to different
+entities. A mention phylogeny distinguishes this ambiguity from name variation
+within an entity. Each mention starts a new entity or copies an earlier
+mention in a latent ordering. In the latter case a stochastic edit channel
+relates the names. The example conditions on the observed contexts and uses
+a single entity type. [Andrews, Eisner, and Dredze (2014), §§3–5](https://aclanthology.org/P14-1073/)
 
 ## QVR source
 

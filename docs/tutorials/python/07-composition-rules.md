@@ -1,6 +1,17 @@
 # 7. Composition rules beyond algebras
 
-`f >> g` needs two operations on weights: a product $\otimes$ (the method `tensor_op`) that combines the entries along a path, and a sum $\oplus$ (the method `join`) that reduces the shared axis. A [`CompositionRule`](../../api/core/algebras.md) is any such pair. The laws the pair satisfies decide which rewrites of a composite keep its value: associativity allows replacing `(f >> g) >> h` by `f >> (g >> h)`, and an identity allows inserting an identity morphism. When $\otimes$ and $\oplus$ form a [semiring](https://en.wikipedia.org/wiki/Semiring), the matrix product they define is associative and the identity matrix is its unit [@mohri2002semiring]. Without those laws a rewrite can change the result, as [chapter 1](01-first-quiver.md#composition) showed for `PRODUCT_FUZZY`. A rule's class records which laws it claims, and [`EinsumWiring`](../../api/core/wiring.md) computes contractions of more than two tensors.
+A [`CompositionRule`](../../api/core/algebras.md) tells `f >> g` how to
+combine weights along a path and reduce the shared axis. The methods are
+`tensor_op` for the product $\otimes$ and `join` for the sum $\oplus$.
+The rule's class records which laws these operations claim.
+
+Associativity permits regrouping `(f >> g) >> h` as `f >> (g >> h)`,
+and a unit allows insertion of an identity. A
+[semiring](https://en.wikipedia.org/wiki/Semiring) gives both laws for the
+matrix product [@mohri2002semiring]. With `PRODUCT_FUZZY`, regrouping can
+change the value, as [chapter 1](01-first-quiver.md#composition) shows.
+[`EinsumWiring`](../../api/core/wiring.md) generalizes the contraction
+to more than two tensors.
 
 ## The hierarchy
 

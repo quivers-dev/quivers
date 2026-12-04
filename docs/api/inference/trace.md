@@ -1,11 +1,11 @@
 # Trace
 
-An [execution trace](../../guides/inference-foundations.md#trace-and-sample-sites) records the
-random choices of [one run](../../tutorials/python/05-variational-inference.md#tracing-the-model) of
-a program, with the value and log density of each site [@wingate2011lightweight]. The sum of those
-log densities is the run's log joint density, which inference uses to weight, optimize, or accept
-proposed latent values. `trace(program, x, observations)` stacks a `TraceHandler` and runs the
-program.
+Call `trace(program, x, observations)` to install a `TraceHandler` and execute the program. The
+resulting [execution trace](../../guides/inference-foundations.md#trace-and-sample-sites)
+records the value and log density of every random choice in
+[that run](../../tutorials/python/05-variational-inference.md#tracing-the-model)
+[@wingate2011lightweight]. The sum of the site log densities gives the log joint used to weight,
+optimize, or accept proposed latent values.
 
 ::: quivers.inference.trace
 

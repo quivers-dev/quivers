@@ -1,16 +1,17 @@
 # Weighted deduction
 
-A `deduction` declaration denotes a weighted deduction system: a set of items, inference rules
-over them, a [semiring](https://en.wikipedia.org/wiki/Semiring) of weights, the axioms an input gives, and the goal items
-[@shieber1995principles; @goodman1999semiring; @nederhof2003weighted]. Its denotation is a
-function from inputs to weights: the chart assigns each item the $\oplus$-sum, over its
-derivations, of the $\otimes$-product of the weights each derivation uses, and the value is the
-sum of the chart over the goal items. The [Weighted deduction systems guide](../guides/deduction.md)
-shows the declarations in use. The same form expresses parsers, proof search, Datalog programs,
-and graph algorithms, which differ in their items, rules, and semiring.
-A deduction composed from signatures, lexicon modules, and rule schemata denotes the ordinary
-deduction its parts compose into ([Composable deductions](composable-deductions.md)), so
-everything on this page applies to it unchanged.
+A `deduction` declares items and inference rules, a
+[semiring](https://en.wikipedia.org/wiki/Semiring), axioms determined by the input,
+and a set of goal items [@shieber1995principles; @goodman1999semiring; @nederhof2003weighted].
+The chart gives an item the $\oplus$-sum of its derivation weights, with each
+weight computed by taking the $\otimes$-product along its derivation.
+Summing the goal entries gives the deduction's value for that input.
+
+Parsers, proof search, Datalog programs, and graph algorithms use the same form,
+with different items, rules, and semirings. A deduction assembled from signatures,
+lexicon modules, and rule schemata denotes the ordinary deduction obtained by
+[composing its parts](composable-deductions.md). The
+[weighted deduction guide](../guides/deduction.md) works through examples.
 
 A *chart* is the table of items proved so far and their weights, and an *agenda* is the queue of
 items still to be processed [@eisner2005compiling]. A chart lets a derivation reuse an item
@@ -907,16 +908,15 @@ the shared tape with `keep_shared=true`. Operands may refer to
 other relation declarations. Forward references are allowed when
 their dependency graph is acyclic.
 
-A `string_graph` declares nominal variables and ordered occurrences
-of sparse factors. A variable can supply a fixed word, including the
-empty word. Each factor names a primitive or derived relation and lists
+A `string_graph` declares nominal variables and orders its sparse factor
+occurrences. A variable can hold a fixed word, including the empty
+word. Each factor names a primitive or derived relation and lists
 one distinct variable per tape. A typed score binding can name this
 graph as the operand of a tree query.
 
-A typed score binding may name the authored relation it uses.
-Its identity then binds the ordered topology, scalar algebra, and
-weight identities. The host supplies the observation and a checked
-binding of those parameters. Path entropy and additive expected loss
+When a typed score binding names an authored relation, its identity fixes
+the ordered topology, scalar algebra, and weight identities. The host
+passes the observation and binds those parameters under checking. Path entropy and additive expected loss
 are taken under the normalized distribution over accepting paths
 when that distribution has positive finite mass.
 

@@ -1,10 +1,10 @@
 # Execution and tooling
 
-Every executable QVR declaration is run through one interface. The command line, the
-[REPL](../../guides/repl-and-lsp.md#the-repl) with its terminal interface (TUI), and the Python
-API all list the checked entry points, validate static and value arguments, attach runtime
-providers, run the reference machine, and return stable `qiec-run-*` diagnostics. The *reference
-machine* is the library's interpreter for QIEC, the Quivers Indexed Effect Core
+The command line, the [REPL](../../guides/repl-and-lsp.md#the-repl) with its terminal interface
+(TUI), and the Python API share an execution interface. Each can list checked entry points and
+run them with a set of static arguments, value arguments, and runtime providers. The
+*reference machine* interprets the Quivers Indexed Effect Core (QIEC), and execution failures
+use stable `qiec-run-*` diagnostics
 ([reference machine](../../developer/qiec.md#reference-evaluator)).
 
 ## Check before you run

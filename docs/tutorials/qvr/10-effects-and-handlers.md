@@ -1,12 +1,22 @@
 # 10. Effects and handlers
 
-An [algebraic effect](https://en.wikipedia.org/wiki/Effect_system) is an operation that a computation requests without saying how it is carried out, and a *handler* is the code that answers the request and resumes the computation [@plotkin2003algebraic; @plotkin2009handlers; @bauer2015programming]. Pyro builds its inference on the same separation: one model, run under different handlers, draws a fresh value, conditions on an observation, or replays a recorded value ([Pyro's effect handlers](https://pyro.ai/examples/effect_handlers.html)) [@pyroEffects]. Declare an operation `shrink`, which asks for an adjusted value, and give it an interpretation with a handler.
+When a computation performs `robust.shrink(8.0)`, it leaves the
+requested adjustment to a handler. The rest of the computation is
+its [continuation](https://en.wikipedia.org/wiki/Continuation).
+If the handler calls `resume(4.0)`, the continuation receives
+`4.0` as the value of `perform`. This separation between request
+and interpretation gives
+[algebraic effects](https://en.wikipedia.org/wiki/Effect_system)
+[@plotkin2003algebraic; @plotkin2009handlers; @bauer2015programming].
+For instance, [Pyro's effect handlers](https://pyro.ai/examples/effect_handlers.html)
+can implement drawing, conditioning, or replaying a random value in
+the same model [@pyroEffects].
 
-When a computation runs `perform robust.shrink(8.0)`, it pauses. The rest of the computation, waiting for the answer, is the [continuation](https://en.wikipedia.org/wiki/Continuation). A handler that answers `resume(4.0)` passes `4.0` to the continuation as the result of `perform`. QVR uses three notions:
-
-- An *effect* (interface) lists operations and their types.
-- An *effect instance* is one named occurrence of an effect, so two instances of one interface can be handled differently.
-- An *effect row* lists the instances a computation may still perform. Handling an instance completely removes it from the row.
+- An *effect* declares operations and their types.
+- An *effect instance* names a particular use of that interface, so
+  two instances may have different handlers.
+- An *effect row* lists the instances a computation may perform.
+  Handling an instance completely removes it from the row.
 
 ## 1. Declare the request
 

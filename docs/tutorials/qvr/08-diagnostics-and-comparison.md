@@ -1,6 +1,11 @@
 # 8. Diagnostics and model comparison
 
-Three checks follow a fit: whether the MCMC chains converged, whether data replicated from the fitted model resemble the observed data (a posterior predictive check), and how the model's predictive accuracy compares with another model's (leave-one-out cross-validation). [`quivers.diagnostics`](../../api/diagnostics/index.md) runs all three through [ArviZ](https://python.arviz.org/). Apply them to the regression of [chapter 1](01-first-model.md), fitted with the No-U-Turn Sampler (NUTS).
+After fitting the regression from [chapter 1](01-first-model.md) with the
+No-U-Turn Sampler (NUTS), we first check whether its chains converged.
+We then compare replicated data with the observations in a posterior
+predictive check and compare models by leave-one-out predictive accuracy.
+[`quivers.diagnostics`](../../api/diagnostics/index.md) runs these checks
+through [ArviZ](https://python.arviz.org/).
 
 ## The DataTree bridge
 

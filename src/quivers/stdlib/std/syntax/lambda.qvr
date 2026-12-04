@@ -1,16 +1,15 @@
 # The simply typed lambda calculus with products and a
 # [monad](https://en.wikipedia.org/wiki/Monad_(functional_programming)).
 #
-# `Lambda` is a syntax with binding: its terms are stored with
-# [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index), so alpha-equivalent terms are one value, and its declaration
+# `Lambda` represents binders by
+# [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index), so
+# alpha-equivalent terms have the same representation. The declaration
 # generates substitution, shifting, equality, hashing, and printing for
-# each sort (`Lambda.Term.subst.Term`, `Lambda.Term.eq`, ...). Its
-# equations orient the computation rules of the calculus: beta for
-# functions, the projections of pairs, and the three monad laws for
-# `Return` and `Bind`; they compile to the normalizer
-# `Lambda.Term.normalize`. Types are a sort of the same syntax, so a
-# judgment over the calculus (std.syntax.types) relates terms and types of
-# one language.
+# each sort, including `Lambda.Term.subst.Term` and `Lambda.Term.eq`.
+# `Lambda.Term.normalize` applies the oriented equations for beta reduction,
+# pair projections, and the monad laws for `Return` and `Bind`. Since types
+# are a sort of the same syntax, std.syntax.types can relate terms and types
+# in one judgment.
 #
 # `LambdaNotation` writes terms as on paper: `λx. f x`, `⟨a, b⟩`, `π₁ p`,
 # `η a` for `Return(a)`, and `m >>= λx. n` for `Bind(m, x. n)`.

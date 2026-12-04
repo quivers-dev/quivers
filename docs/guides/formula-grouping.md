@@ -1,19 +1,19 @@
 # Grouping terms
 
-A group-level term `(lhs | group)` gives each level of a grouping factor its
-own coefficients for the columns of `lhs`. The coefficients of one block share
-a [multivariate normal distribution](https://en.wikipedia.org/wiki/Multivariate_normal_distribution)
-with a standard deviation per coefficient and, for more than one coefficient,
-an LKJ correlation matrix [@burkner2017brms]. This guide covers brms's syntax
-for the right side of the bar: `gr()`, interactions and nesting of grouping
-factors, and multi-membership terms. The
-[formula guide](analysis-data-and-formulas.md#correlated-group-effects)
-covers the left side, double bars, and shared identifiers.
+In `(lhs | group)`, each level of `group` has a coefficient for every column of `lhs`. The
+coefficients in a block come from a
+[multivariate normal distribution](https://en.wikipedia.org/wiki/Multivariate_normal_distribution),
+with one standard deviation per coefficient and an LKJ correlation matrix when the block has
+multiple coefficients [@burkner2017brms]. To specify which levels share a block, use `gr()`,
+interactions, nesting, or a multi-membership term on the right side of the bar. The
+[formula guide](analysis-data-and-formulas.md#correlated-group-effects) explains the left side,
+double bars, and shared identifiers.
 
 ## Options of `gr()`
 
-`gr(g, cor, id, cov, by, dist, pw)` names the grouping factor `g` together
-with options of its block. `(lhs | gr(g))` is `(lhs | g)`.
+Replace the factor name in `(lhs | g)` with `gr(g, cor, id, cov, by, dist, pw)` to set options
+of its coefficient block. With every option omitted, `(lhs | gr(g))` and `(lhs | g)` are
+equivalent.
 
 | Option | Meaning | Bar notation |
 |---|---|---|
@@ -36,14 +36,11 @@ every term of the factor one covariance. The fit retains
 the covariance, so new levels covered by `M` are predicted from their
 conditional distribution given the fitted levels.
 
-Correlated coefficients of a factor with a known covariance have the
-[Kronecker product](https://en.wikipedia.org/wiki/Kronecker_product)
-covariance of `M` and the coefficient covariance, for every positive
-definite `M`. brms computes them with a loop that skips the entries of $L$
-that are not above $10^{-10}$, so its coefficients have that covariance only
-when $L$ has no negative entry. The two models agree for such an `M` and
-for a single or independent coefficients, and they differ deliberately
-otherwise.
+For positive definite `M`, the Quivers model gives correlated coefficients a
+[Kronecker product](https://en.wikipedia.org/wiki/Kronecker_product) covariance with factors `M`
+and the coefficient covariance. In brms, the loop skips entries of $L$ at most $10^{-10}$, so
+this covariance holds there only when $L$ has no negative entry. The models agree in that case
+and in the single-coefficient or independent-coefficients cases.
 
 `gr(g, by = f)` gives every level of the factor `f` its own standard
 deviation for each coefficient and, in a correlated block, its own LKJ

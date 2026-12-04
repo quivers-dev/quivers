@@ -2,7 +2,17 @@
 
 ## Overview
 
-A parametric [survival regression](https://en.wikipedia.org/wiki/Survival_analysis) with a [Weibull](https://en.wikipedia.org/wiki/Weibull_distribution) baseline hazard and right-censored follow-up [@klein2003survival]. Each item carries a covariate `x_i`, an observed time `t_i`, and an event indicator. The covariate multiplies the hazard by `exp(alpha + beta * x_i)`, the [proportional-hazards](https://en.wikipedia.org/wiki/Proportional_hazards_model) form, and the shape `k` governs whether the hazard decreases (k < 1), stays constant (k = 1, exponential), or increases (k > 1) with elapsed time. Rows whose event was observed contribute the Weibull density. Censored rows contribute the probability of surviving past the end of follow-up.
+Each item in this right-censored
+[survival regression](https://en.wikipedia.org/wiki/Survival_analysis)
+has a covariate `x_i`, a follow-up time `t_i`, and an event indicator
+[@klein2003survival]. An observed event contributes the
+[Weibull](https://en.wikipedia.org/wiki/Weibull_distribution) density.
+A censored row contributes the probability of surviving past its follow-up.
+
+The [proportional-hazards](https://en.wikipedia.org/wiki/Proportional_hazards_model)
+multiplier is `exp(alpha + beta * x_i)`. The Weibull baseline decreases
+over time when `k < 1`, is constant when `k = 1` (the exponential case),
+and increases when `k > 1`.
 
 ## QVR source
 

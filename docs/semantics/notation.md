@@ -1,11 +1,14 @@
 # Notation and quotation
 
-This page states how a quotation is read, what term it means, how terms print, and how notations
-are scoped. The surface is in the [notation reference](../reference/qvr/notation.md). The grammar
-is fixed: tree-sitter reads a quotation as a token tree (names, literals, symbol runs,
-antiquotations, and bracketed groups), and the front end gives it structure against the notations
-active where it stands, as [Honu](https://doi.org/10.1145/2371401.2371420) and
-[Rhombus](https://doi.org/10.1145/3622818) enforest shrubbery. No program regenerates the parser.
+Tree-sitter reads a quotation as a token tree of names, literals, symbol runs,
+antiquotations, and bracketed groups. The front end reads that tree against the
+notations in scope, as [Honu](https://doi.org/10.1145/2371401.2371420) and
+[Rhombus](https://doi.org/10.1145/3622818) enforest shrubbery. The parser's grammar
+is fixed.
+
+The active notations determine both the term a quotation denotes and how the term
+prints. The [notation reference](../reference/qvr/notation.md) gives the declarations
+that make a notation available in a scope.
 
 ## 1. Productions
 

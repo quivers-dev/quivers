@@ -1,12 +1,10 @@
 # Bind data and fit a QVR model
 
-A model has one input contract: the external symbols and types inferred by the
-Quivers Indexed Effect Core (QIEC). The Python interface uses this contract to
-(i) infer finite dimensions from given values; (ii) validate the binding; and
-(iii) distinguish observations from covariates when predicting.
-
-The following sections declare a model, inspect and bind its inputs, fit it with
-reusable components, and explain the limits of dimension inference.
+The Quivers Indexed Effect Core (QIEC) determines a model's external names and their
+types. When you bind a model from Python, that contract determines which finite
+dimensions can be inferred from the data and whether the bindings are valid.
+It also separates observations from covariates, which determines what you must
+pass when predicting.
 
 ## Declare external values when useful
 
@@ -51,11 +49,11 @@ The dependency of both tensor types on `Row` states that their lengths must
 agree. Inference of an omitted extent uses the given values as evidence;
 it does not turn the extent into a latent variable or a runtime array.
 
-If a count is instead a value read by the model, declare it in the runtime
-header, as `(count : Nat)`, and include it in the data mapping. Binding accepts
-nonnegative integers and retains the restriction in the checked contract.
-Static extents such as `[n : Nat]` belong to specialization rather than this
-runtime data mapping.
+Declare a count read at run time in the runtime header, as in `(count : Nat)`,
+and pass its value in the data mapping. Binding checks that the value is a
+nonnegative integer and records that requirement in the contract. Declare a
+static extent such as `[n : Nat]` in the static telescope, where it can
+specialize the program.
 
 ## Inspect and bind
 
@@ -283,15 +281,16 @@ assert units.row_units["y"].tolist() == [0, 1, 2]
 
 ### Reuse posterior analysis
 
-`fit.analysis(num_samples=100, seed=7)` retains constrained draws, raw pointwise
-likelihoods on the original binding, observed responses, and recorded sampler
-statistics in a `PosteriorAnalysis`. Formula fits expose the same method.
-Its `summary()`, `waic(var_name="y")`, `to_datatree(coords=..., dims=...)`, and
-`loo(var_name="y")` methods reuse retained tensors without replaying the model.
-Select `var_name` explicitly when the program has multiple response variables;
-the interface does not combine unrelated observation units. With
-`units="factors"`, the analysis holds one score per unit, so that `loo` and
-`waic` leave out one group of a grouped block at a time.
+`fit.analysis(num_samples=100, seed=7)` builds a `PosteriorAnalysis` from the
+original binding. It retains constrained draws, raw pointwise likelihoods,
+responses, and any recorded sampler statistics. Formula fits expose the same
+method.
+
+The `summary()`, `waic(var_name="y")`, `to_datatree(coords=..., dims=...)`,
+and `loo(var_name="y")` methods reuse these tensors without replaying the model.
+For a program with several responses, select `var_name` to identify the
+observation units to analyze. Use `units="factors"` for a grouped block so that
+`loo` and `waic` leave out one group at a time.
 
 Variational analysis draws from the guide once and reports uncertainty without
 MCMC convergence diagnostics. Recorded MCMC chains retain their diagnostics.

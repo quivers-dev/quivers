@@ -1,12 +1,14 @@
 # Holes, linking, and sites
 
-[Functors](signatures-and-functors.md) make every varying part an explicit parameter, and every
-module that depends on it must take it and pass it on. A *hole* makes the varying part a parameter
-of the whole package instead: the package's modules import it like any module, the package is
-checked once with the hole abstract, and *linking* fills it [@kilpatrick2014backpack;
-@yang2017backpack]. Sample sites and learned parameters, which modules and their instances
-multiply, are addressed by module paths and identified by content, so a stored run stays readable
-after a rename. The rules are in [the semantics of linking and sites](../../semantics/linking.md).
+A *hole* is a module parameter of an entire package. Other modules import it by name, and the
+checker verifies the package with the hole abstract. Linking fills the hole with a matching
+module [@kilpatrick2014backpack; @yang2017backpack]. With
+[functors](signatures-and-functors.md), each dependent module declares and passes along the
+parameters it needs.
+
+A module or functor instance can contribute its own sample sites and learned parameters.
+They are addressed by module paths and identified by content, which lets a stored run survive
+a rename. See [the semantics of linking and sites](../../semantics/linking.md) for these rules.
 
 ## Holes
 
@@ -82,8 +84,9 @@ every filling, and two modules with the same filling are one module, so each dis
 compiles once. The root keeps its bare names.
 
 A caller can link holes too: [`load_graph`][quivers.dsl.modules.load_graph] and the `interpret_*`
-entry points take `links={"Worlds": "worlds.boolean"}`, which a package manifest or an experiment
-supplies. Links from statements and from the caller are one set.
+entry points take `links={"Worlds": "worlds.boolean"}` from the package
+manifest or experiment. The linker combines caller links and link statements
+into one set.
 
 Modules with holes can be used as mixins. A module can provide definitions for
 other modules and import definitions that the package will link later.

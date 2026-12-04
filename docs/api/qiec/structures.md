@@ -1,8 +1,9 @@
 # Structure declarations
 
-The structure declarations of a checked module: the objects, programs, deductions, relations,
-losses, encoders, decoders, and every other declaration the compiled runtime reads beside the
-computations, each as a stable identity and a structure term. What the core records and checks
-is described in [the QIEC developer guide](../../developer/qiec.md#structure-declarations).
+The compiled runtime reads a checked module's structure declarations alongside its computations.
+Each participating object, program, deduction, relation, loss, encoder, or decoder has a stable
+identity and a structure term. The
+[QIEC developer guide](../../developer/qiec.md#structure-declarations) describes the recorded
+forms and the checks on them.
 
 ::: quivers.qiec.structures

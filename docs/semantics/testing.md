@@ -1,8 +1,9 @@
 # Tests and exact evaluation
 
-This page states what a `test`, `property`, or `example` declaration means, what an exact run of
-the reference machine computes, and what a mutation run establishes. The surface and the command
-line are in the [language reference](../reference/qvr/testing.md).
+The exact behavior of a `test`, `property`, or `example` is defined by its
+run on the reference machine. A mutation run asks what the same declaration
+detects when the program is changed. The [testing reference](../reference/qvr/testing.md)
+gives the source forms and commands.
 
 ## The exact number domain
 

@@ -1,9 +1,9 @@
 # Step resolution
 
-These functions resolve the distribution a
-[program step](../../reference/qvr/probabilistic-programs.md#step-reference) names, whether a
-declared morphism or an inline family call, and the inputs it needs
-([program elaboration](../../semantics/typing.md#8-program-elaboration)).
+When a [program step](../../reference/qvr/probabilistic-programs.md#step-reference) needs a
+distribution, its source can name a morphism or call a family inline. The resolver identifies
+that distribution and its inputs before
+[program elaboration](../../semantics/typing.md#8-program-elaboration) builds the step.
 
 !!! note "Internal module"
     This module is an implementation detail of the compiler and its

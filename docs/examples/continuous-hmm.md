@@ -2,7 +2,19 @@
 
 ## Overview
 
-A continuous state-space model is a hidden Markov model whose hidden state is a real vector: the state evolves by a Gaussian Markov chain and each observation is Gaussian given the state at its position. This source writes the two conditionals as Normal kernels with the default linear parameter source, so each maps its input affinely to both the mean and the log-scale of a diagonal Normal, and the noise of each step can depend on the state. A [`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence) whose cell draws the next state and scores that position's observation makes the whole state path the program's latent, one site per position. The examples compare the program's joint density on both execution paths and, at weights that make the model linear-Gaussian, compare the posterior mode of the state path against the Rauch-Tung-Striebel smoother [@rauch1965smoothing]. Two variational checks of the posterior failed and are reported below.
+The state of this hidden Markov model is a real vector. A Gaussian Markov
+chain governs the state path, and each observation is Gaussian conditional on
+the state at its position. The default linear parameter source gives an affine
+map from each kernel's input to the mean and log scale of its diagonal Normal.
+The innovation scale can thus vary with the state.
+
+At each position, a
+[`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence) cell draws the
+next state and scores the observation. The path has one latent site per position.
+The joint-density checks compare the two execution paths. With weights that
+reduce the model to a linear-Gaussian one, the Rauch–Tung–Striebel smoother
+gives a reference for the posterior mode [@rauch1965smoothing]. Two variational
+checks of the posterior failed, as reported below.
 
 ## QVR source
 

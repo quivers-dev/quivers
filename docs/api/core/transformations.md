@@ -1,11 +1,13 @@
 # Transformations
 
-A [transformation](../../guides/transformations.md#first-class-transformations) rewrites a morphism's
-entries into another `Algebra`. An entrywise map (`CarrierMap`), such as a logarithm, acts
-on each entry alone. A `MorphismTransformation`, such as softmax or L1 row normalization, reads a
-whole row. `compose_trans` builds sequences of both, and `Morphism.change_base` applies them. An
-entrywise map that preserves $\otimes$, $\oplus$, and their units commutes with composition, and
-then applying it is a [change of base](https://ncatlab.org/nlab/show/change+of+enriching+category)
+A [transformation](../../guides/transformations.md#first-class-transformations)
+changes the algebra in which a morphism's entries are interpreted. A `CarrierMap`
+acts on each entry by itself, as a logarithm does. A `MorphismTransformation`
+can depend on the other entries in a row, as softmax and L1 row normalization do.
+`compose_trans` sequences either kind, and `Morphism.change_base` applies the sequence.
+
+A map that preserves $\otimes$, $\oplus$, and their units commutes with composition.
+Applying such a map is a [change of base](https://ncatlab.org/nlab/show/change+of+enriching+category)
 [@kelly1982basic].
 
 [SupportMap][quivers.core.SupportMap] is an

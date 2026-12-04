@@ -1,8 +1,27 @@
 # 12. Tree autoencoders
 
-A tree autoencoder encodes a tree into a vector by combining the vectors of each node's children from the leaves up, and decodes a vector into a distribution over trees [@pollack1990recursive; @tai2015treelstm]. The encoder is a fold over the tree, a [catamorphism](https://en.wikipedia.org/wiki/Catamorphism) [@meijer1991functional]. The package `quivers.structural` implements them: the trees are terms of a typed signature with binders, and the loss is the negative log probability that the decoder assigns to the original term. Run that loss as a computation of the [Quivers Indexed Effect Core](../../reference/qvr/index.md) (QIEC), the typed core language of QVR, on the reference machine, the library's interpreter for QIEC ([chapter 9](09-indexed-data.md#4-run-the-summary)), and differentiate through it.
+The encoder in a tree autoencoder combines child vectors bottom-up
+and passes its result to a decoder that defines a distribution over
+trees [@pollack1990recursive; @tai2015treelstm]. The encoder is a fold
+called a [catamorphism](https://en.wikipedia.org/wiki/Catamorphism)
+[@meijer1991functional]. For terms with binders, `quivers.structural`
+implements the fold over the typed signature and scores the loss as
+the decoder's negative log probability of the original term.
 
-The gallery program [`term_autoencoder.qvr`](../../examples/source/term_autoencoder.qvr) declares a signature for [simply typed lambda terms](https://en.wikipedia.org/wiki/Simply_typed_lambda_calculus), an encoder `Enc`, a decoder `Dec`, and a loss `reconstruct`. Its elaboration to QIEC records which encoder and decoder each step calls and the types they accept, as `Compute` requests. The encoder and decoder themselves are PyTorch modules, which `Program.run` binds to those requests as *attachments*: values held only in the running Python process and never serialized with the module. The returned loss keeps its [autograd](https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html#computing-gradients) history [@pytorchAutogradTutorial], so `.backward()` reaches the parameters of both modules.
+[`term_autoencoder.qvr`](../../examples/source/term_autoencoder.qvr)
+declares a signature of
+[simply typed lambda terms](https://en.wikipedia.org/wiki/Simply_typed_lambda_calculus),
+an encoder `Enc`, a decoder `Dec`, and a loss `reconstruct`.
+Elaboration records calls to `Enc` and `Dec` with their types as
+`Compute` requests of the
+[Quivers Indexed Effect Core](../../reference/qvr/index.md) (QIEC).
+`Program.run` binds the requests to PyTorch modules on the reference
+machine ([chapter 9](09-indexed-data.md#4-run-the-summary)).
+These *attachments* stay in the running process and are not
+serialized. The returned loss retains its
+[autograd](https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html#computing-gradients)
+history, so `.backward()` reaches both modules' parameters
+[@pytorchAutogradTutorial].
 
 ## 1. Compile and inspect the entry points
 

@@ -1,14 +1,14 @@
 # Lexicons: polymorphic entries, lexical rules, and refinements
 
-A [deduction](../../guides/deduction.md#qvr-syntax)'s lexicon need not list every entry. A
-category set names a family of categories, a polymorphic entry ranges over one, its meaning can be
-synthesized from the semantic type of each category it takes, a template states the shape of a
-family of entries once, a lexical rule derives entries from entries, and a refinement adds features
-to the atoms of another deduction. Every one of these is expanded into ordinary atoms, rules, and
-entries before any engine reads the deduction
-([`quivers.dsl.lexical.expand_lexical`][quivers.dsl.lexical.expand_lexical]), so the reference
-machine, the compiled runtime, and every transpile target run the expanded deduction, and a
-refusal is reported at check time with code `qiec-lexicon`.
+A [deduction](../../guides/deduction.md#qvr-syntax)'s lexicon can describe an entry once for a
+family of categories. A category set names that family, and a polymorphic entry can derive
+its meaning from each category's semantic type. Templates describe families of entries,
+lexical rules derive entries from other entries, and refinements add features to another
+deduction's atoms.
+
+[`quivers.dsl.lexical.expand_lexical`][quivers.dsl.lexical.expand_lexical] turns these
+declarations into atoms, rules, and entries before the reference machine, compiled runtime,
+or transpiler reads the deduction. If expansion fails, the checker reports `qiec-lexicon`.
 
 | Form | Where | Meaning |
 | --- | --- | --- |

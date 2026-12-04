@@ -2,7 +2,10 @@
 
 ## Overview
 
-[Probabilistic PCA](https://en.wikipedia.org/wiki/Probabilistic_principal_component_analysis) (PPCA) [@tipping1999ppca] explains a $D$-dimensional observation by a $K$-dimensional latent code $z_i$, a loading matrix $W$, and one isotropic noise scale $\sigma$:
+[Probabilistic PCA](https://en.wikipedia.org/wiki/Probabilistic_principal_component_analysis)
+(PPCA) maps a $K$-dimensional latent code $z_i$ into the $D$-dimensional
+observation space through loadings $W$ [@tipping1999ppca]. A single
+isotropic residual scale $\sigma$ applies across observed coordinates.
 
 $$
 z_i \sim \mathcal{N}(0, I_K), \quad y_i \mid z_i \sim \mathcal{N}(W z_i, \sigma^2 I_D).
@@ -73,7 +76,14 @@ The same object declaration can identify an axis in several roles. Read the posi
 
 `object Item : FinSet 400` and `object ObsDim : FinSet 6` give the data matrix its $400 \times 6$ shape, and `object Resp : FinSet 2400` is that matrix flattened into one response per cell. The input data `item_idx` and `obs_idx` record which item and which coordinate each response belongs to.
 
-The three `sample` steps draw the noise scale, the codes, and the loadings. The loading table is drawn with one row per observed coordinate, $W_{d, \cdot} \in \mathbb{R}^K$, so that both gathers in the `let` steps return `Resp`-by-`LatentDim` tables: `z_row` holds the code of each response's item and `w_row` holds the loading row of its coordinate. `sum(z_row * w_row)` reduces the last axis, giving each response's mean $\sum_k Z_{i,k} W_{d,k}$, which is the $(i, d)$ entry of $Z W^\top$. Every response then shares the one noise scale `sigma`. That sharing is what makes this PPCA rather than factor analysis.
+The program draws the codes, the loadings, and a single noise scale
+`sigma` for all observed coordinates. Each loading row
+$W_{d, \cdot} \in \mathbb{R}^K$ corresponds to one coordinate.
+The gathers form two `Resp`-by-`LatentDim` tables: `z_row` selects
+the item's code, and `w_row` selects its coordinate's loading.
+Reducing the final axis with `sum(z_row * w_row)` gives
+$\sum_k Z_{i,k} W_{d,k}$, entry $(i, d)$ of $Z W^\top$.
+Factor analysis gives each observed coordinate a separate scale.
 
 ## Try it
 

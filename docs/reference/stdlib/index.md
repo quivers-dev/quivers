@@ -2,18 +2,18 @@
 
 # Standard library
 
-The package `std` ships with quivers: every module loader serves it first, so `import std.data` resolves in any module, package, or document. Each page below renders one module's interface, the names an importer sees, with the examples of its doc comments; the examples run as tests of the page.
+Every module loader resolves `std` from the standard library bundled with Quivers. For instance, `import std.data` works inside a module, package, or document. The entries below lead to the exported names and examples for each module. The documentation tests run those examples.
 
 | Module | Contents |
 | --- | --- |
-| [`std.data`](data.qvr.md) | Lists, options, results, and finite maps and sets. |
-| [`std.fn`](fn.qvr.md) | Functions as values: identity, constants, composition, and the combinators that build one function from others. |
-| [`std.grammar.ccg`](grammar/ccg.qvr.md) | [Combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar): its combinators as deduction signatures. |
-| [`std.grammar.ccg.semantics`](grammar/ccg/semantics.qvr.md) | [Combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar) with meanings: the combinators of std.grammar.ccg over items that carry a meaning. |
-| [`std.grammar.lambek`](grammar/lambek.qvr.md) | The [Lambek calculus](https://ncatlab.org/nlab/show/Lambek+calculus) over a chart: rules that are theorems of the associative Lambek calculus L, under the categorial interface of std.grammar.ccg. |
-| [`std.semiring`](semiring.qvr.md) | Semirings as theories, and the instances deductions run in. |
+| [`std.data`](data.qvr.md) | Data families for lists, options, results, and finite maps and sets. |
+| [`std.fn`](fn.qvr.md) | Identity, constant functions, composition, and function combinators. |
+| [`std.grammar.ccg`](grammar/ccg.qvr.md) | Deduction signatures for the combinators of [combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar). |
+| [`std.grammar.ccg.semantics`](grammar/ccg/semantics.qvr.md) | In this extension of [combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar), each chart item carries a meaning. |
+| [`std.grammar.lambek`](grammar/lambek.qvr.md) | Chart rules for the associative [Lambek calculus](https://ncatlab.org/nlab/show/Lambek+calculus) L under the categorial interface of std.grammar.ccg. |
+| [`std.semiring`](semiring.qvr.md) | Semiring theories and the instances used to evaluate deductions. |
 | [`std.syntax.lambda`](syntax/lambda.qvr.md) | The simply typed lambda calculus with products and a [monad](https://en.wikipedia.org/wiki/Monad_(functional_programming)). |
-| [`std.syntax.typed_lambda`](syntax/typed_lambda.qvr.md) | Intrinsically typed terms of the simply typed lambda calculus. `Term(g, t)` has type `t` in context `g`, and `Bound(g, t)` selects a binder of type `t` in that context. `Empty` is the empty context. `Extend(t, g)` adds an innermost binder of type `t`. |
-| [`std.syntax.typed_lambda.derive`](syntax/typed_lambda/derive.qvr.md) | Generate intrinsically typed lambda terms over a local index sort. |
-| [`std.syntax.typed_lambda.named`](syntax/typed_lambda/named.qvr.md) | Author closed intrinsically typed lambda terms with named binders. A declaration splice resolves binders to the typed term constructors declared by the caller. The generated declaration is checked normally. |
-| [`std.syntax.types`](syntax/types.qvr.md) | Simple types of std.syntax.lambda: their unification, and the typing judgment of the calculus. |
+| [`std.syntax.typed_lambda`](syntax/typed_lambda.qvr.md) | In this intrinsically typed representation of the simply typed lambda calculus, `Term(g, t)` records both a typing context `g` and a type `t`. A `Bound(g, t)` value identifies a binder of that type in the context. `Empty` denotes the empty context, and `Extend(t, g)` adds a binder of type `t` in the innermost position. |
+| [`std.syntax.typed_lambda.derive`](syntax/typed_lambda/derive.qvr.md) | Use a local index sort to generate the intrinsically typed term families. |
+| [`std.syntax.typed_lambda.named`](syntax/typed_lambda/named.qvr.md) | Write closed, intrinsically typed lambda terms using binder names. A declaration splice resolves each name and builds terms with the caller's typed constructors. The checker then verifies the resulting declaration. |
+| [`std.syntax.types`](syntax/types.qvr.md) | Unification and typing judgments for the simple types of std.syntax.lambda. |

@@ -1,12 +1,11 @@
 # Primitives
 
-The [pure primitives](../../reference/qvr/computations.md#built-in-values-and-distributions) are the
-core's basic operations on values, held in a closed registry of names, types, and implementations.
-A new operation needs a signature the [checker accepts](../../semantics/typing.md#6-computations-and-rows)
-and an implementation on each runtime that runs it.
-`PrimitiveSignature.total` additionally certifies that every well-typed argument
-satisfies the operation's domain. This permits eager selection between proved
-total branches; a partial operation in either branch requires lazy evaluation.
+The [pure primitive registry](../../reference/qvr/computations.md#built-in-values-and-distributions)
+associates each operation on values with its name, its
+[checked signature](../../semantics/typing.md#6-computations-and-rows), and its implementation
+on each runtime that executes it. If `PrimitiveSignature.total` certifies the operation on all
+well-typed arguments, a branch that uses it can be proved total. Eager selection requires both
+branches to be total, so evaluation must stay lazy if either branch can be partial.
 
 ## Checked probability operations
 

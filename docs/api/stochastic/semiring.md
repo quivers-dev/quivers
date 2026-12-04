@@ -1,12 +1,13 @@
 # Chart Semirings
 
-One chart algorithm answers different questions under
-[different semirings](../../guides/deduction.md#the-framework) [@goodman1999semiring]. The Boolean
-semiring asks whether a derivation exists, the log semiring adds the probabilities of alternatives
-in log space (the [inside weight](../../tutorials/qvr/11-parsing-and-search.md#2-compare-inside-scores)),
-the Viterbi semiring keeps the best derivation's weight, and the counting semiring counts
-derivations. In log space, multiplication is addition and summation is
-[log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp).
+The same chart can count derivations, detect their existence, or score them
+by changing its [semiring](../../guides/deduction.md#the-framework)
+[@goodman1999semiring]. The Boolean semiring tests existence. The counting
+semiring keeps the count, and Viterbi keeps the best weight. The log semiring
+computes the
+[inside weight](../../tutorials/qvr/11-parsing-and-search.md#2-compare-inside-scores).
+There, adding log weights multiplies probabilities and
+[log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp) sums them over alternatives.
 
 ::: quivers.stochastic.semiring
     options:

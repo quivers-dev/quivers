@@ -1,15 +1,16 @@
 # Variational Inference: Guides, Objectives, and SVI
 
 [Variational inference](https://en.wikipedia.org/wiki/Variational_Bayesian_methods)
-approximates the posterior by the closest member of a tractable family of
-distributions [@blei2017variational]. In quivers the family is a *guide*, the closeness
-is measured by an *objective* whose gradient an *estimator* computes, and
-[`SVI`](../api/inference/svi.md#quivers.inference.svi.SVI) optimizes the guide by
-stochastic gradient steps. Every guide reads the
-[trace](inference-foundations.md#trace-and-sample-sites),
+fits an approximation to the posterior within a tractable family of distributions
+[@blei2017variational]. Quivers calls the family a *guide*. An *objective* states
+what the fit optimizes and an *estimator* computes its gradient.
+[`SVI`](../api/inference/svi.md#quivers.inference.svi.SVI) updates the guide by
+stochastic gradient steps.
+
+The guide reads the program's [trace](inference-foundations.md#trace-and-sample-sites),
 [conditioning](inference-foundations.md#conditioning-on-observations), and latent
-registry of [Inference Foundations](inference-foundations.md), and
-[MCMC and Hybrid Samplers](inference-mcmc.md) covers sampling instead.
+registry, as described in [Inference Foundations](inference-foundations.md). For
+sampling algorithms, see [MCMC and Hybrid Samplers](inference-mcmc.md).
 
 ## Guides: variational families
 
@@ -52,20 +53,21 @@ so its samples lie inside that support, and its `log_prob` includes the log abso
 determinant of the
 [Jacobian](https://en.wikipedia.org/wiki/Jacobian_matrix_and_determinant).
 
-An input of `B` rows is `B` independent runs of the program, and a guide's law is a law
-over the latents of one run. `log_prob(x, sites)` returns `B` log densities, and entry `b`
-is the density of run `b`'s values alone: it equals what `log_prob` gives for a one-row
-input holding run `b`'s values, whatever the other runs hold. A site's value has a leading
-run axis, shape `(B, *constrained_shape)`, or has the site's
-[`constrained_shape`](../api/inference/guide.md#quivers.inference.registry.LatentSite.constrained_shape)
-and is one value every run shares, which then enters every run's density in full. Any
-other shape is refused, so a run axis of size one does not stand for `B` runs. Every
-guide reads site values per run through
-[`LatentRegistry.unconstrain_runs`](../api/inference/guide.md#quivers.inference.registry.LatentRegistry.unconstrain_runs),
-which also keeps each run's Jacobian term apart. The draws `rsample` gives the runs each
-follow the guide's law but need not be independent: a guide with one joint draw, such as
-`AutoMultivariateNormalGuide`, a flow, `AutoStructured`, or `AutoLaplaceApproximation`,
-gives every run the same draw.
+An input with `B` rows runs the program `B` times. A guide defines one law
+over a single run's latents, so entry `b` of `log_prob(x, sites)` scores only
+run `b`'s values and equals the score on a one-row input for that run. A
+site value may carry a run axis of length `B`, giving
+`(B, *constrained_shape)`, or match the site's
+[`constrained_shape`](../api/inference/guide.md#quivers.inference.registry.LatentSite.constrained_shape).
+In the latter case each run scores the full shared value. Other shapes are
+rejected, including a singleton run axis when `B` exceeds one.
+
+[`LatentRegistry.unconstrain_runs`](../api/inference/guide.md#quivers.inference.registry.LatentRegistry.unconstrain_runs)
+reads the values and tracks the Jacobian of each run separately. Each draw
+from `rsample` has the guide's law, but runs need not draw independently.
+A guide that makes one joint draw, such as `AutoMultivariateNormalGuide`,
+a flow, `AutoStructured`, or `AutoLaplaceApproximation`, shares the draw
+across runs.
 
 Guides and named initialization use the same
 [`LatentSite`](../api/inference/guide.md#quivers.inference.registry.LatentSite)
@@ -575,20 +577,20 @@ lets compute every row, so a row outside the subset keeps a well-defined
 value and only its score is left out. The saving is thus in the scored
 terms and in the data a step reads, not in the lets of the program.
 
-A local latent inside the subsampled plate, one variable per record, is
-handled by [`AutoNormalGuide`][quivers.inference.guides.AutoNormalGuide],
-whose density factors over the plate's rows: it scores the latent at the
-subset's rows with the same factor, and a row outside the subset receives
-no gradient from the step. [`AmortizedGuide`][quivers.inference.guides.AmortizedGuide]
-factors over the rows in the same way and scores the subset's rows with the same
-factor. Its encoder reads every row of its datum, since the latent is drawn at every
-row of the plate, so the observation the encoder reads is passed at the plate's full
-extent. [`AutoDeltaGuide`][quivers.inference.guides.AutoDeltaGuide],
-whose density is constant, also admits it. A guide whose density couples
-the rows, such as
+[`AutoNormalGuide`][quivers.inference.guides.AutoNormalGuide] factors over the
+rows of a plate with one local latent per record. It scores selected rows with
+the plate's scale factor. Unselected rows receive no gradient from that step.
+[`AmortizedGuide`][quivers.inference.guides.AmortizedGuide] applies the same
+scaling on the selected rows. Its encoder still reads every row of its datum,
+since the latent is drawn at every row. Pass that datum at the full plate extent.
+The constant density of [`AutoDeltaGuide`][quivers.inference.guides.AutoDeltaGuide]
+also admits subsampling.
+
+A guide that couples the rows, such as
 [`AutoMultivariateNormalGuide`][quivers.inference.guides.AutoMultivariateNormalGuide],
-refuses a local latent in a subsampled plate rather than score a biased
-objective. It remains usable when the plate holds only observations.
+would give a biased objective if scored over selected local latents. It rejects
+that combination. It can still fit if the subsampled plate contains observations
+only.
 
 Only an objective linear in the log joint stays unbiased under
 subsampling: the ELBO, with any number of particles and any gradient

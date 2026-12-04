@@ -1,10 +1,10 @@
 # Sequence functions
 
-These compiler helpers elaborate
-[learned functions over whole sequences](../../reference/qvr/probabilistic-programs.md#sequence-functions),
-a `[role=function]` morphism with `param_source=self_attention` or `param_source=positions(N)`,
-to comprehensions of the checked core over a sequence's open extent. Their runtime form is
-[`SequenceFunction`][quivers.continuous.deterministic.SequenceFunction].
+A `[role=function]` morphism can use `param_source=self_attention` or
+`param_source=positions(N)` to act
+[on a whole sequence](../../reference/qvr/probabilistic-programs.md#sequence-functions). The
+compiler elaborates such a morphism to a core comprehension over the sequence's open extent.
+[`SequenceFunction`][quivers.continuous.deterministic.SequenceFunction] is its runtime form.
 
 !!! note "Internal module"
     This module is an implementation detail of the compiler and its

@@ -1,11 +1,11 @@
 # Traced Monoidal
 
-A [trace](https://ncatlab.org/nlab/show/traced+monoidal+category) feeds an output component of a
-morphism back into a matching input component [@joyal1996traced]. On finite tensors,
-`CompactClosedTrace` [identifies the two axes and reduces the diagonal](../../guides/categorical.md#traced-monoidal-structure)
-with the `Algebra`'s $\oplus$. It is the trace that compact closure induces, and it satisfies the
-trace axioms when the `Algebra` is a `Semiring`, which its constructor requires. The module also
-gives the `trace` and `partial_trace` functions.
+To feed one output component of a morphism back to a matching input, take its
+[trace](https://ncatlab.org/nlab/show/traced+monoidal+category) [@joyal1996traced].
+`CompactClosedTrace` takes the trace induced by compact closure. On a finite tensor, it
+[identifies the two axes](../../guides/categorical.md#traced-monoidal-structure) and reduces the
+diagonal with the `Algebra` 's $\oplus$. The trace axioms hold for a `Semiring`, which the
+constructor requires. The functions are `trace` and `partial_trace`.
 
 [`KleeneStarTrace`](#quivers.categorical.traced.KleeneStarTrace) takes [coproducts](https://ncatlab.org/nlab/show/coproduct)
 as its monoidal product and sums paths through a feedback block. It is a

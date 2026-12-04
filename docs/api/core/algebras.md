@@ -1,16 +1,17 @@
 # Algebras
 
-An `Algebra` fixes how composition
-[combines weights](../../getting-started/concepts.md#3-an-algebra-chooses-how-weights-combine):
-a product $\otimes$ along a path and a reduction $\oplus$ across alternative paths. Each built-in
-instance is a [semiring](https://en.wikipedia.org/wiki/Semiring) [@goodman1999semiring; @mohri2002semiring], a [t-norm](https://en.wikipedia.org/wiki/T-norm) with its t-conorm
-[@klement2000triangular], or a product with capped sum. Multiplication with summation gives the
-ordinary matrix product, and addition with minimum gives shortest path costs. Composition is
-associative only when $\otimes$ is associative and distributes over $\oplus$ [@kelly1982basic].
-The instances whose operations satisfy the semiring laws are of class `Semiring`, and those whose
-$\oplus$ is also idempotent of class `IdempotentSemiring`. The default product t-norm with noisy-OR
-reduction does not distribute, so it is an `Algebra` only, and with it a change of grouping can
-change the result.
+When two weighted relations compose, an `Algebra` [determines how their weights combine](../../getting-started/concepts.md#3-an-algebra-chooses-how-weights-combine).
+The product $\otimes$ combines weights along a path, and the reduction $\oplus$ combines
+alternative paths. Multiplication followed by summation gives the ordinary matrix product.
+Addition followed by minimum gives shortest-path costs.
+
+The built-in operations come from [semirings](https://en.wikipedia.org/wiki/Semiring)
+[@goodman1999semiring; @mohri2002semiring], [t-norms and their t-conorms](https://en.wikipedia.org/wiki/T-norm)
+[@klement2000triangular], or a product with capped sum. Associativity of composition
+requires an associative $\otimes$ that distributes over $\oplus$ [@kelly1982basic].
+`Semiring` records the semiring laws, and `IdempotentSemiring` adds idempotence of
+$\oplus$. With the default product t-norm and noisy-OR reduction, distributivity fails,
+so regrouping a composition can change its value.
 
 ::: quivers.core.algebras
     options:

@@ -1,12 +1,11 @@
 # Tensors indexed by finite types
 
-A tensor's axes are index sets. An axis may be the positions `Fin n`, read by an `Int`, or any
-finite type, read by that type's values: `Real[World]` holds one real per element of `World`,
-whatever order the elements are listed in. This follows [Dex](https://github.com/google-research/dex-lang),
-where an array is a function from a finite index type [@paszke2021getting], and
-[named tensor notation](https://doi.org/10.48550/arXiv.2102.13196), where an axis is known by its
-name rather than its position [@chiang2023named]. The rules behind the forms on this page are in
-[Finite axes](../../semantics/finite-axes.md).
+`Real[World]` stores one real for each value of the finite type `World`. An index of type
+`World` selects the corresponding entry regardless of the order in which the values were
+declared. An axis over positions `Fin n` instead takes an `Int` index. This treatment follows
+[Dex](https://github.com/google-research/dex-lang)'s arrays as functions from finite index
+types [@paszke2021getting] and [named tensor notation](https://doi.org/10.48550/arXiv.2102.13196)'s
+use of axis names [@chiang2023named]. [Finite axes](../../semantics/finite-axes.md) gives the rules.
 
 ## Tensor types
 

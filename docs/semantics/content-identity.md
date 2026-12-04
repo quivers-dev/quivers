@@ -1,16 +1,13 @@
 # Content identity
 
-Every checked declaration has a *content hash*: a digest of what the declaration means, with
-everything that only names, locates, or lays it out factored away. Two declarations that differ
-only by a consistent renaming, by the order of the module's declarations, by comments, or by
-formatting have the same hash; any change to a constant, a constructor, a rule, a lexical entry,
-or any other part of their meaning changes it. Fits, query results, and stored runs are addressed
-by these hashes, so a refactor that leaves the meaning unchanged reuses every artifact computed
-before it.
+Consistent renaming, reordering declarations, and editing comments or formatting
+preserve a checked declaration's *content hash*. The digest records the declaration's
+meaning, so changing a constant, constructor, rule, or lexical entry changes it.
+Fits, query results, and stored runs are keyed by this digest. They remain reusable
+after a refactor that preserves meaning.
 
-This page defines the hash: what enters it, what does not, and why the result is sound. The
-implementation is [`quivers.qiec.content_hash`](../api/qiec/content_hash.md); `qvr hash`
-([CLI](../api/cli.md#qvr-hash-files)) prints it.
+[`quivers.qiec.content_hash`](../api/qiec/content_hash.md) implements the digest
+and the [`qvr hash`](../api/cli.md#qvr-hash-files) command prints it.
 
 ## The core form
 
@@ -227,16 +224,15 @@ renames inconsistently, or changes a constant fails the gate even when every par
 
 A fit ([`FitCache`](../api/incremental/fits.md)) is keyed by the core hash of its entry point and
 of the interpretation bindings it runs with, the digest of the source's statement hashes, the
-entry's free names (its site labels, the names of the parameters a run supplies by name, and
+entry's free names (its site labels, the names of parameters bound by name at run time, and
 returned names, which key the values of the stored result), the data by parameter position, the
 fixed sites by ordinal, the inference method and every option of the fit, the seeds, and the
 engine identity (the quivers version, the kernel ABI, the hash format, the torch and Python
 versions, and the platform). Renaming a computation, a family, a handler, a local, a domain
 parameter, or the program itself, reordering declarations, and
 editing comments or formatting leave the key unchanged, and the stored fit is returned exactly as
-it was saved. A fit that has no content identity (one using native family implementations, a
-programmatic runtime provider, or a method configured without a seed) is refused rather than
-cached.
+it was saved. The cache refuses fits whose content it cannot identify. These include fits with
+native family implementations, programmatic runtime providers, or an unseeded method.
 
 ## Incremental compilation
 

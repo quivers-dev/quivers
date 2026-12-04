@@ -2,11 +2,11 @@
 
 ## Overview
 
-One underlying form can occur in several observed words. In this model,
-the underlying form of each stem or suffix consists of one of two segments,
-each with prior probability $1/2$. A three-tape relation concatenates the
-stem and suffix. A phonological transducer then generates the surface form.
-This follows the generative structure of
+Several surface words may contain the same underlying morph. Here a stem
+or suffix can take either of two underlying segments, each with prior
+probability $1/2$. A three-tape relation first concatenates the stem and
+suffix, then a phonological transducer generates the surface form. The
+model follows the generative structure of
 [Cotterell, Peng, and Eisner (2015)](https://aclanthology.org/Q15-1031/).
 
 ## QVR source
@@ -320,9 +320,9 @@ sixteen lexicons. The finite-support request uses the same tree graph,
 and its suffix marginal also agrees with enumeration. The code optimizes
 $q$ directly and checks that the updates stay inside $(\eta, 1-\eta)$.
 
-The fourth observation closes a cycle through both stems and suffixes.
-The same relation declarations supply this graph's factors. The one-sweep
-request reports its iteration limit. The longer request reports convergence
-when the largest total variation across an undamped message update falls
-within tolerance. Enumeration separately measures the suffix marginal
-error for this instance.
+Adding the fourth observation closes a cycle through both stems and
+suffixes. The graph uses the factors from the same relation declarations.
+The one-sweep run stops at its iteration limit. With a longer budget, the
+convergence criterion is the largest total variation across an undamped
+message update. Enumeration gives a separate reference for the suffix
+marginal error on this instance.

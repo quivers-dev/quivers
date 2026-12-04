@@ -2,7 +2,21 @@
 
 ## Overview
 
-A linear-Gaussian [state-space model](https://en.wikipedia.org/wiki/State-space_representation) explains a sequence of noisy observations by a hidden state that evolves linearly under Gaussian noise. Given the model's matrices and noise scales, the posterior over the state path is Gaussian, and the [Kalman filter](https://doi.org/10.1115/1.3662552) [@kalman1960filtering] followed by the [Rauch-Tung-Striebel smoother](https://doi.org/10.2514/3.3166) [@rauch1965smoothing] computes its means and variances exactly. This source states the model with a [`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence) whose cell draws the next state given the previous one, so the program's latent is the whole coupled state path. The transition and emission maps are [learned deterministic functions](../guides/dsl-declarations.md#function), affine maps with point-estimated weights, and the two noise scales are sites of the program. The examples compare the program's joint density against a hand-written one and its posterior against the smoother.
+In this linear-Gaussian [state-space model](https://en.wikipedia.org/wiki/State-space_representation),
+a noisy linear recurrence generates the hidden path and a noisy linear map
+generates each observation. The transition and emission maps are affine,
+[learned deterministic functions](../guides/dsl-declarations.md#function)
+with point-estimated weights. The two noise scales and the states are
+sample sites. A [`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence)
+passes the previous state to the next draw, so the state sites form one
+coupled path.
+
+Given the matrices and noise scales, the posterior over paths is Gaussian.
+The [Kalman filter](https://doi.org/10.1115/1.3662552) [@kalman1960filtering]
+and [Rauch–Tung–Striebel smoother](https://doi.org/10.2514/3.3166)
+[@rauch1965smoothing] give exact means and variances. The checks compare
+the joint with a hand-written calculation and the path posterior with
+the smoother.
 
 ## QVR source
 

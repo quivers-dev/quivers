@@ -1,11 +1,10 @@
 # Quickstart
 
-Estimate the bias of a coin from ten flips. The work is a small *package*: a directory with a
-manifest, `qvr.toml`, and two modules. The module `coins.prior` states the prior and the exact
-posterior mean it implies, with a test that checks that mean. The module `coins.model` imports
-it, declares the probabilistic program, and binds the program to its data in an *experiment*,
-which `qvr experiment run` fits by Markov chain Monte Carlo. The fitted posterior can then be
-compared with the exact one.
+We estimate a coin's bias from ten flips and compare the fitted posterior with an exact
+calculation. The package has a `qvr.toml` manifest and two modules. `coins.prior`
+declares the prior and checks the exact posterior mean with a test. `coins.model`
+imports it and declares an *experiment* that binds the program to the observed flips.
+`qvr experiment run` fits the experiment with Markov chain Monte Carlo.
 
 ## 1. Install
 
@@ -110,11 +109,12 @@ experiment posterior
 
 `import coins.prior as P` reaches the exported names of `coins.prior` as `P.prior_heads` and
 `P.prior_tails`, so the prior is stated once and both the test and the program read it.
-`object Flip : FinSet 10` declares a finite set with one element per flip. The `sample` step draws
-the bias from its prior, and the `observe` step draws one flip for each element of `Flip`, a
-[plate](https://en.wikipedia.org/wiki/Plate_notation) of conditionally independent draws, and
-scores the observed `y` under that likelihood. The name `y` is bound nowhere in the program, so it
-is a [data input](../reference/qvr/probabilistic-programs.md#host-data) that the run supplies.
+`object Flip : FinSet 10` declares a finite set with one element per flip. The
+`sample` step draws the bias from its prior. The `observe` step then scores each
+recorded flip on the `Flip` [plate](https://en.wikipedia.org/wiki/Plate_notation).
+The flips are independent conditional on the bias. Since `y` is free in the
+program, the run binds it as a
+[data input](../reference/qvr/probabilistic-programs.md#host-data).
 
 The `experiment` binds the program to its data, its inference method, and its seed. It is a
 checked declaration of the module, so every run it describes has a content hash, and every

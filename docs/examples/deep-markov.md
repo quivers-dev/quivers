@@ -2,7 +2,20 @@
 
 ## Overview
 
-The deep Markov model of Krishnan, Shalit, and Sontag [@krishnan2017structured] is a state-space model whose transition and emission are Normal distributions with neural-network parameters: the next state is drawn around a nonlinear function of the previous state and an observed driver, and each observation around a nonlinear function of its state. This source states the model with a [`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence) whose cell draws the next state and scores that position's observation, so the program's latent is the whole state path, one site per position. Each [kernel](https://en.wikipedia.org/wiki/Markov_kernel) is a [network kernel](../guides/dsl-declarations.md#kernel) whose one-hidden-layer `tanh` network maps its input to the mean and log-scale of a diagonal Normal, with point-estimated weights. The examples compare the program's joint density against a hand-written one on both execution paths. It does not demonstrate inference of the state path or fitting of the networks. The section on inference below reports a check that failed.
+In the deep Markov model of Krishnan, Shalit, and Sontag
+[@krishnan2017structured], a neural network maps the previous state and an
+observed driver to the parameters of the next state's Normal distribution.
+Another network parameterizes the observation given that state.
+Each [kernel](https://en.wikipedia.org/wiki/Markov_kernel) is a
+[network kernel](../guides/dsl-declarations.md#kernel) with one `tanh` layer
+and point-estimated weights. Its outputs are the mean and log scale of a
+diagonal Normal.
+
+A [`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence) cell draws
+one state and scores one observation, so every time position contributes a
+latent site. The tests compare the joint density on each execution path
+with a hand-written density. The inference section reports the failed
+check, and successful state or network estimation remains unestablished.
 
 ## QVR source
 
@@ -77,7 +90,15 @@ Krishnan, Shalit, and Sontag fit such a model by maximizing an [ELBO](https://en
 
 ### The log joint against a hand-written recursion
 
-At a traced draw of the state path on two runs of length 7, the compiled runtime's log joint must equal a float64 loop over positions computed from the networks' weights to a relative 1e-5, and the reference machine, given the same weights as data and the same states, to 1e-9. Two wrong oracles must each differ by more than a relative 1e-3: one whose emission reads the previous state rather than the one just drawn, an off-by-one in the scan's wiring that leaves every shape valid, and one that drops the transition term.
+For two seven-position runs, fix a traced state path and compute its
+joint in a float64 loop using the network weights. The compiled score
+must agree within relative 1e-5. With the same states and the weights
+given as data, the reference machine must agree within 1e-9.
+
+The test also requires a relative gap above 1e-3 for two alternatives.
+The first scores an emission from the previous state. That change
+preserves shapes but shifts the scan wiring by one. The second
+omits the transition density.
 
 ```python
 import math

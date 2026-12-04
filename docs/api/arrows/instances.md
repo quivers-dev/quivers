@@ -1,10 +1,10 @@
 # Arrow Instances
 
-These instances implement [arrow](https://en.wikipedia.org/wiki/Arrow_(computer_science))
-operations ([type class hierarchy](../../guides/effects.md#typeclass-hierarchy)) for ordinary
-functions (`Function`), finite weighted relations (`VRel`), and stochastic transitions
-(`Stochastic`) [@hughes2000arrows]. Composing functions passes one result to the next function.
-Composing stochastic transitions averages the next output distribution over the intermediate
-values, so each transition must be a normalized kernel.
+The [arrow](https://en.wikipedia.org/wiki/Arrow_(computer_science)) instances apply the same
+[type class operations](../../guides/effects.md#typeclass-hierarchy) to functions (`Function`),
+finite weighted relations (`VRel`), and stochastic transitions (`Stochastic`)
+[@hughes2000arrows]. Function composition passes a single result to the next function. For
+stochastic transitions, composition averages the next output distribution over the intermediate
+values and thus requires normalized kernels.
 
 ::: quivers.arrows.instances

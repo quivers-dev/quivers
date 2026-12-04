@@ -2,15 +2,15 @@
 
 ## Overview
 
-The first-order
-[autoregressive](https://en.wikipedia.org/wiki/Autoregressive_model) model:
-each observation is a Normal draw centered on a linear function of the
-previous observation, with three free parameters (intercept, autoregressive
-coefficient, and innovation scale). The program scores the series under its
-conditional likelihood: the value that starts the series is held fixed and
-every later value is scored under the one-step transition from its
-predecessor. It is the reference point for the state-space models in the
-gallery and shows the minimum QVR needed to fit a linear time series.
+The likelihood in this first-order
+[autoregressive](https://en.wikipedia.org/wiki/Autoregressive_model) model
+conditions on the initial observation. Each subsequent observation has a
+Normal distribution centered on a linear function of its predecessor.
+The intercept and autoregressive coefficient determine that mean, and the
+innovation scale determines the remaining variability.
+
+This formulation gives a baseline for the gallery's state-space models. The
+observation at one position is enough to score the transition to the next.
 
 ## QVR source
 

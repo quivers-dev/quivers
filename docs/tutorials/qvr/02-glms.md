@@ -1,6 +1,10 @@
 # 2. Generalized linear models
 
-A [generalized linear model](https://en.wikipedia.org/wiki/Generalized_linear_model) (GLM) passes a linear predictor through an inverse link function and uses the result as the parameter of a response distribution [@nelder1972glm]. Let $x_i$ be the predictors of observation $i$, $\beta$ the coefficients, $g$ the link function, and $\mathcal F$ the response family:
+A [generalized linear model](https://en.wikipedia.org/wiki/Generalized_linear_model)
+(GLM) relates a linear predictor to the parameter of a response distribution
+through an inverse link [@nelder1972glm]. For observation $i$, let $x_i$ be its
+predictors, $\beta$ the coefficients, $g$ the link, and $\mathcal F$ the
+response family.
 
 $$
 \theta_i = g^{-1}(\beta^\top x_i), \qquad y_i \sim \mathcal{F}(\theta_i).

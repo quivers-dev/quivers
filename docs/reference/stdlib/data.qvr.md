@@ -2,13 +2,14 @@
 
 # `std.data`
 
-Lists, options, results, and finite maps and sets.
+Data families for lists, options, results, and finite maps and sets.
 
-Every family derives equality, ordering, hashing, printing, folds, maps,
-and traversals. A derived instance of a parametric family takes the
-instance at each of its type parameters first, as in
-`List.eq[Int](eq_int, xs, ys)`; this module exports those instances at the
-builtin types, and every other family gets its own by deriving.
+When a family takes type parameters, its derived operations take an
+instance for each parameter. For instance, `List.eq[Int](eq_int, xs, ys)`
+uses integer equality to compare corresponding elements of two lists.
+The module exports instances at the builtin types. Other families
+derive their own equality, ordering, hashing, printing, folds, maps,
+and traversals.
 
 A finite map and a finite set are kept in one canonical form, their keys
 in strictly increasing order under the order the caller passes (`ord_K`,

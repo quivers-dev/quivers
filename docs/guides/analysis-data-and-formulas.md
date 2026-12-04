@@ -1,14 +1,15 @@
 # Analysis: Data and Formulas
 
-The analysis packages turn a dataframe and a regression formula in the style of brms
-and lme4 [@burkner2017brms; @bates2015lme4] into a QVR model, whose generated source
-shows the response family, predictors, group effects, and priors.
-[Fitting and Diagnostics](analysis-fitting-and-diagnostics.md) covers
-posterior inference and checks on the fitted model.
+Start with a dataframe and a regression formula in the style of brms or lme4
+[@burkner2017brms; @bates2015lme4]. After compilation, inspect the generated QVR to see which
+response distribution and priors the formula uses and where the predictors and group effects
+enter the program. [Fitting and Diagnostics](analysis-fitting-and-diagnostics.md) shows how to
+estimate the posterior and check the fitted model.
 
 ## Architecture
 
-Four subpackages, each usable on its own:
+The diagram shows how the formula compiler calls the data encoder and source emitter, and where
+the diagnostics read the data and fit. The four subpackages can also be used on their own.
 
 ```mermaid
 flowchart TB
@@ -25,9 +26,9 @@ flowchart TB
     class G qv-output
 ```
 
-Each subpackage needs an optional dependency group, so installing the DSL and inference
-alone does not install dataframe, ArviZ, or formula libraries. `pip install "quivers[formulas]"`
-installs all four.
+For the formula workflow, install `quivers[formulas]`. Its dependencies cover all four
+subpackages. An installation of the DSL and inference alone needs no dataframe, ArviZ, or
+formula libraries.
 
 ## Dataframes: `quivers.data`
 
@@ -717,15 +718,13 @@ assert predictions.shape == (1, 3, 3)
 assert predictions[..., 1].equal(predictions[..., 2])
 ```
 
-For a coefficient matrix $B$, the emitted law is
-$B\sim\operatorname{MatrixNormal}(0,A,\Sigma)$, where $A$ is the known
-level covariance and $\Sigma$ retains the ordinary scale/LKJ coefficient
-hierarchy. The same construction covers independent terms, shared IDs,
-distributional and nonlinear leaves, and category or response-component
-coordinates. One known covariance applies consistently to every Gaussian
-block using that grouping factor. `formula_to_qvr` and `get_prior` accept the
-same mapping; fixed factors appear as typed matrix inputs rather than expanded
-per-level source expressions.
+The compiler gives a coefficient matrix $B$ the law
+$B\sim\operatorname{MatrixNormal}(0,A,\Sigma)$. The known level covariance is $A$, and $\Sigma$
+retains the scale and LKJ hierarchy for the coefficients. All Gaussian blocks for that grouping
+factor use the same level covariance, including independent terms, shared IDs, distributional
+and nonlinear leaves, and coordinates indexed by a category or response component. Both
+`formula_to_qvr` and `get_prior` accept the same mapping and pass its fixed factors as typed
+matrix inputs.
 
 The default requires positive definiteness. Explicit `rank=r` declares a
 positive-semidefinite law of rank $r$, including zero. The compiler keeps only
@@ -743,17 +742,15 @@ the Schur factors once per request. The emitted MatrixNormal receives row and
 column Cholesky factors directly, avoiding repeated factorization of the known
 level covariance and covariance reconstruction from learned coefficient factors.
 
-Fresh labeled levels use the covariance's conditional mean and Schur covariance
-given **all** fitted levels, including fitted groups absent from the request.
-Known levels retain their fitted coefficients. The `gaussian` policy samples the
-conditional Gaussian innovations. `uncertainty` resamples standardized fitted
-**support-coordinate vectors**, jointly across a group's coefficient blocks,
-per draw; `old_levels` fixes those donor indices for the entire request. The
-conditional mean and Schur factor still act on those innovations. These two
-policies are empirical donor procedures rather than Gaussian draws. A
-rank-zero fitted support gives no empirical innovations; fresh stochastic
-levels then require `gaussian`. Missing identities cannot name covariance
-rows and are refused. Repeated fresh identities share their sampled effect.
+For a fresh label, compute the conditional mean and Schur covariance given **all** fitted
+levels, including levels absent from the prediction request. Known labels keep their fitted
+coefficients. The `gaussian` policy draws conditional Gaussian innovations. The `uncertainty`
+and `old_levels` policies instead use empirical donors. With `uncertainty`, each draw resamples
+standardized fitted **support-coordinate vectors** jointly across a group's coefficient blocks.
+With `old_levels`, the donor indices stay fixed across the request. Both policies apply the
+conditional mean and Schur factor to those innovations. If the fitted support has rank zero,
+fresh stochastic levels require `gaussian`. A missing identity cannot index a covariance row and
+is rejected. Observations with the same fresh identity share their sampled effect.
 
 Include future labels in the retained matrix, as above. An extended immutable
 mapping may be passed by `result.with_(group_covariances=...)`; prediction
@@ -1216,12 +1213,11 @@ other responses.
 
 ### Factor and vector responses
 
-A factor response remains one scalar code per row. `ResponseLayout` retains
-its category labels and declared order, including unobserved levels of a
-pandas categorical. `BayesianFit.category_labels` labels the response codes;
-`coefficient_labels` labels the fitted non-reference coordinates. Thus a
-three-level categorical response has scalar predictive draws and three
-category probabilities, rather than a three-component response event.
+A factor response has one scalar code per row, even though its family assigns probabilities
+across categories. `ResponseLayout` records the declared category order, including unobserved
+pandas categories. `BayesianFit.category_labels` maps codes to the corresponding categories, and
+`coefficient_labels` names the fitted non-reference coordinates. For three categories the
+predictive draw is still a scalar, with three probabilities defining its law.
 
 `cbind(a, b, c)` instead declares one joint vector event in the authored
 component order. The `multinomial` and `dirichlet_multinomial` families model
@@ -1415,12 +1411,10 @@ describes. These four parameterizations use different quantities:
 | `frechet` | positive response mean `mu`, log link | `logm1` for `nu`, with inverse `1 + exp(eta)` |
 | `gen_extreme_value` | response location `mu`, identity link | log for scale `sigma`; identity for shape `xi` |
 
-The skew-normal frontend converts its response mean and standard
-deviation into the native location and scale. With
-`delta = alpha / sqrt(1 + alpha**2)`, it uses
-`scale = sigma / sqrt(1 - 2*delta**2/pi)` and
-`loc = mu - scale*delta*sqrt(2/pi)`. Thus `posterior_epred` returns the
-main response mean, rather than that native location.
+In a skew-normal model the formula specifies a response mean and standard deviation. For the
+native skew-normal constructor, the compiler computes `delta = alpha / sqrt(1 + alpha**2)`, then
+`scale = sigma / sqrt(1 - 2*delta**2/pi)` and `loc = mu - scale*delta*sqrt(2/pi)`. Query
+`posterior_epred` to recover the formula's mean parameter `mu`.
 
 For shifted lognormal responses, `ndt` shifts the entire positive
 component, and every observation must exceed it. The response expectation
@@ -1796,13 +1790,11 @@ of the number of observation rows. `priors={"sbhaz": "Dirichlet(2.0)"}`
 changes every concentration; a vector prior gives separate concentrations.
 `get_prior` reports the resulting source call.
 
-The baseline's finite-interval integral is one. Beyond the final knot,
-the positive endpoint hazard continues constantly, yielding a normalized
-response law with finite moments at each fixed parameter draw and events
-beyond the training interval.
-This tail policy is part of the model, rather than a fitted-data boundary
-restriction. The [hazard guide](continuous-families.md#positive-time-spline-hazards)
-gives the structural source types and knot policy.
+The baseline integrates to one over the finite knot interval. In the tail, the model continues
+at the positive hazard of the last knot. Consequently events beyond the training interval remain
+possible and the response law is normalized with finite moments at fixed parameters. The
+[hazard guide](continuous-families.md#positive-time-spline-hazards) defines the source types and
+the knot selection policy.
 
 Response sampling uses the retained inverse cumulative hazard. No closed
 response mean is provided, so `posterior_epred` requires an explicit
@@ -1886,11 +1878,10 @@ default Student-t prior on a log-extension predictor.
 
 ### Quantile regression and fixed auxiliary parameters
 
-The asymmetric Laplace family predicts a selected response quantile rather than
-its mean. `fixed_parameters` holds auxiliary parameters constant on their natural
-scale; the compiler emits deterministic bindings and inference allocates no
-latent coordinates for them. This option also applies to other families, for
-instance `fixed_parameters={"sigma": 0.5}` for a known Gaussian residual scale.
+The location parameter of an asymmetric Laplace model is the selected response quantile. To hold
+an auxiliary parameter constant on its natural scale, set it in `fixed_parameters`. The compiler
+emits a deterministic binding, so inference allocates no latent coordinate for that parameter.
+For instance, `fixed_parameters={"sigma": 0.5}` fixes the residual scale of a Gaussian model.
 
 ```python
 import pandas as pd
@@ -2066,20 +2057,19 @@ $\mu + \mu^2 / \mathrm{disp}$: `mu = exp(eta)`, `disp > 0`, and the compiler emi
 `NegativeBinomial(disp, mu / (mu + disp))`, matching QVR's
 `(total_count, probs)` convention.
 
-The other scalar response families likewise take the parameters
-named in regression rather than the slots of their constructors. Gamma uses
-mean `mu` and shape `shape`, then emits `Gamma(shape, shape / mu)`.
-Beta uses mean `mu` and precision `phi`, then emits
-`Beta(mu * phi, (1 - mu) * phi)`. Student-t maps `nu`, `mu`, and
-`sigma` to QVR's `(df, loc, scale)` order. The beta family is the mean and precision form of beta
-regression [@ferrari2004beta]. Zero-inflated [@lambert1992zip] and hurdle
-Poisson models read `zi` as the probability of a structural zero and `mu` as the
-Poisson rate. Exponential and geometric models likewise predict their response
-mean: they emit rates `1 / mu` and success probabilities `1 / (1 + mu)`.
-Following the [brms response parameterizations](https://paulbuerkner.com/brms/articles/brms_families.html),
-Weibull models use `scale = mu / Gamma(1 + 1 / shape)`, so `mu` remains the mean
-rather than the Weibull scale. Lognormal models predict the Normal location of
-the log response, and von Mises models predict its circular location.
+Formula parameters follow regression conventions. For a Gamma model, the mean `mu` and shape
+`shape` give the call `Gamma(shape, shape / mu)`. Beta regression uses the mean `mu` and
+precision `phi` [@ferrari2004beta], which give `Beta(mu * phi, (1 - mu) * phi)`. Student-t gives
+`nu`, `mu`, and `sigma` to the QVR constructor in `(df, loc, scale)` order.
+
+Zero-inflated [@lambert1992zip] and hurdle Poisson models use `zi` as the probability of a
+structural zero and `mu` as the Poisson rate. Exponential and geometric regressions predict
+their means and use `1 / mu` for the exponential rate and `1 / (1 + mu)` for geometric success
+probability. The Weibull mean `mu` determines the constructor scale through
+`scale = mu / Gamma(1 + 1 / shape)`, following the
+[brms response parameterizations](https://paulbuerkner.com/brms/articles/brms_families.html).
+Lognormal models predict the Normal location of the log response, and von Mises models predict
+its circular location.
 
 ### Unordered categorical mixed models
 
@@ -2267,20 +2257,19 @@ positive spacing slack above the largest bound. The predictor remains
 the linear `cs(expr)` effect. The [formal construction](../semantics/programs.md#ordinal-probability-constructions)
 states the support inequalities.
 
-These are proper conditional slack priors, rather than the independent
-threshold priors in released brms. Its
+QVR uses proper conditional priors on the spacing slack. Released brms uses independent
+threshold priors and attaches an
 [experimental warning](https://github.com/cran/brms/blob/b124949c14067aa658b176d26477ccf715881bf9/R/brmsterms.R#L1097-L1112)
-allows cumulative category-specific terms without establishing row ordering.
-QVR retains the actual fitted cutpoints at each draw when predicting or
-selecting effects; it never recomputes them from a new frame. New covariates
-or effect selections that cross cutpoints fail with the chain, draw, row,
-and adjacent-spacing positions. The maximum defining a spacing bound
-need not be differentiable at a tie. A fixed `cs(1)` together with freely
-estimated cumulative or hurdle thresholds and a proportional intercept
-has redundant coordinates and is refused, including when its coefficient
-has an explicit prior. Use the ordinary intercept and thresholds for that
-profile, or a row-varying term such as `cs(x)`. Both centered and
-noncentered category-specific group effects use the same support construction.
+to cumulative category-specific terms, for which row ordering is unchecked. QVR uses the
+cutpoints of each fitted draw for prediction and effect selection. If new covariates or a
+selected effect crosses a cutpoint, the error identifies the chain, draw, row, and adjacent
+spacing. The maximum used to bound a spacing may be nondifferentiable at a tie.
+
+When a cumulative or hurdle model estimates both thresholds and a proportional intercept, a
+fixed `cs(1)` makes the coordinates redundant. The compiler rejects it even with an explicit
+coefficient prior. Use the ordinary intercept and thresholds for that profile, or let the term
+vary by row using `cs(x)`. Centered and noncentered category-specific group effects have the
+same support.
 
 ```python
 constrained = fit(
@@ -2436,11 +2425,11 @@ needs transforming back. The [generated QVR](#inspect-or-dump-the-generated-qvr)
 records the selected scales. Before fitting, [prior predictive checks](https://mc-stan.org/docs/stan-users-guide/posterior-predictive-checks.html#prior-predictive-checks)
 show whether those scales imply plausible responses [@stanPredictiveChecks].
 
-This matters most for a basis whose columns are far from unit scale. `poly(x, k)`
-returns columns of norm one, whose entries are about $1/\sqrt{N}$, so an unscaled
-`Normal(0.0, 5.0)` would say the contribution is near zero. The fit would then follow
-the prior rather than the data, putting the noise scale at the response's marginal
-spread and leaving the coefficients where they started.
+Column scaling is especially important when a basis has entries far from unit scale. The
+unit-norm columns of `poly(x, k)` have entries on the order of $1/\sqrt{N}$. With an unscaled
+`Normal(0.0, 5.0)` prior the contribution would thus concentrate near zero. In that case the
+fitted noise scale would absorb the response's marginal spread, and the data would do little to
+update the coefficient draws.
 
 ### Prior overrides
 
@@ -2866,12 +2855,11 @@ Distributional coefficients do not receive this multiplication.
 when prediction changes the number of rows. As with other shrinkage priors,
 predictors on comparable scales make a common global scale easier to interpret.
 
-`get_prior` reports emitted conditional calls and hierarchy hyperpriors.
-A conditional call may reference a deterministic scale binding; it describes
-the generated program rather than serving as an independent reconstruction
-recipe. Retain `fit.priors`, the immutable authored `PriorSet`, to reuse the
-specification. At the lens boundary, `FormulaData.prior_targets` retains the
-resolved roles, labels, and nominal axes without inferring them from site names.
+`get_prior` reports the calls emitted for conditional priors and the hyperpriors of their
+hierarchy. A reported call may refer to a scale binding declared elsewhere in the program. Store
+the authored `PriorSet` in `fit.priors` when you need to reuse the specification. At the lens
+boundary, `FormulaData.prior_targets` records the resolved roles, labels, and nominal axes
+explicitly.
 
 These hierarchies follow the released brms
 [horseshoe and R2D2 definitions](https://github.com/cran/brms/blob/b124949c14067aa658b176d26477ccf715881bf9/R/priors.R),
@@ -3013,20 +3001,17 @@ from `quivers.diagnostics`. Indices and reductions act on event axes;
 chain and draw axes remain protected. Unknown variables, ambiguous selectors,
 incompatible event axes, and nonfinite results fail explicitly.
 
-`prior=True` reuses retained prior samples or obtains one fresh joint stream
-through `prior_view`. It preserves hierarchical dependence rather than
-permuting parameter draws. The result distinguishes posterior region odds
-from a prior-corrected encompassing-prior Bayes factor. Their interpretation
-and finite-sample limits follow the
-[shared contrast contract](../api/diagnostics/hypothesis.md#region-odds-and-bayes-factors).
-Equality frequencies describe ties; they do not estimate a point-null density
-ratio. Variational draws also retain their variational provenance.
+With `prior=True`, the contrast reuses retained samples or requests one new joint stream through
+`prior_view`. The joint stream preserves hierarchical dependence among the parameters. The
+result gives posterior region odds and a distinct prior-corrected encompassing-prior Bayes
+factor. The
+[shared contrast contract](../api/diagnostics/hypothesis.md#region-odds-and-bayes-factors)
+describes their interpretation and finite-sample limits. Equality counts record ties, and
+variational draws retain their provenance.
 
-Use `point=PointNullSpec(...)` with `prior=True` to compare marginal densities
-at the null on those same joint streams. `point_evidence` retains the density
-ratio and bandwidth metadata separately from region odds and equality counts.
-A point-null Bayes factor additionally requires explicit proper-continuous
-prior and compatible-null-prior declarations; the
-[density interface](../api/diagnostics/density.md#density-ratios-and-their-assumptions)
-states their meaning. Group and component coordinates remain separate marginal
-comparisons, rather than one joint multivariate point null.
+To estimate the marginal densities at the null, pass `point=PointNullSpec(...)` with
+`prior=True`. `point_evidence` records the density ratio and bandwidth separately from region
+odds and equality counts. For a point-null Bayes factor, explicitly declare a proper continuous
+prior and a compatible null prior as defined by the
+[density interface](../api/diagnostics/density.md#density-ratios-and-their-assumptions). Each
+group or component coordinate yields its own marginal comparison.

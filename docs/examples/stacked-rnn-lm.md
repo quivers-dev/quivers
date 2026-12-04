@@ -2,7 +2,13 @@
 
 ## Overview
 
-A stacked, or deep, recurrent network [@graves2013speech] feeds the whole state sequence of one recurrence to a second recurrence above it, so the upper layer reads a learned representation of each prefix rather than the raw tokens. This source has two Elman layers with `tanh`. The lower [`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence) returns its state at every position (`outputs=all`), that sequence is what the upper scan runs over, and the upper state at each position scores the token after it. The weights are draws, so the model is Bayesian over them. [@elman1990finding]
+In a stacked recurrent network, the lower recurrence gives the upper
+recurrence a representation of each prefix [@graves2013speech]. Here
+both layers are Elman cells with `tanh` [@elman1990finding]. The lower
+[`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence) sets
+`outputs=all` to retain every state. The upper scan reads the resulting
+sequence and its state at each position scores the following token.
+Both layers' weights are random variables with priors.
 
 ## QVR source
 
@@ -124,7 +130,17 @@ def oracle(w, x, nxt, *, upper_reads_final_lower_state=False):
 
 ### The compiled runtime
 
-At a traced draw of the weights, for three windows, the log joint matches the reference calculation to a relative 1e-5 and the returned upper state to 1e-5 absolute. The block also prints how far the final-lower-state reference calculation lies from the runtime: 1.5e-2 and 2.0e-2 (relative) on windows 0 and 2, and 4.6e-4 on window 1. The specified margin for this comparison was 1e-3, so it fails on window 1: there the prior terms dominate the joint and the likelihood difference between the two models is small. The agreement check on that window still holds at 1e-5, 46 times tighter than the gap, but the 1e-3 margin does not hold on every window.
+Across three windows at one traced draw, the runtime log joint
+matches the reference within relative 1e-5, and the upper state
+matches within absolute 1e-5. A separate calculation gives the
+upper cell only the final lower state. Its relative score gaps on
+windows 0 and 2 are 1.5e-2 and 2.0e-2, both above the specified
+1e-3 margin.
+
+On window 1 the gap is 4.6e-4, so that comparison fails its margin.
+The prior terms dominate the joint there, and the likelihood difference
+is small. Even on that window the correct reference agrees within 1e-5,
+a tolerance 46 times smaller than the observed gap.
 
 ```python
 program = load("docs/examples/source/stacked_rnn_lm.qvr")
@@ -205,4 +221,11 @@ check("5 gradient wrt W1", ok, f"max abs diff {float((grad[0].double() - referen
 
 A deterministic function defines a [Dirac kernel](https://en.wikipedia.org/wiki/Dirac_measure), which puts all probability at its output. A [probability kernel](https://en.wikipedia.org/wiki/Markov_kernel) assigns a probability distribution to each input. Such kernels compose by integration in the [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of the [Giry monad](https://ncatlab.org/nlab/show/Giry+monad) [@giry1982categorical].
 
-`scan(lower_step, outputs=all)` retains the intermediate states of a [fold](https://en.wikipedia.org/wiki/Fold_(higher-order_function)), so its output is a sequence. The composition operator `>>` passes that sequence to the upper fold. The upper cell scores the observed tokens, multiplying their predicted probabilities into the run weight. The scored transition is a subprobability [kernel](https://en.wikipedia.org/wiki/Markov_kernel) because each token probability is at most one. It belongs to the extension that permits mass below one, rather than to the probability-kernel category itself [@staton2017commutative].
+With `outputs=all`, the lower
+[fold](https://en.wikipedia.org/wiki/Fold_(higher-order_function))
+passes its full state sequence through `>>`. The upper cell
+uses that sequence to predict the observed tokens and contributes
+their probabilities to the run weight. Since this scoring can put
+less than unit mass on an input, it has the semantics of a
+subprobability [kernel](https://en.wikipedia.org/wiki/Markov_kernel)
+[@staton2017commutative].

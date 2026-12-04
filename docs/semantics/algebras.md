@@ -1,15 +1,17 @@
 # Semirings, t-norms, and change of base
 
-Composition of finite weighted morphisms is the matrix product over a structure
-$\mathcal V = (V, \otimes, \bigoplus, \mathbf 1)$ ([Setting §1](setting.md#1-weights-and-their-operations)):
-$\otimes$ combines the weights along one path through the intermediate value, and $\bigoplus$
-combines the paths. In the library this structure is an instance of
-[`Algebra`](../api/core/algebras.md), whose methods `tensor_op`, `join`, `unit`, and `zero` give
-$\otimes$, $\bigoplus$, $\mathbf 1$, and $\mathbf 0$, and which also gives a meet and a negation.
-Changing the instance changes what the same composite computes, as in [semiring](https://en.wikipedia.org/wiki/Semiring) parsing, where one
-dynamic program yields a total probability, a best derivation, or a count of derivations
-depending on the semiring [@goodman1999semiring]. A *change of base* applies a map
-$h : V \to W$ to every entry of a matrix [@kelly1982basic].
+To compose finite weighted morphisms, multiply their matrices over the structure
+$\mathcal V = (V, \otimes, \bigoplus, \mathbf 1)$
+([Setting §1](setting.md#1-weights-and-their-operations)). The product $\otimes$ combines
+weights along each path through an intermediate value, and $\bigoplus$ reduces across
+paths. An [`Algebra`](../api/core/algebras.md) implements these operations as `tensor_op`
+and `join`, with `unit` and `zero` for $\mathbf 1$ and $\mathbf 0$. It also defines a meet
+and a negation.
+
+The choice of [semiring](https://en.wikipedia.org/wiki/Semiring) determines whether a
+parser's dynamic program computes a total probability, a best derivation, or a derivation
+count [@goodman1999semiring]. A *change of base* applies a map $h : V \to W$ to every
+matrix entry [@kelly1982basic].
 
 ## 1. The built-in instances {#1-the-eleven-algebras}
 
@@ -165,10 +167,11 @@ Each instance implements `join` as a reduction over tensor axes. A reduction ove
 zero is the zero of the remaining shape, in the dtype and device of its input, and its derivative
 is zero ([§7](#7-carriers)). The log semiring computes $\log \sum_i e^{a_i}$ with
 `torch.logsumexp`, and its binary sum with `torch.logaddexp`. When every $a_i$ is $-\infty$, an
-unguarded `torch.logsumexp` returns $-\infty$ with a gradient of `NaN`. The library replaces such
-rows by zeros before the reduction and returns the constant $-\infty$, with a gradient of zero,
-because cells of a dynamic program that no derivation reaches are represented by such rows: the
-log of a sum of absent alternatives is $-\infty$ near them, so no mass moves.
+unguarded `torch.logsumexp` returns $-\infty$ with a gradient of `NaN`. In a dynamic
+program, an row of negative infinities row represents an unreachable cell. The sum of its absent
+alternatives remains zero locally, so the logarithm is constant at $-\infty$. The
+library uses zeros for the reduction inputs at that row and returns the constant
+with a gradient of zero.
 
 The semirings of chart parsing in `quivers.stochastic` are members of the same hierarchy.
 `ChartSemiring` is a `Semiring`, and `LogProbSemiring`, `ViterbiSemiring`, `BooleanSemiring` and

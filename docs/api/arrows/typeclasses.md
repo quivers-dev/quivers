@@ -1,12 +1,13 @@
 # Arrow Typeclass Hierarchy
 
-[Arrows](https://en.wikipedia.org/wiki/Arrow_(computer_science)) organize computations by their
-input and output interfaces [@hughes2000arrows]. The hierarchy is `Category_`, `Arrow`,
-`ArrowChoice`, `ArrowApply`, `ArrowLoop`, `ArrowZero`, and `ArrowPlus`.
-[Sequential composition](../../guides/effects.md#typeclass-hierarchy) connects matching interfaces,
-`first` applies a computation to one component of a pair and carries the other along, and the
-choice and loop classes add branching and feedback. The [bridges](../monadic/bridges.md) relate
-arrows to [monads](https://ncatlab.org/nlab/show/monad).
+[Arrows](https://en.wikipedia.org/wiki/Arrow_(computer_science)) compose computations with
+matching input and output interfaces [@hughes2000arrows].
+[Sequential composition](../../guides/effects.md#typeclass-hierarchy) passes the result from one
+arrow to the next, and `first` leaves the second component of a pair unchanged while it acts on
+the first. The hierarchy starts with `Category_` and `Arrow`. It also includes `ArrowChoice` for
+branching, `ArrowLoop` for feedback, and the interfaces `ArrowApply`, `ArrowZero`, and
+`ArrowPlus`. The [bridges](../monadic/bridges.md) give the correspondence with
+[monads](https://ncatlab.org/nlab/show/monad).
 
 ::: quivers.arrows.typeclasses
 

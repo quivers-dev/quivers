@@ -1,10 +1,10 @@
 # Literate modules
 
-A literate `.qvr.md` module is read as text by `quivers.dsl.literate`
-([blocks](blocks.md), [tangling](tangle.md), [prose references](prose.md), and
-[directives](directives.md)), and checked by `quivers.literate`: its [examples](examples.md) run
-as tests, its [references](references.md) resolve like code, its experiment results are
-[woven](weave.md) and checked for staleness, and the documentation's pages compile as the
-[modules they contain](documents.md). The surface is in
-[Literate modules](../../reference/qvr/literate-modules.md) and the rules in
-[the semantics](../../semantics/literate-modules.md).
+To check a literate `.qvr.md` module, first extract its [blocks](blocks.md) by
+[tangling](tangle.md). The reader recognizes [prose references](prose.md) and
+[directives](directives.md) alongside the QVR text. The checker resolves
+[references](references.md), runs [examples](examples.md) as tests, and checks
+[woven experiment results](weave.md) for staleness. Documentation pages are checked as
+[the modules they contain](documents.md). See the
+[surface forms](../../reference/qvr/literate-modules.md) and their
+[semantics](../../semantics/literate-modules.md).

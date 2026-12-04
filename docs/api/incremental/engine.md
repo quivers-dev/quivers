@@ -1,7 +1,7 @@
 # Engine identity
 
-The digest of the engine that computes cached artifacts. The [fit cache](fits.md) and the
-persisted [meta-phase library](../dsl/meta.md) key their entries by it, so an artifact is reused
-only by the engine that computed it.
+An engine digest records which version of the engine computed an artifact. The
+[fit cache](fits.md) and the persisted [meta-phase library](../dsl/meta.md) include it in their
+keys, so a different engine computes its own entries.
 
 ::: quivers.incremental.engine

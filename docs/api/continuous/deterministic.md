@@ -1,12 +1,10 @@
 # Deterministic Morphisms
 
-A [deterministic kernel](https://en.wikipedia.org/wiki/Dirac_measure) sends each input to a Dirac
-measure at a function's output, so a transformation such as softmax can take part in a
-[probabilistic program](../../tutorials/python/03-probabilistic-programs.md#building-a-monadicprogram)
-([let steps](../../guides/programs.md#let-steps)) without a further random draw. Its output is
-still random when its input is. The module gives deterministic kernels for cumulative sums of
-monotone splines, the softmax projection onto the simplex, and covariance reconstruction from a
-correlation Cholesky factor and scales.
+A [deterministic kernel](https://en.wikipedia.org/wiki/Dirac_measure) maps each input to a
+point mass at the function's output. A [probabilistic program](../../tutorials/python/03-probabilistic-programs.md#building-a-monadicprogram)
+can thus apply softmax in a [let step](../../guides/programs.md#let-steps). Its output
+inherits randomness from its input. Other kernels compute a monotone spline's cumulative
+sums or reconstruct a covariance from a correlation Cholesky factor and scales.
 
 [`LearnedFunction`][quivers.continuous.deterministic.LearnedFunction] is the
 learned case: a [parameter source](param_source.md) applied to the input's

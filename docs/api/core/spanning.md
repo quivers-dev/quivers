@@ -1,10 +1,11 @@
 # Spanning trees
 
-A directed spanning tree of nodes $0, \dots, n-1$ rooted at $r$ (an
-[arborescence](https://en.wikipedia.org/wiki/Arborescence_(graph_theory))) gives every node except
-$r$ one parent and has no cycle. `weights[..., x, y]` is the weight $W[x, y]$ of the edge from
-parent $x$ to child $y$; self edges, edges into the root and edges a mask removes are absent. The
-partition function is
+A directed spanning tree rooted at $r$ over nodes $0, \dots, n-1$ is an
+[arborescence](https://en.wikipedia.org/wiki/Arborescence_(graph_theory)).
+Each node other than $r$ has one parent, and the edges form an acyclic graph.
+The entry `weights[..., x, y]` gives the weight $W[x, y]$ of the edge from parent
+$x$ to child $y$. The candidate edges exclude self edges, edges into the root,
+and edges the mask removes. Their spanning-tree partition is
 
 $$
 Z(W) = \sum_{T} \prod_{(x \to y) \in T} W[x, y],

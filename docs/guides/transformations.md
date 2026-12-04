@@ -1,11 +1,10 @@
 # Transformations and Composition Rules
 
-A morphism's scores live in one [`Algebra`](core.md#algebras-enrichment-algebras).
-Two mechanisms move between algebras or change how scores combine. A *transformation*
-rewrites a morphism's scores into another `Algebra`, and a *composition rule* fixes
-the operations $\otimes$ and $\bigoplus$ that [`>>`](morphisms.md#composition-the-operator)
-uses. A [contraction](#operadic-contractions) combines more than two morphisms under the composition
-rule.
+A *transformation* maps the weights of a morphism from one
+[`Algebra`](core.md#algebras-enrichment-algebras) to another. A *composition rule*
+determines how [`>>`](morphisms.md#composition-the-operator) combines weights along
+a path ($\otimes$) and across paths ($\bigoplus$). A
+[contraction](#operadic-contractions) applies the rule to several morphisms in one operation.
 
 ## First-class transformations
 
@@ -25,14 +24,15 @@ The library has two kinds of transformation, and in QVR both are values of the s
   normalization, and Bayesian inversion under a prior [@cho2019disintegration] are
   of this kind.
 
-The difference matters for composition. Suppose a row contains `[0.2, 0.8]`. A
-threshold at `0.5` decides each entry on its own and gives `[0, 1]`. Softmax compares
-the entries and gives approximately `[0.354, 0.646]`, a row that sums to one, so
-raising one score lowers the normalized weight of the others. An entrywise map
-commutes with composition only when it preserves both combining operations, and
-thresholding does not preserve product: two scores of `0.6` each pass the threshold,
-while their product `0.36` fails. Thresholding before or after composing can thus give
-different relations.
+A threshold at `0.5` maps `[0.2, 0.8]` to `[0, 1]` by deciding on
+each entry separately. Softmax gives about `[0.354, 0.646]`. The row
+sums to one, so raising one score lowers the other normalized weight.
+
+An entrywise map commutes with composition only if it preserves both
+combining operations. Thresholding at `0.5` breaks product preservation:
+two values of `0.6` pass on their own, but their product `0.36` fails.
+Thresholding before composition can thus give a different relation
+from thresholding afterward.
 
 QVR binds transformations with `define`, composes them with `>>>`, and applies them
 with the postfix `change_base`. Transformation names live in their own namespace,
@@ -362,19 +362,19 @@ wiring = einsum_wiring(mi, "ij, jk -> ik")
 out    = wiring.apply(f_tensor, g_tensor)
 ```
 
-How a contraction is evaluated depends on the laws its rule establishes. A rule that
-establishes the commutative-semiring laws
-([`ELIMINATION_LAWS`](../api/core/elimination.md#quivers.core.elimination.ELIMINATION_LAWS))
-is contracted by [variable elimination](https://en.wikipedia.org/wiki/Variable_elimination),
-summing out one letter at a time in a greedy order, so the full product of all inputs
-is never formed. Any other rule, such as material implication, is evaluated in the
-written order: the inputs are folded left to right with $\otimes$ and the contracted
-letters reduced at once with $\bigoplus$.
+When a rule establishes the commutative-semiring laws
+([`ELIMINATION_LAWS`](../api/core/elimination.md#quivers.core.elimination.ELIMINATION_LAWS)),
+the runtime uses [variable elimination](https://en.wikipedia.org/wiki/Variable_elimination).
+It sums out one letter at a time in a greedy order and avoids forming
+the full input product. Other rules, such as material implication, use
+the written order. The runtime folds the inputs left to right with
+$\otimes$ and reduces the contracted letters at once with $\bigoplus$.
+
 [`EinsumWiring.plan`](../api/core/wiring.md#quivers.core.wiring.EinsumWiring.plan)
-returns the chosen plan, and
+returns the chosen plan.
 [`EinsumWiring.apply_with_work`](../api/core/wiring.md#quivers.core.wiring.EinsumWiring.apply_with_work)
-returns the output with a count of its operations. Binary composition and
-[Day convolution](enriched.md#day-convolution) use the same engine.
+returns the result and its operation count. Binary composition and
+[Day convolution](enriched.md#day-convolution) share this contraction engine.
 
 ## See also
 

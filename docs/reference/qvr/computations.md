@@ -1,8 +1,10 @@
 # Computations
 
-A `define` declaration introduces a named computation that the checker verifies. Its signature
-gives its [static binders](types-and-indexed-families.md#kinds-and-binders), its runtime
-parameters, its result type, and its [effect row](effects-and-handlers.md#effect-rows):
+The checker uses a `define` declaration's signature to determine which values the computation
+accepts, what it returns, and which effects it may perform. In the definition below, `x`,
+`low`, and `high` are runtime parameters. `Real` is the result type and `!{}` is an empty
+[effect row](effects-and-handlers.md#effect-rows). A signature can also declare
+[static binders](types-and-indexed-families.md#kinds-and-binders).
 
 <!-- compile: qiec -->
 ```qvr
@@ -186,9 +188,9 @@ define tagged[n : Nat](tag : String, values : Real[Fin n], center : Real) : Stri
     lift_second[n](calibrate, tag, values, center)
 ```
 
-Bind a computed frame before the lift. An existing value binding or a
-literal supplies the frame, and the ordinary call rules evaluate the
-active operands once in their written order. The lift adds one bind for
+Bind a computed frame before the lift. Use that binding, an existing value,
+or a literal as the frame. The ordinary call rules evaluate active operands
+once in written order. The lift adds one bind for
 the call result and one pair that reuses the frame. Its continuation
 holds that value until return, under the ordinary resumption and
 capture checks. If the frame came from a draw, two lifts that use the

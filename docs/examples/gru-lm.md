@@ -2,7 +2,14 @@
 
 ## Overview
 
-A gated recurrent unit (GRU) [@cho2014encoder] is a recurrent cell whose update is controlled by two gates computed from the current input and the previous state: a reset gate that decides how much of the previous state the candidate reads, and an update gate that interpolates between the previous state and the candidate. This source states the GRU exactly, with each gate and the candidate a [learned deterministic function](../guides/dsl-declarations.md#function), threads the cell along the sequence with [`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence), and scores the next token at every position. The weights are point-estimated, so fitting the program's log joint is maximum-likelihood training.
+The reset gate of a gated recurrent unit (GRU) controls how much of the
+previous state the candidate sees, and the update gate interpolates between
+that candidate and the previous state [@cho2014encoder]. The gates and
+candidate are [learned deterministic functions](../guides/dsl-declarations.md#function)
+of the current input and state. A [`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence)
+threads the cell through the sequence and scores the next token at each
+position. The weights are point estimates, so optimizing the joint gives
+maximum-likelihood training.
 
 ## QVR source
 
@@ -198,4 +205,10 @@ assert contrast > 1.0
 
 A deterministic function defines a [Dirac kernel](https://en.wikipedia.org/wiki/Dirac_measure), which puts all probability at its output. A [probability kernel](https://en.wikipedia.org/wiki/Markov_kernel) assigns a probability distribution to each input. Such kernels compose by integration in the [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of the [Giry monad](https://ncatlab.org/nlab/show/Giry+monad) [@giry1982categorical].
 
-The gates and candidate are deterministic functions of the input and previous state. `scan(gru_step)` is a [fold](https://en.wikipedia.org/wiki/Fold_(higher-order_function)) that repeatedly applies this state update along the sequence. Each observation multiplies the run weight by the predicted next-token probability. The scored transition is a subprobability [kernel](https://en.wikipedia.org/wiki/Markov_kernel) because each token probability is at most one. It belongs to the extension that permits mass below one, rather than to the probability-kernel category itself [@staton2017commutative].
+At a fixed input and previous state, the gate and candidate values are
+deterministic. The [fold](https://en.wikipedia.org/wiki/Fold_(higher-order_function))
+`scan(gru_step)` repeats that update at each token. The observations
+multiply the run weight by their predicted probabilities, each at most one.
+Thus the scoring transition is a subprobability
+[kernel](https://en.wikipedia.org/wiki/Markov_kernel)
+[@staton2017commutative].

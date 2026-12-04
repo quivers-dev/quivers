@@ -1,6 +1,9 @@
 # Examples Gallery
 
-Start with a regression or a two-group comparison. The gallery then moves through models that share parameters, infer latent variables, or sum over state paths. The examples that combine parsing, semantics, and inference come last.
+The first examples fit a regression or compare two groups. They establish
+what it means to condition a QVR program on a dataset before the later
+examples introduce partial pooling, latent variables, and state-path sums.
+The last examples combine inference with parsing and semantic interpretation.
 
 ## Choose a first example
 

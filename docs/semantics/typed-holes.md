@@ -1,11 +1,13 @@
 # Typed holes
 
-A typed hole is a term the author has not written yet. QVR gives holes the treatment of the
-Hazelnut calculus [@omar2017hazelnut] and of live programming with typed holes
-[@omar2019live]: every incomplete module that is otherwise well formed has a type, checking
-proceeds around its holes, and evaluation proceeds around them too, producing results that record
-which holes they depend on. Holes are a surface and core feature only; nothing compiled or
-exported ever contains one. The surface forms are in [Typed holes](../reference/qvr/typed-holes.md).
+A typed hole marks a term the author has yet to write. An otherwise well-formed
+module still has a type, and evaluation records which parts of the result depend
+on its holes. QVR follows the Hazelnut calculus [@omar2017hazelnut] and live
+programming with typed holes [@omar2019live] in allowing checking and
+evaluation to proceed around those holes.
+
+Compilation and export require a completion. The
+[typed-hole reference](../reference/qvr/typed-holes.md) gives the surface forms.
 
 ## The core term
 

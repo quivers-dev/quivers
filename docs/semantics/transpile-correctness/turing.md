@@ -1,10 +1,10 @@
 # Turing.jl
 
-Turing.jl is a probabilistic programming language embedded in Julia [@ge2018turing]. Its `@model` macro
-rewrites the statements `x ~ D` of a model function into updates of an accumulated log joint density: a
-variable given as data adds its likelihood, and a variable not given is a latent variable. The test probe
-evaluates the log joint density at the values the QVR density uses
-([Transpilation correctness](index.md)).
+Turing.jl embeds probabilistic programs in Julia [@ge2018turing]. The `@model`
+macro turns each statement `x ~ D` into an update to the log joint density.
+A variable present in the data contributes its likelihood, and the model treats
+each remaining variable as latent. The [density probe](index.md) evaluates
+the accumulated log density at the same values as QVR.
 
 ## How Turing evaluates a log density
 

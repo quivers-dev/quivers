@@ -1,13 +1,14 @@
 # The meta phase and deriving
 
-Some facts about a QVR module are settled before any data arrives: whether a finite table of
-weights sums to one, whether a lexicon assigns a well-formed category to every word, or what a
-structural equality of a family must be. The *meta phase* states and computes such facts while the
-module is checked. Its code is ordinary QVR, checked by the same checker and evaluated by the
-[reference machine](../../developer/qiec.md#reference-evaluator), and nothing of it reaches run
-time. The phase separation follows multi-stage programming [@taha2000metaml]: a meta computation
-may build declarations as data, which are then spliced into the module and checked like
-hand-written ones, so generated code never bypasses the type checker [@xie2022staging].
+Use the *meta phase* to check or compute a fact about a module before execution. It can verify
+that a finite weight table sums to one, check the categories in a lexicon, or determine how
+to compare two values for structural equality. The checker accepts ordinary QVR expressions
+in this phase, and the [reference machine](../../developer/qiec.md#reference-evaluator)
+evaluates them during checking.
+
+A meta computation can also construct declarations as data and splice them into the module
+[@taha2000metaml]. The checker verifies the spliced declarations in the same way as declarations
+written directly in the file [@xie2022staging].
 
 *Deriving* is the meta phase's most common use. A deriving handler reads a *description* of a
 family, the code of the sum of products the family is, and returns the declarations of an
@@ -308,7 +309,7 @@ meta define Size(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{} = ...
 family Tree : Type deriving (Size)
 ```
 
-The prelude supplies the pieces the built-in handlers are written with: `instance_name`,
+The built-in handlers use these prelude operations. They include `instance_name`,
 `field_locals`, `constructor_pattern` (from the deriving library), `apply_instance`, which binds a
 method applied at a field type and refuses with the field and the missing instance named,
 `family_type`, renaming of quoted types, and sequence operations. The built-in handlers are
@@ -347,9 +348,9 @@ its run-time code the same way, in the manner of a separation of phases by bindi
 [@flatt2016binding].
 
 A module of the program is meta-only when the root reaches it, and only through meta imports; an
-import of a [hole](linking-and-sites.md#holes) reaches its filler. The filler of a hole that no
-module imports is not reached at all and stays run-time code: the `link` that brings it into the
-program is run-time code, so the filler is checked against its hole's signature like any other.
+import of a [hole](linking-and-sites.md#holes) reaches its filler. If the hole is never
+imported, its filler remains a runtime module. The runtime `link` still brings that
+filler into the program and the checker verifies it against the hole's signature.
 
 ## Diagnostics
 

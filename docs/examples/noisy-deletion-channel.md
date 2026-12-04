@@ -2,11 +2,11 @@
 
 ## Overview
 
-A source produces a string over a one-symbol alphabet. It repeats the
-symbol with probability $p$ and stops with probability $1-p$. The
-channel deletes each source symbol with probability $p$ and keeps it
-with probability $1-p$. Both relations read the same parameter.
-The source terminates almost surely for $0\leq p<1$.
+The source and deletion channel share one parameter $p$. Over a one-symbol
+alphabet, the source emits the symbol again with probability $p$ and stops
+with probability $1-p$. The channel deletes each source symbol with
+probability $p$ and otherwise keeps it. Thus the source terminates almost
+surely for $0\leq p<1$.
 
 ## QVR source
 

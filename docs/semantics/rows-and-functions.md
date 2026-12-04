@@ -1,12 +1,14 @@
 # Rows and functions
 
-This page gives the static and dynamic semantics of records, variants, row predicates, and function
-values in the Quivers Indexed Effect Core (QIEC), and the translation that removes all of them
-before a program is compiled or transpiled. The surface forms are listed in
-[Records, variants, and function values](../reference/qvr/records-variants-and-functions.qvr.md). The
-type system follows the qualified row types of Rose [@morris2019abstracting], restricted so that
-every row the checker meets at export is closed; the inference of rows by unification with
-absence information follows Rémy [@remy1989type].
+The Quivers Indexed Effect Core (QIEC) checks and evaluates records, variants,
+row predicates, and function values. The translation lower in this chapter
+eliminates these forms before compilation or transpilation. The
+[language reference](../reference/qvr/records-variants-and-functions.qvr.md)
+gives their surface forms.
+
+The type system follows the qualified row types of Rose [@morris2019abstracting]
+and requires every row at export to be closed. Row inference uses unification
+with absence information, following Rémy [@remy1989type].
 
 ## 1. Rows {#1-rows}
 

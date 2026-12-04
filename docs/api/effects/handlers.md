@@ -1,13 +1,13 @@
 # Handlers
 
-These handlers cover conditioning, intervention, reweighting, subsampling, blocking, replay, and
-lifting. [Conditioning](../../guides/inference-foundations.md#conditioning-on-observations) fixes a
-site's value and adds its likelihood to the score. Intervention (`do`) replaces the mechanism that
-generates a site, which changes which density terms belong to the model. Replay takes values from
-an [earlier trace](../../tutorials/python/05-variational-inference.md#tracing-the-model), scaling
-multiplies score terms, and [`subsample`](#quivers.effects.subsample.subsample) scores a plate's
-sites at a subset of its rows, rescaled, for
-[minibatch](../../guides/inference-svi.md#minibatches-subsampled-plates) stochastic variational inference.
+[Conditioning](../../guides/inference-foundations.md#conditioning-on-observations) fixes the
+value of a site and adds the score of that value. Intervention (`do`) replaces the site's
+generating mechanism and changes the density terms in the model. Replay reads values from
+[an earlier trace](../../tutorials/python/05-variational-inference.md#tracing-the-model), and
+scaling multiplies score terms. In
+[minibatch SVI](../../guides/inference-svi.md#minibatches-subsampled-plates),
+[`subsample`](#quivers.effects.subsample.subsample) selects a plate's rows and rescales the
+scores for them. The module also defines blocking and lifting handlers.
 
 ::: quivers.effects.clamp
 

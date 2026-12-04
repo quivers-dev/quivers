@@ -2,7 +2,12 @@
 
 ## Overview
 
-This program implements zero-inflated Poisson (ZIP) regression [@lambert1992zip]. Each count is a structural zero with probability `pi` and otherwise a Poisson draw with rate `rate`, and each of two outputs carries its own logistic regression for `pi` and its own log-linear regression for the rate. A `marginalize` block sums the binary structural-zero indicator out, so the program scores the exact two-component ZIP likelihood rather than sampling the indicator.
+In zero-inflated Poisson (ZIP) regression, a count is a structural zero
+with probability `pi` and otherwise has a Poisson distribution with
+rate `rate` [@lambert1992zip]. Each of the two outputs uses its own
+logistic regression for `pi` and log-linear regression for `rate`.
+The `marginalize` block adds the two components' probabilities over
+values of the binary indicator, giving the exact ZIP likelihood.
 
 ## QVR source
 

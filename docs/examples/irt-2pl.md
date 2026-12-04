@@ -2,7 +2,14 @@
 
 ## Overview
 
-The 2PL [item response theory](https://en.wikipedia.org/wiki/Item_response_theory) model [@birnbaum1968traits] for binary item responses `y_{ij}` of respondent i to item j. Each respondent carries a unidimensional ability `theta_i`, each item carries a difficulty `b_j` and a discrimination `a_j` (positive by construction via a [LogNormal](https://en.wikipedia.org/wiki/Log-normal_distribution) prior), and the probability of a correct response is `sigmoid(a_j * (theta_i - b_j))`.
+In the two-parameter logistic (2PL)
+[item response theory](https://en.wikipedia.org/wiki/Item_response_theory)
+model, the probability of a correct response `y_{ij}` depends on the
+difference between respondent `i`'s ability `theta_i` and item `j`'s difficulty
+`b_j` [@birnbaum1968traits]. The item's discrimination `a_j` scales that
+difference, giving probability `sigmoid(a_j * (theta_i - b_j))`. A
+[LogNormal](https://en.wikipedia.org/wiki/Log-normal_distribution) prior
+keeps `a_j` positive.
 
 ## QVR source
 

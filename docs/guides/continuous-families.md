@@ -1,25 +1,22 @@
 # Continuous Distribution Families
 
-A conditional distribution family in quivers is a
+A
 [`ContinuousMorphism`](../api/continuous/morphisms.md#quivers.continuous.morphisms.ContinuousMorphism)
-whose distribution's parameters a parameter source, a lookup table or a network,
-computes from each input. More than fifty families are registered. QVR writes
-supported families inline in program steps with checked parameters
-([Inline distributions](dsl-programs-and-lets.md#inline-distributions)).
-[Continuous Spaces](continuous-spaces.md) describes the spaces they live on.
+for a conditional family maps an input to the parameters of a distribution. A lookup table or a
+network can implement this parameter source. The registry contains more than fifty families. QVR
+supports [inline distributions](dsl-programs-and-lets.md#inline-distributions) with checked
+parameters, and [Continuous Spaces](continuous-spaces.md) describes their domains and codomains.
 
 ## Family registry
 
-A family is chosen by what one outcome represents and which values it may take: a
-Normal for an unconstrained measurement, a Gamma for a positive duration, a Bernoulli
-for a binary outcome, a Dirichlet for a whole probability vector. Among families with
-the same support, the tails decide: a Student-t puts more probability on extreme
-deviations than a Normal.
+Choose the family from the outcome's support. A Normal can model an unconstrained measurement, a
+Gamma a positive duration, and a Bernoulli a binary outcome. A Dirichlet models a whole
+probability vector. Families with the same support can still make different predictions. A
+Student-t, for instance, puts more mass on extreme deviations than a Normal.
 
-`ConditionalNormal(domain, codomain)` learns a map from inputs to the normal's
-parameters, including its mean. A mean given exactly is written in QVR as
-`Normal(loc=mu, scale=sigma)`, which uses the values bound to `mu` and `sigma` at that
-step.
+Use `ConditionalNormal(domain, codomain)` to learn how the mean and other parameters depend on
+the input. If the mean and scale already appear as program bindings, write
+`Normal(loc=mu, scale=sigma)` at the step that reads them.
 
 Registry membership, checked source construction, and external rendering are
 separate capabilities. `Independent` supports native and checked-reference
@@ -95,12 +92,11 @@ constructors and conditional learned-parameter variants.
 
 ### Positive-time spline hazards
 
-A baseline hazard describes how event risk changes with elapsed time.
-`BernsteinHazard` retains positive polynomial pieces and their integrals;
-a proportional rate scales the hazard, rather than the expected event time.
-Its finite-interval baseline integral is one, separating shape from overall
-rate. After the upper boundary, the positive endpoint hazard continues
-constantly, so the distribution includes events beyond the fitted interval.
+A baseline hazard specifies the instantaneous risk as time elapses. `BernsteinHazard` represents
+that hazard by positive polynomial pieces and their integrals. Its finite-interval baseline
+integrates to one, so a proportional rate controls the hazard level independently of its shape.
+Past the upper boundary the hazard stays at its positive endpoint value, which allows events
+beyond the fitted interval.
 
 The typed source interface separates structural table dimensions from
 observation dimensions:
@@ -141,14 +137,12 @@ assert event_law.cdf(torch.inf).item() == 1.0
 assert event_law.icdf(0.9).item() > 0
 ```
 
-The knot factory uses event-time quantiles for interior knots and all
-follow-up times for the upper boundary, including censored follow-up.
-It retains zero as the lower boundary and extends the upper boundary by
-one fiftieth of the follow-up span, using the maximum follow-up when
-that span is zero. Repeated quantiles or missing events
-cannot silently change the requested basis dimension; provide an explicit
-basis when those data do not determine distinct knots. Prediction retains
-the fitted knots rather than rebuilding them from new responses.
+The factory places the interior knots at event-time quantiles. It fixes the lower boundary at
+zero and places the upper boundary one fiftieth of the follow-up span beyond the maximum
+follow-up, including censored cases. If the span is zero it uses the maximum follow-up for the
+extension. Give an explicit basis when quantiles repeat or events are missing and the data
+cannot determine distinct knots of the requested dimension. Prediction uses the knots
+established at fitting.
 
 The constant tail is an explicit model policy. Its positive hazard avoids
 a leftover probability mass at infinity. Native and reference kernels
@@ -200,10 +194,10 @@ program compositions[n : Nat, d : Nat](
 export compositions
 ```
 
-Binding location shape `(12, 2)`, factor shape `(12, 2, 2)`, and response
-shape `(12, 3)` infers `n=12` and `d=2`. An inconsistent response width
-fails before execution. `nat_add` combines static natural indices; its
-parentheses are index application syntax, rather than a runtime pure call.
+From location shape `(12, 2)`, factor shape `(12, 2, 2)`, and response shape `(12, 3)`, the
+checker infers `n=12` and `d=2`. It rejects an inconsistent response width before the program
+runs. The parenthesized arguments of `nat_add` are part of static index application: `nat_add`
+combines natural indices during checking.
 
 The default reference is the last component, so the Normal coordinates are
 `log(y[..., :-1] / y[..., -1:])`. An optional `reference` integer selects

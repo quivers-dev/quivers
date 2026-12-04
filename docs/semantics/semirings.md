@@ -1,8 +1,10 @@
 # Semirings as theory parameters
 
-This page states what a deduction's semiring means, what an instance owes its theory, when a
-cyclic deduction is admitted, and why one chart in the free instance gives every other instance's
-answer. The surface is in the [semirings reference](../reference/qvr/semirings.md).
+A deduction interprets rule weights in one semiring instance. The instance must
+satisfy its theory's laws, and the structure of a cyclic deduction constrains
+which instances admit it. Under the conditions below, the chart in the free
+instance determines the answers in all the other instances. The
+[semirings reference](../reference/qvr/semirings.md) gives the declarations.
 
 ## 1. The theories
 
@@ -94,12 +96,14 @@ items:
 - then, the item's size. A conclusion that contains each variable of the premise at least as
   often, and has more constructors, is larger.
 
-In each set, a step that strictly grows a measure that no step in the set shrinks lies on no
-cycle and is dropped. When every step keeps the measure, the next measure decides. A set that is
-left with a cycle, whose steps both grow and shrink a measure or change it in ways the reading
-cannot compare, may cycle, and its rules are named. The argument is sound: any cycle of items
-survives every drop. It is incomplete, because a cycle among the remaining steps may be ruled out
-by the input alone.
+Within a set of nondecreasing steps, any step that strictly increases the measure can
+be removed. A cycle of items would have to return to the same measure, so every real
+cycle survives the removal. If all steps preserve the measure, the checker moves to the
+next one.
+
+When a cycle remains, the checker names its rules. The remaining steps may increase and
+decrease the measure or change it in ways the measure leaves incomparable. This test
+is conservative, since the actual input can rule out a cycle among the remaining steps.
 
 ## 5. The free instance
 

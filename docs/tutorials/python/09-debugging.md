@@ -1,6 +1,17 @@
 # 9. Debugging quivers programs
 
-A failing model fails at one of four stages. A syntax error means the source cannot be parsed. A type, effect, or algebra error means the declarations do not fit together. A runtime error concerns the data given at run time or the support of a distribution. And a model that passes all three can still fit poorly, because its [posterior](../qvr/06-inference-zoo.md#step-1-vi-mcmc-or-hybrid) is hard to approximate or its assumptions do not describe the data. The tools, one for each stage, are `CompileError` messages, the compiled steps of a `Program`, execution traces, the stochastic variational inference (SVI) loss and gradients, and the diagnostics of the No-U-Turn Sampler (NUTS).
+Start with the first stage at which the model fails. A syntax error
+prevents parsing, while a type, effect, or algebra error means some
+declarations fail to compose. Read the `CompileError` first, then inspect
+the compiled `Program` steps if compilation succeeds. During execution,
+a trace can locate a data mismatch or a distribution evaluated outside
+its support.
+
+A well-formed program can still fit poorly. Its
+[posterior](../qvr/06-inference-zoo.md#step-1-vi-mcmc-or-hybrid) may be difficult
+to approximate, or the model may describe the data poorly. The stochastic
+variational inference (SVI) loss and gradients, and the diagnostics of the
+No-U-Turn Sampler (NUTS), help locate those failures.
 
 ## Reading `CompileError`
 
@@ -147,9 +158,9 @@ Their thresholds and remedies are in the [diagnostics table of QVR chapter 8](..
 
 ## A debugging recipe
 
-1. Run `trace(model, inputs, observations)` and confirm that no site has a `nan` or `-inf` log density.
+1. Run `trace(model, inputs, observations)` and check for `nan` or `-inf` at each site.
 2. Print `program.morphism.steps` and check that the steps match the source.
-3. Run SVI for 100 steps, printing every 10. A loss that does not fall at all points to the model or the guide, not to the length of the run.
+3. Run SVI for 100 steps, printing every 10. If the loss stays flat, check the model and guide before increasing the run length.
 4. If SVI runs but the posterior means look wrong, fit with NUTS and check `result.r_hat` and `result.total_divergences`.
 5. If NUTS reports divergences on a hierarchical model, switch to the non-centered parameterization ([QVR chapter 3](../qvr/03-hierarchical.md#non-centered-parameterization)).
 

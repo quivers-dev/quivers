@@ -2,7 +2,11 @@
 
 ## Overview
 
-Bilinear scoring composes two embeddings through a third-order interaction tensor, the core of the neural tensor layer of Socher and colleagues [@socher2013tensor]. Here the model scores predicate-argument pairs: each item $i$ carries a predicate embedding $P_{i,:}$ and an argument embedding $A_{i,:}$, and a shared interaction tensor $W$ maps each embedding pair to a score for every point $g$ on a judgment scale:
+Each predicate-argument pair has a predicate embedding $P_{i,:}$ and
+an argument embedding $A_{i,:}$. A shared third-order tensor $W$ maps
+their combination to a score at each scale point $g$. This bilinear
+interaction is the operation at the center of Socher and colleagues'
+neural tensor layer [@socher2013tensor].
 
 $$
 s_{i,g} \;=\; \sum_{b}\sum_{c} P_{i,b}\, A_{i,c}\, W_{b,c,g}.

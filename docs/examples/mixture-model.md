@@ -2,9 +2,16 @@
 
 ## Overview
 
-A finite [Gaussian mixture model](https://en.wikipedia.org/wiki/Mixture_model) treats each observed value as a draw from one of $K$ [Gaussian](https://en.wikipedia.org/wiki/Normal_distribution) components. The components share three per-component vector parameters: the mixing weights on the simplex, the component locations, and the component scales. A [Dirichlet](https://en.wikipedia.org/wiki/Dirichlet_distribution) prior governs the mixing weights, and independent priors govern the locations and scales.
+A [Gaussian mixture model](https://en.wikipedia.org/wiki/Mixture_model)
+generates each response by selecting one of $K$
+[Gaussian](https://en.wikipedia.org/wiki/Normal_distribution) components.
+Each component has a location and scale with independent priors. A
+[Dirichlet](https://en.wikipedia.org/wiki/Dirichlet_distribution) prior
+governs the mixing proportions on the simplex.
 
-Rather than sample a discrete per-row component label and integrate it out by hand, this example scores each row directly against the mixture through the [`MixtureNormal`](../api/continuous/families.md#quivers.continuous.families.ConditionalMixtureNormal) likelihood. The per-row marginal is the closed-form convex combination
+[`MixtureNormal`](../api/continuous/families.md#quivers.continuous.families.ConditionalMixtureNormal)
+sums over the component assignment directly in the row score. The marginal
+likelihood for a row is
 
 $$
 p(r_n) \;=\; \sum_{k=1}^{K} \mathrm{probs}[k] \; \mathcal{N}\!\bigl(r_n;\, \mu[k],\, \sigma[k]\bigr),

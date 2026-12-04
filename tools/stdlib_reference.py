@@ -316,11 +316,11 @@ def render_index(modules: tuple[str, ...]) -> str:
             "",
             "# Standard library",
             "",
-            "The package `std` ships with quivers: every module loader serves "
-            "it first, so `import std.data` resolves in any module, package, "
-            "or document. Each page below renders one module's interface, the "
-            "names an importer sees, with the examples of its doc comments; "
-            "the examples run as tests of the page.",
+            "Every module loader resolves `std` from the standard library "
+            "bundled with Quivers. For instance, `import std.data` works "
+            "inside a module, package, or document. The entries below lead to "
+            "the exported names and examples for each module. The documentation "
+            "tests run those examples.",
             "",
             "| Module | Contents |",
             "| --- | --- |",

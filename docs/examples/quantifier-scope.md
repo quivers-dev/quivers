@@ -2,7 +2,18 @@
 
 ## Overview
 
-"Every linguist admires some model" has two readings: for every linguist there is some model they admire (surface scope, $\forall\exists$), and there is one model every linguist admires (inverse scope, $\exists\forall$). This example derives both from a single lexicon. Generalized quantifiers denote computations in the [continuation monad](https://ncatlab.org/nlab/show/continuation+monad), and the clause combines its subject and object computations by the monad's applicative structure, which has two evaluation orders: left to right yields surface scope and right to left yields inverse scope [@barker2002continuations; @shan2006explaining]. The weighted chart derives exactly two sentence items for the doubly quantified sentence, carrying the two readings as logical forms, and the Try-it fits a reading preference from truth-value judgments by marginalizing the reading through the chart.
+In *Every linguist admires some model*, the surface reading allows each
+linguist to admire a different model ($\forall\exists$). Under inverse scope
+there is one model all the linguists admire ($\exists\forall$). One lexicon
+derives both. Quantifiers denote computations in the
+[continuation monad](https://ncatlab.org/nlab/show/continuation+monad).
+The clause's applicative structure combines them in either evaluation order:
+left to right yields surface scope, and right to left yields inverse scope
+[@barker2002continuations; @shan2006explaining].
+
+The weighted chart derives two sentence items, one for each logical form.
+The fit below uses truth-value judgments to estimate a preference by summing
+over the two readings in the chart.
 
 ## QVR source
 

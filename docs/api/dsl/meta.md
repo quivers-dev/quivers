@@ -1,9 +1,10 @@
 # Meta phase
 
-The meta phase of a module: check-time evaluation of meta declarations, static assertions, splices
-of generated declarations, and deriving, together with the reflection between checked families,
-quoted syntax, and source syntax. The [meta-phase reference](../../reference/qvr/meta-and-deriving.md)
-describes the surface, and [the semantics](../../semantics/meta.md) states the rules.
+The compiler evaluates meta declarations and static assertions while it checks a module. It also
+expands splices and deriving clauses, which can introduce declarations whose syntax was
+generated from checked families or quotations. The
+[meta-phase reference](../../reference/qvr/meta-and-deriving.md) describes the surface forms,
+and the [semantics](../../semantics/meta.md) defines this reflection and evaluation.
 
 ::: quivers.dsl.meta
 

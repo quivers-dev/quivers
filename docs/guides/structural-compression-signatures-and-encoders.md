@@ -1,15 +1,14 @@
 # Tree and Graph Autoencoders: Signatures and Encoders
 
-An encoder turns a structured value, such as a syntax tree, into a fixed-length
-vector, and a [decoder](structural-compression-decoders-and-losses.md#decoder-blocks)
-assigns probabilities to structures given such a vector. Together they form an
-[autoencoder](https://en.wikipedia.org/wiki/Autoencoder) over terms, the design of
-recursive autoencoders [@pollack1990recursive], tree-LSTM encoders
-[@tai2015treelstm], and message-passing graph encoders
-[@gilmer2017neural; @battaglia2018relational]. `quivers.structural` and the QVR
-declarations `syntax`, `encoder`, `decoder`, and `loss` implement them.
-[Decoders and losses](structural-compression-decoders-and-losses.md) covers the last
-two.
+An encoder maps a syntax tree or another structured value to a fixed-length
+vector. A [decoder](structural-compression-decoders-and-losses.md#decoder-blocks)
+uses that vector to assign probabilities to structures. This is an
+[autoencoder](https://en.wikipedia.org/wiki/Autoencoder) over terms, as in recursive
+autoencoders [@pollack1990recursive], tree-LSTM encoders [@tai2015treelstm],
+and message-passing graph encoders [@gilmer2017neural; @battaglia2018relational].
+`quivers.structural` implements the QVR declarations `syntax`, `encoder`, `decoder`,
+and `loss`. [Decoders and losses](structural-compression-decoders-and-losses.md)
+describes the output distribution and training objective.
 
 A *signature* $\Sigma$ lists sorts and the constructors that build terms of each
 sort, and $T_\Sigma$ is the set of terms it generates. An encoder gives each
@@ -20,15 +19,17 @@ $$
 C(\mathrm{op}(t_1, \dots, t_n)) = \widehat C_{\mathrm{op}}(C(t_1), \dots, C(t_n)).
 $$
 
-To encode `App(Const("dog"), Const("cat"))`, for instance, it encodes the two
-constants and applies the learned `App` function to their vectors. One function is
-reused at every occurrence of a constructor, in trees of any size. In algebraic terms
-the functions $\widehat C_{\mathrm{op}}$ make the vector space $\mathrm{Vec}_D$ an
-[algebra for the signature](https://ncatlab.org/nlab/show/algebra+for+an+endofunctor),
-and $C$ is the unique map from the term algebra $T_\Sigma$ that respects every
-constructor, the [catamorphism](https://en.wikipedia.org/wiki/Catamorphism) or fold
-[@meijer1991functional]. Different terms can receive the same vector, and the decoder
-models which terms are likely given a vector.
+To encode `App(Const("dog"), Const("cat"))`, first encode its two
+constants. The learned `App` function then combines their vectors.
+The encoder uses the same function at every occurrence of a constructor,
+regardless of tree size.
+
+The functions $\widehat C_{\mathrm{op}}$ make $\mathrm{Vec}_D$ an
+[algebra for the signature](https://ncatlab.org/nlab/show/algebra+for+an+endofunctor).
+The [fold](https://en.wikipedia.org/wiki/Catamorphism) $C$ is the unique
+map from $T_\Sigma$ that respects the constructors [@meijer1991functional].
+It can map different terms to one vector, and the decoder models a
+distribution over terms at that vector.
 
 ## Signature blocks
 
@@ -69,18 +70,19 @@ cannot be declared.
 
 ### Binding arities, de Bruijn context, and type annotations
 
-An argument written `(x : Term).Term` binds a variable `x` of sort `Term` inside that
-argument only, so each argument has its own *binding arity* and one constructor may
-mix bound and unbound arguments, as in `Let : Term, (x : Term).Term -> Term`. A
-[de Bruijn index](https://en.wikipedia.org/wiki/De_Bruijn_index) names a bound
-variable by its distance from the innermost binder, so index 0 is the most recently
-bound variable, and renaming a bound variable does not change the representation. The
-constructor `Lam : (ty : Type), (x : Term : ty).Term -> Term` builds a `Term` from a
-labeled argument `ty` of sort `Type` and a body in which `x`, of sort `Term`, is bound
-and annotated by `ty`. Signatures of this kind are second-order binding signatures
-[@fiore1999abstract]; the
-[language reference](../reference/qvr/object-languages.md#syntax-declarations) lists
-the argument forms.
+An argument `(x : Term).Term` binds a `Term` variable in that argument
+only. Thus a constructor can mix arguments with different *binding arities*,
+as in `Let : Term, (x : Term).Term -> Term`. A
+[de Bruijn index](https://en.wikipedia.org/wiki/De_Bruijn_index) measures a
+variable's distance from the innermost binder. Index 0 picks the most recently
+bound variable, and renaming it leaves the index unchanged.
+
+The constructor `Lam : (ty : Type), (x : Term : ty).Term -> Term` takes a
+labeled argument `ty` of sort `Type` and a body that binds a `Term` variable
+annotated by `ty`. These are second-order binding signatures
+[@fiore1999abstract]. The
+[language reference](../reference/qvr/object-languages.md#syntax-declarations)
+lists the argument forms.
 
 The encoder and the decoder both carry a context $\Gamma$ of bound variables. Each
 entry is a triple `(var_sort, embedding, type_term)` of the variable's sort, its
@@ -123,25 +125,26 @@ define binding_example() : Real !{} =
     evaluate(proof)
 ```
 
-Here the proof body refers to the most recent hypothesis. The two
-applications interpret it at 2 and at 5, so `binding_example()` returns 7.
-A frame type records the previous environment and the carrier of its
-newest hypothesis. The proof's bracketed arguments record the semantic
-carrier and the precise environment type. With several object sorts, the
-authored interpretation uses the declared carrier for each sort. Rule operations
-are pure by default. With one object sort, an interpretation can declare a closed
-row by naming lexical effect instances, as in
+The proof body refers to the most recent hypothesis. Its two applications
+interpret that hypothesis at 2 and at 5, giving 7 for `binding_example()`.
+A frame records the previous environment and the newest hypothesis's
+carrier. The proof's bracketed arguments identify the semantic carrier
+and the environment type. With several object sorts the interpretation
+uses the carrier declared for each sort.
+
+Rule operations are pure by default. With one object sort they can name
+lexical instances in a closed effect row, as in
 `interpret evaluate [structure=cartesian, effects=[score]] : Scope -> Real`.
-A caller handles the row in the usual QVR scope. Each application runs its
-body’s effects once, and an application that the rule skips emits no requests.
-Eager premises run in the order written, including those of ordinary rules
-such as a binary constructor. If a binding rule applies its body twice and each
-application flips a fair coin, the results agree with probability $1/2$.
-If it applies its body once and uses that result twice, they agree
-with probability $1$. Reusing the captured proof and environment leaves
-the choice between these two computations to the authored operation.
-The [checked Python adapter](../api/qiec/rules.md#checked-right-scoped-folds)
-also accepts distinct carriers and closed effect rows by judgment.
+The caller handles the row in the usual QVR scope. Eager premises run in
+written order. Each applied body runs its own effects once, while a body
+the operation skips makes no requests.
+
+Suppose each application flips a fair coin. Two applications agree with
+probability $1/2$. One application whose result is reused gives agreement
+with probability $1$. The captured proof and environment let the authored
+operation choose between these computations. The
+[checked Python adapter](../api/qiec/rules.md#checked-right-scoped-folds) also
+accepts a separate carrier and closed effect row per judgment.
 
 ## Encoder blocks
 

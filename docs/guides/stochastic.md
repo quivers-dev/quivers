@@ -2,20 +2,21 @@
 
 ## The FinStoch Category {#the-finstoch-category}
 
-A [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) from a finite set $A$
-to a finite set $B$ assigns a probability distribution over $B$ to each element of
-$A$. It is a [stochastic matrix](https://en.wikipedia.org/wiki/Stochastic_matrix) of
-shape $(|A|, |B|)$: nonnegative, with every row summing to one. Given today's
-weather, for instance, a row assigns probabilities to tomorrow's weather. A function
-$A \to B$ is the special case with a single `1` in each row.
+A [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) assigns a
+distribution over $B$ to each element of $A$. When both sets are finite, those
+distributions are rows of a
+[stochastic matrix](https://en.wikipedia.org/wiki/Stochastic_matrix) of shape
+$(|A|, |B|)$. In a weather kernel, today's weather selects the row of
+probabilities for tomorrow's weather. A deterministic function $A \to B$ puts
+a single `1` in each row.
 
-Composing two kernels gives the distribution of the final value after passing through
-an intermediate value that is not kept, which is matrix multiplication (the
-[Chapman–Kolmogorov equation](https://en.wikipedia.org/wiki/Chapman%E2%80%93Kolmogorov_equation)).
-Finite sets with Markov kernels, matrix multiplication as composition, and identity
-matrices as identities form the [category](https://ncatlab.org/nlab/show/category)
-[**FinStoch**](https://ncatlab.org/nlab/show/FinStoch) [@fritz2020synthetic]. The
-library's class is `FinStoch`.
+For two kernels on finite sets, composition sums over the intermediate
+value to give the final distribution. This is matrix multiplication by the
+[Chapman–Kolmogorov equation](https://en.wikipedia.org/wiki/Chapman%E2%80%93Kolmogorov_equation).
+Finite sets and Markov kernels then form the
+[category](https://ncatlab.org/nlab/show/category)
+[**FinStoch**](https://ncatlab.org/nlab/show/FinStoch) [@fritz2020synthetic],
+with identity matrices as identities. Quivers implements it as `FinStoch`.
 
 ```python
 from quivers.stochastic import StochasticMorphism, FinStoch
@@ -293,13 +294,15 @@ $\mathcal D$, gives Kleisli arrows that are exactly stochastic matrices, and Kle
 composition is matrix multiplication. FinStoch is the Kleisli category of
 $\mathcal D$ restricted to finite sets.
 
-The class `GiryMonad` represents these Kleisli arrows by their matrices and never
-builds $\mathcal D(X)$ as a separate object. `unit(X)` returns the identity matrix on
-`X`, which is the kernel $x \mapsto \delta_x$. `kleisli_compose(f, g)` and
-`FinStoch().compose(f, g)` return the matrix product. `join(X)` also returns the
-identity matrix on `X`, because in this representation the mixing step of $\mu$ is
-already part of the matrix product, so it does not compute the multiplication on a
-space of distributions over distributions.
+`GiryMonad` represents finite Kleisli arrows directly as stochastic
+matrices. The identity matrix returned by `unit(X)` is the kernel
+$x \mapsto \delta_x$. Both `kleisli_compose(f, g)` and
+`FinStoch().compose(f, g)` return the matrix product.
+
+The product already performs the mixing step of $\mu$. In this
+representation `join(X)` thus returns the identity matrix on `X`.
+The implementation never materializes the separate space $\mathcal D(X)$
+or a space of distributions over distributions.
 
 ```python
 from quivers.core.objects import FinSet

@@ -1,11 +1,11 @@
 # Joint alignment MAP benchmark
 
-`python -m tests.benchmarks.string_alignment_map` compares
-`dual_alignment_map` with `intersect` followed by an independent
-longest-path decoder on the materialized DAG. Both use the
-joint maximum over words and original paths. This is the objective
-in §2.5 of Peng, Cotterell, and Eisner. Paul and Eisner motivate
-avoiding the materialized intersection. [Peng, Cotterell, and Eisner (2015)](https://www.cs.jhu.edu/~jason/papers/peng%2Bal.emnlp15.pdf), [Paul and Eisner (2012)](https://www.cs.jhu.edu/~jason/papers/paul%2Beisner.naacl12.pdf).
+The two decoders in `python -m tests.benchmarks.string_alignment_map` maximize
+jointly over the word and its original paths. One calls `dual_alignment_map`.
+The other uses `intersect` to materialize a DAG, then runs an independent
+longest-path decoder. Section 2.5 of Peng, Cotterell, and Eisner gives the
+objective. Paul and Eisner motivate a computation without materializing the
+intersection. [Peng, Cotterell, and Eisner (2015)](https://www.cs.jhu.edu/~jason/papers/peng%2Bal.emnlp15.pdf), [Paul and Eisner (2012)](https://www.cs.jhu.edu/~jason/papers/paul%2Beisner.naacl12.pdf).
 
 ## Exact checks and costs
 

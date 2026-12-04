@@ -1,17 +1,16 @@
 # Pathfinder
 
-Pathfinder [@zhang2022pathfinder] is a variational method that follows an
-[L-BFGS](https://en.wikipedia.org/wiki/Limited-memory_BFGS) optimization path
-of the unconstrained log joint, forms a
-[normal](https://en.wikipedia.org/wiki/Multivariate_normal_distribution)
-approximation at each iterate from the quasi-Newton inverse-Hessian estimate,
-and keeps the one with the largest estimated
-[evidence lower bound](https://en.wikipedia.org/wiki/Evidence_lower_bound)
-(ELBO). Multi-path Pathfinder runs several independent paths and resamples
-their pooled draws with
+Pathfinder follows an [L-BFGS](https://en.wikipedia.org/wiki/Limited-memory_BFGS) path of the
+unconstrained log joint [@zhang2022pathfinder]. At each iterate, the quasi-Newton inverse
+Hessian estimate sets the covariance of a
+[normal approximation](https://en.wikipedia.org/wiki/Multivariate_normal_distribution). The
+method retains the approximation with the largest estimated
+[evidence lower bound](https://en.wikipedia.org/wiki/Evidence_lower_bound) (ELBO). Multi-path
+Pathfinder repeats this procedure independently and resamples the pooled draws with
 [Pareto-smoothed importance weights](https://mc-stan.org/loo/reference/psis.html)
-[@vehtari2024psis]. The [formal statement](../../semantics/programs.md#pathfinder-approximations)
-gives the approximation, the ELBO estimate, and the resampling step.
+[@vehtari2024psis]. The
+[formal statement](../../semantics/programs.md#pathfinder-approximations) gives the
+approximation, ELBO estimate, and resampling step.
 
 [`Pathfinder`][quivers.inference.pathfinder.Pathfinder] takes CmdStan's
 argument names. It scores the same Jacobian-corrected

@@ -1,20 +1,19 @@
 # Continuous Spaces and Morphisms
 
-A finite object lists possible indices, and a continuous space lists possible
-numerical values: a point of `Real 3` has three real coordinates, such as
-`(0.2, -1.0, 4.5)`. A space also records constraints, which define the *support* on
-which a distribution may put mass: the entries of a simplex point are nonnegative and
-sum to one, and a positive real stays above zero. Continuous morphisms are conditional
-distributions between such spaces. [Continuous Distribution Families](continuous-families.md) lists
-the registered distribution families.
+A point of `Real 3` has three real coordinates, for instance `(0.2, -1.0, 4.5)`. The space can
+also restrict the coordinates. A simplex requires nonnegative entries that sum to one, and a
+positive real restricts its coordinate to values above zero. These constraints determine the
+*support* of a distribution, while a finite object lists the available indices. A continuous
+morphism represents a conditional distribution between spaces. The
+[distribution family guide](continuous-families.md) lists the registered families.
 
 ## ContinuousSpace hierarchy {#continuousspace-hierarchy}
 
-Each space is a [measurable space](https://en.wikipedia.org/wiki/Measurable_space), a
-set with the collection of subsets to which probabilities are assigned, and densities
-on the Euclidean spaces are taken with respect to
-[Lebesgue measure](https://en.wikipedia.org/wiki/Lebesgue_measure), ordinary length,
-area, or volume. The spaces are subclasses of `ContinuousSpace`:
+A [measurable space](https://en.wikipedia.org/wiki/Measurable_space) specifies the subsets to
+which probabilities can be assigned. On Euclidean spaces we take densities with respect to
+[Lebesgue measure](https://en.wikipedia.org/wiki/Lebesgue_measure), the ordinary notion of
+length, area, or volume. The subclasses below specify the admissible points of each
+`ContinuousSpace`.
 
 | Class | Points |
 |---|---|
@@ -255,15 +254,13 @@ composed = discrete_f >> cont_g  # exact marginalization over Y
 
 ## Normalizing flows
 
-A [normalizing flow](https://en.wikipedia.org/wiki/Flow-based_generative_model)
-pushes a simple base distribution through a chain of invertible maps
-[@rezende2015flows]. A map can stretch or compress regions: if $y = 2z$ in one
-dimension, the density at $y$ is half the base density at $y / 2$, since the same mass
-occupies twice the width. The log absolute determinant of the map's Jacobian records
-this change of volume, and adding it to the base log density gives the flow's density
-by the change of variables formula [@stanReparameterization]. A
-[flow guide](inference-svi.md#guides-variational-families) learns the maps to
-approximate a posterior.
+A [normalizing flow](https://en.wikipedia.org/wiki/Flow-based_generative_model) maps samples
+from a simple distribution through invertible transformations [@rezende2015flows]. If $y = 2z$,
+for instance, the transformation doubles the width occupied by the same probability mass. The
+density at $y$ is therefore half the base density at $y / 2$. In general the log absolute
+Jacobian determinant accounts for the change in volume in the change-of-variables formula
+[@stanReparameterization]. A [flow guide](inference-svi.md#guides-variational-families) learns
+the transformations to approximate a posterior.
 
 ### AffineCouplingLayer
 

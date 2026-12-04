@@ -1,10 +1,10 @@
 # Serialization
 
-`dumps` and `loads` encode a stable [Quivers Indexed Effect Core](index.md) (QIEC) graph as JSON text and decode it again, so that a module
-can be stored and rebuilt. A decoded module is checked again, and running it needs the
-[runtime providers](../../reference/qvr/execution-and-tooling.md#runtime-providers) that its
+`dumps` writes a stable [Quivers Indexed Effect Core](index.md) (QIEC) graph as JSON, and
+`loads` reconstructs the module for checking. Running one of the reconstructed
 [entry computations](../../tutorials/qvr/13-release-workflow.md#2-inspect-the-public-boundary)
-require. The [QIEC developer note](../../developer/qiec.md#stable-serialization) states the format.
+requires its [runtime providers](../../reference/qvr/execution-and-tooling.md#runtime-providers).
+The [QIEC developer note](../../developer/qiec.md#stable-serialization) defines the wire format.
 
 ::: quivers.qiec.serialization
 
@@ -16,23 +16,24 @@ and every arc and boundary occurrence in order. Two equal arc records still have
 positions. The slot at each position in `weight_names` refers to the `ParameterId` at the
 same position in `weight_parameters`. Repeating an identity shares a weight across slots.
 
-A decoded specification uses `bind` to resolve those identities in an explicit runtime
-mapping. Each trainable value is the caller's original scalar `torch.nn.Parameter`. A constant
-may be a scalar leaf tensor. All supplied values that the relation uses must share a dtype
-and device and satisfy the semiring's carrier. The bind checks the current values, and each
-score reads and checks them again. The wire record contains the identities and topology.
-Tensor values and runtime providers belong to the binding.
+On decoding, `bind` resolves each identity in an explicit runtime mapping.
+A trainable value is the caller's original scalar `torch.nn.Parameter`, and a
+constant may be a scalar leaf tensor. All values the relation uses must share a
+dtype and device and belong to the semiring's carrier.
+
+Both binding and scoring check the current values. The wire record stores the
+identities and topology, while the binding holds the tensors and runtime providers.
 
 ::: quivers.qiec.relations.RationalRelationSpec
 
-A `RelationWeightComplement` binds a Markov weight slot to one minus
-an original probability owner. The owner is a floating-point scalar
-leaf in the same binding mapping. A composed or derived relation
-computes the complement from that owner each time it evaluates its
-weights, so both uses contribute to the original gradient. Decoding
-the relation restores the weight identities. The complement record
-can also be serialized with its original owner identity. A new
-process supplies the leaf tensors when attaching the checked request.
+A `RelationWeightComplement` binds a Markov weight slot to one minus its probability
+owner, a floating-point scalar leaf in the same runtime mapping. Derived and composed
+relations recompute the complement from that owner each time they evaluate their
+weights, so the original parameter receives derivatives through both uses.
+
+Decoding restores the weight identities. The complement can also serialize with the
+identity of its owner. To attach the checked request in a new process, bind the
+leaf tensors there.
 
 ::: quivers.qiec.relations.RelationWeightComplement
 
@@ -51,24 +52,20 @@ output under the closure-checked conditional normalizer.
 paths in nats as a `Real`, under the same finite closure contract.
 Existing pair and conditional requests keep the same wire fields.
 
-A `FixedRelationRuntimeProvider` checks the declared foreign
-`Compute[Unit, A]` handler before attaching to a reference-machine
-invocation. Its scalar result type follows the request. The
-provider binds the stable weight identities to the original live
-tensors and preserves derivatives through the score. The wire
-record carries the structural request. A run supplies the provider
-and parameter objects as host attachments.
+Before attaching, a `FixedRelationRuntimeProvider` checks the declared foreign
+`Compute[Unit, A]` handler. The request fixes its scalar result type. The provider
+binds the stable weight identities to the original live tensors, preserving the
+score's derivatives. The wire record carries the structural request and the
+reference-machine invocation attaches the provider and parameters.
 
 The Stan, BUGS, and JAGS projections report the checked foreign
 handler as an obstacle. Hosted targets that preserve the handler
 declaration require an implementation in the target runtime.
 
-A `FixedRelationCostRequest` uses a separate wire record for an
-expected additive cost. Each supplied cost vector follows the original
-occurrence order of the corresponding boundary table or arc list.
-An omitted group contributes zero. The provider returns a signed
-`Real` and preserves derivatives to the original relation weights.
-Costs are fixed data in the serialized request.
+A `FixedRelationCostRequest` serializes the fixed data for an expected additive
+cost. A cost vector follows the original occurrence order of its boundary table
+or arc list, and an omitted group contributes zero. The provider returns a signed
+`Real` whose derivatives reach the original relation weights.
 
 ### Checked best-path weights
 
@@ -123,17 +120,15 @@ the foreign handler that would require this capability.
 
 ### Checked static minimization
 
-A `FixedMinimizedRelationRequest` wraps a `pair_weight` observation of
-an authored deterministic one-tape Markov acceptor. It uses the score's
-existing checked identity for the original named topology. The provider
-requires that exact authored identity and reads the original nontrainable
-weight tensors to produce a detached quotient. It checks the quotient's
-representability in the input dtype and applies separate minimization
-and observation limits.
-The serialized request stores the original topology and limits. The
-caller supplies the weights for each new binding. An ordinary
-`FixedRelationRequest` continues to score the same declaration with its
-live weights.
+A `FixedMinimizedRelationRequest` wraps a `pair_weight` observation of a deterministic
+one-tape Markov acceptor. It requires the checked identity of the original named
+topology and reads that acceptor's nontrainable weights to compute a detached quotient.
+The provider checks whether the quotient is representable in the input dtype and applies
+separate minimization and observation limits.
+
+The serialized request keeps the original topology and limits. Each binding takes
+the original weights from the caller. An ordinary `FixedRelationRequest` can still
+score that same declaration with its live weights.
 
 ::: quivers.qiec.relations.FixedRelationRequest
 
@@ -152,37 +147,37 @@ topology, ordered failure links and their weight identities, and the
 observation. State and work limits are invocation settings. An ordinary
 pair-weight request cannot bind this handler.
 
-For a missing symbol, a chain of failures leaves the symbol unconsumed
-until the first ordinary match. Its weight is the ordered product of
-the failure weights followed by the matching ordinary weight. This is
-the same transition a full deterministic expansion would supply for
-that state and symbol. Each ordinary transition is present structurally,
-so a zero ordinary coefficient takes precedence over any fallback. At
-the end of the word, only the current state's final mark can contribute.
-The compact plan follows this sequence for the observed word and keeps
-the original tensors, including shared and failure-only identities.
+When a symbol has no ordinary transition, follow failure arcs without consuming it
+until an ordinary transition matches. The transition weight is the ordered product of
+the failure weights and the matching ordinary weight. This gives the weight of a full
+deterministic expansion at the same state and symbol. An ordinary transition with
+coefficient zero is still present and takes precedence over fallback.
 
-In QVR, a named computation can install a `foreign` `Compute[Unit, A]`
-handler using the request's `handler_name`, with `apply resumes 1`.
-Here `A` is `Real` or `LogWeight` according to the request. A native run
-supplies `FixedRelationRuntimeProvider` and the original weight tensors.
-The budget counts visited state configurations and ordinary symbol
-probes after validation of the sparse graph. The exhaustive alphabet
-expansion is only an equivalence description.
+At the end of the word, only the current state's final mark contributes. The compact
+plan traverses this sequence for the observed word and keeps the original tensors,
+including shared and failure-only identities.
+
+Using the request's `handler_name`, a named QVR computation can install a
+`foreign` `Compute[Unit, A]` handler with `apply resumes 1`. The request fixes
+`A` as `Real` or `LogWeight`. A native invocation attaches a
+`FixedRelationRuntimeProvider` and the original weight tensors.
+
+After sparse graph validation, the budget counts visited state configurations and
+ordinary symbol probes. The exhaustive alphabet expansion describes the equivalence
+without entering that work.
 
 ::: quivers.qiec.relation_backoff.FixedBackoffRelationRequest
 
 ## Capped ranked relation requests
 
-A `FixedRankedOTRelationRequest` supplies one ordered violation profile
-per original generator arc and one finite cap per rank. For each input,
-the compiler retains all original accepting paths whose capped profiles
-are lexicographically minimal. The pair score then sums the weights of
-the retained paths at the observed output. Tied parallel paths remain
-distinct, and the weights may change without altering their ranked
-preferences. The result is an unnormalized pair mass. A conditional
-output distribution would additionally require its own output
-normalizer and positive finite mass.
+A `FixedRankedOTRelationRequest` assigns an ordered violation profile to each original
+generator arc and a finite cap to each rank. For each input, the compiler retains all
+accepting paths with lexicographically minimal capped profiles. The pair score sums
+the retained path weights at the observed output. Parallel tied paths remain distinct,
+and their weights may change while their ranked preferences stay fixed.
+
+This score is an unnormalized pair mass. A conditional output distribution additionally
+requires an output normalizer and positive finite mass.
 
 A nonnegative cap is a part of the model. For instance, a cap of one
 makes a rank binary, and a cap of zero ignores it. The competitor
@@ -210,15 +205,14 @@ entry is the conditional log probability of the observed output and
 sums over the compatible alignments. The local normalization still
 includes every legal edit at each input position and insertion count.
 
-A native `ContextualEditRuntimeProvider` binds the original channel
-and builds its packed plan once. The scorer reads the complete fixed
-input batch on every execution, so later optimizer steps reach the
-same original parameters. The request can travel on the wire, and the
-caller supplies the original network as a runtime attachment. A QVR
-computation can install the request's named foreign `Compute`
-handler, as shown in the [contextual edit example](../../examples/contextual-edit-channel.md).
-The Stan, BUGS and JAGS projections report that foreign handler when
-refusing the computation.
+A native `ContextualEditRuntimeProvider` binds the original channel and constructs
+the packed plan once. Each score reads the complete fixed input batch, so later
+optimizer steps still reach the original parameters. The request can be serialized.
+Its execution attaches the original network at run time.
+
+A named QVR computation may install the request's foreign `Compute` handler, as in the
+[contextual edit example](../../examples/contextual-edit-channel.md). Stan, BUGS and
+JAGS projections identify that handler in their refusal.
 
 To use raw neural path scores, wrap the same observation in a
 `FixedGlobalContextualEditRequest`. Its handler identity includes the
@@ -399,16 +393,16 @@ final weight divided by $h(s)$. Along a returned walk the intermediate
 suffix weights cancel, giving the trace probability $W_{\pi}/Z$ under
 the full posterior.
 
-The fixed trace capacity bounds the number of arcs in one attempted
-draw. If the next choice would take another arc, the draw raises a
-resource error. Successful draws record complete walks with ordinary
-padding. Their `log_prob` and replay scores use $\log W_{\pi}-\log Z$
-on the full posterior. Gradients follow the supplied trace and the
-finite normalizer. The discrete draw has no pathwise derivative.
-`log_mass` on the bounded carrier and finite enumeration refuse a
-structurally cyclic law, whose live support can contain arbitrarily
-long walks. The original acyclic request keeps its full-capacity law
-and serialized fields.
+The fixed trace capacity bounds the number of arcs per attempted draw. An attempt
+raises a resource error if the next choice would exceed the bound. A successful
+draw records the complete walk with ordinary padding. Its `log_prob` and replay
+scores are $\log W_{\pi}-\log Z$ under the full posterior.
+
+Gradients follow the recorded trace and the finite normalizer. The discrete draw
+has no pathwise derivative. Since the support of a structurally cyclic law can
+contain arbitrarily long walks, finite enumeration and `log_mass` on the bounded
+carrier refuse it. The original acyclic request keeps its full-capacity law and
+serialized fields.
 
 ::: quivers.qiec.relation_path_law.FixedRelationPathSampleRequest
 
@@ -447,17 +441,16 @@ identity includes the exact original centered objective and the
 tolerance. The provider reads one original weight snapshot for both
 the nominal packed score and the directed proof.
 
-The existing value-certificate report shape returns a detached score,
-two rational log endpoints, a rational absolute error bound, and
-Decimal and exact-arithmetic work. A certified log-zero numerator has
-an available log-zero score, absent endpoints, and zero error by
-convention. The provider distinguishes insufficient accuracy, an
-undefined denominator, numerical range failure, unsupported closure
-or precision, and resource exhaustion. The certificate concerns the
-original dyadic inputs, including the effects of rounding the reduced
-factors. A refusal supplies no score or witness. The ordinary centered
-score and its live derivative remain available through their own
-request and handler.
+The value certificate returns a detached score, two rational log endpoints, a rational
+absolute error bound, and the Decimal and exact-arithmetic work. For a certified
+log-zero numerator it returns a log-zero score with absent endpoints and zero error.
+The certificate applies to the original dyadic inputs and accounts for rounding
+the reduced factors.
+
+A refusal identifies insufficient accuracy, an undefined denominator, numerical range
+failure, unsupported closure or precision, or resource exhaustion. It returns neither
+score nor witness. The ordinary centered score and its live derivative remain available
+through their own request and handler.
 
 ::: quivers.qiec.centered_string_certificate.CenteredStringLogProbCertificateRequest
 
@@ -568,12 +561,12 @@ accounts for weight-slot reads, stream visits, and the growth in heap
 work per retained entry. Rank arithmetic uses exact binary rationals,
 whose bit costs depend on the weights and lengths.
 
-The output requires $1+k(C+3)$ cells and checks `max_result_cells`
-before compilation. A selected path longer than $C$ raises a resource
-error. Productive cycles are outside the ranking capability. The
-reserved foreign Compute name binds the exact original nominal
-topology, word tuple, and result dimensions. No code generation
-fallback is supplied for a target without this native capability.
+The output occupies $1+k(C+3)$ cells. The provider checks `max_result_cells` before
+compilation and raises a resource error if a selected path exceeds $C$. Productive cycles
+are outside the ranking capability.
+
+The reserved foreign Compute name fixes the original nominal topology, word tuple, and
+result dimensions. A target must implement the native capability to emit the computation.
 
 ::: quivers.qiec.relation_path_rank.FixedRelationPathRankRequest
 
@@ -695,14 +688,14 @@ by the scalar evaluator.
 
 ::: quivers.qiec.relation_feature_moments.FixedCyclicRelationFeatureMomentRequest
 
-`FixedComposedArcFeatureMomentRequest` uses a materialized composition
-and one log feature row per original arc of each operand. A product arc
-keeps the supplying operand and occurrence ID, including when two
-arcs share a weight. The epsilon filter contributes one accepting product
-path per compatible original path pair. A matched step has one edge for
-each primitive factor, so their two feature rows both enter the moment
-even when the shared word is erased. Boundary marks still contribute
-their weights. The request assigns increments only to operand arcs.
+`FixedComposedArcFeatureMomentRequest` works with a materialized composition and one
+log feature row per original operand arc. Each product arc preserves its source operand
+and occurrence ID even if two arcs share a weight. The epsilon filter contributes one
+accepting product path per compatible original path pair.
+
+A matched step includes both primitive factors. Their feature rows therefore enter the
+moment even if composition erases the shared word. Boundary marks still contribute
+weights, and only operand arcs receive increments.
 
 The feature-cell count is the feature extent plus one, times the sum of
 operand arc rows, materialized state, arc and boundary records, and
@@ -891,13 +884,13 @@ returns `resource_limit` with absent assignment and certificate evidence.
 The optional limits travel under an additive QIEC wire tag. The previous
 solver and request records retain their bytes and handler names.
 
-`JointAlignmentMapDecomposition` wraps a portable alignment search policy
-with a partition into singleton and paired factor occurrences. A pair
-shares exactly one tape variable and has explicit product limits.
-The same authored graph supplies both the ordinary and grouped solver.
-The grouped certificate follows the partition order. Feasible paths
-expanded from the certificate or lower-bound witness follow original
-factor order and keep the original boundary and arc identities.
+`JointAlignmentMapDecomposition` gives a portable alignment search policy a partition
+of the factor occurrences into singletons and pairs. A pair shares exactly one tape
+variable and has explicit product limits. Both solvers read the same authored graph.
+
+The grouped certificate follows partition order. When a feasible path expands from
+that certificate or a lower-bound witness, it follows original factor order and
+preserves the original boundary and arc identities.
 
 A `RegularStringEPConfig` uses the same factor declaration for approximate
 sum-product. Its settings record finite regular reference languages,

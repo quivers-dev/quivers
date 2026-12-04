@@ -2,7 +2,9 @@
 
 ## Overview
 
-[Bayesian linear regression](https://en.wikipedia.org/wiki/Bayesian_linear_regression) places priors on the coefficients of a linear model and conditions on observed responses:
+In [Bayesian linear regression](https://en.wikipedia.org/wiki/Bayesian_linear_regression),
+the coefficients and residual scale have priors. Conditioning on the responses
+updates those priors through a Normal likelihood with a mean linear in the predictor.
 
 $$
 \sigma \sim \mathrm{HalfCauchy}(2),\quad \beta_0 \sim \mathcal{N}(0, 5),\quad \beta_1 \sim \mathcal{N}(0, 2),\quad y_n \mid x_n \sim \mathcal{N}(\beta_0 + \beta_1\,x_n,\ \sigma).

@@ -1,12 +1,13 @@
 # Foreign handler semantics
 
-A foreign handler's clauses run in a runtime provider. Its declaration states what they compute in
-its [`foreign`][quivers.qiec.effects.HandlerDef] field, and the core provider builds the handler
-from that statement and from nothing else, in particular never from the handler's name.
+A runtime provider interprets a foreign handler's clauses. To construct it, the core provider
+reads the semantics in the declaration's [`foreign` field][quivers.qiec.effects.HandlerDef].
+Renaming the handler leaves the interpretation of the same `foreign` field intact.
 
 - [`SemiringSum`][quivers.qiec.foreign.SemiringSum]: a search, resuming once per alternative and
-  answering the [semiring](https://en.wikipedia.org/wiki/Semiring) sum of its completed shots' weights with their number. The number is the
-  counting semiring's sum of ones, a structural count that no weight changes.
+  returning the [semiring](https://en.wikipedia.org/wiki/Semiring) sum of the completed shots'
+  weights and the number of shots. That number is the counting semiring's sum of ones, independent
+  of the shot weights.
 - [`SemiringProduct`][quivers.qiec.foreign.SemiringProduct]: a collector, multiplying the weights a
   scope adds, in order.
 - [`Enumeration`][quivers.qiec.foreign.Enumeration]: an enumeration of a finite draw.

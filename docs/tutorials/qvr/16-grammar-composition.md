@@ -1,10 +1,11 @@
 # 16. Composing a grammar
 
-A grammar written as one deduction states its categories, its rules, and its words in one place,
-so a second grammar that shares the rules restates them, and a fix to a rule must be made in
-every copy. This chapter assembles a small
+When grammars share a deduction signature, they use the same category
+declarations and rule definitions. We assemble a small
 [combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar)
-(CCG) [@steedman2000syntactic] from parts instead, each in its own module:
+(CCG) [@steedman2000syntactic] from a core and separate lexicons.
+The components below let each deduction add its own rules and use its own
+semiring.
 
 1. a *core*, a deduction signature that declares the categories and the application rules;
 2. two *lexicon modules*, each holding words typed against the core;
@@ -218,11 +219,11 @@ parts that declare one atom are refused, naming both.
 
 `is_sentence` takes a deduction as an argument: `module D : Deduction extends English` ranges
 over every deduction that extends the core, and `D.Item` is that deduction's chart item. The body
-is checked once, against the core's constructors (`D.span`, `D.S`, and the others) and one more
-that no code can name, which stands for every constructor an extension adds. A `case` that lists
-only the core's constructors is thus refused, so the final `_` arm is required: it stands for the
-atoms of the lexicons, for `Grammar.and_c`, which `Small` lacks, and for any constructor a later
-extension adds. Each call is specialized at the deduction
+is checked once against the core's constructors (`D.span`, `D.S`, and the others)
+and an unnamed constructor representing every possible addition. The final `_` arm
+makes the `case` exhaustive. It covers the lexicon atoms, `Grammar.and_c` when the
+deduction is `Grammar` instead of `Small`, and constructors introduced by later
+extensions. Each call is specialized at the deduction
 it passes, so `both_grammars_read` runs `is_sentence` on the items of both grammars
 ([generic code over extensions](../../reference/qvr/composable-deductions.md#generic-code-over-extensions)).
 

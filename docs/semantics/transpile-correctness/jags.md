@@ -1,10 +1,13 @@
 # JAGS
 
-JAGS (Just Another Gibbs Sampler) reads models in the syntax of BUGS, with extensions, and fits them by Gibbs
-sampling [@plummer2003jags]. A JAGS model is a directed graphical model, whose joint distribution factors
-over its stochastic nodes, and the data given with it decide which nodes are observed. A `marginalize` block
-of QVR asks for the finite sum $\sum_z p(z) p(y \mid z)$, and the renderer computes that sum and adds its
-logarithm to the joint density ([Transpilation correctness](index.md)).
+JAGS (Just Another Gibbs Sampler) fits directed graphical models by Gibbs
+sampling [@plummer2003jags]. Its syntax extends BUGS. The joint density
+factors over stochastic nodes, and the data determine which of those
+nodes are observed.
+
+For a QVR `marginalize` block, the renderer computes the finite sum
+$\sum_z p(z) p(y \mid z)$ and adds its logarithm to the
+[joint density](index.md).
 
 ## How the test evaluates a log density
 

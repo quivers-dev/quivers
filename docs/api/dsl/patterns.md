@@ -1,9 +1,10 @@
 # Patterns
 
-Pattern matching for QIEC values: each authored pattern is resolved against the type it is
-checked against, the clauses are checked for exhaustiveness and redundancy, and the clause matrix
-is compiled to a decision tree that lowers to the one-level core `case`. The
-[types reference](../../reference/qvr/types-and-indexed-families.md) describes the surface.
+The checker resolves each authored pattern against the type of the value being matched. It tests
+the resulting clauses for exhaustiveness and redundancy, then compiles the clause matrix to a
+decision tree that lowers to one-level core `case` expressions. The
+[types reference](../../reference/qvr/types-and-indexed-families.md) lists the surface pattern
+forms.
 
 ::: quivers.dsl.patterns
     options:

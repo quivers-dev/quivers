@@ -1,9 +1,8 @@
 # Lexicons: polymorphic entries, lexical rules, and refinements
 
-This page states what the lexical surface of a deduction means, as a rewriting of the deduction
-into one without it. The surface is described in the
-[lexicon reference](../reference/qvr/lexical-entries.md); the deductions it rewrites into are
-those of [weighted deduction](grammar.md).
+The lexical declarations of a deduction elaborate to axioms and rules of an ordinary
+[weighted deduction](grammar.md). The rewrite below specifies the contribution of
+each [lexical surface form](../reference/qvr/lexical-entries.md).
 
 ## 1. Categories as terms
 
@@ -78,10 +77,10 @@ $\theta_k$'s item. The engine applies $\rho$ to every result before it leaves th
 $\lambda_w$ occurs in no rule but the specialized ones, $\rho$ of the lazy chart is the bounded
 chart, its hyperedges, axiom occurrences, and goal items included, provided no rule takes the
 item of $\lambda_w$ but at a position $P$ wrote it into: the engine runs each rule with the side
-condition that no variable binds $\lambda_w$, nor, where the variable is a premise or a premise's
-argument, an item of category $\lambda_w$, so the rule as written takes only the instances its
-specializations do not. No value of $\mathrm{Item}_D$ is
-built from $\lambda_w$, so a fold or `case` over $\mathrm{Item}_D$ is total without a clause for it.
+condition forbidding bindings to $\lambda_w$. A variable in a premise or its argument also
+cannot bind an item of category $\lambda_w$. The rule as written thus covers the instances
+outside its specializations. Since $\lambda_w$ contributes no values to $\mathrm{Item}_D$,
+a fold or `case` over $\mathrm{Item}_D$ needs no clause for it.
 
 ## 5. Semantic types and the typing check
 

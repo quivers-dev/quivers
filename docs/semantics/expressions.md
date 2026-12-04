@@ -1,10 +1,12 @@
 # Expressions
 
-An expression is the body of a `let` binding or an `export` declaration. Its combinators take
-morphisms, and for the parser combinators grammar data, and build new morphisms. The semantics is
-a compositional denotational semantics: $\llbracket e \rrbracket_\rho$ is defined by one clause for
-each form of $e$, from the denotations of its immediate subexpressions. We write $g \circ f$ in
-function order, $f$ first, and `f >> g` writes the same composite from left to right.
+The body of a `let` binding or an `export` declaration is an expression. Its
+combinators build a morphism from other morphisms and, for a parser, from grammar
+data. A clause for each expression form defines $\llbracket e \rrbracket_\rho$
+in terms of the denotations of its immediate subexpressions.
+
+We write composition as $g \circ f$ in function order, with $f$ applied first.
+The notation `f >> g` reads in application order.
 
 | Combinator | Builds |
 |---|---|

@@ -1,14 +1,13 @@
 # Multivariate formulas
 
-Joint (multivariate) formulas are built with `bf`, combined with `+` or
-`mvbf`, and fitted by the ordinary [`fit`](fit.md) entry point, which
-returns a `MultivariateFit` for a `MultivariateFormula`. The
-[multivariate guide](../../guides/formula-multivariate.md) gives the brms
-correspondence, parameter names, and prediction units. The
-[missing-data guide](../../guides/formula-missing-data.md) covers `mi()`,
-`me()`, and multiple imputation, and the
+Build one response formula with `bf` and combine the formulas using `+` or `mvbf`.
+Calling [`fit`](fit.md) on the resulting `MultivariateFormula` returns a
+`MultivariateFit`. The [multivariate guide](../../guides/formula-multivariate.md)
+gives the brms correspondence, parameter names, and prediction units.
+The [missing-data guide](../../guides/formula-missing-data.md) covers `mi()`,
+`me()`, and multiple imputation. The
 [semantics page](../../semantics/programs.md#joint-multivariate-formula-responses)
-states the joint density.
+defines the joint density.
 
 ## Entries
 

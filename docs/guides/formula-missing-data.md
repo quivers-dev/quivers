@@ -1,37 +1,20 @@
 # Missing data and measurement error
 
-A formula model can treat missing values and noisy measurements as latent
-quantities, as brms does [@burkner2017brms]. A response declared with
-`mi()` keeps its family law: its recorded values are observed, and each
-missing value is a latent coordinate drawn from that law. A predictor term
-`mi(x)` uses those completed values. A predictor `me(x, sdx)` replaces a
-noisy covariate by a latent true value with a known measurement error.
-Pass a single-response formula such as `"x | mi() ~ z"` or
-`"y ~ me(x, sdx)"` directly to [`fit`](../api/formulas/fit.md). The resulting
-`BayesianFit` keeps ordinary site names such as `intercept` and returns
-prediction tensors. Use `bf` to compose [multivariate
-formulas](formula-multivariate.md) when `mi(x)` refers to an `x` modeled
-as a separate response. An explicit `bf` formula with missing-data terms
-keeps the joint site names and predictions keyed by response.
+A response with `mi()` treats each missing coordinate as a latent draw from the response family
+and conditions on the recorded coordinates, as in brms [@burkner2017brms]. A predictor `mi(x)`
+reads these completed values. When a covariate has known measurement error, `me(x, sdx)` instead
+represents its underlying value as latent. Pass one response, such as `"x | mi() ~ z"` or
+`"y ~ me(x, sdx)"`, directly to [`fit`](../api/formulas/fit.md) for ordinary site names and
+prediction tensors. To use a separately modeled response `x` in `mi(x)`, combine the responses
+with `bf` in a [multivariate formula](formula-multivariate.md). This keeps the joint site names
+and returns predictions keyed by response.
 
 ## Imputation during fitting with `mi()`
 
-`bf("x | mi() ~ z")` models the response `x` from `z`, and
-`bf("y ~ mi(x)")` uses the completed `x` in the model for `y`. The joint
-density is brms's: with recorded values $x_o$ and latent missing values
-$x_m$, the response law is evaluated on the completed vector, so the latent
-values receive exactly the density of the model for `x`. Missing values of
-`x` are thus imputed from that model and from their role in the model for
-`y`, jointly in each posterior draw. An `mi()` term enters the predictor
-linearly, also in interactions such as `mi(x):z`. A nonlinear use such as
-`I(mi(x)^2)` is refused. A family admits `mi()` responses when its response
-is one continuous value whose law has a density and no point masses, as in
-brms: Gaussian, Student, skew Normal, log-Normal, ex-Gaussian, Gamma,
-Weibull, Fréchet, exponential, inverse Gaussian, Beta, von Mises,
-asymmetric Laplace, generalized extreme value, and any custom family with
-such a law. Discrete, categorical, and vector responses, laws with point
-masses (the hurdle and inflated families), mixtures, and the Wiener, Cox,
-and shifted log-Normal families refuse them, each with the reason.
+Combine `bf("x | mi() ~ z")` with `bf("y ~ mi(x)")` to predict `y` from the completed `x`. At
+each posterior draw, the response law scores the vector formed by the recorded entries $x_o$ and
+latent missing entries $x_m$, as in brms. The posterior for a missing entry thus reflects both
+the model for `x` and its contribution to the model for `y`.
 
 <!-- python: run -->
 ```python
@@ -106,13 +89,12 @@ scored. `posterior_predict` draws each row's vector jointly at
 the completed predictor values, and `posterior_epred` returns the locations
 at those values.
 
-An `mi()` term may also be the slope of a group-level term, as in
-`bmi ~ mi(chl) + (mi(chl) | clinic)`. The varying coefficient of each
-group then multiplies the completed values, brms's
-`(bsp + r[J[n]]) * Yl[n]`, and its names use the `mi` spelling:
-`sd_clinic__bmi_michl` and `r_clinic__bmi[<level>,michl]`. The same term must
-appear among the population-level terms. Without it brms declares the
-varying slope and leaves it out of the predictor, so QVR refuses the formula.
+A group-level term may vary the coefficient of a completed predictor, as in
+`bmi ~ mi(chl) + (mi(chl) | clinic)`. For each row the contribution is brms's
+`(bsp + r[J[n]]) * Yl[n]`. The group parameters use the `mi` spelling, as in
+`sd_clinic__bmi_michl` and `r_clinic__bmi[<level>,michl]`. Include the predictor in the
+population terms as well. If it is omitted, brms leaves the varying slope out of the predictor
+and QVR rejects the formula.
 
 <!-- python: run -->
 ```python

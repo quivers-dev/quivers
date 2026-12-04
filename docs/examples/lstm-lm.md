@@ -2,7 +2,18 @@
 
 ## Overview
 
-A long short-term memory (LSTM) network [@hochreiter1997lstm] keeps two states, a hidden state $h_t$ and a cell state $c_t$, and controls them with three gates: the input gate decides how much of a new candidate enters the cell, the forget gate [@gers2000learning] how much of the old cell survives, and the output gate how much of the cell reaches the hidden state. This source states that recurrence exactly. The gates and the candidate are [learned deterministic functions](../guides/dsl-declarations.md#function), the two states travel together through the [`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence) packed into one vector with `concat` and split again with `slice`, and every position scores the next token. The weights are point-estimated, so fitting the log joint is maximum-likelihood training.
+A long short-term memory (LSTM) [@hochreiter1997lstm] propagates a hidden
+state $h_t$ and a cell state $c_t$. The input gate controls how much of the
+candidate enters the cell, the forget gate controls how much of the previous
+cell survives [@gers2000learning], and the output gate determines what part
+of the cell reaches the hidden state. The gates and the candidate are
+[learned deterministic functions](../guides/dsl-declarations.md#function).
+
+The recurrence concatenates the two states before passing them through
+[`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence) and uses
+`slice` to recover them at the next step. Each position scores the following
+token, and point-estimated weights make the log joint a maximum-likelihood
+objective.
 
 ## QVR source
 
@@ -201,4 +212,11 @@ assert contrast > 1.0
 
 A deterministic function defines a [Dirac kernel](https://en.wikipedia.org/wiki/Dirac_measure), which puts all probability at its output. A [probability kernel](https://en.wikipedia.org/wiki/Markov_kernel) assigns a probability distribution to each input. Such kernels compose by integration in the [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of the [Giry monad](https://ncatlab.org/nlab/show/Giry+monad) [@giry1982categorical].
 
-The gates and candidate are deterministic functions. Packing $(h,c)$ with `concat` gives one recurrent state, but the update still also takes the current input. `scan(lstm_step)` is a [fold](https://en.wikipedia.org/wiki/Fold_(higher-order_function)) over those inputs. The observations multiply the run weight by their predicted token probabilities. The scored transition is a subprobability [kernel](https://en.wikipedia.org/wiki/Markov_kernel) because each token probability is at most one. It belongs to the extension that permits mass below one, rather than to the probability-kernel category itself [@staton2017commutative].
+Although the LSTM defines two states, `concat` packs $(h,c)$ into one
+value for the next call. The deterministic cell takes that packed state
+and the current input. `scan(lstm_step)` is the
+[fold](https://en.wikipedia.org/wiki/Fold_(higher-order_function)) over
+the inputs. Including each token's probability as an observation
+can reduce the total mass, giving a subprobability
+[kernel](https://en.wikipedia.org/wiki/Markov_kernel)
+[@staton2017commutative].

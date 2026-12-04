@@ -1,14 +1,11 @@
-# Simple types of std.syntax.lambda: their unification, and the typing
-# judgment of the calculus.
+# Unification and typing judgments for the simple types of std.syntax.lambda.
 #
-# A type with unknowns, `Unknown("a")`, stands for every type it can be
-# unified to. `unify` computes the most general substitution that makes two
-# types equal, binding unknowns to types, and refuses a binding that would
-# make a type contain itself (the occurs check), so it terminates on every
-# input and its result, when there is one, is a solution every other
-# solution refines (Robinson 1965). A substitution is a finite map from
-# unknowns to types, kept in triangular form: `resolve` applies it
-# completely.
+# An unknown such as `Unknown("a")` can stand for any type it unifies with.
+# `unify` finds the most general substitution that equates two types, or
+# refuses if a binding would make an unknown contain itself (the occurs
+# check). It terminates on every input. When it returns a substitution,
+# every other solution refines it (Robinson 1965). `resolve` applies the
+# entire substitution by following its triangular map of unknowns to types.
 #
 # `Ty` is the typing judgment of the calculus: a context of the types of
 # the free variables, a term, and its type. It runs as a checker and an

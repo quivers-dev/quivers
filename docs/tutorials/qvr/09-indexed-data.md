@@ -1,6 +1,13 @@
 # 9. Indexed data and total functions
 
-An [inductive family](https://ncatlab.org/nlab/show/inductive+family) is a datatype indexed by values, whose constructors fix the index of the values they build [@dybjer1994inductive]. Generalized algebraic datatypes ([GADTs](https://en.wikipedia.org/wiki/Generalized_algebraic_data_type)) are the same idea in functional programming [@xi2003guarded]. Declare vectors indexed by their length and write functions over them that need no length check at run time. A shape assumption that would otherwise be a comment or a runtime assertion becomes part of a type.
+The length of a vector can be part of its type. With an
+[inductive family](https://ncatlab.org/nlab/show/inductive+family), each
+constructor fixes the index of the value it builds [@dybjer1994inductive].
+Generalized algebraic datatypes
+([GADTs](https://en.wikipedia.org/wiki/Generalized_algebraic_data_type))
+give a related construction in functional programming [@xi2003guarded].
+The vector declaration below moves length assumptions into types, where
+functions over vectors can rely on them during checking.
 
 ## 1. Declare the index
 

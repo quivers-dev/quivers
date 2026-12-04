@@ -1,9 +1,9 @@
 # Finite collection expressions
 
-QVR applies a function across a tensor of fixed shape in two ways. A pure [`map`](#pure-map) builds
-a value, and [`traverse`](#effect-aware-traverse) runs a [computation](computations.md#declaration-form)
-once per element, each run finishing before the next begins. Both keep the collection's shape in
-the result type.
+Both [`map`](#pure-map) and [`traverse`](#effect-aware-traverse) preserve a tensor's fixed
+shape in the result type. `map` applies a pure function to each element. `traverse` runs a
+[computation](computations.md#declaration-form) once per element and completes each run before
+starting the next.
 
 ## Operation reference
 

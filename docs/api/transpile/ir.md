@@ -1,9 +1,9 @@
 # Structural IR
 
-The structural [intermediate representation](../../semantics/transpile-architecture.md#2-the-ir) (IR)
-that renderers consume records a program's structure without the syntax of any target. A
-distribution call keeps its parameters and support, and each renderer decides how its target
-spells it, which separates a modeling operation from a choice of format.
+Renderers take a structural
+[intermediate representation](../../semantics/transpile-architecture.md#2-the-ir) (IR). Each
+distribution node retains the parameters and support of the source operation. Once the operation
+is fixed, the backend selects the corresponding target syntax.
 
 Deterministic bindings and computation calls retain their checked scalar carrier
 through `ConstraintSpec`: `CSBoolean` represents Boolean values, `CSInteger`

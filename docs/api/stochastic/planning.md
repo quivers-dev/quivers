@@ -1,15 +1,18 @@
 # Plans
 
-[`plan`][quivers.stochastic.planning.plan] takes a query, a
-[`RulePresentation`][quivers.qiec.rules.RulePresentation], a weight algebra, a recursion contract,
-an accuracy contract and a retention, and either returns a
-[`Plan`][quivers.stochastic.planning.Plan] or raises
-[`PlanRefused`][quivers.stochastic.planning.PlanRefused] with the reason. The plan's
-[`PlanRecord`][quivers.stochastic.planning.PlanRecord] states what is computed (the query, with its
-observable and the inputs it differentiates by, and the accuracy contract, with its numerics,
-derivative semantics and failure policy), the law claims of the algebra it relies on, the analysis
-of the presentation, the selected algorithm, its assumptions, the alternatives considered, a static
-proof of acyclicity when one is found, and the cost claim of the selected backward pass.
+[`plan`][quivers.stochastic.planning.plan] receives a query, a
+[`RulePresentation`][quivers.qiec.rules.RulePresentation], the weight algebra,
+the recursion and accuracy contracts, and the retention. It returns a
+[`Plan`][quivers.stochastic.planning.Plan] if an algorithm meets those
+requirements. Otherwise [`PlanRefused`][quivers.stochastic.planning.PlanRefused]
+gives the reason.
+
+The [`PlanRecord`][quivers.stochastic.planning.PlanRecord] lets a caller check
+why an algorithm qualified. It records the query's observable and differentiation
+inputs, the numerical and derivative semantics of the accuracy contract, and
+the failure policy. It also records the algebraic laws relied on, the presentation
+analysis and any static acyclicity proof, the alternatives considered, and the
+selected algorithm's assumptions and claim about the cost of its backward pass.
 
 ```python
 from quivers.stochastic import plan

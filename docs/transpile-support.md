@@ -7,33 +7,29 @@
 
 # Transpilation support
 
-!!! note "This page is measured, not written"
+!!! note "Reproduce the measurements"
 
-    `python -m tests.transpile.support_matrix` calls
-    `quivers.transpile.transpile` once per (program, backend)
-    pair and writes this file from the outcomes. Every refusal
-    quoted below is the runtime's own message, copied verbatim
-    from the `UnsupportedConstruct` it raised. A drift test
-    regenerates the page and fails when the result differs from
-    what is committed.
+    Run `python -m tests.transpile.support_matrix` to measure
+    the outcome of `quivers.transpile.transpile` for each
+    program and backend. The command quotes the messages from
+    `UnsupportedConstruct`. The drift test compares a fresh
+    measurement with the committed page.
 
-`transpile(module, target=...)` has 11 registered backends. Given a program it either returns target source bytes or raises `UnsupportedConstruct` naming the constructs it cannot represent. This page records which of the two happens, for the 50 programs of the [examples gallery](examples/index.md) and for 160 construct fixtures, each isolating a single QVR surface construct.
+The matrix records whether `transpile(module, target=...)` returns source for each of the 11 backends. It covers 50 programs from the [examples gallery](examples/index.md) and 160 fixtures, each testing one QVR construct.
 
-Support is thus stated as a refusal boundary rather than as a feature list. A construct no backend accepts is a limit of the export surface itself, and reaching any target means writing the model differently; a construct one backend alone refuses is a limit of that target, and another target may take the program unchanged. Sections 2 and 3 separate the two, since the remedies differ.
+If every backend rejects a construct, reformulate the program before export. If the refusal is specific to a target, another backend may accept the program as written. Sections 2 and 3 list these cases. To look up a refusal, match its `UnsupportedConstruct.kinds` identifier prefix to a group heading.
 
-Refusals are grouped by construct, not by program: the heading of each group is the identifier prefix of the reported `UnsupportedConstruct.kinds`, which is what a reader asking whether a feature of their own model is supported wants to match on.
+QIEC uses the same measured renderer boundary as probabilistic programs. The intermediate representation retains the checked module as typed `IRQiecModule` nodes. Pyro, NumPyro, PyMC, Edward2, Turing, Gen, WebPPL, and Church emit named QIEC functions through a shared stable-ID runtime ABI. Stan, BUGS, and JAGS emit closed, monomorphic, effect-free scalar `Return` and `Bind` terms. Unsupported forms produce `qiec:capability:<feature>:<computation>`.
 
-QIEC uses the same measured renderer boundary as probabilistic programs. Its complete checked module is retained as typed `IRQiecModule` nodes. Pyro, NumPyro, PyMC, Edward2, Turing, Gen, WebPPL, and Church emit named QIEC functions through a shared stable-ID runtime ABI. Stan, BUGS, and JAGS emit the closed, monomorphic, effect-free scalar `Return`/`Bind` fragment and report unsupported forms as `qiec:capability:<feature>:<computation>`.
-
-What this page does not cover is whether a rendered program's density agrees with QVR's own. That is the subject of the [transpilation-correctness contract](semantics/transpile-correctness/index.md), which states the evidence available for the programs that do render, and of the [transpilation architecture](semantics/transpile-architecture.md), which describes how a program reaches a target at all.
+See the [transpilation-correctness contract](semantics/transpile-correctness/index.md) for density comparisons with QVR and the [transpilation architecture](semantics/transpile-architecture.md) for the stages a program passes through on its way to a target.
 
 ## Reading the measurements
 
-Transpilation translates a checked QVR program into source for another probabilistic programming system. A `yes` in the matrix means source bytes were produced; it does not mean that system executed them, that inference converged, or that a density-equivalence test was run for this cell. Those are separate checks.
+A `yes` records source bytes emitted from a checked QVR program. Target execution, inference convergence, and density equivalence require separate checks.
 
-Start with a gallery model similar to yours, then inspect the construct rows for the features you need. A fixture isolates one feature; your own program can combine several. Run the target check and transpilation on that complete program before relying on a measured neighboring cell.
+Look for a comparable gallery model and for the individual constructs your program uses. Because each fixture isolates one construct, check and transpile the complete model to test the combination.
 
-For instance, `qiec:capability:search:lp_parser.run` says that the target cannot preserve the search capability required by the named parser entry. The identifier points to a missing execution feature, not a statistical failure of the parser. A refusal shared by every backend requires a supported reformulation or execution in Quivers itself.
+For instance, `qiec:capability:search:lp_parser.run` identifies search as a capability the target lacks for that parser entry. If all backends lack a capability, reformulate the program or run it in Quivers.
 
 ## Coverage at a glance
 

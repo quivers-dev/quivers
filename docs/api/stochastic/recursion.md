@@ -1,13 +1,15 @@
 # Cyclic systems
 
-A plan whose recursion contract is [`LinearCyclic`][quivers.qiec.contracts.LinearCyclic] and whose
-algebra is a [`Star`][quivers.core.algebras.Star] solves its system component by component.
-[`solve`][quivers.stochastic.recursion.solve] builds the derived hypergraph as a
-[packed forest](forest.md), splits it into
-[strongly connected components](https://en.wikipedia.org/wiki/Strongly_connected_component) by
-[`components`][quivers.stochastic.recursion.components], visits them so that every premise outside
-a component is final first, and solves each one through the algebra's closure. Each
-[`Component`][quivers.stochastic.recursion.Component] records the side it was solved on.
+For a [`LinearCyclic`][quivers.qiec.contracts.LinearCyclic] plan,
+[`solve`][quivers.stochastic.recursion.solve] builds a
+[packed forest](forest.md) of the derived hypergraph.
+[`components`][quivers.stochastic.recursion.components] finds its
+[strongly connected components](https://en.wikipedia.org/wiki/Strongly_connected_component)
+and orders them so that outside premises are final before each component is solved.
+The algebra must implement [`Star`][quivers.core.algebras.Star]. Its closure solves
+the system inside a component.
+[`Component`][quivers.stochastic.recursion.Component] records the side used for
+that solve.
 
 ## The system of a component
 

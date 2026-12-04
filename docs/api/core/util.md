@@ -1,12 +1,13 @@
 # Utilities
 
-These helpers keep fuzzy computations away from numerical singularities, such as the logarithm of
-zero, by clamping to a margin. The clamp moves exact boundary values and changes
+Clamping keeps fuzzy computations away from singularities such as the logarithm
+of zero. It also moves exact boundary values and changes
 [gradients](https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html#computing-gradients)
-[@pytorchAutogradTutorial] near them, which matters when a model distinguishes impossible events
-from very unlikely ones or [learns morphism parameters](../../guides/morphisms.md#learning-and-gradients).
-They are importable from `quivers.core`, and the default margin `EPS` is documented on the
-[core overview](objects.md#package-constants).
+near those values [@pytorchAutogradTutorial]. The change can affect a model that
+distinguishes impossible events from very unlikely ones, or one that
+[learns morphism parameters](../../guides/morphisms.md#learning-and-gradients).
+The helpers are importable from `quivers.core`. The
+[core overview](objects.md#package-constants) gives the default margin `EPS`.
 
 ::: quivers.core._util
     options:

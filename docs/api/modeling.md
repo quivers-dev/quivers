@@ -1,7 +1,8 @@
 # Model binding and fitting
 
-The [model interface](../guides/model-data-and-fitting.md) binds external values
-using the types and roles checked from QVR, then applies a reusable inference method.
+The [model interface](../guides/model-data-and-fitting.md) matches external values to the types
+and roles in a checked QVR program. The resulting model can be fit with a reusable inference
+method.
 
 Declare explicit inputs in the runtime telescope of a program header, as in
 `program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out`.

@@ -1,9 +1,9 @@
 # Families
 
-A [finite distribution family](../../guides/stochastic.md#discretized-distribution-families) assigns
-probabilities to finitely many outputs, as a function of its parameters. The module gives
-discretized Normal, logit-Normal, Beta, and truncated Normal families. Each evaluates its density
-at evenly spaced bin centers and normalizes, which approximates the probability that integrating
-the density over each bin would give.
+A [finite distribution family](../../guides/stochastic.md#discretized-distribution-families)
+maps its parameters to probabilities over finitely many outputs. The discretized
+Normal, logit-Normal, Beta, and truncated Normal evaluate the density at evenly
+spaced bin centers. Normalizing those values approximates the probabilities
+obtained by integrating over the bins.
 
 ::: quivers.stochastic.families

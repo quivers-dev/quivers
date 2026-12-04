@@ -2,7 +2,17 @@
 
 ## Overview
 
-The stochastic-volatility model of Kim, Shephard, and Chib [@kim1998volatility] explains a series of returns whose spread changes over time. Each return is mean-zero Normal with standard deviation $\exp(h_t / 2)$, and the log-volatility $h_t$ follows a stationary first-order autoregression around a mean $\mu$. The volatility path is never observed, so the model's latent is the whole coupled trajectory $h_{-1}, h_0, \ldots, h_{T-1}$ together with the three parameters of its dynamics. This source states the model with a [`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence) whose cell draws each $h_t$ given the one before it, started from a stationary draw of its first state, the site `h0`, with `scan(sv_step, init=h0)`. The examples compare the program's joint density against a hand-written one on both execution paths. It does not demonstrate recovery of the parameters from simulated returns. The section on recovery below says what was tried and why it does not pass.
+In the stochastic-volatility model of Kim, Shephard, and Chib, the return
+at time $t$ is Normal with zero mean and standard deviation $\exp(h_t / 2)$
+[@kim1998volatility]. The log volatility $h_t$ follows a stationary
+first-order autoregression around $\mu$. From its stationary initial draw
+`h0`, [`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence)
+generates the path $h_{-1}, h_0, \ldots, h_{T-1}$ one step at a time.
+
+The latent variables are that path and the three parameters of its dynamics.
+The joint-density checks compare both execution paths with a hand-written
+density. The recovery section reports a parameter-recovery attempt that did
+not meet its checks.
 
 ## QVR source
 
@@ -82,7 +92,13 @@ Each input row is one run: a series of $T$ positions whose entries the cell igno
 
 ### The log joint against a hand-written recursion
 
-At a traced draw of every latent on a twelve-position series, the compiled runtime's log joint must equal a float64 loop over positions to a relative 1e-5. A reference calculation that starts the trajectory from zero instead of from `h0` must disagree by more than a relative 1e-3, which shows the comparison can see where the chain starts. The reference machine, given fixed values of every latent, must equal the same reference calculation to a relative 1e-9.
+For a twelve-position series, we fix one traced value for every
+latent and compute the log joint in a float64 loop. The compiled
+runtime and the reference machine must agree with that loop within
+relative 1e-5 and 1e-9, respectively. If the loop starts the path
+at zero, its score must differ by more than relative 1e-3. This
+check depends on the stationary draw `h0` reaching the first
+transition.
 
 ```python
 import math

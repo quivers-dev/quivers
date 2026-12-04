@@ -1,9 +1,9 @@
 # Conceptual Guides
 
-Guides to each feature area of quivers, with the mathematics each feature relies on.
-The [QVR language reference](../reference/qvr/index.md) specifies each source form,
-[Semantics](../semantics/index.md) gives the formal denotations, and the
-[tutorials](../tutorials/index.md) build complete models.
+The conceptual guides explain the mathematical structures used by the library and show how they
+enter QVR models. The [language reference](../reference/qvr/index.md) specifies the source
+forms. [Semantics](../semantics/index.md) defines their denotations, and the
+[tutorials](../tutorials/index.md) take each example through a complete model.
 
 ## Foundations
 

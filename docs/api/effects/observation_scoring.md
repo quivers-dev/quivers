@@ -1,10 +1,9 @@
 # Observation scoring
 
-`observation_scoring(False)` omits declared observation likelihoods and
-compiler-generated marginal likelihood factors during execution. Latent priors,
-their support constraints, and authored score potentials retain their scores.
-The policy avoids evaluating the omitted density, including an inactive response
-law whose parameters would be invalid for the recorded outcome.
+When a run only needs the prior contributions and authored score potentials, use
+`observation_scoring(False)`. It skips declared observation likelihoods and compiler-generated
+marginal likelihood factors, including density calculations for any inactive response law.
+Latent priors and their support constraints retain their scores.
 
 The policy changes scoring only. Recorded values, raw pointwise likelihood
 accessors, and the response-generating distribution retain their usual meaning.

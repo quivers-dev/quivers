@@ -2,7 +2,11 @@
 
 ## Overview
 
-Rubin's parallel-experiments model [@rubin1981parallel], best known from the eight-schools data, combines estimates from several experiments. Each school $j$ reports an estimated effect $y_j$ with a known standard error $s_j$, and the true effects $\mu + \theta_j$ are drawn around a common mean with a between-school spread $\tau$:
+Rubin's parallel-experiments model pools results from several experiments
+[@rubin1981parallel]. In the eight-schools example, each school $j$ reports
+an estimate $y_j$ with known standard error $s_j$. The corresponding true
+effect $\mu + \theta_j$ varies around the common mean $\mu$ with
+between-school spread $\tau$.
 
 $$
 \mu \sim \mathcal{N}(0, 10^2), \quad \tau \sim \mathrm{HalfCauchy}(5), \quad

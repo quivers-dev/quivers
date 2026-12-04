@@ -1,14 +1,13 @@
 # The QVR DSL: Overview
 
-QVR is the modeling language of quivers, written in `.qvr` files. A file declares
-types (finite objects and [continuous spaces](continuous-spaces.md#continuousspace-hierarchy)),
-morphisms (parameter tables, [Markov kernels](https://en.wikipedia.org/wiki/Markov_kernel), observed data), and usually one or more
-`program` blocks that draw, observe, and return values. `A -> B` is the type of
-something that takes an input of type `A` and produces an output of type `B`, which
-for a kernel is random. Compiling a file gives a trainable PyTorch
-[`nn.Module`](https://docs.pytorch.org/docs/stable/generated/torch.nn.Module.html),
-and [Concepts](../getting-started/concepts.md) introduces composition, the choice of
-`Algebra`, and the steps of a program.
+A type `A -> B` in QVR describes a computation that takes an `A` and yields a `B`. For a kernel,
+the output is a draw. A `.qvr` module declares the types (finite objects and
+[continuous spaces](continuous-spaces.md#continuousspace-hierarchy)) and morphisms (parameter
+tables, [Markov kernels](https://en.wikipedia.org/wiki/Markov_kernel), and observed data). Its
+`program` blocks can draw, observe, and return values. Compilation produces a trainable PyTorch
+[`nn.Module`](https://docs.pytorch.org/docs/stable/generated/torch.nn.Module.html).
+[Concepts](../getting-started/concepts.md) explains how program steps and the choice of
+`Algebra` determine composition.
 
 ```python
 import torch
@@ -57,16 +56,12 @@ states the assumptions under which the composition laws hold.
 
 ## Compilation pipeline
 
-The compiler parses the source with a [tree-sitter](https://tree-sitter.github.io/)
-grammar into an abstract syntax tree (AST), resolves names, checks types, and then
-builds executable values along two routes. A file that imports other
-[modules](../reference/qvr/modules.md) is first interpreted with its imports into one
-flat program, in which every name is resolved and every imported declaration is
-qualified by its module, and that program is what the two routes compile. *Elaboration* translates convenient
-source forms into explicit typed core terms. The core is the Quivers Indexed Effect
-Core (QIEC), the typed language with indexed families, effect rows, and handlers to
-which every executable declaration elaborates
-([language reference](../reference/qvr/index.md)).
+The [tree-sitter](https://tree-sitter.github.io/) grammar parses QVR source into an abstract
+syntax tree (AST). For a file that imports [modules](../reference/qvr/modules.md), name
+resolution qualifies imported declarations by their modules and builds one flat program. The two
+compilation routes take that resolved program. In either route, *elaboration* translates source
+forms into typed operations in the Quivers Indexed Effect Core (QIEC). Its indexed families,
+effect rows, and handlers are defined in the [language reference](../reference/qvr/index.md).
 
 ```mermaid
 flowchart TB
@@ -87,16 +82,14 @@ closest standard notion being a definitional (reference) interpreter
 [@reynolds1972definitional]. It runs entry points and computes a program's log joint
 density, and it fixes what a checked program means operationally.
 
-The [`Compiler`](../api/dsl/compiler.md) builds a [`Program`](../api/program.md) in
-one pass over the module's declarations in source order. As it reaches each `object`,
-`morphism`, `contraction`, `schema`, `define`, or program declaration, it resolves the
-declaration's type expressions to finite objects
-([`SetObject`](../api/core/objects.md)) or continuous spaces
-([`ContinuousSpace`](../api/continuous/spaces.md)) and checks that domains and
-codomains agree where morphisms are composed, so an ill-typed composition fails in
-that same pass. It then compiles the exported expression and wraps it in a module
-that holds the parameters, deductions, encoders, decoders, and losses collected along
-the way. The AST classes are documented in [`ast_nodes`](../api/dsl/ast_nodes.md).
+The [`Compiler`](../api/dsl/compiler.md) processes the module's declarations in source order.
+For an `object`, `morphism`, `contraction`, `schema`, `define`, or program declaration, it
+resolves types to finite objects ([`SetObject`](../api/core/objects.md)) or continuous spaces
+([`ContinuousSpace`](../api/continuous/spaces.md)). It rejects a composition in that pass if the
+codomain of one morphism disagrees with the next domain. After compiling the export expression,
+it returns a [`Program`](../api/program.md) with the collected parameters, deductions, encoders,
+decoders, and losses. The [AST classes](../api/dsl/ast_nodes.md) give the representation that
+enters this pass.
 
 ```python
 from quivers.dsl import Compiler, parse

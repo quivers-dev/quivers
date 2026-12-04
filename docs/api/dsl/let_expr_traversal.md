@@ -1,9 +1,9 @@
 # Let-expression traversal
 
-These functions walk the let-expression AST with attention to binders: they find the free names of
-an expression ([pure expressions](../../reference/qvr/types-and-indexed-families.md#pure-expressions))
-and substitute without [capturing a variable](../qiec/substitution.md). Replacing an outer `x`, for
-instance, must not replace an unrelated `x` bound by an inner lambda.
+Substituting for an outer `x` must leave an unrelated `x` under an inner lambda alone. The
+traversal identifies the free names of a
+[let-expression](../../reference/qvr/types-and-indexed-families.md#pure-expressions) and tracks
+binders when it substitutes, thereby avoiding [variable capture](../qiec/substitution.md).
 
 `LetExprExtension` lets a downstream IR expose additional binder-free nodes through the same
 operations. Its adapter provides children and reconstruction; canonical traversal retains control

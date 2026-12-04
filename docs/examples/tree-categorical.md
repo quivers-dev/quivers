@@ -2,7 +2,12 @@
 
 ## Overview
 
-This program models a categorical response over four classes whose probabilities come from a binary tree of splits, a tree-structured categorical in which every internal node of the tree is a binary split. Each response belongs to a verb, and each verb has its own split probabilities: a population-level logit for each split plus a per-verb random effect. A root split chooses between the leaf pairs $\{0, 1\}$ and $\{2, 3\}$, and a second split chooses within the pair, so a leaf's probability is the product of the two branch probabilities on its path:
+A response belongs to one verb and takes one of four classes. The root of
+a binary tree chooses between leaf pairs $\{0, 1\}$ and $\{2, 3\}$, and the
+second split selects a member of the chosen pair. Each split has a
+population logit and a verb-specific random effect. The probabilities
+of the two branches on a leaf's path multiply to give its class
+probability.
 
 $$
 p_v(0) = (1 - \rho_v)(1 - \lambda_v), \quad

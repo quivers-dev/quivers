@@ -1,10 +1,11 @@
 # Priors, formula options, and fitting controls
 
-The brms prior tables, the improper flat and constant priors, and the sampler
-controls of `fit`. The [guide](../../guides/formula-priors-and-options.md)
-gives the brms correspondence and runnable examples, and the
+Use the brms prior tables to inspect default priors and to choose flat or constant
+priors where appropriate. Sampler controls are options to `fit`.
+The [guide](../../guides/formula-priors-and-options.md) maps these controls to brms
+and gives runnable examples. The
 [semantics page](../../semantics/programs.md#brms-intercept-centering-and-qr-coordinates)
-states the centered and QR coordinates.
+defines centered and QR coordinates.
 
 ## Entries
 

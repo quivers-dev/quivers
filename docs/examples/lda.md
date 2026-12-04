@@ -2,7 +2,11 @@
 
 ## Overview
 
-Latent Dirichlet allocation (LDA) [@blei2003lda] models a corpus of documents as mixtures of topics. Each document draws topic weights $\theta_d$ from a Dirichlet, each topic draws a distribution $\phi_k$ over the vocabulary, and each token draws its own topic from its document's weights and then its word from that topic. The program sums each token's topic out, so its likelihood is a product over tokens of per-token mixtures,
+Latent Dirichlet allocation (LDA) assigns each document topic weights
+$\theta_d$ and each topic a distribution $\phi_k$ over words [@blei2003lda].
+At each token, the document's weights govern its topic draw, and that topic
+governs its word. The program sums over the topic separately at every token.
+The resulting likelihood is
 
 $$
 p(w \mid \theta, \phi) = \prod_{n} \sum_{k=1}^{K} \theta_{d(n)}[k]\, \phi_k[w_n],

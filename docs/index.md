@@ -13,7 +13,7 @@ hide:
 
 # Probabilistic programs and weighted relations
 
-<p class="qv-hero__lede">Quivers is a Python library for probabilistic modeling. In QVR, its modeling language, you can compose weighted relations and Markov kernels, sum over discrete alternatives, and fit Bayesian models in PyTorch.</p>
+<p class="qv-hero__lede">Write Bayesian models in QVR and fit them in PyTorch. Quivers composes weighted relations and Markov kernels and can sum over discrete alternatives when scoring a model.</p>
 
 <div class="qv-hero__actions">
   <a href="getting-started/quickstart/" class="md-button md-button--primary">Fit a first model</a>

@@ -2,14 +2,17 @@
 
 ## Overview
 
-A finite determinantal point process (DPP) assigns probability to subsets
-of a fixed vowel inventory. Give each vowel $i$ an embedding $x_i$ and
-let $X$ have these embeddings as rows. The kernel $L=XX^\top$ is positive
-semidefinite because $v^\top Lv=\lVert X^\top v\rVert^2$. For a subset
-$S$, the principal minor $\det L_{S,S}$ is its unnormalized mass. For two
-vowels this is $\lVert x_i\rVert^2\lVert x_j\rVert^2\sin^2\theta$. Thus
-the lengths control the individual masses, and similar directions reduce
-the mass of their co-occurrence. [Cotterell and Eisner (2017), §3.3](https://aclanthology.org/P17-1109/).
+A finite determinantal point process (DPP) gives a distribution over
+subsets of vowels. Let $x_i$ be the embedding of vowel $i$ and let $X$
+stack those embeddings as rows. The kernel $L=XX^\top$ is positive
+semidefinite because $v^\top Lv=\lVert X^\top v\rVert^2$. A subset $S$
+receives unnormalized mass $\det L_{S,S}$.
+
+For two vowels this determinant is
+$\lVert x_i\rVert^2\lVert x_j\rVert^2\sin^2\theta$.
+Thus lengths determine the individual masses, and directions that are
+nearly parallel lower their co-occurrence mass.
+[Cotterell and Eisner (2017), §3.3](https://aclanthology.org/P17-1109/).
 
 ## QVR source
 
@@ -20,13 +23,13 @@ the mass of their co-occurrence. [Cotterell and Eisner (2017), §3.3](https://ac
 
 ## Understanding the model
 
-This example uses four vowels, `[i, e, a, u]`, and three prototypes.
-`formants` holds two acoustic coordinates for each vowel, and `centers` holds the fixed
-prototype coordinates in that same space. QVR constructs each entry of $X$
-as $\exp(\lambda-\lVert f_i-c_j\rVert^2/2)$, where $\lambda$ is a shared
-log scale with a Normal prior. This specializes the Gaussian prototype
-responses to equal prototype weights and a fixed width. The coordinates
-below are synthetic. [Cotterell and Eisner (2017), §5.2](https://aclanthology.org/P17-1109/).
+The synthetic coordinates `formants` put four vowels, `[i, e, a, u]`,
+in a two-dimensional acoustic space. The three fixed prototypes in
+`centers` occupy the same space. For vowel coordinate $f_i$ and
+prototype $c_j$, the entry of $X$ is
+$\exp(\lambda-\lVert f_i-c_j\rVert^2/2)$. The model uses equal prototype
+weights, fixed response width, and a shared log scale $\lambda$ with
+a Normal prior. [Cotterell and Eisner (2017), §5.2](https://aclanthology.org/P17-1109/).
 
 ## Walkthrough
 

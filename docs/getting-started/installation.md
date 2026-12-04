@@ -1,6 +1,6 @@
 # Installation
 
-quivers requires Python 3.14 or later.
+Use Python 3.14 or later with Quivers.
 
 ## From PyPI
 

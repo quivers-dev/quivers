@@ -2,7 +2,14 @@
 
 ## Overview
 
-An Elman recurrent network [@elman1990finding] reads a token sequence one position at a time, keeps a hidden state that summarizes the prefix it has read, and predicts the next token from that state. This source states the network exactly: the hidden-state update is a [learned deterministic function](../guides/dsl-declarations.md#function), `h_t = tanh(W [x_t; h_{t-1}] + b)`, a [`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence) threads it along the sequence, and every position scores its next token under a Categorical whose logits are an affine readout of the state. The weights are point-estimated, so fitting the program by gradient ascent on its log joint is maximum-likelihood training of the language model.
+An Elman recurrent network keeps a state summarizing the tokens it has
+read [@elman1990finding]. Its
+[learned deterministic function](../guides/dsl-declarations.md#function)
+updates that state as `h_t = tanh(W [x_t; h_{t-1}] + b)`.
+A [`scan`](../guides/dsl-declarations.md#scan-temporal-recurrence)
+carries the state through the sequence. At each position an affine readout
+gives the Categorical logits for the next token. Since the weights are
+point estimates, optimizing the program's joint fits by maximum likelihood.
 
 ## QVR source
 
@@ -139,7 +146,17 @@ for row in range(2):
 
 ### Maximum-likelihood fitting
 
-The training data follow a deterministic rule, token $t + 1$ = token $t$ + 1 (mod 6), on 8 runs of length 12 from random starts. The next token is a function of the current one, so a network that has learned the rule drives the per-token negative log likelihood toward zero. After 400 Adam steps the fitted mean per-token NLL must be below 0.05 nats on the training runs and on 8 held-out runs (a uniform predictor scores $\log 6 \approx 1.79$), and above 1.0 on runs that advance by two, so the fit has learned the rule it was shown rather than a constant.
+The next token is the current one plus 1 modulo 6. The training
+dataset has 8 randomly started sequences of length 12, and the
+evaluation has 8 held-out sequences from the same rule. Since the
+next token is predictable from the current one, a fitted model
+can drive the per-token negative log likelihood close to zero.
+
+After 400 Adam steps, the check requires mean per-token NLL below
+0.05 nats on both datasets. A uniform predictor would give
+$\log 6 \approx 1.79$. The check also requires NLL above 1.0 on
+sequences advancing by two, which tests whether the fit distinguishes
+the observed rule from that alternative.
 
 ```python
 def per_token_nll(model, sequence):
