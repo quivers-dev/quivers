@@ -1,15 +1,14 @@
 # Carriers
 
-Each of these carriers computes a statistic of all derivations in the same sum and
-product traversal that computes their weight. For fixed carrier width, the extra
-work per operation is bounded in the cost of the component arithmetic. The proofs
-below concern the algebraic operations, and the law grid tests their implementations
-at the stated numerical precision.
-Each is an [`OrderPreservingSemiring`][quivers.core.algebras.OrderPreservingSemiring] of the one
-algebra hierarchy whose product commutes, with its elements packed on one trailing axis, so it
-composes, sums, and reduces over empty axes like any other member, and its law claims carry
-evidence: the laws about the carrier by the arguments below, the laws about the implementation by
-the law grid.
+Each carrier adds a statistic to the sum and product traversal that computes a
+derivation weight. The additional work per operation is bounded by the cost of
+the component arithmetic when the carrier width is fixed.
+
+These carriers belong to the class
+[`OrderPreservingSemiring`][quivers.core.algebras.OrderPreservingSemiring]. Their products
+commute, and elements occupy one trailing axis. Standard composition and summation
+thus apply, including reduction over an empty axis. The proofs give the laws of the
+carrier operations. The law grid tests the implementations at the stated precision.
 
 ## Expectation {#proof-expectation}
 

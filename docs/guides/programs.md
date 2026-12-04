@@ -2,22 +2,24 @@
 
 ## What is a `MonadicProgram`? {#what-is-a-monadicprogram}
 
-A probabilistic program describes a procedure for generating data: draw a latent mean
-`mu`, draw a response around it, and return the response. The same description scores
-actual responses when their observed values replace the draws, and inference finds
-plausible latent values given those observations
-([Inference Foundations](inference-foundations.md)).
+A program for a latent mean `mu` can draw the mean, draw a response around it,
+and return that response. If we observe a response, the same program evaluates
+its likelihood at `mu`. Inference uses those scores to
+[estimate which means are plausible](inference-foundations.md) given the observations.
 
-A [`MonadicProgram`](../api/continuous/programs.md#quivers.continuous.programs.MonadicProgram)
-is such a program, a sequence of draws, observations, and deterministic steps, and it
-is the class that compiling a QVR `program` produces. It is a
+Compiling a QVR `program` produces a
+[`MonadicProgram`](../api/continuous/programs.md#quivers.continuous.programs.MonadicProgram)
+whose steps draw, observe, and deterministically bind values. Each draw can
+use bindings introduced earlier in the sequence. Pyro and NumPyro also use
+this ordering of program statements [@bingham2019pyro; @phan2019numpyro].
+
+The resulting
 [`ContinuousMorphism`](../api/continuous/morphisms.md#quivers.continuous.morphisms.ContinuousMorphism)
-from its domain to its codomain: a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) built by composing its steps in the
+is a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) from domain to
+codomain. The steps compose in the
 [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of the
-[Giry monad](https://ncatlab.org/nlab/show/Giry+monad), which sends a space to the probability
-distributions on it [@giry1982categorical; @moggi1991notions], each step drawing
-from a distribution that may depend on the values drawn before it. Pyro and NumPyro
-write programs in the same sequential style [@bingham2019pyro; @phan2019numpyro]:
+[Giry monad](https://ncatlab.org/nlab/show/Giry+monad), which sends a space
+to its probability distributions [@giry1982categorical; @moggi1991notions].
 
 <!-- compile: cumulative -->
 ```qvr
@@ -207,15 +209,17 @@ intermediates = {"z": z_value, "y": y_value}  # every bound variable
 log_pjoint = program.log_joint(x, intermediates)
 ```
 
-`log_joint` returns one value per run, shape `(B,)` for `B` input rows, each the sum of
-that run's draw, observe, and score terms, so `log_joint(x, values).sum()`
-is the joint of all the runs. A value in `intermediates` either has one entry per run,
-along a leading axis of length `B`, or is shared by every run. The runs are scored together
-in one pass when every step declares that it can be evaluated at many positions, and one by
-one otherwise, with the same values
-([Densities at many positions](inference-mcmc.md#densities-at-many-positions)).
-[`ELBO.forward`](../api/inference/elbo.md#quivers.inference.objectives.ELBO) calls it
-after the guide has drawn the latent values.
+For `B` input rows, `log_joint` returns a tensor of shape `(B,)`. Each
+entry sums the draw, observe, and score terms for one run. The log joint
+of all runs is `log_joint(x, values).sum()`.
+[`ELBO.forward`](../api/inference/elbo.md#quivers.inference.objectives.ELBO) calls
+`log_joint` after the guide has drawn the latents.
+
+An intermediate value can have one entry per run on a leading axis of
+length `B` or be shared by every run. If all steps support evaluation at
+[many positions](inference-mcmc.md#densities-at-many-positions), the program
+scores the runs together. Otherwise it scores them one by one at the
+same values.
 
 ### The `observations` dict
 

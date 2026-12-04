@@ -1,12 +1,13 @@
 # Semirings
 
-A [deduction](generated-computations.md#deduction-declarations) sums the weights of the derivations
-of an item and multiplies the weights along one derivation, so its weights live in a
-[semiring](https://ncatlab.org/nlab/show/rig) [@goodman1999semiring]. The standard library module
-`std.semiring` states the semiring laws as [theories](theories.md) and declares the instances a
-deduction runs in. A deduction names its instance in its header, or ranges over the instances of a
-theory, and its chart in the free instance specializes to every other. The constructions are in
-[the semantics of semirings](../../semantics/semirings.md).
+A [deduction](generated-computations.md#deduction-declarations) uses one operation to
+multiply weights along a derivation and another to sum derivations of the same item.
+The module `std.semiring` specifies the [semiring](https://ncatlab.org/nlab/show/rig)
+laws as [theories](theories.md) and declares the instances used to run deductions
+[@goodman1999semiring]. A header can name a particular instance or quantify over the
+instances of a theory. In the latter case, the chart in the free instance specializes to
+each instance. [The semantics of semirings](../../semantics/semirings.md) defines that
+specialization.
 
 ## The theories and instances of `std.semiring`
 

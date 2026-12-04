@@ -2,7 +2,11 @@
 
 ## Overview
 
-A [Bayesian neural network](https://en.wikipedia.org/wiki/Bayesian_neural_network) [@mackay1992bayesian] treats the weights of a network as random variables. A prior over the weights and a likelihood for the data give a posterior over networks, and posterior prediction averages their response distributions. This example is a one-hidden-layer tanh regression network with four hidden units, with every weight declared as a [sample site](../guides/inference-foundations.md#trace-and-sample-sites) in the source:
+A [Bayesian neural network](https://en.wikipedia.org/wiki/Bayesian_neural_network)
+places priors on its weights [@mackay1992bayesian]. The likelihood updates those
+priors, and prediction averages the response distribution over the resulting
+posterior. In this regression, four `tanh` units form one hidden layer, and each
+weight has its own [sample site](../guides/inference-foundations.md#trace-and-sample-sites).
 
 $$
 \mu(x) = b_{\text{out}} + \sum_{h=1}^{4} w^{\text{out}}_h \tanh\bigl(w^{\text{in}}_h x + b^{\text{in}}_h\bigr),

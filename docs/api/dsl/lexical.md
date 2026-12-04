@@ -1,9 +1,9 @@
 # Lexicon expansion
 
-Category sets, polymorphic entries, synthesized meanings, templates, lexical rules, and
-refinements, expanded into ordinary deductions. The
-[lexicon reference](../../reference/qvr/lexical-entries.md) describes the surface, and
-[the semantics](../../semantics/lexical-entries.md) states the rules.
+A category set, polymorphic entry, or synthesized meaning expands into declarations an ordinary
+deduction can read. The module also expands lexical templates, rules, and refinements. The
+[lexicon reference](../../reference/qvr/lexical-entries.md) describes the authoring forms. Their
+expansion rules appear in the [semantics](../../semantics/lexical-entries.md).
 
 ::: quivers.dsl.lexical
 

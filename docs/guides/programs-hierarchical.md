@@ -1,14 +1,12 @@
 # Hierarchical Programs
 
-A [hierarchical model](https://en.wikipedia.org/wiki/Multilevel_model) gives related
-groups their own parameters and ties those parameters together through shared
-higher-level ones, so that groups inform one another (partial pooling)
-[@gelman2013bayesian]. QVR expresses such models with
-[parametric programs](dsl-programs-and-lets.md#parametric-programs), which reuse one
-template for several grouping factors, and with grouped
-[marginalization](dsl-programs-and-lets.md#scoped-marginalize), which sums a discrete
-class out once per group. [Probabilistic Programs](programs.md) describes the runtime of a
-compiled program.
+In a [hierarchical model](https://en.wikipedia.org/wiki/Multilevel_model), each
+group has its own parameters drawn from a common distribution. The shared
+parameters let data from other groups inform each fit through partial pooling
+[@gelman2013bayesian]. QVR [parametric programs](dsl-programs-and-lets.md#parametric-programs)
+let the same template take different grouping factors. Grouped
+[marginalization](dsl-programs-and-lets.md#scoped-marginalize) sums a discrete class
+out once per group. See [Probabilistic Programs](programs.md) for the runtime.
 
 ## Hierarchical models with parametric templates
 
@@ -42,17 +40,17 @@ program crossed : Resp -> Resp
 export crossed
 ```
 
-The template `random_intercepts` takes a static grouping object `G` in brackets
-and a runtime prior scale in parentheses. This separates the object that fixes
-the latent plate's type from the value used in its prior. Each
-call inlines a copy of its body with its names prefixed by the bound name
-(`by_subject$sigma`, `by_subject$v`, and so on), so the two grouping factors share the
-template's structure but not its latent variables. The responses and the index arrays
-are given at run time in the [`observations` dict](programs.md#the-observations-dict),
-the index arrays as [data inputs](inference-foundations.md#host-data-per-row-covariates-and-index-arrays).
-A monotone ordinal effect is the `cumsum` of `HalfNormal` increments, whose partial sums
-increase because each increment is positive, and a discrete latent class is summed out
-with a `marginalize` block.
+The static grouping object `G` in brackets fixes the type of the latent plate
+in `random_intercepts`. The prior scale in parentheses is read at run time.
+Compilation inlines a fresh body for each call and prefixes its bindings with
+the call's name, as in `by_subject$sigma` and `by_subject$v`. Two calls thus
+instantiate the same template with separate latent variables.
+
+The [`observations` dict](programs.md#the-observations-dict) carries both the
+responses and the index arrays, which the program reads as
+[data inputs](inference-foundations.md#host-data-per-row-covariates-and-index-arrays).
+The monotone ordinal effect takes the `cumsum` of positive `HalfNormal`
+increments. A `marginalize` block sums over a discrete latent class.
 
 ## Grouped marginalization {#grouped-marginalization-fibred-discrete-latents}
 
@@ -111,14 +109,14 @@ Stan's `target += log_mix(probs, ...)` accumulation, once per item [@stanFiniteM
 
 ### Row scores and prediction
 
-The index maps decide what a pointwise score is
-([units and row scores](../semantics/programs.md#271-units-and-row-scores)). With one row per group,
-[`ModelFit.log_likelihood`](../api/modeling.md#quivers.modeling.model.ModelFit.log_likelihood) returns
-one score per row, for any index map that sends no two rows to one group. With several rows per
-group, the rows share a class and only the group has a score, which
-[`ModelFit.unit_log_likelihood`](../api/modeling.md#quivers.modeling.model.ModelFit.unit_log_likelihood)
-returns. `fit.analysis(units="factors")` carries those scores to `loo` and `waic`, which then leave
-out one group at a time.
+The index map determines the [scoring unit](../semantics/programs.md#271-units-and-row-scores).
+If it assigns each row to a different group,
+[`ModelFit.log_likelihood`](../api/modeling.md#quivers.modeling.model.ModelFit.log_likelihood)
+returns one score per row. When a group contains several rows, those rows
+share a class. The score belongs to the group and is returned by
+[`ModelFit.unit_log_likelihood`](../api/modeling.md#quivers.modeling.model.ModelFit.unit_log_likelihood).
+Use `fit.analysis(units="factors")` to pass those group scores to `loo` and
+`waic`, which then leave out one group at a time.
 
 Prediction draws a class for each group and then the rows of the group at that class. An expectation
 is the mean of each row weighted by its group's class probabilities.

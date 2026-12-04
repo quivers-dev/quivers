@@ -1,11 +1,12 @@
 # Signatures
 
-A [signature](../../reference/qvr/object-languages.md#syntax-declarations) is a many-sorted
-second-order binding signature: constructors over sorts, each argument with its own binding arity,
-and, for graph signatures, vertex and edge kinds [@fiore1999abstract]. An
-[expression tree](../../tutorials/qvr/12-structural-autoencoders.md#2-construct-typed-host-data) might
-have a constant constructor and an application constructor with two children. These objects carry
-the `syntax` declarations of the DSL at run time.
+An
+[expression tree](../../tutorials/qvr/12-structural-autoencoders.md#2-construct-typed-host-data)
+can have a constructor for constants and one for application with two children. A
+[signature](../../reference/qvr/object-languages.md#syntax-declarations) records the sorts and
+constructors, along with the binding arity of each constructor argument [@fiore1999abstract].
+Signatures for graphs also declare vertex and edge kinds. These are the runtime objects for QVR
+`syntax` declarations.
 
 Variables are [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index): a
 `BoundVar(i)` term carries an integer index into one index space shared by every sort, and a

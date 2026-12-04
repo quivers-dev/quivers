@@ -1,10 +1,9 @@
 # DSL Programs and Let-Expressions
 
-A `program` block is a probabilistic program. Its steps draw values, compute from
-them, score observed data, and sum out discrete latent variables, and its last step
-returns a value. [DSL Declarations](dsl-declarations.md) covers the objects,
-morphisms, and kernels that programs use, and the [Overview](dsl-overview.md#grammar)
-summarizes the grammar.
+In a `program` block, each step can bind a draw or computation, score an observation, or sum out
+a discrete latent. The last step returns the program's value. Read
+[DSL Declarations](dsl-declarations.md) for the objects, morphisms, and kernels named in these
+steps and the [grammar overview](dsl-overview.md#grammar) for their syntax.
 
 ## Program declarations
 
@@ -43,12 +42,14 @@ program. The computed response adds no latent coordinate. The
 [observation semantics](../semantics/programs.md#22-observe) specify the
 score and its reference measure.
 
-A program without `observe` or `score` steps defines a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) from its input
-to its output, the composite of its draws in the [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category)
-of the [Giry monad](https://ncatlab.org/nlab/show/Giry+monad). `observe` and `score` multiply each execution by a nonnegative
-weight, so a program with them defines an unnormalized measure on its executions,
-which inference normalizes into the posterior. [Semantics](../semantics/programs.md)
-states this precisely.
+A program whose body contains neither `observe` nor `score` defines a
+[Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) from its input to its output by
+composing the kernels of its steps. This is composition in the
+[Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of the
+[Giry monad](https://ncatlab.org/nlab/show/Giry+monad). `observe` and `score` multiply an
+execution by a nonnegative weight, so with either step the resulting measure may be
+unnormalized. Inference normalizes that measure to obtain the posterior, as formalized in
+[Semantics](../semantics/programs.md).
 
 The compiled program is a
 [`MonadicProgram`](../api/continuous/programs.md#quivers.continuous.programs.MonadicProgram)
@@ -603,12 +604,11 @@ program p : Out -> Out
     return hinge
 ```
 
-`select` evaluates both branches and then keeps one entry of either, as `torch.where`
-does, so it does not guard a computation. A branch that is `NaN` or infinite where it
-is not taken is still computed, and its gradient there is zero times an infinite
-derivative, which is `NaN`. Where the untaken branch is finite its gradient is zero.
-When the condition is what keeps a branch in range, write the branch so that it is
-finite everywhere, `log(max(v, 1e-12))` rather than `log(v)`.
+Like `torch.where`, `select` computes both branches before selecting entries from the result. At
+a position where the unselected branch has an infinite derivative, multiplying that derivative
+by zero still yields NaN. A finite unselected branch has zero gradient there. When the condition
+keeps the selected value in range, make the unselected expression safe to evaluate as well. For
+instance, clamp `v` before taking its logarithm with `log(max(v, 1e-12))`.
 
 **Pointwise functions**: `exp`, `expm1`, `log`, `log1p`, `log2`, `log10`, `sqrt`,
 `rsqrt`, `square`, `abs`, `sign`, `reciprocal`, `sin`, `cos`, `tan`, `asin`, `acos`,
@@ -997,13 +997,11 @@ program zip : Row -> One
 export zip
 ```
 
-With the covariate `x` a data input over `Row`, the log-odds vary by row, each row has
-its own gate, and the block adds
+With `x` given over `Row`, each row has a separate log-odds and gate. The block adds
 $\sum_n \log\bigl[(1 - \sigma(\eta_n))\, \mathbb 1[y_n = 0] + \sigma(\eta_n)\, \mathrm{Poisson}(y_n; 3)\bigr]$
-to the log joint density. With a single scalar log-odds instead, the block has one gate
-shared by all rows. A gate uses `Bernoulli`: `ContinuousBernoulli` and
-`RelaxedBernoulli` have densities on $[0, 1]$ rather than two atoms, so a sum over the
-values 0 and 1 is not their marginal.
+to the log joint. A scalar log-odds instead gives the rows one shared gate. Use `Bernoulli` when
+the calculation sums over the atoms 0 and 1. `ContinuousBernoulli` and `RelaxedBernoulli` have
+densities on $[0, 1]$ and would require integration on that interval.
 
 A conditional distribution whose parameters a network learns from the input is a
 [`morphism f : A -> B ~ Family`](dsl-declarations.md#kernel) declaration instead.

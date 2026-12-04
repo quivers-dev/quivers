@@ -1,11 +1,13 @@
 # Morphisms
 
-A finite morphism stores one weight for each pair of an input and an output, as a tensor.
-[Composing](../../guides/morphisms.md#composition-the-operator) a table from users to features with a
-table from features to items sums out the feature axis under the chosen `Algebra` and gives
-weights from users to items. An `ObservedMorphism` holds given values, and a `LatentMorphism` holds
-learnable parameters. The module defines the base morphism classes, their composition, and shared
-morphism utilities.
+A finite morphism stores the weight associated with each pair of an input and an
+output. Suppose one table maps users to features and another maps features to
+items. [Composition](../../guides/morphisms.md#composition-the-operator) reduces
+over the feature axis under the chosen `Algebra`. The result maps users to items.
+
+Use an `ObservedMorphism` for given weights and a `LatentMorphism` for weights
+that training can change. Both use the same base operations for composition and
+inspection.
 
 ::: quivers.core.morphisms
 
@@ -92,18 +94,21 @@ own side. A match of a non-epsilon symbol resets the filter. This gives exactly 
 filtered path per compatible pair of original paths, including parallel paths and paths
 with no arc. Current weights leave this correspondence unchanged.
 
-The constructor indexes arcs by state, outer label, and shared label in time and space
-linear in the total number of operand arcs. A query explores only configurations reachable
-at the supplied words. For $P$ reached configurations, $H$ shared-label probes and $A$
-candidate arc occurrences, planning after word validation takes $O(P+H+A)$ time and
-$O(P+A)$ space. At each configuration a probe examines one label from the smaller of two
-allowed shared-label groups. The arc count includes every admitted occurrence of a matched
-arc pair or one-sided epsilon arc. `max_states` bounds $P$ and `max_work` bounds $H+A$.
-Evaluation reads both original weight sources and uses the packed acyclic plan for the
-productive part. The weight vectors must have a common dtype and device. Evaluation work
-is linear in the operand slot counts and the productive graph, apart from computing the
-operand weights. A productive cycle on the fixed outer words requires closure, even
-when it emits symbols on the shared tape or its current weight is zero.
+The constructor indexes arcs by state, outer label, and shared label. Its
+time and space grow linearly with the number of operand arcs. At each reached
+configuration, a query probes one label from the smaller of the two allowed
+shared-label groups. It counts each admitted occurrence of a matched arc pair
+or one-sided epsilon arc as a separate candidate arc. With $P$ configurations,
+$H$ probes, and $A$ candidate arcs, planning after word validation takes
+$O(P+H+A)$ time and $O(P+A)$ space. `max_states` bounds $P$, and `max_work`
+bounds $H+A$.
+
+Evaluation uses the packed acyclic plan on the productive part of the graph
+and reads both original weight sources. The vectors must share a dtype and
+device. Apart from computing the operand weights, the work is linear in the
+slot counts and productive graph. A productive cycle on the fixed outer
+words requires closure even if it emits shared symbols or has zero current
+weight.
 
 ### Reusable topologies and tape operations
 
@@ -147,10 +152,11 @@ reports peak and post-construction Python allocations with the input
 machines already built. Tensor allocations and process memory have
 separate lifetimes.
 
-`invert` exchanges input and output tapes. `project` retains the supplied original
-tape positions in increasing order, summing over the words on erased tapes.
-`trim` keeps the arcs and boundary marks on structurally accepting walks, including
-zero-weight occurrences. These operations reuse the relation's weight source.
+Calling `invert` exchanges input and output tapes. With `project`, the selected
+tapes retain their original order, and the result sums over words on the
+erased tapes. `trim` retains the arcs and boundary marks of structurally
+accepting walks, including zero-weight occurrences. All three operations reuse
+the relation's weight source.
 
 `condition` fixes one tape to a word and erases that tape. After indexing the
 source arcs by their selected label, it visits the reachable pairs of source
@@ -170,11 +176,10 @@ A joined transition writes at most one label per retained tape. The
 construction limits apply to reached states, shared-label probes and
 constructed arcs after indexing the source arcs.
 
-`total_weight` sums all accepting walks by erasing their labels before
-running the same fixed-word query. Each path realizes one word tuple,
-so this is the sum over the weighted relation's entire support. If
-erasing the labels exposes a productive cycle, the caller supplies a
-closure limit and the algebra checks convergence in its domain.
+To sum over all word tuples, `total_weight` erases the labels and runs the
+same fixed-word query. The query then sums all accepting paths, each of which
+realizes one tuple. If erasing the labels exposes a productive cycle, set a
+closure limit. The algebra checks convergence in its domain.
 
 `auto_intersect` keeps paths whose words agree on two tapes of the same
 type. After trimming, it checks whether any accepting path can encounter
@@ -203,15 +208,16 @@ preserving shared weights and derivatives. The work limit includes
 signed relaxations and examined product arcs. The state-bound
 certificate is independent of the current weights.
 
-`RationalRelation.conditional` fixes all input tapes and compiles a
-normalizer over every output word tuple. `ConditionalStringQuery.log_prob`
-compares the score of a supplied output to that normalizer. The
-denominator includes every alignment and output permitted by the
-relation. A productive insertion cycle uses the usual closure check
-and size bound. Each call uses the same live weights in both sums.
-A finite LogProb score whose normalized log ratio overflows the
-evaluation dtype raises `OverflowError`. An impossible output retains
-log zero. Exact tree marginals apply the same precision check.
+After `RationalRelation.conditional` fixes the input tapes, it compiles a
+normalizer that sums all permitted outputs and alignments.
+`ConditionalStringQuery.log_prob` compares the requested output's score to
+that normalizer. Both sums read the same live weights on every call.
+Productive insertion cycles require the usual closure check and size
+bound.
+
+An impossible output retains log zero. A finite LogProb score can
+still raise `OverflowError` if its normalized log ratio exceeds the
+evaluation dtype. Exact tree marginals use the same precision check.
 
 `union` adds relations with identical tape types by taking the disjoint
 union of their topologies. `concatenate` uses a connecting state, so
@@ -579,28 +585,25 @@ When the iteration limit is reached before agreement, the result gives
 the best bound and any feasible score encountered. An empty local
 support certifies infeasibility.
 
-A sweep scans the explicitly supplied local supports. Centering the
-update takes one pass over variable occurrences and uses rational
-arithmetic. The costs of exact rational operations depend on the bit
-length of the adjusted scores and potentials.
+Each sweep scans the local supports listed by the caller. It centers the
+update in one pass over variable occurrences using rational arithmetic,
+whose cost depends on the bit lengths of the adjusted scores and potentials.
 
 
 ## Fixed n-gram projection
 
-An `NgramFamily` defines log-linear distributions over a finite support
-supplied by the caller. It counts contiguous n-grams up to the given
-order. Exact elimination on integer feature differences retains an
-affine basis that represents the same distributions. The base measure
-may be set to the cavity weight of a local EP update.
+An `NgramFamily` counts contiguous n-grams up to a chosen order on a finite
+support. To represent the same log-linear distributions with fewer features,
+exact elimination finds an affine basis of the integer feature differences.
+In a local EP update, the cavity weight can be used as the base measure.
 
-`NgramFamily.project` minimizes inclusive KL from the supplied tilted
-distribution to this family. Its convex objective is the log
-normalizer minus the dot product of the coefficients with the tilted
-feature means. The gradient is the difference in feature means and
-the Hessian is their covariance under the fitted distribution. Both
-input measures require finite log weights throughout the declared
-support. This ensures that the projected moments lie in the relative
-interior of the family's moment set.
+Given a tilted distribution, `NgramFamily.project` minimizes its inclusive
+KL divergence to the family. The convex objective subtracts the dot product
+of the coefficients and tilted feature means from the log normalizer.
+The gradient is the difference in feature means, and the Hessian is the
+fitted distribution's feature covariance. Finite log weights for both
+measures on the declared support put the projected moments in the
+relative interior of the family's moment set.
 
 The result reports the fitted probabilities, coefficients, divergence,
 moment residual, and solver status. The tolerance bounds the
@@ -625,11 +628,11 @@ near the optimum. Convergence still uses the requested moment tolerance.
 
 ## Finite string belief propagation
 
-A `FiniteStringBeliefPlan` uses an explicit list of admissible words for
-each variable. It compiles the factor scores on their finite supports,
-then reads the live sources once each per run. Construction counts the
-factor entries and the states and candidate arcs of their queries.
-Observed variables retain just their supplied word.
+A `FiniteStringBeliefPlan` compiles factor scores using the admissible
+words listed for each variable. For an observed variable, the list reduces
+to the observed word. Construction counts factor entries and the states
+and candidate arcs of their queries. Each run reads every live source
+once.
 
 One synchronous sweep forms variable cavities from the previous
 messages, then sums the factor products over every other variable.
@@ -657,12 +660,11 @@ fixed-order n-gram family with the cavity as its base measure.
 Dividing the fitted marginal by the cavity gives the new site message.
 Damping interpolates log message weights to stay in the same family.
 
-The schedule reports the outer message residual and the separate fit
-for each evaluated site. A local fitting limit, numerical stall, or
-tilt without positive weight on the full support leaves the previous
-accepted sweep in place. A fixed sweep count differentiates the
-executed updates. These finite message estimates use only the
-supplied word supports.
+The message estimate is restricted to the listed word supports. The
+schedule reports the outer message residual and each evaluated site's
+fit. It retains the previous accepted sweep if a local fit stalls,
+reaches a limit, or has a tilt with zero weight on part of the support.
+Choose a fixed sweep count to differentiate the executed updates.
 
 
 A positive `projection_penalty` adds the sum of Euclidean coefficient
@@ -705,12 +707,12 @@ Construction limits raise a distinct error.
 
 ## Batched contextual edits
 
-`ContextualEditChannel` sums the alignments of observed input-output
-pairs with a single packed semiring plan. At input position $i$ and
-consecutive insertion count $j$, the scorer supplies logits for all
-legal edits using the complete input word. It assigns local
-probabilities before any restriction to the observed output, so
-competitors that emit other symbols still enter the denominator.
+The edit scorer reads the complete input word and, at position $i$
+with consecutive insertion count $j$, computes a logit for every legal
+edit. The local normalization includes edits that emit symbols other
+than the observed output. Once those probabilities are fixed,
+`ContextualEditChannel` sums the alignments of the observed pairs in
+one packed semiring plan.
 
 A consuming edit advances $i$ and resets $j$. An insertion advances $j$
 at fixed $i$, with a finite upper bound. A stop is available only at
@@ -719,9 +721,9 @@ total mass one by reverse induction on $(i,j)$. For input length $L$
 and insertion bound $I$, every emitted word has length at most
 $L+(L+1)I$. The plan for a pair adds the observed output position to
 this state and includes only matching arcs. It groups the accepted
-mass by example after a shared packed forward pass. The original
-scorer supplies new logits on every evaluation, with gradients
-through both compatible paths and local normalization.
+mass by example after a shared packed forward pass. Each evaluation
+recomputes the scorer's logits. Gradients reach the scorer through
+both the compatible paths and the local normalizer.
 
 The scorer's rectangular action table scales with input positions,
 the insertion bound, and output alphabet size. Its cells and the
@@ -873,12 +875,11 @@ log probability given the visit to $q$ is
 $\log w(q,t) + \beta(t) - \beta(q)$. Initial and final choices
 have the corresponding one-sided prefix or suffix terms.
 
-Entropy is the sum of the initial-choice entropy and the expected
-entropy of each subsequent choice, including stop decisions. This
-follows by factoring any complete path's posterior probability into
-its successive choice probabilities. The same event probabilities
-weight the supplied arc and boundary cost tensors. Thus the method
-computes the expectation of any additive path cost, which can also
+Factoring the posterior probability of a path into successive choice
+probabilities separates its entropy into the initial choice and the
+expected entropy at each subsequent choice, including stops. Weighting
+the caller's arc and boundary costs by those same event probabilities
+gives the expectation of an additive path cost. That expectation can
 serve as a differentiable risk objective. Original occurrence IDs
 select costs even when arcs share weight parameters or an original
 arc appears at several observed offsets.
@@ -947,12 +948,12 @@ uncertifiable scalar closure produce the corresponding scalar errors.
 
 ### Alignment-marginal output ranking
 
-`best_marginal_output` compares the Markov path sum for each supplied
-output at a fixed input. Each observation graph must be productively
-acyclic. Summing over its aligned paths can favor a word whose best
-individual path is weaker than another word's. Whenever a fixed
-input has a positive finite conditional normalizer, that same
-normalizer applies to all candidates.
+With a fixed input, `best_marginal_output` ranks explicit output
+candidates by their Markov path sums. A word with a weaker best
+alignment can win when its other alignments carry enough mass. Each
+candidate's observation graph must be productively acyclic. If the
+input's conditional normalizer is finite and positive, it is common
+to all candidates.
 
 Each candidate is scored by a sparse topological pass over the
 reachable product of states and tape positions. Input coefficients
@@ -960,8 +961,7 @@ are interpreted as exact binary rationals for comparison. State and
 arc limits apply cumulatively across candidates. The selected result
 also provides a packed log-space score whose derivatives flow to the
 original weights on the current positive support. Local derivatives
-hold the selected word fixed. This computation requires the
-candidate set to be supplied explicitly.
+hold the selected word fixed.
 
 ### Adaptive joint alignment MAP
 
@@ -1069,12 +1069,12 @@ $(U-L)/|U|$. If $L<0\leq U$, these bounds alone give no finite relative
 guarantee. When $L=U$, the relative gap is defined to be zero, including
 at the exact zero optimum.
 
-Supply `absolute_gap` or `relative_gap` as a nonnegative exact rational.
-All supplied targets must be established. An early stop based only on
-these bounds has status `gap`, with `gap_target_met=True`. The separate
-status `optimal` and its agreement certificate require exact local
-maximizers to agree on their complete words. When there is no feasible
-result, neither gap can be established.
+Pass `absolute_gap` or `relative_gap` as a nonnegative exact rational.
+An early stop based on gaps requires establishing every requested
+target and returns status `gap` with `gap_target_met=True`. Status
+`optimal` additionally requires an agreement certificate: exact local
+maximizers must agree on their complete words. Both gap checks require
+a feasible result.
 
 The returned score and certificate concern the evaluated parameter
 snapshot. Local paths are discrete decisions. The solver reports
@@ -1112,13 +1112,12 @@ factor pairs. A pair with zero or multiple shared variables is refused.
 
 ### Compact regular n-gram messages
 
-`NgramMessagePlan` compiles the product of a one-tape LogProb
-relation and a deterministic suffix automaton over supplied n-grams.
-The automaton moves on emitted symbols and retains its state across
-epsilon arcs. It charges every matching feature at its ending symbol,
-including overlapping occurrences. An original path has exactly one
-product path and receives the same feature score as any other path
-with the same output word.
+Given n-gram features, `NgramMessagePlan` takes the product of their
+deterministic suffix automaton and a one-tape LogProb relation. Emitted
+symbols advance the automaton, and epsilon arcs leave its state fixed.
+Each feature occurrence contributes at its ending symbol, even when
+occurrences overlap. Every original path thus has one product path,
+and paths with the same output word have the same feature score.
 
 The compiled message has log weight $\log M(w) + \theta^\mathsf{T}
 \phi(w)$, where $M$ is the original weighted language and
@@ -1127,21 +1126,21 @@ and coefficient sources. Each weight evaluation gathers the
 required coefficient rows and shares identical pairs of original
 slots and feature emissions.
 
-The automaton uses prefixes of the supplied feature set and failure
-links to proper suffixes. Only reached product configurations are
-created, and no iteration over the alphabet is required. The work
-budget includes trie construction, failure links, examined product
-arcs, and feature emissions. Ordinary relation limits and closure
-checks apply when summing the message. In particular, tilting a
-cyclic language can change whether its normalizer is finite.
+The automaton stores feature prefixes and follows failure links to
+proper suffixes. It creates product configurations as they are reached,
+using only the labels found there. The work budget counts trie construction,
+failure links, examined arcs, and feature emissions.
+
+Summing the message remains subject to the ordinary relation limits
+and closure checks. In particular, tilting a cyclic language can make
+its normalizer infinite even when the original one was finite.
 
 ### Penalized projection on a regular language
 
 `penalized_regular_ngram_projection` fits a regular n-gram message
-relative to a finite acyclic base language $M$. The normalized
-target is the product of $M$ and a supplied likelihood, so the
-target's support is included in the base. The product uses sparse
-epsilon-filtered intersection. The fitted distribution is
+relative to a finite acyclic base language $M$. Sparse epsilon-filtered
+intersection multiplies $M$ by the caller's likelihood. The normalized
+product is the target, with support contained in $M$'s support. The fitted distribution is
 proportional to $M(w)\exp(\theta^\mathsf{T}\phi(w))$.
 
 Let $Z_\theta$ be its normalizer and let $\mu$ be the target
@@ -1251,12 +1250,11 @@ product queries and their temporary tensors have separate costs.
 
 ### Expectation propagation with regular messages
 
-`regular_string_ep` takes a typed string factor graph and a finite
-acyclic reference language for each variable. Its model weights
-multiply the graph factors and the supplied reference weights.
-A unit-weight reference restricts a variable to its declared
-regular support. An observed variable is further restricted
-to its observed word.
+`regular_string_ep` takes a typed string factor graph and one finite
+acyclic reference language per variable. The model multiplies the
+graph factors by the reference weights. A unit-weight reference limits
+a variable to the declared regular support, which reduces to a single
+word if the variable is observed.
 
 A site has a log scale and a linear score over its active n-grams.
 A cavity reweights the reference language using the coefficients
@@ -1284,21 +1282,20 @@ accepted messages with distinct statuses. Relation construction
 or closure limits raise their usual errors. The result describes
 an approximate inference run over a fixed weight snapshot.
 
-Unit sites initialize with zero coefficients and log scales. A supplied
-initializer may instead give finite coefficients and a finite log scale
-for every site in factor, tape, and feature order. This sets the initial
-iterate and carries no convergence claim. The solver still measures the
-undamped defect at the last accepted iterate, including at a zero sweep
-budget. Total moment evaluations include every attempted local fit of
-this synchronous schedule. Pass `projection_frontiers` to select
-initial candidate subsets by variable for the fixed-step optimizer.
-Each local projection starts with its declared subset and may expand
-within its full dictionary. `max_moment_evaluations` limits the same
-cumulative count. The solver checks the remaining budget before each
-target, base or trial evaluation, including trials in a fit that
-fails and every fit in the final diagnostic pass. Exceeding the cap
-raises a relation resource error. An admitted call returns the same
-iterate and diagnostics as a call with the cap omitted.
+Unit sites start with zero coefficients and log scales. To start from
+different weights, pass finite coefficients and log scales for every
+site in factor, tape, and feature order. Initialization alone says
+nothing about convergence. The solver measures the undamped defect at
+the last accepted iterate, even with a zero sweep budget.
+
+`projection_frontiers` sets the fixed-step optimizer's initial
+candidate feature subsets by variable. Each local projection can
+expand its subset within the full dictionary. The cumulative
+`max_moment_evaluations` budget counts every attempted local fit,
+including trials in failed fits and fits in the final diagnostic pass.
+The solver checks it before each target, base, or trial evaluation.
+Exhaustion raises a relation resource error. When the cap admits the
+call, its iterate and diagnostics equal those of the uncapped call.
 
 Each moment evaluation runs the packed normalizer and its feature
 backward pass on the corresponding local product, whose construction
@@ -1311,14 +1308,12 @@ The memory benchmark below measures Python allocations.
 
 #### Two-variable comparison
 
-All methods use the same graph with one binary factor, two unary
-factors, and the same four two-symbol words on each variable.
-An independent dense sum over the 16 assignments supplies the exact
-marginals. The exact sparse tree and full-width production beam agree
-with these marginals. The width-three row runs
-`FiniteStringBeliefPlan.run_pruned` on the same graph, including its
-final proposal pass. Regular EP uses both unigrams and all four
-bigrams as candidate features.
+The comparison fixes one binary factor, two unary factors, and four
+two-symbol words per variable. A dense sum over the 16 assignments
+gives reference marginals. The exact sparse tree and the full-width
+production beam agree with that calculation. The width-three row uses
+`FiniteStringBeliefPlan.run_pruned`, including the final proposal pass.
+Regular EP considers both unigrams and all four bigrams as features.
 
 | Method | Status | Mean TV error | Site features | Site states/arcs | Marginal states/arcs |
 | --- | --- | --- | --- | --- | --- |
@@ -1680,12 +1675,11 @@ multiplicity. All tied original paths keep their weights, and
 sharing through the original parameters remains live.
 
 The compiler visits reachable weighted product states and caches
-competitor transitions by state set and observed label. It
-does not iterate over the entire alphabet or the entire cap
-product. Nevertheless the number of reachable sets can be
-exponential. State and work limits give explicit failure when
-exploration exceeds the supplied budgets. The caps define the
-model, and the limits bound construction.
+competitor transitions by state set and observed label. This avoids
+enumerating the full alphabet and cap product, though the reachable
+sets can still number exponentially many. The caps determine the
+model. The state and work limits bound construction and raise an
+error if the search exhausts either budget.
 
 ## Beam-pruned finite string beliefs
 

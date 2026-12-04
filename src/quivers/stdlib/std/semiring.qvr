@@ -1,14 +1,14 @@
-# Semirings as theories, and the instances deductions run in.
+# Semiring theories and the instances used to evaluate deductions.
 #
-# A deduction's weights live in a commutative
-# [semiring](https://en.wikipedia.org/wiki/Semiring): derivations of an
-# item are summed and the weights along one derivation are multiplied.
-# `Semiring` states the laws that make that sum independent of evaluation
-# order. `ClosedSemiring` adds a closure `star(x)`, the sum of all powers
-# of `x`, and `OmegaContinuousSemiring` the identities of the closure that
-# hold when every increasing chain has a least upper bound; a deduction
-# whose rules may derive an item from itself runs only in an instance of
-# one of the two, or under a declared stopping rule.
+# The weights of a deduction form a commutative
+# [semiring](https://en.wikipedia.org/wiki/Semiring). The chart multiplies
+# weights along a derivation and adds the weights of derivations of the
+# same item. The laws of `Semiring` make that sum independent of
+# evaluation order. `ClosedSemiring` adds `star(x)`, the sum of all powers
+# of `x`. `OmegaContinuousSemiring` states the closure identities that
+# hold when each increasing chain has a least upper bound. For a recursive
+# deduction that can derive an item from itself, use one of these closure
+# structures or declare a stopping rule.
 #
 # ## One sentence in six semirings
 #

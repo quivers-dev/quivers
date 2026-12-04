@@ -1,12 +1,15 @@
 # Judgments
 
-A `judgment` declaration defines a relation between terms of a `syntax`, such as a typing relation, by
-inference rules, and gives each argument a *mode*. The compiler checks the modes, and the declaration
-then runs three ways: as a checker and inferencer, as a deduction on the chart under any [semiring](https://en.wikipedia.org/wiki/Semiring), and
-as a static check of a deduction's lexicon at compile time. The rules reuse the deduction rule form,
-read over the second-order terms of [Equations and normalization §1](equations.md#1-equations-over-second-order-terms),
-so the formalism of [Weighted deduction](grammar.md) covers object languages with binding as well as
-grammars [@sewell2010ott; @pientka2010beluga].
+A `judgment` declaration assigns modes to its arguments and defines a relation over
+terms of a `syntax` by inference rules. Once the compiler checks the modes, the
+declaration can check or infer a judgment, run a chart deduction under any
+[semiring](https://en.wikipedia.org/wiki/Semiring), or check a deduction's lexicon
+during compilation.
+
+The rules have the form used for [weighted deduction](grammar.md). Their arguments
+range over the second-order terms of [Equations and normalization §1](equations.md#1-equations-over-second-order-terms),
+which lets the same formalism express relations over object languages with binding
+[@sewell2010ott; @pientka2010beluga].
 
 ```qvr
 syntax Lambda

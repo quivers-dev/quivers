@@ -2,9 +2,22 @@
 
 ## Overview
 
-Combinatory Categorial Grammar (CCG) is expressed as an agenda-based [weighted deduction](../guides/deduction.md) whose items are chart spans `span(I, J, X)` (token range `[I, J)` carrying category `X`). Steedman's combinators, forward and backward application, harmonic composition, and crossed composition [@steedman2000syntactic], are not written in the grammar: the standard library's module [`std.grammar.ccg`](../reference/stdlib/grammar/ccg.qvr.md) declares them as [deduction signatures](../reference/qvr/composable-deductions.md), and the grammar extends the ones it uses. The example is a package of three modules: one declares the fragment's categories, one its lexicon, and the root module composes them with the library's combinators into a learnable deduction. The lexicon is chosen so that each of the six combinators is needed by at least one sentence, and removing each rule in turn tests its contribution. The [semiring](https://ncatlab.org/nlab/show/rig) is the log semiring, so inside scores flow as differentiable tensors back to the learnable lexicon weights.
+Each lexical entry in this Combinatory Categorial Grammar (CCG) has a learnable
+weight. The grammar evaluates [weighted deductions](../guides/deduction.md) on an
+agenda. An item `span(I, J, X)` records category `X` over tokens in `[I, J)`.
+Using the log [semiring](https://ncatlab.org/nlab/show/rig) makes the inside
+scores differentiable with respect to the lexical weights.
 
-The categories use Steedman notation: `Fwd(X, Y)` denotes `X/Y` and `Bwd(X, Y)` denotes `X\Y`, with the result first in both [@steedman2000syntactic].
+One package module declares the categories and another declares the lexicon.
+The root module extends the
+[deduction signatures](../reference/qvr/composable-deductions.md) in
+[`std.grammar.ccg`](../reference/stdlib/grammar/ccg.qvr.md) for forward and
+backward application, harmonic composition, and crossed composition
+[@steedman2000syntactic]. The lexicon includes a sentence that needs each of the
+six combinators. Removing one rule at a time tests which sentences depend on it.
+
+In Steedman's notation, `Fwd(X, Y)` means `X/Y` and `Bwd(X, Y)` means
+`X\Y`. The result is the first category in both forms [@steedman2000syntactic].
 
 ## QVR source
 
@@ -87,9 +100,17 @@ The root module's deduction `CCG` names its parts instead of restating them. `ex
 | `forward_crossed_1_Bwd` | `X/Y, Y\Z ⊢ X\Z` | `B×>` |
 | `backward_crossed_1_Fwd` | `Y/Z, X\Y ⊢ X/Z` | `B×<` |
 
-The library's rules carry no weight of their own. A CCG is lexicalized: what distinguishes one grammar from another is its lexicon, so the learned weights are the lexicon's, and a combinator's contribution to a derivation is the semiring's unit.
+The grammar learns the lexical weights. Each combinator has the
+semiring's unit as its weight, so it can affect how many derivations a
+sentence has without adding a parameter to any one derivation.
 
-Extending `C.Reified` makes the deduction reify its chart items as `C.Category` values: the signature quotes `S`, the two slashes, and an item as the category it spans, and the deduction supplies the clauses for the atoms it adds, its lexicon's included, by `deriving (Quote[C.Category via fragment_quote])`, where `fragment_quote` joins the clauses the two modules export. The compiler then generates `CCG.Item.quote`, the inclusion of the library's items into `CCG.Item`, and the property that quoting an included item gives the library's quotation of it, which `qvr test` checks. The deduction runs in the log semiring because its header names no instance.
+`C.Reified` defines how to quote `S`, the two slash categories, and a
+chart item as the category it spans. The two modules export clauses for
+the atoms they add, and `fragment_quote` combines those clauses in
+`deriving (Quote[C.Category via fragment_quote])`. The compiler generates
+`CCG.Item.quote` and the inclusion from the library's items into
+`CCG.Item`. A `qvr test` case checks that quoting an included item agrees
+with its library quotation. The deduction uses the default log semiring.
 
 The `score_sentence` program connects the grammar to a probabilistic program: `parse(CCG, sentence)` runs the deduction on an observed sentence, and `score log_Z = chart.goal_weight()` adds $\log Z(s)$ to the program's log-joint. That is an unnormalized factor. The fit below divides by the length-$n$ total explicitly.
 

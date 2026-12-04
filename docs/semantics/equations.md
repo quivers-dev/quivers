@@ -1,10 +1,9 @@
 # Equations and normalization
 
-A `syntax` declaration may close with an `equations` block, which turns its terms into the terms of an
-*equational theory*: two terms are equal when the declared equations prove them equal. The block holds
-two kinds of equation. An *oriented rule* `name : l ~> r` is used left to right, as a step of
-computation; a *law* `name : l = r` is used in both directions. A theory decides each kind with the
-procedure that suits it:
+An `equations` block extends a `syntax` declaration to an *equational theory*.
+The declared equations determine which terms are provably equal. An *oriented rule*
+`name : l ~> r` reduces a term from left to right, while a *law* `name : l = r`
+can be used in either direction. The two forms have distinct decision procedures.
 
 1. oriented rules by checked rewriting to normal form (§2 to §4);
 2. type-directed laws (eta, surjective pairing, the [monad](https://ncatlab.org/nlab/show/monad) laws) by [normalization by evaluation](https://en.wikipedia.org/wiki/Normalisation_by_evaluation) over a

@@ -1,9 +1,10 @@
 # Packages
 
-`quivers.packages` reads package manifests, resolves builds, pins them in lockfiles, computes
-versions from interface diffs, and migrates dependents along dependency lenses. The surface is in
-[packages, lockfiles, and versions](../../reference/qvr/packages.md) and the rules in
-[packages and dependency lenses](../../semantics/packages.md).
+To reproduce a package build, read its manifest, resolve the dependencies, and record the chosen
+builds in a lockfile. The package tools also classify interface changes for versioning and
+migrate dependents through a dependency lens. The
+[package reference](../../reference/qvr/packages.md) describes the inputs, and the
+[semantics](../../semantics/packages.md) defines the migration and resolution rules.
 
 | Page | Contents |
 | --- | --- |

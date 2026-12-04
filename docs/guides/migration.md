@@ -1,14 +1,12 @@
 # Migrating `.qvr` source between grammar revisions
 
-QVR's grammar changes between releases. `qvr migrate` rewrites `.qvr` source written
-for one grammar revision into source for a later one: it respells each construct whose
-syntax changed and refuses, with its location, each construct that has no mechanical
-rewrite. The migrated file is parsed with the target revision's grammar before it is
-written, so a migration either produces source that the target grammar accepts or stops
-with a diagnostic. Parsing checks the syntax only; the
-[hash gate](#meaning-preservation-the-hash-gate) checks that the repository's own hops keep
-meaning, and checking and running a migrated model, with `qvr check` and a few
-representative runs, tests its types and behavior.
+`qvr migrate` reads a file with its original grammar and rewrites constructs whose
+syntax changed. It reports the source location if a construct has no mechanical
+rewrite. Before writing the file, it parses the result with the target grammar.
+
+The [hash gate](#meaning-preservation-the-hash-gate) verifies that the repository's
+migration hops preserve meaning. Check the types and behavior of your migrated model
+with `qvr check` and representative runs.
 
 ## What `qvr migrate` does {#what-qvr-migrate-does}
 
@@ -58,12 +56,11 @@ the line before a fence selects how the block is migrated:
 | `<!-- compile: false -->` | the block is a fragment: it is migrated on its own if it parses, and listed for review either way |
 | a ```` ```qvr example ```` fence | the block is an example's steps: it is migrated as the `example` declaration it spells, and listed for review when the source revision cannot read that declaration |
 
-In a `.qvr.md` module every unmarked block is part of one tangled module, so the
-blocks are migrated cumulatively; prose, prose references, and `{experiment}`
-directives are left byte for byte. A block whose body only includes a `.qvr` file is
-left alone, since the included file is migrated itself. Every fragment is reported on
-standard output as `review PATH:LINE: ...`, saying whether it migrated, so that no
-fragment is passed over silently.
+Unmarked blocks in a `.qvr.md` file form one tangled module, so migration
+processes them together. It leaves prose, prose references, and
+`{experiment}` directives byte for byte. An include-only block stays intact
+because the command migrates the included `.qvr` file directly. Standard output
+records an outcome for every fragment as `review PATH:LINE: ...`.
 
 ## Common invocations
 
@@ -159,15 +156,15 @@ A hop that only adds forms does not invent indices,
 source. Several releases may share one grammar, and then one parser serves them all.
 `qvr migrate --check` lists every hop.
 
-The frozen 0.72.0 to 0.73.0 hop contains the changes between those grammars.
-The 0.74.0 release shares the 0.73.0 grammar. Its migration checks the
-source and preserves its bytes. The `v0.74.0` to `HEAD` hop is an identity
-until development opens the next release hop. During development, that hop
-collects the rewrites of each changed feature. Each feature
-contributes span edits over one parse of the file; edits of two features that touch the same
-bytes are refused rather than ordered, so the result does not depend on the order in which the
-features are applied, and a construct that has no mechanical rewrite is refused with its line,
-its column, and what to write instead.
+The frozen 0.72.0 to 0.73.0 hop records the grammar changes between those
+releases. The 0.74.0 release keeps the 0.73.0 grammar, so that hop checks the
+source and preserves its bytes. The `v0.74.0` to `HEAD` hop also remains
+an identity until development opens the next release hop.
+
+Each feature of a developing hop proposes span edits over the same parse.
+Overlapping edits are refused, so applying features in a different order
+cannot change the result. A construct without a mechanical rewrite receives
+a diagnostic with its line, column, and replacement form.
 
 ## `--check` mode: coverage against the VCS
 
@@ -187,14 +184,17 @@ identity hop whose grammars unexpectedly differ.
 
 ## Meaning preservation: the hash gate
 
-Parse gates prove that a hop's output is valid source, not that it means what its input
-meant. A *syntactic* hop must also preserve the [content hash](../semantics/content-identity.md)
-of every checked declaration it rewrites, and `qvr hash --check-migrations` checks that it does:
-every hop of the chain, and every feature of the release hop on its own, is applied to each
-corpus file that is valid source at the hop's revision, the result is migrated on to `HEAD` and
-checked, and its core hashes must equal the file's own. Renaming consistently, reformatting, and
-moving comments pass; a hop that changes a constant, renames inconsistently, or rewrites a
-construct it should have left alone fails, naming the hashes that appeared and disappeared.
+A parse gate checks the output of a hop for valid syntax. A *syntactic*
+hop must also preserve the [content hash](../semantics/content-identity.md)
+of every checked declaration it rewrites.
+
+`qvr hash --check-migrations` applies every hop and each feature of the release
+hop in isolation to the corpus files valid at that revision. It then migrates
+the result to `HEAD` and checks that the core hashes match those of the corpus
+file. Consistent renaming, reformatting, and moving comments preserve these
+hashes. If a migration changes a constant, renames inconsistently, or changes
+a declaration it should preserve, the check reports which hashes appeared
+and disappeared.
 
 ```bash
 qvr hash --check-migrations                       # the whole corpus

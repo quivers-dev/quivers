@@ -1,14 +1,13 @@
 # Types and indexed families
 
-An *indexed family* is a data type whose type carries an index, such as a vector's length, that
-each constructor fixes. It is the
-[inductive family](https://ncatlab.org/nlab/show/inductive+family) of [dependent type theory](https://en.wikipedia.org/wiki/Dependent_type)
-[@dybjer1994inductive], and in a language without dependent types the
-[generalized algebraic data type](https://en.wikipedia.org/wiki/Generalized_algebraic_data_type)
-(GADT) [@xi2003guarded]. A value of `Measurement(Observed)` and one of `Measurement(Missing)`
-belong to one family, but a well-typed computation cannot use one where the other is expected. The
-constructor determines the index, and [case analysis](#indexed-case-analysis) refines it inside
-each branch.
+`Measurement(Observed)` and `Measurement(Missing)` are distinct types in one *indexed
+family*. Each constructor determines the index of its result, and
+[case analysis](#indexed-case-analysis) refines the index in the corresponding branch.
+Vector lengths are another example. Such families are
+[inductive families](https://ncatlab.org/nlab/show/inductive+family) in
+[dependent type theory](https://en.wikipedia.org/wiki/Dependent_type) [@dybjer1994inductive]
+and [generalized algebraic data types](https://en.wikipedia.org/wiki/Generalized_algebraic_data_type)
+(GADTs) in languages without dependent types [@xi2003guarded].
 
 ## Kinds and binders
 
@@ -191,8 +190,9 @@ ambiguous. Elsewhere the name is refused with every candidate listed, and is res
 it with its family, `Tree.Leaf(n)`, or by an annotation. The elaborator never picks one.
 
 A constructor passed where a collection operation expects a lambda stands for the lambda that
-applies it: `map(xs, Leaf)` applies `Leaf` to each item, and a constructor applied to some of its
-fields, `map(xs, Pair(c))`, supplies the rest.
+applies the constructor to each element. `map(xs, Leaf)` constructs a leaf at each
+position. With `map(xs, Pair(c))`, the constructor already has its first argument
+and the element fills the other.
 
 ## Indexed case analysis
 

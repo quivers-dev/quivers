@@ -1,16 +1,16 @@
 # Analysis: Fitting and Diagnostics
 
-`fit(...)` estimates the posterior of a model given by a formula, and
-`quivers.diagnostics` checks the result with [ArviZ](https://python.arviz.org/) and
-with convergence and calibration diagnostics of its own. `quivers.analysis` derives
-initializations from a program's structure. [Data and Formulas](analysis-data-and-formulas.md)
-covers data loading and formulas.
+Use `fit(...)` to estimate a posterior from a regression formula. To check the result, use the
+convergence and calibration diagnostics in `quivers.diagnostics`, which also connects fits to
+[ArviZ](https://python.arviz.org/). The section on `quivers.analysis` shows how program
+structure informs parameter initialization. For the inputs to these tools, see
+[Data and Formulas](analysis-data-and-formulas.md).
 
 ## One-line fit
 
-A fit combines a model (formula, family, and priors), an inference method, and data.
-The result keeps the generated QVR source with the posterior approximation, and the
-source shows which parameters were introduced and which data columns they read.
+Pass the formula, response family, and priors together with the data and an inference method.
+The fit retains its generated QVR alongside the posterior approximation, so we can inspect where
+each parameter entered the model and which columns determined its inputs.
 
 <!-- python: skip -->
 ```python
@@ -36,10 +36,10 @@ given), `.residual` (the residual dependence of an autocorrelation term such as
 [`MCMCResult`](../api/inference/mcmc.md) or a [`Guide`](../api/inference/guide.md)),
 and `.observations` (the observations dict used for inference).
 
-The `seed` argument to [`fit`](../api/formulas/fit.md) controls both model
-initialization and inference. Compilation and fitting run in an isolated CPU
-random state, and the caller's state is restored even if fitting raises an error.
-For MCMC, the same argument initializes the driver's independent chain streams.
+The `seed` in [`fit`](../api/formulas/fit.md) determines the random state used for both
+initialization and inference. Both run in an isolated CPU state. If fitting raises an error, it
+still restores the caller's state. In MCMC fits the seed also initializes the driver's
+independent chain streams.
 
 <!-- python: skip -->
 ```python
@@ -94,12 +94,11 @@ replicated = prior.posterior_predict(seed=18)
 assert expected.shape == replicated.shape == (1, 4, 3)
 ```
 
-`prior_view()` reuses retained samples; `prior_view(num_samples=100, seed=7)`
-draws a fresh independent stream. Source fits expose the same view, and a bound
-source model or formula fit also offers `prior_draws`. Priors are drawn through
-the original conditional laws, rather than by reinitializing a fitted guide.
-Separate prior seeds preserve posterior draws, optimization losses, and the
-caller's CPU random state. Independent prior samples carry no MCMC diagnostics.
+Call `prior_view()` to inspect retained samples, or `prior_view(num_samples=100, seed=7)` for an
+independent stream. Source fits expose the same view, and a bound source model or formula fit
+also has `prior_draws`. These draws come directly from the program's conditional prior laws. A
+separate prior seed leaves the posterior draws, optimization losses, and caller's CPU random
+state intact. Since the prior draws are independent, MCMC diagnostics do not apply.
 
 An authored score potential can couple otherwise ancestral draws. Independent
 sampling refuses that case instead of treating weighted draws as independent
@@ -377,16 +376,12 @@ per site, holding the posterior mean, standard deviation, and
 quantiles beside every diagnostic above, so `summary(result.samples)`
 tabulates a whole MCMC run.
 
-Some inputs have no meaningful diagnostic, and the estimators return
-NaN for them rather than a number that would read as valid: a
-coordinate with a NaN or infinite draw, fewer than four draws per
-chain, or a constant value (and, for R-hat, fewer than two chains).
-The constant case departs from ArviZ, which reports the total draw
-count as the ESS of a constant chain, so that a sampler stuck at its initial
-value would look perfectly mixed. Chains that are each
-constant but sit at different values give an infinite R-hat. On every
-other input the estimators agree with ArviZ's `rhat`, `ess`, and
-`mcse` to floating-point rounding.
+The estimators return NaN for a coordinate with a nonfinite draw, a constant value, or fewer
+than four draws per chain. R-hat also needs at least two chains. Constant chains at different
+values yield infinite R-hat. ArviZ reports the total draw count as the ESS of a constant chain.
+In Quivers, a constant chain's undefined ESS remains NaN, so a chain stuck at its initial value
+cannot appear perfectly mixed. For the other inputs, `rhat`, `ess`, and `mcse` agree with ArviZ
+to floating-point rounding.
 
 ### Simulation-based calibration
 
@@ -605,14 +600,10 @@ assert model.ranef(num_samples=20)["g"].rows == ("a", "b", "c")
 assert "residual__" in model.varcorr(num_samples=20)
 ```
 
-Two brms names have no counterpart here. Native sites without a brms class,
-such as the log-spacing coordinates of ordinal thresholds that are not
-cumulative, keep their QVR names, one variable per coordinate. The log
-posterior density, Stan's `lp__`, is
-returned by `log_posterior` rather than among the variables. It is the
-sampler's Jacobian-corrected log density and differs from Stan's by the
-constant terms Stan drops. `nuts_params` returns the sampler statistics with
-Stan's names in bayesplot's long format.
+An ordinal threshold's log-spacing coordinates keep their QVR names if they have no brms class,
+with one variable per coordinate. Query `log_posterior` for the sampler's Jacobian-corrected log
+density, which corresponds to Stan's `lp__` up to the constant terms Stan drops. Use
+`nuts_params` for sampler statistics with Stan's names in bayesplot's long format.
 
 ### Predictions, residuals, and draw selection
 

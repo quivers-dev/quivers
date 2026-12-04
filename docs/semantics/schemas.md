@@ -1,12 +1,14 @@
 # Categorial types, rules, schemas, and bundles
 
-The declarations `category`, `rule`, `schema`, and `bundle` give the grammar of a chart parser in
-the style of [categorial grammar](https://en.wikipedia.org/wiki/Categorial_grammar), in which a
-syntactic category is either atomic, such as `NP` or `S`, or built with slashes, such as `S / NP`
-[@lambek1958mathematics]. A `category` declaration adds atomic categories, a `rule` is an inference
-rule over categories with variables, a `schema` is a family of morphisms indexed by categories, and
-a `bundle` names a list of rules and schemata. On these pages "category" alone means a category in
-[category theory](https://ncatlab.org/nlab/show/category), and the grammatical sense is always "syntactic category".
+A chart parser's grammar is specified by `category`, `rule`, `schema`, and
+`bundle`. In [categorial grammar](https://en.wikipedia.org/wiki/Categorial_grammar),
+a syntactic category can be an atom such as `NP` or `S`, or can be built with
+slashes as in `S / NP` [@lambek1958mathematics]. We use *category* on its own
+for [category theory](https://ncatlab.org/nlab/show/category).
+
+A `category` adds atoms. A `rule` specifies inference over syntactic categories
+with variables, a `schema` indexes morphisms by syntactic category, and a
+`bundle` names a list of rules and schemata.
 
 A rule with the pattern `X / Y, Y |- X` combines a category that seeks a `Y` on its right with an
 adjacent `Y` to give an `X`. Substituting `S` for `X` and `NP` for `Y` gives one instance of it.

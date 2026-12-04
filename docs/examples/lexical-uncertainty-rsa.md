@@ -2,12 +2,12 @@
 
 ## Overview
 
-Suppose a speaker says *Some of the students passed*. A listener may infer
-that some but not all passed, even when *some* is compatible with every
-student passing. This Rational Speech Acts (RSA) model compares *some*
-with *all* while allowing the speaker to reason with different meanings
-for *some*. At $\alpha=1$, the listener assigns
-probability 0.7041 to the world in which some but not all students passed.
+Upon hearing *Some of the students passed*, a listener may infer that at
+least one student failed even when the utterance is compatible with all
+students passing. This Rational Speech Acts (RSA) model uses speakers who
+consider *some* and *all* under different lexica. At $\alpha=1$, the
+resulting listener assigns probability 0.7041 to the world in which some
+but not all students passed.
 
 ## QVR source
 

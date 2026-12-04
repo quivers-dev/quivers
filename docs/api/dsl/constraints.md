@@ -1,10 +1,10 @@
 # Constraint Solver
 
-`check_constraints(module)` walks a parsed `Module` and reports violations of well-formedness, such
-as an invalid residuated context, an effect name that breaks the naming convention, or a bundle
-member that does not resolve, without running the compiler
-([error handling](../../guides/dsl-overview.md#error-handling)). Elaboration and type checking
-perform further checks on the resolved declarations.
+`check_constraints(module)` checks well-formedness directly on a parsed `Module`. An invalid
+residuated context, an effect name that violates the naming convention, or a misspelled bundle
+member can thus produce a diagnostic before
+[compilation](../../guides/dsl-overview.md#error-handling). Elaboration and type checking apply
+further constraints after name resolution.
 
 ```python
 from quivers.dsl import Violation, check_constraints

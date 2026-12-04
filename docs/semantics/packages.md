@@ -1,8 +1,10 @@
 # Packages and dependency lenses
 
-This page states what a package build is, what a lockfile pins, how a version is computed from an
-interface change, and what migrating a dependent along a dependency lens preserves. The surface is
-in [packages, lockfiles, and versions](../reference/qvr/packages.md).
+A package build uses the identities pinned in its lockfile to select the
+modules it assembles. The interface determines how a change affects the
+version and what a dependency lens must preserve when migrating a dependent.
+The [packages reference](../reference/qvr/packages.md) gives the corresponding
+commands and declarations.
 
 ## Builds
 
@@ -30,8 +32,8 @@ build is refused when, for some $p$,
 Every requirement is a lower bound, so the selection is monotone: adding versions to an index
 never changes a build (only a new requirement can), and the selection depends on the manifests and
 the index content alone. A refusal is explained by the derivation PubGrub reports
-[@pubgrub2018solver]: the two requirements that no version satisfies are an incompatibility, and
-each requirement edge from the root down to them lifts it one step, ending at the root.
+[@pubgrub2018solver]. An incompatible pair of requirements has no common version.
+Each requirement edge lifts the incompatibility one step toward the root of the build.
 
 ## Pins
 
@@ -67,9 +69,9 @@ $\phi : \pi(I) \rightharpoonup \pi(J)$: identity on paths present in both, the r
 paths, and undefined on *removed* paths. A path of $J$ outside the image of $\phi$ is *added*.
 
 Each change is classified as in the [reference](../reference/qvr/packages.md#versions-from-interface-diffs):
-a removal, a rename, a changed fact, a changed kind, and an added symbol that dependents must supply
-data for are major; any other added symbol, and a changed body of a program fit to data, are minor;
-any other changed body is a patch. The required version is the old one bumped at the largest level,
+Removals, renames, changes in facts or kinds, and additions requiring data from a
+dependent are major. Other additions and changes to the body of a program fit to data
+are minor. Other changes to a body are patches. The required version is the old one bumped at the largest level,
 and a published version below it is refused. A semantic version is then a claim about dependents
 that the interface diff supports [@lam2020putting]: a patch keeps every fact and path, a minor
 change keeps every path and fact of the old interface, and only a major change removes or alters

@@ -1,12 +1,13 @@
 # Gen.jl
 
-Gen.jl writes a model as a generative function, whose `@trace` calls record random choices at addresses in
-a choice map, and it lets the user program inference over those choices [@cusumanotowner2019gen]. A choice
-map gives values at addresses, and `assess` returns the log weight of the corresponding trace. In a plate the
-address contains the row as well as the name of the site, so the rows are separate choices
-([Transpilation correctness](index.md)). QVR keeps the identity of each request through elaboration
-([Effects and type classes §8](../effects.md#8-qiec-rows-and-handlers)) before the renderer assigns
-addresses.
+In a Gen.jl generative function, each `@trace` records a random choice at an
+address in the choice map [@cusumanotowner2019gen]. Given values at those
+addresses, `assess` returns the trace's log weight. In a plate the address
+includes the site and row, so the
+[density probe](index.md) scores different rows as separate choices.
+
+The renderer assigns addresses after elaboration has preserved the identity
+of each QVR [effect request](../effects.md#8-qiec-rows-and-handlers).
 
 ## How Gen evaluates a log density
 

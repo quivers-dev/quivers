@@ -1,26 +1,23 @@
 # Conditional effects and empirical marginalization
 
-A conditional effect evaluates a fitted model while varying specified
-predictors and holding the remaining predictors at explicit values. This
-workflow has two parts: (i) construct a bounded prediction grid; and (ii) retain
-the joint predictions before summarizing their uncertainty. The
+A conditional effect compares predictions as selected predictors vary and the others are fixed.
+Construct a bounded grid, keep its joint predictions, and summarize uncertainty over the draws
+afterward. The
 [brms conditional-effects interface](https://search.r-project.org/CRAN/refmans/brms/html/conditional_effects.brmsfit.html)
-likewise builds conditioning rows for predictor effects. QVR makes those rows
-explicit, so selecting a reference category or a numeric mean remains visible.
+also uses conditioning rows. In QVR, the rows themselves record the reference categories or
+numerical means used for the comparison.
 
 ## Condition on selected predictor values
 
-`prediction_grid` crosses named effect coordinates with each row of
-`conditions`. The insertion order of the named axes determines point order;
-the conditioning rows retain their original order within each point. Grid
-coordinates replace matching columns in the conditioning frame.
+For each point on the named predictor axes, `prediction_grid` crosses its coordinates with the
+rows of `conditions`. Any grid coordinate with a matching column name replaces that column. Axes
+follow insertion order, and the conditioning rows keep their order within each point.
 
-Core source workflows can pass `conditions={"z": [-2., 2.]}` instead of a
-dataframe; `conditions={}` specifies one empty row for a single-predictor grid.
-This mapping interface and `grid.to_mapping()` need only the core dependencies.
-Dataframe inputs use the selected Narwhals backend without conversion to pandas.
-The formula adapter's `grid.to_frame()` uses pandas from the formula frontend's
-dependencies.
+For a grid built from source, pass a mapping such as `conditions={"z": [-2., 2.]}`. An empty
+mapping, `conditions={}`, gives a single-predictor grid one empty conditioning row. Mappings and
+`grid.to_mapping()` need only the core dependencies. Dataframes stay on the selected Narwhals
+backend. The formula adapter's `grid.to_frame()` uses the pandas dependency of the formula
+frontend.
 
 <!-- python: run -->
 ```python
@@ -44,10 +41,9 @@ uncertainty = effects.summary(probs=(0.05, 0.5, 0.95))
 assert uncertainty.mean.shape == (3, 2)
 ```
 
-The axes are `(chain, draw, point, condition, *event)`. The singleton leading
-axis of a variational fit is a layout axis; it gives no MCMC convergence
-diagnostics. Categorical or ordinal expected responses retain a final category
-axis and its `effects.labels`.
+Read the draws along `(chain, draw, point, condition, *event)`. For a variational fit the
+leading axis has size one and serves only to align the layout. For categorical or ordinal
+expected responses, use the final category axis together with its `effects.labels`.
 
 The default `method="epred"` evaluates expected responses. Use
 `method="linpred"` for linear predictors, with optional `parameter` and

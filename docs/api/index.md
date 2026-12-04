@@ -1,6 +1,7 @@
 # API Reference
 
-The public API of quivers, by subpackage, with each module page generated from its docstrings.
+The module pages organize the public API by package and render the corresponding Python
+docstrings. The entries below group the packages by what you can build or inspect with them.
 
 | Task | Start here | Result |
 |---|---|---|
@@ -173,10 +174,10 @@ intervention, reweighting, tracing, replay, and reparameterization.
 
 ## Transpilation and QIEC
 
-The `transpile` package lowers checked programs through an IR that no target depends on and
-renders them in eleven probabilistic programming languages. The `qiec` package holds the
-[Quivers Indexed Effect Core](qiec/index.md) (QIEC), the typed core language that program
-elaboration, execution, tooling, and structural computations share.
+The `transpile` package lowers a checked program to a target-independent intermediate
+representation and can emit source from it in eleven probabilistic programming languages. The
+`qiec` package holds the [Quivers Indexed Effect Core](qiec/index.md) (QIEC), the typed core
+language that program elaboration, execution, tooling, and structural computations share.
 
 - **[Transpilation overview](transpile/index.md)**, **[Plan](transpile/plan.md)**, **[Renderers](transpile/renderers.md)**
 - **[QIEC overview](qiec/index.md)**, **[Checking](qiec/checking.md)**, **[Evaluator](qiec/evaluator.md)**, **[Execution](qiec/execution.md)**

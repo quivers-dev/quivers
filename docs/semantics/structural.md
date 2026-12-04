@@ -1,12 +1,15 @@
 # Tree and graph autoencoders
 
-The declarations `syntax`, `encoder`, `decoder`, and `loss` define neural encoders and decoders
-over terms and graphs, which the library calls *structural compression*. A signature fixes the
-well-formed terms. An encoder folds a term into a vector, one learned function per constructor,
-as recursive autoencoders and tree-structured networks do [@pollack1990recursive; @tai2015treelstm].
-A decoder maps a vector to a probability distribution over terms, and a loss is a scalar objective
-attached to one of these computations
-([Tree and graph autoencoders: signatures and encoders](../guides/structural-compression-signatures-and-encoders.md)).
+A `syntax` declaration fixes the well-formed terms that an encoder and decoder
+work over. An `encoder` folds a term into a vector with one learned function per
+constructor, as in recursive autoencoders and tree-structured networks
+[@pollack1990recursive; @tai2015treelstm]. A `decoder` maps in the other direction,
+from a vector to a distribution over terms.
+
+Quivers calls the encoding and decoding of terms or graphs *structural compression*.
+A `loss` attaches a scalar objective to one of these computations. See the
+[guide to signatures and encoders](../guides/structural-compression-signatures-and-encoders.md)
+for the model declarations.
 
 For a list with constructors `Nil` and `Cons`, encoding `Cons(a, Nil)` encodes `a`, takes the vector
 of `Nil`, and applies the learned function for `Cons` to the two vectors. The recursion follows the

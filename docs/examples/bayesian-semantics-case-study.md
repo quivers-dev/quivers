@@ -2,14 +2,17 @@
 
 ## Overview
 
-This example places four views of a reading experiment in one checked package, one module per view.
-A categorial parser built on the standard library's combinators sums over the derivations of a sentence. A
+Four modules form a checked package for a reading experiment. A parser uses the
+standard library's categorial combinators to sum over sentence derivations, and a
 structural autoencoder learns codes for logical forms. An indexed family
-separates observed from missing reading times under a contamination measure. And a hierarchical reading-time program puts a prior on its intercept through
-an authored handler, pools participant and item effects, and marginalizes an
-item-level analysis exactly.
+distinguishes observed and missing reading times under a contamination measure.
+The reading-time model uses an authored handler for its intercept prior, pools
+participant and item effects, and sums over an item-level analysis exactly.
 
-Each component has a typed entry, and calls between entries form a checked computation graph. The reading-time program does not use the autoencoder codes. The autoencoder parameters are trained by reconstruction loss, so this specification does not amortize inference for the reading-time model.
+Each module exposes a typed entry, and the calls between entries form a checked
+computation graph. The reconstruction loss trains the autoencoder on the logical
+forms. The reading-time model takes no codes from that encoder and fits its own
+parameters.
 
 ## QVR source
 

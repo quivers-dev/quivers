@@ -1,10 +1,10 @@
 # Types
 
-Static terms are the types, indices, shapes, and effect references of the core
-([family declarations](../../reference/qvr/types-and-indexed-families.md#family-declarations)). A
-[vector's length index](../../tutorials/qvr/09-indexed-data.md#2-fold-without-a-shape-check), for
-instance, constrains how many elements a value has, and the checker tracks that constraint through
-constructor applications and effectful computations. The module also renders static terms as text.
+Static terms describe types, indices, shapes, and effect references in the core
+([family declarations](../../reference/qvr/types-and-indexed-families.md#family-declarations)).
+A [vector's length index](../../tutorials/qvr/09-indexed-data.md#2-fold-without-a-shape-check),
+for instance, constrains how many elements it contains. The checker carries that constraint
+through constructor applications and computations. The module also renders these terms as text.
 
 `IndexSum` represents canonical addition of Nat variables and a nonnegative
 constant. `add_indices` folds constants and nested sums; `shift_index`

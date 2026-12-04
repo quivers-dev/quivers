@@ -1,11 +1,11 @@
 # Day Convolution
 
-[Day convolution](https://ncatlab.org/nlab/show/Day+convolution) combines two presheaves over a
-monoidal category by summing, for each requested output object, the contributions of every pair of
-objects whose tensor product maps to it [@kelly1982basic]
-([Day convolution](../../guides/enriched.md#day-convolution)). Ordinary convolution, which sums
-over every way of splitting an index, is the case of a discrete [monoid](https://en.wikipedia.org/wiki/Monoid). Here presheaves and
-morphisms are [finite tensors](../../semantics/setting.md#2-v-enriched-relations), and the chosen
-`IdempotentSemiring` fixes how the contributions combine, through its join.
+To evaluate [Day convolution](https://ncatlab.org/nlab/show/Day+convolution) at an output
+object, combine the contributions from all pairs of objects whose tensor product maps to that
+output [@kelly1982basic]. As a special case, ordinary convolution sums over the ways to split an
+index in a discrete [monoid](https://en.wikipedia.org/wiki/Monoid). The
+[finite tensor implementation](../../semantics/setting.md#2-v-enriched-relations) uses the join
+of the chosen `IdempotentSemiring` to perform this reduction. See
+[Day convolution](../../guides/enriched.md#day-convolution) for the construction.
 
 ::: quivers.enriched.day_convolution

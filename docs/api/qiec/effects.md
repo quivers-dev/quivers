@@ -1,12 +1,11 @@
 # Effects
 
-An effect interface declares the operations a computation can request and the types of their
-arguments and results [@plotkin2009handlers; @bauer2015programming]. An *effect instance* is one
-named occurrence of an interface, so two state instances share an interface without sharing their
-state ([instances](../../tutorials/qvr/10-effects-and-handlers.md#2-write-an-authored-handler)). An
-[effect row](../../reference/qvr/effects-and-handlers.md#effect-rows) lists the instances a
-computation may request [@leijen2014koka]. The module gives typed effect interfaces, rows, and
-handler signatures.
+An effect interface types the arguments and results of the operations a computation can request
+[@plotkin2009handlers; @bauer2015programming]. Each named occurrence of the interface is an
+*effect instance*. Two [state instances](../../tutorials/qvr/10-effects-and-handlers.md#2-write-an-authored-handler)
+can thus share their operation signatures while keeping separate state. The
+[effect row](../../reference/qvr/effects-and-handlers.md#effect-rows) records the instances a
+computation may request [@leijen2014koka]. Handler signatures record how those requests are answered.
 
 Discharge allocates the addresses of inlined calls and local instances
 at their original entry points. A residual request observes the live
@@ -51,15 +50,13 @@ monomorphic family carries exact scalar fields into the selected case
 arm when its application has no static arguments. Each field is
 evaluated in declaration order.
 
-Every comparison reached by the run must either have unequal operands
-or be independent of the input. This gives a neighborhood where the
-same branch is taken. At an input-dependent equality, the checker raises
-`JvpBoundaryError`, even when the supplied tangent is zero. Unsupported
-primitives, undefined arithmetic, and exhausted limits raise errors.
+A reached comparison is admissible if its operands are unequal or if the result is
+independent of the input. The run then takes the same branch locally. At an
+input-dependent equality, it raises `JvpBoundaryError` even for a zero tangent.
+Unsupported primitives, undefined arithmetic, and exhausted limits also raise errors.
 
-The handler below doubles the value supplied to its continuation, which
-then squares it. The resulting function is $f(x)=4x^2$. At $x=3$, a
-direction of $1/2$ gives $Df(3)[1/2]=12$.
+In the example, the handler resumes with twice the input and the continuation squares
+that value. Thus $f(x)=4x^2$. At $x=3$, a direction of $1/2$ gives $Df(3)[1/2]=12$.
 
 ```python
 from fractions import Fraction
@@ -115,12 +112,11 @@ assert (result.value, result.gradient) == (36, (24,))
 
 ### Implicit roots
 
-`exact_implicit_gradient` takes a scalar residual $F(z,\theta)$ and an
-exact root $z$ at the supplied parameter values. It requires
-$F(z,\theta)=0$, a regular scalar execution, and a nonzero state derivative
-$F_z(z,\theta)$. These conditions give a local solution branch through
-$z$, with gradient $-F_\theta/F_z$. The result records the implicit
-derivative conditions and the exact state derivative.
+`exact_implicit_gradient` takes a scalar residual $F(z,\theta)$ and a root $z$ at
+the given parameters. It checks $F(z,\theta)=0$, regularity of the scalar execution,
+and a nonzero state derivative $F_z(z,\theta)$. Under these conditions the local
+solution branch through $z$ has gradient $-F_\theta/F_z$. The result records the
+conditions and the exact state derivative.
 
 ```python
 from fractions import Fraction
@@ -676,12 +672,11 @@ common domain, or the check exceeds its work limit, the obligation
 remains unresolved. Finite checks are the default when `method` is
 omitted.
 
-The example checks additivity for an operation whose handler divides
-its argument by the supplied scale. Both sides are defined when that
-scale is nonzero. The left side requests `transform` once and the right
-side requests it twice. Their formal equality allows different traces
-and different rounding in finite-precision execution. Discharge and
-target selection still use their own checked rules.
+Both expressions are defined at every nonzero scale. The handler divides by that scale,
+and additivity relates the left expression's single `transform` request to the right
+expression's two requests. The formal equality allows the two evaluations to have
+different traces and finite-precision rounding. Discharge and target selection still
+use their respective checked rules.
 
 <!-- python: run -->
 ```python
@@ -778,12 +773,11 @@ limit, or unproved named condition leaves that obligation unresolved.
 Ordinary discharge applies its own checked rules independently of these
 reports.
 
-For a scalar real entry, `plan.check_jvp(arguments, direction)` runs
-the exact reference derivative on both the source graph and its
-staged graph. It records their values and tangents at the supplied
-point. A comparison boundary or an exhausted evaluation reports its
-actual obstacle. A checked equality certifies those two observations
-at that point and direction.
+For a scalar real entry, `plan.check_jvp(arguments, direction)` runs the exact reference
+derivative on the source and the staged graph. The report records their values and
+tangents at the given point. If a comparison boundary or resource limit prevents the
+check, the report names that obstacle. Otherwise an equality certifies the observations
+at that point in that direction.
 
 Use `plan.check_output_jvp` to permit shared suffixes in a pointwise
 scalar output comparison. If ordinary discharge retained the selected
@@ -880,33 +874,31 @@ It labels the result `program-plan` and gives its QIEC helper projection
 in `helper_projection`. A plan made from QIEC alone needs parsed source
 to report that target stage.
 
-With `arguments` and `direction`, the report compares exact native JVPs
-for the source and the graph selected by the target. A supplied
-`derivative_rule` is checked independently against its nominal source.
-These checks concern QIEC. The `external_derivative` field records that
-the backend derivative is unverified even when the source and projected
-JVPs agree and the target emits code. A request to compare native JVPs
-on a probabilistic program reports an obstacle because the emitted
-statement plan has no corresponding scalar QIEC entry for that check.
+With `arguments` and `direction`, the report compares exact native JVPs for the source
+and the graph selected by the target. Any `derivative_rule` is checked separately against
+its nominal source. A request to compare native JVPs on a probabilistic program reports
+that the emitted statement plan has no corresponding scalar QIEC entry.
 
-`plan.target_evidence(target)` records the selected stages and the SHA-256
-digest of the emitted artifact, or the target's named refusals. It binds
-these observations to the exact checked QIEC module and entry. The wire
-loader checks the record's structure. `verify_target_evidence` repeats
-ordinary discharge and target emission against an independently supplied
-plan before comparing the receipt. For a program, that plan needs the
-compiler's parsed source. Native JVP and law checks retain their own
-scopes. External derivatives remain unverified after successful emission.
+Agreement between the QIEC JVPs and successful code emission still leave the backend
+derivative unverified. The `external_derivative` field records that status.
 
-When an emitted Python, WebPPL, Julia, or Scheme runtime executes an authored
-grade-one clause, its usage check runs when the clause returns. Deferred calls
-and forwarded requests preserve that check in the clause's continuation.
-An enclosing abort can discard the check along with the pending clause.
-An enclosing multi-shot resumption preserves the existing token, whose upper bound
-still allows one use. A suspension before the token is used is refused
-when its captured continuation owns an active mutable handler or a
-lifecycle with observer hooks. The usage check of an explicitly supplied
-foreign callback remains at the callback's return.
+`plan.target_evidence(target)` binds an observation to the exact checked QIEC module
+and entry. It records the selected stages and the SHA-256 digest of the emitted artifact,
+or the target's named refusals. The wire loader checks the receipt's structure.
+
+To verify the receipt, `verify_target_evidence` repeats ordinary discharge and target
+emission from an independently constructed plan. For a program, that plan needs the
+compiler's parsed source. This verification leaves the external derivative unverified,
+and the native JVP and law checks retain their separate scopes.
+
+An authored grade-one clause in an emitted Python, WebPPL, Julia, or Scheme runtime
+checks its usage on return. Deferred calls and forwarded requests keep the check in the
+clause's continuation. An enclosing abort can discard it with the pending clause.
+An enclosing multi-shot resumption keeps the existing token and its upper bound of one use.
+
+Before the token is used, suspension is refused if the captured continuation owns
+an active mutable handler or a lifecycle with observer hooks. A foreign callback
+performs its usage check on return.
 
 A QVR clause written with `resumes [1, 2]` lowers to
 `ResumptionInterval(minimum=1, maximum=2)` for native execution. The isolated named installation handles one request
@@ -952,17 +944,16 @@ draws. The reference program may have extra frames for the enclosing
 program and its call of the helper. Pyro puts the density contribution on
 the draw's trace node and records each explicit score as a separate factor.
 
-For instance, suppose a clause resumes a Bernoulli continuation twice, with
-probabilities $p$ and $1-p$, and returns the sum of the answers. A second
-handler resumes once with each supplied probability. At fixed outcomes
-$(b_0,b_1)$, let each continuation return its probability times $1+b_i$ and
-add its squared probability as a log factor. Let the caller add a final
-log factor of $3p$ after the handler exits. The two draws and the factors
-inside their continuations have paths $(0)$ and $(1)$, and the final factor
-has an empty resumption path. For $0 < p < 1$, the returned value has
-derivative $b_0-b_1$. The derivative of the fixed trace's log joint adds
-the two Bernoulli log-mass derivatives and $2p-2(1-p)+3$. It holds the
-outcomes fixed throughout.
+Suppose a clause resumes a Bernoulli continuation with probabilities $p$ and $1-p$
+and returns the sum of the two answers. A second handler resumes once at each probability.
+At fixed outcomes $(b_0,b_1)$, let each continuation return its probability times $1+b_i$
+and add its squared probability as a log factor. Let the caller add a final log factor
+of $3p$ after the handler exits.
+
+The two draws and the factors inside their continuations have paths $(0)$ and $(1)$.
+The final factor has an empty resumption path. For $0 < p < 1$, the returned value has
+derivative $b_0-b_1$. Holding the outcomes fixed, the derivative of the log joint adds
+the two Bernoulli log-mass derivatives and $2p-2(1-p)+3$.
 
 <!-- python: run -->
 ```python
@@ -1444,16 +1435,15 @@ for graph in (lowered, compiled):
     assert host_value(run_named(graph, "squared", (0.5,)).value) == (0.5, 1.0, 0.0)
 ```
 
-`compile_reverse_diff` produces a standalone pure QIEC module for the
-same checked graph and supports up to 256 vertices. It retains the entry's
-identity and result type. The source vertex at slot $i$ supplies primal
-binding $i$ and cotangent $i+1$ in the returned tuple. The first tuple
-element is the primal at the selected stop. Forward arithmetic and
-comparisons retain the origin of their source requests. Multiplication
-and division edge contributions use the origin of the consumer, and an
-adjoint sum uses the origin of its vertex. The pure module emits no named-operation events.
-The bounded elaboration
-retains those operations and their addresses.
+`compile_reverse_diff` produces a standalone pure QIEC module for the checked graph
+and supports up to 256 vertices. It retains the entry's identity and result type.
+The tuple begins with the primal at the selected stop. For a source vertex at slot $i$,
+the primal binding is $i$ and the cotangent is at $i+1$ in the returned tuple.
+
+Forward arithmetic and comparisons keep the origins of their source requests.
+Multiplication and division edge contributions use the consumer's origin, and an
+adjoint sum uses its vertex's origin. The bounded elaboration preserves the
+named operations and addresses, while the pure module emits no named-operation events.
 
 The compiler binds primals in allocation order and completes cotangents
 in reverse order. Each operand occurrence contributes once to its
@@ -1678,13 +1668,11 @@ transitive callees and requires a pure finite residual factor. It refuses
 stochastic requests, foreign providers and other resumption shapes before
 factor evaluation.
 
-The contraction combines the completed factor values using the checked
-algebra. This includes formal tangent coefficients when the declared
-carrier supplies them. Every handled operation still has its ordinary
-address in an original source run. The table observes only the
-returned carrier value after the handler has been discharged. The
-result's `discharged_computations` lists the original nominal identities
-whose bodies the planner rewrote.
+The contraction combines the returned factor values under the checked algebra,
+including any formal tangent coefficients of its carrier. A source run retains the
+ordinary address of each handled operation. After discharge, the table observes only
+the value in the carrier, and `discharged_computations` identifies which original
+computation bodies the planner rewrote.
 
 <!-- python: run -->
 ```python
@@ -1718,14 +1706,15 @@ assert projected.discharged_computations == (ids["read_local"],)
 
 ### Factors with a local weighted handler
 
-Pass `discharge_weighted_handlers=True` when a factor begins by installing
-a stateless authored handler around one Boolean request. The request
-takes two weights in the factor's finite carrier. Its clause resumes with
-`false` and then with `true`, obtaining answers $v_0$ and $v_1$. It returns
-$w_0v_0+w_1v_1$ using the exact named product and sum supplied in
-`FiniteAlgebra`. The checker establishes the finite algebra laws from
-the original declarations and requires an identity return and an
-acyclic pure continuation. Both resumptions run even when a weight is zero.
+A factor that first installs a stateless authored handler around one Boolean request
+can be discharged with `discharge_weighted_handlers=True`. The request takes two
+weights in the factor's finite carrier. Its clause resumes first with `false` and
+then with `true`, giving $v_0$ and $v_1$. It returns $w_0v_0+w_1v_1$ under the
+exact named product and sum in `FiniteAlgebra`.
+
+The checker derives the finite algebra's laws from the original declarations.
+It also requires an identity return and an acyclic pure continuation. Both
+resumptions run even at zero weight.
 
 The resulting table observes the completed factor value, including any
 formal tangent coefficients in its carrier. An original source run
@@ -2294,24 +2283,23 @@ The plan differentiates that product and the final return in exact
 rational arithmetic. For $B$ complete histories it runs $2B-1$
 complete or suspended replays, at most `fuel` steps each.
 
-The plan enumerates the finite source traces at the supplied point. Its
-exact result is the expected return and its directional derivative.
-Calling `sample` runs the chosen estimator over that tree. Enumeration
-evaluates both branches. The score estimator draws one branch and adds the
-return times the directional derivative of that branch's log probability.
-The weak derivative, selected by `measure`, draws one primal branch and
-evaluates both branches. It adds $p'(V_1 - V_0)$ to the selected
-branch's tangent. Both estimators are unbiased in the checked local domain.
-Here $p$ is the probability of true and $V_1$ and $V_0$ are the branch values.
-The result records visited requests, score draws, weak selectors, and
-the ordered launch of each weak branch.
+The plan enumerates every finite source trace at the checked point to compute the
+expected return and its directional derivative. Calling `sample` runs the chosen
+estimator over that tree.
 
-Conditional probabilities must lie strictly between zero and one. The
-exact scalar checker also requires comparisons to be stable at the
-supplied point. Construction checks a complete-path bound and a step
-bound for each replay. With $n$ complete paths it needs $2n - 1$
-reference replays and reports their total steps. The sampled estimator
-does not truncate rare large score weights.
+Enumeration evaluates both branches. The score estimator draws one branch and
+adds the return times the directional derivative of that branch's log probability.
+The weak derivative, selected by `measure`, draws one primal branch and evaluates
+both branches. It adds $p'(V_1 - V_0)$ to the selected branch's tangent, where $p$
+is the probability of true and $V_1$ and $V_0$ are the branch values. Both estimators
+are unbiased in the checked local domain. The result records visited requests, score
+draws, weak selectors, and the order in which it launched the weak branches.
+
+The exact scalar check requires stable comparisons at the evaluation point and
+conditional probabilities strictly between zero and one. Construction bounds the
+number of complete paths and the steps per replay. It takes $2n - 1$ replays for $n$
+complete paths and reports their total steps. Sampling keeps the full score weight
+even for rare large values.
 
 ```python
 from fractions import Fraction
@@ -2350,11 +2338,10 @@ assert estimate.virtual_branches == ((False,), (True,))
 
 ## Finite handler interchange
 
-A `FiniteHandlerInterchange` names two checked computations whose only
-structural difference is the order of two distinct handler installations.
-They supply the same initial state to each installation and invoke the
-same body. `check_finite_handler_interchange` tests the returned value
-on every assignment to the finite inputs.
+A `FiniteHandlerInterchange` names two checked computations that exchange the order
+of two distinct handler installations. Both use the same initial state and invoke
+the same body. `check_finite_handler_interchange` tests their return values on every
+assignment to the finite inputs.
 
 In the example below, `cells_lr` and `cells_rl` agree on all eight
 Boolean input triples. Each cell updates its own component of the
@@ -2459,21 +2446,20 @@ static site needs an explicit `reparam` policy. The plan assigns a fresh
 standard Normal coordinate to each addressed occurrence, including
 repeated calls to the same site.
 
-A location can depend polynomially on earlier draws. The checker
-requires a strictly positive, noise-independent scale, noise-independent
-comparisons and divisors, and fixed integral exponents. It also checks
-that parameter-dependent decisions stay on the same branch near the
-supplied point. In this fragment the return and its directional
-derivative are polynomials in the base noise with locally bounded
-coefficients. Their growth has an integrable Gaussian bound, which
-permits differentiation under the expectation.
+A location can depend polynomially on earlier draws. The checker requires a strictly
+positive, noise-independent scale, noise-independent comparisons and divisors, and
+fixed integral exponents. A parameter-dependent decision must select the same branch
+near the evaluation point.
 
-`plan.exact` gives the expected return and its directional derivative
-from exact Normal moments. `plan.at_noise` evaluates the return and
-its directional derivative at the supplied base-noise coordinates.
-Coordinates follow the order in `plan.visits` and use integers or
-fractions. Construction checks limits on source steps, noise
-coordinates, and polynomial and moment work.
+These conditions make the return and its directional derivative polynomials in the
+base noise with locally bounded coefficients. The polynomials have an integrable
+Gaussian bound, so differentiation can pass under the expectation.
+
+`plan.exact` computes the expected return and its directional derivative from exact
+Normal moments. To evaluate the return and derivative at a particular draw, pass
+integer or fractional base-noise coordinates to `plan.at_noise` in the order in
+`plan.visits`. Construction checks bounds on source steps, coordinates, and
+polynomial and moment work.
 
 For a draw $x = \mu + \sigma z$, holding the base noise $z$ fixed
 makes the directional derivative of its trace log density
@@ -2903,12 +2889,11 @@ assert [outcome.posterior.value for outcome in fit.outcomes] == [Fraction(1, 2)]
 
 ## Finite importance sampling
 
-`plan_bernoulli_importance` checks a target and a proposal at two
-separately supplied points for the same scalar source. The target
-supplies the prior probability times the positive observation factor.
-The proposal uses only its prior probabilities. These probabilities
-are held fixed in the target direction. Both evaluations use explicit
-`enumerate` policies to check every complete history.
+`plan_bernoulli_importance` checks the target and proposal at separate points of the
+same scalar source. The target weight multiplies the prior probability by the positive
+observation factor. The proposal uses prior probabilities, held fixed in the target
+direction. Both evaluations use explicit `enumerate` policies to check every complete
+history.
 
 The coverage check compares the ordered addresses and Boolean outcomes
 in each history. Distinct addresses can give distinct histories even
@@ -3233,12 +3218,11 @@ the product of their conditional probabilities. A weak derivative visits
 both virtual branches. Each branch receives its own random inputs even
 when the same lexical site occurs in both branches.
 
-The audit verifies that the atom probabilities sum to one and that their
-mean agrees with the exhaustive source expectation and its directional
-derivative. It computes both population variances and the signed
-covariance at the supplied point and direction. The estimator replay
-count includes runs suspended at a new choice. The source replay count
-belongs to construction of the separate source tree.
+The audit checks that atom probabilities sum to one and that their mean matches the
+exhaustive source expectation and derivative. It also computes both population
+variances and the signed covariance for the given point and direction. The estimator
+replay count includes runs suspended at a new choice. The source replay count is for
+construction of the separate source tree.
 
 <!-- python: run -->
 ```python
@@ -3314,12 +3298,11 @@ outside the stochastic projection.
 
 ## Bias of finite gradient clipping
 
-`audit_clipped_bernoulli_gradient` checks a finite Bernoulli source
-with explicit estimator policies, then caps each realized final
-directional estimate at the supplied magnitude. It enumerates the
-estimator's own score choices and weak selectors, including choices
-made in both branches of a weak estimator. Each outcome retains its
-source addresses, selector choices, and exact probability.
+`audit_clipped_bernoulli_gradient` checks a finite Bernoulli source with explicit
+estimator policies. It enumerates the estimator's score choices and weak selectors,
+including choices made in both branches of a weak estimator, and caps each final
+directional estimate at the requested magnitude. An outcome records its source
+addresses, selector choices, and exact probability.
 
 The signed bias is the mean clipped tangent minus the exact source
 tangent. The report belongs to the checked source, parameter point,
@@ -3490,13 +3473,13 @@ Any change to the ordered address sequence, including an extra draw or
 a different call activation, prevents a fixed-shape batch. This check
 uses scalar replay. The tensor planner below admits a narrower case shape.
 
-The joint history law is the product of the row laws at the supplied
-shared values. Each observed address contains the axis label, row
-ordinal, and original source address. The row laws can agree while
-the joint coupling changes.
-For instance, two independent fair Booleans disagree with probability
-one half. Reusing one draw makes them agree on every run. The sampler
-draws each row's history from its checked finite support in row order.
+At fixed shared values, the joint history law is the product of the row laws. The
+sampler draws each row's history from its checked finite support in row order.
+An observed address records the axis label, row ordinal, and original source address.
+
+Equal row laws leave the coupling open. For instance, two independent fair Booleans
+disagree with probability one half, while reusing a single draw makes the two agree
+on every run.
 
 `expected` gives the exact row expectations and their derivatives.
 `replay` gives the results and derivatives with the named choices held
@@ -3601,17 +3584,16 @@ closer to zero or one than machine epsilon. The case planner checks that the
 reciprocal of the scored mass fits in the working dtype. Replay checks the
 recorded outcome. Sampling checks both possible masses before drawing.
 
-Pass `allow_disjoint_replay=True` to construct a replay-only axis whose
-selected constructors can reach different source addresses. The checked case
-may use one direct draw per arm or the common sampling helper. Each row tape
-must give exactly one Boolean choice at its selected full address. The executor
-checks the address against the reached request and gathers values and scores
-back into row order. The one score column represents the selected occurrence
-in each row, and each row's tape identifies its site. The replay index uses one
-address index and bit per row and at most two distinct addresses. It retains the
-four-pass bound. A replay-only axis refuses sampling before using a generator.
-Supply one `BernoulliRowReplay` per row, using that row's checked scalar address
-and its fixed bit. The exact batch planner retains its common-history contract.
+With `allow_disjoint_replay=True`, a replay-only axis can select constructors that
+reach different source addresses. The checked case can use a direct draw in each arm
+or call the common sampling helper. Pass one `BernoulliRowReplay` per row with a
+Boolean choice at that row's checked scalar address. The executor checks that address
+against the reached request and gathers the values and scores into row order. The
+score column represents the selected occurrence in each row.
+
+The replay index stores one address index and bit per row, with at most two distinct
+addresses, and retains the four-pass bound. A replay-only axis refuses sampling
+before using a generator. The exact batch planner retains the common-history contract.
 
 `replay` accepts the same addressed tapes as the exact scalar plan when
 the source satisfies both fragments. The output has one value per row
@@ -3787,14 +3769,14 @@ directional derivative against independent scalar execution of the original
 source. The schedule records the nominal instance and operation together
 with the full original address. Each row adds its own axis label and ordinal.
 
-The operation table may include several declarations for one interface or
-distinct instances. Their deterministic interpretations compose with
-addressed Bernoulli draws and additive scores. An empty Bernoulli tape
-specifies a deterministic row with no draws. The replay refuses an
-undeclared reached operation or an installation that would intercept a
-declared outward request. The portable receipt names the ordered
-operation table and axis, binds the original and discharged graphs,
-and verifies all channels against independently supplied replay inputs.
+The operation table can name several declarations for one interface as well as distinct
+instances. Their deterministic interpretations compose with addressed Bernoulli draws
+and additive scores. An empty Bernoulli tape determines a row with zero draws.
+Replay refuses a reached operation absent from the table and an installation that
+would intercept a declared outward request.
+
+The portable receipt binds the original and discharged graphs to the ordered operation
+table and axis. It verifies all channels against independent replay inputs.
 
 Here the operation computes $x^2$ and the entry returns $x^2+x$. In the two
 rows, the inputs are $2$ and $3$ with directions $1$ and $-1$.
@@ -3857,11 +3839,10 @@ assert verify_row_parallel_tensor_evidence(module, receipt, request=request) == 
 
 ## Polynomial laws
 
-The polynomial checker compares scalar real computations after discharging
-their authored handlers. It interprets the admitted arithmetic over rational
-coefficients. A real literal contributes the exact rational value it represents,
-and a quotient of two constants can supply an exact coefficient such as
-`1.0 / 3.0`.
+After discharging the authored handlers, the polynomial checker interprets each
+scalar real computation as arithmetic over rational coefficients. A real literal
+contributes exactly the rational value it represents. Dividing two constants can
+produce a coefficient such as `1.0 / 3.0` exactly.
 
 The checker supports addition, subtraction, multiplication, division by a
 closed nonzero constant, and nonnegative integral constant powers. It checks
@@ -3900,16 +3881,15 @@ rule takes the primal arguments followed by their tangents. Each reverse
 component takes the primal arguments and one output cotangent. Reverse
 components follow the order of the primal parameters.
 
-The checker differentiates the primal's symbolic rational form, then
-compares each supplied rule with the resulting derivative action for all
-seeds. This establishes linearity in the seeds and, when both rules are
-supplied, transposition. A false identity has an exact separating input.
+The checker differentiates the primal's symbolic rational form and compares each
+declared rule with that derivative action for every seed. Equality establishes linearity
+in the seeds. If both rules are present, it also establishes transposition. An exact
+separating input witnesses a false identity.
 
-Every evaluated divisor also supplies a nonzero guard. The checker must
-establish that all candidate rules are defined everywhere the primal is
-defined, including at zero seeds. A rule may divide by the square of a
-divisor already checked by the primal. When the checker cannot establish
-domain coverage, it raises `RationalLawUnsupported`.
+Evaluating a divisor adds a guard that the divisor is nonzero. Each candidate
+rule must be defined throughout the primal's domain, including at zero seeds.
+A rule may thus divide by the square of a divisor the primal already checked.
+If the checker cannot establish domain coverage, it raises `RationalLawUnsupported`.
 
 An `effect_law` declaration with a `primal` names derivative actions in
 QVR. Give a `jvp`, a positional `vjp` list, or both. Each name refers
@@ -3952,13 +3932,13 @@ assert receipt.rule_domain == (((0, 1), Rational.of(1)),)
 assert not receipt.emission.refusals
 ```
 
-A `RationalDerivativeDeclaration` identifies its primal, forward action,
-and reverse components by computation ID. It can be serialized
-independently of the executable module. Passing it to `exact_jvp` or
-`exact_gradient` checks the identities against the supplied module before
-executing the named action. The checker returns the primal guard and
-any separating input. Each application keeps the primal evaluation's
-ordinary domain and resource limits.
+A `RationalDerivativeDeclaration` records the computation IDs of its primal, forward
+action, and reverse components. The declaration serializes independently of the executable
+module. Before `exact_jvp` or `exact_gradient` runs the named action, it checks the
+identities against that call's module.
+
+The checker returns the primal guard and any separating input. Each application
+uses the primal evaluation's ordinary domain and resource limits.
 
 <!-- python: run -->
 ```python

@@ -1,9 +1,10 @@
 # Finite axes
 
-A tensor indexed by finite types is a function from those types, laid out as an array
-[@paszke2021getting]. This page states which types are finite, how their elements are ordered,
-the typing and elaboration of tabulation, selection, and reduction, and what data binding
-guarantees. The surface is in [Tensors indexed by finite types](../reference/qvr/finite-axes.md).
+A tensor indexed by finite types represents a function from those types
+[@paszke2021getting]. The order of their elements determines the array layout.
+That order also governs selection, reduction, and the alignment of bound data.
+The [finite tensor reference](../reference/qvr/finite-axes.md) gives the source
+forms for these operations and tabulation.
 
 ## 1. Finite types and their order
 

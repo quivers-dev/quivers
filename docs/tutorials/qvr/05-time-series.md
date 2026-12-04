@@ -1,12 +1,19 @@
 # 5. Sequence models
 
-QVR has three constructs for sequences:
+A plate repeats a distribution for conditionally independent values along
+an index, as in [chapter 3](03-hierarchical.md). In a recurrence the state
+at one position enters the transition at the next. QVR's `scan` applies a
+cell along that sequence axis and threads the state, as Haskell's
+`mapAccumL` threads an accumulator. These two constructs suffice for the
+recurrent networks,
+[hidden Markov models](https://en.wikipedia.org/wiki/Hidden_Markov_model)
+(HMMs) [@rabiner1989hmm], and linear Gaussian
+[state space models](https://en.wikipedia.org/wiki/State-space_representation)
+below.
 
-- **Plates** for values that are conditionally independent along an index, as in [chapter 3](03-hierarchical.md).
-- **`scan`** for recurrences: a cell that maps an input and the previous state to the next state is applied along the sequence axis, as Haskell's `mapAccumL` applies a function and threads an accumulator.
-- **Weighted deduction** for chart parsing, where the computation is not a left-to-right pass, as in the [CKY algorithm](https://en.wikipedia.org/wiki/CYK_algorithm). [Chapter 11](11-parsing-and-search.md) covers it.
-
-The first two express recurrent networks, [hidden Markov models](https://en.wikipedia.org/wiki/Hidden_Markov_model) (HMMs) [@rabiner1989hmm], and linear Gaussian [state space models](https://en.wikipedia.org/wiki/State-space_representation). A plate repeats a distribution across positions given its parameters, whereas a recurrence passes the state at one position into the transition at the next.
+Chart parsing uses weighted deduction over spans. The
+[CKY algorithm](https://en.wikipedia.org/wiki/CYK_algorithm) is an example,
+developed in [chapter 11](11-parsing-and-search.md).
 
 ## Plates revisited
 

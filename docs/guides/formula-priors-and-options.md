@@ -1,18 +1,19 @@
 # Priors, Formula Options, and Fitting Controls
 
-This page gives the formula counterparts of brms's prior surface
-(`set_prior`, `default_prior`, `validate_prior`, `prior_summary`), its
-formula options (`bf(center, cmc, sparse, decomp, unused)`), the R formula
-operators brms reads through R's `model.matrix`, and the sampler arguments of
-`brm` [@burkner2017brms]. The [semantics page](../semantics/programs.md#brms-intercept-centering-and-qr-coordinates)
-states the densities, and the
-[roadmap](../developer/model-interface-roadmap.md) lists what is supported.
+The choice between Quivers and brms defaults determines which priors are used when a formula
+leaves a site unspecified [@burkner2017brms]. The following sections explain how `set_prior`,
+`default_prior`, `validate_prior`, and `prior_summary` map to the formula interface. They also
+cover the options of `bf`, the operators that brms reads through R's `model.matrix`, and the
+fitting controls accepted by `brm`. The
+[semantics](../semantics/programs.md#brms-intercept-centering-and-qr-coordinates) gives the
+implied densities, and the [roadmap](../developer/model-interface-roadmap.md) enumerates the
+supported cases.
 
 ## Default prior policies
 
-Every site no prior rule selects receives a default prior. Two policies are
-available through the `fit`, `get_prior`, and `default_prior` keyword
-`default_priors`:
+When no explicit rule selects a site, the default prior policy determines its distribution.
+Select one of the following policies with `default_priors` in `fit`, `get_prior`, or
+`default_prior`.
 
 - `"quivers"` (the default) keeps the proper defaults described under
   [coefficient priors](analysis-data-and-formulas.md#coefficient-priors-are-autoscaled):
@@ -138,22 +139,18 @@ brms's separate vectors of smooth and special-term coefficients (`bs`,
 `bsp`) are class `b` rows of the same table. In brms a vector constant is a
 Stan variable passed through `stanvars`, and here it is the tuple itself.
 
-A rule selects a class by its QVR name or by its brms name. The brms names
-`rescor` (residual correlation of a joint model), `lncor` (correlation of a
-logistic-normal response), `delta` (spacing of equidistant ordinal
-thresholds), and the Cholesky spellings `L`, `Lrescor`, and `Llncor` select
-the sites that the prior table lists as `cor`, `rescor`, and
-`cutpoint_spacing`.
-[`validate_prior`](../api/formulas/index.md#quivers.formulas.validate_prior)
-checks rules against a model and returns the complete
-[`PriorTable`](../api/formulas/index.md#quivers.formulas.PriorTable), with
-brms's columns `prior, class, coef, group, resp, dpar, nlpar, lb, ub, tag,
-source`. A fitted model reports the same table with
-[`prior_summary`](../api/formulas/index.md#quivers.formulas.prior_summary).
-`default_prior` and `validate_prior` take the data options `knots` and
-`drop_unused_levels` with the meaning they have in `fit`, so the table lists
-the coefficient of a declared factor level that no row uses when
-`drop_unused_levels=False`, as brms's `get_prior` does.
+A rule selects a class by its QVR name or by its brms name. The brms names `rescor` (residual
+correlation of a joint model), `lncor` (correlation of a logistic-normal response), `delta`
+(spacing of equidistant ordinal thresholds), and the Cholesky spellings `L`, `Lrescor`, and
+`Llncor` select the sites that the prior table lists as `cor`, `rescor`, and `cutpoint_spacing`.
+[`validate_prior`](../api/formulas/index.md#quivers.formulas.validate_prior) checks rules
+against a model and returns the complete
+[`PriorTable`](../api/formulas/index.md#quivers.formulas.PriorTable), with brms's columns
+`prior, class, coef, group, resp, dpar, nlpar, lb, ub, tag, source`. A fitted model reports the
+same table with [`prior_summary`](../api/formulas/index.md#quivers.formulas.prior_summary).
+`default_prior` and `validate_prior` take the data options `knots` and `drop_unused_levels` with
+the meaning they have in `fit`, Consequently, with `drop_unused_levels=False`, the table
+includes coefficients for unused declared levels, as in brms's `get_prior`.
 
 <!-- python: run -->
 ```python
@@ -284,11 +281,10 @@ print(qr.posterior_epred(new_data=new_rows).mean(dim=(0, 1)))
 
 ## Formula options and R operators
 
-`cmc=False` evaluates a formula without intercept with treatment coding
-rather than cell means. `sparse=True` is the same model with centering
-disabled, as brms disables it for sparse designs. `unused=["v"]` keeps the
-column `v` with the model rows, so a row missing `v` is excluded with the
-other incomplete rows. Joint formulas take the same options through
+A formula without an intercept uses treatment coding when `cmc=False`. With `sparse=True`, it
+also disables centering, as brms does for sparse designs. To keep an extra column with the model
+rows, use `unused=["v"]`; a missing value in `v` then excludes the row along with other
+incomplete rows. For a joint formula, pass these options through
 `bf(..., center=, decomp=, cmc=, sparse=, unused=)`.
 
 The formula layer reads R's operators as R does: `I(x^2)` is a power,
@@ -308,15 +304,13 @@ removed whole. `- 1` or `+ 0` removes the intercept, `+ 1` restores it, and a
 one-sided `"~ . + z"` keeps the response. A term is matched by its text, so
 `- x:z` after `x * z` is left to the formula algebra.
 
-Factor levels follow brms's `drop_unused_levels`. By default a level that no
-row uses has no column, as brms drops it. With `drop_unused_levels=False`, the
-declared categories of a pandas categorical column keep their population
-columns, in the declared order (columns of zeros, whose coefficients follow
-their prior), and a grouping factor keeps its unused levels, whose group
-effects follow their prior, so new rows at those levels are predicted without
-`allow_new_levels`. A factor with unused levels inside a group-level term is
-refused. Under the default, an ordered pandas factor keeps its unused
-categories, where brms drops them.
+By default, as with brms's `drop_unused_levels`, a factor level needs at least one row to get a
+population column. With `drop_unused_levels=False`, the population retains all categories of a
+pandas categorical in their declared order. An unused level has an all-zero column, so its
+coefficient follows its prior. Grouping factors also retain their unused levels and draw their
+group effects from the prior, allowing prediction at those levels without setting
+`allow_new_levels`. A factor with unused levels inside the group-level term itself is rejected.
+For an ordered pandas factor, the default keeps unused categories, though brms drops them.
 
 <!-- python: run -->
 ```python

@@ -1,6 +1,11 @@
 # 2. Stochastic relations
 
-A [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) between finite sets $X$ and $Y$ is a [row-stochastic matrix](https://en.wikipedia.org/wiki/Stochastic_matrix): row $x$ is the conditional distribution $p(y \mid x)$. Kernels compose by the matrix product under sum and product, which sums over the intermediate value:
+For finite sets $X$ and $Y$, a
+[Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) stores the
+distribution $p(y \mid x)$ in row $x$ of a
+[row-stochastic matrix](https://en.wikipedia.org/wiki/Stochastic_matrix).
+Composing two such kernels sums the contributions of all intermediate
+values. In matrix notation this is the ordinary sum-product matrix product.
 
 $$
 (\kappa_1 \mathbin{>\!\!>} \kappa_2)(x, z) = \sum_{y} \kappa_1(x, y)\, \kappa_2(y, z).

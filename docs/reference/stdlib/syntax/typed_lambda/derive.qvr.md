@@ -2,7 +2,7 @@
 
 # `std.syntax.typed_lambda.derive`
 
-Generate intrinsically typed lambda terms over a local index sort.
+Use a local index sort to generate the intrinsically typed term families.
 
 The examples on this page run in this module, which opens `std.syntax.typed_lambda.derive`:
 

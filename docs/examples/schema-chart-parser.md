@@ -2,7 +2,15 @@
 
 ## Overview
 
-A learnable [CKY](https://en.wikipedia.org/wiki/CYK_algorithm) chart parser assembled from pattern-polymorphic `schema` declarations rather than a `deduction` block. Two binary schemas give forward and backward application (the AB grammar core of the [Lambek calculus](https://doi.org/10.2307/2310058)). One unary schema adds the directional permutation of the commutative Lambek calculus LP. A `bundle` names the rule set, and `parser(...)` splices the bundle into a [`ChartParser`](../api/stochastic/parsers.md#quivers.stochastic.parsers.ChartParser) whose lexical category assignments and per-rule weights are learnable log-weights. [@lambek1958mathematics]
+Two binary `schema` declarations implement forward and backward application
+for this learnable [CKY](https://en.wikipedia.org/wiki/CYK_algorithm) parser.
+These rules form the AB core of the
+[Lambek calculus](https://doi.org/10.2307/2310058) [@lambek1958mathematics].
+A unary schema adds the directional permutation of the commutative
+Lambek calculus LP. A `bundle` names the three rules, and
+`parser(...)` expands it into a
+[`ChartParser`](../api/stochastic/parsers.md#quivers.stochastic.parsers.ChartParser).
+The lexical category assignments and per-rule weights are learnable log weights.
 
 ## QVR source
 

@@ -1,8 +1,9 @@
 # Setting and notation
 
-QVR phrases are interpreted in three categories: $\mathcal V$-matrices between finite sets,
-stochastic matrices between finite sets, and Markov kernels between standard Borel spaces.
-Programs that condition on data are interpreted as s-finite kernels.
+Finite weighted relations are interpreted as $\mathcal V$-matrices, finite
+stochastic maps as stochastic matrices, and maps between standard Borel
+spaces as Markov kernels. A program that conditions on data denotes an
+s-finite kernel.
 
 ## 0. Categories, functors, and monads
 

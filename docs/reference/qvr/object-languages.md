@@ -1,11 +1,11 @@
 # Object languages: syntax, equations, and judgments
 
-A `syntax` declaration defines a language of terms with binding, such as the lambda calculus or a
-logic of meanings. Its `equations` block states which terms are equal and how to compute normal forms,
-and a `judgment` declaration defines a relation over its terms, such as a typing relation. The
-mathematics is in [Tree and graph autoencoders §1](../../semantics/structural.md#1-signatures),
+To define an object language, use `syntax` to declare its terms and binders. An `equations`
+block states which terms are equal and how to normalize them. A `judgment` can then define a
+relation over those terms, such as a typing relation for the lambda calculus. For the
+formal definitions, see [Tree and graph autoencoders §1](../../semantics/structural.md#1-signatures),
 [Equations and normalization](../../semantics/equations.md), and
-[Judgments](../../semantics/judgments.md); this page gives the surface.
+[Judgments](../../semantics/judgments.md).
 
 ## Syntax declarations
 

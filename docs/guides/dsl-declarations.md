@@ -1,19 +1,19 @@
 # DSL Declarations
 
-A `.qvr` module is a sequence of declarations. `program` blocks and contractions
-of several inputs have their own pages ([Programs and Let-Expressions](dsl-programs-and-lets.md),
-[Contractions](dsl-contractions.md)), and the [Overview](dsl-overview.md#grammar)
-summarizes the grammar.
+A `.qvr` module consists of declarations for the types, operations, and components used by the
+model. See [Programs and Let-Expressions](dsl-programs-and-lets.md) for `program` blocks and
+[Contractions](dsl-contractions.md) for declarations that combine several morphisms. The
+[grammar overview](dsl-overview.md#grammar) gives the syntax shared by these forms.
 
 ## Algebra
 
-`composition NAME [level=...]` selects the module's composition rule, the operations
-$\otimes$ and $\bigoplus$ that composition uses
-([Core Types](core.md#algebras-enrichment-algebras)). The choice follows what the
-entries mean: `boolean` asks whether a path exists, `real` is ordinary sum-product
-[contraction](dsl-contractions.md#type-driven-wiring-inference), and `markov` composes
-conditional probabilities. Without a declaration the module uses `product_fuzzy`,
-which combines soft relation scores and does not normalize rows.
+The declaration `composition NAME [level=...]` selects the module's
+[composition rule](core.md#algebras-enrichment-algebras), i.e. the operations $\otimes$ and
+$\bigoplus$ used when morphisms compose. For ordinary sum-product
+[contraction](dsl-contractions.md#type-driven-wiring-inference), choose `real`. With `boolean` a
+path contributes to whether an output is reachable, and with `markov` the entries are
+conditional probabilities. By default the module uses `product_fuzzy`, whose soft relation
+scores compose without row normalization.
 
 ```qvr
 composition log_prob [level=algebra]
@@ -45,10 +45,10 @@ The operations
 module's rule is an `Algebra`. [Composition rules](../semantics/composition-rules.md)
 gives the denotation of each level.
 
-A rule can also be defined inline in an indented body, each entry a `let`-expression.
-An `algebra` body requires `tensor_op`, `join`, `unit`, and `zero`, and may add
-`negation` and `meet`, while `semigroupoid` and `magmoid` bodies require only
-`tensor_op` and `join`. The compiler checks the entries against the level.
+To define the composition rule locally, put its `let`-expression entries in an indented body.
+An `algebra` must define `tensor_op`, `join`, `unit`, and `zero`, and can also define `negation`
+and `meet`. A `semigroupoid` or `magmoid` body requires `tensor_op` and `join`. The compiler
+checks that the entries meet the declared level's requirements.
 
 ```qvr
 composition my_sum_product [level=algebra]

@@ -1,10 +1,9 @@
 # Custom distribution catalogs
 
-`FamilyCatalog` extends the builtin catalog for one compilation. A custom
-definition pairs the existing checked `DistributionFamily` contract with a
-native distribution factory or `FamilySpec`. `with_family` returns a new
-catalog; definitions and implementations already held by another model retain
-their meanings. Constructor schemas follow the declared parameter names.
+A custom family definition combines a checked `DistributionFamily` with a native distribution
+factory or `FamilySpec`. Its constructor schema uses the parameter names in the declaration.
+Extend the catalog for one compilation with `with_family`, which returns a new `FamilyCatalog`.
+An existing model keeps the definitions and implementations in its own catalog.
 
 Pass `families=catalog` to `Model`, `Compiler`, or `lower_qvr_to_qiec`.
 Factories receive named natural-scale tensors and return a native distribution;

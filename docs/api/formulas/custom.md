@@ -1,11 +1,10 @@
 # Custom response families
 
-A **custom family** binds a checked distribution contract to a native
-distribution factory. The contract states parameter types, intrinsic dimensions,
-sample support, and sampling capabilities; the factory builds the corresponding
-PyTorch distribution. The same law then serves fitting densities, raw held-out
-likelihoods, response expectations, and predictive draws through the existing
-formula workflow.
+A custom family pairs a checked distribution contract with a native factory.
+The contract declares parameter types, intrinsic dimensions, sample support,
+and permitted sampling operations. The factory builds the PyTorch distribution.
+Formula fitting, held-out scoring, expectations, and predictive draws all use
+that law.
 
 `FamilyCatalog` is immutable and local to a compilation. Extending one catalog
 does not change another model's laws or the built-in registry. Thus two models
@@ -27,9 +26,9 @@ The family takes part in further formula features by
 `family.with_(elliptical=Elliptical(scale="sigma"))` admits autocorrelation
 terms and `set_rescor` for a law that is Normal in its location and scale.
 
-The following factory returns a symmetric two-component Normal mixture. Its
-component locations differ by two, and a known per-row shift enters both
-components. The example uses a small optimization budget to exercise the API.
+In the example, the factory returns a symmetric Normal mixture whose means
+differ by two. A known row-specific shift moves both means. The small optimization
+budget is enough to exercise construction and fitting.
 
 <!-- python: run -->
 ```python

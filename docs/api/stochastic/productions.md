@@ -1,16 +1,17 @@
 # Productions
 
-A deduction with a lexicon is a grammar. Its rules and its lexicon entries are productions, each
-rewriting the category its conclusion names, its left-hand side. Under the `normalize=lhs`
-deduction option, the productions that share a left-hand side form a probability distribution, as
-in a [probabilistic context-free grammar](https://en.wikipedia.org/wiki/Probabilistic_context-free_grammar)
+A grammar written as a deduction has rules and lexical entries. Each is a
+production whose left-hand side is the category in its conclusion. With
+`normalize=lhs`, all productions for one left-hand side form a probability
+distribution, as in a
+[probabilistic context-free grammar](https://en.wikipedia.org/wiki/Probabilistic_context-free_grammar)
 [@booth1973applying; @chi1998estimation]. The
-[deduction guide](../../guides/deduction.md#production-probabilities-per-left-hand-side) defines the
-left-hand side of each rule form and the deductions the option refuses.
+[deduction guide](../../guides/deduction.md#production-probabilities-per-left-hand-side)
+defines those groups for each rule form and states when normalization is refused.
 
 [`DeductionSystem.production_groups`](agenda.md#quivers.stochastic.agenda.DeductionSystem.production_groups)
-returns the groups, and
+returns the groups.
 [`DeductionSystem.production_log_probs`](agenda.md#quivers.stochastic.agenda.DeductionSystem.production_log_probs)
-the log-probability of each production.
+returns the log probability within its group for each production.
 
 ::: quivers.stochastic.productions

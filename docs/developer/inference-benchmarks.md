@@ -1,6 +1,10 @@
 # Inference benchmark results
 
-Five posterior inference algorithms of [`quivers.inference`](../api/index.md#inference-package) are measured on how well they recover known posterior moments on a deterministic suite of synthetic problems. `tests/benchmarks/runner.py` regenerates the grid from the seeded data factories and analytical references in `tests/benchmarks/`. Throughout, $\mathcal{N}(m, s)$ is the Normal distribution with mean $m$ and standard deviation $s$.
+The benchmark compares estimates of known posterior moments from five
+[`quivers.inference`](../api/index.md#inference-package) algorithms.
+`tests/benchmarks/runner.py` regenerates the grid using seeded data and analytical
+references from `tests/benchmarks/`. We write $\mathcal{N}(m, s)$ for a Normal
+distribution with mean $m$ and standard deviation $s$.
 
 ## How to read a result
 

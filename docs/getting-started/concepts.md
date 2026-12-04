@@ -2,13 +2,12 @@
 
 ## 1. An object names the possible values
 
-An *object* is the type of a value. The finite objects are instances of
-[`FinSet`](../api/core/objects.md), a named finite set whose elements index one
-axis of a tensor. Continuous objects, such as the real line or the probability
-simplex, are [continuous spaces](../api/continuous/spaces.md). A *morphism*
-`f : A -> B` relates each element of its domain `A` to each element of its
-codomain `B`. Between finite sets it is stored as a tensor of shape
-`(|A|, |B|)` that holds one weight for each pair.
+The elements of a finite object are the values it can hold. In Python,
+[`FinSet`](../api/core/objects.md) names such a set. In a tensor representing a
+morphism, its elements index an axis. A morphism `f : A -> B` between finite
+objects stores one weight per input-output pair in a tensor of shape `(|A|, |B|)`.
+A morphism can also use [continuous spaces](../api/continuous/spaces.md), such as the
+real line or the probability simplex, to specify the values it accepts or returns.
 
 The examples below use `Weather = {dry, rainy}`, `Route = {walk, bus}`, and
 `Arrival = {on_time, late}`, with element 0 standing for the first label of

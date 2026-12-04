@@ -2,7 +2,16 @@
 
 ## Overview
 
-Multimodal type-logical grammar adds unary modalities to the Lambek calculus and lets structural rules apply only to material those modalities mark [@moortgat1997categorial; @kurtonina1997structural]. This example implements a sound fragment of that system: the associative Lambek calculus L, the residuated pair `Dia` and `Box` (written `<>` and `[]`), and one structural postulate, controlled permutation, that only `Dia`-marked structure may use. The relative pronoun `that` is the one decorated word. Its gap is typed `<>[]NP`, and that decoration is what lets the gap sit at the left edge of the clause or before a modifier, positions plain L cannot reach. Removing the decoration removes exactly those analyses.
+Multimodal type-logical grammar restricts structural rules to material marked
+by a unary modality [@moortgat1997categorial; @kurtonina1997structural].
+This fragment extends the associative Lambek calculus L with the residuated
+pair `Dia` and `Box`, written `<>` and `[]`, and permits controlled permutation
+of `Dia`-marked structure.
+
+Only the relative pronoun `that` introduces the gap type `<>[]NP`. That type
+licenses analyses with the gap at the clause's left edge or before a modifier.
+Removing the modalities eliminates these analyses and leaves the ones already
+licensed by L.
 
 ## QVR source
 

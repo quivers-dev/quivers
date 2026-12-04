@@ -1,12 +1,11 @@
 # Inference Foundations
 
-Inference asks which unobserved values are plausible after seeing data. With $z$ the
-latent values, $y$ the observations, and $x$ the known inputs, a model gives the prior
-and the likelihood, so the posterior is $p(z \mid x, y) \propto p(y, z \mid x)$.
-Evaluating the joint density at a candidate $z$ is cheap, and inference uses such
-evaluations to approximate the posterior. [Variational inference](inference-svi.md)
-fits an adjustable approximation to it, and [MCMC](inference-mcmc.md) builds a sequence
-of draws from it.
+Let $z$ be the latent values, $y$ the observations, and $x$ the known inputs. The prior
+and likelihood determine the joint density. The posterior
+$p(z \mid x, y) \propto p(y, z \mid x)$ assigns relative probability to candidate
+values of $z$ given the data. Inference uses repeated evaluations of the joint to
+approximate it. [Variational inference](inference-svi.md) fits a distribution, while
+[MCMC](inference-mcmc.md) produces a sequence of draws.
 
 For QVR models, [checked model fitting](../tutorials/qvr/00-model-interface.md)
 packages the common binding, guide, optimizer, and training-loop setup. It derives
@@ -34,17 +33,18 @@ flowchart TB
     class L2,L1 qv-foundation
 ```
 
-The objectives are the evidence lower bound (ELBO), the importance weighted
-autoencoder bound (IWAE) [@burda2016iwae], and the variational Rényi bound
-[@li2016renyi], with reparameterized, score-function, sticking-the-landing (StL)
-[@roeder2017sticking], and doubly reparameterized (DReG) [@tucker2019dreg] gradient
-estimators. The transforms, which build
-[normalizing flows](https://en.wikipedia.org/wiki/Flow-based_generative_model), are
-affine coupling layers [@dinh2017realnvp], masked and inverse autoregressive flows (MAF,
-IAF) [@papamakarios2017maf; @kingma2016iaf], neural spline flows (NSF)
-[@durkan2019splines], batch normalization (BN) [@dinh2017realnvp], and invertible
-linear layers in LU form [@kingma2018glow]. `AutoDAIS` is differentiable annealed
-importance sampling [@geffner2021uha; @zhang2021dais].
+The variational objectives include the evidence lower bound (ELBO), the importance
+weighted autoencoder bound (IWAE) [@burda2016iwae], and the variational Rényi bound
+[@li2016renyi]. The estimators include reparameterized and score-function gradients,
+sticking the landing (StL) [@roeder2017sticking], and doubly reparameterized gradients
+(DReG) [@tucker2019dreg].
+
+A guide can also use [normalizing flows](https://en.wikipedia.org/wiki/Flow-based_generative_model).
+The transforms include affine couplings [@dinh2017realnvp], masked and inverse
+autoregressive flows (MAF, IAF) [@papamakarios2017maf; @kingma2016iaf], neural spline
+flows (NSF) [@durkan2019splines], batch normalization (BN) [@dinh2017realnvp], and
+invertible linear maps in LU form [@kingma2018glow]. `AutoDAIS` implements
+differentiable annealed importance sampling [@geffner2021uha; @zhang2021dais].
 
 Every guide and MCMC kernel reads one `LatentRegistry`, the list of a model's latent
 sites with their supports, sizes, plates, and parents. It is built from a run of the
@@ -58,15 +58,17 @@ gives for its support.
 
 ## The variational pipeline
 
-A positive scale and a real-valued mean have different supports, but an optimizer or a
-Hamiltonian sampler works on one unconstrained real vector. A *bijector* is an
-invertible differentiable map between an unconstrained space and a constrained
-support, and the registry applies one to each site. Densities in the unconstrained
-coordinates include the [Jacobian correction](https://mc-stan.org/docs/stan-users-guide/reparameterization.html#changes-of-variables),
-the log absolute determinant of the map's Jacobian, so that corresponding regions in
-the two coordinate systems get the same probability [@stanReparameterization].
-[Flows](continuous-spaces.md#normalizing-flows) and
-[constrained guides](inference-svi.md#autonormalguide) use the same correction.
+An optimizer or a Hamiltonian sampler works on a single unconstrained vector.
+To represent variables with different supports, such as a positive scale and a
+real-valued mean, the registry associates each site with a *bijector*, an invertible
+differentiable map from unconstrained coordinates to the site's support.
+
+A density in unconstrained coordinates includes the log absolute determinant of
+this map's Jacobian. The
+[Jacobian correction](https://mc-stan.org/docs/stan-users-guide/reparameterization.html#changes-of-variables)
+assigns the same probability to corresponding regions in the two coordinate
+systems [@stanReparameterization]. [Flows](continuous-spaces.md#normalizing-flows)
+and [constrained guides](inference-svi.md#autonormalguide) use the same correction.
 
 ```mermaid
 flowchart TB
@@ -126,22 +128,23 @@ A `SampleSite` records:
 
 ## Input rows are independent runs
 
-An input of `B` rows along its leading axis, the *batch axis*, is `B` independent runs of the
-whole program. Each run draws its
-own value of every site and observes the program's data through its own plates. The
-rows a program observes come from its data and its plates, never from the input's rows,
-so a program whose observations live in a plate takes an input with one row, such as
+Each row of an input runs the whole program independently under its own draws and
+plates. An input with `B` rows thus has `B` runs along the leading *batch axis*.
+The rows observed inside a run come from its data and plates. A program whose
+observations form a plate can thus have a single input row, such as
 `torch.zeros(1, 1)`.
+
 [`MonadicProgram.log_joint`](../api/continuous/programs.md#quivers.continuous.programs.MonadicProgram.log_joint)
-returns one joint per run, shape `(B,)`, and the joint of all the runs is its sum. A
-trace records each site's density per run, shape `(B,)`, and its `log_joint` agrees. A
-value given to `log_joint`, to a trace, or to a handler is either one value per run,
-along a leading axis of length `B`, or one value that every run shares. Each `let` and
-`score` step reads one run's values, so a `factor`, a collection, a reduction, or an
-index reads the binding's own axes and never the batch axis. A
+returns one log joint per run, with shape `(B,)`. Their sum is the joint score of
+all runs. A trace records the same per-run densities at each site, and its
+`log_joint` agrees. Inputs to `log_joint`, a trace, or a handler may provide one
+value per run on the leading axis or one value shared by every run.
+
+A `let` or `score` step evaluates a single run's values. A factor, reduction,
+index, or collection expression thus sees the binding's own axes. A
 [grouped `marginalize`](programs-hierarchical.md#grouped-marginalization-fibred-discrete-latents)
-scores one run at a time: its observations may carry a batch axis of length one, and
-data for several runs raise `ValueError`.
+scores one run at a time. Its observations can have a batch axis of length one,
+while passing data for several runs raises `ValueError`.
 
 The drivers that target one run's latents refuse an input of more than one row and say
 to pass one. They are [MCMC](inference-mcmc.md#mcmc-hmc-and-nuts), the

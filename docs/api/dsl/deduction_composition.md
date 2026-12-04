@@ -1,9 +1,10 @@
 # Deduction composition
 
-Deduction signatures, lexicon modules, and rule schemata, composed into ordinary deductions;
-the item families of signatures, their inclusions and copaired folds; and the classification of
-an extension. The [reference](../../reference/qvr/composable-deductions.md) describes the
-surface, and [the semantics](../../semantics/composable-deductions.md) states the rules.
+The compiler combines deduction signatures, lexicon modules, and rule schemata into ordinary
+deductions. This module constructs the signature item families, their inclusions, and copaired
+folds. It also classifies an extension. See the
+[surface declarations](../../reference/qvr/composable-deductions.md) and the corresponding
+[semantic rules](../../semantics/composable-deductions.md).
 
 ::: quivers.dsl.deduction_composition
 

@@ -2,14 +2,14 @@
 
 ## Overview
 
-Two documents follow the same two-state hidden Markov topology. Each
-document $d$ draws its own transition row $A_{di}$ for every source state
-$i$. Rows for the same source state share a concentration vector
-$\alpha_i$. They are conditionally independent given that vector.
-The program draws each $\alpha_{ij}$ from $\mathrm{Gamma}(2,1)$ and uses
-one initial distribution $\pi$ and emission matrix $B$ across documents.
-Every transition emits one symbol, and the sequence length comes from
-the observations.
+The two documents share a two-state hidden Markov topology, initial
+distribution $\pi$, and emission matrix $B$. Their transition probabilities
+vary by document. For each source state $i$, a common concentration
+vector $\alpha_i$ governs both documents' independently drawn rows $A_{di}$,
+with each $\alpha_{ij}$ drawn from $\mathrm{Gamma}(2,1)$.
+
+Each transition emits one symbol, so the number of observed symbols determines
+the sequence length.
 
 ## QVR source
 

@@ -1,12 +1,12 @@
 # Signatures, functors, and module parameters
 
-A [module](modules.md) can be generic over another module. A *signature* states what a module
-provides, a *functor* is a module with module parameters, and a computation can take modules as
-parameters too. Generic code is checked once against its parameters' signatures, so it can be
-linked with any module that matches them, and every use is specialized before compilation: the
-[reference machine](../../developer/qiec.md#reference-evaluator) and every transpile target see an
-ordinary flat program [@rossberg2014fing; @elsman2018static]. The elaboration and its soundness
-argument are in [the semantics of functors](../../semantics/functors.md).
+A *signature* lists the interface a [module](modules.md) parameter must implement.
+A *functor* declares a module with such parameters, and a computation can also take a module
+parameter. QVR checks the body once against the signatures, then specializes it for each use
+with matching arguments [@rossberg2014fing; @elsman2018static]. The resulting flat program is
+the input to the [reference machine](../../developer/qiec.md#reference-evaluator) and the
+transpilers. [The semantics of functors](../../semantics/functors.md) gives the elaboration
+and its soundness argument.
 
 ## Signatures
 

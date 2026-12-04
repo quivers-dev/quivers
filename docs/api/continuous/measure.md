@@ -1,12 +1,13 @@
 # Measure Algebra
 
-These combinators build measures from measures: `Mixture`, `Restrict`, `Pushforward`, `PointMass`,
-`Independent`, and `Normalize`, which back the operator families of the DSL. Restricting a
-probability measure to an event of probability 0.2 leaves total mass 0.2, and dividing by 0.2 gives
-the conditional distribution [@bernardo1994bayesian]. Each combinator states whether it keeps that
-mass or [normalizes it](../../semantics/programs.md#5-algebraic-laws-and-their-scope), and
-[`normalize_at_boundary`](#quivers.continuous.measure.normalize_at_boundary) renormalizes a
-subprobability measure where it is sampled or scored.
+Restricting a probability measure to an event of probability 0.2 leaves mass 0.2.
+Dividing by 0.2 yields the conditional distribution [@bernardo1994bayesian].
+`Mixture`, `Restrict`, `Pushforward`, `PointMass`, `Independent`, and
+`Normalize` implement the measure operations used by QVR's operator families.
+Each states whether it keeps the original mass or
+[normalizes it](../../semantics/programs.md#5-algebraic-laws-and-their-scope).
+[`normalize_at_boundary`](#quivers.continuous.measure.normalize_at_boundary)
+renormalizes a subprobability measure at a sampling or scoring boundary.
 
 `Independent(base, reinterpreted_batch_ndims=0)` is the identity case:
 it preserves every base batch and intrinsic event axis, raw mass, and interval

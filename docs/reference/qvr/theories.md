@@ -1,12 +1,13 @@
 # Theories, views, and models
 
-A `theory` declares an algebraic presentation: sorts, operations, equations, and rules, and the
-theories it includes. A `view` maps one theory into another and turns the first theory's
-equations into obligations. A `model` interprets a theory by QIEC types and computations, or is
-constructed from another model along a view. Theories compose by
-[colimit](https://ncatlab.org/nlab/show/colimit), computed by panproto's theory engine, over
-theories they share by origin, never by a coincidence of names. The mathematics is in
-[Theories, views, and models](../../semantics/theories.md); this page gives the surface.
+A `theory` declares sorts, operations, equations, and rules and can include other theories.
+A `view` maps one theory into another, turning the source theory's equations into
+proof obligations. A `model` interprets a theory with QIEC types and computations and
+can be obtained from another model along a view.
+
+Panproto computes the [colimit](https://ncatlab.org/nlab/show/colimit) used to compose
+theories. It identifies shared theories by their origin. See
+[Theories, views, and models](../../semantics/theories.md) for the formal construction.
 
 ## Theory declarations
 
@@ -227,7 +228,7 @@ operation tables), and inclusion (`extensions`, each with its classification).
 | Refusal | Reported at |
 | --- | --- |
 | an undeclared theory, view, or model | the reference |
-| a symbol declared by two theories that no shared theory relates | the composite, naming both declarations |
+| the same symbol declared independently in two theories | the composite, naming both declarations |
 | an ill-sorted law, or an operation over an unknown sort | the law or operation |
 | a rule not shown confluent, or terminating without `assume terminating` | the rule |
 | an unmapped symbol, or an ill-sorted image, of a view | the view, or the mapping |

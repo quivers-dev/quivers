@@ -1,8 +1,9 @@
 # Traces
 
-`TraceHandler` records each [sample site](../../guides/inference-foundations.md#trace-and-sample-sites)
-a run reaches, with its value and log density, for
-[inspection or later replay](../../tutorials/python/05-variational-inference.md#tracing-the-model).
-A trace describes one run, so a different input or handler stack can change its values.
+For each [sample site](../../guides/inference-foundations.md#trace-and-sample-sites) a run
+reaches, `TraceHandler` saves the value used at that site and its log density. Inspect these
+values or
+[replay them in another run](../../tutorials/python/05-variational-inference.md#tracing-the-model).
+A different input or handler stack may change the trace.
 
 ::: quivers.effects.trace_handler

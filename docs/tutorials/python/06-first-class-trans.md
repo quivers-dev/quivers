@@ -1,11 +1,25 @@
 # 6. First-class transformations
 
-A morphism carries its algebra, the operations under which it composes. Converting a morphism from one algebra $\mathcal V$ to another $\mathcal W$ changes both its entries and that tag. The library has two kinds of conversion, both [`quivers.core`](../../api/core/transformations.md) classes:
+A morphism's algebra gives the operations used to compose it. Converting
+from $\mathcal V$ to $\mathcal W$ changes both its entries and the algebra
+under which it composes. The two conversion classes live in
+[`quivers.core`](../../api/core/transformations.md).
 
-- An *entrywise map* (class `CarrierMap`) applies a function $\varphi : \mathcal V \to \mathcal W$ to each entry. When $\varphi$ is monotone and lax for $\otimes$, $\oplus$, and the unit, it induces [change of base](https://ncatlab.org/nlab/show/change+of+enriching+category) in the sense of enriched category theory [@kelly1982basic]. The library does not check these laws.
-- A *morphism transformation* (class `MorphismTransformation`) rewrites the whole tensor. Softmax and L1 and L2 normalization divide each row by a total or a norm, and Bayes inversion combines a prior with the kernel before normalizing over the input.
+- A `CarrierMap` applies $\varphi : \mathcal V \to \mathcal W$ to each
+  entry independently. A monotone $\varphi$ that is lax for $\otimes$,
+  $\oplus$, and the unit induces
+  [change of base](https://ncatlab.org/nlab/show/change+of+enriching+category)
+  for enriched categories [@kelly1982basic]. The caller is responsible for
+  those laws.
+- A `MorphismTransformation` reads a whole tensor. For instance, L1 and L2
+  normalization rescale each row by a norm, softmax normalizes its
+  exponentiated entries, and Bayes inversion weights the kernel by a prior
+  before normalizing over inputs.
 
-Both have a `.source` algebra, a `.target` algebra, and an `apply` method. Both are values: a variable can hold one, [`compose_trans`](../../api/core/transformations.md) (written `>>>` in QVR) composes them, and [`Morphism.change_base`](../../api/core/morphisms.md) applies either kind.
+Both classes expose `.source`, `.target`, and `apply`. Store them as values,
+compose them with [`compose_trans`](../../api/core/transformations.md) (`>>>`
+in QVR), or apply them with
+[`Morphism.change_base`](../../api/core/morphisms.md).
 
 ## Read a transformation as a change in interpretation
 

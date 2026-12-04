@@ -1,6 +1,14 @@
 # 4. Fuzzy logic factorization
 
-Matrix factorization approximates an observed matrix $R$ by a product $F G$ of two smaller matrices. Boolean matrix factorization replaces sum and product by OR and AND [@miettinen2008discrete]. Factorize a relation with entries in $[0, 1]$ under the `PRODUCT_FUZZY` operations of [chapter 1](01-first-quiver.md#composition), which interpolate between the two: the product [t-norm](https://en.wikipedia.org/wiki/T-norm) $a \otimes b = ab$ as fuzzy AND, and the probabilistic sum (noisy-OR) as fuzzy OR [@klement2000triangular].
+A factorization approximates the observed relation $R$ by the product
+of two smaller relations $F G$. The choice of product changes what the
+approximation means. In Boolean factorization, a cell is true if some
+intermediate factor is true in both relations [@miettinen2008discrete].
+Here the relation takes values in $[0, 1]$. Under `PRODUCT_FUZZY`, introduced
+in [chapter 1](01-first-quiver.md#composition), the product
+[t-norm](https://en.wikipedia.org/wiki/T-norm) $a \otimes b = ab$ combines
+the two weights for one factor. Noisy-OR, or probabilistic sum, aggregates
+across factors [@klement2000triangular].
 
 ## Background
 

@@ -1,5 +1,4 @@
-# [Combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar) with meanings: the combinators of
-# std.grammar.ccg over items that carry a meaning.
+# In this extension of [combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar), each chart item carries a meaning.
 #
 # A chart item `span(I, J, X, M)` says that the words from I up to J derive
 # the category X with the meaning M. Categories are std.grammar.ccg's,

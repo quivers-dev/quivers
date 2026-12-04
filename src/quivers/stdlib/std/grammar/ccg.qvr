@@ -1,17 +1,16 @@
-# [Combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar): its combinators as deduction signatures.
+# Deduction signatures for the combinators of [combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar).
 #
-# Categories are built from a grammar's own atoms with two slashes, written
-# result first: `Fwd(X, Y)` is X/Y, which takes a Y on its right, and
-# `Bwd(X, Y)` is X\Y, which takes a Y on its left. A chart item
-# `span(I, J, X)` says that the words from position I up to J derive X.
+# A chart item `span(I, J, X)` records that the words from position I up to
+# J derive category X. The grammar builds categories from its own atoms.
+# The slash `Fwd(X, Y)` (X/Y) takes a Y to its right. The slash `Bwd(X, Y)`
+# (X\Y) takes a Y to its left.
 #
-# The signatures compose: `Categorial` declares the slashes, the item, and
-# the sentence category S; `Application` adds the two application rules;
-# `HarmonicComposition` and `CrossedComposition` add Steedman's generalized
-# composition of degree one to three as rule schemata, and `Composition`
-# takes both. A grammar extends the signatures it uses, restricted to the
-# degrees it wants, and declares its other atoms in a signature extending
-# `Categorial`:
+# Start with `Categorial` to declare the slashes, the chart item, and S.
+# `Application` adds the two application rules. `HarmonicComposition`
+# and `CrossedComposition` give Steedman's rule schemata of degrees one
+# through three, and `Composition` includes both. Extend the signatures
+# with the degrees the grammar uses and declare its remaining atoms in
+# a signature extending `Categorial`.
 #
 #     import std.grammar.ccg as C
 #

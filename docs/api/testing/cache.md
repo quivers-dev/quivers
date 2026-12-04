@@ -1,6 +1,6 @@
 # Content hashes and the pass cache
 
-A test's pass is cached under its own content hash and the content hash of the code it tests;
-neither includes the other.
+A cached pass identifies both the test declaration and the code it exercises. The two content
+hashes are computed separately and both contribute to the key.
 
 ::: quivers.testing.cache

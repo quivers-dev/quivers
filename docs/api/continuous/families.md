@@ -1,11 +1,11 @@
 # Continuous Families
 
-The module gives the families of continuous distributions
-([family registry](../../guides/continuous-families.md#family-registry)), each chosen by the values
-a response can take: a Normal for real values, and other families for positive or bounded
-supports. A [conditional family](../../tutorials/python/03-probabilistic-programs.md#conditional-distribution-families)
-computes its parameters from its input through a learned parameter map, while a fixed call such as
-`Normal(loc=0, scale=1)` has constant parameters.
+The response support determines which entries in the
+[family registry](../../guides/continuous-families.md#family-registry) are suitable.
+A Normal has real support. Other families restrict their values to a positive or bounded
+range. A fixed `Normal(loc=0, scale=1)` uses the same parameters for every input, while a
+[conditional family](../../tutorials/python/03-probabilistic-programs.md#conditional-distribution-families)
+computes them from each input through a learned map.
 
 ::: quivers.continuous.families
 

@@ -2,12 +2,11 @@
 
 ## Overview
 
-A sentence introduces one of two discourse referents, $a$ or $b$.
-The pronoun either resolves to that referent or picks a fixed alternative
-$c$. The QVR program stores the introduced referent in a named state
-instance. Two choice instances weight the readings with separate logits.
-The handler for the store runs inside the two choices, so each lexical
-reading supplies its own value to the pronoun.
+A sentence introduces referent $a$ or $b$, and a subsequent pronoun can
+resolve to that referent or to a fixed alternative $c$. The program stores
+the introduced referent in a named state instance. Each choice instance has
+its own logit for the readings. The store's handler is inside those two
+choices, so the pronoun reads the referent for the current lexical reading.
 
 ## QVR source
 

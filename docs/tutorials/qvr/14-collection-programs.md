@@ -1,6 +1,15 @@
 # 14. Exact Bayes with finite collection expressions
 
-When a parameter takes finitely many values, its posterior can be computed exactly by enumeration: weight each value by its prior and the likelihood of the data, and normalize. Compute the posterior of a mean $\theta \in \{-1, 0, 1\}$, under a uniform prior, from four Normal observations with known scale. Write the computation with QVR's collection expressions: `traverse`, which applies a computation to every element of a collection, `map`, which applies a pure function, and `logsumexp_over`, which reduces in log space. The set of three points is the whole parameter space of this model, so the result is exact. Using the same points to approximate a continuous parameter would be a different claim.
+Suppose four Normal observations have known scale and a mean
+$\theta \in \{-1, 0, 1\}$ with uniform prior. To compute the exact
+posterior, evaluate the likelihood and prior at each point and
+normalize the resulting weights. The three points exhaust the
+parameter space.
+
+In QVR, `traverse` evaluates a computation at each element, `map`
+applies a pure function, and `logsumexp_over` gives the log normalizing
+constant. The same grid could approximate a continuous model, but
+the exactness here comes from the finite parameter space.
 
 ## 1. Score one observation
 

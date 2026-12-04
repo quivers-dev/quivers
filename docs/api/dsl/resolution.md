@@ -1,10 +1,9 @@
 # Resolution
 
-The compiler mixin that [resolves](../../semantics/types-and-spaces.md#6-resolution-in-code) a QVR
-`ObjectExpr` to a runtime `SetObject` or `ContinuousSpace`. One walk handles both, so a
-[product](../../guides/core.md#productset-and-coproductset) that mixes the two, such as
-`Real 3 * Token`, resolves to one `ProductSpace` that keeps the finite index apart from the real
-component.
+The compiler resolves an `ObjectExpr` to a runtime `SetObject` or `ContinuousSpace` in
+[one traversal](../../semantics/types-and-spaces.md#6-resolution-in-code). A mixed
+[product](../../guides/core.md#productset-and-coproductset) such as `Real 3 * Token` becomes a
+`ProductSpace` whose real component and finite index stay distinct.
 
 !!! note "Internal module"
     This module is an implementation detail of the compiler and its

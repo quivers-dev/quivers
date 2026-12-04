@@ -2,12 +2,13 @@
 
 ## Overview
 
-A lexeme in this example has a present and a past spelling. The corpus
-contains the word tokens `ta`, `ka`, `ta`. A token identifies one spelling
-in its lexeme's paradigm, and repeated tokens in the same slot share that
-spelling. The same spelling can occur in different slots or in paradigms of
-distinct lexemes. We condition on a fixed part of speech and start from a
-proposed assignment of tokens to lexemes and slots. [Dreyer and Eisner (2011), §§2, 6.9 and 7.1](https://www.cs.jhu.edu/~jason/papers/dreyer%2Beisner.emnlp11.pdf).
+The three observed tokens, `ta`, `ka`, and `ta`, may belong to different
+lexemes or to different slots of one lexeme. A slot has one spelling, so all
+tokens assigned to the same slot share it. Spellings can coincide both
+between the two slots, present and past, and between lexemes. The example
+conditions on a fixed part of speech and begins with a proposed assignment
+of tokens to lexemes and slots.
+[Dreyer and Eisner (2011), §§2, 6.9 and 7.1](https://www.cs.jhu.edu/~jason/papers/dreyer%2Beisner.emnlp11.pdf).
 
 ## QVR source
 

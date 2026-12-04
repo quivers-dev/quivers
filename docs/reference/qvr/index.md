@@ -1,11 +1,12 @@
 # QVR language reference
 
-QVR is the modeling language of quivers, written in `.qvr` files, which the compiler parses,
-checks, elaborates to QIEC, and then runs, fits, or transpiles. The *Quivers Indexed Effect Core*
-(QIEC) is the typed core language that every executable QVR declaration elaborates to. It has
-indexed families, effect rows, and handlers, and both the [reference machine](../../developer/qiec.md#reference-evaluator), the
-library's interpreter for QIEC, and the transpilers read it. Its checker, serialization, and runtime interface are specified in the
-[QIEC developer note](../../developer/qiec.md).
+The compiler parses and checks a `.qvr` file before executing, fitting, or transpiling its
+declarations. Every executable declaration elaborates to the *Quivers Indexed Effect Core*
+(QIEC), which represents indexed families, effect rows, and handlers. The
+[reference machine](../../developer/qiec.md#reference-evaluator) interprets QIEC directly,
+and the transpilers read it when lowering a program to a target. The
+[QIEC developer note](../../developer/qiec.md) defines its checker, serialization, and
+runtime interface.
 
 A *computation* is a typed procedure that returns a value and may perform
 [effects](https://en.wikipedia.org/wiki/Effect_system): requests, such as drawing a random value,

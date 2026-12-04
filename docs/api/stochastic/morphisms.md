@@ -1,12 +1,14 @@
 # Stochastic Morphisms
 
-A `StochasticMorphism` is a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) between
-finite sets, stored as a [stochastic matrix](https://en.wikipedia.org/wiki/Stochastic_matrix) whose
-rows are output distributions: nonnegative entries, each row summing to one
+A `StochasticMorphism` stores a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel)
+between finite sets as a [stochastic matrix](https://en.wikipedia.org/wiki/Stochastic_matrix).
+The row for an input is a distribution on outputs, with nonnegative entries that sum to one
 ([FinStoch](../../guides/stochastic.md#the-finstoch-category)) [@fritz2020synthetic].
-[Composition](../../tutorials/python/02-stochastic-relations.md#composition-of-markov-kernels)
-averages the next transition over the intermediate values and gives the distribution of the output
-given the initial input. `stochastic(domain, codomain)` builds a learnable one whose rows are a softmax of free parameters.
+When two such kernels
+[compose](../../tutorials/python/02-stochastic-relations.md#composition-of-markov-kernels),
+the intermediate distribution weights the rows of the second kernel. To learn
+the rows directly, construct a morphism with `stochastic(domain, codomain)`,
+which applies softmax to free parameters.
 
 ::: quivers.stochastic.morphisms
 

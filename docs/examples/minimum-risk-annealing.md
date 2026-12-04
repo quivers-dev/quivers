@@ -2,8 +2,9 @@
 
 ## Overview
 
-A latent alignment path $p$ has a log score $s_\theta(p)$ and an
-additive loss $C(p)$. At inverse temperature $\gamma$, the risk is
+Let $s_\theta(p)$ be the log score of an alignment path $p$ and $C(p)$ its
+additive loss. The inverse temperature $\gamma$ determines how much the path
+scores vary in the distribution used to compute expected risk.
 
 $$
 R_\gamma(\theta)

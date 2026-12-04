@@ -1,12 +1,14 @@
 # Monoidal Structures
 
-A [monoidal structure](https://ncatlab.org/nlab/show/monoidal+category) combines objects and morphisms
-side by side [@maclane1998categories]. The cartesian product pairs values, and the [coproduct](https://ncatlab.org/nlab/show/coproduct) selects
-a tagged alternative. [Associators regroup nested combinations and braidings exchange their order](../../guides/categorical.md#monoidal-structures).
-These operations arrange inputs and outputs, and the chosen `Algebra` separately fixes how their
-weights combine. The module gives the `MonoidalStructure` interface with the instances
-`CartesianProductMonoidal` and `CoproductMonoidal`. On weighted relations the Cartesian product is
-a symmetric monoidal product, not a categorical product.
+The cartesian product pairs values and the [coproduct](https://ncatlab.org/nlab/show/coproduct)
+selects a tagged alternative. Each is a
+[monoidal structure](https://ncatlab.org/nlab/show/monoidal+category) for putting objects and
+morphisms side by side [@maclane1998categories].
+[Associators regroup the resulting objects and braidings exchange their order](../../guides/categorical.md#monoidal-structures).
+An `Algebra` fixes how the weights combine in a weighted relation. The `MonoidalStructure`
+instances are `CartesianProductMonoidal` and `CoproductMonoidal`. In weighted relations, the
+cartesian product gives a symmetric monoidal product. A categorical product would have to meet
+the projection universal property.
 
 ::: quivers.categorical.monoidal
     options:

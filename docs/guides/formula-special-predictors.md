@@ -1,23 +1,19 @@
 # Structured predictor terms
 
-A penalized smooth has coupled coefficient coordinates. Its penalty identifies
-which directions receive Gaussian regularization and which require ordinary
-population priors. QVR retains the penalized directions as a
-[`GaussianDesignTerm`](../api/formulas/formula.md), separately from
-[`FixedColumn`](../api/formulas/formula.md) values, and emits them through the
-existing formula compiler, inference methods, and prediction evaluator.
+The penalty of a smooth separates directions that receive Gaussian regularization from
+directions that require ordinary population priors. The formula compiler records the penalized
+directions in a [`GaussianDesignTerm`](../api/formulas/formula.md) and stores the unpenalized
+directions as [`FixedColumn`](../api/formulas/formula.md) values. Both enter the same inference
+and prediction paths as other formula terms.
 
 ## Smooth terms
 
-`s()` and `t2()` follow brms, which takes them from mgcv
-[@burkner2017brms; @wood2017generalized]. brms constructs each smooth with
-mgcv's `smoothCon`, absorbs the sum-to-zero
-[identifiability](https://en.wikipedia.org/wiki/Identifiability) constraint,
-reparameterizes the penalty to a diagonal, and splits the basis into
-unpenalized columns and penalized columns, as in mgcv's mixed-model
-representation [@wood2017generalized; @pedersen2019hierarchical]. QVR ports
-that pipeline in NumPy. Its design matrices equal the `Xs` and `Zs` matrices
-that brms passes to Stan, column by column up to sign.
+The `s()` and `t2()` basis constructions follow mgcv through the brms interface
+[@burkner2017brms; @wood2017generalized]. In brms, `smoothCon` absorbs the sum-to-zero
+[constraint](https://en.wikipedia.org/wiki/Identifiability), then the penalty is diagonalized
+and the basis is split into penalized and unpenalized columns
+[@wood2017generalized; @pedersen2019hierarchical]. QVR implements these operations in NumPy. Its
+columns agree, up to sign, with the `Xs` and `Zs` sent by brms to Stan.
 
 <!-- python: run -->
 ```python
@@ -77,13 +73,12 @@ on.
 | `sos` | spline on the sphere over latitude and longitude | 50 | constants, and for `m = -1` also the three coordinates of the embedded sphere |
 | `fs` | one smooth per level of a factor, thin-plate unless `xt` names another base | as the base | none: every null column is penalized |
 
-`k` sets the basis dimension and `m` the penalty order with mgcv's meaning,
-including `m = c(m1, m2)` for `ps` and `bs` and `m = c(m, 0)` for a
-thin-plate spline without its null space. `fx = TRUE` keeps the basis as
-unpenalized population columns. A thin-plate smooth over more than 2000
-unique covariate combinations is refused, because mgcv then subsamples knots
-with R's random number generator. Give `knots` for such a term, or use
-`bs = 'cr'` or `bs = 'ps'`.
+Set `k` for the basis dimension and `m` for the penalty order, using mgcv's conventions. For
+`ps` or `bs`, pass both orders as `m = c(m1, m2)`. For a thin-plate spline, `m = c(m, 0)` omits
+its null space. With `fx = TRUE` the basis columns remain unpenalized population predictors. If
+the thin-plate smooth has more than 2000 distinct covariate combinations, provide `knots` or
+choose `bs = 'cr'` or `bs = 'ps'`. The default mgcv construction for that case subsamples knots
+using R's random number generator, so QVR rejects the unspecialized term.
 
 `s(x, bs = 'gp')` is mgcv's Gaussian process smooth
 [@kammann2003geoadditive; @wood2017generalized], a spline with a fixed
@@ -789,10 +784,7 @@ Nothing is refitted. Fresh rows of a factor `by` must use training levels.
 1. For `iso = FALSE` with a Matérn kernel, brms's approximation uses the
    density above with per-covariate length scales, while its exact GP
    multiplies one-dimensional kernels. QVR follows brms in both.
-2. For a factor `by`, brms's R function `predictor_gp` assigns each sub-GP's
-   values to its rows rather than adding them, so with `cmc = FALSE` its
-   predictions keep only the last contrast on rows that several contrasts
-   share. QVR adds every sub-GP, as brms's Stan model does when fitting.
+2. For a factor `by`, brms's R function `predictor_gp` overwrites the previous sub-GP values on each row it visits. With `cmc = FALSE`, a row shared by several contrasts thus retains only the last one. QVR sums the sub-GPs, matching the brms Stan fit.
 3. brms's prediction methods accept a larger nugget `nug` for new inputs.
    QVR uses brms's default $10^{-8}$ and has no such argument.
 4. A matrix factorization reads every entry of its matrix at once, which the

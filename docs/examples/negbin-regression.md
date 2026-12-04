@@ -2,13 +2,13 @@
 
 ## Overview
 
-A multi-output [negative-binomial](https://en.wikipedia.org/wiki/Negative_binomial_distribution)
-regression in the NB2 form: each output has its own intercept, slope, and
-dispersion, the log link sets the count mean `mu = exp(eta)`, and the
-dispersion `phi` sets the variance `mu + mu**2 / phi`. As `phi` grows the
-variance approaches `mu` and the model approaches
-[Poisson regression](../tutorials/qvr/02-glms.md#poisson-regression). A
-small `phi` allows counts far more variable than a Poisson with the same mean. [@cameron1986econometric]
+The NB2 form of [negative-binomial](https://en.wikipedia.org/wiki/Negative_binomial_distribution)
+regression lets the variance exceed the mean [@cameron1986econometric].
+Each output has a separate intercept, slope, and dispersion. The log link
+sets `mu = exp(eta)`, and the dispersion `phi` gives variance
+`mu + mu**2 / phi`. Small `phi` increases variability at a fixed mean.
+As `phi` increases, the variance approaches `mu` and the model tends to
+[Poisson regression](../tutorials/qvr/02-glms.md#poisson-regression).
 
 ## QVR source
 

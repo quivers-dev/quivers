@@ -2,12 +2,12 @@
 
 ## Overview
 
-A language model may assign high surprisal to a sentence because the sentence
-expresses more information, or because the model predicts that language less
-well. Mielke et al.'s multiplicative mixed-effects regression uses aligned texts
-to estimate these sources separately. We implement their heteroscedastic
-Model 2 with explicit priors and a small partially aligned dataset.
-[Mielke et al. (2019), §3](https://aclanthology.org/P19-1491/)
+On a sentence with high surprisal, a language model may be responding to
+the amount of information expressed or to the difficulty it has predicting
+that language. Mielke et al.'s multiplicative mixed-effects regression
+uses aligned texts to estimate the two sources separately. The example
+implements their heteroscedastic Model 2 with priors and a small partially
+aligned dataset. [Mielke et al. (2019), §3](https://aclanthology.org/P19-1491/)
 
 ## QVR source
 

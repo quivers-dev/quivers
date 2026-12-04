@@ -1,12 +1,13 @@
 # Composition rules
 
-A *composition rule* is the library's name for a pair of operations, a binary product $\otimes$
-and a reduction $\bigoplus$, that `>>` uses to compose finite weighted morphisms by the matrix
-product of [Setting §2](setting.md#2-v-enriched-relations). Every [`Algebra`](algebras.md) is a
-composition rule, and so are rules that claim fewer laws. A rule's *level* states which laws it
-claims, and the compiler allows an operation only at a level whose laws it needs. The same
-operations also evaluate einsum contractions of several inputs and, through morphism transformations,
-convert a morphism from one rule to another.
+A *composition rule* gives `>>` the binary product $\otimes$ and reduction $\bigoplus$
+for the matrix product in [Setting §2](setting.md#2-v-enriched-relations). Every
+[`Algebra`](algebras.md) is a composition rule. A rule's *level* records which
+laws it claims, and the compiler checks that level against the laws an operation
+needs.
+
+The same pair of operations governs einsum contractions with several operands.
+Morphism transformations can convert the resulting weights from one rule to another.
 
 ## 1. Levels
 
@@ -159,11 +160,10 @@ $$
 where $c$ ranges over assignments of an index to each reduced letter, and $(y, c)|_{\mathrm{spec}_i}$
 is the index of $T_i$ read off the output index $y$ and the assignment $c$. How the runtime
 evaluates the formula depends on the laws the rule establishes, read from its law claims
-([`elimination`](../api/core/elimination.md)). A rule that establishes the laws of a commutative
-semiring is contracted by variable elimination: one reduced letter at a time, only the inputs that
-contain it are multiplied over their letters (the letter's *bag*) and the letter is summed away, so
-the largest tensor formed is the largest bag of the chosen order rather than the product of all
-extents. For any other rule the runtime evaluates the formula as written: it broadcasts each input
+([`elimination`](../api/core/elimination.md)). When the rule establishes the laws of a commutative
+semiring, the runtime eliminates reduced letters one at a time. For each letter it multiplies
+only the inputs that contain it over their joint letters, called the letter's *bag*, then sums
+out the letter. Thus the chosen order's largest bag bounds the largest intermediate tensor. For any other rule the runtime evaluates the formula as written: it broadcasts each input
 to all of $\mathcal L$, folds the inputs from left to right with $\otimes$, reduces the letters of
 $\mathcal L_c$ with $\bigoplus$, and permutes the remaining axes into the order of the output. For
 such a rule the result can depend on this order of the inputs.
@@ -206,9 +206,9 @@ $$
 \llbracket t_1 \mathbin{>\!>\!>} t_2 \rrbracket(f) = \llbracket t_2 \rrbracket\bigl(\llbracket t_1 \rrbracket(f)\bigr).
 $$
 
-This is composition of functions, so `>>>` is associative. The library stores a chain as one
-flat `TransSeq` and applies its steps in order. A mismatch between the target of one step and the
-source of the next, compared as rule instances, raises an error before any tensor is computed.
+Function composition makes `>>>` associative. A flat `TransSeq` stores its steps
+in application order. Before computing a tensor, the library checks that each step's
+target and the next step's source are the same rule instance.
 
 ### 5.2 Constructors
 

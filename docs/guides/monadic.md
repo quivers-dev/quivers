@@ -1,12 +1,10 @@
 # Monads & Comonads
 
-A function can return more than a bare value: several alternatives, a random outcome,
-or a value together with updated state. A [monad](https://ncatlab.org/nlab/show/monad)
-packages one such kind of result with the operations needed to build and sequence
-computations that return it, and a [comonad](https://ncatlab.org/nlab/show/comonad)
-packages values that carry a context to be consumed
-[@moggi1991notions; @wadler1992essence]. `quivers.monadic` implements both over the
-finite morphisms of [Morphisms](morphisms.md).
+A [monad](https://ncatlab.org/nlab/show/monad) defines how to sequence computations
+whose results may include alternatives, randomness, or an updated state. A
+[comonad](https://ncatlab.org/nlab/show/comonad) describes how to use a value in its
+context [@moggi1991notions; @wadler1992essence]. `quivers.monadic` implements both
+over the finite morphisms defined in [Morphisms](morphisms.md).
 
 ## Monads
 
@@ -70,16 +68,19 @@ h = kleisli.compose(f, g)       # X ⇝ Z
 
 ## Fuzzy Powerset Monad
 
-On sets, the $\mathcal V$-valued powerset monad sends $X$ to the set $\mathcal V^X$ of
-functions from $X$ to $\mathcal V$, read as fuzzy subsets of $X$. A Kleisli arrow
-$X \to \mathcal V^Y$ is then a $\mathcal V$-valued relation, and the Kleisli category is the
-category $\mathcal V$-$\mathbf{Rel}$ of these relations under the matrix product
-[@hofmann2014monoidal]. The monad laws need that product to be associative and unital, so
-$\mathcal V$ must be a [semiring](https://en.wikipedia.org/wiki/Semiring), and reading a fuzzy subset as the join of its points needs
-$\bigoplus$ to be idempotent. `FuzzyPowersetMonad(algebra)` thus takes an `IdempotentSemiring`,
-such as `BOOLEAN` (the ordinary powerset monad, whose Kleisli category is $\mathbf{Rel}$),
-`GODEL`, or `TROPICAL`, and raises `TypeError` for any other `Algebra`, `PRODUCT_FUZZY`
-included. It works directly with the matrices:
+The $\mathcal V$-valued powerset monad sends a set $X$ to $\mathcal V^X$,
+the functions from $X$ to $\mathcal V$ interpreted as fuzzy subsets. A
+Kleisli arrow $X \to \mathcal V^Y$ is a $\mathcal V$-valued relation. These
+arrows form $\mathcal V$-$\mathbf{Rel}$ with matrix product as composition
+[@hofmann2014monoidal].
+
+The associative unital product needed for the monad laws requires a
+[semiring](https://en.wikipedia.org/wiki/Semiring). Interpreting a fuzzy
+subset as the join of its points further requires idempotent $\bigoplus$.
+`FuzzyPowersetMonad(algebra)` accepts an `IdempotentSemiring` such as
+`BOOLEAN`, `GODEL`, or `TROPICAL`. With `BOOLEAN` it is the ordinary
+powerset monad and gives $\mathbf{Rel}$. Any other `Algebra`, including
+`PRODUCT_FUZZY`, raises `TypeError`. The implementation operates on matrices.
 
 - `fmap_obj(X)` returns `X`, the object that indexes the membership values;
 - `fmap(f)` returns `f`;
@@ -140,13 +141,16 @@ cokleisli = CoKleisliCategory(comonad)
 
 ## Environment Comonad {#cofree-comonad}
 
-`CofreeComonad(store=S, algebra=V)` is the environment comonad $W(A) = A \times S$
-described above: `counit` is the projection $(a, s) \mapsto a$, `comultiply` is
-$(a, s) \mapsto ((a, s), s)$, and $W(f) = f \times \mathrm{id}_S$. It is the cofree comonad on
-the constant functor at $S$, and not the store comonad $W(A) = S \times A^S$. Since only the
-environment is copied and every morphism acts on it as the identity, the counit and the
-comultiplication are natural for every $\mathcal V$-valued morphism, and the comonad laws hold.
-The constructor requires a `Semiring`, so that the coKleisli composite is associative.
+`CofreeComonad(store=S, algebra=V)` implements the environment comonad
+$W(A) = A \times S$, cofree on the constant functor at $S$. Its `counit`
+projects $(a, s) \mapsto a$, its `comultiply` maps
+$(a, s) \mapsto ((a, s), s)$, and $W(f) = f \times \mathrm{id}_S$.
+The store comonad $W(A) = S \times A^S$ is a separate construction.
+
+Each morphism leaves the environment fixed. Since comultiplication
+copies only that environment, it and the counit are natural for
+$\mathcal V$-valued morphisms, and the comonad laws hold. The constructor
+requires a `Semiring` for associativity of the coKleisli composite.
 
 ```python
 from quivers.monadic.comonads import CofreeComonad

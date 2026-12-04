@@ -1,17 +1,17 @@
 # Variational Guides
 
-A [variational guide](https://pyro.ai/examples/svi_part_i.html#Guide) is a family of distributions
-over the unobserved sites whose parameters
-[optimization adjusts](../../tutorials/python/05-variational-inference.md#building-a-model) to
-approximate the posterior [@pyroSVI; @blei2017variational; @hoffman2013svi]. The guides live in
-submodules of `quivers.inference.guides` and share the `Guide` abstract base class and the
-`LatentRegistry`. They are `AutoNormalGuide`, `AutoDeltaGuide`, `AutoMultivariateNormalGuide`,
-`AutoLowRankMultivariateNormalGuide`, `AutoLaplaceApproximation`, `AutoNormalizingFlow`,
-`AutoIAFGuide`, `AutoNeuralSplineGuide`, `AutoMixtureGuide`, `AutoGuideList`, `AutoStructured`, and
-`AmortizedGuide`, which runs [declared encoders](../../guides/inference-svi.md#amortizedguide) on
-the data. [Independent Normal guides](../../guides/inference-svi.md#guides-variational-families)
-represent marginal locations and scales, and covariance and flow guides also represent
-dependence.
+A [variational guide](https://pyro.ai/examples/svi_part_i.html#Guide) specifies a family of
+distributions over the model's unobserved sites [@pyroSVI; @blei2017variational; @hoffman2013svi].
+[Fitting the guide](../../tutorials/python/05-variational-inference.md#building-a-model) adjusts
+the family's parameters to approximate the posterior. An
+[independent Normal guide](../../guides/inference-svi.md#guides-variational-families) represents
+marginal locations and scales. The covariance and flow guides can also represent dependence, and
+`AmortizedGuide` applies [declared encoders](../../guides/inference-svi.md#amortizedguide) to
+the data. The implementations in `quivers.inference.guides` share the `Guide` interface and
+`LatentRegistry`. Their classes are `AutoNormalGuide`, `AutoDeltaGuide`,
+`AutoMultivariateNormalGuide`, `AutoLowRankMultivariateNormalGuide`, `AutoLaplaceApproximation`,
+`AutoNormalizingFlow`, `AutoIAFGuide`, `AutoNeuralSplineGuide`, `AutoMixtureGuide`,
+`AutoGuideList`, `AutoStructured`, and `AmortizedGuide`.
 
 `quivers.inference` re-exports every guide, and `quivers.inference.guides`
 adds the short names that Pyro uses (`AutoNormal`, `AutoMultivariateNormal`,

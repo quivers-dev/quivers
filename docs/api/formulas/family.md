@@ -1,14 +1,18 @@
 # `quivers.formulas.family`
 
-A [response family](../../guides/analysis-data-and-formulas.md#family-registry) is the distribution of
-the observations, and its [link function](https://en.wikipedia.org/wiki/Generalized_linear_model)
-connects the linear predictor to a parameter of that distribution [@nelder1972glm]. In
-[Bernoulli regression](../../tutorials/qvr/02-glms.md), the inverse logit maps an unconstrained
-predictor to a probability. The module gives `Family`, `Link`, `AuxParam`, `OrdinalSpec`, and `ResponseSpec`, and the `families`
-and `links` registries. `Family.with_links(mu="probit")` selects a location link,
-while `Family.with_links(sigma="softplus")` changes a distributional scale link;
+The [response family](../../guides/analysis-data-and-formulas.md#family-registry)
+fixes the distribution of the observations. Its
+[link function](https://en.wikipedia.org/wiki/Generalized_linear_model)
+determines how a predictor relates to one parameter [@nelder1972glm]. In
+[Bernoulli regression](../../tutorials/qvr/02-glms.md), for instance, the
+inverse logit maps a real predictor to a probability.
+
+The module defines `Family`, `Link`, `AuxParam`, `OrdinalSpec`, and `ResponseSpec`
+and the `families` and `links` registries. Use
+`Family.with_links(mu="probit")` to change the location link or
+`Family.with_links(sigma="softplus")` to change the scale link. See
 [link selection](../../guides/analysis-data-and-formulas.md#distributional-regression-and-link-selection)
-gives the supported names and parameterizations.
+for the accepted names and parameterizations.
 
 `squareplus` gives the positive inverse link
 `(eta + sqrt(eta**2 + 4)) / 2`; `softit` gives the probability inverse

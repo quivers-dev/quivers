@@ -1,13 +1,14 @@
 # BUGS
 
-A BUGS model declares a directed graphical model: stochastic nodes, written `x ~ d<family>(args)`, and
-deterministic nodes, written `x <- expr`, over which the joint distribution factors as a product of each
-node's density given its parents [@lunn2009bugs; @lunn2012bugs]. Whether a node is observed depends on the
-data given with the model, so the same `~` statement introduces a latent variable or scores an observed one.
-BUGS is a first-order language in the sense of van de Meent and coauthors, with a fixed finite graph of
-random variables [@vandemeent2018introduction]. The shared test probe compiles and evaluates the emitted
-BUGS syntax with JAGS through `pyjags`, so it tests the subset of BUGS that JAGS also accepts
-([Transpilation correctness](index.md)).
+A BUGS model factors its joint distribution over the nodes of a directed
+graph. The stochastic nodes are written `x ~ d<family>(args)`, and the
+deterministic nodes `x <- expr` [@lunn2009bugs; @lunn2012bugs]. The data determine
+whether each stochastic node is latent or observed. Since the graph of random
+variables is finite and fixed, BUGS is first-order in the sense of van de Meent
+and coauthors [@vandemeent2018introduction].
+
+The shared [density probe](index.md) runs the emitted BUGS syntax through
+`pyjags`. Its results cover the subset that JAGS accepts.
 
 ## Change of variables
 

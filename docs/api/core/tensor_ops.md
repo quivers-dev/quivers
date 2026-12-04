@@ -1,9 +1,10 @@
 # Tensor Operations
 
-These functions apply fuzzy reductions to tensors along given axes. Noisy-OR combines independent
-probabilities $p_i$ as $1 - \prod_i (1 - p_i)$ [@pearl1988probabilistic], so 0.2 and 0.3 combine to
-0.44 where a sum gives 0.5. The module gives noisy-OR contraction and reduction, noisy-AND
-reduction, and componentwise lifting of tensors. Composition under the default `Algebra`, the
-product t-norm with noisy-OR, matches `noisy_or_contract`.
+For independent probabilities $p_i$, noisy-OR computes
+$1 - \prod_i (1 - p_i)$ [@pearl1988probabilistic]. For instance, probabilities
+0.2 and 0.3 yield 0.44, since both events can occur. The tensor operations here
+contract and reduce along chosen axes with noisy-OR, reduce with noisy-AND,
+or lift functions componentwise. `noisy_or_contract` gives composition under
+the default `Algebra`, which pairs the product t-norm with noisy-OR.
 
 ::: quivers.core.tensor_ops

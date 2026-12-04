@@ -1,10 +1,10 @@
 # Experiments
 
-An *experiment* binds a program to its data, the values it holds fixed, its inference
-configuration, its seed, and its sweeps. It is a checked declaration of the module, not a shell
-command, so every run it describes has a content hash, and every number it produces traces to the
-exact program, data, and configuration behind it. The hashing, caching, and provenance rules are
-stated in [Experiments](../../semantics/experiments.md).
+An *experiment* records the program, data, fixed values, inference configuration, seed, and
+sweeps for a run. The module checker verifies the declaration. A content hash identifies each
+run described by the experiment, so its results can be traced to the program, inputs, and
+configuration that produced them. [Experiments](../../semantics/experiments.md) defines the
+hashing, caching, and provenance rules.
 
 ## Form
 

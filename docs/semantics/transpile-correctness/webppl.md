@@ -1,12 +1,13 @@
 # WebPPL
 
-WebPPL is a probabilistic programming language with the syntax of a subset of JavaScript
-[@goodman2014design]. Its compiler rewrites a program into
-[continuation-passing style](https://en.wikipedia.org/wiki/Continuation-passing_style), in which each
-computation takes the rest of the computation, its *continuation*, as an argument, so that inference
-algorithms can control what happens after each random choice. Continuation-passing style is how WebPPL is
-implemented, not its semantics: a program's joint log density is the sum of the log densities of the choices
-of an execution ([Transpilation correctness](index.md)).
+WebPPL extends a subset of JavaScript with probabilistic operations
+[@goodman2014design]. Its compiler uses
+[continuation-passing style](https://en.wikipedia.org/wiki/Continuation-passing_style),
+where a computation takes the rest of the computation as an argument. An inference
+algorithm can thus control when execution resumes after a random choice.
+
+The [density comparison](index.md) concerns the execution's joint log density,
+which sums the log densities of the choices.
 
 ## How the test evaluates a log density
 

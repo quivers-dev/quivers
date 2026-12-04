@@ -2,9 +2,10 @@
 
 # `std.syntax.typed_lambda.named`
 
-Author closed intrinsically typed lambda terms with named binders.
-A declaration splice resolves binders to the typed term constructors
-declared by the caller. The generated declaration is checked normally.
+Write closed, intrinsically typed lambda terms using binder names.
+A declaration splice resolves each name and builds terms with the
+caller's typed constructors. The checker then verifies the resulting
+declaration.
 
 The examples on this page run in this module, which opens `std.syntax.typed_lambda.named`:
 

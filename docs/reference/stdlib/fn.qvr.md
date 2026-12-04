@@ -2,16 +2,14 @@
 
 # `std.fn`
 
-Functions as values: identity, constants, composition, and the
-combinators that build one function from others.
+Identity, constant functions, composition, and function combinators.
 
-A combinator that returns a function returns a pure one: the function it
-builds captures its arguments and performs nothing. A combinator that
-applies a function it is given (`apply`, `apply2`, `iterate`) performs
-whatever that function performs, through an open effect row. Every
-function value here is eliminated before a program reaches a backend: a
-function known at its call is specialized into the callee, so each
-transpile target sees first-order code.
+Constructing a function with one of these combinators is pure. The
+resulting function captures the arguments it needs. Calling `apply`,
+`apply2`, or `iterate` can then perform the effects of its function
+argument, which appear in an open row. Specialization replaces a known
+function argument in the callee before a transpile target receives the
+first-order program.
 
 The examples on this page run in this module, which opens `std.fn`:
 

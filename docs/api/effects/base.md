@@ -1,12 +1,11 @@
 # Handler base
 
-An `EffectHandler` describes a handler of a program's `random` or `score` instance
-[@plotkin2009handlers; @bauer2015programming]. Entering it as a context manager pushes it on a
-thread-local handler stack, and a run installs every handler on the stack around the program, so
-that each [sample request](../../guides/inference-foundations.md#trace-and-sample-sites) passes
-through the active handlers before it receives a value. The module gives the handler stack, the
-run context, and the installation record. Conditioning,
-[tracing](../../tutorials/python/05-variational-inference.md#tracing-the-model), and the other common
-behaviors are concrete [handlers](handlers.md).
+Opening an `EffectHandler` as a context manager puts it on the thread-local stack for the
+program's `random` or `score` instance [@plotkin2009handlers; @bauer2015programming]. Before a
+[sample request](../../guides/inference-foundations.md#trace-and-sample-sites) receives a value,
+it passes through the handlers installed for the run. The module defines the stack, run context,
+and installation record. The concrete [handlers](handlers.md) implement conditioning,
+[tracing](../../tutorials/python/05-variational-inference.md#tracing-the-model), and the other
+interpretations.
 
 ::: quivers.effects.base

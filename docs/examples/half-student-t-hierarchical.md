@@ -2,9 +2,14 @@
 
 ## Overview
 
-A two-level Bayesian linear regression with heavy-tailed [half-Student-t](https://en.wikipedia.org/wiki/Folded-t_and_half-t_distributions) priors on both scale parameters: the residual scale $\sigma$ and the between-group scale $\tau$. Degrees of freedom $\nu$ control the tail weight, and $\nu \to \infty$ recovers the half-Normal. The prior allows substantial between-group variation while regularizing the scale when few groups are observed. [@gelman2006variance]
+Both scale parameters in this two-level Bayesian regression have
+[half-Student-t](https://en.wikipedia.org/wiki/Folded-t_and_half-t_distributions)
+priors [@gelman2006variance]. The priors regularize the residual scale $\sigma$
+and between-group scale $\tau$, while their tails allow substantial variation
+even with few groups. Degrees of freedom $\nu$ determine the tail weight,
+with a half-Normal limit as $\nu \to \infty$.
 
-The Normal distributions below are parameterized by mean and standard deviation. The generative structure is
+The Normal distributions below use their means and standard deviations.
 
 $$
 \begin{aligned}

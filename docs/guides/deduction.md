@@ -1,20 +1,20 @@
 # Weighted Deduction Systems
 
-A [weighted deduction system](https://en.wikipedia.org/wiki/Chart_parser) derives
-weighted facts, called *items*, by applying inference rules to items already derived
-[@shieber1995principles; @goodman1999semiring; @nederhof2003weighted]. In a parser one
-item might say that words 0 through 1 form a noun phrase and another that words 1
-through 3 form a verb phrase, and a rule combines them into a sentence spanning 0
-through 3. A [*chart*](#charts-as-first-class-differentiable-values) stores the items
-derived so far with their accumulated weights, and an *agenda* holds the items still
-to be processed [@eisner2005compiling]. Separating the two keeps what counts as a
-derivation apart from the order in which derivations are found.
+Suppose a parser has one item for a noun phrase spanning words 0 through 1 and another for a
+verb phrase spanning words 1 through 3. Applying a rule gives an item for the sentence spanning
+0 through 3. A [weighted deduction system](https://en.wikipedia.org/wiki/Chart_parser) applies
+such rules to derive new weighted *items* from earlier ones
+[@shieber1995principles; @goodman1999semiring; @nederhof2003weighted]. The
+[*chart*](#charts-as-first-class-differentiable-values) records the items already derived and
+their accumulated weights. The *agenda* records which items remain to be processed
+[@eisner2005compiling]. The rules fix the derivations independently of the order in which the
+agenda finds them.
 
-QVR's `deduction` declaration defines such a system, and one agenda-based engine
-evaluates it. Choosing the agenda gives the usual parsing and search strategies: CKY
-(bottom-up over spans), Earley, Viterbi, A* [@klein2003astar], Knuth's best-first
-algorithm [@knuth1977generalization], semi-naive Datalog evaluation
-[@mcallester2002complexity], and depth-first proof search.
+In QVR, a `deduction` declaration defines the items and rules that the agenda engine evaluates.
+Changing the choice of agenda gives CKY (bottom-up over spans), Earley, Viterbi, or A*
+[@klein2003astar]. The same engine also supports Knuth's best-first algorithm
+[@knuth1977generalization], semi-naive Datalog evaluation [@mcallester2002complexity], and
+depth-first proof search.
 
 ## The framework
 
@@ -59,11 +59,10 @@ reports the pops, matches, sums, products, and chart and queue operations of a r
 and `AgendaResult.applications` lists every rule application as
 `(rule_index, rule_name, antecedents, conclusion)`.
 
-A derivation's weight is the $\otimes$-product of its rule and axiom weights, and the
-weights of different derivations of one item combine with $\oplus$. The same rules
-thus answer different questions under different semirings: Boolean weights ask
-whether any derivation exists, `LogProb` (the log semiring) sums probabilities in log
-space, and `Viterbi` (the max-plus semiring) keeps the best derivation.
+Multiply the rule and axiom weights along a derivation with $\otimes$. Then combine the weights
+of all derivations of the same item with $\oplus$. Changing the semiring changes that reduction.
+Boolean weights report whether a derivation exists. `LogProb` sums probabilities in log space,
+and `Viterbi` keeps the best derivation.
 
 The chart assigns each item the total weight of its derivations, its *inside weight*.
 When the semiring is ordered completely and the rules are monotone, this is the least
@@ -504,18 +503,17 @@ target supports a program that calls a deduction
 
 ## The deduction as a QIEC computation {#the-deduction-as-a-kernel-computation}
 
-A deduction declaration also elaborates to computations of the Quivers Indexed Effect
-Core (QIEC), the typed core language of QVR ([language reference](../reference/qvr/index.md)).
-This is how a `program` calls a deduction and how the reference machine, the
-library's interpreter for QIEC, scores one. The items become a closed family of
-terms. With a lexicon, the rules become a recursive derivation that chooses rules and split points
-through a [`Search`](../developer/qiec.md#qvr-surface) effect and accumulates
-weights through a `Weight[K]` effect, and the entry returns the inside weight of the
-goal in the declared semiring, the number that
+A deduction declaration also elaborates to computations of the Quivers Indexed Effect Core
+(QIEC), the typed core language of QVR ([language reference](../reference/qvr/index.md)). This
+is how a `program` calls a deduction and how the reference machine, the library's interpreter
+for QIEC, scores one. The items become a closed family of terms. With a lexicon, the rules
+become a recursive derivation that chooses rules and split points through a
+[`Search`](../developer/qiec.md#qvr-surface) effect and accumulates weights through a
+`Weight[K]` effect, and the entry returns the inside weight of the goal in the declared
+semiring, the number that
 [`goal_weight`](../api/stochastic/agenda.md#quivers.stochastic.agenda.ChartView.goal_weight)
-reads from the chart for the whole sentence. A program writes
-`let chart = parse(D, sentence)` and scores `chart.goal_weight()`.
-The single-sentence form also accepts a program-local rank-one
+reads from the chart for the whole sentence. A program writes `let chart = parse(D, sentence)`
+and scores `chart.goal_weight()`. The single-sentence form also accepts a program-local rank-one
 `String` tensor. A parse with a plate reads its corpus from program data.
 [`run_deduction`](../api/qiec/program_runtime.md#quivers.qiec.program_runtime.run_deduction)
 runs a deduction alone on the reference machine, and
@@ -523,18 +521,19 @@ runs a deduction alone on the reference machine, and
 builds the axioms of a system without a lexicon. Such a system computes a weighted chart by
 repeatedly adding the axiom weights to rule contributions from the preceding chart; so does a
 lexical system whose derivations no search bounds, with the axioms its lexicon reads off the
-sentence. Beside each weight the chart counts the item's derivations, and it stops when two rounds
-agree in every count, or in every weight, exactly or within `tolerance`. Equal counts mean that no
-derivation is left, so the weight is exact up to rounding. Equal weights prove the same only when
-the arithmetic is exact, as it is for `Boolean` and `Counting`, since a fixed point reached from
-below is the least one; in rounded arithmetic they stop the chart only once a cycle is shown. A `LogProb` or `Viterbi` cycle whose weights stop changing while its derivations
-keep growing has not shown its value, and neither has a stop within `tolerance`. Such a run raises
+sentence. The chart counts each item's derivations as well as accumulating their weights. It
+stops when two rounds have equal counts or when all weights agree exactly or within `tolerance`.
+Equal counts certify that enumeration is complete, so the weights are exact up to rounding.
+Equal weights prove the same only when the arithmetic is exact, as it is for `Boolean` and
+`Counting`, since a fixed point reached from below is the least one; in rounded arithmetic they
+stop the chart only once a cycle is shown. A `LogProb` or `Viterbi` cycle whose weights stop
+changing while its derivations keep growing has not shown its value, and neither has a stop
+within `tolerance`. Such a run raises
 [`ContractNotMet`](../api/qiec/contracts.md#quivers.qiec.contracts.ContractNotMet) by default.
 With `on_failure=FailurePolicy.RETURN_UNESTABLISHED`, `run_deduction` instead returns the last
-iterate as an
-[`Unestablished`](../api/qiec/contracts.md#quivers.qiec.contracts.Unestablished) value,
-whose report names the stop and its residual. A nonconvergent system raises an execution error
-when the caller's `fuel` budget is exhausted.
+iterate as an [`Unestablished`](../api/qiec/contracts.md#quivers.qiec.contracts.Unestablished)
+value, whose report names the stop and its residual. A nonconvergent system raises an execution
+error when the caller's `fuel` budget is exhausted.
 
 ```python
 from quivers.dsl import Compiler
@@ -581,14 +580,12 @@ a deduction or a parser built from rule schemata adds.
 
 ### Rule weights computed from matching fields
 
-On a checked `LogProb` deduction, `#[weight=operation]` supplies the log
-weight of one rule application. The named `define` takes the variables of
-the rule's instantiated telescope in presentation order, which starts with
-their first occurrence in the written premises. Position fields have type
-`Int`. Term fields have the deduction's own nominal item type. The operation
-returns `LogWeight`, has an empty effect row, and takes no static arguments.
-Its reachable calls cannot install a handler, since an empty row can hide
-effects handled inside the operation.
+In a checked `LogProb` deduction, `#[weight=operation]` names the computation of one rule
+application's log weight. The named `define` takes variables from the instantiated rule
+telescope, in order of first occurrence in the written premises. Position fields have type
+`Int`. Term fields have the deduction's own nominal item type. The operation returns
+`LogWeight`, has an empty effect row, and takes no static arguments. Its reachable calls cannot
+install a handler, since an empty row can hide effects handled inside the operation.
 
 <!-- compile: qiec -->
 ```qvr
@@ -731,11 +728,10 @@ unconditional rules.
 
 ### Cyclic inside weights and finite-height proofs
 
-For the one-token sentence `seed`, let $a$ be the lexical mass and $r$
-the rule mass. The unary rule in `Linear` gives $x=a+rx$. The rule in
-`Branching` uses the same item in two premise positions and gives
-$x=a+rx^2$. Each premise independently chooses a proof. The examples share
-the `LogProb` carrier and supply $\log a$ and $\log r$ as learned weights.
+For the one-token sentence `seed`, let $a$ be the lexical mass and $r$ the rule mass. The unary
+rule in `Linear` gives $x=a+rx$. The rule in `Branching` uses the same item in two premise
+positions and gives $x=a+rx^2$. Each premise independently chooses a proof. Both examples run in
+the `LogProb` carrier with learned weights $\log a$ and $\log r$.
 [Checked cyclic deductions](../examples/qiec/checked-cyclic-deduction.qvr)
 
 The checked `run_deduction` entry iterates from zero. With
@@ -797,22 +793,17 @@ rows of zero mass. The final sum uses space proportional to the selected
 rows. On an empty selection, reverse accumulation can also allocate an
 adjoint the size of the input weight vector.
 
-Each rule uses its fixed weight or one learned parameter independent
-of the rule's bindings. The entry refuses nullable axioms, logical forms,
-binding-keyed and inherited rule weights, and left-hand-side production
-normalization. Native execution uses `float64` or `float32` log weights.
-The closure checks that its unary series converges for the supplied
-weights whenever it evaluates a chart with lexical occurrences. It
-distinguishes divergence from a case where the available arithmetic
-cannot establish convergence or evaluate a usable pivot. For positive
-goal mass in the open convergence domain, differentiating the finite
-elimination computes the
-derivative of the least solution in the run's precision. Indeed, for
-$v=b+vU$, the differential is $dv=(db+v\,dU)U^*$. Logarithmic differentiation
-then divides the relevant mass differential by the mass. Structural zero
-cells use the `LogProb` zero-gradient convention. The ordinary `parse`
-and `run_deduction` entries retain their iteration and settlement
-contracts.
+Each rule uses its fixed weight or one learned parameter independent of the rule's bindings. The
+entry refuses nullable axioms, logical forms, binding-keyed and inherited rule weights, and
+left-hand-side production normalization. Native execution uses `float64` or `float32` log
+weights. When evaluating a chart with lexical occurrences, the closure checks convergence of the
+unary series at the given weights. It distinguishes a divergent series from numerical failure to
+establish convergence or evaluate a usable pivot. For positive goal mass in the open convergence
+domain, differentiating the finite elimination computes the derivative of the least solution in
+the run's precision. Indeed, for $v=b+vU$, the differential is $dv=(db+v\,dU)U^*$. Logarithmic
+differentiation then divides the relevant mass differential by the mass. Structural zero cells
+use the `LogProb` zero-gradient convention. The ordinary `parse` and `run_deduction` entries
+retain their iteration and settlement contracts.
 
 `MonotonePolynomial` selects the certified Newton plan for the branching
 rule. For $a,r>0$ and $4ar<1$, the smaller quadratic root is
@@ -861,38 +852,30 @@ computes the same masses as a query on program data. The extent may be a
 program index specialized when the program runs. A computation with a
 data-dependent output length needs a checked extent to feed this query.
 
-These calls use the checked runtime and accept one sentence. The current
-fragment has one lexical span judgment and unit-width lexical entries.
-A rule combines contiguous spans in premise order or preserves the span of
-one premise. In the latter case its two category heads must be fixed, and
-the graph from unary premise heads to conclusion heads must be acyclic.
-The pair of span width and category rank thus grows along each rule edge.
-The rules use unit weights or weights from `normalize=lhs` groups.
-Learned lexical log weights remain
-available. The normalized groups also accept the same labeled probability
-bindings as `parse`, with components in $[0,1]$ and positive total mass in
-each bound group. The fragment excludes category depth bounds, open
-hypotheses, and rule weights computed from bindings. A ground rule can
-also supply an ordered interval, including an empty span. For instance,
-`rule left_boundary : |- span(0, 0, E, empty)` supplies an empty span at
-the first token boundary. A zero-premise rule's endpoints are natural
-number literals and its conclusion is ground. The checker computes which
-category heads may derive empty spans. A premise can preserve the
-conclusion's width when the other
-premises are empty. The checker requires an acyclic graph of fixed
-category heads for all such transitions, including transitions from
-rules with several premises.
-Lexical categories and forms must inhabit the vocabulary of the deduction's
-closed rule presentation. The query supports derivatives on fixed positive
-support, with zero masses omitted from its output. When every span is
-positive, a derivation for $n > 0$ tokens has at most $(2n - 1)(h + 1)$
-nodes, where $h$ is the longest unary path. With nullable heads, $h$ instead
-bounds every chain of equal-width transitions. A zero-width subtree has
-at most $1+a+\cdots+a^h$ nodes for maximum rule arity $a$. A positive-width
-derivation retains the bound on its positive-width nodes, with at most
-$a$ zero-width subtrees attached to each. These bounds also account for
-an empty input. The runtime uses them to check whether finite log weights
-leave room for their sum and normalization in the run's number type.
+These calls use the checked runtime and accept one sentence. The current fragment has one
+lexical span judgment and unit-width lexical entries. A rule combines contiguous spans in
+premise order or preserves the span of one premise. In the latter case its two category heads
+must be fixed, and the graph from unary premise heads to conclusion heads must be acyclic. The
+pair of span width and category rank thus grows along each rule edge. The rules use unit weights
+or weights from `normalize=lhs` groups. Learned lexical log weights remain available. The
+normalized groups also accept the same labeled probability bindings as `parse`, with components
+in $[0,1]$ and positive total mass in each bound group. The fragment excludes category depth
+bounds, open hypotheses, and rule weights computed from bindings. A ground rule may derive an
+ordered interval of width zero or greater. For instance,
+`rule left_boundary : |- span(0, 0, E, empty)` derives the empty span at the first token
+boundary. For a zero-premise rule, write both endpoints as natural number literals and use a
+ground conclusion. The checker computes which category heads may derive empty spans. A premise
+can preserve the conclusion's width when the other premises are empty. The checker requires an
+acyclic graph of fixed category heads for all such transitions, including transitions from rules
+with several premises. Lexical categories and forms must inhabit the vocabulary of the
+deduction's closed rule presentation. The query supports derivatives on fixed positive support,
+with zero masses omitted from its output. When every span is positive, a derivation for $n > 0$
+tokens has at most $(2n - 1)(h + 1)$ nodes, where $h$ is the longest unary path. With nullable
+heads, $h$ instead bounds every chain of equal-width transitions. A zero-width subtree has at
+most $1+a+\cdots+a^h$ nodes for maximum rule arity $a$. A positive-width derivation retains the
+bound on its positive-width nodes, with at most $a$ zero-width subtrees attached to each. These
+bounds also account for an empty input. The runtime uses them to check whether finite log
+weights leave room for their sum and normalization in the run's number type.
 
 The runtime grounds a packed forest and computes one inside value per useful
 item, shared across all requested goals. For each incoming rule instance, a
@@ -949,8 +932,8 @@ folds emit their ordinary event.
 
 #### Ground rules and empty spans
 
-This deduction supplies one empty left boundary and uses it to complete
-the parse of `word`. The first rule applies only at boundary zero.
+The first rule derives one empty span at boundary zero. The deduction combines that span with
+the lexical item for `word` to complete the parse.
 
 <!-- compile: qiec -->
 ```qvr
@@ -1033,14 +1016,12 @@ comparisons. The reverse bound covers the grouping's scalar log sums at
 fixed keys and support, including one additional pass over the positive
 rows when normalizing.
 
-When the reducer receives supplied key-weight rows and the caller does
-not match a checked named mapping, `deduction.grouped_outcomes.reduction`
-records the actual handler, operation, and nominal row and key types.
-Every input contributes once to its key. The reducer returns each positive
-key in first-occurrence order. Raw reduction permits empty support.
-Normalization requires a positive common total and divides each output
-mass by it. The reducer treats negative infinity as zero and requires
-finite log mass for positive outputs.
+If the caller passes key-weight rows without matching a checked named mapping, the
+`deduction.grouped_outcomes.reduction` trace records the handler and operation actually used,
+together with the nominal row and key types. The reducer counts each row once and returns the
+keys of positive mass in order of first occurrence. Raw reduction permits empty support.
+Normalization requires a positive common total and divides each output mass by it. The reducer
+treats negative infinity as zero and requires finite log mass for positive outputs.
 
 For $N$ rows, $D$ distinct keys and $S$ words in their expanded key values,
 forward time is $O(1+N+S)$ under expected bounded probes per lookup.
@@ -1247,16 +1228,13 @@ A rule operation may use a closed effect row independent of its static
 arguments. The interpretation's row is the union of the reachable operation
 rows, and callers handle those instances as for any checked computation.
 
-The result type template binds only the indices of the judgment. Lowering
-gives the fold's static parameters names distinct from the case motive's
-index binders. In each constructor branch it substitutes the premise
-indices into their carrier templates and the conclusion indices into the
-result template. By induction on the input proof, the recursive calls
-return the types required by the rule operation. At runtime the selected
-constructor supplies the branch indices by identity, including indices
-hidden from the constructor's result type. This preserves the distinction
-between, for instance, the right endpoint of the first premise and the right
-endpoint of the conclusion.
+The result type template binds only the indices of the judgment. Lowering gives the fold's
+static parameters names distinct from the case motive's index binders. In each constructor
+branch it substitutes the premise indices into their carrier templates and the conclusion
+indices into the result template. By induction on the input proof, the recursive calls return
+the types required by the rule operation. At runtime the selected constructor binds the branch
+indices by identity, even when its result type hides an index. The right endpoint of the first
+premise, for instance, stays distinct from the right endpoint of the conclusion.
 
 The checked case and calls follow the initial algebra for the presentation's
 finite ordered proof trees. They visit each constructor occurrence once and
@@ -1328,12 +1306,10 @@ the binder each reference selects. Both examples show the same
 
 #### Grouping proof meanings
 
-Use `parse_proof_outcomes(D, sentence, limit, meaning)` if the outcome
-depends on the proof, including when different proofs give the same chart
-item. For each supported proof the query calls the named pure
-`meaning` computation at the proof's indices. A pure `interpret` declaration
-can supply that computation. Its result is a closed outcome key of the same
-kind supported by the named keys of `parse_outcomes`.
+Use `parse_proof_outcomes(D, sentence, limit, meaning)` if the outcome depends on the proof,
+including when different proofs give the same chart item. The query invokes the named pure
+`meaning` computation at each supported proof's indices. A pure `interpret` can define this
+computation. Its result is a closed outcome key of the kind accepted by `parse_outcomes`.
 
 The query adds the weights of proofs with equal keys. It returns a
 `D.meaning.Outcomes` list with one entry per key. An entry contains the
@@ -1350,19 +1326,16 @@ the explicit proof sizes, the key computations, and hashing the resulting
 key values. When the key depends only on the conclusion item, use
 `parse_outcomes` with an item key to sum the proofs first in the packed chart.
 
-The `deduction.grouped_outcomes.plan` trace describes the grouping stage
-when the checked mapper uses one declared proof row owner. It records
-the call site of the named key. The mapper opens each row's indices and
-passes its proof and weight through in their original roles. The upstream
-`deduction.proofs.plan` records the structural budgets and proof enumeration.
-For $N$ supplied rows, map construction takes $O(N+T)$ work, where $T$ counts
-static specialization and key execution. Grouping takes expected $O(N+S)$
-work under the word RAM model with expected hashing, where $S$ counts the
-words in all produced keys. At fixed support and keys, one reverse pass
-takes $O(N+D)$ additional work for $D$ distinct keys. Normalization adds a
-pass over at most $D$ positive rows. The forward space bound also counts
-the supplied proofs, the peak workspace of one specialization and key call,
-and the static graphs and indices retained in the specialization caches.
+The `deduction.grouped_outcomes.plan` trace describes the grouping stage when the checked mapper
+uses one declared proof row owner. It records the call site of the named key. The mapper opens
+each row's indices and passes its proof and weight through in their original roles. The upstream
+`deduction.proofs.plan` records the structural budgets and proof enumeration. Constructing the
+map for $N$ input rows takes $O(N+T)$ work, with $T$ the cost of static specialization and key
+execution. Grouping takes expected $O(N+S)$ work under the word RAM model with expected hashing,
+where $S$ counts the words in all produced keys. At fixed support and keys, one reverse pass
+takes $O(N+D)$ additional work for $D$ distinct keys. Normalization adds a pass over at most $D$
+positive rows. The forward space bound also includes the input proofs, peak workspace for one
+specialization and key call, and static graphs and indices in the specialization caches.
 
 #### Packing Boolean proof meanings
 
@@ -1380,12 +1353,11 @@ It contains only positive-mass rows, in false-then-true order.
 refuses an empty or zero-mass result. Either list can serve as input to
 `outcome_law` when the total mass is positive.
 
-A `normalize=lhs` grammar can take program-supplied production probabilities
-in either packed query. Append the same `("left-hand side", probabilities)`
-pairs used by [ordinary parsing](#priors-on-production-probabilities)
-after the interpretation. These probabilities replace the grammar's local
-weights for that call. The choice to normalize the returned meaning masses
-still divides by the total mass of the current sentence.
+For a `normalize=lhs` grammar, either packed query can read production probabilities from the
+program. Append the same `("left-hand side", probabilities)` pairs used by
+[ordinary parsing](#priors-on-production-probabilities) after the interpretation. These
+probabilities replace the grammar's local weights for that call. The choice to normalize the
+returned meaning masses still divides by the total mass of the current sentence.
 
 This query uses the finite acyclic lexical fragment of `parse_outcomes`.
 Rules have at most two ordered premises and carry no additional value
@@ -1422,16 +1394,13 @@ lane. A useful rule with $k$ premises contributes $2^k$ lanes and
 $k2^k$ LogProb products. Since $k\le 2$, the scalar arithmetic and lane
 storage after grounding are linear in the number of useful items and edges.
 
-The `deduction.boolean_outcomes.plan` trace records the actual table
-supplied to the native query. It retains the lexical word order and
-binds each rule's truth values to its checked identity, with false before
-true at each premise. The plan charges table conversion once per entry,
-including entries the current sentence cannot use. The caller's operation
-evaluations and optional trace serialization are outside that bound.
-Reverse accumulation uses the saved scalar lanes at fixed tables and
-support. A selection from the weight tensor may also require a dense
-adjoint of that tensor. Actual allocator and backward work remain
-unmeasured by this trace.
+The `deduction.boolean_outcomes.plan` trace records the native query's input table in lexical
+word order. It pairs each rule's truth values with its checked identity and orders false before
+true at each premise. The plan charges table conversion once per entry, including entries the
+current sentence cannot use. The caller's operation evaluations and optional trace serialization
+are outside that bound. Reverse accumulation uses the saved scalar lanes at fixed tables and
+support. A selection from the weight tensor may also require a dense adjoint of that tensor.
+Actual allocator and backward work remain unmeasured by this trace.
 
 For $n\ge 1$ copies of the ambiguous word in the example, there are $2^n$
 proofs and $10n-2$ meaning tuples in the fold over goal ancestors.
@@ -1454,13 +1423,12 @@ python -m tests.benchmarks.packed_boolean_outcomes
 
 #### Encoding two proofs of one logical form
 
-The [shared proof encoder](../examples/qiec/shared-proof-encoder.qvr)
-uses one weighted deduction and two interpretations. `meaning` gives a
-nominal logical form, and `embed_proof` folds the ordered rule applications
-into a two-dimensional code. For the sentence `x y`, both proofs conclude
-the same item and return the logical form `approved`. The two rule
-operations give codes $(7,2)$ and $(11,-2)$, respectively. Both
-interpretations consume proofs supplied by the same packed parse.
+The [shared proof encoder](../examples/qiec/shared-proof-encoder.qvr) uses one weighted
+deduction and two interpretations. `meaning` gives a nominal logical form, and `embed_proof`
+folds the ordered rule applications into a two-dimensional code. For the sentence `x y`, both
+proofs conclude the same item and return the logical form `approved`. The two rule operations
+give codes $(7,2)$ and $(11,-2)$, respectively. Both interpretations read the same two proofs
+from the packed parse.
 
 The model evaluates a neural response at each code and weights it by that
 proof’s normalized mass. If $q_r$ is a proof’s probability, $c_r$ its code,
@@ -1475,13 +1443,12 @@ the requested proofs.
 
 #### Scoring a response with a prover
 
-The example computes the tokens of “item reviewed” inside a QVR program. Its lexical rules
-yield two derivations of the form `approved` and one of `unresolved`. The
-form selector adds the two masses for `approved` before normalizing. The
-checked `to_claim` computation uses the parser's structural equality to
-construct an item of the prover's own family. For each such item, the call
-`Prover.run[1]([claim], [true])` asks whether the one supplied axiom proves
-the goal in the Boolean semiring.
+The example computes the tokens of “item reviewed” inside a QVR program. Its lexical rules yield
+two derivations of the form `approved` and one of `unresolved`. The form selector adds the two
+masses for `approved` before normalizing. The checked `to_claim` computation uses the parser's
+structural equality to construct an item of the prover's own family. For each such item, the
+call `Prover.run[1]([claim], [true])` asks whether that single axiom proves the goal in the
+Boolean semiring.
 
 <!-- compile: qiec -->
 ```qvr
@@ -1613,14 +1580,12 @@ This example uses a pure typed adapter and Boolean deduction. Typed rule
 interpretations with effects require a separate account of what each rule
 does and which uses of its result may share an effect.
 
-`assess_neural` uses the same parser and prover to compute the response
-probability. The prover's result determines the input to a one-hidden-unit
-network with the four parameters named `response.network`. The program
-reads them once through `Param` and observes a Boolean response under the
-mixture of the network's predictions over readings. Differentiating its
-log joint reaches both the lexical weights and the network parameters.
-Supply the parameter values by name to
-[`run_program`][quivers.qiec.program_runtime.run_program].
+`assess_neural` uses the same parser and prover to compute the response probability. The
+prover's result determines the input to a one-hidden-unit network with the four parameters named
+`response.network`. The program reads them once through `Param` and observes a Boolean response
+under the mixture of the network's predictions over readings. Differentiating its log joint
+reaches both the lexical weights and the network parameters. Pass the parameter values by name
+to [`run_program`][quivers.qiec.program_runtime.run_program].
 
 `assess_drawn` uses the same weighted readings as a latent distribution.
 `outcome_law` preserves their nominal type and normalizes the log masses.
@@ -1651,26 +1616,21 @@ Dispatch searches outward through the frames to the matching handler.
 Address construction and tracing also depend on the frame paths and events.
 [The execution API](../api/qiec/execution.md) describes these checks.
 
-The packed parser converts lexical arguments and weights on each run, scans
-the sentence, and grounds the matching rule applications. Charge this work
-and temporary storage to the indexed chart. In the part of the forest that
-reaches a goal, let $I$, $E$, and $R$ count items, edges, and premise
-references. The topological fold reads each useful edge and its premises
-and keeps one live log weight per item, using $O(1+I+E+R)$ scalar work
-after finding those ancestors. Each of the $G$ full-span goal items
-supplies one form and log mass to the grouping. These forms are nullary,
-so expected hash-table work, log sums, and normalization together cost
-$O(1+G)$ time and space. The checked program then visits the $K$ positive
-rows, applies `to_claim`, and calls the Boolean least-fixed-point
-prover once per row. It reads the four network parameters once and
-combines one scalar prediction per row. The adapter and response use
-$O(1+K)$ source calls and scalar operations.
-Add the prover's closure work for each call, plus specialization, dispatch,
-and any attached scorer's execution and validation. The displayed sentence
-has seven forest edges and six premise references. The two grouped forms
-produce two prover calls.
-[Weighted lexical outcomes](#weighted-outcomes-of-a-lexical-deduction)
-describes the chart and its observable.
+The packed parser converts lexical arguments and weights on each run, scans the sentence, and
+grounds the matching rule applications. Charge this work and temporary storage to the indexed
+chart. In the part of the forest that reaches a goal, let $I$, $E$, and $R$ count items, edges,
+and premise references. The topological fold reads each useful edge and its premises and keeps
+one live log weight per item, using $O(1+I+E+R)$ scalar work after finding those ancestors.
+Grouping reads one form and its log mass from each of the $G$ full-span goal items. Because
+these forms are nullary, hash-table operations, log sums, and normalization together take
+expected $O(1+G)$ time and space. The checked program then visits the $K$ positive rows, applies
+`to_claim`, and calls the Boolean least-fixed-point prover once per row. It reads the four
+network parameters once and combines one scalar prediction per row. The adapter and response use
+$O(1+K)$ source calls and scalar operations. Add the prover's closure work for each call, plus
+specialization, dispatch, and any attached scorer's execution and validation. The displayed
+sentence has seven forest edges and six premise references. The two grouped forms produce two
+prover calls. [Weighted lexical outcomes](#weighted-outcomes-of-a-lexical-deduction) describes
+the chart and its observable.
 
 When the response depends on a nonlinear code for each proof,
 `assess_encoded` takes the explicit proof route. Its structural preflight

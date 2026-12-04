@@ -2,7 +2,15 @@
 
 ## Overview
 
-This example is a weighted chart parser whose every rule is a theorem of the associative Lambek calculus L [@lambek1958mathematics]. Categories are built from the atoms `S`, `NP`, `N` with the two slashes and the product, and a chart item `span(I, J, X)` records that the words in `[I, J)` derive `X`. Because each rule is an L-theorem and the chart only combines adjacent spans in order, everything the chart derives is L-derivable: the parser is a sound fragment of L. It is not complete, since L also proves sequents that need hypothetical reasoning, and a sequent requiring that reasoning is given below.
+Every rule of this weighted chart parser is a theorem of the associative
+Lambek calculus L [@lambek1958mathematics]. Its categories use the atoms
+`S`, `NP`, and `N` with the two slashes and product. An item
+`span(I, J, X)` states that the words in `[I, J)` derive `X`.
+
+The chart combines adjacent spans in order. Since its rules are
+L-theorems, each chart derivation is L-derivable. The fragment is sound
+but incomplete. The example below gives an L-theorem whose proof needs
+hypothetical reasoning beyond the chart rules.
 
 ## QVR source
 
@@ -162,7 +170,12 @@ assert not lambek_proves((prod(A, B),), B)
 
 ### Soundness and the fragment's limits
 
-Each positive sentence parses, is L-derivable, and contains a chart item that only the named rule can produce. Each negative sentence would need a structural rule L lacks, and neither the chart nor the decision procedure accepts it. The soundness check then runs the decision procedure on every item of every chart: each must be an L-theorem over the words of its span. The last lines exhibit the incompleteness: `NP |- (S/NP)\S` is an L-theorem that no chart rule derives.
+For each positive sentence, the decision procedure verifies L-derivability
+and the parse contains an item that requires the named rule. Each negative
+sentence would require a structural rule absent from L, so both procedures
+reject it. The soundness check tests every chart item as a theorem over its
+span. The decision procedure also accepts `NP |- (S/NP)\S`, which requires
+hypothetical reasoning beyond the chart rules.
 
 ```python
 # Positive sentences, each with the chart item that only a given rule

@@ -2,9 +2,10 @@
 
 ## Overview
 
-A linear regression whose additive observation noise follows the [Logistic distribution](https://en.wikipedia.org/wiki/Logistic_distribution) rather than the conventional Normal. The Logistic distribution is symmetric and unimodal with exponential tails, which are heavier than Gaussian tails. [@balakrishnan1992logistic]
-
-Generative structure:
+The observation mean in this regression is linear in the predictor. Additive noise
+follows the [Logistic distribution](https://en.wikipedia.org/wiki/Logistic_distribution),
+which is symmetric and unimodal. Its exponential tails assign more mass to large
+residuals than Gaussian tails do [@balakrishnan1992logistic].
 
 $$
 \begin{aligned}

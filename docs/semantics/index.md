@@ -1,12 +1,12 @@
 # Denotational semantics of QVR
 
-QVR is the modeling language of quivers. Its
-[denotational semantics](https://en.wikipedia.org/wiki/Denotational_semantics) assigns each
-phrase a mathematical object, its *denotation*, so that the denotation of a compound phrase is
-determined by the denotations of its parts [@moggi1991notions]. The semantics determines when two
-QVR programs denote the same [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) or weighted relation, which rewrites a compiler may
-apply without changing a program's meaning, and which runtime operations each phrase must
-implement.
+The [denotational semantics](https://en.wikipedia.org/wiki/Denotational_semantics)
+of QVR associates each phrase with a mathematical object. The denotations of its parts
+determine the denotation of a compound phrase [@moggi1991notions]. This gives a
+criterion for whether programs denote the same
+[Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) or weighted relation.
+The criterion also constrains compiler rewrites and the runtime operation for each
+phrase.
 
 Category theory and measure theory enter through the definitions on
 [Setting and notation](setting.md), which the other pages link to. On the grammar pages, a

@@ -1,12 +1,14 @@
 # Notation and quotation
 
-A `notation` declaration lets the terms of a [syntax declaration](object-languages.md) be written
-the way they are written on paper: `λx. λk. k x` instead of
-`Lam(Lam(App(Lambda.Term.var(0), Lambda.Term.var(1))))`. A notation is a module item: a module
-exports it like any other declaration, and it is active only in a module that opens it, so two
-libraries may give the same symbols different meanings. A quotation `[| ... |]` writes a term in the
-active notations, as a value or as a pattern, with `$x` splicing in a value of the program. The
-rules are in [Notation and quotation](../../semantics/notation.md); this page gives the surface.
+In a module that opens an appropriate `notation` declaration, the
+[syntax term](object-languages.md) `Lam(Lam(App(Lambda.Term.var(0), Lambda.Term.var(1))))`
+can be written `λx. λk. k x`. A module can export a notation, and another module can
+use it by opening its declaration. This lets libraries assign different meanings to
+the same symbol.
+
+A quotation `[| ... |]` uses the active notations to write a term as a value or pattern.
+The form `$x` splices in a program value. [Notation and quotation](../../semantics/notation.md)
+defines these operations.
 
 ## Notation declarations
 

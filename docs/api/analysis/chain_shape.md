@@ -1,9 +1,10 @@
 # Chain shapes
 
-`ChainShape` records, for each step of a program, its source location, its `Algebra`, its depth in
-the chain of stochastic steps, and the dimensions of its inputs and outputs
-([ChainShape](../../guides/analysis-fitting-and-diagnostics.md#chainshape)). In a long chain, the first
-step whose input dimensions disagree with the preceding output locates a
-[tensor shape error](../../tutorials/python/09-debugging.md#inspecting-a-compiled-program).
+To locate a
+[tensor shape error](../../tutorials/python/09-debugging.md#inspecting-a-compiled-program) in a
+long chain, compare the input dimensions of each step with the output dimensions of the
+preceding step. [`ChainShape`](../../guides/analysis-fitting-and-diagnostics.md#chainshape)
+records these dimensions alongside the source location, algebra, and depth of each step in the
+stochastic chain.
 
 ::: quivers.analysis.chain_shape

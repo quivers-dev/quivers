@@ -1,12 +1,10 @@
 # Typed holes
 
-A *typed hole* stands for part of a program that has not been written yet. A module with holes
-still checks: each hole is well typed at its *goal*, and `qvr check` reports every goal together
-with the bindings in scope where the hole stands. The reference machine runs such a module around
-its holes. Nothing that leaves the reference machine accepts one: compilation, transpilation,
-serialization, fitting, and program runs refuse the module and list every hole
-([Export](#export)). The typing and evaluation rules are in
-[Typed holes](../../semantics/typed-holes.md).
+A *typed hole* records the expected type of an unfinished expression. The checker accepts the
+hole at that type and reports its *goal* alongside the bindings in scope. The reference machine
+can evaluate the surrounding term. Compilation, transpilation, serialization, fitting, and
+program runs require every hole to be filled and list any that remain ([Export](#export)).
+[Typed holes](../../semantics/typed-holes.md) gives the typing and evaluation rules.
 
 ## Forms
 

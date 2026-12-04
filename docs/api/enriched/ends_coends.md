@@ -1,9 +1,10 @@
 # Ends and Coends
 
-For a tensor with two occurrences of the same finite index, `coend` extracts the diagonal and
-reduces it with the join of an `IdempotentSemiring`, and `end` reduces it with the meet. In the general
-construction, an [end or coend](https://ncatlab.org/nlab/show/end) must also satisfy compatibility
-equations for the morphisms of the indexing category [@kelly1982basic]. [Ends and coends](../../guides/enriched.md#ends-and-coends) states the
-[scope of the finite implementation](../../guides/enriched.md#ends-and-coends).
+With two occurrences of an index in a finite tensor, both `end` and `coend` extract the
+diagonal. `end` reduces it by meet, and `coend` by the join of an `IdempotentSemiring`. A
+general [end or coend](https://ncatlab.org/nlab/show/end) must also respect the morphisms of its
+indexing category [@kelly1982basic]. The
+[construction](../../guides/enriched.md#ends-and-coends) gives the
+[scope of these diagonal reductions](../../guides/enriched.md#ends-and-coends).
 
 ::: quivers.enriched.ends_coends

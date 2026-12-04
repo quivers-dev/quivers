@@ -1,8 +1,8 @@
 # Generators and shrinking
 
-Each checked type a property quantifies over has a
-[`Generator`](#quivers.testing.generators.Generator), built from the type's structure by
-[`generator_for`](#quivers.testing.generators.generator_for): it enumerates a finite type, draws a
-value of a given size from an infinite one, and shrinks a failing value.
+For a checked type, [`generator_for`](#quivers.testing.generators.generator_for) constructs a
+[`Generator`](#quivers.testing.generators.Generator) from the type's structure. It can enumerate
+a finite type, sample at a requested size from an infinite type, and shrink a counterexample
+after failure.
 
 ::: quivers.testing.generators

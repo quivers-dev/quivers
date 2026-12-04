@@ -1,11 +1,12 @@
 # Tree and Graph Autoencoders: Decoders and Losses
 
-A decoder is the second half of the autoencoders of
-[Signatures and Encoders](structural-compression-signatures-and-encoders.md): given a
-vector, it defines a probability distribution over the terms of a signature. It is
-thus a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel)
-$\mathrm{Vec}_D \to \mathcal G(T_\Sigma)$ from vectors to terms, an arrow of the
-[Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of the
+Given a vector, a decoder assigns a probability distribution to terms of a
+signature. The encoder described in
+[Signatures and Encoders](structural-compression-signatures-and-encoders.md)
+maps in the other direction. The decoder is thus a
+[Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel)
+$\mathrm{Vec}_D \to \mathcal G(T_\Sigma)$, an arrow of the
+[Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) for the
 [Giry monad](stochastic.md#the-giry-monad-and-finstoch) $\mathcal G$.
 
 ## Decoder blocks
@@ -161,27 +162,27 @@ program score_term : Code -> Out
     return s
 ```
 
-Here `x` is the program's input vector and `t` a term given with the observations.
-The right side of a checked `sample` or `observe` needs a typed law. For a
-first-order decoder with a discrete carrier,
+Here `x` is the program's input vector, and the observations include the
+term `t`. A checked `sample` or `observe` takes a typed law.
+For a first-order decoder with a discrete carrier,
 [`FiniteDecoderSupport`][quivers.qiec.structural_runtime.FiniteDecoderSupport]
-builds such a law over an explicit, bounded set of supplied terms. For distinct
-terms in the supplied set $S$, its probability is
+builds such a law on a bounded candidate set $S$ of distinct terms.
 
 $$
 p_S(t\mid z) = \frac{p_D(t\mid z)}{\sum_{u\in S} p_D(u\mid z)},
 \qquad t\in S.
 $$
 
-The denominator conditions the decoder on the supplied set. Duplicate entries
-are a single term in this set. The prepared support checks the structural term
-types once, and each call to `distribution` scores them at the new code and
-parameters, retaining gradients through the normalizer. The consuming module
-uses the support's rule-presentation declarations, and its
-[`FiniteSampleable`][quivers.qiec.structured_sampleables.FiniteSampleable]
-accepts draws, scores, and exact enumeration on that finite set.
-The supplied candidates and their tensor weights enter as typed runtime
-values. A source decoder name on its own remains a structural computation.
+The denominator conditions the decoder on its candidate set. Repeated entries
+count as one term. The prepared support checks the terms' types once, and each
+call to `distribution` scores them at the current code and parameters.
+Gradients pass through the normalizer.
+
+The consuming module uses the support's rule-presentation declarations.
+Its [`FiniteSampleable`][quivers.qiec.structured_sampleables.FiniteSampleable]
+can draw, score, or enumerate terms exactly on the finite set. It receives
+the candidate terms and tensor weights as typed runtime values. A source
+decoder name alone denotes a structural computation.
 
 ### Complete depth-bounded support
 
@@ -206,21 +207,21 @@ positions before it builds any terms. If it accepts, every reachable
 state also fits the limit, since its terms extend to distinct root
 terms along a chosen path with productive siblings.
 
-With maximum constructor arity $a$ and root depth $d$, a term has at
-most $\sum_{j=0}^{d+1} a^j$ object and data nodes. Each data payload is
-one of the stored vocabulary values, so its size is bounded by the
-largest corresponding vocabulary entry. Preparing the support can
-still require exponential work in depth, and the caller supplies the
-candidate limit. Scoring the resulting law visits every prepared term.
+A term of root depth $d$ with maximum constructor arity $a$ has at most
+$\sum_{j=0}^{d+1} a^j$ object and data nodes. Each payload comes from a
+stored vocabulary, so its size is bounded by that vocabulary's largest
+entry. Set a candidate limit when preparing the support, since the work can
+grow exponentially in depth. Scoring visits every prepared term.
 
-If all reachable decoder heads produce valid local probabilities and
-child embeddings, the complete support has original decoder mass one.
-Inductively, each constructor's ordered product of complete child
-laws has mass one, so summing over the locally normalized constructor
-choices also has mass one. The finite law then agrees with the original
-depth-bounded decoder. A supplied candidate set has the conditional
-semantics above. The signature, depth and vocabulary stay fixed between
-calls on a prepared support, while code and learned parameters can change.
+If the reachable decoder heads produce valid local probabilities and child
+embeddings, the complete support has mass one under the original decoder.
+Inductively, each constructor takes an ordered product of child laws of mass
+one. Summing the locally normalized constructor choices also gives mass one.
+
+On the complete support, the finite law agrees with the depth-bounded decoder.
+For an explicit candidate subset, it conditions on membership as above.
+Between calls on a prepared support, the signature, depth, and vocabulary
+are fixed. The code and learned parameters can change.
 
 ### Drawing from a declared decoder
 

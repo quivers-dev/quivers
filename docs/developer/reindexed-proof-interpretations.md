@@ -1,10 +1,9 @@
 # Reindexed proof interpretations
 
-A rule presentation can serve as the source of a typed translation. Its
-proofs carry source indices, while the translation produces a family of
-values indexed by target types, layouts, or other static terms. A
-**reindexed proof interpretation** relates those two sets of indices and
-checks the translation one rule at a time.
+A **reindexed proof interpretation** maps source indices to indices in a target
+family. These targets can be types, layouts, or other static terms. To check
+the interpretation, consider each rule at the target indices of its premises
+and conclusion.
 
 ## Construction
 
@@ -80,10 +79,9 @@ and input operations against their indexed types.
 The companion describes the structure of closed proofs without proof
 equations. When a lexical query has guards, the source presentation checks
 each candidate edge before the companion interprets it. The compiler
-rejects a companion rule if its conclusion would need an image variable
-that no premise determines. This can happen
-when a map drops an argument of a constructor and a rule then
-exposes that argument in its conclusion.
+requires the premises of a companion rule to determine every image variable
+in the conclusion. For instance, the rule is rejected if a map drops a
+constructor argument and the conclusion still exposes that argument.
 
 In QVR, declare the map with `index map` and name the lexical alternatives
 with `#[entry=NAME]`. The optional interpretation argument of

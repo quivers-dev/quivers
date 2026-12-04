@@ -1,8 +1,9 @@
 # Notation
 
-Scoped notation, mixfix enforestation, hygienic expansion by sets of scopes, quotation
-elaboration, and printing. The [notation reference](../../reference/qvr/notation.md) describes the
-surface, and [the semantics](../../semantics/notation.md) states the rules.
+The notation layer enforests mixfix syntax and expands it hygienically using sets of scopes. It
+also elaborates quotations and prints their source forms. Compare the
+[scoped declarations](../../reference/qvr/notation.md) with their
+[semantic rules](../../semantics/notation.md).
 
 ::: quivers.dsl.notation
 

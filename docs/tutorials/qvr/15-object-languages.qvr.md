@@ -1,10 +1,11 @@
 # 15. Object languages: a typed lambda calculus
 
-An *object language* is a language that a QVR module computes over: its terms are values of the
-module, built, taken apart, compared, normalized, and typed by checked code. This chapter builds
-the [simply typed lambda calculus](https://en.wikipedia.org/wiki/Simply_typed_lambda_calculus)
-with a unit type and pairs in five declarations, each of which generates code that would
-otherwise be written by hand:
+In a QVR *object language*, a module manipulates terms of another
+language as typed values. Here the values represent the
+[simply typed lambda calculus](https://en.wikipedia.org/wiki/Simply_typed_lambda_calculus)
+with a unit type and pairs. The declarations specify the terms and their
+typing and reduction rules. QVR generates the code that checks, normalizes,
+and compares those values.
 
 1. a `syntax` declaration gives the terms and types, with binding;
 2. its `equations` orient the computation rules, and the module gains a normalizer;
@@ -280,11 +281,11 @@ qvr test docs/tutorials/qvr/15-object-languages.qvr.md
 ```
 
 ```text
-ok    docs/tutorials/qvr/15-object-languages.qvr.md:93 test 'an applied identity is its argument'
-ok    docs/tutorials/qvr/15-object-languages.qvr.md:96 test 'a projection of a pair is its component'
-ok    docs/tutorials/qvr/15-object-languages.qvr.md:260 test 'S K K normalizes to the identity'
-ok    docs/tutorials/qvr/15-object-languages.qvr.md:263 test 'a let and a projection compute'
-ok    docs/tutorials/qvr/15-object-languages.qvr.md:267 test 'combinators print by constructor and terms by notation'
+ok    docs/tutorials/qvr/15-object-languages.qvr.md:94 test 'an applied identity is its argument'
+ok    docs/tutorials/qvr/15-object-languages.qvr.md:97 test 'a projection of a pair is its component'
+ok    docs/tutorials/qvr/15-object-languages.qvr.md:261 test 'S K K normalizes to the identity'
+ok    docs/tutorials/qvr/15-object-languages.qvr.md:264 test 'a let and a projection compute'
+ok    docs/tutorials/qvr/15-object-languages.qvr.md:268 test 'combinators print by constructor and terms by notation'
 5 passed (0 cached), 0 failed, 0 errors, 0 modules failed to load
 ```
 

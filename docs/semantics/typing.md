@@ -1,12 +1,14 @@
 # Typing and checking
 
-QVR is checked twice. The source checker assigns objects, spaces, axes, and family shapes to the
-categorical and probabilistic declarations. Elaboration then translates every executable declaration
-into the Quivers Indexed Effect Core (QIEC), the typed core language of quivers, whose checker assigns
-kinds, indexed types, and effect rows to computations. The first check asks whether the pieces connect:
-whether a morphism returns what the next one expects, and whether a family receives suitable arguments.
-The second also asks what running a computation may request: draws, scores, state, or another declared
-effect.
+The source checker assigns objects, spaces, axes, and family shapes to
+categorical and probabilistic declarations. These assignments determine
+whether a morphism returns what the next one expects or whether a family
+receives arguments of the required shape.
+
+Elaboration translates each executable declaration into the Quivers Indexed
+Effect Core (QIEC). Its checker assigns kinds and indexed types, and gives
+each computation an effect row for the requests it may make. The row
+can include draws, scores, state, or another declared effect.
 
 A [typing judgment](setting.md#7-typing-judgments) is derived by
 [inference rules](https://en.wikipedia.org/wiki/Rule_of_inference): when the premises above the line
@@ -216,8 +218,8 @@ An executor that cannot preserve symbolic branching must refuse it.
 
 ### 3.1 Program steps
 
-A mass query has a polymorphic structural rule, rather than a
-monomorphic scalar-primitive signature:
+The structural rule for a mass query accepts a sampleable over any
+carrier type `T`.
 
 $$
 \frac{\Gamma;\Phi\vdash d : \mathrm{Sampleable}[T]}
@@ -435,10 +437,12 @@ constructors with variable fields lowers to exactly the one-level `case` it stat
 
 ### 5.2 Bidirectional elaboration of values {#52-bidirectional-elaboration-of-values}
 
-Values are elaborated bidirectionally [@dunfield2013complete; @dunfield2021bidirectional]. Introduction
-forms, a constructor application, a tuple, a literal, are checked against an expected type when the
-position supplies one; elimination forms, a call, a projection, a `case` scrutinee, synthesize; and an
-annotation `(e : T)` checks `e` against `T` and synthesizes `T`. For a constructor `c` of a family `F`
+Value elaboration is bidirectional [@dunfield2013complete; @dunfield2021bidirectional].
+The elaborator checks constructor applications, tuples, and literals when the position
+has an expected type. It synthesizes a type for calls, projections, and `case` scrutinees.
+An annotation `(e : T)` checks `e` against `T` and synthesizes `T`.
+
+For a constructor `c` of a family `F`
 with telescope `Δ = (params of F, own binders of c)`, elaboration introduces one metavariable per binder
 of `Δ` and generates equations (the expected type equals `c`'s result type, each explicit static
 argument equals its metavariable, each field's declared type equals the field's type) solved by

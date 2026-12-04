@@ -2,7 +2,16 @@
 
 ## Overview
 
-A discrete [hidden Markov model](https://en.wikipedia.org/wiki/Hidden_Markov_model) (HMM) [@rabiner1989hmm] explains a sequence of observed symbols by a chain of hidden states: the chain starts from an initial distribution, moves by a row-stochastic transition matrix, and each state it moves to emits one symbol from its row of an emission matrix. The likelihood of the symbols sums over every path of hidden states. This source writes the model as a [marginalized chain](../reference/qvr/probabilistic-programs.md#marginalized-chains): a scan whose cell marginalizes the next state and returns it, which the library sums out with the forward algorithm in log space. The three parameter matrices carry symmetric Dirichlet priors, so the program's log joint is those priors plus the exact log marginal likelihood of the sequence.
+A discrete [hidden Markov model](https://en.wikipedia.org/wiki/Hidden_Markov_model)
+(HMM) starts with an initial distribution, advances by a stochastic transition
+matrix, and draws each symbol from its state's emission row
+[@rabiner1989hmm]. The sequence likelihood sums over all state paths.
+
+The scan cell's `marginalize` block returns the next state. Thus the runtime
+can run the log-space forward algorithm over the entire
+[marginalized chain](../reference/qvr/probabilistic-programs.md#marginalized-chains).
+The program's log joint adds the symmetric Dirichlet log priors on the three
+parameter arrays to the exact marginal log likelihood.
 
 ## QVR source
 
@@ -60,7 +69,12 @@ p(o_{1:T} \mid \pi, A, B)
   = \sum_{z_0, \ldots, z_T} \pi_{z_0} \prod_{t=1}^{T} A_{z_{t-1} z_t} B_{z_t o_t}.
 $$
 
-The chain has $T + 1$ states for $T$ symbols. The state $z_0$ is drawn from $\pi$ and emits nothing. The first symbol is emitted by $z_1$, the state the chain moves to from $z_0$. This differs from the convention in which the first state is drawn from $\pi$ and emits $o_1$ directly [@rabiner1989hmm]. This program's likelihood at $\pi$ equals that convention's likelihood at $\pi A$, the distribution of $z_1$. At a given $\pi$ the two score different numbers, and the checks below show the program computes this one and not the other.
+The chain for $T$ observed symbols has $T + 1$ states. Draw $z_0$ from
+$\pi$, then transition to $z_1$ before emitting the first symbol. Under
+the usual convention, the initial distribution gives the state that
+emits $o_1$ [@rabiner1989hmm]. To compare the two likelihoods, pass $\pi A$
+as the initial distribution in that convention. The checks distinguish
+that likelihood from one that starts emitting immediately under $\pi$.
 
 The sum has $K^{T+1}$ terms. The forward algorithm computes it in $O(T K^2)$ by carrying $\alpha_t(k) = p(o_{1:t}, z_t = k)$ along the sequence,
 

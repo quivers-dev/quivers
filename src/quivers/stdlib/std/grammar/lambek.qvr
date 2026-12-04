@@ -1,15 +1,12 @@
-# The [Lambek calculus](https://ncatlab.org/nlab/show/Lambek+calculus) over a chart: rules that are theorems of the
-# associative Lambek calculus L, under the categorial interface of
-# std.grammar.ccg.
+# Chart rules for the associative [Lambek calculus](https://ncatlab.org/nlab/show/Lambek+calculus) L under the categorial interface of std.grammar.ccg.
 #
-# A grammar that extends these signatures shares its categories, items,
-# and lexicons with a CCG over std.grammar.ccg: `Fwd(X, Y)` is X/Y,
-# `Bwd(X, Y)` is X\Y (result first), and `Tns(A, B)` is the product A*B.
-# Every rule here licenses a sequent provable in L without cut, and every
-# rule keeps its premises in order and uses each once, so a chart over
-# adjacent spans derives only L-theorems: it is a sound fragment of L.
-# It is not complete: L also proves sequents that need hypothetical
-# reasoning, which no finite rule set over spans performs.
+# Grammars extending these signatures share their categories, items, and
+# lexicons with std.grammar.ccg. The constructors `Fwd(X, Y)` and `Bwd(X, Y)`
+# write the result first, as in X/Y and X\Y, and `Tns(A, B)` denotes A*B.
+# Every rule proves a sequent of L without cut and uses its premises once
+# in order. The chart over adjacent spans thus derives a sound fragment of
+# L. A proof that requires hypothetical reasoning falls outside that
+# fragment.
 #
 # Type raising, A |- B/(A\B), leaves B free in its conclusion, so it is
 # not a chart rule; a grammar states the instances it needs, such as

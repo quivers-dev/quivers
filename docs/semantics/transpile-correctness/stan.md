@@ -1,10 +1,10 @@
 # Stan
 
-A Stan program declares data and parameters and computes a log density by adding terms to the
-accumulator `target` [@carpenter2017stan]. The Stan renderer writes each draw and observation of a QVR
-program as a term `target += f_lpdf(x | args);` and each score as `target += expr;`, so the emitted
-program's `target` is the QVR log joint density, up to the conversions below
-([Transpilation correctness](index.md)).
+A Stan program declares its data and parameters and accumulates its log density
+in `target` [@carpenter2017stan]. The renderer emits
+`target += f_lpdf(x | args);` for a draw or observation and `target += expr;`
+for an explicit score. The resulting `target` gives the
+[QVR log joint density](index.md) up to the conversions below.
 
 ## How Stan evaluates a log density
 

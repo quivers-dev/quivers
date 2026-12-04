@@ -1,9 +1,8 @@
 # Composite lets
 
-These helpers normalize a program AST before lowering. They rewrite supported composite
-expressions into the forms the next stage expects, which makes their dependencies explicit
-([one checked core](../../guides/dsl-overview.md#one-checked-core)) without asking later stages to
-handle every source spelling.
+Before lowering a program to the [checked core](../../guides/dsl-overview.md#one-checked-core),
+these helpers give supported composite let-expressions a common AST form. The normalized form
+exposes their dependencies to later stages.
 
 !!! note "Internal module"
     This module is an implementation detail of the compiler and its

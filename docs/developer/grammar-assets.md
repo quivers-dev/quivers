@@ -1,11 +1,9 @@
 # Grammar assets and the release migration
 
-`grammars/qvr/grammar.js` is the only authored description of the QVR surface.
-Everything else that knows the grammar is derived from it and pinned by tests, so a
-grammar change is finished only when every derived asset agrees with it and the
-release migration hop accounts for every released form the change affects. This page
-describes that procedure; the [migration guide](../guides/migration.md) describes
-`qvr migrate` as users run it.
+Edit `grammars/qvr/grammar.js` when the QVR syntax changes, then regenerate the
+assets that depend on it. Check that the release migration covers every released
+form the edit affects. The [migration guide](../guides/migration.md) describes
+how to run `qvr migrate` on an existing program.
 
 ## The derived assets
 

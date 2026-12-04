@@ -2,10 +2,10 @@
 
 ## Overview
 
-A channel can assign different edit probabilities to the same symbol
-depending on what follows it. In this example, an embedding of the
-remaining input predicts the logits for the next edit. The same
-parameters score all alignments of all observed pairs.
+Even when two input positions start with the same symbol, their remaining input
+may suggest different edits. The channel embeds that remaining input to
+predict the edit logits. All alignments of all observed pairs share the
+parameters of this predictor.
 
 ## QVR source
 

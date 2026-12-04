@@ -1,10 +1,8 @@
 # Residual dependence structures
 
-brms adds residual dependence to a formula with autocorrelation terms
-[@burkner2017brms]. QVR parses the same terms, fits them with the existing
-SVI, HMC, and NUTS drivers, and replays them through the shared prediction,
-likelihood, refit, and artifact paths. The term changes the response law. It
-does not add a predictor column.
+An autocorrelation term in a formula changes the response law, as in brms [@burkner2017brms].
+QVR fits that law with the SVI, HMC, or NUTS driver used for the rest of the model. The same law
+is used for prediction, likelihood evaluation, refitting, and artifact export.
 
 | Term | Structure | Parameters (prior class) | Default prior |
 |---|---|---|---|
@@ -25,11 +23,10 @@ linear predictor instead, and QVR does the same (see below). A `car` term
 adds a spatial effect to the linear predictor of any such family. Matrices
 named in `sar`, `fcor`, and `car` come from the `data2` argument, as in brms.
 
-As in brms, a formula may combine one time-series term, one spatial term,
-and at most one covariance of natural residuals. A conditional ARMA term
-holds no covariance, so it combines with `sar` or with `fcor`, and a `car`
-term combines with any residual term. Every other pair of residual terms is
-refused with brms's message.
+A formula may contain one time-series term, one spatial term, and at most one covariance of
+natural residuals, as in brms. A conditional ARMA can coexist with `sar` or `fcor` because it
+contributes no covariance. A `car` term can coexist with any residual term. The checker uses the
+brms error message for rejected pairs.
 
 ## A first-order autoregression
 
@@ -247,17 +244,15 @@ the history of later rows, as in brms.
 
 ## Refits and cross-validation
 
-`update` and `refit_callback` reuse the retained recipe, including `data2`.
-Fold refits recompute the series from the training rows of each fold, and
-the held-out rows form their own series when scored, as brms's `kfold` does
-through its `newdata` path. brms places no restriction on the folds of these
-models. A fold that removes rows from inside a series joins the remaining
-rows as if they were consecutive, because the ARMA terms use row order
-rather than time values. Folds that hold out whole series by `gr` avoid
-this, and they are the folds QVR's tests use for time-series terms. A SAR or
-`fcor` matrix covers all fitted rows, so partitioned refits of those terms
-fail with the dimension error that brms also raises. `save_fit` stores the `data2` matrices with the other fitting
-options, and `load_fit` rebuilds the same response law.
+`update` and `refit_callback` reuse the retained recipe, including `data2`. Each fold fits its
+own training series and scores the held-out rows as a separate series, as brms's `newdata` path
+does. An ARMA term reads order within the remaining rows. Thus, if a fold drops rows from inside
+a series, it treats the neighbors of those rows as consecutive. Tests for time-series terms use
+folds that hold out whole series by `gr`, though brms also accepts folds within a series.
+
+A SAR or `fcor` matrix spans all fitted rows. A partitioned refit causes the same dimension
+error as in brms. `save_fit` stores the `data2` matrices with the fitting options, allowing
+`load_fit` to rebuild the response law.
 
 ## Cost
 

@@ -2,7 +2,14 @@
 
 ## Overview
 
-A Bayesian [change-point model](https://doi.org/10.2307/2347570) in the rate of a [Poisson](https://en.wikipedia.org/wiki/Poisson_distribution) count series, with a single switch at an unknown step `tau`. The classical application is the British coal-mining disaster series, whose yearly accident rate drops at a change point in the late nineteenth century [@carlin1992changepoint]. The change point is discrete and uniform over the steps of the series, and the program sums it out exactly, so the likelihood of the two rates is the finite mixture over every possible switch location.
+Suppose a series of [Poisson](https://en.wikipedia.org/wiki/Poisson_distribution)
+counts has one rate before an unknown step `tau` and another thereafter.
+The British coal-mining disaster series, whose accident rate dropped in the
+late nineteenth century, is a classical application of a Bayesian
+[change-point model](https://doi.org/10.2307/2347570) [@carlin1992changepoint].
+
+The prior gives every candidate step equal probability. Summing over the
+discrete change point gives an exact finite-mixture likelihood for the two rates.
 
 ## QVR source
 

@@ -1,12 +1,12 @@
 # Probabilistic programs
 
-A `program` declares a probabilistic model as a sequence of steps, and elaborates to one computation
-of the [Quivers Indexed Effect Core](index.md) (QIEC) that performs through the module's two built-in
-[effect instances](effects-and-handlers.md#prelude-interfaces), `random : Random` and
-`score : Score`. Each draw becomes a `Random.sample` request at a named *sample site*, and each
-observation or score term becomes a `Score.add` request that adds a log density to the run's
-weight [@wingate2011lightweight]. The program's data inputs and index maps ([Data inputs](#host-data)), observations,
-and scalar parameters become value parameters of the computation.
+Each draw in a `program` becomes a `Random.sample` request at a named *sample site*.
+Observations and score terms become `Score.add` requests that add log density to the run's
+weight [@wingate2011lightweight]. QVR elaborates the steps to one computation in the
+[Quivers Indexed Effect Core](index.md) (QIEC) using the built-in
+[effect instances](effects-and-handlers.md#prelude-interfaces) `random : Random` and
+`score : Score`. Its value parameters include [data inputs](#host-data), index maps,
+observations, and scalar parameters.
 
 ## Program declaration
 
@@ -222,8 +222,8 @@ type is inferred from the name's uses:
 | used as an index, or gathered from in an index position as in `E[tokens[q], k]` | a tensor of `Int` |
 | none of the above | a scalar `Real`, or `Int` for an index |
 
-An *open extent* is an axis length that no declared object fixes and that is read from the data at
-run time ([open input extents](#open-input-extents)). The *batch axes* of a draw index its
+An *open extent* is an axis length left unspecified by the object declaration.
+The run infers it from the data ([open input extents](#open-input-extents)). The *batch axes* of a draw index its
 independent copies, and its *event axes* belong to one joint value [@pyroTensorShapes].
 
 The rule applies to `let` and `score` expressions alike. A data input that a reduction or a rowwise
@@ -429,12 +429,12 @@ A program may also draw from another program with `let x <- program sub(...)`, o
 with `let (a, b) <- program sub(...)`. The callee's sites are prefixed by the caller's binding: `x$z` on
 the reference machine and `x__z` in rendered targets.
 
-A drawn or called program reads nothing of its caller by spelling. Its input labels are the names
-its steps read without binding them that no declaration declares (a host index `group_idx`, a
-scale), the labels of the programs it draws from or calls and of the scans it applies, and, for a
-call `let y <- sub(a)`, the declared parameters past the ones its arguments supply. The draw or the
-call binds every input label in a bracket block after its arguments, each to a name of the caller's
-scope or to a number, as an apply step binds a scan's labels:
+A call or draw binds the callee's input labels explicitly after its arguments.
+The labels include free host inputs such as `group_idx` or a scale, and the labels
+from programs the callee calls or draws from and scans it applies. In
+`let y <- sub(a)`, declared parameters beyond the positional arguments also
+become input labels. In the bracket block, bind each label to a name in the
+caller's scope or a number, as in an apply step for a scan.
 
 <!-- compile: qiec -->
 ```qvr
@@ -755,14 +755,14 @@ A cell may also be a program, whose steps run once per position under three rule
    Giving a position twice, a value past the end of the sequence, or a value for the scan's final
    state is refused, and the scanning program cannot also bind `y`.
 
-The same two layouts address every site reached once per position: a latent `s` takes `s@t` for one
-position or `s` for the whole sequence, of shape `(batch, seq_len, ...)`, which is the shape an
-`additional_latents` entry of
-[`bayesian_lift_parameters`][quivers.inference.lifts.bayesian_lift_parameters] declares. A value
-under the bare label with any other shape, such as a single final state, is refused rather than
-split across positions. The reference machine replays one sequence at a time, and on it a value
-under the bare label of a site reached more than once is refused rather than replayed at every
-position, so each occurrence is given as `s@n`.
+For a site reached once per position, the compiled runtime accepts `s@t` for a single
+position or `s` for the full sequence. A full sequence must have shape
+`(batch, seq_len, ...)`, as declared by an `additional_latents` entry of
+[`bayesian_lift_parameters`][quivers.inference.lifts.bayesian_lift_parameters].
+Passing only the final state under `s` raises a shape error.
+
+The reference machine replays one sequence at a time. If the site is reached more
+than once, identify each occurrence by `s@n`.
 
 The log joint is the sum over positions of every site's log density, every observation's log
 likelihood, and every score. For a state space model whose cell draws $s$ and observes $o$, it is

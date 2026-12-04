@@ -2,14 +2,14 @@
 
 ## Overview
 
-A two-stage natural-language-inference architecture built entirely in QVR's
-weighted-deduction fragment: a Montague-style grammar derives a logical form
-for every token span, then an entailment prover closes those logical forms
-under three syllogistic rules. The model declares everything through `atoms`,
-`binders`, and `rule` sequents. QVR does not build in either the grammar
-formalism or the proof system.
+The Montague-style grammar builds logical forms for spans, and the entailment
+prover closes those forms under three syllogistic rules. Both stages are
+weighted deductions written with QVR's `atoms`, `binders`, and `rule` sequents.
+The declarations define the grammar formalism and proof system.
 
-The two halves share one term language, so the prover's items are literally the terms the grammar builds. That is what lets a single Adam step move the lexicon's log-weights in response to an entailment error.
+The same term language serves the grammar's outputs and the prover's items.
+Consequently an entailment error can backpropagate to the lexical log weights
+that determined the analyses. The example demonstrates this with one Adam step.
 
 ## QVR source
 
@@ -261,7 +261,11 @@ Every logical form printed there is in normal form: its head is `Every` or `Some
 
 ### Entailment via the prover
 
-The prover takes an axiom list of `(item, log_weight)` pairs. Seeding `Claim(premise_lf)` at the *grammar's* goal weight for that premise, rather than at a constant, is what puts the lexicon's parameters into the prover's chart: the weight of every derived claim is a sum that includes it, so a gradient at `Claim(hypothesis_lf)` reaches back through the grammar.
+The prover accepts `(item, log_weight)` axioms. For
+`Claim(premise_lf)`, use the grammar's goal weight on the premise.
+A derivation that uses the claim then depends on the lexical
+parameters that scored the premise. Differentiating the weight
+of `Claim(hypothesis_lf)` can consequently update those parameters.
 
 The NLI corpus below is three entailments and one non-entailment. The third pair is the interesting one. It is licensed only by the explicit `Nonempty(DOG)` premise, which asserts that the dog predicate has a witness. Without it, `every dog barks` would not entail `some dog barks`, and the prover would (correctly) derive nothing.
 
@@ -401,11 +405,8 @@ Each deduction assigns weights to derivable chart items using the [LogProb semir
 
 ## Limitations
 
-The fragment is deliberately small, and one limit is structural rather than
-incidental. The deduction system does not perform beta reduction, so the
-grammar cannot use continuation-form determiner denotations and recover a
-readable logical form. It builds the normal form directly instead. A grammar
-that needed higher-order denotations, such as quantifier raising or the scope
-ambiguities encoded by the
-[quantifier-scope example](quantifier-scope.md), would have to encode reduction
-in its rules or categories rather than rely on the runtime to normalize.
+The deduction builds logical forms directly in normal form. A grammar
+using higher-order denotations, such as those for the ambiguities in the
+[quantifier-scope example](quantifier-scope.md), would also need a
+reduction step to expose a readable form. The current runtime leaves
+beta reduction to the grammar's rules or categories.

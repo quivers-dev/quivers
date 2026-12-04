@@ -1,14 +1,14 @@
 # Composable deductions and rule schemata
 
-A [deduction](../../guides/deduction.md#qvr-syntax) can be assembled from parts. A deduction
-signature declares atoms and rules with no lexicon, a lexicon module declares entries typed
-against a signature, and a deduction extends signatures and takes lexicon modules. A rule schema
-states a family of rules indexed by static parameters, and a `rules` line instantiates it. Every
-one of these is interpreted away before any engine reads the deduction
-([`compose_deductions`][quivers.dsl.deduction_composition.compose_deductions]): the reference
-machine, the compiled runtime, and every transpile target run the one monolithic deduction the
-parts stand for, and a refusal is reported at check time with code `qiec-deduction`.
-[The semantics](../../semantics/composable-deductions.md) states what composition means.
+To reuse a [deduction](../../guides/deduction.md#qvr-syntax)'s rules with another lexicon,
+declare the atoms and rules in a deduction signature and type each lexicon module against
+that signature. A deduction can extend signatures and take lexicon modules. A rule schema
+declares one family of rules indexed by static parameters and a `rules` line chooses an instance.
+
+[`compose_deductions`][quivers.dsl.deduction_composition.compose_deductions] combines the
+parts into the deduction read by the reference machine, the compiled runtime, and the
+transpilers. A failure to compose the parts produces a `qiec-deduction` diagnostic during
+checking. [The semantics](../../semantics/composable-deductions.md) defines the composition.
 
 | Form | Where | Meaning |
 | --- | --- | --- |
@@ -236,9 +236,9 @@ define category(module D : Deduction extends CCGCore, item : D.Item) : D.Item !{
 `Deduction extends S` is the signature of every deduction extending `S`: its members are the item
 family `Item` and one constructor per atom and binder of `S`, named `D.span`, `D.Fwd` (and `D.bound`,
 the bound-variable item, when `S` has binders). The body is checked
-once, against an item family that has the core's constructors and one more that no code can name,
-standing for every constructor an extension adds; a case that covers only the core's
-constructors is therefore refused (`module-abstraction`), and a constructor the core lacks is
+once against an item family with the core constructors and an unnamed constructor that
+represents extensions. A case must also cover the extension constructor. If it covers
+only the core, the checker reports `module-abstraction`. A constructor outside the core is
 unknown (`name-unknown`). Each call `category(CCG, item)` is specialized at the deduction passed
 ([signatures and functors](signatures-and-functors.md#module-parameters-of-computations)); a
 deduction that does not extend `S`, a module passed instead of a deduction, and a deduction that

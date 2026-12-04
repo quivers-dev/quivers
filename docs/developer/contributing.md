@@ -1,14 +1,12 @@
 # Contributing to Quivers
 
-A change to quivers usually touches one of three things: what source programs can express, what
-those programs compute, or how their results reach the user. Syntax work is tested by the parser
-and compiler tests. Distribution and inference work is tested by comparing numerical scores and
+Check a syntax change with the parser and compiler tests. For distributions and
+inference, compare numerical scores and
 [posterior behavior](../tutorials/qvr/08-diagnostics-and-comparison.md#convergence-diagnostics).
-A transpiler is tested on both its emitted syntax and its agreement with the source model's
-[log joint density](../tutorials/python/05-variational-inference.md#tracing-the-model) at the
-same points, since valid target syntax can still encode the wrong distribution. The
-[architecture overview](../getting-started/architecture.md) maps each kind of change to the
-packages it touches.
+For transpilation, test the emitted syntax and evaluate the emitted and source
+[log joint densities](../tutorials/python/05-variational-inference.md#tracing-the-model)
+at the same points. The [architecture overview](../getting-started/architecture.md)
+identifies the packages responsible for each stage.
 
 ## Development Environment Setup
 

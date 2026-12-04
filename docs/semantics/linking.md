@@ -1,10 +1,11 @@
 # Linking and sites
 
-This page states what holes and links mean, when a linked program is well founded, how sample
-sites and learned parameters are addressed and identified across module instances, and why the
-target spelling of qualified names is injective. The surface is described in the
-[reference](../reference/qvr/linking-and-sites.md); the identities and the two programs are those
-of [the semantics of functors](functors.md).
+Linking resolves package holes and determines the identity of each module instance.
+Those identities control how a run addresses sample sites and shares learned parameters.
+The semantics uses the two programs and the identities from
+[the functor semantics](functors.md) to state when linking is well founded and why
+target spellings of qualified names are injective. The
+[linking reference](../reference/qvr/linking-and-sites.md) gives the surface forms.
 
 ## Holes are parameters of the package
 

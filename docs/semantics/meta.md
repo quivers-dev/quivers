@@ -1,8 +1,8 @@
 # The meta phase and deriving
 
-This page states what the [meta phase](../reference/qvr/meta-and-deriving.md) computes and what
-its checks guarantee. The surface is described in the reference; here the phase is a function from
-a parsed module to a run-time module.
+The [meta phase](../reference/qvr/meta-and-deriving.md) maps a parsed module to
+a run-time module. Its checks constrain what the phase can compute and which
+generated declarations can appear in the result.
 
 ## Two phases
 
@@ -18,11 +18,11 @@ $$
 where $L$ is the meta-phase library (its prelude and built-in handlers), $M_1^{\mathrm{decl}}$ the
 meta declarations and meta-imported declarations, and $W(M_1)$ one computation per assertion,
 splice, and deriving request. $\mathcal{M}(M)$ is checked by the ordinary checker, and its
-computations are evaluated by the reference machine. The phase rule is that no name of
-$M_1^{\mathrm{decl}}$ occurs in $M_0$; a violation is refused with `qiec-phase`. Meta code may read
-the data $D(M_0)$, so phase one sees phase zero's data but no phase-zero computation, and phase zero
-sees nothing of phase one: this is the staging discipline of multi-stage programming without
-cross-stage persistence of computations [@taha2000metaml].
+computations run on the reference machine. Meta code may read the data $D(M_0)$.
+The checker reports `qiec-phase` if $M_0$ refers to a declaration of
+$M_1^{\mathrm{decl}}$. Computations remain local to their phase, following the
+staging discipline of multi-stage programming without cross-stage persistence
+of computations [@taha2000metaml].
 
 ## Assertions and splices
 

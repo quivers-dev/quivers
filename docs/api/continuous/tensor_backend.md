@@ -1,9 +1,9 @@
 # Tensor Distribution Backend
 
-[`TensorBackend`](#quivers.continuous.tensor_backend.TensorBackend) samples and scores the
-[runtime distributions](../qiec/distributions.md) of the
-[reference machine](../../developer/qiec.md#reference-evaluator) by torch. It builds each family's
-distribution as the compiled runtime builds the value of a `Distribution` term, so the two score a
-family by the same code, and every density keeps its gradient.
+The [reference machine](../../developer/qiec.md#reference-evaluator) can use
+[`TensorBackend`](#quivers.continuous.tensor_backend.TensorBackend) to sample and score
+[runtime distributions](../qiec/distributions.md) with PyTorch. A `Distribution` term
+uses the same family implementation as in the compiled runtime, so the density has
+the same calculation and retains its gradient.
 
 ::: quivers.continuous.tensor_backend

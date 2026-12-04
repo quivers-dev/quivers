@@ -1,13 +1,12 @@
 # Scan Morphism
 
-A [scan](../../reference/qvr/probabilistic-programs.md#scans) carries a state from one position of a
-sequence to the next. `ScanMorphism(cell)` composes a cell, a kernel from an input and the previous
-state to the next state, once per position, as a
-[time series](../../tutorials/qvr/05-time-series.md#scan-for-left-to-right-evaluation) transition
-draws the next state given the previous one. `ScanMorphism.rsample(x)` threads the hidden state
-through the sequence and returns the final state. `ScanMorphism(cell, outputs="all")` returns every
-state, of shape `(batch, seq_len, hidden_dim)`, and `ScanMorphism(cell, reverse=True)` visits the
-positions from last to first while its trajectory, returned or scored, stays in input order.
+`ScanMorphism(cell)` applies a [scan cell](../../reference/qvr/probabilistic-programs.md#scans)
+at each position. Like a [time-series transition](../../tutorials/qvr/05-time-series.md#scan-for-left-to-right-evaluation),
+the cell reads the current input and previous state to draw the next state.
+`ScanMorphism.rsample(x)` returns the final state by default. Set `outputs="all"`
+for the trajectory of shape `(batch, seq_len, hidden_dim)`. With `reverse=True`,
+the scan visits positions from last to first and still returns and scores
+trajectories in input order.
 
 `ScanMorphism.rsample_trajectory(x)` draws every state, and `ScanMorphism.log_prob(x, trajectory)`
 scores a trajectory as the sum of the log densities of its steps. A final state alone is refused,

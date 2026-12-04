@@ -1,10 +1,8 @@
 # Updating and refitting models
 
-A retained refit recipe records how to fit a fresh posterior. It shares the
-existing fitting operation and its configuration; it does not change the
-posterior already stored in a fit. Prediction continues to use the fitted
-parameter layout, while a refit may learn a different layout from replacement
-training data.
+A refit applies the retained fitting recipe to training data and returns a fresh
+posterior. It can learn a different parameter layout from replacement data.
+Predicting from an existing fit keeps that fit's posterior and parameter layout.
 
 ## Source models
 
@@ -92,15 +90,15 @@ assert comparison.complete
 assert comparison.log_predictive_density.shape == (4,)
 ```
 
-For another data backend or partition geometry, pass an explicit nonmutating
-partitioner to the source adapter, or use the shared
+A different data backend or partition geometry can use a nonmutating partitioner
+in the source adapter. The shared
 [`refit_callback`](../api/modeling.md#quivers.modeling.refit.refit_callback)
-with a recipe and raw held-out likelihood accessor. The callback snapshots its
-original data once, then builds the requested training and test partitions.
-It delegates uncertainty and joint predictive scoring to the existing runner.
-`save_fits=True` retains actual fold fits and their data; its additional storage
-is explicit. Refit accuracy still depends on the chosen inference method and
-its budget.
+also accepts a recipe and an accessor for raw held-out likelihoods.
+
+The callback snapshots the original data once and constructs the requested
+training and test partitions from that snapshot. The runner computes uncertainty
+and joint predictive scores. With `save_fits=True`, it also stores each fold's fit
+and data. The fitting method and budget determine the accuracy of those fits.
 
 ## Refitting influential observations
 
@@ -173,20 +171,20 @@ formula_comparison = cross_validate(
 assert formula_comparison.complete
 ```
 
-With `subset(keep)`, the callback maps each included-row position back to its
-original raw row before partitioning. It preserves dataframe backends and
-selects by position, independent of dataframe index labels. Retained neural
-`predictor_data` is an explicit row attachment: the same original-row selection
-gives fitting inputs and held-out inputs. Neural parameters remain part of
-the retained initial predictor state, even when a parameter dimension happens
-to equal the row count. The method factory chooses the fitting seed and budget;
-the split seed separately controls held-out posterior replay.
+When a fit uses `subset(keep)`, the callback converts positions in the retained
+rows back to original row positions before partitioning. It preserves dataframe
+backends and ignores dataframe index labels for the selection. The same selection
+partitions the attached neural `predictor_data` into fitting and held-out inputs.
 
-The callback validates row alignment and finite neural inputs before fitting.
-Pass a nonmutating `partition` function for another frame-selection policy.
-Response roles remain on the selected raw rows, so held-out censoring and
-truncation retain their recorded-event meaning. Prediction keywords such as
-`re_formula`, `allow_new_levels`, and `sample_new_levels` pass to the existing
-raw likelihood accessor; new grouping identities still require an explicit
-policy. The adapter never substitutes posterior predictive samples for held-out
-log probabilities.
+Neural parameters remain in the initial predictor state, even if a parameter
+dimension equals the row count. The method factory chooses the seed and budget
+for fitting. The split seed controls posterior replay on held-out rows.
+
+Before fitting, the callback checks row alignment and that neural inputs are
+finite. A nonmutating `partition` function can select rows by a different policy.
+Response roles travel with the selected raw rows, so held-out censoring and
+truncation keep their recorded-event interpretation.
+
+The adapter passes `re_formula`, `allow_new_levels`, and `sample_new_levels`
+to the raw likelihood accessor. New grouping identities require an explicit
+policy. The held-out scores are log probabilities from that accessor.
