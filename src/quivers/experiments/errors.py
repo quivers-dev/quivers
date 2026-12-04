@@ -10,6 +10,7 @@ type ExperimentErrorCode = Literal[
     "experiment-name",
     "experiment-data-pin",
     "experiment-data-read",
+    "experiment-lock",
     "experiment-method",
     "experiment-option",
     "experiment-handler",
