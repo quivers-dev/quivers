@@ -1,10 +1,10 @@
 # Contrast summaries and region evidence
 
-`hypothesis_summary` analyzes a retained contrast tensor with shape
-`(chain, draw, *event_shape)`. Construct derived contrasts within each draw:
-subtracting two retained coefficient tensors preserves their joint dependence.
-The function does not sample a guide, replay a model, parse an expression, or
-estimate a density at a point.
+`hypothesis_summary` takes a retained contrast tensor shaped
+`(chain, draw, *event_shape)`. Compute a contrast at each draw before
+summarizing. For instance, subtracting coefficient tensors within each draw
+keeps their posterior dependence. The caller decides how to fit the model
+and compute the contrast. A density at a point requires a separate calculation.
 
 <!-- python: run -->
 ```python

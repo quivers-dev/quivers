@@ -1,9 +1,9 @@
 # Trace types
 
-`SampleSite` and `Trace` record one run of a program: each site's
-[value and log density](../../guides/inference-foundations.md#trace-and-sample-sites). Inference
-algorithms use these records to [compare runs](../../tutorials/python/05-variational-inference.md#tracing-the-model),
-compute objectives, or replay chosen sites.
+A `Trace` collects the `SampleSite` records for one run, including the
+[value and log density](../../guides/inference-foundations.md#trace-and-sample-sites) of each
+site. An inference algorithm reads those records to compute an objective, replay selected
+values, or [compare runs](../../tutorials/python/05-variational-inference.md#tracing-the-model).
 
 A finite structured sample site sets `is_structured` and keeps its
 checked point as `value`. The same trace record carries its address,

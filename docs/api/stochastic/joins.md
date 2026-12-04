@@ -1,15 +1,19 @@
 # Joins
 
-A rule body $r_1(\bar x_1), \dots, r_m(\bar x_m)$ is a [conjunctive query](https://en.wikipedia.org/wiki/Conjunctive_query) over $n$ variables.
-[`body_query`][quivers.stochastic.joins.body_query] reads it off a
-[`Rule`][quivers.qiec.rules.Rule]: each premise is an atom whose attributes are the variables of its
-pattern, and [`relations`][quivers.stochastic.joins.relations] makes each atom's relation from the
-items of its form that match the pattern, keyed by the values of those variables. Matching flattens
-nested constructor patterns and literals; it determines the item from its tuple, since the item's
-arguments are the pattern evaluated there. A premise with a sum of two variables, such as
-$u(i + k)$, is refused: its matches are not a relation of its items alone.
+A rule body $r_1(\bar x_1), \dots, r_m(\bar x_m)$ is a
+[conjunctive query](https://en.wikipedia.org/wiki/Conjunctive_query) over $n$
+variables. [`body_query`][quivers.stochastic.joins.body_query] converts the
+premises of a [`Rule`][quivers.qiec.rules.Rule] into atoms whose attributes
+are the variables in the patterns. For each atom,
+[`relations`][quivers.stochastic.joins.relations] indexes the matching items
+by those variable values.
 
-Two questions are asked of a body, and they have different algorithms.
+Matching flattens constructors and literals, and evaluating the pattern on the
+tuple recovers the item. A sum of two variables $u(i + k)$ can match several
+tuples for the same item. Such premises are refused because their matches
+do not form a relation of their items alone.
+
+The query may establish a join bound or enumerate matching variable assignments.
 
 | question | algorithm | cost | status |
 |---|---|---|---|

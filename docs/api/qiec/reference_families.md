@@ -1,10 +1,10 @@
 # Reference families
 
-These samplers and densities implement the structured and compositional families of the reference
-backend, beyond its scalar core, for the
-[declared families](../../reference/qvr/probabilistic-programs.md#fixed-and-conditional-families).
-A family that several backends implement may differ in its
-[event shapes and supports](../../semantics/transpile-correctness/index.md#4-distribution-parameterization).
+The reference backend implements samplers and densities for structured and compositional
+[distribution families](../../reference/qvr/probabilistic-programs.md#fixed-and-conditional-families)
+as well as for scalar families. When a target implements one of the same families, compare its
+[event shape and support](../../semantics/transpile-correctness/index.md#4-distribution-parameterization)
+with the reference implementation's conventions.
 
 The count-mixture reference kernels include `ZeroInflatedNegativeBinomial`,
 `ZeroInflatedBinomial`, `ZeroInflatedBetaBinomial`, and

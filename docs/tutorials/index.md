@@ -1,6 +1,11 @@
 # Tutorials
 
-Two tracks. The QVR track writes and fits statistical models in [QVR](../reference/qvr/index.md), the modeling language of quivers. The Python track builds the same objects from the Python classes that QVR compiles to: finite sets, morphisms, algebras, and probabilistic programs. Prerequisites: Python 3.14 or later, PyTorch, and quivers ([installation](../getting-started/installation.md)).
+The [QVR](../reference/qvr/index.md) track begins by fitting a regression
+written in the modeling language. The Python track begins with the classes
+that the compiler uses to represent finite sets, weighted relations, and
+probabilistic programs. Both tracks require Python 3.14 or later, PyTorch,
+and quivers. See [installation](../getting-started/installation.md) for the
+commands.
 
 ## QVR track
 

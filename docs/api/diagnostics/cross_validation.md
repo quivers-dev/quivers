@@ -1,9 +1,9 @@
 # Refit cross-validation
 
-A **fold plan** records which original rows a refit may use and which rows it
-must predict. `fold_plan` constructs reusable random, grouped, or stratified
-partitions; `cross_validate` applies an existing fitting procedure to those
-partitions and scores its raw held-out likelihoods. Both need only PyTorch.
+`fold_plan` partitions the original rows into reusable random, grouped, or stratified
+folds. Each fold names the rows available for fitting and the rows held out for
+prediction. `cross_validate` passes the partition to an existing fitting procedure
+and scores its raw held-out likelihoods. Both functions use PyTorch.
 
 The result retains (i) the complete partition and selected folds, (ii) the original
 rows in each predictive unit, and (iii) optional actual fitted results. This page
@@ -43,14 +43,15 @@ distinguishes these observation, fold, and group prediction units. The
 [loo ELPD reference](https://mc-stan.org/loo/reference/elpd.html) describes
 pointwise log-likelihood arrays with separate iteration, chain, and data axes.
 
-`fold_ids` evaluates a subset without extrapolating missing folds. `result.elpd`
-sums only evaluated units; `result.complete` reports whether all folds ran.
-`result.se` is the descriptive square root of the number of units times their
-sample variance, rather than a Monte Carlo error estimate or a correction for
-overlapping training sets. Zero predictive densities remain `-inf`; an undefined
-SE is `NaN`. Compare models using the same rows, response selection, partition,
-and predictive units. These policies also correspond to the partition, selected
-fold, and joint-scoring controls in the
+`fold_ids` selects folds for evaluation, and `result.elpd` sums the units in
+those folds. Check `result.complete` to see whether all folds ran.
+The descriptive standard error `result.se` is the square root of the number
+of units times their sample variance. Monte Carlo error and overlap between
+training sets are outside this calculation. Zero density contributes `-inf`,
+and an undefined standard error is `NaN`.
+
+Use the same rows, response selection, partition, and predictive units when
+comparing models. These controls correspond to those in the
 [brms K-fold interface](https://search.r-project.org/CRAN/refmans/brms/html/kfold.brmsfit.html).
 
 ## QVR source refits

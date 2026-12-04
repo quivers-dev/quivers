@@ -1,12 +1,12 @@
 # The module calculus
 
-QVR programs are assembled from modules: files, modules declared inside modules, signatures,
-functors and their applications, sealed modules, package holes and the modules linked into them,
-and the packages a build selects. This chapter states what that assembly means as a whole. Its
-central claim is that the module layer is a *calculus that is interpreted away*: every module
-expression is evaluated, before any code is generated, to a module identity, and every name to a
-declaration of one flat program. The checked core, the reference machine, and every transpile
-target thus see no modules at all, and the module layer adds no term to the
+Before code generation, QVR evaluates each module expression to a module identity
+and resolves each name to a declaration in one flat program. This applies to files
+and nested modules as well as to functor applications, sealed modules, and links that
+fill package holes. Signatures and the selected packages constrain the assembly.
+
+The checked core, the reference machine, and transpile targets operate on the flat
+program. Thus the module calculus adds no terms to the
 [Quivers Indexed Effect Core](../developer/qiec.md) (QIEC).
 
 The chapter gives the overall construction and the invariants that hold across its parts. The
@@ -107,11 +107,11 @@ is never a run-time value, so every existential is opened at a place the elabora
 each opening is eliminated in one of two ways.
 
 * **Kept abstract, to check.** In the checking program each abstract family of a functor
-  parameter, a hole, or a sealed module is a fresh family with a single constructor that no
-  source can name, and each computation item is a postulate with its specified type and effect
-  row. QIEC's families are nominal, so a fresh family is equal to itself and to nothing else:
-  it is an exact stand-in for a quantified type variable. Code checked against these *skolems*
-  is checked against the signature alone.
+  parameter, a hole, or a sealed module becomes a fresh family with one constructor hidden
+  from source. Each computation item becomes a postulate at its specified type and effect
+  row. The fresh family's nominal identity lets it stand for a quantified type variable.
+  Checking code against these *skolems* makes it valid for every matching implementation
+  of the signature.
 * **Instantiated, to run.** In the run-time program every item is realized by the declaration
   that the argument, the filler, or the sealed module provides, so no skolem and no postulate is
   ever compiled for use.
@@ -188,10 +188,9 @@ whose abstract families are, in the checking program, skolems. A client of a sea
 checked against $S$ alone, and code that uses a sealed family as the type its realization happens
 to be is refused (`module-abstraction`).
 
-This is the property that sealing buys. Since the client is well typed at every realization of
-$S$, replacing the sealed module by another module that matches $S$ cannot make the client
-ill-typed, and by parametricity for modules [@crary2017modules; @sterling2021logical] a client
-cannot distinguish two implementations related at $S$. The run-time program still names the sealed
+A client checked against $S$ remains well typed when one realization of $S$ is
+replaced by another. If the implementations are related at $S$, parametricity for
+modules also gives the same client observations [@crary2017modules; @sterling2021logical]. The run-time program still names the sealed
 module's own declarations, so sealing costs nothing at run time: it constrains what is checked,
 not what is compiled.
 

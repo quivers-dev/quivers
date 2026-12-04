@@ -1,12 +1,11 @@
 # Regression variance ratios
 
-The Bayesian coefficient of determination (R²) compares variation in conditional
-response means with unexplained variation at each posterior draw. The pure
-`bayesian_r2` function accepts moments from source models, formula models, or
-another retained prediction procedure. Formula fits expose the same calculation
-through [`BayesianFit.bayes_r2`](../formulas/fit.md), using their retained
-prediction and response transforms. It preserves chain, draw, and event
-coordinates while reducing the observation-row axis.
+At each posterior draw, the Bayesian coefficient of determination (R²) compares
+variation in the conditional means with unexplained variation. `bayesian_r2`
+uses moments retained from a source model, formula model, or another prediction
+procedure. [`BayesianFit.bayes_r2`](../formulas/fit.md) obtains the same quantity
+using the fit's retained predictions and response transforms. The calculation
+reduces the observation axis and preserves the chain, draw, and event axes.
 
 Pass either `observed` responses or conditional `residual_variance`. With
 observations, the unexplained component is the sample variance of observed

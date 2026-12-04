@@ -1,11 +1,13 @@
 # CLI: `qvr`
 
-The `qvr` console script ships with the package as a thin wrapper around the parser, the
-constraint solver, and the compiler. `check`
-[validates source files](../tutorials/qvr/13-release-workflow.md#1-check-the-source-and-one-target),
-`run` [runs one entry point](../reference/qvr/execution-and-tooling.md#run-an-entry), `transpile`
-writes target source, and `repl` and `lsp` give interactive and editor access. Fitting a posterior
-with stochastic variational inference (SVI) or Markov chain Monte Carlo (MCMC) goes through the [inference API](inference/svi.md).
+Use `qvr check` to
+[validate a source file](../tutorials/qvr/13-release-workflow.md#1-check-the-source-and-one-target)
+and `qvr run` to
+[evaluate one of its entries](../reference/qvr/execution-and-tooling.md#run-an-entry). The
+console script calls the package's parser, constraint solver, and compiler. Its `transpile`
+command writes target source, while `repl` and `lsp` expose the interactive and editor
+interfaces. Posterior fitting by stochastic variational inference (SVI) or Markov chain Monte
+Carlo (MCMC) uses the [inference API](inference/svi.md).
 
 ## `qvr check FILES...`
 
@@ -139,11 +141,11 @@ specialized QIEC types with a fresh attachment table.
 A program runs forward on the [reference machine](../developer/qiec.md#reference-evaluator), the
 library's interpreter for QIEC. Its `random` instance replays the sites given with `--site` and
 draws and scores every other site, and its `score` instance accumulates. The run reports the
-program's value with the log joint density of the drawn and given sites, its observations, and its
-scores. A program's parameters may also be given by name with `--data`. Its extents are read from
-the data where the data fix them, so `--static` names only an extent that no data fixes, such as the
-object parameter of a program template (`qvr run pooling.qvr school_effects 0.6 --static K=8`). The
-run fixes a program's handlers, so `--runtime` applies to computations only.
+program's value with the log joint density of the drawn and given sites, its observations, and
+its scores. A program's parameters may also be given by name with `--data`. The entry infers
+extents from the data. Use `--static` for an extent that remains unspecified, such as the object
+parameter of a program template (`qvr run pooling.qvr school_effects 0.6 --static K=8`). The run
+fixes a program's handlers, so `--runtime` applies to computations only.
 
 Flags:
 

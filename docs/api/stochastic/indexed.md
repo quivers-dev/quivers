@@ -1,11 +1,13 @@
 # Indexed charts
 
-An [`IndexedChart`][quivers.stochastic.indexed.IndexedChart] holds the items of a
-[`RulePresentation`][quivers.qiec.rules.RulePresentation] and finds, when an item arrives, the
-rule instances it completes. A rule whose patterns are relations of their own variables
-([`generic_joinable`][quivers.stochastic.indexed.generic_joinable]: no pattern is a sum of two
-variables) is joined by [Generic Join](joins.md) from each trigger; any other rule, or every rule
-of a chart made with `join="keyed"`, looks its premises up one at a time.
+When an item reaches an [`IndexedChart`][quivers.stochastic.indexed.IndexedChart],
+the chart finds the rule instances from its
+[`RulePresentation`][quivers.qiec.rules.RulePresentation] that the item completes.
+[`generic_joinable`][quivers.stochastic.indexed.generic_joinable] checks whether
+each pattern can be a relation on its own variables. In particular, a pattern that
+sums two variables requires keyed lookups. Eligible rules use
+[Generic Join](joins.md) from each trigger. With `join="keyed"`, the chart looks
+up the premises one at a time for every rule.
 
 ## Generic Join from a trigger
 

@@ -1,9 +1,10 @@
 # NumPyro
 
-A NumPyro model is a Python function, traced by JAX, whose calls `numpyro.sample` register named sites,
-and whose handlers record those sites in an execution trace [@phan2019numpyro]. To compare densities, the
-test probe gives values for the latent sites and the observations and sums the log densities the trace
-records ([Transpilation correctness](index.md)).
+A NumPyro model is a Python function traced by JAX. Each call to
+`numpyro.sample` registers a named site, and handlers record the sites in
+an execution trace [@phan2019numpyro]. The [density probe](index.md) binds
+the latent sites and observations to fixed values and sums the log densities
+recorded in that trace.
 
 ## How NumPyro evaluates a log density
 

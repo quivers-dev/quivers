@@ -1,6 +1,6 @@
 # Migration hash gate
 
-The check that every syntactic migration hop preserves every core hash, run by
-`qvr hash --check-migrations` and in CI over the whole corpus.
+Run `qvr hash --check-migrations` to check that each syntactic migration hop preserves every
+core hash. CI runs the same check against the full corpus.
 
 ::: quivers.incremental.migration_gate

@@ -1,10 +1,10 @@
 # Theories, views, and models
 
-This page states what a theory denotes, how theories compose, what a view
-and a model are, and what the checker guarantees about each. The surface
-is described in the [theories reference](../reference/qvr/theories.md);
-the module system the declarations live in is described in
-[modules and static interpretation](modules.md).
+A theory denotes a collection of declarations and laws that can be composed with
+those of other theories. A view and a model interpret those declarations under the
+checks stated below. They use the [module system](modules.md) for scope and
+identity. The [theories reference](../reference/qvr/theories.md) gives the
+declarations.
 
 ## Presentations
 

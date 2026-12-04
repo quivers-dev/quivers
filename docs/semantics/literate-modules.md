@@ -1,11 +1,11 @@
 # Literate modules
 
-A literate module is a Markdown document whose code and prose are one artifact. Following Knuth's
-division of a literate source into the program it *tangles* to and the document it *weaves* to,
-the code of a `.qvr.md` file is a module of the language and its prose is metadata about that
-module. This page states how the module is obtained, what of the prose is checked, and when a
-result written into the prose is current. The surface is in
-[Literate modules](../reference/qvr/literate-modules.md).
+A literate module is one Markdown artifact with two readings. In Knuth's terms,
+*tangling* a `.qvr.md` file produces a QVR module, and *weaving* it produces the
+document. The prose is metadata about the module. Its checked claims depend on the
+code the file tangles to, which determines when a recorded result is current.
+The [literate module reference](../reference/qvr/literate-modules.md) shows how to
+write the two parts.
 
 ## Tangling
 

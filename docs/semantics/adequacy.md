@@ -1,10 +1,10 @@
 # Implementation correspondence and limits
 
-For each phrase, the compiler builds a runtime object meant to realize the phrase's denotation. The
-tables below pair each denotation with the operation that computes it, and say where the runtime
-computes it exactly, where it approximates it, and where it computes something else. In programming
-language semantics, *adequacy* is the different statement that an operational semantics agrees with a
-denotational one [@plotkin1977lcf], and it is not established here.
+The tables pair each phrase's denotation with the runtime operation that computes it. The
+operation may compute that denotation exactly, approximate it, or compute a different
+quantity. *Adequacy* would require a further result relating an operational semantics to a
+denotational one [@plotkin1977lcf]. The correspondences below establish which runtime
+operations agree with the denotation of each phrase.
 
 ## 1. What the compiler returns
 

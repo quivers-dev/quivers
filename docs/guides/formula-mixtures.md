@@ -1,13 +1,10 @@
 # Mixtures, category formulas, and count denominators
 
-This guide covers three parts of the brms response interface
-[@burkner2017brms]: finite mixtures of response families, separate
-linear predictors for the categories of a categorical or compositional
-response, and the `rate()` and `subset()` response terms. Each compiles to
-one QVR program through the ordinary
-[`fit`](../api/formulas/fit.md) entry point, so SVI, HMC, NUTS,
-prediction, refits, cross-validation, and saved artifacts work as they do
-for any other formula.
+The distribution of a response may be a finite mixture, or a categorical or compositional
+distribution with a separate predictor for each category. A count response can also use `rate()`
+or `subset()` as in brms [@burkner2017brms]. In each case, [`fit`](../api/formulas/fit.md)
+compiles the formula to one QVR program. SVI, HMC, NUTS, prediction, refits, cross-validation,
+and artifact storage use that program as they would for another formula.
 
 ## Finite mixtures
 
@@ -20,12 +17,10 @@ $$
 p(y_i) = \sum_{k=1}^{K} \theta_{ik} \, p_k(y_i \mid \mu_{ik}, \ldots).
 $$
 
-[`mixture`](../api/formulas/index.md#quivers.formulas.mixture) builds the
-family from its components, as brms `mixture()` does. Components may be
-different families with the same support (all real or all integer).
-The distributional parameters of component `k` carry the suffix `k`:
-`mixture("gaussian", "student_t")` has `mu1`, `sigma1`, `mu2`, `sigma2`,
-`nu2`, and the mixing proportions `theta1` and `theta2`.
+Use [`mixture`](../api/formulas/index.md#quivers.formulas.mixture) for components whose supports
+are all real or all integer, as with brms `mixture()`. The parameters take the suffix of their
+component. For instance, `mixture("gaussian", "student_t")` introduces `mu1`, `sigma1`, `mu2`,
+`sigma2`, `nu2`, and the proportions `theta1` and `theta2`.
 
 | brms | QVR |
 | --- | --- |
@@ -40,10 +35,9 @@ The distributional parameters of component `k` carry the suffix `k`:
 | `prior(dirichlet(2), theta)` | `PriorSpec(distribution="Dirichlet(concentration=[2.0, 2.0])", class_="theta")` |
 | `pp_mixture(fit, summary = FALSE)` | `fitted.pp_mixture()` |
 
-A parameter equated to a sampled one, such as `sigma2` above, appears in
-`draws()` and `variables()` under its own name with the draws of its source,
-because brms declares it as a transformed parameter. A parameter equated to
-a predicted one varies by row and is not among the draws.
+If `sigma2` is equated to a sampled parameter, it appears in `draws()` and `variables()` under
+its own name with the same draws as that parameter. This is the transformed parameter that brms
+reports. Predicted parameters vary by row and are available through prediction.
 
 The main formula predicts every `mu<k>` without a formula of its own, and
 each component receives its own coefficients and group effects. A
@@ -104,10 +98,8 @@ $$
 \alpha_k = \alpha_1 + \sum_{j<k} \delta_j, \quad \delta_j > 0 .
 $$
 
-The gaps are sampled on the log scale by the same positive transform as
-ordinal threshold spacings, so the mirrored labellings are outside the
-parameter space rather than penalized. Two choices differ from brms, and
-both follow from conventions this package uses throughout:
+Sample the log gaps with the transform used for ordinal threshold spacings. This
+parameterization includes only the ordered labelling. Two choices differ from brms.
 
 * brms places its intercept prior on each ordered intercept. QVR places
   the intercept prior on the first and a `HalfNormal(5)` prior on each gap

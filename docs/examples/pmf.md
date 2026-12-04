@@ -2,7 +2,12 @@
 
 ## Overview
 
-[Probabilistic matrix factorization](https://papers.nips.cc/paper/2007/hash/d7322ed717dedf1eb4e6e52a37ea7bcd-Abstract.html) (PMF) [@salakhutdinov2007pmf] completes a sparse user-item rating matrix. Each user $u$ and each item $m$ has a $K$-dimensional latent vector with a zero-mean [Normal](https://en.wikipedia.org/wiki/Normal_distribution) prior, and each observed rating is Normal noise around the inner product of its user's and its item's vectors:
+[Probabilistic matrix factorization](https://papers.nips.cc/paper/2007/hash/d7322ed717dedf1eb4e6e52a37ea7bcd-Abstract.html)
+(PMF) models observed ratings to infer the missing entries of a sparse
+user-item matrix [@salakhutdinov2007pmf]. Each user's and item's $K$-dimensional
+vector has a zero-mean [Normal](https://en.wikipedia.org/wiki/Normal_distribution)
+prior. The likelihood for a rating is Normal with mean equal to the inner
+product of the two vectors for that observation.
 
 $$
 U_u \sim \mathcal{N}(0, I_K), \quad V_m \sim \mathcal{N}(0, I_K), \quad
@@ -59,7 +64,11 @@ export pmf
 
 A user vector describes preferences and an item vector describes features. Their dot product is a predicted rating: matching coordinates reinforce one another, and opposite signs lower it. The latent coordinates are learned jointly, so their interpretation need not be fixed in advance.
 
-The data are a list of observed triples $(u_n, m_n, r_n)$ rather than a full matrix. Missing cells are not zeros. They are simply absent from the likelihood, and filling them with zeros would treat those zeros as observed ratings. Since the factors are shared across all of a user's ratings and all of an item's ratings, a user who rated a few items still gets a usable vector, and that is what makes completion possible.
+The likelihood is a product over observed triples $(u_n, m_n, r_n)$.
+An unobserved entry contributes no factor. Entering zero for it would
+add a likelihood term for a zero rating. The user and item vectors
+are shared across their observed ratings, which lets the model predict
+entries it has yet to observe.
 
 Different factor coordinates can produce the same predicted ratings: for any invertible $K \times K$ matrix $A$, replacing $U$ by $U A$ and $V$ by $V A^{-\top}$ leaves every inner product unchanged (the prior breaks this symmetry only partly). Fits are thus compared on predicted ratings, not on factor entries.
 

@@ -1,9 +1,10 @@
 # Composable deductions and rule schemata
 
-This page states what a deduction assembled from signatures, lexicon modules, and rule schemata
-means. The surface is described in the
-[composable deductions reference](../reference/qvr/composable-deductions.md); the monolithic
-deductions it denotes are those of [weighted deduction](grammar.md).
+A deduction assembled from signatures, lexicon modules, and rule schemata denotes the
+[weighted deduction](grammar.md) obtained by composing their declarations. The
+[composable deductions reference](../reference/qvr/composable-deductions.md) gives the
+source forms. The semantics below specifies which declarations those forms contribute
+to the composite.
 
 A [reindexed interpretation](../developer/reindexed-proof-interpretations.md)
 pulls back a target carrier along a checked map on category indices. Rule
@@ -110,12 +111,14 @@ each extension instantiates: `span`'s positions are $\mathrm{Int}$ in a lexicali
 items in one that takes its axioms as input. An atom $S$'s rules never apply has its arity and
 each of its slots open in the same way.
 
-Generic code over $S$ is typed against `Deduction extends S`. Its body is checked once, at an item
-family with $S$'s constructors, an abstract type for each open class, and one constructor $\star$
-that no code can name, standing for $\rho$. A case analysis must therefore cover $\star$, with a wildcard, and so it cannot assume that
-$S$'s constructors are all there are; a constructor of $\rho$ cannot be named at all. Each call is
-specialized at the deduction passed, where $\star$ is replaced by the actual row. A deduction
-matches the signature when it includes $S$ and gives $S$'s constructors the slots $S$ gives them.
+The checker types generic code over $S$ against `Deduction extends S` once. It uses
+an item family with $S$'s constructors, an abstract type for each open class, and one
+unnamable constructor $\star$ for $\rho$. A case analysis must cover $\star$ with a
+wildcard.
+
+At each call, specialization replaces $\star$ with the actual row. A deduction matches
+the signature when it includes $S$ and gives each of its constructors the slots
+specified by $S$.
 
 ## 6. Folds and naturality
 
@@ -127,8 +130,8 @@ $S$ and the extension's algebra $q_\rho$ on those of $\rho$, with the extension'
 core constructor, if it gives one, taking precedence. A clause names its constructor through a
 part, and since the composite identifies a constructor by its origin (section 2), every part
 reaching it, whether the part declaring it or a signature extending that part, names the same
-constructor: the algebras are keyed by origin, never by the signature that derives the fold. A constructor that no part's algebra covers
-leaves the copair undefined and is refused.
+constructor. Thus the algebras are keyed by origin. If the component algebras leave a
+constructor uncovered, the copair is undefined and the checker rejects it.
 
 The core's fold is *natural* along the inclusion when
 

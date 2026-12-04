@@ -1,10 +1,10 @@
 # Shared posterior analysis
 
-`ModelFit.analysis` and `BayesianFit.analysis` produce the same
-`PosteriorAnalysis`: constrained posterior draws, raw observation likelihoods,
-observed responses, and recorded sampler statistics. A request samples a
-variational guide once; later methods reuse the retained tensors. Tensor mappings
-are held by identity, so callers own their storage.
+`ModelFit.analysis` and `BayesianFit.analysis` return a `PosteriorAnalysis`
+with constrained draws, raw observation likelihoods, observed responses, and
+sampler statistics. A request using a variational guide draws from it once.
+Subsequent summaries use those retained tensors, whose storage remains with
+the caller.
 
 `summary` returns means, sample standard deviations, and requested quantiles on
 each latent site's event coordinates. Recorded MCMC chains also give a
@@ -17,10 +17,10 @@ arithmetic and type-7 quantile kernel serve recorded-chain and retained
 uncertainty summaries.
 
 A source program with no latent sites can still give observation likelihoods.
-Its recorded posterior count determines the chain/draw layout; the checked
-registry must establish that no unobserved variable is missing. Such an analysis
-has an empty parameter summary, while raw likelihoods, WAIC, and LOO remain
-available. No placeholder parameter or convergence statistic is introduced.
+The recorded posterior count determines the chain and draw dimensions. The
+checked registry must account for all unobserved variables. With zero latent
+variables the parameter summary is empty, and raw likelihoods, WAIC, and LOO
+remain available.
 Covariance and contrast requests still require their selected parameter values.
 
 ## Joint covariance and correlation
@@ -101,19 +101,20 @@ A **posterior archive** retains the analysis tensors and their coordinate contra
 owned CPU tensors without replaying the model. `from_datatree` accepts the same
 groups directly. The optional `diagnostics` extra provides this storage path.
 
-Archives retain (i) original tensor dtypes and draw provenance, (ii) chain, draw,
-and event labels, and (iii) group-specific event dimensions. The last distinction
-matters for vector observations: their recorded response can retain a category
-axis even when each raw likelihood has already reduced that event to one score.
-The same converter serves ordinary ArviZ analysis and storage.
+An archive records each tensor's original dtype, its draw provenance, and the
+chain, draw, and event labels. Event dimensions are group-specific. For a vector
+response, the observed data can keep a category axis even when each likelihood
+has reduced that axis to one score. ArviZ analysis and archive storage use the
+same converter.
 
 `coords` and `dims` on `PosteriorAnalysis` set defaults for later conversion and
 covariance requests; explicit method arguments override them. `group_dims`
 preserves dimensions that differ between observed data and reduced likelihoods.
-Readers validate sample-axis labels across groups, rather than matching draws by
-array extent. External trees need explicit `kind`; chain count alone cannot
-establish MCMC provenance. Unknown format versions, lossy dtype metadata, and
-conflicting sampler-statistic aliases are refused.
+Readers check that sample-axis labels agree across groups. Matching array extents
+alone cannot establish which draws correspond. Pass `kind` explicitly for an
+external DataTree because its chain count does not establish MCMC provenance.
+The reader rejects unknown format versions, lossy dtype metadata, and conflicting
+sampler-statistic aliases.
 
 Float16 and BFloat16 values use exact Float32 storage where the NumPy or NetCDF
 backend lacks their dtype, then restore their recorded dtype. Integer draws keep

@@ -1,6 +1,13 @@
 # 7. Categorical foundations
 
-QVR types its declarations by objects and morphisms, composes morphisms under a chosen pair of operations, and converts a morphism from one pair of operations to another with `change_base`. In the terms of [category theory](https://ncatlab.org/nlab/show/category), the morphisms of a module are matrices in a category of matrices, errors such as `incompatible algebras: ProductFuzzyAlgebra() and MarkovAlgebra()` come from composing matrices under different operations, and a probabilistic program denotes a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel).
+The error `incompatible algebras: ProductFuzzyAlgebra() and MarkovAlgebra()`
+reports a composition of morphisms with different operations on their
+weights. QVR checks their objects and algebra, and `change_base` converts
+between algebras when a suitable map exists. In
+[category theory](https://ncatlab.org/nlab/show/category) terms, each
+module's finite morphisms live in a category of matrices, and a
+probabilistic program denotes a
+[Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel).
 
 ## Morphisms as matrices
 

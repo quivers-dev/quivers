@@ -1,39 +1,45 @@
 # `quivers.formulas` fit entry point
 
-`fit` ([one-line fit](../../guides/analysis-fitting-and-diagnostics.md#one-line-fit)) takes a formula, data, a family, and an inference configuration and returns a `BayesianFit`,
-which gives [posterior summaries, predictive draws, and diagnostics](../../tutorials/python/08-analysis-pipelines.md#posterior-predictive-checks).
-Posterior draws carry the uncertainty in the coefficients, and predictive draws add the variation
-of the response given those coefficients. `formula_to_qvr` emits the QVR source of a formula. `get_prior` returns the
-effective named priors, including autoscaled defaults, without running inference.
-Unknown or unused prior overrides raise `ValueError` before fitting.
-The three entry points also accept an authored QVR program and a mapping of
-[formulas on its parameters](../../guides/analysis-data-and-formulas.md#formulas-on-the-parameters-of-a-program).
-`BayesianFit.update(data=None, **overrides)` reuses a retained fitting recipe
-with the original raw dataframe and all canonical fit settings. It fits a fresh
-posterior, with isolated initial neural state and explicit clone/reference data
-ownership. Method changes clear inherited inactive budgets; explicit invalid
-overrides still fail. See [updating and refitting](../../guides/model-refits.md)
-for data ownership and adapters to the shared cross-validation runner.
-`BayesianFit.refit_callback(method_factory=..., num_samples=...)` gives that
-runner with fresh formula fits and raw held-out likelihoods. Fold coordinates
-address retained included rows; the adapter maps them to original rows and
-partitions retained neural inputs by the same positions. Its method factory
-owns fitting seeds and budgets, while prediction keywords retain the existing
-group-selection and new-level policies. See the
-[formula partition example](../../guides/model-refits.md#formula-models).
-`sample_prior="yes"` retains an independent prior stream without changing the
-fitted posterior; `sample_prior="only"` disables observation likelihoods during
-the selected inference method and retains priors and explicit score potentials.
-`prior_draws` and `prior_view` reuse the retained conditional laws, data-dependent
-priors, encodings, and existing prediction/likelihood methods. Independent
-samples have no MCMC convergence statistics. See
+Call [`fit`](../../guides/analysis-fitting-and-diagnostics.md#one-line-fit) with a
+formula, data, response family, and inference configuration. Its `BayesianFit`
+provides [summaries, predictions, and diagnostics](../../tutorials/python/08-analysis-pipelines.md#posterior-predictive-checks).
+A posterior draw represents uncertainty about the coefficients. A predictive draw
+also samples the response at those coefficients.
+
+`formula_to_qvr` emits the generated source and `get_prior` computes the effective
+named priors, including autoscaled defaults, before inference. Unknown or unused
+overrides raise `ValueError` before fitting. You can pass an authored QVR program
+with [formulas on its parameters](../../guides/analysis-data-and-formulas.md#formulas-on-the-parameters-of-a-program)
+to any of the three functions.
+
+`BayesianFit.update(data=None, **overrides)` fits a fresh posterior using the
+retained settings and original raw dataframe unless the caller overrides them.
+Each refit starts with isolated neural state and explicit clone or reference
+ownership of the data. Changing methods clears inherited budgets that the new
+method does not use. Explicit invalid budgets still raise an error. See
+[updating and refitting](../../guides/model-refits.md).
+
+`BayesianFit.refit_callback(method_factory=..., num_samples=...)` refits each
+fold and scores its raw held-out likelihoods. It maps included fold rows to
+original rows and partitions the retained neural inputs at the same positions. The method factory
+owns fitting seeds and budgets, and prediction keeps the configured group and
+new-level policies
+([formula partition example](../../guides/model-refits.md#formula-models)).
+
+With `sample_prior="yes"`, the fit retains independent prior draws alongside the
+posterior. With `sample_prior="only"`, the inference method omits the observation
+likelihoods and keeps priors and explicit score potentials. `prior_draws` and
+`prior_view` reuse conditional laws, data-dependent priors, encodings, and the
+prediction and likelihood methods. Only draws from Markov chains have MCMC
+convergence statistics. See
 [prior-only fitting](../../guides/analysis-fitting-and-diagnostics.md#prior-only-fitting-and-independent-prior-draws)
-for seed and factor-conditioned sampling semantics.
-`BayesianFit.evidence(sampler)` applies the existing
-[`SMC` driver](../inference/mcmc.md#quivers.inference.smc.SMC) to the retained program and training data,
-without recompilation or conversion of the fitted posterior. It returns
-`SMCResult`, including particles, the temperature ladder, and `log_evidence`.
-For instance:
+for seed and factor-conditioning rules.
+
+`BayesianFit.evidence(sampler)` runs the
+[`SMC` driver](../inference/mcmc.md#quivers.inference.smc.SMC) directly on the
+retained program and training data. The fitted posterior does not enter that
+calculation. The `SMCResult` includes particles, the
+temperature ladder, and `log_evidence`.
 
 ```python
 import pandas as pd

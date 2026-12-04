@@ -1,9 +1,10 @@
 # Pure builtins
 
-A [pure builtin](../../reference/qvr/types-and-indexed-families.md#pure-expressions) computes from its
-arguments without requesting an effect such as a draw. The [Quivers Indexed Effect Core](../qiec/index.md) (QIEC) lowering resolves each builtin by
-the types of its arguments so that the core can run or translate it. A pure builtin still returns
-a random value when its arguments are random.
+The lowering to the [Quivers Indexed Effect Core](../qiec/index.md) (QIEC) chooses a
+[pure builtin](../../reference/qvr/types-and-indexed-families.md#pure-expressions) from its
+argument types. This choice fixes the operation to execute or translate. The builtin computes
+from its arguments without requesting an effect, so a call with random inputs can still produce
+a random value.
 
 !!! note "Internal module"
     This module is an implementation detail of the compiler and its

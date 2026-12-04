@@ -1,16 +1,16 @@
 # Interactive tools: REPL, kernel, and language server
 
-quivers has four interactive frontends for QVR. The read-eval-print loop (REPL),
-`qvr repl`, inspects and runs QVR in one long-lived session, and its terminal user
-interface (TUI) adds panes around that session. A Jupyter kernel gives the same session
-in notebooks, and a server for the
-[Language Server Protocol](https://microsoft.github.io/language-server-protocol/) (LSP)
-gives the same checks in an editor. All four use one bundled
-[tree-sitter](https://tree-sitter.github.io/) parser for QVR, the same compiler
-([`quivers.dsl.Compiler`](../api/dsl/compiler.md)), and shared token classification. Frontends choose their own color themes;
-notebook input highlighting also depends on the frontend.
-[QVR execution and tooling](../reference/qvr/execution-and-tooling.md) gives the
-shorter reference for entry points, providers, and the LSP.
+`qvr repl` keeps one read-eval-print loop (REPL) session open so you can inspect
+and execute a module. Its terminal user interface (TUI) displays the session in
+panes. The Jupyter kernel brings the session to a notebook. The
+[Language Server Protocol](https://microsoft.github.io/language-server-protocol/)
+(LSP) brings the checks to a source editor.
+
+These interfaces use the bundled [tree-sitter](https://tree-sitter.github.io/)
+parser, [`quivers.dsl.Compiler`](../api/dsl/compiler.md), and shared token
+classification. Front ends choose their color themes and notebook input
+highlighting. See [QVR execution and tooling](../reference/qvr/execution-and-tooling.md)
+for entry points, providers, and the language server.
 
 ## Installation
 
@@ -361,19 +361,20 @@ static binder, written as in source: closed types such as
 `[2, 3]`, and effect applications such as `State[Int]`, all declared in the
 module.
 
-A program runs forward on the reference machine, the library's interpreter for QIEC:
-`--data NAME=JSON` gives a parameter by name as an alternative to the positional form, `--site NAME=JSON`
-conditions one of its sample sites and leaves every other site drawn, and
-`--seed N` seeds the reference generator the draws use. The response carries
-the program's value and the log joint of the drawn and given sites together
-with its observations and scores. A program's extents are read off its data,
-and an unsolved static object or index parameter is given with
-`--static NAME=TERM`. A program's handlers are fixed by the run,
-so the session's runtime configuration applies to computations only.
+The reference machine interprets QIEC programs forward. Pass
+`--data NAME=JSON` to bind a parameter by name. Pass `--site NAME=JSON`
+to condition one sample site, leaving the other sites to draw from the
+generator seeded by `--seed N`. The result contains the program's value
+and the log joint of its sites, observations, and scores.
 
-Named computations may recurse without bound, so `--fuel STEPS` caps the
-number of evaluation steps. A run that exhausts its budget fails with the
-`qiec-run-fuel` diagnostic rather than running forever.
+The machine infers extents from the data. Use `--static NAME=TERM` when
+the data leave a static object or index parameter unresolved. Each program
+run determines its own handlers, so session runtime configuration applies
+only to computations.
+
+Set `--fuel STEPS` to limit the number of evaluation steps in a named
+computation. If a recursive run exhausts its allowance, it reports
+`qiec-run-fuel`.
 
 ```
 > :run identity 7 --static A=Int
@@ -517,11 +518,10 @@ Badges in the table view:
 
 #### `:graph PROGRAM [--mermaid|--dot|--open]` / `:g PROGRAM`
 
-Vertical view of the steps of PROGRAM. One row per program step
-(sample / observe / let / marginalize / return) with its
-dependency parents on the side. Differs from `:plate` in that
-the rows are *steps* (in the order of the program source) rather than
-*variables* (which a `let` can introduce mid-stream).
+The graph puts the program's steps in source order, with their dependency
+parents to the side. Each row represents a sample, observation, binding,
+marginalization, or return. The `:plate` view instead gives a row to each
+variable, including ones introduced by a `let` in the middle of the program.
 
 ```
 > :graph lda
@@ -1032,17 +1032,19 @@ Notebook features:
 
 ## The Language Server
 
-`qvr-lsp` speaks the Language Server Protocol over stdio. Started as
-`qvr lsp --target stan` or `qvr-lsp --target stan`, it also reports what the selected
-transpile target cannot express. Without a target it reports the parser, constraint,
-compiler, and QIEC diagnostics. In any editor with LSP support it provides hover, go-to-definition, references, document
-symbols, semantic highlighting, completion, formatting, and live
-diagnostics. Hovering a quotation `[| ... |]` shows the term it elaborates to and its printing
-through the open notations, and go-to-definition on one of its operators reaches the notation
-production that read it, in the declaring module. Hover and go-to-definition also read a
-[scope path](#scope-paths) such as `lda::theta` written anywhere in the
-document, a comment included: hover shows the step that binds the site and
-its kind, and go-to-definition jumps to the site's name in that step.
+`qvr-lsp` speaks the Language Server Protocol over stdio. By default it
+reports parser, constraint, compiler, and QIEC diagnostics. Start it with
+`qvr lsp --target stan` or `qvr-lsp --target stan` to also report the
+constructs the transpiler refuses for Stan. In an LSP editor it provides
+hover, go-to-definition, references, document symbols, semantic highlighting,
+completion, formatting, and live diagnostics.
+
+Hovering a quotation `[| ... |]` shows the elaborated term and how it
+prints under the open notations. Go-to-definition on an operator finds the
+production that read it. Both operations also recognize a
+[scope path](#scope-paths) such as `lda::theta`, even in a comment. Hover
+shows the binding step and its kind. Go-to-definition opens the site's
+name in that step.
 
 The server also handles `workspace/didChangeConfiguration`. Either
 `{"qvr": {"transpileTarget": "stan"}}` or

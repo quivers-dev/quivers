@@ -1,11 +1,10 @@
 # Literate modules
 
-A *literate module* is a Markdown document whose name ends in `.qvr.md`. Its fenced `qvr` blocks,
-in document order, are the module's code, and its prose explains them. It is a module like a
-`.qvr` file: it imports other modules, other modules import it, and `qvr check`, `qvr run`,
-`qvr test`, and `qvr experiment` accept it. Its prose can refer to its declarations, and checked
-examples and experiment results can be written into it. The rules are stated in
-[Literate modules](../../semantics/literate-modules.md).
+In a `.qvr.md` file, the fenced `qvr` blocks form one module in the order they appear in the
+document. The module can import and be imported just like a `.qvr` file. The commands
+`qvr check`, `qvr run`, `qvr test`, and `qvr experiment` accept either form. Prose in the
+literate file can refer to its declarations and include checked examples or experiment
+results. [Literate modules](../../semantics/literate-modules.md) gives the extraction rules.
 
 ## Code blocks
 
@@ -27,10 +26,10 @@ export define triple(n : Int) : Int !{} =
 ```
 ````
 
-The document *tangles* to the module's source: every line of a code block keeps the line it has
-in the document, and every other line is empty. A diagnostic therefore names the document's own
-line, and an edit to the prose changes no declaration and no [content
-hash](../../semantics/content-identity.md).
+Tangling extracts code blocks and leaves each line of code at its original line
+number. It emits a blank line for each other line of the document. Diagnostics
+thus refer to document lines, and prose edits leave the declarations and their
+[content hash](../../semantics/content-identity.md) unchanged.
 
 Unmarked blocks, and blocks marked `<!-- compile: cumulative -->` or
 `<!-- compile: qiec-cumulative -->` on the line before the fence, are code. The other markers

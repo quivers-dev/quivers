@@ -2,12 +2,14 @@
 
 ## Overview
 
-How much information about a word's context does a parser need? Li and Eisner's
-variational information bottleneck (VIB) learns a distribution over compressed
-token representations, using a parsing loss and two Kullback–Leibler (KL)
-penalties. We use the continuous objective in their equation (3) with a scalar
-Gaussian encoder and a globally normalized, unlabeled projective decoder.
-[Li and Eisner (2019)](https://aclanthology.org/D19-1276/)
+A parser can use a compressed token representation to test which
+contextual information helps predict structure. In Li and Eisner's
+variational information bottleneck (VIB), the encoder learns a
+distribution over representations under a parsing loss and two
+Kullback–Leibler (KL) penalties. This example uses the continuous
+objective in equation (3), with a scalar Gaussian encoder and a
+globally normalized, unlabeled projective decoder.
+[Li and Eisner (2019)](https://aclanthology.org/D19-1276/).
 
 ## QVR source
 

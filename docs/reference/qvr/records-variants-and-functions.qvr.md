@@ -1,12 +1,13 @@
 # Records, variants, and function values
 
-QVR has two structural data types over one row syntax: a *record* holds a value for every label of
-its row, and a *variant* holds a value for exactly one. A row may end in a *row variable*, which
-stands for the labels a computation does not name, so one computation accepts every record that
-has the fields it reads. Functions are values too: a computation may take a function, return one,
-or build one from a lambda that captures the values in scope. Every one of these forms is
-eliminated before a program reaches a backend, so each transpile target sees only first-order code
-([Export](#export)).
+A row describes a set of labeled fields. A *record* holds a value for each field, and a
+*variant* holds a value for one label. Ending a row in a *row variable* abstracts over
+any remaining fields. A computation that reads only the named fields can thus accept
+records with additional fields.
+
+A function can be passed to a computation or returned from one, and a lambda can capture
+values from its scope. Export eliminates these higher-order and structural forms before
+a transpile target receives the first-order program ([Export](#export)).
 
 ## Rows
 

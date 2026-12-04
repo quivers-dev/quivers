@@ -1,9 +1,10 @@
 # Marginalized responses
 
-The score of a `marginalize` block holds the density of the block's responses with the latent summed
-out ([response laws](../../semantics/programs.md#272-laws-of-marginalized-responses)).
-`MarginalizedResponse` is the law such a response is drawn from when a run is given no value for it,
-bound to the values of one run. `draw_classes` draws the latents of nested grouped blocks jointly
-from the `GroupLevel` of each.
+`MarginalizedResponse` describes the law of a response in one run after summing out the
+latent variable of its `marginalize` block. The score of the block gives the marginal
+density of its responses, and a run that leaves a response unobserved draws it from this
+law ([response laws](../../semantics/programs.md#272-laws-of-marginalized-responses)).
+For nested grouped blocks, `draw_classes` draws the latent classes jointly using each
+block's `GroupLevel`.
 
 ::: quivers.continuous.marginal

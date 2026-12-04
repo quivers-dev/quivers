@@ -1,7 +1,7 @@
 # Signature families
 
-Each object sort of a `syntax` declaration is an ordinary checked family of the module. This module
-derives those families and their constructors from a signature and converts between host
-[`Term`][quivers.structural.signature.Term] values and family values.
+A `syntax` declaration introduces a checked family for each object sort. The module derives
+those families and constructors from the signature. It also converts between host
+[`Term`][quivers.structural.signature.Term] values and values of the generated families.
 
 ::: quivers.structural.families

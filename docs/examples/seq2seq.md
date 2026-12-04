@@ -2,7 +2,19 @@
 
 ## Overview
 
-A sequence-to-sequence model scores a target sequence given a source sequence [@sutskever2014sequence]. In the encoder-decoder Transformer [@vaswani2017attention] an encoder attends across the whole source, a decoder attends across the target positions up to its own under a causal mask, and cross-attention lets each target position read the encoder's output before a readout scores the target token there. This source states one such layer of each kind over fixed windows, a source of five positions and a target of four, with every weight a [sample site](../guides/inference-foundations.md#trace-and-sample-sites) under a Normal prior, so the model is Bayesian over its weights. The attention layers are [`factor` comprehensions](../reference/qvr/types-and-indexed-families.md#pure-expressions) over the declared position objects. The examples compare the program's joint density against a hand-written Transformer on both execution paths and check the decoder's causality. The weights are not fitted.
+A sequence-to-sequence model scores target tokens conditional on the source
+sequence [@sutskever2014sequence]. The encoder attends over the full source
+window, and a causal mask limits the decoder to target positions up to its own
+[@vaswani2017attention]. Cross-attention lets each target position read the
+encoder's outputs before the readout scores its token.
+
+The example uses one layer of each kind with five source and four target
+positions. Attention is written with
+[`factor` comprehensions](../reference/qvr/types-and-indexed-families.md#pure-expressions)
+over those position objects. Every weight has a Normal prior declared at a
+[sample site](../guides/inference-foundations.md#trace-and-sample-sites).
+The checks fix drawn weights and compare joint densities from the two execution
+paths with a hand-written Transformer. They also check decoder causality.
 
 ## QVR source
 
@@ -116,7 +128,17 @@ The independent calculation uses float64 scales in the Normal priors and compare
 
 ### The log joint against a hand-written Transformer
 
-At three traced draws of the weights, each with its own random source and target, the compiled runtime's log joint must equal a reference calculation written with torch matrix products and an explicit softmax, in float64, to a relative 1e-5, and the [reference machine](../developer/qiec.md#reference-evaluator), given the same weights as sites, to 1e-9. Three alternative calculations must each differ by more than a relative 1e-3 at every draw: the decoder without its causal mask, the model without cross-attention, and cross-attention whose queries read the decoder input `Y` rather than its state `G`.
+We check three fixed draws of the weights, each with a separately drawn
+source and target. A float64 calculation with torch matrix products and
+explicit softmax gives the reference log joint. The compiled runtime
+must agree within relative 1e-5 and the
+[reference machine](../developer/qiec.md#reference-evaluator)
+within 1e-9 when it receives the same site values.
+
+For each draw, three alternative calculations must differ by more than
+relative 1e-3. One drops the decoder's causal mask and another drops
+cross-attention. The third computes the cross-attention queries from
+decoder input `Y`, bypassing its state `G`.
 
 ```python
 import math

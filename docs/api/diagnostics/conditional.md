@@ -1,11 +1,10 @@
 # Conditional effects
 
-[`prediction_grid`](#quivers.diagnostics.conditional.prediction_grid) specifies
-effect coordinates and explicit conditioning or empirical-reference rows.
-`BayesianFit.conditional_effects` evaluates that grid through one existing
-posterior prediction request. `PredictionGrid.result` also accepts retained
-predictions from another checked prediction procedure, with explicit
-chain/draw/row axes and provenance.
+[`prediction_grid`](#quivers.diagnostics.conditional.prediction_grid) combines effect
+coordinates with explicit conditions or empirical reference rows.
+`BayesianFit.conditional_effects` evaluates the resulting grid in one posterior
+prediction request. If draws are already available, pass them to `PredictionGrid.result`
+with their chain, draw, and row axes and provenance.
 
 `ConditionalEffects.draws` retains joint point dependence. Conditional grids
 have `(chain, draw, point, condition, *event)` axes; empirical grids reduce the

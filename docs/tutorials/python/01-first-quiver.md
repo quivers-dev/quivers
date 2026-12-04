@@ -1,8 +1,18 @@
 # 1. Your first quiver
 
-The Python track builds models from the classes that QVR compiles to: the compiler checks a module in its core language, the [Quivers Indexed Effect Core](../../reference/qvr/index.md) (QIEC), and builds its compiled runtime, the PyTorch modules that `loads` returns, from [`FinSet`](../../api/core/objects.md), [`Morphism`](../../api/core/morphisms.md), and the other classes of this track. Use it to write new constructs, build libraries on quivers, or inspect what a QVR module compiles to. To write and fit a statistical model, start with the [QVR track](../qvr/01-first-model.md).
+When `loads` compiles a module, it checks the
+[Quivers Indexed Effect Core](../../reference/qvr/index.md) (QIEC) representation
+and builds a PyTorch runtime from Python classes such as
+[`FinSet`](../../api/core/objects.md) and [`Morphism`](../../api/core/morphisms.md).
+The examples in this track use those classes directly, as a library author
+would when building a construct or inspecting compiled code. The
+[QVR track](../qvr/01-first-model.md) starts with writing and fitting a
+statistical model in the language.
 
-An *object* is a named finite set, and a *morphism* `f : A -> B` is a matrix of weights of shape `(|A|, |B|)`. Composing `f : X -> Y` with `g : Y -> Z` gives a morphism `X -> Z` by a matrix product over two operations on the weights, a product $\otimes$ and a sum $\oplus$:
+An object names a finite set. A morphism `f : A -> B` stores one weight for
+each input-output pair, in a matrix of shape `(|A|, |B|)`. To compose
+`f : X -> Y` with `g : Y -> Z`, combine their weights along each path with
+$\otimes$ and sum over the intermediate value with $\oplus$.
 
 $$
 (f \mathbin{>\!\!>} g)(x, z) = \bigoplus_{y \in Y} f(x, y) \otimes g(y, z).

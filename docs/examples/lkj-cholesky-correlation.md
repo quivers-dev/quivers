@@ -2,9 +2,14 @@
 
 ## Overview
 
-A prior over $K \times K$ correlation matrices through their Cholesky factor. The [LKJ family](https://en.wikipedia.org/wiki/Lewandowski-Kurowicka-Joe_distribution) uses a shape parameter $\eta > 0$ to control concentration around the identity: $\eta > 1$ favours weaker correlations, $\eta = 1$ is uniform over correlation matrices, and $\eta < 1$ favours stronger correlations. Its Cholesky factor is lower triangular with positive diagonal and unit row norms. It is not unit-lower-triangular. [@lewandowski2009lkj]
+The [LKJ family](https://en.wikipedia.org/wiki/Lewandowski-Kurowicka-Joe_distribution)
+places a prior on a $K \times K$ correlation matrix through its Cholesky factor
+[@lewandowski2009lkj]. The shape $\eta > 0$ controls concentration around the
+identity. At $\eta = 1$ the law is uniform over correlation matrices. Larger
+values favor weaker correlations, and smaller values favor stronger correlations.
 
-Generative structure:
+The Cholesky factor is lower triangular, with unit row norms and positive
+diagonal entries. The entries on the diagonal can vary.
 
 $$
 \begin{aligned}

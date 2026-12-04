@@ -1,9 +1,11 @@
 # Checked model fitting
 
-The model interface uses the program's checked data contract to bind a
-dataset and select an inference method. This tutorial (i) lets data determine
-the row count; (ii) inspects the external types and observation roles; and
-(iii) fits and predicts without constructing a guide or an optimizer.
+The model interface reads a program's checked data contract before binding
+a dataset. In the example, the data determine the row count. The contract
+also identifies the external types and the roles of observations, which
+the interface uses to select the inference method. The same interface
+runs the fit and prediction and constructs a guide or optimizer when
+the method requires one.
 
 ## Declare, bind, and fit
 

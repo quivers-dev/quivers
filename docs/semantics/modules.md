@@ -1,8 +1,9 @@
 # Modules and static interpretation
 
-This page states what a module is, how names resolve across modules, and how a module graph
-becomes the single program that the rest of the semantics is about. The surface is described in
-the [modules reference](../reference/qvr/modules.md).
+A module contributes declarations to the flat program the remaining semantics
+interprets. The module graph determines how names in one module resolve to
+declarations in another. The [module reference](../reference/qvr/modules.md)
+describes the source forms.
 
 ## Modules
 
@@ -81,10 +82,9 @@ Two properties follow from the construction.
 
 * **Renaming.** Within one module, every token that resolves to a symbol is replaced by a name
   that depends on the symbol alone, and binders and the tokens they bind are untouched. The
-  interpretation of a module is therefore an $\alpha$-renaming of the module, with the
-  module-level names drawn from a namespace that no other module shares. Its meaning, under the
-  [typing](typing.md) and the [programs as kernels](programs.md) semantics, is the meaning of the
-  module with those names.
+  interpretation thus $\alpha$-renames the module into its own namespace. The
+  [typing](typing.md) and [kernel](programs.md) semantics apply to the declarations
+  at those names.
 * **Splitting.** A single-file program and a split of it into modules (each declaration moved to
   one module, each reference qualified or imported) interpret to programs that differ only in the
   names of the moved declarations. The test suite pins this for corpus programs: their results on

@@ -1,6 +1,6 @@
 # Programs as kernels
 
-A `program` declaration
+The syntax of a `program` declaration gives its domain, codomain, and sequence of steps.
 
 ```
 program P[static_params](value_params) : τ₁ -> τ₂
@@ -10,15 +10,20 @@ program P[static_params](value_params) : τ₁ -> τ₂
     return e
 ```
 
-denotes, at fixed static and runtime arguments, an [s-finite kernel](setting.md#4-finite-and-s-finite-kernels)
-$\llbracket P \rrbracket$ from $\llbracket \tau_1 \rrbracket$ to $\llbracket \tau_2 \rrbracket$
-[@staton2017commutative]. Each step denotes a kernel from the values bound before it to the
-values bound after it, and the body denotes the composite of these kernels. A body with no
-`observe` or `score` step denotes a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) [@kozen1981semantics]. Otherwise the kernel
-multiplies the probability of each run by its likelihood, so its total mass need not be one, and
-normalizing it, when the mass is finite and positive, gives the posterior. The typing rules for
-steps and their elaboration to the Quivers Indexed Effect Core (QIEC) are on
-[Typing and checking §3](typing.md#3-program-contexts) and [§8](typing.md#8-program-elaboration).
+At fixed static and runtime arguments, the declaration denotes an
+[s-finite kernel](setting.md#4-finite-and-s-finite-kernels) $\llbracket P \rrbracket$
+from $\llbracket \tau_1 \rrbracket$ to $\llbracket \tau_2 \rrbracket$
+[@staton2017commutative]. Each step gives a kernel from the bindings it receives to
+the bindings it leaves in scope. Composing the step kernels in order gives the
+kernel of the body.
+
+If every step preserves mass, as in a body without `observe` or `score`, the
+composite is a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel)
+[@kozen1981semantics]. Observation and scoring multiply each run's probability by
+its likelihood or an explicit score. When the resulting mass is finite and positive,
+normalizing gives the posterior. See [Typing and checking §3](typing.md#3-program-contexts)
+for the step rules and [§8](typing.md#8-program-elaboration) for their elaboration
+to the Quivers Indexed Effect Core (QIEC).
 
 For the program
 
@@ -103,13 +108,11 @@ a parameter-map input checks its type while retaining that ownership; passing
 it as external data is an error. A lexical binding takes precedence over a
 module-level name, and cyclic aliases receive a source-located diagnostic.
 
-A kernel declared with `[weights=latent]` instead reads the program's sampled
-network weights. Nested constructors and nominal aliases retain those same
-sites: repeated references draw each weight once per run and share its value.
-The compiler uses the ordinary latent-network evaluation before constructing
-the conditional family, so restrictions and normalization preserve gradients
-through every network head. These weights are latent variables, rather than
-required external inputs or unused point estimates.
+With `[weights=latent]`, the network weights are latent variables of the program.
+Nested constructors and nominal aliases use the same sites, so each weight is drawn
+once per run and each reference reads that draw. The compiler evaluates the network
+with those weights before constructing the conditional family. This ordering
+preserves gradients through every network head during restriction and normalization.
 
 ```qvr
 object Input : Real 2
@@ -241,11 +244,10 @@ $$
 $$
 
 Its denotation is $\llbracket F(\theta)\rrbracket=K_F(\theta)$, with
-$K_F(\theta,Y_F)=1$. Sampling and observing use this kernel in the ordinary
-step rules. Its density is taken against the declared reference measure, so
-integer or mixed laws retain their atomicity rather than acquiring a continuous
-interpretation from a host tensor's floating dtype. Recorded-event scoring uses
-the same interval and atom operations as built-in laws.
+$K_F(\theta,Y_F)=1$. The ordinary rules for sampling and observing use this kernel.
+The declared reference measure determines its density. Integer and mixed laws
+thus retain their atoms even when the host tensor has floating dtype.
+Recorded-event scoring uses the interval and atom operations of the built-in laws.
 
 `FamilyCatalog` provides these contracts explicitly to a compilation; native
 factories are held by identity. A catalog extension does not mutate another
@@ -516,11 +518,10 @@ same rate law for fitting and prediction. The released brms
 uses this rate, whereas its [R helper](https://github.com/cran/brms/blob/b124949c14067aa658b176d26477ccf715881bf9/R/distributions.R#L1222-L1300)
 uses $m$ with $\lambda=m^\nu$.
 
-The infinite series defines the measure independently of an executor's
-certified summation budget. Native failure to certify normalization or
-moments is an explicit execution refusal, not replacement by a truncated
-law. The rejection sampler likewise refuses exhausted proposal or count
-capacity instead of changing the target measure.
+The infinite series defines the measure. The executor's certified summation
+budget determines whether it can establish normalization or moments for that
+measure. It refuses execution when it cannot certify them. The rejection sampler
+also refuses execution if it exhausts its proposal or count capacity.
 
 #### Ordinal probability constructions
 
@@ -1113,16 +1114,15 @@ exactly in float64. This family-specific bound does not change the signed
 64-bit `Int` carrier or the static natural-number index sort. The resulting
 scores are floating-point approximations to the mass functions above.
 Integer source literals and typed integer inputs retain their integer
-values until the family performs this conversion. The native density
-kernels use stable deviance, Stirling, and gamma-increment forms where
-applicable, rather than relying on subtraction of large log-gamma terms.
-This arithmetic policy does not imply a uniform approximation bound for
-every count and parameter regime.
+values until the family performs this conversion. Where applicable, the native density
+kernels avoid cancellation of large log-gamma terms by using stable deviance,
+Stirling, or gamma-increment forms. The approximation error can still depend on
+the count and parameters.
 
 Arithmetic-count kernels validate original finite observations before
-floating conversion. Observations outside $[-2^{53},2^{53}]$ cause an
-explicit native `ValueError` or reference `DistributionError`, preserving
-the original integer rather than scoring a rounded value. With argument
+floating conversion. An observation outside $[-2^{53},2^{53}]$ is rejected before it can be
+rounded. Native execution raises `ValueError`, and the reference machine
+raises `DistributionError`. With argument
 validation disabled, fractional or negative observations within that range,
 and nonfinite observations, have log mass $-\infty$.
 Categorical and ordinal laws instead compare exact original category indices with their finite support; they do not

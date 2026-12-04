@@ -2,7 +2,19 @@
 
 ## Overview
 
-This AB grammar (Ajdukiewicz-Bar-Hillel) adds harmonic composition to forward and backward application, and one rule of its own. The combinators are not written in the grammar: it extends the [deduction signatures](../reference/qvr/composable-deductions.md) of the standard library's [`std.grammar.ccg`](../reference/stdlib/grammar/ccg.qvr.md), which state them once for every categorial grammar. The rule the grammar declares itself is subject type raising, written as a [lexical rule](../reference/qvr/lexical-entries.md#lexical-rules) that derives the raised category of every noun phrase in the lexicon. The example is a package of two modules: one holds the fragment's categories and words, the other composes them with the library's rules and the grammar's own. The grammar uses Steedman notation [@steedman2000syntactic]: `Fwd(X, Y)` is `X/Y` and `Bwd(X, Y)` is `X\Y`, with the result first in both. Removing a rule tests which sentences depend on it.
+The lexicon of this Ajdukiewicz–Bar-Hillel (AB) fragment has a
+[lexical rule](../reference/qvr/lexical-entries.md#lexical-rules) for subject
+type raising. It derives the raised category of each noun phrase. The two
+package modules separate the categories and words from the root deduction,
+which composes the raising rule with the
+[deduction signatures](../reference/qvr/composable-deductions.md) for
+application and harmonic composition in
+[`std.grammar.ccg`](../reference/stdlib/grammar/ccg.qvr.md).
+Removing rules one at a time shows which sentences depend on them.
+
+The fragment uses Steedman's category notation [@steedman2000syntactic].
+`Fwd(X, Y)` means `X/Y` and `Bwd(X, Y)` means `X\Y`, with the result
+first in both forms.
 
 ## QVR source
 
@@ -62,7 +74,11 @@ The deduction `AB` states which rules it uses rather than how they work. `extend
 
 The grammar's own rule is the `lexical rule raise`. A lexical rule derives a lexical item from a lexical item over the same span. In its default mode the lexicon is closed under it when the deduction is compiled: the entry `"Mary" : NP` yields the entry `"Mary" : S/(S\NP)`, and no item a combinator derives is ever raised. The learnable rule has one weight, which is added to the weight of every entry it derives, so the raised `Mary` reads the weight of `Mary` and the weight of raising. Raising only lexical noun phrases keeps the grammar's derivations exactly those of a lexicon listing both categories of `Mary` by hand, which is what the charts below reproduce.
 
-The combinators carry no weight of their own: a categorial grammar is lexicalized, and its learned weights are those of its entries and its lexical rule. `AB` extends `C.Reified` and supplies the clauses that quote its added atoms (`deriving (Quote[C.Category via fragment_quote])`), so every chart item reifies as the category it spans.
+The learnable weights belong to the lexical entries and the raising rule.
+The combinators contribute the semiring unit to each derivation.
+`AB` extends `C.Reified` with `deriving (Quote[C.Category via fragment_quote])`,
+which defines quotation for the added atoms. Each chart item then reifies as
+the category it spans.
 
 The `score_sentence` program connects the grammar to a probabilistic program: `parse(AB, sentence)` runs the deduction on an observed sentence, and `score log_Z = chart.goal_weight()` adds $\log Z(s)$ to the program's log-joint. That is an unnormalized factor. The fit below divides by the length-$n$ total explicitly.
 

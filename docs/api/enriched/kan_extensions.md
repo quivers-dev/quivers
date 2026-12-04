@@ -1,11 +1,12 @@
 # Kan Extensions
 
-`left_kan` and `right_kan` compute [Kan extensions](https://ncatlab.org/nlab/show/Kan+extension)
-along a function between finite sets (an `ObjectMap`, such as a `Projection` or an `Inclusion`),
-the special case of a Kan extension along a [functor](https://ncatlab.org/nlab/show/functor) between discrete categories
-[@maclane1998categories; @kelly1982basic]. The [left extension](../../guides/enriched.md#kan-extensions)
-joins the weights over each fiber, the set of elements that map to one point, and the right
-extension meets them, in the [lattice](https://en.wikipedia.org/wiki/Lattice_(order)) of an `IdempotentSemiring`. Along a projection that forgets a coordinate, the left extension is thus
-the reduction over that coordinate.
+For a finite `ObjectMap`, the fiber over a point consists of all inputs that map to it.
+[`left_kan`](../../guides/enriched.md#kan-extensions) joins the values over each fiber in the
+[lattice](https://en.wikipedia.org/wiki/Lattice_(order)) of an `IdempotentSemiring), and `
+right_kan` takes their meet. Along a `Projection`, the left extension thus reduces over the
+forgotten coordinate. This implements
+[Kan extensions](https://ncatlab.org/nlab/show/Kan+extension) along a
+[functor](https://ncatlab.org/nlab/show/functor) between discrete categories, including
+projections and inclusions [@maclane1998categories; @kelly1982basic].
 
 ::: quivers.enriched.kan_extensions

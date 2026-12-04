@@ -1,12 +1,14 @@
 # Packages, lockfiles, and versions
 
-A *package* is a directory with a `qvr.toml` manifest. It provides the modules whose paths start
-with its name, depends on other packages from directories, git repositories, or a package index,
-and is built from a lockfile that pins every module of the build by
-[content hash](../../semantics/content-identity.md). Its version is computed from how its
-interface changed, and a breaking change ships a *dependency lens* that migrates its dependents and
-their stored runs. The rules are in [the semantics of packages](../../semantics/packages.md); the
-Python interface is [`quivers.packages`][quivers.packages].
+The `qvr.toml` manifest names a package and declares its dependencies. The package owns the
+modules whose paths begin with that name. Dependencies can come from a directory, a git
+repository, or a package index, and the lockfile pins each module used in a build by
+[content hash](../../semantics/content-identity.md).
+
+The public interface determines the version increment. A breaking change includes a
+*dependency lens* to migrate dependent packages and stored runs. See
+[the semantics of packages](../../semantics/packages.md) for the rules and
+[`quivers.packages`][quivers.packages] for the Python interface.
 
 ## The manifest
 
@@ -151,7 +153,7 @@ A build enforces the package boundary at every import, naming the import:
 | `package-module-private` | importing a module a dependency does not expose |
 | `package-not-a-dependency` | importing a module of a package one's own package does not depend on |
 | `package-hole-unlisted` | a hole a package's modules declare that its `[holes]` does not list |
-| `package-hole-unknown` | a hole `[holes]` lists that no module declares |
+| `package-hole-unknown` | an entry in `[holes]` without a corresponding module declaration |
 | `package-link-conflict` | two packages giving one hole different defaults, unless the root links it |
 
 A package with holes checks without a filling, against the holes' signatures. A build links each
@@ -207,7 +209,7 @@ exported program, and data parameter. Each change is classified:
 | an export or a sample site removed or renamed | major |
 | a computation's type, a family's shape, a site's support, an effect row, or a data parameter's index type changed | major |
 | a symbol's kind changed | major |
-| an observed site or a data parameter added (dependents must supply data) | major |
+| an observed site or a data parameter added (dependents must pass its data) | major |
 | an export added, or a sample site added (it has a default, its prior) | minor |
 | the body of an exported program fit to data changed (its fits change meaning) | minor |
 | a body changed under an unchanged interface | patch |

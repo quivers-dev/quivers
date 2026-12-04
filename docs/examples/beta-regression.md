@@ -2,7 +2,12 @@
 
 ## Overview
 
-A multi-output beta regression [@ferrari2004beta] for response variables on the open unit interval. Each output dimension carries its own logit-link coefficients and precision. The per-cell mean is mapped through the [sigmoid](https://en.wikipedia.org/wiki/Logistic_function) link to the unit interval, and the [Beta](https://en.wikipedia.org/wiki/Beta_distribution) likelihood is reparameterized in mean / precision form.
+Each response dimension has its own regression coefficients and precision in
+this multi-output beta regression [@ferrari2004beta]. The
+[sigmoid](https://en.wikipedia.org/wiki/Logistic_function) maps the linear
+predictor to a mean in the open unit interval. Together with the precision,
+that mean parameterizes the [Beta](https://en.wikipedia.org/wiki/Beta_distribution)
+likelihood for the corresponding observation.
 
 ## QVR source
 

@@ -1,8 +1,20 @@
 # 4. Mixtures and discrete latents
 
-A discrete latent variable can be sampled or summed out. Sampling it rules out the [reparameterization gradient](https://en.wikipedia.org/wiki/Reparameterization_trick), so stochastic variational inference (SVI) must fall back on the [score-function estimator](https://en.wikipedia.org/wiki/Policy_gradient_method) and its higher variance [@ranganath2014bbvi]. Summing it out, or [marginalizing by enumeration](https://pyro.ai/examples/enumeration.html) [@pyroEnumeration; @stanFiniteMixtures], removes that variance at a cost that grows with the size of the support. It is an instance of [Rao–Blackwellization](https://en.wikipedia.org/wiki/Rao%E2%80%93Blackwell_theorem), the replacement of a sampled quantity by its conditional expectation [@casella1996rao].
+Sampling a discrete latent variable prevents use of the
+[reparameterization gradient](https://en.wikipedia.org/wiki/Reparameterization_trick).
+Stochastic variational inference (SVI) can then use a higher-variance
+[score-function estimator](https://en.wikipedia.org/wiki/Policy_gradient_method)
+[@ranganath2014bbvi]. If the support is finite, we can instead
+[sum over each possible value](https://pyro.ai/examples/enumeration.html)
+[@pyroEnumeration; @stanFiniteMixtures]. This is
+[Rao–Blackwellization](https://en.wikipedia.org/wiki/Rao%E2%80%93Blackwell_theorem):
+replacing a sampled quantity by its conditional expectation removes that source
+of variance [@casella1996rao]. The work grows with support size.
 
-QVR writes enumeration as a `marginalize` block. The block body runs once for each value of the latent, and the runtime combines the resulting log weights with the log prior probabilities by `logsumexp`. The latent must have a finite support, such as the elements of a `FinSet` under a `Categorical` prior. `marginalize` does not integrate a continuous latent variable.
+A QVR `marginalize` block runs its body once per possible value and combines
+the resulting log weights with the log prior probabilities by `logsumexp`.
+For instance, the support might be the elements of a `FinSet` under a
+`Categorical` prior. A continuous latent requires another integration method.
 
 ## A two-component Gaussian mixture
 

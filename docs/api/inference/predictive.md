@@ -1,11 +1,12 @@
 # Predictive
 
-`Predictive` draws posterior predictive samples: it repeatedly draws latents from a fitted guide or
-a Markov chain Monte Carlo (MCMC) chain and runs the model forward from them, recording every site
-([predictive sampling](../../guides/inference-svi.md#predictive-sampling)). In a
-[regression](../../tutorials/python/05-variational-inference.md#building-a-model), the draws carry
-both the uncertainty in the coefficients and the variation of the response [@gelman2013bayesian],
-and can be compared with observations or summarized as predictive intervals.
+`Predictive` draws latents from a fitted guide or a Markov chain Monte Carlo (MCMC) chain, then
+[runs the model forward](../../guides/inference-svi.md#predictive-sampling) from each draw and
+records every site. A predicted
+[regression response](../../tutorials/python/05-variational-inference.md#building-a-model), for
+instance, reflects both uncertainty in the coefficients and variation around the regression mean
+[@gelman2013bayesian]. Compare these draws with observed values or summarize them with
+predictive intervals.
 
 `posterior_expectations` instead reads each response's native conditional law
 at the retained joint posterior draws. Recorded chains keep separate chain and

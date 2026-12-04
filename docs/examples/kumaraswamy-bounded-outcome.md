@@ -2,9 +2,11 @@
 
 ## Overview
 
-A regression on a $(0, 1)$-bounded response with the [Kumaraswamy distribution](https://en.wikipedia.org/wiki/Kumaraswamy_distribution) as the likelihood. Unlike the Beta distribution, its CDF and quantile are available in elementary power functions, which can make inverse-CDF sampling inexpensive. The covariate enters through the first shape parameter under a log link, so the fitted response stays inside the unit interval for every value of the predictor. [@kumaraswamy1980bounded]
-
-Generative structure:
+The regression puts a [Kumaraswamy distribution](https://en.wikipedia.org/wiki/Kumaraswamy_distribution)
+on a response in $(0, 1)$ [@kumaraswamy1980bounded]. A log link sends the
+covariate to a positive first shape parameter, so the response support stays
+fixed as the predictor changes. The CDF and quantile use elementary powers,
+which may make inverse-CDF sampling cheaper than for a Beta likelihood.
 
 $$
 \begin{aligned}

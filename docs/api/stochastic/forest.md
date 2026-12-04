@@ -1,11 +1,12 @@
 # Packed forests
 
-A plan whose retention is [`PackedForest`][quivers.qiec.contracts.PackedForest] keeps the derived
-hypergraph of a run. [`build_forest`][quivers.stochastic.forest.build_forest] discovers the items
-from the input occurrences on an [`IndexedChart`][quivers.stochastic.indexed.IndexedChart] and
-stores, for each item, one [`ForestEdge`][quivers.stochastic.forest.ForestEdge] per grounded rule
-instance concluding it and one per input occurrence of it. The result is a
-[`DerivationForest`][quivers.stochastic.forest.DerivationForest].
+A plan configured with [`PackedForest`][quivers.qiec.contracts.PackedForest]
+retains the hypergraph of its derivations. Starting from the input occurrences
+in an [`IndexedChart`][quivers.stochastic.indexed.IndexedChart],
+[`build_forest`][quivers.stochastic.forest.build_forest] discovers items and
+builds a [`DerivationForest`][quivers.stochastic.forest.DerivationForest].
+Each item receives a [`ForestEdge`][quivers.stochastic.forest.ForestEdge] for
+each input occurrence and for each grounded rule instance concluding that item.
 
 **Lemma (unfoldings are derivations).** The tree unfoldings of an item in the forest correspond
 one to one to its derivations, occurrence identities included.

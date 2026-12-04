@@ -1,10 +1,12 @@
 # Deduction elaboration
 
-These functions elaborate a [deduction declaration](../../reference/qvr/generated-computations.md#deduction-declarations)
-into [Quivers Indexed Effect Core](../qiec/index.md) (QIEC) families, handlers, and computations
-([generated effects](../../tutorials/qvr/11-parsing-and-search.md#3-see-the-generated-effects)).
-The [QIEC developer note](../../developer/qiec.md#qvr-surface) lists what a deduction elaborates
-to.
+Elaborating a
+[deduction declaration](../../reference/qvr/generated-computations.md#deduction-declarations)
+produces [Quivers Indexed Effect Core](../qiec/index.md) (QIEC) families, handlers, and
+computations. The
+[generated effects](../../tutorials/qvr/11-parsing-and-search.md#3-see-the-generated-effects)
+are part of that interface. The [developer note](../../developer/qiec.md#qvr-surface) enumerates
+the resulting core declarations.
 
 !!! note "Internal module"
     This module is an implementation detail of the compiler and its

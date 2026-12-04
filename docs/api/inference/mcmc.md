@@ -1,19 +1,19 @@
 # MCMC
 
-[Markov chain Monte Carlo](https://en.wikipedia.org/wiki/Markov_chain_Monte_Carlo) (MCMC) draws a
-correlated sequence whose stationary distribution is the posterior.
-[Hamiltonian Monte Carlo](../../guides/inference-mcmc.md#mcmc-hmc-and-nuts) (HMC) proposes moves by
-simulating momentum with gradients, and the No-U-Turn Sampler (NUTS) adapts the length of each
-trajectory [@neal2011mcmc; @hoffman2014nuts]. The module gives the
-[`HMC`](#quivers.inference.mcmc.HMCKernel) and [`NUTS`](#quivers.inference.mcmc.NUTSKernel)
-kernels, the [`MCMC`](#quivers.inference.mcmc.MCMC) runner, and the
-[`MCMCResult`](#quivers.inference.mcmc.MCMCResult) summary. Warmup tunes the step size and mass
-matrix before draws are kept, and [windowed warmup](../../guides/inference-mcmc.md#windowed-warmup)
-follows Stan's schedule. The target acceptance rate comes from an asymptotic analysis of
-high-dimensional product targets [@beskos2013optimal]. Several chains reveal regions one chain
-missed, and the
+The [`MCMC`](#quivers.inference.mcmc.MCMC) runner draws correlated samples from a chain whose
+stationary distribution is the posterior. This is
+[Markov chain Monte Carlo](https://en.wikipedia.org/wiki/Markov_chain_Monte_Carlo) (MCMC). Its
+[`HMC` kernel](#quivers.inference.mcmc.HMCKernel) simulates momentum using
+[gradients](../../guides/inference-mcmc.md#mcmc-hmc-and-nuts), while
+[`NUTS`](#quivers.inference.mcmc.NUTSKernel) adapts the trajectory length
+[@neal2011mcmc; @hoffman2014nuts]. During
+[windowed warmup](../../guides/inference-mcmc.md#windowed-warmup), Stan's schedule tunes the
+step size and mass matrix before the runner keeps any samples. The target acceptance rate
+follows an asymptotic analysis of high-dimensional product targets [@beskos2013optimal]. Compare
+chains in the [`MCMCResult`](#quivers.inference.mcmc.MCMCResult) to identify regions a single
+chain may have missed, and use
 [effective sample size](../../tutorials/python/09-debugging.md#nuts-diagnostics-that-point-at-root-causes)
-measures the precision of posterior summaries [@vehtari2021rhat].
+to assess the precision of posterior summaries [@vehtari2021rhat].
 
 The runner targets a `MonadicProgram`. Models that declare every latent
 as a `sample` site need no conversion. For models with `nn.Parameter`s
@@ -74,16 +74,13 @@ steps retain those roles. This restriction does not change ordinary
 ## Sequential particles for paths
 
 [`sequence_particle_filter`](#quivers.inference.sequence_particles.sequence_particle_filter)
-extends a fixed population through a fixed number of path positions.
-At a path prefix $a_{1:t-1}$, the target supplies a positive potential
-$\psi_t(a_{1:t})$ and a successor state for each structurally
-eligible action. The batched callbacks evaluate each path prefix
-independently of the other particles and its position in the
-population. The target and proposal have the same eligible
-actions. Every eligible prefix extends to a complete path. Proposal
-logits may depend on all observations. The positive lookahead
-twists $C_t$ have $C_0=C_T=1$, with the terminal equality checked
-before drawing that stage.
+extends a fixed population through a fixed number of path positions. The target associates each
+structurally eligible continuation of $a_{1:t-1}$ with a positive potential $\psi_t(a_{1:t})$
+and a successor state. In the batched callbacks, each prefix's evaluation is independent of the
+other particles and its position in the population. The target and proposal have the same
+eligible actions. Every eligible prefix extends to a complete path. Proposal logits may depend
+on all observations. The positive lookahead twists $C_t$ have $C_0=C_T=1$, with the terminal
+equality checked before drawing that stage.
 
 The algorithm proposes an action under $q_t$ and forms the weight
 

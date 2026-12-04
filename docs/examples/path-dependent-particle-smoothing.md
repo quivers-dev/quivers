@@ -2,11 +2,10 @@
 
 ## Overview
 
-Two marked arcs can emit the same symbols and end in the same
-transducer state while leaving different recurrent states. A later
-arc can then have a different score on each history. A particle
-represents one of those histories, retaining the original action
-indices when it copies an ancestor.
+The score of an arc can depend on the whole path that led to it. Two marked
+arcs may, for instance, emit the same symbols and reach the same transducer
+state but leave different recurrent states. A particle tracks one path and
+keeps the original action indices when it copies an ancestor.
 [Lin, Zhu, Gormley, and Eisner (2019), §§2–3](https://aclanthology.org/N19-1024/).
 
 ## QVR source

@@ -2,13 +2,11 @@
 
 ## What is a Morphism?
 
-A morphism `f : A -> B` between finite objects is a typed table. The domain `A` names
-its input choices, the codomain `B` names its output choices, and the entry `f[a, b]`
-scores the pair: whether a relation holds, how compatible the two are, or how likely
-`b` is given `a`. The morphism's [`Algebra`](core.md#algebras-enrichment-algebras)
-fixes which of these the numbers mean. A Boolean row can relate one input to several
-outputs, while a row of a probability kernel gives the outputs weights that sum to
-one.
+For a morphism `f : A -> B` between finite objects, `f[a, b]` assigns a weight to
+the input-output pair. The [`Algebra`](core.md#algebras-enrichment-algebras)
+determines how to read that weight. A Boolean row can relate one input to several
+outputs. A probability kernel assigns nonnegative weights with unit sum.
+Other algebras use the same table to express degrees of compatibility.
 
 The library stores a morphism as a tensor of shape `(*A.shape, *B.shape)` with
 entries in the value set $\mathcal V$ of its `Algebra`. For
@@ -61,12 +59,13 @@ assert list(f.module().parameters()) == []  # no learnable params
 
 ### LatentMorphism
 
-`morphism()` builds a learnable table. Each entry is the sigmoid of its own raw
-weight, so every entry lies in $(0, 1)$ and a row need not sum to one: three zero raw
-weights give `[0.5, 0.5, 0.5]`, whose sum is `1.5`. The class name says "latent" in
-the sense of "learned", not in the sense of a latent random variable. Random draws
-belong in a [program's sample steps](programs.md#bind-steps), and learnable rows that
-sum to one are [stochastic morphisms](stochastic.md#stochastic-morphisms).
+`morphism()` builds a learnable table by taking the sigmoid of each raw weight.
+Every entry lies in $(0, 1)$, but the row sum is unrestricted. Three zero raw
+weights, for instance, give `[0.5, 0.5, 0.5]` and sum to `1.5`.
+
+Here the class name *latent* refers to learned weights. To model a latent random
+variable, use a [sample step](programs.md#bind-steps). To learn rows that sum to
+one, use a [stochastic morphism](stochastic.md#stochastic-morphisms).
 
 ```python
 from quivers.core.objects import FinSet
@@ -167,12 +166,14 @@ except TypeError as e:
 
 ## Tensor Product: The @ Operator {#tensor-product-the-operator}
 
-The parallel product of $f : A \to B$ and $g : C \to D$ is the morphism
-$f \otimes g : A \times C \to B \times D$ that runs both on a pair of inputs and
-returns both outputs. Its tensor is the outer product of the two tensors under the
-`Algebra`'s $\otimes$, which is why one symbol names both operations. `f @ g` thus
-expects a pair `(a, c)` even when `A` and `C` are the same object, and using one input
-twice requires an explicit copy ([`fan`](dsl-declarations.md#fan-out-diagonal-morphism)).
+The product $f \otimes g : A \times C \to B \times D$ applies
+$f : A \to B$ and $g : C \to D$ to the components of a pair.
+Its tensor is the outer product of the two component tensors under
+the `Algebra`'s $\otimes$. This operation accounts for the common notation.
+
+Even when `A` and `C` are the same object, `f @ g` expects a pair
+`(a, c)`. To use one input twice, first copy it with
+[`fan`](dsl-declarations.md#fan-out-diagonal-morphism).
 
 ```python
 A = FinSet(name="A", cardinality=2)

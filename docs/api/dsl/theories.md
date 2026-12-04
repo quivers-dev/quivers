@@ -1,9 +1,9 @@
 # Theories
 
-The theory layer of a module: theory, view, and model declarations elaborated over panproto's
-theory engine through [`quivers.gat`](../gat/engine.md). [`TheoryLayer`][quivers.dsl.theories.TheoryLayer]
-is what the compiler builds and what `Program.theory_layer` holds. The
-[theories reference](../../reference/qvr/theories.md) describes the surface, and
-[the semantics](../../semantics/theories.md) states the constructions and guarantees.
+The compiler elaborates theory, view, and model declarations through the panproto engine in
+[`quivers.gat`](../gat/engine.md). It records the result in a
+[`TheoryLayer`][quivers.dsl.theories.TheoryLayer] accessible as `Program.theory_layer`. For the
+authoring forms, see the [theories reference](../../reference/qvr/theories.md). The
+[semantics](../../semantics/theories.md) defines the constructions and their guarantees.
 
 ::: quivers.dsl.theories

@@ -1,12 +1,12 @@
 # The program-shape protocol
 
-[`quivers.dsl.program_theory`](../api/dsl/program_theory.md) extracts from a compiled QVR module a
-[panproto](https://github.com/panproto/panproto) schema, a typed graph that describes the module's
-shape without running it. panproto is the schema and migration toolkit that quivers uses to version
-its grammar. In the extracted graph an object is a vertex, a morphism has edges to the vertices of its
-domain and codomain, and a call joins the caller to the callee. A *protocol* fixes which kinds of
-vertices, edges, and constraints such a graph may contain, and the library calls this one the
-program-shape protocol.
+[`quivers.dsl.program_theory`](../api/dsl/program_theory.md) records a compiled QVR
+module's shape in a [panproto](https://github.com/panproto/panproto) schema without
+executing the module. An object becomes a vertex. A morphism has edges to its
+domain and codomain, and a call has an edge between its caller and callee.
+
+The *program-shape protocol* fixes the vertex kinds, edges, and constraints allowed
+in that graph. Quivers also uses panproto to version the grammar and migrate its schemas.
 
 The schema records shape, not values. Two transition tables with the same domain and codomain and
 different learned weights give the same schema, though they assign different probabilities.
@@ -46,10 +46,9 @@ module's programs fails, the root carries the diagnostic as a `gap` constraint.
 
 An explicit runtime header parameter and an inferred external input both
 produce checked entry parameters. The source annotation constrains the type;
-uses such as `observe` and `via` determine its role. Static specialization and
-runtime value binding are distinct stages even when a static extent is inferred
-from a given tensor. The extracted graph describes the checked interface,
-rather than introducing a data-declaration step into the probabilistic body.
+uses such as `observe` and `via` determine its role. Static specialization precedes runtime value binding, even when a tensor determines
+a static extent. The extracted graph records that checked interface. The probabilistic
+body has no additional data-declaration step.
 
 A program and a computation that calls it are vertices of one kind, joined by the same `calls` edge,
 so a module that mixes them has one call graph.

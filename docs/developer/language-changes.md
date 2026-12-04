@@ -1,12 +1,12 @@
 # Changing the QVR language
 
-A change to QVR is never only a grammar edit. A change to what `.qvr` source can say, or to what
-it means, also changes the grammar's derived assets, every `.qvr` file in the repository and every
-fenced `qvr` block in the documentation, the reference machine's ground truth, every transpile
-target, and the documentation prose. This page orders that work so that a change lands complete.
-The [grammar asset procedure](grammar-assets.md) describes the derived assets and the release hop
-framework in detail, and the [migration guide](../guides/migration.md) describes `qvr migrate` as
-users run it.
+If a QVR change alters which programs the compiler accepts or what an accepted
+program computes, check the grammar's derived assets, bundled `.qvr` files, and
+documentation examples. Update the reference behavior, affected transpilers, and
+explanatory text where that change reaches them. The
+[grammar asset procedure](grammar-assets.md) covers generated files and release
+hops. The [migration guide](../guides/migration.md) gives the user-facing
+`qvr migrate` command.
 
 ## 1. Is it a language change?
 

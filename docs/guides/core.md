@@ -1,12 +1,10 @@
 # Core Types & Algebras
 
-A finite model in quivers is a table of scores. Its rows and columns are labeled by
-named finite sets, called *objects*. A [*morphism*](morphisms.md#what-is-a-morphism)
-from one object to another stores one score for every row and column, and an
-[`Algebra`](../api/core/algebras.md) fixes how scores combine when morphisms are
-composed. [Concepts](../getting-started/concepts.md) relates these
-pieces to probabilistic programs, and [Continuous Spaces](continuous-spaces.md)
-covers objects that are not finite.
+A finite [*morphism*](morphisms.md#what-is-a-morphism) assigns one score to each input and
+output pair. Its row and column axes are labeled by named finite sets, the model's *objects*.
+The [`Algebra`](../api/core/algebras.md) fixes how to combine the scores when morphisms are
+composed. See [Concepts](../getting-started/concepts.md) for how these pieces enter a
+probabilistic program and [Continuous Spaces](continuous-spaces.md) for the continuous case.
 
 ## Objects: Finite Sets {#objects-finite-sets}
 
@@ -23,8 +21,8 @@ All four are subclasses of the abstract `SetObject`.
 
 ### FinSet
 
-`FinSet(name="phoneme", cardinality=40)` is a set of forty elements, and a tensor axis labeled by it
-has length 40. The one-element set is exported as `Unit`.
+The tensor axis labeled `FinSet(name="phoneme", cardinality=40)` has forty positions, one for
+each phoneme index. `Unit` is the exported one-element set.
 
 ```python
 from quivers.core.objects import FinSet
@@ -96,9 +94,10 @@ $$
 (g \circ f)(a, c) = \bigoplus_b f(a, b) \otimes g(b, c).
 $$
 
-Boolean relations use AND then OR, shortest paths use addition then minimum, and
-probability kernels use multiplication then sum. The wiring is the same in each case,
-and only the meaning of the resulting number changes.
+The same contraction takes different operations depending on what the weights mean. A Boolean
+relation uses AND to combine the steps of a path and OR to combine paths. For shortest paths
+those operations are addition and minimum, and for probabilities they are multiplication and
+sum.
 
 An `Algebra` also gives a unit $\mathbf 1$ for $\otimes$ (the diagonal of the
 identity morphism), a zero $\mathbf 0$ for $\bigoplus$ (the score of "no route"), a

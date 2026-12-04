@@ -2,7 +2,21 @@
 
 ## Overview
 
-A decoder-only Transformer [@vaswani2017attention] scores each next token of a sequence from a representation of the tokens up to it, computed by causal self-attention: every position attends to itself and to the positions before it, never to those after it. This source is one such block, small enough to check by hand. Tokens are embedded and given learned position vectors, two heads of causal scaled dot-product [self-attention](../guides/dsl-declarations.md#sequence-functions-self-attention-and-position-tables) read the whole sequence at once, a position-wise feed-forward network follows, and [layer normalization](https://doi.org/10.48550/arXiv.1607.06450) [@ba2016layer] precedes each sublayer, the pre-LN arrangement [@xiong2020layer], with residual additions around both. Every network is a [learned deterministic function](../guides/dsl-declarations.md#function) with point-estimated weights, so fitting the program's log joint is maximum-likelihood training of the language model.
+A decoder-only Transformer scores the token following each position
+from the prefix ending there [@vaswani2017attention]. The block first
+combines token embeddings with learned position vectors. Its two
+heads use causal scaled dot-product
+[self-attention](../guides/dsl-declarations.md#sequence-functions-self-attention-and-position-tables).
+Each head can read the current and earlier positions. A position-wise
+feed-forward network follows that attention sublayer.
+
+In the pre-LN arrangement [@xiong2020layer],
+[layer normalization](https://doi.org/10.48550/arXiv.1607.06450)
+precedes each sublayer [@ba2016layer], and both sublayers have residual
+additions. The networks are
+[learned deterministic functions](../guides/dsl-declarations.md#function)
+with point-estimated weights. Maximizing the log joint trains the model
+by maximum likelihood.
 
 ## QVR source
 
@@ -315,4 +329,12 @@ assert without_attention > 1.0
 
 A deterministic function defines a [Dirac kernel](https://en.wikipedia.org/wiki/Dirac_measure), which puts all probability at its output. A [probability kernel](https://en.wikipedia.org/wiki/Markov_kernel) assigns a probability distribution to each input. Such kernels compose by integration in the [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of the [Giry monad](https://ncatlab.org/nlab/show/Giry+monad) [@giry1982categorical].
 
-The positionwise stages are functions lifted to sequences: each applies the same map to one position. Self-attention instead reads a table of positions. Its causal mask restricts the output at position $i$ to the prefix ending at $i$, and the causality check compares outputs after perturbing a suffix. Observations multiply the predicted token probabilities into the run weight. The scored transition is a subprobability [kernel](https://en.wikipedia.org/wiki/Markov_kernel) because each token probability is at most one. It belongs to the extension that permits mass below one, rather than to the probability-kernel category itself [@staton2017commutative].
+A positionwise stage applies the same function to each position.
+Self-attention reads several positions, though the causal mask limits
+position $i$ to its prefix. The suffix-perturbation test changes inputs
+after $i$ and checks that the output at $i$ stays fixed.
+
+An observation multiplies the transition's mass by the predicted token
+probability. The scored transition thus has mass at most one and
+is a subprobability [kernel](https://en.wikipedia.org/wiki/Markov_kernel)
+[@staton2017commutative].

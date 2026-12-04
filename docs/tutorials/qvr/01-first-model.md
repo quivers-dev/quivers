@@ -1,6 +1,11 @@
 # 1. Your first model
 
-Bayesian linear regression in [QVR](../../reference/qvr/index.md), the modeling language of quivers: declare the model, simulate data, fit it by [stochastic variational inference](https://pyro.ai/examples/svi_part_i.html) (SVI) [@hoffman2013svi], and summarize the posterior. Each QVR program carries a typed signature, and the compiler checks the program before any tensor is evaluated.
+We declare a Bayesian linear regression in
+[QVR](../../reference/qvr/index.md), simulate responses, and use them to fit
+the model by [stochastic variational inference](https://pyro.ai/examples/svi_part_i.html)
+(SVI) [@hoffman2013svi]. The compiler checks the program's signature before
+evaluating any tensor. After fitting, we use draws from the approximating
+distribution to summarize the posterior.
 
 ## Installation
 

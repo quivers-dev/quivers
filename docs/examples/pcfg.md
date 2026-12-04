@@ -2,7 +2,21 @@
 
 ## Overview
 
-A [probabilistic context-free grammar](https://en.wikipedia.org/wiki/Probabilistic_context-free_grammar) (PCFG) assigns each production a probability, so that the productions sharing a left-hand side form a distribution, and scores a sentence by the total probability of its derivations. This source states a small PCFG as a [weighted deduction](../guides/deduction.md) over [CKY](https://en.wikipedia.org/wiki/CYK_algorithm) chart items `span(I, J, N)` under the `LogProb` [semiring](https://ncatlab.org/nlab/show/rig). `normalize=lhs` passes each left-hand side's learned log-weights through a softmax, so the grammar is a proper PCFG and the chart's goal weight is the sentence's log probability. The examples compare the chart against a CKY recursion written by hand, fit the production probabilities by maximum likelihood, and, with a Dirichlet prior on each left-hand side, compare the Bayesian program's joint on both execution paths and its [NUTS](../guides/inference-mcmc.md) (No-U-Turn Sampler) posterior against the exact conjugate posterior.
+In a [probabilistic context-free grammar](https://en.wikipedia.org/wiki/Probabilistic_context-free_grammar)
+(PCFG), the productions for each left-hand side form a probability
+distribution. The sentence probability sums the probabilities of all its
+derivations. The grammar here uses a
+[weighted deduction](../guides/deduction.md) over
+[CKY](https://en.wikipedia.org/wiki/CYK_algorithm) items `span(I, J, N)`.
+`normalize=lhs` applies a softmax within each left-hand side, so the goal
+weight in the `LogProb` [semiring](https://ncatlab.org/nlab/show/rig) is
+the log probability of the sentence.
+
+We compare the chart with a hand-written CKY recursion and fit the
+production probabilities by maximum likelihood. With a Dirichlet prior per
+left-hand side, the checks compare the Bayesian joint on both execution
+paths and the [NUTS](../guides/inference-mcmc.md) (No-U-Turn Sampler) posterior
+with its exact conjugate counterpart.
 
 ## QVR source
 

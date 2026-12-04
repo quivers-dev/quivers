@@ -1,9 +1,10 @@
 # Pyro
 
-A Pyro model is a Python function whose calls `pyro.sample` register named sites, which Pyro's effect
-handlers, the module [`pyro.poutine`](https://docs.pyro.ai/en/stable/poutine.html), record in an execution
-trace [@bingham2019pyro; @pyroEffects]. Conditioning the model on given latent values lets the test probe
-evaluate the point QVR scores ([Transpilation correctness](index.md)).
+Pyro's effect handlers in [`pyro.poutine`](https://docs.pyro.ai/en/stable/poutine.html)
+record each named `pyro.sample` site as the Python model function runs
+[@bingham2019pyro; @pyroEffects]. The [density probe](index.md) conditions
+the model on the same latent values that QVR scores, then reads their density
+from the resulting trace.
 
 ## How Pyro evaluates a log density
 

@@ -1,11 +1,11 @@
 # `quivers.transpile`
 
-[Transpilation](../../semantics/transpile-architecture.md#1-the-shared-pipeline) translates a
-checked QVR module into the source of another probabilistic programming language. The operations a
-target supports determine which models it accepts, and validation checks the generated syntax and
+[Transpilation](../../semantics/transpile-architecture.md#1-the-shared-pipeline) writes a
+checked QVR module in another probabilistic programming language if its operations are available
+there. Validation checks the generated syntax and
 [compares log densities at fixed latent values](../../semantics/transpile-correctness/index.md#2-correctness-criterion).
-Every public name of the package is importable from `quivers.transpile`. The constants and type
-aliases its leaf modules define are listed below under the package path.
+Import public names from `quivers.transpile`. The module pages identify the leaf modules that
+define the constants and type aliases.
 
 ::: quivers.transpile
     options:

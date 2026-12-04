@@ -1,10 +1,12 @@
 # Signatures, functors, and their static interpretation
 
-This page states what signatures, functors, sealing, sharing, and module parameters mean, how they
-are checked, and why removing them before code generation preserves what was checked. The surface
-is described in the [reference](../reference/qvr/signatures-and-functors.md); modules without
-parameters are described in [modules and static interpretation](modules.md), whose notation this
-page extends.
+A signature constrains a module's public fields. Functor application checks
+its argument against a signature, and sealing and sharing determine which
+identities remain visible. Code generation can erase these constructs because the
+checked module graph already records their consequences. The notation extends
+[modules and static interpretation](modules.md). See the
+[signatures and functors reference](../reference/qvr/signatures-and-functors.md) for
+the surface forms.
 
 ## Module identities
 
@@ -131,12 +133,10 @@ and the witnesses. The argument that checking one licenses running the other has
 2. **Matches are checked where they occur.** Every application, ascription, sealing, and implicit
    resolution adds its match, so every realization $\theta$ used by the run-time program has been
    checked.
-3. **Abstraction is respected.** Client code of a sealed module is checked against the sealing's
-   skolems, so it is well typed for *any* realization of the sealed signature, not just the one
-   the run-time program uses. By parametricity for modules [@crary2017modules;
-   @sterling2021logical], a client cannot distinguish two implementations of a signature that are
-   related at it, so replacing a sealed module by another implementation of its signature does not
-   change what the client computes.
+3. **Abstraction is respected.** The checker types clients of a sealed module against the
+   sealing's skolems. The resulting typing holds for every realization of the sealed signature.
+   By parametricity for modules [@crary2017modules; @sterling2021logical], a client computes
+   the same result with two implementations related at that signature.
 
 Together these give the guarantee the module layer makes: if the checking program compiles, the
 run-time program compiles and means the generic code applied to the arguments it names. The checks

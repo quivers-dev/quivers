@@ -1,6 +1,7 @@
 # Fit cache
 
-Fits and runs keyed by content hashes, data digests, configuration, seeds, and engine identity.
-[`Model.fit`](../modeling.md) takes a cache through its `cache` argument.
+The fit cache keys runs by source and data digests, configuration, seed, and engine identity.
+Pass it to [`Model.fit`](../modeling.md) with the `cache` argument to reuse an entry with the
+same key.
 
 ::: quivers.incremental.fits

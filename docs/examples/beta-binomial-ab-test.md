@@ -2,9 +2,13 @@
 
 ## Overview
 
-A two-arm [A/B test](https://en.wikipedia.org/wiki/A/B_testing) on a binary conversion outcome with per-arm [Beta-Binomial](https://en.wikipedia.org/wiki/Beta-binomial_distribution) likelihood. Each arm carries an independent positive concentration pair $(c^{(1)}_j, c^{(0)}_j)$ under a heavy-tailed [HalfCauchy](https://en.wikipedia.org/wiki/Cauchy_distribution#Truncation_and_folding) prior. Each measurement batch reports the successes out of a shared trial count $N$ under the concentrations of the arm it was assigned to. [@skellam1948binomial]
-
-Generative structure:
+In this two-arm [A/B test](https://en.wikipedia.org/wiki/A/B_testing), the data
+record how many trials in a batch converted. Both arms use the same batch size
+$N$, but the [Beta-Binomial](https://en.wikipedia.org/wiki/Beta-binomial_distribution)
+likelihood uses the concentrations of the batch's assigned arm [@skellam1948binomial].
+Each arm's two positive concentrations $(c^{(1)}_j, c^{(0)}_j)$ receive independent
+[HalfCauchy](https://en.wikipedia.org/wiki/Cauchy_distribution#Truncation_and_folding)
+priors.
 
 $$
 \begin{aligned}
@@ -74,10 +78,13 @@ conversion rate while still varying substantially from day to day. The ratio
 controls how tightly batch rates cluster around that mean. A Binomial with
 one fixed rate would omit this extra batch variation.
 
-After fitting, compute the mean-rate difference between arms in each [posterior draw](../tutorials/qvr/01-first-model.md#inspect-the-posterior). Its distribution answers how uncertain the comparison remains. The
-returned success concentration alone is not a conversion probability. Since
-the arm priors are independent, any shared behavior must come from the
-observations rather than a population-level pooling term.
+To compare the arms, compute their difference in mean conversion
+rates for each
+[posterior draw](../tutorials/qvr/01-first-model.md#inspect-the-posterior).
+The resulting distribution describes uncertainty in the difference.
+The conversion rate uses both concentrations. The priors on
+the two arms are independent, so this model has no population-level
+pooling term.
 
 ## Walkthrough
 

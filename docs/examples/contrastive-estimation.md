@@ -2,10 +2,10 @@
 
 ## Overview
 
-For an observed word $x$, contrastive estimation chooses a neighborhood
-$N(x)$ that contains $x$. Let $W_\theta(y)$ be the sum of the unnormalized
-weights of all model paths that emit $y$. The training objective for
-one observation is
+Contrastive estimation scores the observed word $x$ relative to a
+neighborhood $N(x)$ containing that word. Write $W_\theta(y)$ for the total
+unnormalized weight of paths that emit $y$. The denominator in the objective
+sums over the neighborhood of the current observation.
 
 $$
 \ell(\theta;x)
@@ -43,11 +43,10 @@ relation model [algebra=logprob, states=11]
 
 ## Understanding the model
 
-The neighborhood in this example contains $x$, the results of deleting
-one symbol, and the results of swapping two adjacent symbols. If two
-deletions produce the same word, that word contributes once to the
-denominator. Each of its distinct model paths still contributes its
-weight. The paper calls this neighborhood DELORTRANS1.
+Deleting one symbol or swapping adjacent symbols gives the neighbors of
+$x$. The set also includes $x$ itself. If two edits give the same word,
+the denominator includes it once, with the sum of its distinct model
+path weights. Smith and Eisner call this neighborhood DELORTRANS1.
 [Smith and Eisner (2005), §§3–4](https://aclanthology.org/P05-1044/).
 
 The Python code constructs a unit-weight trie and passes it to QVR as a

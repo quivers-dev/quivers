@@ -1,12 +1,11 @@
 # Enriched Category Theory
 
-In an [enriched category](https://ncatlab.org/nlab/show/enriched+category) the
-morphisms from one object to another form an object of a monoidal category
-$\mathcal V$ rather than a set [@kelly1982basic]. For a finite morphism with scores in
-an [`Algebra`](core.md#algebras-enrichment-algebras), each entry is such a value, and
-the constructions of enriched category theory reduce to joins, meets, and products of
-tensor entries. `quivers.enriched` implements the finite versions of ends and coends, the
-Yoneda lemma, [Kan extensions](https://ncatlab.org/nlab/show/Kan+extension), weighted limits, profunctors, Day convolution, and optics.
+An [enriched category](https://ncatlab.org/nlab/show/enriched+category) gives each pair of
+objects a hom object in a monoidal category $\mathcal V$ [@kelly1982basic]. For finite morphisms
+with weights in an [`Algebra`](core.md#algebras-enrichment-algebras), the constructions below
+use joins, meets, and products of tensor entries. `quivers.enriched` implements ends and coends,
+the Yoneda lemma, [Kan extensions](https://ncatlab.org/nlab/show/Kan+extension), weighted
+limits, profunctors, Day convolution, and optics in this finite setting.
 
 These constructions are joins, meets, and internal homs in a
 [complete lattice](https://en.wikipedia.org/wiki/Complete_lattice), and they have their
@@ -64,11 +63,11 @@ form, the object of such transformations is the end
 $\int_X [\mathcal C(X, A), F(X)] \cong F(A)$, where $[-, -]$ is the internal hom of
 $\mathcal V$ [@kelly1982basic].
 
-[`yoneda_lemma`](../api/enriched/yoneda.md) computes the left side,
-$\bigwedge_X \bigwedge_x [\mathcal C(x, a), F(x)]$, from a `Presheaf` and the hom
-tensors $\mathcal C(X_i, A)$, with the residuum of the `IdempotentSemiring` as internal hom.
-It does not check that the inputs form a presheaf, so the isomorphism holds for inputs that meet
-the lemma's hypotheses.
+[`yoneda_lemma`](../api/enriched/yoneda.md) uses the residuum of the `IdempotentSemiring` as its
+internal hom. Given a `Presheaf` and the hom tensors $\mathcal C(X_i, A)$, it computes
+$\bigwedge_X \bigwedge_x [\mathcal C(x, a), F(x)]$, the left side of the equation. The
+isomorphism assumes that the input really is a presheaf. It is the caller's responsibility to
+establish that hypothesis.
 
 ```python
 import torch
@@ -260,12 +259,11 @@ $k$ of their product and the hom value $\mathcal C(C_k, A_i \otimes B_j)$. In th
 decomposition is $A \otimes B = A \times B$, and under `GODEL` the result is
 $\min(0.6, 0.7) = 0.6$ at that index and zero elsewhere.
 
-The algebra must be an `IdempotentSemiring`, since the sum over decompositions is a
-join; any other algebra raises `TypeError`. The products over all pairs of objects are
-one [contraction](transformations.md#python-api), and each product is then summed
-into the object it decomposes, so for $n$ objects the work is $2n^2$ products and at
-most $n$ times the largest number of decompositions of one object in sums, quadratic
-rather than cubic in $n$.
+The [contraction](transformations.md#python-api) computes products over pairs of objects. The
+result for each object then joins the products of its decompositions, so the algebra must be an
+`IdempotentSemiring`. For $n$ objects this takes $2n^2$ products and at most $n$ times the
+largest number of decompositions of one object in sums. The total work is quadratic in $n$. An
+algebra outside the required class raises `TypeError`.
 
 ```python
 import torch

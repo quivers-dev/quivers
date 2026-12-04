@@ -4,16 +4,16 @@ The library has twenty-one subpackages and one public top-level module, `program
 
 ## Follow one model through the library
 
-A regression begins as QVR source or as Python objects. The compiler in `dsl/`
-resolves names, checks types, and elaborates every executable declaration to the
-[Quivers Indexed Effect Core (QIEC)](../developer/qiec.md), a typed core
-language in which sampling and scoring are explicit effects (`qiec/`). The
-compiled runtime, the PyTorch implementation built on `continuous/` and
-`program.py`, runs the program with its
-[data inputs](../reference/qvr/probabilistic-programs.md#host-data), and `effects/` provides the
-handlers that trace, condition, and replay its sample sites. `inference/` fits
-it by evaluating its log joint density while it adjusts a variational guide or
-moves a Markov chain, and `diagnostics/` summarizes the result.
+Whether a regression starts as QVR source or as Python objects, the runtime uses the
+same representation. For source, the compiler in `dsl/` resolves names, checks types,
+and elaborates executable declarations to the [Quivers Indexed Effect Core (QIEC)](../developer/qiec.md).
+Sampling and scoring become explicit effects in `qiec/`.
+
+The PyTorch runtime in `continuous/` and `program.py` binds the
+[data inputs](../reference/qvr/probabilistic-programs.md#host-data). The handlers in
+`effects/` trace sample sites, condition them on values, or replay earlier draws.
+To fit the model, `inference/` evaluates its log joint while optimizing a variational
+guide or moving a Markov chain. `diagnostics/` summarizes the resulting draws.
 
 To fit a model, start in `modeling/` for QVR source or `formulas/` for a
 data-frame formula, then follow the result into `inference/` and `diagnostics/`. To add a distribution family, start in

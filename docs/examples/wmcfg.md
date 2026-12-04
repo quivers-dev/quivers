@@ -2,7 +2,14 @@
 
 ## Overview
 
-A Multiple Context-Free Grammar (MCFG) [@seki1991mcfg] generalizes a context-free grammar by letting a nonterminal derive a *tuple* of strings rather than one string. Each nonterminal $A$ has a fixed rank $k(A) \ge 1$, the number of components it derives, and a production combines its premises' components by a *linear* yield function: every component is used exactly once and in a fixed order. The rank-1 case is CFG. Ranks $\ge 2$ represent discontinuous constituents. This example attaches a learnable log-weight to every production, giving a weighted MCFG whose chart computes the inside weight $\log Z(s) = \log \sum_d \exp \langle \mathbf{w}, \phi(d) \rangle$.
+A Multiple Context-Free Grammar (MCFG) assigns each nonterminal $A$
+a fixed rank $k(A) \ge 1$, the number of strings it derives
+[@seki1991mcfg]. The production's linear yield function places each
+premise component exactly once and in a fixed order. Rank 1 gives
+a context-free grammar, while ranks $\ge 2$ allow multiple components
+of one constituent to be separated in the string. With one learnable
+log weight per production, the chart computes the inside weight
+$\log Z(s) = \log \sum_d \exp \langle \mathbf{w}, \phi(d) \rangle$.
 
 The grammar covers Swiss German cross-serial verb clusters, Shieber's evidence that natural language is not context-free [@shieber1985evidence]. In
 

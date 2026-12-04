@@ -1,13 +1,15 @@
 # Morphisms
 
-A `morphism` declaration denotes a morphism in one of the three fragments of
-[Setting §5](setting.md#5-fragments): a $\mathcal V$-matrix in $\mathbf{Mat}(\mathcal V)$, a
-stochastic matrix in $\mathbf{FinStoch}$, or a [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) in $\mathbf{BorelStoch}$. Throughout,
-$\mathcal V$ is the module's composition rule ([Composition rules](composition-rules.md)).
-Composition, tensor product, and marginalization are interpreted in the fragment of their
-operands, and `discretize` and `embed` declarations move between the finite and the continuous
-fragments. The checks the source compiler applies to these declarations are on
-[Typing and checking](typing.md#10-guarantees-and-limits).
+The operand types determine the fragment for composition, tensor product, and
+marginalization. A `morphism` declaration denotes a $\mathcal V$-matrix in
+$\mathbf{Mat}(\mathcal V)$, a stochastic matrix in $\mathbf{FinStoch}$, or a
+[Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel) in $\mathbf{BorelStoch}$
+([Setting §5](setting.md#5-fragments)). Here $\mathcal V$ is the module's
+[composition rule](composition-rules.md).
+
+The `discretize` and `embed` declarations move between the finite and continuous
+fragments. See [Typing and checking](typing.md#10-guarantees-and-limits) for the
+checks on these declarations.
 
 ## 0. The `morphism` declaration
 
@@ -344,10 +346,10 @@ others are batch axes, in the order written. A matrix family in a step still nee
 **Order of event axes.** For a family with two event axes (rows and columns for `MatrixNormal`,
 the two indices for `LKJCholesky`), `over=[e_1, e_2]` binds them in the family's order.
 
-**Changing a signature.** If a domain or codomain is refactored, for instance $B$ into
-$B_1 \times B_2$, an axis name that no longer exists is a type error, not silently rebound.
-The shorthand names `dom` and `cod` may be used in $E$ only when that side is a single factor. For a
-product, each factor must be named.
+**Changing a signature.** If a signature replaces $B$ with $B_1 \times B_2$, the
+checker rejects any references to a removed axis name. The shorthand names `dom`
+and `cod` may appear in $E$ when the corresponding side is a single factor. A
+product requires a name for each factor.
 
 ## 7. Distribution clauses {#7-priors-on-learnable-tables}
 

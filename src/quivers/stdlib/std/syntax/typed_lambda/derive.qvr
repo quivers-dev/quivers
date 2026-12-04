@@ -1,4 +1,4 @@
-# Generate intrinsically typed lambda terms over a local index sort.
+# Use a local index sort to generate the intrinsically typed term families.
 
 meta define binders_over(binders : Seq[SynBinder], sort : SynSort) : Seq[SynBinder] !{} =
     case binders

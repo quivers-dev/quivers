@@ -1,25 +1,20 @@
 # Multivariate formula models
 
-A multivariate model gives several responses their own
-predictors and families in one probabilistic program. The responses can
-share group effects, and Gaussian or Student responses can share a
-residual correlation. QVR follows the brms interface
-[@burkner2017brms], with Python functions in place of R formula
-operators. Every joint model compiles to one QVR program and runs through
-the ordinary [`fit`](../api/formulas/fit.md) entry point, so SVI, HMC,
-NUTS, prediction, refits, and artifacts use the machinery of a single
-response.
+A multivariate formula assigns predictors and a family to each response and combines them in one
+probabilistic program. Group effects can be shared between responses. Gaussian or Student
+responses can also have correlated residuals. The interface follows brms [@burkner2017brms],
+using Python functions for formula operations written in R. [`fit`](../api/formulas/fit.md)
+compiles the joint formula to one QVR program and uses the same inference, prediction,
+refitting, and artifact paths as a single-response fit.
 
 ## Building a joint formula
 
-[`bf`](../api/formulas/index.md#quivers.formulas.bf) builds one
-response. Its positional arguments after the main formula are
-distributional formulas such as `"sigma ~ z"`, and its keywords configure
-that response (family, fixed parameters, trials, thresholds). Two
-responses combine with `+`, as `bf(...) + bf(...)` does in brms, and
-[`set_rescor`](../api/formulas/index.md#quivers.formulas.set_rescor)
-adds the residual-correlation setting. A left side `mvbind(y1, y2)`
-repeats one right side for each named response.
+Define one response with [`bf`](../api/formulas/index.md#quivers.formulas.bf). After the main
+formula, give any distributional formulas as positional arguments such as `"sigma ~ z"`.
+Keywords then select the family or set fixed parameters, trial counts, and thresholds. Combine
+responses with `+` or use `mvbind(y1, y2)` on the left to give both responses the same right
+side. Add [`set_rescor`](../api/formulas/index.md#quivers.formulas.set_rescor) to choose whether
+to model residual correlation.
 
 | brms | QVR |
 | --- | --- |
@@ -81,13 +76,12 @@ assert "cor_g__tarsus_Intercept__back_Intercept" in fitted.variables(num_samples
 
 ## Shared group effects
 
-A grouping term `(1 | p | g)` that repeats one identifier `p` across
-responses places all of its coefficients in one Gaussian block with one
-[LKJ](https://en.wikipedia.org/wiki/Lewandowski-Kurowicka-Joe_distribution)
-correlation matrix [@lewandowski2009lkj], exactly as in brms. In the model
-above the block has three coordinates, one per response intercept.
-Coefficients without a shared identifier keep their own blocks. The
-centered and noncentered coordinates of `BayesianFit` apply unchanged.
+To correlate group intercepts across responses, repeat an identifier such as `p` in
+`(1 | p | g)`. The compiler then places their coefficients in one Gaussian block with one
+[LKJ correlation matrix](https://en.wikipedia.org/wiki/Lewandowski-Kurowicka-Joe_distribution),
+as in brms [@lewandowski2009lkj]. The model above has one coordinate per response intercept, for
+three coordinates in total. Terms without a shared identifier keep separate blocks. The usual
+centered and noncentered coordinates of `BayesianFit` still apply.
 
 ## Residual correlation
 
@@ -138,18 +132,16 @@ assert correlated.variables(num_samples=8)["rescor__tarsus__back"].shape == (1, 
 
 ## Prediction and post-processing
 
-[`MultivariateFit`](../api/formulas/index.md#quivers.formulas.MultivariateFit)
-methods take a `resp` selection: one label, several labels, or `None` for
-every response. `posterior_linpred`, `posterior_epred`, and
-`posterior_predict` return one tensor per selected response with the
-shapes of the `BayesianFit` methods. Fresh rows in `new_data` are bound
-by each response's own fitted transforms, contrasts, trials, and response
-roles. The joint program is then compiled once per request.
-`re_formula`, `allow_new_levels`, and `sample_new_levels` keep their
-meaning for a `BayesianFit`. A new level of a shared grouping factor receives
-one draw for the whole block, so its effects on different responses keep
-their fitted correlation. Under residual correlation every row is drawn as
-one vector event before responses are selected.
+Select responses using the `resp` argument of
+[`MultivariateFit`](../api/formulas/index.md#quivers.formulas.MultivariateFit). Pass one label,
+a list of labels, or `None` for all responses. `posterior_linpred`, `posterior_epred`, and
+`posterior_predict` return one tensor per selected label with the corresponding `BayesianFit`
+shape. For `new_data`, each response binds the rows through its fitted transforms, contrasts,
+trials, and response roles. The joint program compiles once per request. The options
+`re_formula`, `allow_new_levels`, and `sample_new_levels` work as in the single-response fit. A
+fresh level of a shared factor draws the entire coefficient block, preserving its fitted
+correlation across responses. With residual correlation, prediction draws one vector per row
+before selecting responses.
 
 `log_likelihood` follows the units of brms `log_lik`. Under residual
 correlation a row's vector event is one unit, and a strict subset of

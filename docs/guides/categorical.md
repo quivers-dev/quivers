@@ -1,12 +1,11 @@
 # Categorical Structures
 
-`quivers.categorical` implements functors, natural transformations, adjunctions,
-monoidal products, change of base, and traces over the finite morphisms of
-[Core Types](core.md) and [Morphisms](morphisms.md). Each class computes the
-structure on tensors. Most also carry a `verify_*` method that checks the defining
-equation numerically on given inputs, which tests that equation at those inputs and
-does not prove it in general. Mac Lane is the standard reference for every definition
-below [@maclane1998categories].
+The finite morphisms from [Core Types](core.md) and [Morphisms](morphisms.md) provide the
+objects of study here. On their tensors, `quivers.categorical` implements functors, natural
+transformations, adjunctions, monoidal products, change of base, and traces. Most classes expose
+a `verify_*` method. Its numerical check establishes the defining equation at the tested inputs,
+while a proof must cover the full domain. The definitions follow Mac Lane
+[@maclane1998categories].
 
 ## Functors
 
@@ -24,7 +23,8 @@ applies it letter by letter.
   [`FunctorMorphism`](../api/core/morphisms.md) that recomputes its tensor from `f`;
 - `map_tensor(tensor, algebra)`: the action on a morphism's tensor.
 
-The library includes `IdentityFunctor`, `ComposedFunctor`, and `FreeMonoidFunctor`:
+The example evaluates the identity and the free-monoid action separately and in composition. The
+implementations are `IdentityFunctor`, `FreeMonoidFunctor`, and `ComposedFunctor`.
 
 <!-- python: skip -->
 ```python
@@ -126,12 +126,12 @@ $A^* \to M$: evaluate the letters and multiply. The unit $\eta_A : A \to A^*$ em
 letters as words of length one, and the counit $\varepsilon_M : M^* \to M$ multiplies
 out a word of elements of $M$.
 
-[`Adjunction`](../api/categorical/adjunctions.md) is the abstract interface: a subclass gives the
-left and right functors and the components `unit_component(A)` and `counit_component(B)`, and
-`verify_triangle_left(A)` and `verify_triangle_right(B)` compare the two triangle composites with
-the identity at one object. The free monoid adjunction itself has no finite implementation: $A^*$
-is infinite, and words of bounded length are not closed under concatenation, so a bounded counit
-fails the triangle identities.
+To implement [`Adjunction`](../api/categorical/adjunctions.md), give the two functors and define
+the unit and counit at each object with `unit_component(A)` and `counit_component(B)`. The two
+`verify_triangle_*` methods compare the corresponding composites with the identity at the object
+being tested. The free monoid adjunction needs $A^*$, the infinite set of finite words.
+Restricting the length bound makes the set fail closure under concatenation, so the
+corresponding bounded counit fails the triangle identities.
 
 ## Monoidal Structures
 

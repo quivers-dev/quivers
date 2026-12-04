@@ -1,10 +1,11 @@
 # PyMC
 
-A PyMC model is a graph of random variables and deterministic expressions, built inside a
-`with pymc.Model()` context, from which PyMC compiles functions that evaluate the joint log density
-[@salvatier2016pymc3]. The renderer must keep which variables are observed, which are latent, and which
-coordinates belong to one joint event ([Transpilation correctness](index.md)). PyMC's documentation is at
-[pymc.io](https://www.pymc.io/projects/docs/en/stable/).
+Inside `with pymc.Model()`, PyMC constructs a graph of random variables
+and deterministic expressions. It compiles functions for evaluating the
+joint log density from the graph [@salvatier2016pymc3]. The renderer must
+[keep the density fixed](index.md) by retaining which variables are latent,
+which are observed, and which coordinates belong to the same joint event.
+Details of the target API are at [pymc.io](https://www.pymc.io/projects/docs/en/stable/).
 
 ## How PyMC evaluates a log density
 

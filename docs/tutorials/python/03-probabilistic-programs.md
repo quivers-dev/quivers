@@ -1,8 +1,16 @@
 # 3. Probabilistic programs
 
-A [`MonadicProgram`](../../api/continuous/programs.md) is a probabilistic program built in Python: an ordered list of steps, each of which draws a variable from a conditional distribution, observes data, adds to the log weight, or binds a deterministic value. It is what a QVR `program` block compiles to. Each step may read the values bound before it, so the program samples ancestrally, and its joint density is the product of the conditional densities of its steps. Sequencing steps this way is monadic composition [@moggi1991notions]. Build programs over continuous spaces with conditional distribution families, sample them, and score their joint density.
+The Python runtime for a QVR `program` block is a
+[`MonadicProgram`](../../api/continuous/programs.md). Its ordered steps
+can draw variables, observe data, add log weight, or bind a deterministic
+value. A step reads previously bound values, so sampling is ancestral and
+the joint density multiplies the steps' conditional densities. This
+sequencing is monadic composition [@moggi1991notions].
 
-A program provides `rsample` for draws and `log_joint` for the joint log density of given values of all its variables. Its `log_prob`, the density of the output alone, would need an integral over every intermediate variable, so it raises `NotImplementedError`.
+We can build the program directly from continuous spaces and conditional
+families. `rsample` draws from it, and `log_joint` scores a given assignment
+of its variables. A density of the output alone would integrate out every
+intermediate variable. This class raises `NotImplementedError` for `log_prob`.
 
 ## Setup
 

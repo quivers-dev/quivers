@@ -1,9 +1,10 @@
 # Object languages
 
-An *object language* is a language that a QVR module describes and computes with: the lambda
-calculus whose terms are the meanings of a grammar's derivations, a type language and its typing
-relation, a logic whose formulas a model scores. QVR states one in up to five declarations, each
-adding a layer to the one before:
+An *object language* is a language a QVR module describes and computes with. A
+grammar's derivations may have lambda terms as meanings, for instance, or a model
+may score the formulas of a logic. The syntax of the object language and a
+relation such as typing are separate declarations. Up to five declarations
+state the successive layers of the presentation.
 
 1. a **binding signature** (`syntax Σ`), which fixes the terms;
 2. an **equational theory** (an `equations` block of `Σ`), which fixes when two terms are equal and
@@ -114,9 +115,9 @@ equations it serves, never by constructor names ([equations](equations.md)):
 * **Equality saturation** in a slotted [e-graph](https://en.wikipedia.org/wiki/E-graph) decides the remaining laws that rename without
   substituting, such as commutativity under binders [@willsey2021egg; @schneider2025slotted].
 
-The rewriting strategy is a property of the theory's use, not of its meaning. Under a confluent
-terminating system, `innermost`, `outermost`, and `nodewise` reach the same normal form; they
-differ in the work done. The `nodewise` strategy normalizes each node as it is built from
+Under a confluent terminating system, `innermost`, `outermost`, and
+`nodewise` reach the same normal form. The choice of strategy changes the
+work of normalization. The `nodewise` strategy normalizes each node as it is built from
 normalized arguments, which suits a term assembled bottom up, such as the meaning of a derivation
 built on a chart: no unreduced meaning is ever stored.
 

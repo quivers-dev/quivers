@@ -1,13 +1,15 @@
 # Church
 
-Church is a probabilistic programming language based on Scheme, in which a program is an expression whose
-random choices pass values to the rest of the computation, and in which observations and factors change the
-weight of an execution [@goodman2008church]. Church's semantics is given by sampling: running a program
-produces an execution, a sequence of random choices with their addresses and values, and the joint log
-density of an execution is the sum of the log densities of its choices [@goodman2014design]. The probabilistic
-choice operator on which such languages rest was given a semantics in a [probability monad](https://ncatlab.org/nlab/show/monads+of+probability%2C+measures%2C+and+valuations) by Ramsey and
-Pfeffer [@ramsey2002stochastic]. The renderer writes programs whose execution under this reading gives the
-QVR density ([Transpilation correctness](index.md)).
+Running a Church program produces a sequence of random choices with their
+addresses and values. Observations and factors can change the weight of the
+execution [@goodman2008church]. Its joint log density is the sum of the log
+densities of the choices [@goodman2014design].
+
+Church is based on Scheme. Ramsey and Pfeffer give the underlying choice operator
+a semantics in a
+[probability monad](https://ncatlab.org/nlab/show/monads+of+probability%2C+measures%2C+and+valuations)
+[@ramsey2002stochastic]. The renderer uses this reading when matching a Church
+execution to the [QVR density](index.md).
 
 No external Church implementation is fixed for the tests, and there is no Church image in the shared Docker
 matrix, so separate tests check selected emitted programs.

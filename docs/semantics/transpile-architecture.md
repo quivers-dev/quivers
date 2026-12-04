@@ -1,14 +1,16 @@
 # Transpilation architecture
 
-The package `quivers.transpile` translates a QVR module $M$ into source text for another probabilistic
-programming language $\mathsf T$: Stan, NumPyro, Pyro, PyMC, Edward2, Turing.jl, Gen.jl, Church,
-WebPPL, BUGS, or JAGS. A translation must keep the model's factors, shapes, and supports while the
-notation changes. A Normal with `scale=2` may become a constructor that takes a standard deviation of
-$2$ or one that takes a precision of $1/2^2 = 0.25$, and copying the number without converting it
-would change the model. The pipeline below keeps meaning and spelling apart: an intermediate
-representation (IR) records what each statement means, and a renderer for each target decides how to
-write it. What the evidence for a correct translation is, and how it is checked, is on
-[Transpilation correctness](transpile-correctness/index.md).
+`quivers.transpile` translates a QVR module $M$ into source for a target
+language $\mathsf T$: Stan, NumPyro, Pyro, PyMC, Edward2, Turing.jl, Gen.jl, Church,
+WebPPL, BUGS, or JAGS. The target program must preserve the model's factors,
+shapes, and supports. For instance, a Normal with `scale=2` needs $2$ in a
+target that takes a standard deviation and $1/2^2 = 0.25$ in one that takes a
+precision.
+
+An intermediate representation (IR) records the meaning of each statement.
+The target renderer then chooses the corresponding source form. The
+[transpilation correctness contract](transpile-correctness/index.md) describes
+the evidence for these translations and how the checks obtain it.
 
 ## 1. The pipeline {#1-the-shared-pipeline}
 
@@ -154,8 +156,8 @@ These records survive serialization and target planning.
 
 ### 2.4 `IRArg`: arguments as a typed tree {#24-irarg-typed-argument-tree}
 
-The parser leaves indexed arguments as strings such as `"phi[z]"`. `Lower` parses them into a tree, so
-that no renderer parses strings:
+The parser leaves an indexed argument such as `"phi[z]"` as text. `Lower` parses it once
+and gives each renderer the resulting tree.
 
 ```python
 class IRArg(dx.TaggedUnion, discriminator="kind"):
@@ -330,9 +332,10 @@ and the [transpilation pipeline](transpile-correctness/index.md#1-pipeline) the 
 stage. `Lower`, in [`quivers.transpile.plan`](../api/transpile/plan.md), implements
 `dx.Mapping[Module, IRProgram]`. Its `forward`:
 
-1. elaborates and checks the module, so that no direct call bypasses checking, refuses a program that has
-   no computation under the diagnostic kind the elaboration reports, and lowers a module without a program
-   to its `IRQiecModule` with an empty plan;
+1. elaborates and checks every module, including one passed in a direct call. If
+   elaboration reports that a program has no computation, lowering returns that
+   diagnostic kind. If a module has no program, it lowers to an `IRQiecModule`
+   with an empty plan.
 2. expands composite `let` bindings, so that each step of the plan corresponds to one step of the expanded
    source, whose morphism fixes the values a categorical draw ranges over and the form of a structured
    family's arguments;
@@ -598,8 +601,8 @@ The walk of the IR, the use of `FAMILY_META`, and the dispatch on predicates are
    `UnsupportedConstruct` kind.
 4. **The same interface for every target.** Every renderer reads the same `FAMILY_META`, the same output of
    `Lower`, and the same helpers of `RendererBase`.
-5. **A refusal, not a guess.** A renderer that cannot write a construct raises `UnsupportedConstruct` with a
-   precise kind and does not emit placeholder or approximate code.
+5. **Unsupported constructs.** If a target cannot represent a construct, the
+   renderer raises `UnsupportedConstruct` and names the construct's kind.
 
 A renderer that breaks one of these either produces a schema that the structural tests reject, fails the
 `Renderer` protocol, or raises `UnsupportedConstruct`.

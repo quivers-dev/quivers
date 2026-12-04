@@ -1,8 +1,16 @@
 # 13. Check, inspect, and transpile a module
 
-Before releasing a QVR module, check that every public entry point runs on the [reference machine](../../developer/qiec.md#reference-evaluator), the library's interpreter for its core language, and that every promised transpile target supports what the module reaches. The example is the authored handler of [chapter 10](10-effects-and-handlers.md), which has an effect, a handler, a resumption, an open row, and one entry point with an empty row.
+Before releasing a QVR module, exercise its public entry points on
+the [reference machine](../../developer/qiec.md#reference-evaluator)
+and check each promised target. We use the handler from
+[chapter 10](10-effects-and-handlers.md), which includes a resumption,
+an open effect row, and one public entry point with an empty row.
 
-Each check answers a separate question. A source check says that the module is well formed and well typed. A target check says that each feature the module reaches is one the target supports (the target's *capabilities*). Transpiling produces source in the target language, whose own parser and runtime check it further. Whether the target computes the same scores as the original needs a separate numerical comparison.
+The source check establishes that the module is well typed and well
+formed. The target check establishes that the reachable features are
+within the target's capabilities. The target's parser and runtime
+can then check the emitted source. To determine whether the emitted
+model gives the original scores, compare them numerically.
 
 ## 1. Check the source and one target
 

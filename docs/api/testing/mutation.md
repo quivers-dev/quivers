@@ -1,6 +1,7 @@
 # Mutation testing
 
-[`mutate_module`](#quivers.testing.mutation.mutate_module) runs a module's tests against every
-mutant of its rules, lexical entries, and constants and reports the mutants no test rejects.
+[`mutate_module`](#quivers.testing.mutation.mutate_module) changes one rule, lexical entry, or
+constant to produce each mutant and reruns the test suite. A mutant survives when all tests
+pass.
 
 ::: quivers.testing.mutation

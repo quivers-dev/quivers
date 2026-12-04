@@ -1,13 +1,16 @@
 # Categories
 
-A category here is a [syntactic category](https://en.wikipedia.org/wiki/Syntactic_category) of a
-[categorial grammar](https://en.wikipedia.org/wiki/Categorial_grammar), such as a noun phrase or a
-function from a noun phrase to a sentence [@lambek1958mathematics; @moortgat1997categorial], not a
-category in the mathematical sense. The module gives atomic, slash, product, unit, and modal
-categories, whose [slash and product types](../../semantics/schemas.md#3-residuated-type-formers) say
-how constituents combine. `CategorySystem.from_generators()` enumerates the categories built from
-the atoms and the type constructors up to a given depth, which gives the finite inventories that
-CCG, Lambek, multimodal type-logical, and custom rule systems use.
+The [syntactic categories](https://en.wikipedia.org/wiki/Syntactic_category)
+of a [categorial grammar](https://en.wikipedia.org/wiki/Categorial_grammar) include
+noun phrases and functions from noun phrases to sentences
+[@lambek1958mathematics; @moortgat1997categorial]. The atomic, unit, and modal categories
+are defined here alongside the
+[slash and product types](../../semantics/schemas.md#3-residuated-type-formers) that
+govern how constituents combine.
+
+`CategorySystem.from_generators()` starts from a set of atoms and enumerates the
+types the constructors build up to a specified depth. CCG, Lambek, multimodal
+type-logical, and custom rule systems use the resulting finite inventories.
 
 ::: quivers.stochastic.categories
     options:

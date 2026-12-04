@@ -1,8 +1,9 @@
 # Contractions
 
-A contraction $x_1, \dots, x_k \to y$ names each axis of each input by a letter. With $\mathcal L$
-the letters, $Y$ the output letters and $\mathcal L_c = \mathcal L \setminus Y$ the summed ones, its
-value is
+A contraction $x_1, \dots, x_k \to y$ labels the axes of each input.
+Let $\mathcal L$ be the set of labels, $Y$ the output labels, and
+$\mathcal L_c = \mathcal L \setminus Y$ the labels to sum over. The contraction
+has the following value.
 
 $$
 \Phi(T_1, \dots, T_k)[y] = \bigoplus_{c} \bigotimes_{i=1}^{k} T_i\bigl[(y, c)|_{x_i}\bigr].

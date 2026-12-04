@@ -1,10 +1,11 @@
 # 15. Object languages: a typed lambda calculus
 
-An *object language* is a language that a QVR module computes over: its terms are values of the
-module, built, taken apart, compared, normalized, and typed by checked code. This chapter builds
-the [simply typed lambda calculus](https://en.wikipedia.org/wiki/Simply_typed_lambda_calculus)
-with a unit type and pairs in five declarations, each of which generates code that would
-otherwise be written by hand:
+In a QVR *object language*, a module manipulates terms of another
+language as typed values. Here the values represent the
+[simply typed lambda calculus](https://en.wikipedia.org/wiki/Simply_typed_lambda_calculus)
+with a unit type and pairs. The declarations specify the terms and their
+typing and reduction rules. QVR generates the code that checks, normalizes,
+and compares those values.
 
 1. a `syntax` declaration gives the terms and types, with binding;
 2. its `equations` orient the computation rules, and the module gains a normalizer;

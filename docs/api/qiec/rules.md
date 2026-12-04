@@ -1,15 +1,16 @@
 # Rule presentations
 
-A [`RulePresentation`][quivers.qiec.rules.RulePresentation] states a deduction system as QIEC
-declarations. A judgment form ([`JudgmentDecl`][quivers.qiec.rules.JudgmentDecl]) is an indexed
-family, and a judgment ([`Judgment`][quivers.qiec.rules.Judgment]) is an application of the family
-to index arguments. A [`Rule`][quivers.qiec.rules.Rule] is a constructor of its conclusion's family:
-its telescope holds its typed schematic variables, its fields are its premise judgments in order
-followed by the values it carries, and it may have a side condition, which is a checked QIEC
-computation, and a weight parameter. An [`AxiomSlot`][quivers.qiec.rules.AxiomSlot] is a rule with
-no premises that is filled at run time, and every input is an
-[`AxiomOccurrence`][quivers.qiec.rules.AxiomOccurrence] with its own identity, so two equal inputs
-are two axioms.
+A [`RulePresentation`][quivers.qiec.rules.RulePresentation] expresses a deduction system in QIEC.
+A [`JudgmentDecl`][quivers.qiec.rules.JudgmentDecl] declares an indexed family, and a
+[`Judgment`][quivers.qiec.rules.Judgment] applies that family to indices.
+A [`Rule`][quivers.qiec.rules.Rule] constructs a proof in the family of its conclusion.
+
+The rule telescope binds the typed schematic variables. Its fields hold its premise judgments
+in order, followed by any carried values. A rule can also have a checked computation as its side
+condition and a weight parameter. An [`AxiomSlot`][quivers.qiec.rules.AxiomSlot] has no premises
+and is filled at run time, when each input becomes an
+[`AxiomOccurrence`][quivers.qiec.rules.AxiomOccurrence]. Two equal inputs still have different
+occurrence identities.
 
 Proofs are therefore an [inductive family](https://en.wikipedia.org/wiki/Intuitionistic_type_theory#Inductive_types),
 and the checker that checks every QIEC declaration checks the presentation:
@@ -31,9 +32,9 @@ $$
 
 and a [`HostInterpretation`][quivers.qiec.rules.HostInterpretation], which gives an operation for
 each rule and slot, folds a [`Derivation`][quivers.qiec.rules.Derivation] by the unique map out of
-it. A derivation is a proof of an [`Item`][quivers.qiec.rules.Item], not the item: one item can have
-many derivations, and a nonlinear function of an aggregate over an item's derivations is not in
-general a function of the derivations.
+it. A derivation proves an [`Item`][quivers.qiec.rules.Item]. One item can have
+several derivations. A nonlinear function of an aggregate over them does not in
+general decompose over the individual proofs.
 
 A host interpretation is an algebra of the signature functor $F_A$: a carrier per judgment and an
 operation per rule. It is neither a weight algebra of [`quivers.core`](../core/algebras.md) (a semiring of
@@ -163,42 +164,46 @@ the order the rule declares. Proof constructors and their stable identities are
 shared across choices of semantic carriers. [`ScopedProofTypes.value`][quivers.qiec.ScopedProofTypes.value]
 checks an open derivation and retains the original input occurrence identities.
 
-[`scoped_proof_fold`][quivers.qiec.scoped_proof_fold] fixes the carriers and closed effect
-rows for an interpretation. [`ScopedProofFold.operation_parameters`][quivers.qiec.ScopedProofFold.operation_parameters]
-gives the typed arguments of each rule operation at an arbitrary environment type. Eager
-premises run in written order. A scoped premise gives the operation a pair of its child proof
-and captured environment. [`ScopedProofFold.applications`][quivers.qiec.ScopedProofFold.applications]
-supplies the named computation that takes that pair and one value per introduced hypothesis.
-Each application extends the captured environment in order and evaluates the child once.
-Treating scoped arguments as functions of their hypotheses requires actions to consume them
-through these applications. An action can also inspect the proof in the pair as a proof
-observer, so extensional equations are an additional obligation on such actions.
+[`scoped_proof_fold`][quivers.qiec.scoped_proof_fold] fixes the carriers and closed
+effect rows of an interpretation.
+[`ScopedProofFold.operation_parameters`][quivers.qiec.ScopedProofFold.operation_parameters]
+types each rule operation's arguments at an arbitrary environment type. Eager
+premises run in their written order. For a scoped premise, the operation receives
+the child proof paired with its captured environment.
 
-[`ScopedProofFold.assemble`][quivers.qiec.ScopedProofFold.assemble] combines the operations
-with the generated folds and checks the module. The resulting computations serialize and
-run on the native QIEC evaluator. Applying a scoped argument repeatedly runs its effects
-at the corresponding dynamic addresses. Skipping the argument skips those effects.
-Applications descend into strict proof subtrees. On finite proofs they terminate when each
-operation uses its supplied arguments finitely and terminates apart from these calls.
+[`ScopedProofFold.applications`][quivers.qiec.ScopedProofFold.applications] names
+the computation that takes this pair and one value per introduced hypothesis.
+It extends the environment in order and runs the child once. An action that treats
+scoped arguments as functions of their hypotheses must use these applications.
+An action can also inspect the child as a proof observer, in which case any
+extensional equations require a separate justification.
+
+[`ScopedProofFold.assemble`][quivers.qiec.ScopedProofFold.assemble] checks the
+module after combining the operations with the generated folds. The computations
+can serialize and run on the native QIEC evaluator. Each use of a scoped argument
+runs its effects at the corresponding dynamic addresses. An unused argument
+performs none of those effects.
+
+Each application descends into a strict proof subtree. A finite proof thus gives
+termination when operations use their arguments finitely and otherwise terminate.
 The adapter checks scope and effect types. Ordered and left-scoped presentations,
-term-dependent judgments, and preservation of proof equations require a separate contract.
+term-dependent judgments, and proof-equation preservation need a separate contract.
 
-An authored scoped interpretation can supply one closed lexical row using
-`effects=[instance, ...]` for a signature with several object sorts.
-Each judgment's generated fold must have exactly that residual row.
-Eager premises and scoped applications invoke the fold of the premise's
-nominal judgment. Two names for instances of one interface remain
-distinct in those folds and in the schema's effect requirements.
+For a signature with several object sorts, an authored scoped interpretation
+can name one closed lexical row with `effects=[instance, ...]`. The generated
+fold of every judgment must have exactly that residual row. Both eager premises and
+scoped applications invoke the fold of the premise's nominal judgment. Distinct
+instances of the same interface remain distinct in these folds and in the schema's
+effect requirements.
 
-`carriers=by_judgment` assigns a closed type to each judgment from its
-named rule operations. The interpretation's codomain gives the root
-carrier. Every other judgment needs a rule whose operation returns its
-carrier, and every operation concluding that judgment must agree on
-the same type. These result types are closed independently of the ambient
-context binder. A frame for a bound judgment stores that judgment's carrier, so
-a scoped premise can read a nominal data value even when its own fold
-returns `Real`. An interpretation without this option supplies its
-codomain as the common carrier.
+With `carriers=by_judgment`, the interpretation's codomain gives the root carrier.
+For every other judgment, a rule operation must return its carrier, and all
+operations concluding that judgment must agree on the type. Each result type
+is closed independently of the ambient context binder.
+
+A bound judgment's frame stores its carrier. Thus a scoped premise can read a
+nominal data value even if its own fold returns `Real`. An interpretation without
+this option uses its codomain as the common carrier.
 
 A `ModelSchema` exposes the selected program’s checked
 [`ScopedInterpretationBinding`][quivers.qiec.ScopedInterpretationBinding] records through
@@ -225,13 +230,14 @@ that inspects proof syntax may distinguish the proofs. This comparison
 does not license precomputing a replacement with effects or erasing,
 duplicating, or permuting its requests.
 
-For $J$ judgment forms, the membership declarations contain $J(J+1)$ constructors, each with
-$J$ uniform carrier types. Each concrete hypothesis reference at depth $d$ adds $d+1$
-membership nodes. Lowering also visits all rule nodes and their ordered premise fields once,
-sharing context tails in memory. Validation and serialization additionally process the
-written type arguments and the nested context types. These folds consume the supplied proofs.
-A deduction executor can still use a packed aggregate when its observable and algebra admit
-a more efficient computation.
+For $J$ judgment forms, the membership declarations have $J(J+1)$ constructors,
+each with $J$ uniform carrier types. An explicit hypothesis reference at depth
+$d$ adds $d+1$ membership nodes. Lowering visits each rule and its ordered premise
+fields once and shares context tails in memory. Validation and serialization also
+process the written type arguments and nested context types.
+
+These folds traverse explicit proofs. When the observable and algebra admit a
+packed aggregate, a deduction executor can compute that aggregate directly.
 
 ### Closed lexical interpretation contracts
 
@@ -249,17 +255,17 @@ assignment per constructor and one identity per required instance. Schema
 selection walks the checked call and handler graph once, independent of the
 number and size of proofs the program subsequently interprets.
 
-A companion has a standalone codec. Validation reconstructs the indexed
-case and compares the whole fold declaration, including its ordered rule
-calls and specialized result type. If the executable also has a packed
-query for the same presentation, validation compares the whole qualified
-presentation. A normalized lexical query may replace source rule weights
-with its own ordered production addresses. Validation checks each address
-against the owning presentation and rule position, and checks that any
-source parameter belongs to its own rule. A program that folds
-an explicitly supplied proof may have no such query. Its checked proof
-constructors and fold then establish the shape of the interpretation, while
-the interpretation makes no claim about weighted search or theory equations.
+The companion has a standalone codec. Validation reconstructs the indexed case
+and compares the full fold declaration, including its ordered rule calls and
+specialized result type. It also compares the full qualified presentation if the
+executable has a packed query for that presentation. A normalized lexical query
+may give its production addresses in place of source rule weights. Validation
+checks each address against the owning presentation and rule position, and checks
+that any source parameter belongs to that rule.
+
+A program that takes a proof explicitly may have no packed query. Its checked
+constructors and fold establish the shape of the interpretation. Claims about
+weighted search or theory equations require a different check.
 
 A packed Boolean query reaches the same ordinary interpretation through
 its truth table. The schema's `packed_interpretations` contains a
@@ -540,25 +546,30 @@ construction bound is $O(1+P\log(1+P)+V)$ time and $O(1+P+W)$ space. Constructio
 lowered declarations. First use resolves and caches the registry and indexes. Subsequent folds
 reuse them. Optimality of these bounds remains open.
 
-Matching reads the pattern and may compare a previously bound argument with a new ground term.
-If the pattern has $M$ nodes and those comparisons inspect $E$ ground nodes in total, matching
-takes expected $O(M+E)$ time. An interning lookup hashes the supplied ground arguments and can
-also compare them structurally. A returned item reuses its own cached hash after its first use
-as a key. Encoding expands the serialized fields by occurrence. For a wire representation of
-$S$ words, encoding uses $O(S)$ time and space with bounded-size JSON object wrappers. Decoding
-also runs the constructors' validators, including the presentation check.
+Matching reads the pattern and can compare a previously bound argument with a
+new ground term. With $M$ pattern nodes and $E$ ground nodes inspected by those
+comparisons, matching takes expected $O(M+E)$ time. An interning lookup hashes
+the ground arguments and can compare them structurally. A returned item caches
+its own hash the first time it is used as a key.
 
-A fold of a supplied unscoped proof with $N$ nodes and $B$ total binding entries uses
-$O(N+B)$ traversal work and space, counting each premise occurrence once. This bound assumes
-bounded scalar rule and axiom operations. If their first-order reverse rules and saved values
-also use bounded work and space per occurrence, one forward and reverse pass takes $O(N+B)$
-work and space at each refit. A scoped fold additionally pays for ground hypotheses, context
-extension, and each application of a suspended premise. Renaming walks the supplied derivation.
-Substitution also walks each replacement that needs to shift under a binder, once per use that
-requires the shift. Its work depends on these visited occurrences, the total context entries
-compared or copied, and the sizes of the ground hypotheses and newly built records. A replacement
-that is inserted unchanged can share its object. A later fold or serialization still sees every
-occurrence.
+Encoding expands each serialized field by occurrence. For a wire representation
+of $S$ words, encoding uses $O(S)$ time and space with bounded-size JSON object
+wrappers. Decoding also runs the constructors' validators, including the
+presentation check.
+
+A fold of an explicit unscoped proof with $N$ nodes and $B$ total binding entries
+takes $O(N+B)$ traversal work and space. Each premise occurrence is counted once,
+and the bound assumes bounded scalar rule and axiom operations. If their first-order
+reverse rules and saved values also use bounded resources per occurrence, one
+forward and reverse pass takes $O(N+B)$ work and space at each refit.
+
+A scoped fold also pays for ground hypotheses, context extension, and each
+application of a suspended premise. Renaming visits the derivation. Substitution
+visits every replacement that shifts under a binder, once for each use that
+requires a shift. Its work depends on the visited occurrences, the context
+entries compared or copied, and the sizes of ground hypotheses and new records.
+An unchanged replacement can share its object. A later fold or serializer
+still processes each occurrence.
 
 ## Extension points
 

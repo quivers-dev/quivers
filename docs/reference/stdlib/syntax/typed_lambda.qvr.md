@@ -2,10 +2,11 @@
 
 # `std.syntax.typed_lambda`
 
-Intrinsically typed terms of the simply typed lambda calculus.
-`Term(g, t)` has type `t` in context `g`, and `Bound(g, t)` selects a
-binder of type `t` in that context. `Empty` is the empty context.
-`Extend(t, g)` adds an innermost binder of type `t`.
+In this intrinsically typed representation of the simply typed lambda
+calculus, `Term(g, t)` records both a typing context `g` and a type `t`.
+A `Bound(g, t)` value identifies a binder of that type in the context.
+`Empty` denotes the empty context, and `Extend(t, g)` adds a binder of
+type `t` in the innermost position.
 
 The examples on this page run in this module, which opens `std.syntax.typed_lambda` with the imports and opens the module itself makes:
 

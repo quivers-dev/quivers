@@ -1,12 +1,10 @@
 # Compositional Effects
 
-An [*algebraic effect*](https://en.wikipedia.org/wiki/Effect_system) is an operation
-a computation requests from its context, such as drawing a random value, reading
-state, or adding a score, and a *handler* decides how each request is answered and
-how the computation resumes
-[@plotkin2003algebraic; @plotkin2009handlers; @bauer2015programming]. The same random request can draw a fresh value during
-simulation or replay a given value during scoring, as in Pyro's effect handlers
-[@pyroEffects].
+A request to draw a value can be answered with a new sample during simulation and with a fixed
+value during scoring, as in Pyro's handlers [@pyroEffects]. The draw is an
+[*algebraic effect*](https://en.wikipedia.org/wiki/Effect_system), like reading state or adding
+a score. The computation makes the request, and the *handler* determines the answer and how
+execution resumes [@plotkin2003algebraic; @plotkin2009handlers; @bauer2015programming].
 
 Linguistic meanings can carry similar extra structure: several alternatives, a
 discourse update, or a scope-taking operation. Effect-driven interpretation composes
@@ -143,13 +141,12 @@ alt_lifts = class_directed_lifts(forward_app, Alternative_())
 # the same three for Alternative, plus alt_Alternative_forward_app
 ```
 
-`lift_rule_set(base_schemas, effects)` returns the base schemas followed by every
-lift of each one under each effect. `swap_rule_set(laws)` returns, for each
-[distributive law](monadic.md#distributive-laws) $\lambda : S \circ T \Rightarrow
-T \circ S$, a schema $S(T(X)) \vdash T(S(X))$ that exchanges the order of two
-effects. Both results are tuples of schemas that a chart parser takes as ordinary
-rules. The parser does not add them by itself, and no step of the parser applies a
-handler.
+To add lifts to a chart grammar, apply `lift_rule_set(base_schemas, effects)`.
+It returns the original schemas and the lift of each one under each effect.
+For each [distributive law](monadic.md#distributive-laws) $\lambda : S \circ T \Rightarrow
+T \circ S$, a schema $S(T(X)) \vdash T(S(X))$ from `swap_rule_set(laws)` exchanges
+the order of effects. Give either tuple of schemas to the parser as ordinary
+rules. Handler installation remains separate from parsing.
 
 ## Algebraic effects + handlers
 
@@ -199,14 +196,13 @@ accept which effects.
 
 ## Effects as module boundaries
 
-A part of a model that varies between experiments, such as the world model that decides which
-facts hold or the readout that turns a truth value into a response, can be an effect interface
-rather than a value that generic code branches on. The generic module declares the interface and
-an instance, and performs on the instance; each experiment module exports a handler for it; the
-module that runs an experiment installs that handler around the generic code
-([effects across modules](../reference/qvr/effects-and-handlers.md#effects-across-modules)).
-The generic module `discourse` declares the sentences, the world interface and its instance, and
-the truth of a sentence:
+If experiments use different world models or response readouts, define the part that varies as
+an effect. The generic module declares and performs on an instance, and each experiment module
+exports its own handler. The module that runs the experiment installs the handler around the
+generic code ([effects across
+modules](../reference/qvr/effects-and-handlers.md#effects-across-modules)). Here `discourse`
+declares the sentences and the world instance and defines the computation that asks whether a
+sentence is true.
 
 <!-- compile: file discourse.qvr -->
 ```qvr

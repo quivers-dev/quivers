@@ -1,9 +1,10 @@
 # Program elaboration
 
-These functions [elaborate](../../semantics/typing.md#8-program-elaboration) a `program` declaration
-into a [Quivers Indexed Effect Core](../qiec/index.md) (QIEC) computation, resolving its names and dependencies. A change to how
-[draws, observations, or deterministic bindings](../../reference/qvr/probabilistic-programs.md#step-reference)
-run is made here.
+When a source program [elaborates](../../semantics/typing.md#8-program-elaboration) to a
+[Quivers Indexed Effect Core](../qiec/index.md) (QIEC) computation, these functions resolve its
+names and dependencies. The clauses here determine how
+[draws, observations, and deterministic bindings](../../reference/qvr/probabilistic-programs.md#step-reference)
+become core operations.
 
 !!! note "Internal module"
     This module is an implementation detail of the compiler and its

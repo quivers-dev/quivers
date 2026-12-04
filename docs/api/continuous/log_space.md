@@ -1,14 +1,13 @@
 # Log-Space Families
 
 A [Beta](https://en.wikipedia.org/wiki/Beta_distribution) or
-[Gamma](https://en.wikipedia.org/wiki/Gamma_distribution) variable with a small shape parameter
-keeps most of its mass within a few multiples of the smallest positive floating-point number, where
-scoring it through a sigmoid or an exponential loses its tails. These distributions live on the
-real line instead. [`LogitBeta`](#quivers.continuous.log_space.LogitBeta) is the distribution of the
-[logit](https://en.wikipedia.org/wiki/Logit) of a Beta variable, and
-[`LogGamma`](#quivers.continuous.log_space.LogGamma) that of the log of a Gamma variable, each with
-its exact density and a sampler that stays in log space. The
-[continuous families guide](../../guides/continuous-families.md#log-space-families-for-small-shapes)
-says when to use them.
+[Gamma](https://en.wikipedia.org/wiki/Gamma_distribution) with a small shape parameter
+can put most of its mass close enough to zero that an ordinary floating-point
+transformation loses the tails. [`LogitBeta`](#quivers.continuous.log_space.LogitBeta)
+represents the [logit](https://en.wikipedia.org/wiki/Logit) of a Beta variable.
+[`LogGamma`](#quivers.continuous.log_space.LogGamma) represents the log of a Gamma
+variable. Both have exact densities on the real line and draw directly in log space.
+See the [continuous families guide](../../guides/continuous-families.md#log-space-families-for-small-shapes)
+for the parameter ranges these families address.
 
 ::: quivers.continuous.log_space

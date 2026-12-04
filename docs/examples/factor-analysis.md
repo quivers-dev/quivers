@@ -2,7 +2,10 @@
 
 ## Overview
 
-[Factor analysis](https://en.wikipedia.org/wiki/Factor_analysis) [@spearman1904intelligence; @bartholomew2011latent] explains a $D$-dimensional observation as a linear transformation of a $K$-dimensional latent factor plus noise that is independent across coordinates and has its own scale in each coordinate:
+In [factor analysis](https://en.wikipedia.org/wiki/Factor_analysis), each
+$D$-dimensional observation is a linear map of a $K$-dimensional latent factor
+plus independent residual noise [@spearman1904intelligence; @bartholomew2011latent].
+Each observed coordinate has a separate residual scale.
 
 $$
 z_i \sim \mathcal{N}(0, I_K), \quad y_i \mid z_i \sim \mathcal{N}\bigl(W z_i, \mathrm{diag}(\psi_1^2, \ldots, \psi_D^2)\bigr).

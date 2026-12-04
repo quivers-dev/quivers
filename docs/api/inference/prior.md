@@ -1,9 +1,9 @@
 # Prior sampling
 
-`prior_draws` generates independent joint draws from a program's retained
-conditional priors. It uses the same named draw laws and data dependencies as
-fitting, including normalized measure-valued draw boundaries. Its dependency
-projection omits downstream responses without evaluating their likelihoods.
+Use `prior_draws` to sample independently from the joint of the retained conditional priors. The
+draws use the named laws and data dependencies that fitting uses, including normalized
+measure-valued laws. The dependency projection leaves out downstream responses and their
+likelihood evaluations.
 
 ```python
 import torch

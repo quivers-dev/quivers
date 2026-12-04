@@ -1,9 +1,9 @@
 # Unit likelihoods
 
-`UnitLogLikelihood` holds the log likelihood of each independent
-[unit](../../semantics/programs.md#271-units-and-row-scores) of a set of responses at each posterior
-draw, with the unit that each response row belongs to.
+For each posterior draw, `UnitLogLikelihood` records a log likelihood for each independent
+[unit](../../semantics/programs.md#271-units-and-row-scores). It also records which unit
+contains each response row.
 [`ModelFit.unit_log_likelihood`](../modeling.md#quivers.modeling.model.ModelFit.unit_log_likelihood)
-returns one for each set of responses whose rows share units.
+returns a record for each set of responses that share this grouping.
 
 ::: quivers.inference.units

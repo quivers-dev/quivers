@@ -1,10 +1,11 @@
 # DSL Contractions
 
-A `contraction` declaration combines several morphisms in one step by a
-[tensor contraction](https://en.wikipedia.org/wiki/Tensor_contraction) under a named
-composition rule. The contraction's [einsum](https://numpy.org/doc/stable/reference/generated/numpy.einsum.html)
-wiring is either inferred from the declared types or given explicitly.
-[Composition rules](../semantics/composition-rules.md#4-operadic-contractions) gives its
+A `contraction` declaration names the rule used in a
+[tensor contraction](https://en.wikipedia.org/wiki/Tensor_contraction) across several morphisms.
+The compiler can infer the
+[einsum wiring](https://numpy.org/doc/stable/reference/generated/numpy.einsum.html) from the
+input and output types, or use explicit wiring from the declaration.
+[Composition rules](../semantics/composition-rules.md#4-operadic-contractions) gives the
 denotation.
 
 ## Declaration
@@ -28,11 +29,10 @@ define r = op_apply(a1, a2, k)
 export r
 ```
 
-The declared name can be called wherever a morphism expression is allowed, as
-`op_apply(a1, a2, k)`. Each call checks the number of arguments and each argument's
-domain and codomain sizes (numbers of elements) against the declaration, then computes
-the contraction under the named [rule](transformations.md#the-composition-rule-hierarchy).
-When the inputs span several lines, each input, the last included, ends with a comma.
+After declaring `op_apply`, call `op_apply(a1, a2, k)` in a morphism expression. The call checks
+its arity and each argument's domain and codomain cardinalities before running the contraction
+under the named [rule](transformations.md#the-composition-rule-hierarchy). In a multiline
+declaration, put a comma after each input, including the last.
 
 ## Inferring the wiring from the types {#type-driven-wiring-inference}
 
@@ -95,14 +95,12 @@ the output, whose axes the declared type fixes.
 
 ## `wiring`: explicit einsum
 
-The option `wiring="<einsum>"` gives the einsum string directly, for contractions the
-three rules do not decide, such as inputs read in a different axis order or types that
-are not plain products. The string follows the
-[einsum](https://docs.pytorch.org/docs/stable/generated/torch.einsum.html) notation of
-NumPy and PyTorch: one letter per distinct axis, inputs separated by commas, then `->`
-and the kept letters in the order of the declared output. A letter may not repeat
-within one input, so a diagonal or a trace is not expressible as a wiring
-([`f.trace(A)`](morphisms.md#transpose-trace-cup-and-cap) computes a trace).
+Write `wiring="<einsum>"` when the compiler cannot infer axes from the types, for instance when
+inputs use a different axis order or are not plain products. In
+[einsum notation](https://docs.pytorch.org/docs/stable/generated/torch.einsum.html), give each
+distinct axis a letter and separate input axis lists with commas. After `->`, list the output
+axes in the order declared. Each input letter may appear only once within that input. Use
+[`f.trace(A)`](morphisms.md#transpose-trace-cup-and-cap) for a trace.
 
 ```qvr
 composition real [level=algebra]

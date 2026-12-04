@@ -1,11 +1,11 @@
 # Edward2
 
-Edward2 writes a model as a Python function whose calls of distribution constructors create random
-variables, which a tracing context, the tape, records [@tran2018simple]. Its distributions are those of
-[TensorFlow Probability](https://www.tensorflow.org/probability). A test probe reads the random variables
-on the tape and adds their log densities ([Transpilation correctness](index.md)). A mixture must be one
-random variable with the mixture's density: recording its components as further random variables would
-multiply extra factors into the joint density.
+An Edward2 model is a Python function whose distribution constructors create
+random variables. The tape records those variables [@tran2018simple], and the
+[density probe](index.md) sums their log densities using the distributions from
+[TensorFlow Probability](https://www.tensorflow.org/probability). A mixture
+must create one random variable at the mixture density. Recording its components
+as additional variables would multiply additional factors into the joint.
 
 ## How Edward2 evaluates a log density
 

@@ -1,11 +1,12 @@
 # Compiler
 
-`Compiler` compiles a parsed QVR module to an executable `Program`
-([compilation pipeline](../../guides/dsl-overview.md#compilation-pipeline)). It resolves names,
-checks that domains and codomains agree, builds the runtime morphisms
-([correspondences](../../semantics/adequacy.md#2-direct-correspondences)), and attaches the module's
-checked [Quivers Indexed Effect Core](../qiec/index.md) (QIEC) form. The resulting program can be run or passed to an inference procedure, and
-`CompileError` reports a rejected module.
+`Compiler` takes a parsed QVR module through the
+[compilation pipeline](../../guides/dsl-overview.md#compilation-pipeline). It resolves names and
+checks that domains agree with codomains before it
+[builds the runtime morphisms](../../semantics/adequacy.md#2-direct-correspondences). The
+resulting `Program` carries the checked [Quivers Indexed Effect Core](../qiec/index.md) (QIEC)
+module and can be run directly or passed to an inference procedure. A rejection raises
+`CompileError`.
 
 For interactive inspection, `compile_env(defer_unresolved=True)` compiles declarations
 whose dependencies have known finite sizes and retains the remaining declarations

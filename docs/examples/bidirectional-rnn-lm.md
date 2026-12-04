@@ -2,7 +2,15 @@
 
 ## Overview
 
-A bidirectional recurrent network [@schuster1997bidirectional] reads a sequence twice, once from left to right and once from right to left, so the state it keeps at each position has seen the whole sequence: the forward state the tokens up to the position, the backward state the tokens from it to the end. This source is a bidirectional language model in the sense of [@peters2018deep]: the forward recurrence scores, at every position, the token after it, the backward recurrence scores the token before it, and the program returns the pair of states at each position as that token's contextual representation. Both recurrences are Elman cells with `tanh`, the backward one a [`scan` with `reverse=true`](../guides/dsl-declarations.md#scan-temporal-recurrence), and the weights are draws, so the model is Bayesian over them.
+A bidirectional recurrent network [@schuster1997bidirectional] keeps two states
+at each token position. One summarizes the prefix and the other summarizes the suffix.
+In this language model [@peters2018deep], the forward state predicts the following
+token and the backward state predicts the preceding token. Their pair serves as
+the token's contextual representation.
+
+Both recurrences use Elman cells with `tanh`. The backward recurrence uses
+[`scan` with `reverse=true`](../guides/dsl-declarations.md#scan-temporal-recurrence).
+The model draws the weights of both cells from priors.
 
 ## QVR source
 
@@ -230,4 +238,12 @@ check("5 gradient wrt Ub", ok, f"max abs diff {float((grad[0].double() - referen
 
 A deterministic function defines a [Dirac kernel](https://en.wikipedia.org/wiki/Dirac_measure), which puts all probability at its output. A [probability kernel](https://en.wikipedia.org/wiki/Markov_kernel) assigns a probability distribution to each input. Such kernels compose by integration in the [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of the [Giry monad](https://ncatlab.org/nlab/show/Giry+monad) [@giry1982categorical].
 
-`scan(..., outputs=all)` repeatedly updates a state and retains every intermediate result. `reverse=true` traverses the sequence from the other end, and `fan` pairs the outputs of two functions with a common input. Each direction scores its own target array conditional on the inputs. Multiplying these scores does not by itself define a normalized joint distribution over a shared window of tokens. The scored transition is a subprobability [kernel](https://en.wikipedia.org/wiki/Markov_kernel) because each token probability is at most one. It belongs to the extension that permits mass below one, rather than to the probability-kernel category itself [@staton2017commutative].
+Both scans use `outputs=all`, so `fan` can pair their hidden states at
+each position of the same input. Setting `reverse=true` changes the order
+in which the backward cell reads that input. Each cell then scores its own
+target array conditional on the input.
+
+The product of the two directional scores gives a subprobability
+[kernel](https://en.wikipedia.org/wiki/Markov_kernel)
+[@staton2017commutative]. Treating it as a probability distribution over a
+shared token window would require a normalizer over windows.

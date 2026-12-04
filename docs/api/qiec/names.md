@@ -1,6 +1,7 @@
 # Qualified names
 
-How generated declarations (`G.Item`, `G.read_goal.Outcomes`) and the declarations of imported
-modules (`syntax.lambda:normalize`) are named, and how identifier-restricted consumers spell them.
+Generated declarations can use names such as `G.Item` and `G.read_goal.Outcomes`, while an
+imported declaration can have a name such as `syntax.lambda:normalize`. The naming functions give
+these declarations spellings that also work where only identifiers are allowed.
 
 ::: quivers.qiec.names

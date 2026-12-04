@@ -1,6 +1,17 @@
 # 8. Analysis pipelines
 
-`quivers.formulas` compiles a regression formula in the notation of lme4 and brms [@bates2015lme4; @burkner2017brms] and a dataframe into a QVR program, and fits it. `y ~ x` models the response column `y` by an intercept and the predictor `x`, and `(1 | g)` adds an intercept for each level of `g`, drawn from a shared population distribution so that groups with little data are pulled toward the population mean (partial pooling, as in [QVR chapter 3](../qvr/03-hierarchical.md)) [@gelman2013bayesian]. Inspect the generated programs, fit Gaussian, hierarchical, ordinal, categorical, and mixture regressions, compare two models by PSIS-LOO, and run a posterior predictive check.
+Given a dataframe and a regression formula, `quivers.formulas` first
+builds a QVR program in the notation of lme4 and brms
+[@bates2015lme4; @burkner2017brms]. For instance, `y ~ x` gives the
+response `y` an intercept and a slope for `x`. Adding `(1 | g)` draws
+an intercept for each group from a common distribution. Groups with
+less data thus shrink toward the population mean, as in
+[QVR chapter 3](../qvr/03-hierarchical.md) [@gelman2013bayesian].
+
+The examples inspect these programs and fit Gaussian, hierarchical,
+ordinal, categorical, and mixture regressions. Their fitted draws are
+used first to compare predictions by PSIS-LOO and then to run a
+posterior predictive check.
 
 The main objects:
 

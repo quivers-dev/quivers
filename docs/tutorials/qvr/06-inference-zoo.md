@@ -1,6 +1,19 @@
 # 6. Choosing an inference algorithm
 
-`quivers.inference` provides eleven [guide](../../api/inference/guide.md) classes, seven [objectives](../../api/inference/elbo.md), four gradient [estimators](../../api/inference/estimators.md), Markov chain Monte Carlo (MCMC) kernels for [Hamiltonian Monte Carlo](https://en.wikipedia.org/wiki/Hamiltonian_Monte_Carlo) (HMC) [@neal2011mcmc], the No-U-Turn Sampler (NUTS) [@hoffman2014nuts], Metropolis–Hastings, and Gibbs updates, and two hybrids of variational inference (VI) and MCMC. The right combination depends on the [posterior geometry](03-hierarchical.md#centered-or-non-centered), the computational budget, and the quantities the analysis needs. Choose VI, MCMC, or a hybrid first. For VI, then choose a guide (which distributions the approximation can represent), an objective (what is optimized), and a gradient estimator (how its gradient is estimated).
+Choose an inference method using the
+[posterior geometry](03-hierarchical.md#centered-or-non-centered),
+computation budget, and quantities the analysis needs. The first choice
+is variational inference (VI), Markov chain Monte Carlo (MCMC), or a
+hybrid. For VI, an approximation requires a
+[guide](../../api/inference/guide.md), an
+[objective](../../api/inference/elbo.md), and an
+[estimator](../../api/inference/estimators.md) of its gradient.
+
+`quivers.inference` includes eleven guide classes, seven objectives,
+and four gradient estimators. It also implements
+[Hamiltonian Monte Carlo](https://en.wikipedia.org/wiki/Hamiltonian_Monte_Carlo)
+(HMC) [@neal2011mcmc], the No-U-Turn Sampler (NUTS) [@hoffman2014nuts],
+Metropolis–Hastings, Gibbs updates, and two VI–MCMC hybrids.
 
 ## Step 1: VI, MCMC, or hybrid?
 

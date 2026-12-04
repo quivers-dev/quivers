@@ -1,11 +1,12 @@
 # Loss registry
 
-A [loss attachment](../../guides/structural-compression-decoders-and-losses.md#loss-declarations)
-attaches a weighted scalar training objective to a declared component, such as the
+A
+[loss attachment](../../guides/structural-compression-decoders-and-losses.md#loss-declarations)
+associates a weighted scalar objective with a component. The
 [reconstruction loss](../../tutorials/qvr/12-structural-autoencoders.md#3-invoke-the-checked-loss),
-which penalizes a low probability of the original tree. Each compiled module has a `LossRegistry`
-that maps attachment sites to weighted loss functions. The sites are program, deduction, encoder,
-decoder, and rule names, and the chart and global sites.
+for instance, penalizes low probability of the original tree. A compiled module's `LossRegistry`
+maps program, deduction, encoder, decoder, and rule names to their loss functions. It also
+includes chart and global attachments.
 
 The training driver calls `LossRegistry.evaluate(env)` to sum the
 registered losses. `evaluate_on(kind, target, env, rule_deduction)`

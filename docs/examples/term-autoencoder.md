@@ -2,9 +2,20 @@
 
 ## Overview
 
-A stochastic autoencoder on simply typed lambda terms, built from the four structural declarations: a `syntax` fixing the multi-sorted term algebra, an [`Encoder`](../api/structural/encoder.md#quivers.structural.encoder.Encoder) folding each term bottom-up into one fixed-width code vector, a [`Decoder`](../api/structural/decoder.md#quivers.structural.decoder.Decoder) corecursively expanding a code back into a term, and a loss head scoring the round trip by reconstruction negative log-likelihood.
+The `syntax` declaration fixes the multi-sorted algebra of simply
+typed lambda terms. The
+[`Encoder`](../api/structural/encoder.md#quivers.structural.encoder.Encoder)
+folds a term into a fixed-width code, the
+[`Decoder`](../api/structural/decoder.md#quivers.structural.decoder.Decoder)
+corecursively expands a code into a term, and the loss head assigns a
+reconstruction negative log likelihood.
 
-This example wires all four declarations together in one module. It shows the keyword-led encoder body (an explicit `op` rule alongside compiler-scaffolded defaults), the per-encoder / per-decoder `dim` override, a binder that threads a [de Bruijn](https://en.wikipedia.org/wiki/De_Bruijn_index) type annotation through the recursion, and a loss attached to a named site via `[on=...]`. The `#!` comments describe the following declaration.
+The encoder declares one explicit `op` rule and uses compiler-scaffolded
+defaults for the others. The encoder and decoder each set `dim`, and
+the binder passes a [de Bruijn](https://en.wikipedia.org/wiki/De_Bruijn_index)
+type annotation through the recursion. The option `[on=...]` attaches
+the loss to a named site, and each `#!` comment describes the declaration
+that follows.
 
 ## QVR source
 
@@ -55,11 +66,10 @@ loss reconstruct [weight=1.0, on=decoder(Dec)]
 
 ## Understanding the model
 
-Consider an application tree `App(function, argument)`. The encoder first
-encodes the function and argument subtrees, then combines those vectors into
-one representation. A decoder runs in the generative direction: it chooses
-a node kind and then predicts children. It thus defines a distribution
-over possible trees rather than an exact inverse of compression.
+For `App(function, argument)`, the encoder folds the function and
+argument subtrees first, then combines their vectors at the parent.
+The decoder chooses a node kind and predicts child terms given its
+code. The result is a distribution over reconstructions.
 
 [Reconstruction negative log likelihood](../tutorials/qvr/12-structural-autoencoders.md#3-invoke-the-checked-loss) rewards assigning high probability
 to the original tree. It can train without sampling the correct tree on every

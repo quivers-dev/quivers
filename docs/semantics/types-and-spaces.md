@@ -1,12 +1,11 @@
 # Types and spaces
 
-An object expression denotes a finite set, and a space expression denotes a
-[standard Borel space](setting.md#3-standard-borel-spaces-and-markov-kernels). Both are
-interpreted by structural recursion on the syntax tree of
-[`quivers.dsl.ast_nodes`](../api/dsl/ast_nodes.md): the denotation of a product is the product of
-the denotations of its factors, and so on for each constructor. The finite sets are objects of
-$\mathbf{FinSet}$ and the spaces are objects of $\mathbf{SBor}$
-([Setting §3](setting.md#3-standard-borel-spaces-and-markov-kernels)).
+An object expression denotes a finite set in $\mathbf{FinSet}$. A space expression
+denotes a [standard Borel space](setting.md#3-standard-borel-spaces-and-markov-kernels)
+in $\mathbf{SBor}$ ([Setting §3](setting.md#3-standard-borel-spaces-and-markov-kernels)).
+The interpretation proceeds by recursion on the
+[syntax tree](../api/dsl/ast_nodes.md). For a product expression, it takes the
+product of the denotations of its factors.
 
 ## 1. Syntax
 

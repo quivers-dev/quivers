@@ -1,15 +1,18 @@
 # Agenda-based Deduction
 
-`DeductionSystem` is the agenda-based [weighted deduction](../../guides/deduction.md#the-framework)
-system that the DSL compiles a `deduction` to [@shieber1995principles; @goodman1999semiring]. It
-combines axioms, a rule system, a [semiring](https://en.wikipedia.org/wiki/Semiring), and an agenda schedule in a validated model. The
-[agenda](https://en.wikipedia.org/wiki/Chart_parser) is the work list of items still to process:
-the system adds the axioms, applies rules to the items proved so far, and accumulates weights at
-their conclusions [@eisner2005compiling]. Calling the system returns a `ChartView`, a
-differentiable view of the chart, the weight of each proved item. Different schedules change the
-cost, and [equality of final results](../../guides/deduction.md#strategy-independence) requires the
-semiring laws and, when rules form cycles, convergence of the fixed-point iteration. Fitting,
-sampling, and the No-U-Turn Sampler (NUTS) wrapper are in the [deduction package](deduction.md).
+The DSL compiles a `deduction` to a `DeductionSystem`, which evaluates
+[weighted deduction](../../guides/deduction.md#the-framework) by processing items on an
+[agenda](https://en.wikipedia.org/wiki/Chart_parser) [@shieber1995principles; @goodman1999semiring].
+It validates the axioms, rule system, [semiring](https://en.wikipedia.org/wiki/Semiring),
+and schedule. The system starts from the axioms, applies rules to proved items, and
+accumulates weight at each conclusion [@eisner2005compiling]. It returns a `ChartView`
+through which the weight of each proved item is differentiable.
+
+A different schedule can reduce the cost. The
+[conditions for schedule independence](../../guides/deduction.md#strategy-independence)
+are the semiring laws and convergence of the fixed-point iteration for cyclic rules.
+The [deduction package](deduction.md) contains fitting, sampling, and the No-U-Turn
+Sampler (NUTS) wrapper.
 
 Construct records with keyword arguments and use `with_` to update their fields. Updating a
 deduction retains its live parameter modules and attached loss registries. The `modules`

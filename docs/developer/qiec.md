@@ -1,12 +1,11 @@
 # Quivers Indexed Effect Core
 
-The Quivers Indexed Effect Core (QIEC) is the typed core language that every executable QVR
-declaration elaborates to. It has indexed families of types, in the manner of
+Every executable QVR declaration elaborates to the Quivers Indexed Effect Core
+(QIEC). Both the [reference machine](#reference-evaluator) and the transpilers
+read QIEC terms. Its type system combines indexed families in the manner of
 [generalized algebraic data types](https://en.wikipedia.org/wiki/Generalized_algebraic_data_type)
-(GADTs) [@xi2003guarded], [effect rows](https://en.wikipedia.org/wiki/Row_polymorphism), and
-[effect handlers](https://en.wikipedia.org/wiki/Effect_system) [@plotkin2009handlers]. Both the
-[reference machine](#reference-evaluator), the library's interpreter for QIEC, and the transpilers
-read it.
+(GADTs) [@xi2003guarded] with [effect rows](https://en.wikipedia.org/wiki/Row_polymorphism)
+and [effect handlers](https://en.wikipedia.org/wiki/Effect_system) [@plotkin2009handlers].
 
 *Elaboration* is the compiler step that rewrites a source declaration into explicit QIEC terms.
 Indexed families, effect interfaces, instances, handlers, and typed
@@ -301,9 +300,9 @@ ABI identifier [`QIEC_ABI`][quivers.qiec.identifiers.QIEC_ABI], never by the
 source grammar. A change of surface syntax that elaborates to the same core
 thus keeps every hash, which is what lets the migration hash gate require
 every syntactic hop to preserve the hash of every declaration it rewrites. A
-change to the core's ABI changes every hash at once; it is made together with
-the ABI identifier, so that no stored artifact is read under a core it was not
-computed for.
+change to the core's ABI changes every hash at once; it also changes
+the ABI identifier. A stored artifact is read only by the core identified
+when the artifact was computed.
 
 A change to the core or to the core form is tested in both directions:
 `tests/qiec/test_content_hash.py` and `tests/qiec/test_structure_hash.py` show
@@ -397,9 +396,9 @@ machine is thus a [test oracle](https://en.wikipedia.org/wiki/Test_oracle) again
 runtime can be checked. Here and below, the *compiled runtime* is the PyTorch implementation of a
 module (`Program`, `MonadicProgram`), used for gradients, stochastic variational inference (SVI), and Markov chain Monte Carlo (MCMC).
 
-Two further conventions hold in the reference backend. The LKJ families, whose draw has a size
-that no parameter fixes, read that size from the event extents of the constructed type. A
-`Transformed` chain names its transforms as a comma-separated string over `exp`, `log`,
+The LKJ parameters leave the draw's size open. The reference backend takes it from
+the constructed type's event extents. A `Transformed` chain names its transforms in
+a comma-separated string over `exp`, `log`,
 `sigmoid`, `logit`, `softplus`, `tanh`, and `neg`, applied from left to right.
 
 ### Running entry points
@@ -430,9 +429,9 @@ accumulator, and it returns the program's value paired with the accumulated log 
 
 The program's parameters are its data inputs (names it reads but does not bind), observations, index maps (role `index_map` in the
 API), and scalars, given by position or by name (`--data NAME=JSON`). An *index map* is an integer
-array that assigns each observation row to a group. The run reads each open extent, an axis length
-that no declared object fixes, from the data. An extent that no data fixes, such as an object
-parameter of a template, is passed as a static argument.
+array that assigns each observation row to a group. The run infers an open extent from the lengths of the corresponding data axes.
+Pass an extent as a static argument when it remains unspecified by the data, as
+with a template's object parameter.
 
 Each invocation owns its state:
 
@@ -483,14 +482,16 @@ Some consumers score one program at many points: the MCMC
 [@zhang2021dais; @geffner2021uha]. These score through a prepared joint
 (`quivers.effects.joint_plan`) rather than one run of the machine per point.
 
-The work of a run depends on the program, on the names and layouts of the values given, and on
-the handlers in scope, but never on the values themselves. That work is building the run's
-handlers, validating their module, and driving the machine through each request. A prepared joint
-does it once per layout. It compiles the entry computation, a chain of binds, to a straight-line
-list of instructions. These instructions call the same Python step functions that the run's
-`Compute` handlers call, score each site's given value as the run's observation handler does, and
-sum the densities in the order and with the operations that `TraceHandler` uses. The joint and
-its gradient are thus equal to the machine's, bit for bit.
+The program, the layout of its bindings, and the handlers in scope determine the
+work of the reference run. The machine builds the handlers, validates their module,
+and processes each request. When the entry permits a prepared joint, it can
+compile the chain of binds to a straight-line instruction list once per layout.
+Subsequent evaluations reuse those instructions with different values.
+
+The instructions use the same Python step functions as `Compute` handlers, score
+the site values as observation handlers do, and add the log densities in
+`TraceHandler` order with the same operations. Thus the log joint and its gradient
+match the reference machine bit for bit.
 
 The following leave a program to the machine:
 
@@ -501,8 +502,8 @@ The following leave a program to the machine:
 - checked at every call: a handler in scope, an overridden `log_joint`, or another installed
   evaluator.
 
-A prepared joint refuses values of any layout but its own, so a stale preparation raises rather
-than scores.
+A prepared joint checks the incoming layout against the one it compiled. A mismatch
+raises before scoring starts.
 
 Many positions are scored by replaying the plan once on values that carry a position axis. The axis
 is part of a value's type rather than of its shape: the replay runs under `torch.func.vmap`, so every
@@ -1013,9 +1014,9 @@ counterpart of the chart's fixed-point iteration, which repeats until weights st
 through `<name>.depth`, the measure the agenda algorithm uses, and never the length of a
 derivation.
 
-**Charts.** A system without a lexicon takes an axiom tensor and a weight tensor; a lexical system
-that no search bounds takes the sentence, and `<name>.chart_lexicon` adds, at each position, the
-span of every entry whose word is the token there, at the entry's weight. Its `<name>.Chart`
+**Charts.** A system without a lexicon takes an axiom tensor and a weight tensor.
+A lexical system without search bounds takes the sentence. At each position,
+`<name>.chart_lexicon` adds the span of each entry for that token at the entry's weight. Its `<name>.Chart`
 family stores one weight and one count of derivations per item. Each round computes the sum of the
 axiom weights and all rule contributions from the preceding chart, using semiring multiplication
 for the premise and rule weights. Agreement between two rounds in every count certifies the

@@ -1,10 +1,12 @@
 # Transforms
 
-These functions [reweight and normalize stochastic morphisms](../../guides/stochastic.md#conditioning-and-bayesian-updates).
-`condition` multiplies each row by evidence weights and renormalizes it, which conditions the
-output distribution on that evidence. `mix` forms a mixture of morphisms, `factor` reweights a
-morphism, and `normalize` renormalizes its rows. Inferring the input instead needs a prior over
-inputs weighted by the evidence likelihood of each, that is,
-[Bayesian inversion](https://en.wikipedia.org/wiki/Bayes%27_theorem) [@cho2019disintegration].
+To condition a stochastic morphism on evidence, `condition` multiplies its
+row by the output likelihoods and renormalizes. The related
+[transforms](../../guides/stochastic.md#conditioning-and-bayesian-updates)
+form mixtures (`mix`), change weights (`factor`), and renormalize rows
+(`normalize`). If the input is unknown, use
+[Bayesian inversion](https://en.wikipedia.org/wiki/Bayes%27_theorem) with a
+prior over inputs, weighting each by the likelihood of the evidence at that
+input [@cho2019disintegration].
 
 ::: quivers.stochastic.transforms

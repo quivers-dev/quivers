@@ -1,11 +1,10 @@
 # Contracts
 
-A query over a rule presentation asks for one observable of the derivations of a judgment, under
-one interpretation of the rules. What an executor may do to answer it depends on the laws of the
-[weight algebra](https://en.wikipedia.org/wiki/Semiring), on how recursion is solved, on how
-accurate the answer has to be, and on what provenance is kept. The contract records state each of
-these as data that crosses the [wire codec](serialization.md), and the checkers refuse every
-combination that does not fit, with the reason.
+A query selects an observable of the derivations of a judgment under one interpretation of the
+rules. The laws of the [weight algebra](https://en.wikipedia.org/wiki/Semiring), the recursion
+strategy, the accuracy requirement, and the retained provenance constrain how an executor may
+answer it. These contracts cross the [wire codec](serialization.md) as data. The checkers give a
+reason when they reject a combination.
 
 | record | what it states |
 |---|---|
@@ -203,8 +202,8 @@ branch at ties, implicit under conditions, unrolled, an estimator per site with 
 with its reason. A [`DerivativeReport`][quivers.qiec.contracts.DerivativeReport] holds one
 semantics per output and input of a run, its summary is the meet of its entries, and an
 [`AccuracyReport`][quivers.qiec.contracts.AccuracyReport] requires the derivative of its attainment
-to be that summary. An estimator report is the estimator and bias components of the same record,
-so a derivative report of a handled program is an instance of these records, not a second kind.
+to be that summary. An estimator report uses the estimator and bias components of the record.
+A derivative report for a handled program uses these same records.
 
 ## Reports and failure
 

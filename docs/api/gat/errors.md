@@ -1,7 +1,7 @@
 # Theory Engine Refusals
 
-The exceptions the [theory engine](engine.md) raises when panproto refuses a request. Each carries
-the refusal as a typed value, such as the [conflict](records.md) of a refused composition.
+When panproto refuses a request, the [theory engine](engine.md) raises an exception with a typed
+payload. A refused composition, for instance, carries a [conflict record](records.md).
 
 ::: quivers.gat.errors
     options:

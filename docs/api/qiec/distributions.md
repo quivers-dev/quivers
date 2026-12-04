@@ -1,13 +1,13 @@
 # Distributions
 
-`RuntimeDistribution` values sample and score
-[distribution families](../../reference/qvr/probabilistic-programs.md#fixed-and-conditional-families)
-on the [reference machine](../../developer/qiec.md#reference-evaluator), through the
-`DistributionBackend` of the run. The `ReferenceBackend` computes in plain Python numbers, position
-by position, through a `HostLaw`; the [tensor backend](../continuous/tensor_backend.md) computes
-with torch and keeps every gradient. A transpile target may support different families or
-[parameterizations](../../semantics/transpile-correctness/index.md#4-distribution-parameterization),
-which its [support table](../../transpile-support.md) lists.
+On the [reference machine](../../developer/qiec.md#reference-evaluator), a `RuntimeDistribution`
+asks the run's `DistributionBackend` to sample or score a
+[distribution family](../../reference/qvr/probabilistic-programs.md#fixed-and-conditional-families).
+The `ReferenceBackend` calls a `HostLaw` at each position using Python numbers. The
+[tensor backend](../continuous/tensor_backend.md) operates on torch tensors and retains gradients.
+The [target support table](../../transpile-support.md) states which families each target accepts,
+and their [parameterizations](../../semantics/transpile-correctness/index.md#4-distribution-parameterization)
+can differ.
 
 ::: quivers.qiec.distributions
 
@@ -15,7 +15,7 @@ which its [support table](../../transpile-support.md) lists.
 
 A [FiniteSampleable][quivers.qiec.structured_sampleables.FiniteSampleable] is a
 normalized law on an explicit list of closed discrete QIEC values. A provider
-can supply it to a checked `Sampleable[A]` parameter, where `A` is the declared
+can pass it to a checked `Sampleable[A]` parameter, where `A` is the declared
 type of its points. A regular recursive family can be the carrier. The list
 specifies the complete candidate support of this law.
 

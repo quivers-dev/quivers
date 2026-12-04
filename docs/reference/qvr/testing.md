@@ -1,10 +1,9 @@
 # Tests, properties, and examples
 
-A module states what its code must do beside the code itself. A `test` checks one claim, a
-`property` checks a claim for every value of its variables, and an `example` documents a use of the
-code whose result is checked. `qvr test` runs all three on the
-[reference machine](../../developer/qiec.md#reference-evaluator). By default it computes exactly
-over the rational numbers, so an expected value is stated exactly rather than within a tolerance.
+Use a `test` to check one claim, a `property` to quantify over its variables, or an
+`example` to check the result of a documented use. `qvr test` runs them on the
+[reference machine](../../developer/qiec.md#reference-evaluator). Its default arithmetic is
+exact over the rationals, so state an exact expected value.
 
 Tests are not part of the code they check. The parser keeps them apart from the module's
 declarations, the compiler never sees them, and the content hash of the code
@@ -118,12 +117,13 @@ property "a posterior is a probability" forall (p : Real in [0, 1/3, 1/2, 1], h 
     expect q >= 0 && q <= 1
 ```
 
-When every variable ranges over a finite set, the property is checked *exhaustively*: once for
-every assignment. A variable's set is finite when it is listed with `in [...]`, or when its type is
-finite: `Bool`, `Unit`, a product of finite types, a tensor of a finite element type at a literal
-shape, or a closed family without parameters or indices whose constructors never contain the family
-again. The first property above runs four cases and the third eight. An exhaustive check
-enumerates at most `limit` assignments and refuses to run a larger one, rather than sampling it.
+The first property checks four assignments and the third checks eight. Whenever
+every variable has finite support, the checker enumerates each assignment.
+The support comes from an explicit `in [...]` list or a finite type such as
+`Bool`, `Unit`, a product of finite types, or a tensor with finite elements and
+a literal shape. A closed family also qualifies if it has neither parameters
+nor indices and its constructors are nonrecursive. If the assignment count
+exceeds `limit`, the exhaustive check refuses to run.
 
 Otherwise the property draws `cases` assignments from the seeded source, with sizes growing to
 `size`, in the manner of QuickCheck [@claessen2000quickcheck]. A variable of a finite type is drawn

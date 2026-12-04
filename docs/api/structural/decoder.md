@@ -1,13 +1,15 @@
 # Decoders
 
-A [decoder](../../guides/structural-compression-decoders-and-losses.md#decoder-blocks) maps a vector to
-a distribution over terms of a signature. `Decoder` is a `torch.nn.Module` that implements a
-[Kleisli arrow](https://ncatlab.org/nlab/show/Kleisli+category) $\mathrm{Vec}_D \to \mathcal{G}(T_\Sigma)$
-of the [Giry monad](https://ncatlab.org/nlab/show/Giry+monad) $\mathcal{G}$, from vectors of
-dimension $D$ to distributions over the terms $T_\Sigma$ of the signature $\Sigma$. It chooses a root
-constructor, generates its fields, and continues through the children. It has two operations, and
+A [decoder](../../guides/structural-compression-decoders-and-losses.md#decoder-blocks) chooses a
+root constructor for a vector, generates its fields, and repeats the process for its children.
+The `Decoder` module thus implements a
+[Kleisli arrow](https://ncatlab.org/nlab/show/Kleisli+category)
+$\mathrm{Vec}_D \to \mathcal{G}(T_\Sigma)$ of the
+[Giry monad](https://ncatlab.org/nlab/show/Giry+monad) $\mathcal{G}$, mapping a
+$D$-dimensional vector to a distribution over the terms $T_\Sigma$ of the signature
+$\Sigma$. During
 [reconstruction training](../../tutorials/qvr/12-structural-autoencoders.md#3-invoke-the-checked-loss)
-raises the score of the original term:
+the loss favors higher scores for the original term. The two operations are below.
 
 - `sample(vec, ctx, sort)` draws a single `Term`;
 - `log_prob(term, vec, ctx, sort)` scores an observed term

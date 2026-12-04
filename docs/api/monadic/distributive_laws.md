@@ -1,9 +1,10 @@
 # Distributive Laws
 
-A [distributive law](https://ncatlab.org/nlab/show/distributive+law) swaps two layers of monadic
-or comonadic structure compatibly with both units and multiplications [@beck1969distributive]. Moving
-from a list of optional values to an optional list, for instance, requires deciding how a missing
-element affects the whole result ([distributive laws](../../guides/monadic.md#distributive-laws)).
-The module gives the abstract `DistributiveLaw` interface.
+To turn a list of optional values into an optional list, we need a rule for how a missing
+element affects the whole list. A
+[distributive law](https://ncatlab.org/nlab/show/distributive+law) governs this exchange of two
+layers. It must preserve the units and multiplications of the two structures
+[@beck1969distributive]. The [guide](../../guides/monadic.md#distributive-laws) and the abstract
+`DistributiveLaw` interface describe the required equations.
 
 ::: quivers.monadic.distributive_laws

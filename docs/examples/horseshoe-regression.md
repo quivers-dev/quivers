@@ -2,7 +2,16 @@
 
 ## Overview
 
-A multiple linear regression with the horseshoe prior [@carvalho2010horseshoe] on its coefficients. Each of 100 responses depends on all twenty columns of a dense design matrix, and only three of the twenty true coefficients are nonzero. The horseshoe is a [global-local scale mixture of Normals](https://en.wikipedia.org/wiki/Sparsity-inducing_prior): a global scale `tau` shared by all coefficients and local scales `lambda_p`, one per coefficient, jointly set each coefficient's prior scale `tau * lambda_p`. Conditional on the global scale, integrating over the local scale gives a density unbounded at zero with Cauchy-like tails. This prior encourages small coefficients while allowing large effects.
+All twenty columns of the dense design enter the mean for each of the 100
+responses, but only three coefficients are nonzero in the data generator.
+The regression uses a horseshoe prior [@carvalho2010horseshoe], a
+[global-local scale mixture of Normals](https://en.wikipedia.org/wiki/Sparsity-inducing_prior).
+Each coefficient's prior scale is the product `tau * lambda_p` of a common
+global scale and a coefficient-specific local scale.
+
+Integrating out the local scale conditional on the global one gives a density
+unbounded at zero with Cauchy-like tails. The center favors small coefficients,
+and the tails allow large effects.
 
 ## QVR source
 

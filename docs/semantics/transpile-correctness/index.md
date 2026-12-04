@@ -1,12 +1,15 @@
 # Transpilation correctness
 
-`quivers.transpile.transpile(module, target=...)` translates a module for eleven targets: BUGS,
-Church, Edward2, Gen, JAGS, NumPyro, PyMC, Pyro, Stan, Turing, and WebPPL
-([Transpilation architecture](../transpile-architecture.md)). A translation is correct when the
-emitted program gives the same log joint density as the QVR program at every point, up to a constant
-that does not depend on the point. This criterion is tested by evaluating both programs at fixed
-parameter values, which works across systems with different random number generators and inference
+For each target, we compare the emitted program's log joint density at a fixed
+parameter point with the QVR density at the same point. Correctness requires
+that their difference be constant across points. This comparison applies even
+when the two systems have different random number generators and inference
 algorithms.
+
+`quivers.transpile.transpile(module, target=...)` supports eleven targets:
+BUGS, Church, Edward2, Gen, JAGS, NumPyro, PyMC, Pyro, Stan, Turing, and WebPPL.
+The [transpilation architecture](../transpile-architecture.md) describes their
+shared pipeline.
 
 The target pages use three pieces of notation. $\pi_{F,T}$ maps the parameters of the family $F$ to
 the target $T$'s parameterization, such as a scale to a precision. $c_{F,T}$ is a log density
@@ -62,10 +65,10 @@ over its values are different functions.
 Correctness is claimed only for supported programs. The front end calls `unsupported_for(...)`,
 lowering consults `FAMILY_META`, and a renderer raises `UnsupportedConstruct` for a construct its target
 lacks, with a diagnostic that names the unsupported family or construct. The matrices of
-[supported families and constructs](../../transpile-support.md) record which combinations are supported,
-and they, not the target's own library, decide support: a target may have a distribution that QVR does
-not map, and QVR may write a family as an equivalent expression instead of a constructor of the same
-name.
+[supported families and constructs](../../transpile-support.md) give the combinations
+the renderer can emit. A target may implement a distribution without a QVR mapping,
+and a renderer may implement a family with an equivalent expression under a
+different name.
 
 ## 4. Distribution parameterization {#4-distribution-parameterization}
 
@@ -97,8 +100,8 @@ loop, and it must produce the same product, with the event dimensions of each fa
 
 A `marginalize` block must keep the summed density. A renderer may enumerate the values of the latent
 variable and add the reduced log weight, or use an equivalent distribution with the variable summed out.
-Keeping the variable as a sample site instead describes a joint distribution on a larger space, not the
-requested marginal density. BUGS collapses a categorical mixture into one `dcat` and refuses other blocks,
+The latent must be eliminated from the sample sites. Keeping the site
+would score the joint distribution over the larger space. BUGS collapses a categorical mixture into one `dcat` and refuses other blocks,
 JAGS builds the weighted finite sum and scores it with the zeros trick [@lunn2012bugs], and Edward2 uses a
 mixture distribution where the scope has that form and a scored factor otherwise. In a grouped block, the
 log likelihoods of the rows of each group are summed, for each value of the latent variable, before that

@@ -1,13 +1,16 @@
 # Effects and type classes
 
-Effects enter QVR in two places. A chart parser may type expressions with effects, such as a
-continuation for a quantifier or a set of alternatives for an indefinite, and lift its rules to
-these types by the operations of a [functor](https://ncatlab.org/nlab/show/functor), an applicative functor, or a [monad](https://ncatlab.org/nlab/show/monad), as in
-effect-driven interpretation [@bumford2026effect; @charlow2025scope]. The Quivers Indexed Effect
-Core (QIEC) checks every computation of a module against an effect row and runs it with
-[effect handlers](https://en.wikipedia.org/wiki/Effect_system) [@plotkin2009handlers] (§8). The
-library's Python packages `quivers.monadic` and `quivers.arrows` provide the
-[type classes](https://en.wikipedia.org/wiki/Type_class) behind the first [@wadler1989adhoc].
+A chart parser may assign a continuation to a quantifier or a set of alternatives to
+an indefinite. In effect-driven interpretation, the parser lifts its rules to these
+types using the operations of a [functor](https://ncatlab.org/nlab/show/functor), an
+applicative functor, or a [monad](https://ncatlab.org/nlab/show/monad)
+[@bumford2026effect; @charlow2025scope]. The `quivers.monadic` and `quivers.arrows`
+packages implement the corresponding [type classes](https://en.wikipedia.org/wiki/Type_class)
+[@wadler1989adhoc].
+
+The Quivers Indexed Effect Core (QIEC) also checks each module computation against an
+effect row. At run time, [effect handlers](https://en.wikipedia.org/wiki/Effect_system)
+answer its requests [@plotkin2009handlers] (§8).
 
 An *algebraic effect* separates a request from its interpretation [@plotkin2003algebraic]: a
 computation requests a random value, and a handler answers by drawing one, by replaying a given
@@ -184,9 +187,9 @@ multiplication within them. [Weighted deduction §7](grammar.md#7-strategy-indep
 - For an alternative $T$, `alt` combines two analyses of one span, and its identity and associativity
   laws make the combination independent of grouping.
 
-This is a statement about the denotation the chart computes, given lawful instances. It is not
-adequacy in the sense of programming language semantics, which relates an operational semantics to a
-denotational one [@plotkin1977lcf].
+The argument establishes the chart's denotation under lawful instances. An
+adequacy result would also require a comparison with an operational semantics
+[@plotkin1977lcf].
 
 ## 6. Free monads and handlers
 
@@ -556,7 +559,7 @@ common reference measure, scoring a single draw at $x$ uses
 $\log\sum_z w_z f_z(x)$ and records one `Random` address. An authored
 clause that resumes twice gives each reached request its own
 resumption ordinal. When those resumptions draw from independent
-normals with fixed supplied locations, replay scores the product of
+Normals at fixed locations, replay scores the product of
 the two densities at their two addresses. This product is a density
 on pairs. The clause's return map, such as a weighted arithmetic mean,
 then determines the returned value.
@@ -703,24 +706,24 @@ probability $P(a)=\prod_i \pi_{a_i}$. Its score is $D\log P(a)=
 may have the same particle value, so the ancestry is a tuple of
 positions. The finite derivative evaluates both the score term and
 the derivative of the downstream cost at each ancestry. The finite
-Metropolis entry propagates the supplied initial law through
-the requested number of transitions and differentiates each matrix
-update. Its stopping count specifies the derivative being computed.
+Metropolis entry starts with the initial law and differentiates each
+matrix update up to the requested number of transitions. The
+derivative is for the law after that fixed number of steps.
 [Resampling](../api/qiec/effects.md#finite-multinomial-resampling) and [finite-step Metropolis derivatives](../api/qiec/effects.md#finite-step-metropolis-derivatives)
 
 ### 8.7 Finite selection
 
-Consider an exact scalar entry that only writes loss and requests
-binary decisions. A leaf supplies its return and the sum of its loss
-writes. At a choice, the false and true subtrees supply their selected
-losses after any later choices. Adding the loss before the choice to
-both alternatives preserves their order. Thus backward induction on
-the finite tree implements the loss continuation at every choice and
-selects one return and one writer trace. For finitely many strict
-comparisons between locally continuous alternatives, the selected
-path is constant in a neighborhood of the input. Its return and loss
-derivatives then follow from the chain rule. At ties the optional
-false-first convention specifies a path tangent. [Choice continuations](https://doi.org/10.1145/3729321) and [finite continuation selection](../api/qiec/effects.md#finite-continuation-selection).
+Consider an exact scalar entry whose requests only write loss or make
+a binary choice. Each leaf gives the return value and the sum of its
+loss writes. At a choice, compare the selected losses of the false
+and true subtrees. Adding the same loss from before the choice to both
+leaves their ordering intact. Backward induction thus gives one
+return value and one writer trace for the whole tree.
+
+With finitely many strict comparisons of locally continuous alternatives,
+the same path is selected throughout a neighborhood of the input. The
+chain rule gives the derivatives of its return and loss. At a tie the
+optional false-first convention selects a path tangent. [Choice continuations](https://doi.org/10.1145/3729321) and [finite continuation selection](../api/qiec/effects.md#finite-continuation-selection).
 
 For $L$ complete alternatives, the explored tree has $2L-1$ replay
 starts. With at most $F$ source steps per replay and maximum choice

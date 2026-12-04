@@ -1,8 +1,8 @@
 # Content hashes
 
-Alpha-invariant content hashes of checked declarations, the shared digest and canonical
-serialization every content identity is built from, and subterm hashing modulo
-[alpha-equivalence](https://ncatlab.org/nlab/show/alpha-equivalence). What a hash covers is defined in
-[Content identity](../../semantics/content-identity.md).
+Renaming bound variables preserves a declaration's hash. Checked declarations and subterms are
+serialized canonically, and their identities use a shared digest computed modulo
+[alpha-equivalence](https://ncatlab.org/nlab/show/alpha-equivalence).
+[Content identity](../../semantics/content-identity.md) specifies what enters the hash.
 
 ::: quivers.qiec.content_hash

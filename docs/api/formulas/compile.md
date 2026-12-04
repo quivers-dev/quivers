@@ -1,16 +1,18 @@
 # `quivers.formulas.compile`
 
-The `FormulaToQVRModule` lens turns a `Formula` into a `quivers.dsl.ast_nodes.Module`, expanding
-formula terms into explicit QVR declarations and program steps
+A group intercept in a `Formula` becomes a set of group effects and an indexed lookup
+in the QVR program. `FormulaToQVRModule` expands all terms into declarations and
+steps in a `quivers.dsl.ast_nodes.Module`
 ([inspect the generated QVR](../../guides/analysis-data-and-formulas.md#inspect-or-dump-the-generated-qvr)).
-A group intercept becomes a set of group effects and a lookup of each observation's group. The
-generated module shows exactly which priors, axes, and likelihood the formula produced.
-Its optional `distributional` mapping takes parsed `Formula` values for auxiliary
-parameters, giving each predictor its own coefficient namespace while sharing group
-coding. The lens complement still reconstructs the primary location formula;
-auxiliary formulas are retained in the configured lens. Offset and exposure
-columns enter native predictor bindings without coefficient draws; their arrays
-are retained by `FormulaData.source` and returned by `fixed_column_observations`.
+Inspect those declarations to see the likelihood, priors, and axes chosen by
+compilation.
+
+The optional `distributional` mapping takes a parsed `Formula` for each auxiliary
+parameter. Every predictor gets its own coefficient namespace and shares group
+coding. The lens complement reconstructs the primary location formula, and the
+configured lens retains the auxiliary formulas. Offset and exposure columns give
+native predictor bindings with no coefficient sites. `FormulaData.source` retains
+their arrays and `fixed_column_observations` returns them.
 
 A retained `Formula.modifiers.weights` column becomes an explicitly typed row
 input and an observation-only `[weights=formula_weights]` option. The lens binds

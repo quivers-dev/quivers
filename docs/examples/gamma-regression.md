@@ -2,13 +2,17 @@
 
 ## Overview
 
-A Bayesian [Gamma](https://en.wikipedia.org/wiki/Gamma_distribution)
+This Bayesian [Gamma](https://en.wikipedia.org/wiki/Gamma_distribution)
 [generalized linear model](https://en.wikipedia.org/wiki/Generalized_linear_model)
-[@nelder1972glm] for strictly positive responses such as durations, costs, or
-concentrations. Each of K = 3 categories has its own intercept, slope, and
-shape. The log link sets the mean `mu = exp(eta)`, and the shape `nu` fixes the
-coefficient of variation at `1 / sqrt(nu)`, so the variance `mu**2 / nu` grows
-with the square of the mean. A constant-variance Normal regression does not have this mean-variance relationship. A log-Normal regression with fixed log-scale also has constant coefficient of variation, so that property alone does not distinguish it from a Gamma GLM.
+uses separate intercepts, slopes, and shapes for K = 3 categories
+[@nelder1972glm]. The responses must be positive, as durations, costs,
+and concentrations are. The log link gives `mu = exp(eta)`. Holding the
+shape `nu` fixed makes the variance `mu**2 / nu` grow with the square
+of the mean, so the coefficient of variation is `1 / sqrt(nu)`.
+
+Constant-variance Normal regression holds the variance fixed as the mean
+changes. Log-Normal regression with fixed log scale also has a constant
+coefficient of variation, so that feature is shared by two of these models.
 
 ## QVR source
 

@@ -1,9 +1,10 @@
 # Experiments
 
-An experiment declaration turns a run into a closed term with a content identity. This page states
-what the identity covers, how a run is cached under it, when data is refused, how provenance is
-recorded, and what a reference check compares. The surface is in
-[Experiments](../reference/qvr/experiments.md).
+An experiment declaration closes a run so it can have a content identity.
+That identity keys the cache and determines which run a stored check refers to.
+The semantics below specifies which data a run accepts, which provenance it records,
+and what a reference check compares. The [experiment reference](../reference/qvr/experiments.md)
+gives the surface forms.
 
 ## Resolution
 

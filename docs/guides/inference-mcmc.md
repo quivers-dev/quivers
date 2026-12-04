@@ -1,13 +1,14 @@
 # MCMC and Hybrid Samplers
 
 [Markov chain Monte Carlo](https://en.wikipedia.org/wiki/Markov_chain_Monte_Carlo)
-(MCMC) draws a sequence of dependent values whose stationary distribution is the
-posterior, proposing and accepting new latent values by the model's log density.
-quivers provides gradient-based MCMC, kernels that compose several moves, tempered
-sequential Monte Carlo, samplers that combine a variational fit with MCMC, and
-[posterior predictive](inference-svi.md#predictive-sampling) sampling from an
-[`MCMCResult`](../api/inference/mcmc.md). [Variational Inference](inference-svi.md)
-covers the alternative of fitting a guide.
+(MCMC) evaluates proposed latent values using the model's log density. Its dependent
+sequence of values has the posterior as its stationary distribution.
+
+Quivers implements gradient-based MCMC kernels, kernels that combine moves, tempered
+sequential Monte Carlo, and samplers that combine variational fitting and MCMC.
+An [`MCMCResult`](../api/inference/mcmc.md) can generate
+[posterior predictive](inference-svi.md#predictive-sampling) draws.
+[Variational Inference](inference-svi.md) explains how to fit a guide.
 
 ## MCMC: HMC and NUTS
 
@@ -213,37 +214,37 @@ resume with the same mapping values as the original run.
 
 ### Windowed warmup
 
-By default both kernels adapt in one phase (`adaptation="single"`):
-dual averaging runs over the whole warmup under the initial metric, the
-covariance estimate accumulates every warmup position, and the metric is
-installed once, when warmup ends. Two problems may follow on a target
-whose scales differ from one. The estimate includes the initial transient, which can
-inflate it by orders of magnitude when a chain starts far from the region where most
-of the posterior mass lies, and the frozen step size was tuned
-for the identity metric rather than the metric the chain samples with.
+With the default `adaptation="single"`, both kernels run dual averaging under
+the initial metric throughout warmup. They estimate the covariance from every
+warmup position and install the resulting metric at the end.
 
-`adaptation="windowed"` follows Stan's schedule instead
-[@stanHmcTuning]. An
-[`AdaptationSchedule`](../api/inference/mcmc.md#quivers.inference.mcmc.AdaptationSchedule)
-splits the warmup into three phases: (i) an initial fast interval
-(`init_buffer`, default 75 iterations) that adapts only the step size;
-(ii) slow windows, the first `base_window` (default 25) iterations long
-and each later one twice as long, that each accumulate a fresh
-covariance estimate and install it, regularized as
-$\frac{n}{n+5}\hat\Sigma + 10^{-3}\frac{5}{n+5} I$, at the window's
-end, after which the step size is re-initialized by doubling or halving
-under the new metric and dual averaging restarts from it; and (iii) a
-terminal fast interval (`term_buffer`, default 50) that tunes the step
-size under the final metric. When the window after next would not fit
-before the terminal interval, the current slow window is stretched to
-reach it. A warmup too short for the buffers
-(`init_buffer + base_window + term_buffer > num_warmup`) rescales them
-to 15% / 75% / 10% of the warmup, and a warmup of fewer than 20
-iterations estimates no metric at all.
+If the chain starts far from regions of high posterior mass, the early positions
+can inflate the covariance estimate by orders of magnitude. On targets with
+scales far from one, the step size tuned to the identity metric can also be
+poorly tuned to the metric used for sampling.
+
+`adaptation="windowed"` uses Stan's warmup schedule [@stanHmcTuning].
+An [`AdaptationSchedule`](../api/inference/mcmc.md#quivers.inference.mcmc.AdaptationSchedule)
+divides warmup into three phases.
+
+1. The initial fast interval, `init_buffer` with a default of 75 iterations,
+   adapts the step size only.
+2. The first slow window runs for `base_window` iterations, 25 by default.
+   Each later window is twice as long. Each estimates a fresh covariance
+   and installs it at the end after regularization by
+   $\frac{n}{n+5}\hat\Sigma + 10^{-3}\frac{5}{n+5} I$.
+   Dual averaging restarts after the step size is doubled or halved under the
+   new metric. If the window after next would not fit, the current window
+   stretches to the terminal interval.
+3. The terminal fast interval, `term_buffer` with a default of 50 iterations,
+   tunes the step size under that last metric.
+
+When `init_buffer + base_window + term_buffer > num_warmup`, the three
+intervals use 15%, 75%, and 10% of warmup. With fewer than 20 iterations
+the kernel estimates no metric.
 [`NUTSKernel.adaptation_windows`](../api/inference/mcmc.md#quivers.inference.mcmc.NUTSKernel)
-returns the windows a given warmup will run, as
-[`AdaptationWindow`](../api/inference/mcmc.md#quivers.inference.mcmc.AdaptationWindow)
-records, and `inverse_mass_matrix` reports the metric in use.
+gives the chosen [`AdaptationWindow`](../api/inference/mcmc.md#quivers.inference.mcmc.AdaptationWindow)
+records, and `inverse_mass_matrix` gives the metric in use.
 
 <!-- python: skip -->
 ```python
@@ -484,27 +485,28 @@ draw by draw.
 
 ## Tempered sequential Monte Carlo
 
-A single NUTS chain may stay in one mode of a multimodal posterior, and
-MCMC gives no estimate of the evidence $p(y)$ for model comparison.
-[`SMC`](../api/inference/mcmc.md#quivers.inference.smc.SMC) moves a
-population of particles from the prior to the posterior through the
-tempered targets $\pi_\beta(z) \propto p(z)\, L(z)^\beta$,
-$0 = \beta_0 < \dots < \beta_T = 1$ [@delmoral2006sequential]. Here
-$p(z)$ contains latent draw densities and explicit `Score(role="potential")`
-factors; $L(z)$ contains observations and `Score(role="likelihood")`
-factors. Roles come from the checked step records, rather than names such
-as `lik`. `TemperedPotential` preserves prior potentials at every temperature.
-`SMC.run` requires a normalized ancestral prior and refuses explicit prior
-potentials whose mass it cannot determine. Its initial particles use the
-shared prior dependency projection, retaining conditional prior inputs while
-omitting downstream likelihood computations.
+A single NUTS chain may stay in one mode of a multimodal posterior, and an
+MCMC fit gives no estimate of the evidence $p(y)$ for model comparison.
+[`SMC`](../api/inference/mcmc.md#quivers.inference.smc.SMC) moves a particle
+population from prior to posterior through the targets
+$\pi_\beta(z) \propto p(z)\, L(z)^\beta$,
+$0 = \beta_0 < \dots < \beta_T = 1$ [@delmoral2006sequential].
+
+The checked step roles determine which factors temper. Draw densities and
+`Score(role="potential")` make up $p(z)$, which is preserved at every
+temperature. Observations and `Score(role="likelihood")` make up $L(z)$.
 [`TemperedPotential`](../api/inference/mcmc.md#quivers.inference.smc.TemperedPotential)
-evaluates $\log p(z) + \beta \log L(z)$ and returns the two parts
-separately. Tempering requires the complete joint to come from the declared
-native steps. An overridden `MonadicProgram.log_joint` is opaque to this
-partition and is refused before execution; custom factor callbacks belong
-in typed `Score` steps. Ordinary `PotentialFn` scoring still supports its
-existing exact fallback for overridden joints.
+evaluates $\log p(z) + \beta \log L(z)$ and returns the two components
+separately.
+
+`SMC.run` draws its initial particles from the shared prior dependency
+projection, which retains conditional inputs and omits downstream likelihood
+computations. It requires a normalized ancestral prior and rejects explicit prior
+potentials whose mass it cannot determine. Every factor in the tempered joint
+must come from a declared native step. An overridden `MonadicProgram.log_joint`
+is thus refused before execution, so custom factor callbacks belong in typed
+`Score` steps. Ordinary `PotentialFn` scoring retains its exact fallback for
+overridden joints.
 
 Each step does four things.
 

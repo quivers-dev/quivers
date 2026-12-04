@@ -2,7 +2,11 @@
 
 ## Overview
 
-A [variational autoencoder](https://en.wikipedia.org/wiki/Variational_autoencoder) (VAE) [@kingma2014autoencoding] is a latent-variable model whose likelihood is a neural network, fitted together with a second network that approximates its posterior. Each observation $y_n$ has a code $z_n$:
+In a [variational autoencoder](https://en.wikipedia.org/wiki/Variational_autoencoder)
+(VAE), a decoder parameterizes the likelihood of an observation $y_n$
+given its code $z_n$ [@kingma2014autoencoding]. An encoder approximates the
+posterior over codes, and training fits the two networks together.
+The generative model starts from a standard Normal on each code.
 
 $$
 z_n \sim \mathcal{N}(0, I),

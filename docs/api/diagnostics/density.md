@@ -1,10 +1,10 @@
 # Density ordinates and point-null evidence
 
-`log_density_ordinate` estimates a marginal density at a specified value from
-retained floating contrast draws. `density_ratio` compares posterior and
-joint-prior ordinates at the same null. Both use PyTorch, retain event labels,
-and leave inference to the caller. They do not estimate a posterior model
-probability.
+Given retained draws of a floating-point contrast, `log_density_ordinate` estimates
+its marginal density at a specified value. `density_ratio` compares posterior and
+joint-prior ordinates at the same null value. The caller chooses the inference
+procedure. These PyTorch routines retain event labels and return evidence in
+terms of densities or their ratio, with no posterior model probability attached.
 
 ## Direct Gaussian estimates
 

@@ -2,10 +2,11 @@
 
 ## Overview
 
-The observed data are name types $w_1,\ldots,w_n$ and their token counts
-$n_1,\ldots,n_n$. Each name has one parent in a directed tree rooted at a
-distinguished source $\diamond$. An edge from the source generates a new
-name. An edge from another name derives the child by string transduction.
+The model observes name types $w_1,\ldots,w_n$ and the token count
+$n_1,\ldots,n_n$ of each type. A directed tree rooted at a distinguished
+source $\diamond$ gives each name one parent. A child of the source
+arises as a new name. For any other child, a string transduction relates
+its spelling to its parent.
 
 ## QVR source
 

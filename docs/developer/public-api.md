@@ -1,9 +1,9 @@
 # Public API and Exports
 
-The export policy fixes which names quivers exports, where each is imported from, and what a
-change that adds, moves, or removes one must do. `tests/test_public_api.py` checks the rules that
-hold at import time on every test run, and `tools/check_api_reference.py` checks the rendered API
-reference after `mkdocs build` in the docs job. A change that breaks a rule fails CI.
+The export policy specifies which objects are public and which paths callers use
+to import them. `tests/test_public_api.py` enforces that policy at import time.
+After `mkdocs build`, `tools/check_api_reference.py` checks the rendered pages
+against the exported paths.
 
 A re-export makes one object available under another module name. It does not create a second
 implementation. Thus `from quivers.continuous import PlateDraw` keeps working if the leaf module
@@ -106,8 +106,8 @@ an underscore-prefixed module.
 The target runtime sources `quivers/transpile/runtime_*` are files
 grafted into generated programs, read by path next to their `.jl`,
 `.scm`, `.js`, and `.stan` siblings. They are data rather than modules
-of the library, nothing imports them, and the rules above do not apply
-to them. The test checks that no quivers module imports one.
+of the library. The test rejects any Quivers module that imports one of them.
+These artifacts are outside the export policy.
 
 ## Changing the public API
 

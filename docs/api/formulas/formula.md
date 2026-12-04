@@ -1,11 +1,12 @@
 # `quivers.formulas.formula`
 
-[Parsing a formula](../../guides/analysis-data-and-formulas.md#formulas-quiversformulas) separates the
-ordinary predictor columns (`FixedColumn`) from the group terms (`RandomTerm`), and the `Formula`
-record carries the design information from which compilation builds parameter sites and indexed
-lookups. `formula_from_data` builds it over `formulae.design_matrices`, so its
+[Formula parsing](../../guides/analysis-data-and-formulas.md#formulas-quiversformulas)
+records ordinary predictor columns as `FixedColumn` values and group terms as
+`RandomTerm` values. The compiler reads the resulting `Formula` to allocate
+parameter sites and index group effects. `formula_from_data` uses
+`formulae.design_matrices` to build the
 [design matrices](../../tutorials/python/08-analysis-pipelines.md#a-first-fit-gaussian-regression-in-one-line)
-depend on the data and the category encoding as well as on the formula.
+from the formula, the data, and the category encoding.
 
 `Formula.design_terms` retains coupled Gaussian bases as `GaussianDesignTerm`
 values. Their innovation coordinates and positive penalty scales are distinct

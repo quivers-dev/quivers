@@ -1,12 +1,11 @@
 # Effects and handlers
 
-QVR has [algebraic effects](https://en.wikipedia.org/wiki/Effect_system) with handlers
-[@plotkin2003algebraic; @plotkin2009handlers]. An `effect` declaration names a set of operations,
-the requests a computation may make, and gives their types. An *effect instance* is one named
-occurrence of an effect interface, so two instances of one interface are handled separately
-[@bauer2015programming]. A computation's *effect row* lists the instances it may request from, and
-a *handler* answers the requests made to one instance. Two instances of `State[Int]` thus share an
-interface and remain distinct effects.
+An `effect` declares the operations a computation can request and the types of their
+arguments and results [@plotkin2003algebraic; @plotkin2009handlers]. An *effect instance*
+names one occurrence of an [algebraic effect](https://en.wikipedia.org/wiki/Effect_system)
+interface. A *handler* answers requests for that instance. For instance, two
+`State[Int]` instances can have separate handlers [@bauer2015programming].
+A computation's *effect row* identifies the instances it can request.
 
 ## Declare an interface
 
