@@ -41,7 +41,7 @@ h(p) = \mathsf{H}\bigl(\mathsf{kind}, \mathsf{hash}(e), \{(x, \mathsf{pin}(x))\}
 $$
 
 where $\mathsf{hash}(e)$ is the [content hash](content-identity.md) of the entry, $\mathsf{pin}(x)$
-the pinned digest of a data file, and each set is serialized sorted by name. For a fit,
+the data reader key together with its input digest, and each set is serialized sorted by name. For a fit,
 $\mathsf{hash}(e)$ also covers the program's interpretation bindings and the digest of its program
 source (the statement digests of the root and of every module it imports, with the hole fillings),
 which the fitted model is compiled from. The experiment's hash is the digest of its points'
@@ -52,13 +52,15 @@ a run computes: renaming the experiment, the entry, or any declaration (content 
 alpha-invariant), reordering clauses, comments, formatting, and writing a default option out.
 Second, any change to what a run computes changes the hash: an edit to the entry or to anything it
 calls, a different filling of a hole, a different handler, a different data file, a fixed or swept
-value, the method or an option, or the seed. Since the data enter through their pins, the hash is
-computed without reading the data.
+value, the method or an option, or the seed. Quivers can compute this hash without opening data
+files when all digests are recorded inline or in the experiment lockfile. For an unlocked local
+input it obtains the digest from the current file bytes.
 
 ## Data integrity
 
-A data file is read and its BLAKE3 digest compared with its pin on every run, whether or not the
-run's record is stored. A mismatch is an error, as a mismatched integrity check on an import is in
+Quivers reads each data file and checks its BLAKE3 digest against the resolved pin on every run,
+including when the run's record is stored. In locked mode each declared file needs an inline or
+lockfile pin. If both are present, they must agree. A mismatch is an error, as a mismatched integrity check on an import is in
 Dhall: the experiment's hash describes the pinned content, and a run on other content would be a
 run of another experiment.
 

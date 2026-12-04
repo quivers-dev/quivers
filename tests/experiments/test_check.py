@@ -99,14 +99,13 @@ def test_a_reference_whose_content_changed_is_refused(tmp_path: Path) -> None:
     assert caught.value.line == 17
 
 
-def test_an_unpinned_reference_is_refused(tmp_path: Path) -> None:
+def test_an_unpinned_reference_is_refused_in_locked_mode(tmp_path: Path) -> None:
     module = _with_reference(
         tmp_path, '    reference "reference.json"\n    tolerance value = 0.001\n'
     )
     _reference(tmp_path, module)
-    plan = plan_experiment(module, "forward")
-    with pytest.raises(ExperimentError, match="write @blake3:"):
-        check_experiment(plan, run_experiment(plan, store=store_of(tmp_path)))
+    with pytest.raises(ExperimentError, match="qvr experiment lock"):
+        plan_experiment(module, "forward", locked=True)
 
 
 @pytest.mark.parametrize(

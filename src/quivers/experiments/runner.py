@@ -38,6 +38,7 @@ from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.diagnostics.convergence import summary
 from quivers.experiments.data import read_pinned
 from quivers.experiments.errors import ExperimentError
+from quivers.experiments.lockfile import update_command
 from quivers.experiments.methods import experiment_method
 from quivers.experiments.plan import ExperimentPlan, ExperimentPoint
 from quivers.incremental.engine import engine_identity
@@ -152,6 +153,9 @@ def read_data(plan: ExperimentPlan) -> dict[str, JsonValue]:
             origin=plan.file,
             line=item.line,
             column=item.column,
+            remedy=None
+            if item.inline_pin
+            else f"run {update_command(plan.file, plan.name)}",
         )
         values[item.name] = value
     return values

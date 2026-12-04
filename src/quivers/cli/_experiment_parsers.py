@@ -37,6 +37,7 @@ def add_experiment_parser(
         ("check", "Compare the runs with the pinned reference results."),
         ("export", "Write a Workflow Run RO-Crate with W3C PROV accounts."),
         ("list", "List the experiments a module declares."),
+        ("lock", "Write content pins for an experiment's local files."),
     ):
         action = actions.add_parser(name, help=summary)
         action.add_argument("target", help=target_help)
@@ -49,6 +50,14 @@ def add_experiment_parser(
         )
         if name in ("run", "hash", "check"):
             action.add_argument("--json", action="store_true", help="Print JSON.")
+        if name in ("run", "hash", "check", "export"):
+            action.add_argument(
+                "--locked", action="store_true", help="Require content pins."
+            )
+        if name == "lock":
+            action.add_argument(
+                "--update", action="store_true", help="Accept changes to existing pins."
+            )
         if name == "run":
             action.add_argument(
                 "--rerun",

@@ -23,9 +23,11 @@ from quivers.dsl.modules import FileSystemLoader, ModuleError, parse_module_path
 from quivers.dsl.parser import ParseError
 from quivers.experiments.check import check_experiment, write_reference
 from quivers.experiments.errors import ExperimentError
+from quivers.experiments.lockfile import write_lock
 from quivers.experiments.plan import (
     ExperimentPlan,
     declared_experiments,
+    lock_experiment,
     plan_experiment,
 )
 from quivers.experiments.provenance import write_crate
@@ -72,7 +74,12 @@ def _file(text: str, roots: tuple[Path, ...] | None) -> Path:
 def _plan(args: argparse.Namespace) -> ExperimentPlan:
     target = parse_target(str(args.target))
     roots = search_roots(args.root)
-    return plan_experiment(_file(str(args.target), roots), target.entry, roots=roots)
+    return plan_experiment(
+        _file(str(args.target), roots),
+        target.entry,
+        roots=roots,
+        locked=bool(getattr(args, "locked", False)),
+    )
 
 
 def _report_point(run: PointRun, json_output: bool) -> None:
@@ -157,6 +164,19 @@ def _check(args: argparse.Namespace) -> int:
     runs = run_experiment(plan)
     if args.write_reference:
         pin = write_reference(plan, runs, args.write_reference)
+        declaration = next(
+            item for item in declared_experiments(plan.file) if item.name == plan.name
+        )
+        reference = declaration.reference
+        if (
+            reference is not None
+            and reference.pin is None
+            and (
+                Path(args.write_reference).resolve()
+                == (Path(plan.file).resolve().parent / reference.path).resolve()
+            )
+        ):
+            write_lock(plan.file, declaration, update=True, reference_only=True)
         sys.stdout.write(f'reference "{args.write_reference}" {pin}\n')
         return 0
     report = check_experiment(plan, runs)
@@ -203,12 +223,21 @@ def _list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _lock(args: argparse.Namespace) -> int:
+    target = parse_target(str(args.target))
+    path = _file(str(args.target), search_roots(args.root))
+    lock = lock_experiment(path, target.entry, update=bool(args.update))
+    sys.stdout.write(f"wrote {lock}\n")
+    return 0
+
+
 _ACTIONS = {
     "run": _run,
     "hash": _hash,
     "check": _check,
     "export": _export,
     "list": _list,
+    "lock": _lock,
 }
 
 

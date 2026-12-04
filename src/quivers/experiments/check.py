@@ -31,6 +31,7 @@ import didactic.api as dx
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.experiments.data import check_pin, file_digest, render_pin
 from quivers.experiments.errors import ExperimentError
+from quivers.experiments.lockfile import resolve_pin, update_command
 from quivers.experiments.plan import ExperimentPlan, declared_experiments
 from quivers.experiments.runner import PointRun
 from quivers.qiec.serialization import JsonValue
@@ -354,7 +355,7 @@ def check_experiment(plan: ExperimentPlan, runs: Sequence[PointRun]) -> CheckRep
         raise ExperimentError(
             "experiment-reference",
             f"experiment {plan.name} names no reference; add a "
-            '`reference "PATH" @blake3:...` clause',
+            '`reference "PATH"` clause',
             file=plan.file,
             line=experiment.line,
             column=experiment.col,
@@ -371,13 +372,17 @@ def check_experiment(plan: ExperimentPlan, runs: Sequence[PointRun]) -> CheckRep
             line=clause.line,
             column=clause.col,
         ) from error
+    digest = file_digest(data)
     check_pin(
         path,
-        clause.pin,
-        file_digest(data),
+        resolve_pin(plan.file, plan.name, clause, locked=plan.locked, digest=digest),
+        digest,
         origin=plan.file,
         line=clause.line,
         column=clause.col,
+        remedy=None
+        if clause.pin is not None
+        else f"run {update_command(plan.file, plan.name)}",
     )
     tolerances = _tolerances(experiment, plan.kind, plan.file)
     reference = _object(cast(JsonValue, json.loads(data)), "the reference")

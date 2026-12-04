@@ -64,6 +64,40 @@ def test_run_refuses_a_changed_data_file(
     assert f"{module}:13:4" in error
 
 
+def test_lock_workflow_uses_current_content_and_preserves_existing_pins(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = write_program(tmp_path)
+    data = tmp_path / "y.json"
+    inline = pin_of(data)
+    plan = plan_experiment(module, "forward")
+    module.write_text(module.read_text().replace(f" {inline}", ""))
+    target = f"{module}:forward"
+
+    assert plan_experiment(module, "forward").hash == plan.hash
+    assert experiment_cli.main(_args("hash", target, locked=True)) == 1
+    assert "run qvr experiment lock" in capsys.readouterr().err
+    assert experiment_cli.main(_args("lock", target, update=False)) == 0
+    lock = tmp_path / "qvr.experiments.lock"
+    original = lock.read_bytes()
+    assert json.loads(original)["inputs"][0]["reader"] == ".json"
+    assert experiment_cli.main(_args("lock", target, update=False)) == 0
+    assert lock.read_bytes() == original
+
+    assert experiment_cli.main(_args("run", target, locked=True)) == 0
+    capsys.readouterr()
+    assert experiment_cli.main(_args("run", target, locked=True)) == 0
+    assert ": stored" in capsys.readouterr().out
+    data.write_text("[0, 0, 0, 0]")
+    assert experiment_cli.main(_args("run", target, locked=True)) == 1
+    assert "not the pinned" in capsys.readouterr().err
+    assert experiment_cli.main(_args("lock", target, update=False)) == 1
+    assert lock.read_bytes() == original
+    assert experiment_cli.main(_args("lock", target, update=True)) == 0
+    assert plan_experiment(module, "forward", locked=True).hash != plan.hash
+    assert experiment_cli.main(_args("run", target, locked=True)) == 0
+
+
 def test_check_writes_a_reference_then_compares_with_it(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -81,18 +115,13 @@ def test_check_writes_a_reference_then_compares_with_it(
     )
     clause = capsys.readouterr().out.strip()
     assert clause == f'reference "{reference}" {pin_of(reference)}'
-    module.write_text(
-        module.read_text().replace(
-            'reference "ref.json"', f'reference "ref.json" {pin_of(reference)}'
-        )
-    )
-    assert experiment_cli.main(_args("check", target)) == 0
+    assert experiment_cli.main(_args("check", target, locked=True)) == 0
     assert capsys.readouterr().out.startswith("ok")
     reference.write_text(reference.read_text().replace('"value": 12', '"value": 13'))
-    text = module.read_text()
-    start = text.index('reference "ref.json" ') + len('reference "ref.json" ')
-    end = text.index("\n", start)
-    module.write_text(text[:start] + pin_of(reference) + text[end:])
+    assert experiment_cli.main(_args("check", target)) == 1
+    assert "not the pinned" in capsys.readouterr().err
+    assert experiment_cli.main(_args("lock", target, update=True)) == 0
+    capsys.readouterr()
     assert experiment_cli.main(_args("check", target)) == 1
     assert "FAIL" in capsys.readouterr().out
 
