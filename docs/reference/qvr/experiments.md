@@ -58,14 +58,13 @@ statements: compiling, transpiling, and hashing the module never read it.
 
 ## Data and lockfiles
 
-Run `qvr experiment lock model.qvr:posterior` to create or extend `qvr.experiments.lock`
-with the BLAKE3 digests of the experiment's data and reference files. Commit the lockfile with the
-experiment. Quivers verifies recorded pins even on cache hits. After deliberately changing the
-inputs, run the command again with `--update`.
+Run `qvr experiment lock model.qvr:posterior` to write the BLAKE3 digests of the
+experiment's data and reference files to `qvr.experiments.lock`. Use `--update` after changing
+a pinned file. Quivers checks data pins even when it uses a cached run.
 
-Use `--locked` with `run`, `check`, `hash`, or `export` to require a pin for every declared file.
-In an unlocked run, Quivers reads the content digest for a path that lacks a pin. Existing
-`@blake3:HEX` annotations remain valid and must agree with any corresponding lock entry.
+Pass `--locked` to `run`, `check`, `hash`, or `export` to require a pin for every declared file.
+Otherwise, Quivers hashes an unpinned file when it needs the digest. If a file has both an
+inline `@blake3:HEX` pin and a lockfile pin, they must agree.
 
 A file is read by the reader its suffix selects. A `.json` file is its JSON value. A `.csv` file
 with a header row is one list per column, keyed by the column's header, with numeric cells read as
@@ -197,9 +196,9 @@ values. For a fit it compares every site's posterior mean, which must lie within
 standard deviations of the reference mean, and its posterior standard deviation, which must lie
 within `sd` times the reference standard deviation of it. For a run it compares the value, which
 must lie within the absolute tolerance `value`. Each compared statistic needs a pinned tolerance.
-`qvr experiment check --write-reference PATH` stores the current results as a reference file. If the experiment already declares that path,
-Quivers updates its lockfile entry. Otherwise, add a `reference "PATH"` clause and run
-`qvr experiment lock`.
+`qvr experiment check --write-reference PATH` writes the current results to `PATH`. If the
+experiment declares that path without an inline pin, the command also updates the lockfile.
+To attach a new reference, add `reference "PATH"` and run `qvr experiment lock`.
 
 ## Literate documents
 

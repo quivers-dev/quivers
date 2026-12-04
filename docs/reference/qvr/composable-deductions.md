@@ -85,9 +85,9 @@ not a core. Signatures that extend one another in a cycle are refused with the c
 
 ## Inline rule guards
 
-Place `when CONDITION` after a rule's conclusion. The condition has type `Bool` and can
-refer to the rule's bound pattern variables. A deduction that extends a signature uses its
-inherited guards during proof search.
+Place `when CONDITION` after a rule's conclusion. The condition must return `Bool` and
+can refer to variables bound by the rule. A deduction that extends the signature inherits
+the guard.
 
 ```qvr
 deduction signature Distinct deriving (Eq)
@@ -95,7 +95,7 @@ deduction signature Distinct deriving (Eq)
     rule different : item(X), item(Y) |- distinct(X, Y) when X != Y
 ```
 
-A rule may use the inline condition or a separately defined handler named by `#[guard=NAME]`.
+To call a separately defined guard, use `#[guard=NAME]` in place of `when CONDITION`.
 
 ## Rule schemata
 

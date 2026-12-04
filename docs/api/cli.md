@@ -311,10 +311,9 @@ Sizes take a `K`, `M`, or `G` suffix (powers of 1024) and ages an `s`, `m`, `h`,
 
 ## `qvr experiment`
 
-Run, hash, check, export, and lock the [experiments](../reference/qvr/experiments.md) a module
-declares. Each action takes `FILE:NAME` (a `.qvr` or `.qvr.md` file, or a dotted module path below
-`--root`). Omit `:NAME` when the module declares one experiment. The command exits with 0 on
-success and 1 on failure. A diagnostic includes its location and code when available.
+Select an [experiment](../reference/qvr/experiments.md) with `FILE:NAME`. Use a `.qvr` or
+`.qvr.md` file, or a dotted module path below `--root`. Omit `:NAME` when the module declares
+one experiment. The command exits with 0 on success and 1 on failure.
 
 - `run TARGET [--rerun] [--json] [--export DIR]` runs or loads each point from the project's
   cache. Use `--rerun` to compute every point, and `--export DIR` to write a Workflow Run RO-Crate.
@@ -330,8 +329,8 @@ success and 1 on failure. A diagnostic includes its location and code when avail
   Use `--update` to accept deliberate changes to existing entries.
 - `list FILE` lists the experiments a module declares with their entries and methods.
 
-Pass `--locked` to `run`, `hash`, `check`, or `export` to require a pin for every declared
-input. Existing inline pins and generated pins both satisfy this requirement.
+Pass `--locked` to `run`, `hash`, `check`, or `export` to require an inline or lockfile
+pin for every declared data and reference file.
 
 ## `qvr weave DOCUMENTS...`
 

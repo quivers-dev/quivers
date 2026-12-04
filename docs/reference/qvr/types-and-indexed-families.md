@@ -101,8 +101,8 @@ call grammar or converting indices into runtime values.
 
 ## Transparent type aliases
 
-A family declared with `= TYPE` expands to its body wherever it is used. Bracket parameters
-can name types and static indices, including natural-number sizes in tensor axes.
+A family declared with `= TYPE` is a type alias. Quivers substitutes the arguments and
+expands the body at each use. Here `b` and `w` set the sizes of the tensor axes.
 
 <!-- compile: qiec -->
 ```qvr
@@ -112,7 +112,7 @@ define keep_square[b : Nat, w : Nat](x : BatchedSquare[b, w]) : BatchedSquare[b,
     return x
 ```
 
-Export an alias to make the abbreviation available to importing modules.
+Use `export family` to make the alias available to importing modules.
 
 ## Family declarations
 

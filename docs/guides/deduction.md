@@ -42,10 +42,9 @@ already bound. A system whose items cover stretches of the input declares
 whole input. A compiled deduction with a lexicon declares it for its span items;
 without the declaration the goal is the goal predicate alone.
 
-For a standalone QVR agenda grammar, `quivers.dsl.load_deduction(path, "MG")` returns
-the named system. Pass per-input facts as `extra_axioms` to `system.run(words)` alongside
-the lexical axioms generated from the input. Each extra axiom is a pair of a chart item
-and its semiring weight.
+Use `system = quivers.dsl.load_deduction(path, "MG")` to load the deduction named `MG`.
+In `system.run(words, extra_axioms=axioms)`, each pair `(item, weight)` adds a weighted
+chart item to the lexical axioms generated from `words`.
 
 The default
 [`HashChart`](../api/stochastic/agenda.md#quivers.stochastic.agenda.HashChart) keys

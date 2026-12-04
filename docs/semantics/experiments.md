@@ -41,8 +41,8 @@ $$
 h(p) = \mathsf{H}\bigl(\mathsf{kind}, \mathsf{hash}(e), \{(x, \mathsf{pin}(x))\}, \{(x, \sigma_p(x))\}, m, o, s\bigr)
 $$
 
-where $\mathsf{hash}(e)$ is the [content hash](content-identity.md) of the entry, $\mathsf{pin}(x)$
-the data reader key together with its input digest, and each set is serialized sorted by name. For a fit,
+Here $\mathsf{hash}(e)$ is the entry's [content hash](content-identity.md), and $\mathsf{pin}(x)$
+pairs the data reader key with the file digest. Quivers sorts each set by name before hashing. For a fit,
 $\mathsf{hash}(e)$ also covers the program's interpretation bindings and the digest of its program
 source (the statement digests of the root and of every module it imports, with the hole fillings),
 which the fitted model is compiled from. The experiment's hash is the digest of its points'
@@ -59,11 +59,9 @@ input it obtains the digest from the current file bytes.
 
 ## Data integrity
 
-Quivers reads each data file and checks its BLAKE3 digest against the resolved pin on every run,
-including when the run's record is stored. In locked mode each declared file needs an inline or
-lockfile pin. If both are present, they must agree. A mismatch is an error, as a mismatched integrity check on an import is in
-Dhall: the experiment's hash describes the pinned content, and a run on other content would be a
-run of another experiment.
+Before running a point or returning its cached record, Quivers reads each data file and checks
+its BLAKE3 digest against the resolved pin. In locked mode each declared file needs an inline
+or lockfile pin. If both are present, they must agree.
 
 ## Caching by constructive trace
 

@@ -12,10 +12,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Added
 
-- **Static argument inference.** Named computations, contextual rule calls, program calls, effect requests, and parameterized handlers can omit static arguments when their operands and the surrounding expected type determine them.
+- **Static argument inference.** Omit static arguments when argument types or an expected result fix them. This applies to named computation and program calls, contextual lifts, effect requests, and parameterized handlers.
 - **Inline deduction guards.** Write `when CONDITION` after a rule's conclusion. Guards in deduction signatures carry over to extensions. Reindexed interpretations can select named polymorphic lexical entries and rule schemata.
-- **Experiment input locks.** Use paths directly in experiment declarations and run `qvr experiment lock FILE:NAME` to record data and reference digests. Use `--locked` to require pins in reproducible runs.
-- **Standalone deduction loading.** Load a named agenda deduction with `quivers.dsl.load_deduction` and pass additional weighted axioms when running it.
+- **Experiment input locks.** Declare data and reference files by path. Run `qvr experiment lock FILE:NAME` to record their digests and pass `--locked` to require pins.
+- **Standalone deduction loading.** Load a named deduction with `quivers.dsl.load_deduction`. Pass input-specific facts as weighted `extra_axioms`.
 
 ### Fixed
 
