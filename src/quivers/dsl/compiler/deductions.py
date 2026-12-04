@@ -1243,7 +1243,7 @@ class _DeductionsMixin:
 
     def compile_deduction(self, name: str) -> DeductionSystem:
         """Compile a named standalone deduction using the agenda backend."""
-        existing = self._deductions.get(name)
+        existing = getattr(self, "_deductions", {}).get(name)
         if existing is not None:
             return existing
         declaration = next(
