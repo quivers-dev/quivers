@@ -77,6 +77,7 @@ class ReindexedSource:
     entry_names: tuple[str, ...]
     entry_categories: tuple[Ground, ...]
     slots: dict[tuple[str, str], tuple[ConstructorId, ...]]
+    schemas: dict[str, tuple[ConstructorId, ...]]
     mapped_name: str | None
 
 
@@ -228,12 +229,15 @@ def declare_reindexed_source(
     except (KernelError, ValueError, dx.ValidationError) as error:
         elaborator._fail_kernel(declaration, error, fallback=REINDEX_CODE)
     slots: dict[tuple[str, str], list[ConstructorId]] = {}
+    schemas: dict[str, list[ConstructorId]] = {}
     for rule in presented.rules:
-        slots.setdefault(("rule", rule.source.name), []).append(
-            reindexed.constructors[rule.rule.id]
-        )
+        identity = reindexed.constructors[rule.rule.id]
+        slots.setdefault(("rule", rule.source.name), []).append(identity)
+        if rule.source.schema is not None:
+            schemas.setdefault(rule.source.schema, []).append(identity)
     for alias, name in zip(aliases, names, strict=True):
         identity = specialized.specializations[name][1]
+        alias = alias.partition("$")[0]
         slots.setdefault(("axiom", alias), []).append(reindexed.constructors[identity])
     return ReindexedSource(
         mapping,
@@ -241,6 +245,7 @@ def declare_reindexed_source(
         names,
         entries,
         {key: tuple(ids) for key, ids in slots.items()},
+        {key: tuple(ids) for key, ids in schemas.items()},
         options.get("mapped"),
     )
 
@@ -427,14 +432,33 @@ def lower_reindexed_interpretation(
         declaration.carrier, judgment.indices, static_bindings=aliases
     )
     seen: set[tuple[str, str]] = set()
+    assigned: set[ConstructorId] = set()
+    overrides = {
+        identity
+        for clause in declaration.clauses
+        for identity in source.slots.get(
+            (clause.constructor_kind, clause.constructor), ()
+        )
+    }
     operations: list[tuple[ConstructorId, ComputationId]] = []
     adapters = []
     for clause in declaration.clauses:
         slot = clause.constructor_kind, clause.constructor
-        if slot in seen or slot not in source.slots:
+        identities = source.slots.get(slot)
+        schema = (
+            source.schemas.get(clause.constructor)
+            if clause.constructor_kind == "rule"
+            else None
+        )
+        if slot in seen or (identities is None and schema is None):
             reason = "duplicate" if slot in seen else "unknown"
             elaborator._fail(
                 clause, f"{reason} reindexed {slot[0]} {slot[1]!r}", code=REINDEX_CODE
+            )
+        if identities is None:
+            assert schema is not None
+            identities = tuple(
+                identity for identity in schema if identity not in overrides
             )
         operation = elaborator.computation_signatures.get(clause.operation)
         if operation is None:
@@ -444,7 +468,7 @@ def lower_reindexed_interpretation(
                 code=REINDEX_CODE,
             )
         try:
-            for identity in source.slots[slot]:
+            for identity in identities:
                 adapter = _adapter(
                     elaborator,
                     declaration,
@@ -455,11 +479,14 @@ def lower_reindexed_interpretation(
                 )
                 adapters.append(adapter)
                 operations.append((identity, adapter.id))
+                assigned.add(identity)
         except (KernelError, ValueError, dx.ValidationError) as error:
             elaborator._fail_kernel(clause, error, fallback=REINDEX_CODE)
         seen.add(slot)
     missing = [
-        f"{kind} {name!r}" for kind, name in source.slots if (kind, name) not in seen
+        f"{kind} {name!r}"
+        for (kind, name), identities in source.slots.items()
+        if any(identity not in assigned for identity in identities)
     ]
     if missing:
         elaborator._fail(

@@ -126,7 +126,35 @@ def test_authored_ir_translation_preserves_source_type_distinctions(positional, 
     assert float(refuses.value) == 0.0
 
 
-def test_guards_keep_only_admitted_rule_occurrences_in_an_indexed_fold():
+def test_polymorphic_lexical_entries_and_rule_schemata_share_handlers():
+    source = (
+        CCG.replace(
+            "    atoms NP, AP, DEG, Q",
+            "    atoms NP, AP, DEG, Q\n    categories Mark = Q, DEG",
+        )
+        .replace(
+            '"?" : Bwd(Q, Q) #[entry=mark_word]',
+            '"?" : ∀ X in Mark. Bwd(X, X) #[entry=mark_word]',
+        )
+        .replace(
+            "rule forward_crossed_1_Bwd = compose_right",
+            "rule forward_crossed = compose_right",
+        )
+    )
+    module = load_source(source).qiec
+    assert module is not None
+    result = run_program(
+        module,
+        "example",
+        data={"sentence": ("how", "tall", "is", "jo", "?")},
+        sites={},
+        parameters={"Scale.lex.3": torch.tensor(0.0), "Scale.lex.4": torch.tensor(0.0)},
+    )
+    assert float(result.value) == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("inline", [False, True])
+def test_guards_keep_only_admitted_rule_occurrences_in_an_indexed_fold(inline):
     source = (EXAMPLES / "reindexed_ir.qvr").read_text()
     declaration = (
         "deduction Expressions[W = std.semiring.LogProb] : Token -> Token "
@@ -169,6 +197,12 @@ program normalized : Token -> Mass
 export normalized
 """
     )
+    selected_end = "return j == 2"
+    if inline:
+        source = source.replace("#[guard=admitted]", "when J == 2").replace(
+            "#[guard=excluded]", "when false"
+        )
+        selected_end = "when J == 2"
     loaded = load_source(source).qiec
     module = loads(dumps(loaded))
     assert module == loaded
@@ -189,7 +223,7 @@ export normalized
             if event.event == "call.entered"
             and event.detail["computation"] == "emit_invoke"
         ] == ["emit_invoke"]
-    guarded = load_source(source.replace("return j == 2", "return j == 3"))
+    guarded = load_source(source.replace(selected_end, selected_end[:-1] + "3"))
     result = guarded.run("example", data={"sentence": ("f", "bool")})
     assert float(result.value) == 0.0
 

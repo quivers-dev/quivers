@@ -551,6 +551,8 @@ class _Expander:
             )
             found = [
                 i.with_(meaning=_SynthesisMarker.fill(i.meaning, meanings))
+                if i.meaning is not None
+                else i
                 for i in found
             ]
         found = [
@@ -562,6 +564,12 @@ class _Expander:
         found = list(compile_lexical_rules(found, compiled))
         if semantics is not None:
             for instance in found:
+                if instance.meaning is None:
+                    raise LexicalError(
+                        f"{owner}: lexicon entry {instance.word!r} needs a form to check its semantics",
+                        instance.line,
+                        instance.col,
+                    )
                 semantics.check(
                     instance.meaning,
                     _forget(instance.category, features, refinement),

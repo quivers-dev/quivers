@@ -51,9 +51,10 @@ from quivers.dsl.lexical.terms import (
     to_object,
     variables_of,
 )
+from quivers.qiec.content_hash import tagged_digest
 
 ENTRY_OPTIONS = frozenset(
-    {"learnable", "shared", "bound", "instantiate", "per_instance"}
+    {"learnable", "shared", "bound", "instantiate", "per_instance", "entry"}
 )
 """The options a lexicon entry or a template may carry."""
 
@@ -91,7 +92,8 @@ class Instance(dx.Model):
 
     word: str
     category: Term
-    meaning: LetExprNode
+    meaning: LetExprNode | None
+    entry_name: str | None = None
     learnable: bool = False
     weights: tuple[str, ...] = ()
     apart: bool = False
@@ -120,9 +122,16 @@ class Instance(dx.Model):
             ),
             lf=self.meaning,
             options=(
-                (OptionEntry(key="learnable", value=OptionFlag()),)
-                if self.learnable
-                else ()
+                *(
+                    (OptionEntry(key="learnable", value=OptionFlag()),)
+                    if self.learnable
+                    else ()
+                ),
+                *(
+                    (OptionEntry(key="entry", value=OptionName(value=self.entry_name)),)
+                    if self.entry_name is not None
+                    else ()
+                ),
             ),
             line=self.line,
             col=self.col,
@@ -156,7 +165,7 @@ class Schema(dx.Model):
     words: tuple[str, ...]
     binders: tuple[CategoryBinder, ...]
     category: Term
-    meaning: LetExprNode
+    meaning: LetExprNode | None
     options: tuple[OptionEntry, ...] = ()
     index: int = 0
     line: int = 0
@@ -263,6 +272,12 @@ def schemas(
                     entry.col,
                 )
             _check_options(template.options, where, template.line, template.col)
+            if entry.lf is None:
+                raise LexicalError(
+                    f"{where}: a lexical template requires a form",
+                    entry.line,
+                    entry.col,
+                )
             meaning = _apply_template(template, entry.lf)
             read.append(
                 Schema(
@@ -368,6 +383,13 @@ def instances(
             schema.col,
         )
     mode = _name(schema.options, "instantiate", where, schema.line, schema.col)
+    entry_name = _name(schema.options, "entry", where, schema.line, schema.col)
+    if entry_name and mode == "lazy":
+        raise LexicalError(
+            f"{where}: named proof entries use bounded instantiation",
+            schema.line,
+            schema.col,
+        )
     if mode and mode not in INSTANTIATIONS:
         raise LexicalError(
             f"{where}: instantiate is {' or '.join(INSTANTIATIONS)}, not {mode!r}",
@@ -424,13 +446,24 @@ def instances(
     for assignment in product(*choices):
         mapping = dict(zip(names, assignment, strict=True))
         category = substitute(schema.category, mapping)
-        meaning = _instantiate_meaning(schema.meaning, mapping, synthesize, where)
+        meaning = (
+            None
+            if schema.meaning is None
+            else _instantiate_meaning(schema.meaning, mapping, synthesize, where)
+        )
         for word in schema.words:
+            instance_name = entry_name
+            if entry_name and (schema.binders or len(schema.words) > 1):
+                digest = tagged_digest(
+                    "lexical-entry", [word, *map(render, assignment)]
+                )
+                instance_name = f"{entry_name}${digest}"
             found.append(
                 Instance(
                     word=word,
                     category=category,
                     meaning=meaning,
+                    entry_name=instance_name,
                     learnable=own,
                     weights=(
                         (family_of_instance(schema.index, assignment),)

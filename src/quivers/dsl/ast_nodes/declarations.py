@@ -467,11 +467,13 @@ class SequentRule(dx.Model):
     name: str
     premises: tuple[ObjectExpr, ...]
     conclusion: ObjectExpr
+    guard: LetExprNode | None = None
     options: tuple[OptionEntry, ...] = ()
     line: int = 0
     col: int = 0
     parameters: tuple[QiecBinder, ...] = ()
     weight_source: SpecializedWeight | None = None
+    schema: str | None = None
 
 
 class LexiconCategory(dx.TaggedUnion, discriminator="kind"):

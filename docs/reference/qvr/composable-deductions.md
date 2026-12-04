@@ -83,6 +83,20 @@ Parts are identified by where they are declared, never by spelling:
 `extends` takes signatures only: a deduction cannot be extended, since its lexicon and header are
 not a core. Signatures that extend one another in a cycle are refused with the cycle.
 
+## Inline rule guards
+
+Place `when CONDITION` after a rule's conclusion. The condition has type `Bool` and can
+refer to the rule's bound pattern variables. A deduction that extends a signature uses its
+inherited guards during proof search.
+
+```qvr
+deduction signature Distinct deriving (Eq)
+    atoms item, distinct
+    rule different : item(X), item(Y) |- distinct(X, Y) when X != Y
+```
+
+A rule may use the inline condition or a separately defined handler named by `#[guard=NAME]`.
+
 ## Rule schemata
 
 ```qvr

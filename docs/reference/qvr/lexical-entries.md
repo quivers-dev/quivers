@@ -42,6 +42,11 @@ handler and the form fills the chart item's fourth argument. The compiler checks
 the lexical handler's result at the image of `Cat` under the interpretation's
 index map. A handler can be nullary or take the matched word as a `String`.
 
+A named polymorphic entry in an eagerly expanded lexicon associates that name with
+every specialization. Its axiom handler is checked at each specialized category.
+Similarly, a rule handler named after a rule schema applies to each instantiated rule.
+A handler named after a particular rule instance takes precedence.
+
 ## Category sets
 
 ```text

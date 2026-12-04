@@ -278,6 +278,12 @@ class ReadRule:
             instance.category,
         ]
         if self.forms:
+            if instance.meaning is None:
+                raise LexicalError(
+                    f"{self.where}: the entry for {instance.word!r} needs a form",
+                    instance.line,
+                    instance.col,
+                )
             slots.append(from_meaning(instance.meaning, owner=self.where))
         bindings = match(
             self.premise, Node(head=SPAN_HEAD, args=tuple(slots), form="apply")

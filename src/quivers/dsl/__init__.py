@@ -34,7 +34,7 @@ Quick start
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import didactic.api as dx
 
@@ -152,6 +152,9 @@ from quivers.dsl.qiec_lowering import (
 )
 from quivers.family_catalog import FamilyCatalog
 from quivers.program import Program
+
+if TYPE_CHECKING:
+    from quivers.stochastic.agenda import DeductionSystem
 
 
 def _refuse_unfilled(flat: FlatProgram, file_path: str) -> None:
@@ -552,6 +555,22 @@ def load(
     )
 
 
+def load_deduction(
+    path: str | Path, name: str, *, roots: tuple[str | Path, ...] | None = None
+) -> DeductionSystem:
+    """Load one standalone deduction on the agenda backend.
+
+    Resolve imports and expand grammar parts before compiling the deduction.
+    This is useful for grammars run directly on input tokens and chart axioms.
+    Use `load` for models that also need their checked QIEC programs.
+    """
+    flat = interpret_file(path, roots=roots)
+    compiler = Compiler(
+        flat.module, module_name=Path(path).stem, file_path=str(path), lower_qiec=False
+    )
+    return compiler.compile_deduction(name)
+
+
 def lower_flat_to_qiec(
     flat: FlatProgram,
     *,
@@ -659,6 +678,7 @@ __all__ = [
     "has_qiec_surface",
     "let_expr_children",
     "load",
+    "load_deduction",
     "loads",
     "lower_qvr_to_qiec",
     "map_let_expr",

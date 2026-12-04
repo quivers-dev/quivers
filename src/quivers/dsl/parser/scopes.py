@@ -516,7 +516,7 @@ _CLOSED_FIELDS: dict[str, frozenset[str]] = {
     # A rule's patterns are the deduction's private language; a schema's
     # telescope binds its parameters and names the index sorts they range
     # over, which resolve like any other reference.
-    "deduction_rule": frozenset({"name", "premises", "conclusion", "pragma"}),
+    "deduction_rule": frozenset({"name", "premises", "conclusion", "guard", "pragma"}),
     "lexicon_decl": frozenset({"atoms", "entries"}),
     "theory_decl": frozenset({"sorts", "operations", "equations"}),
     "view_decl": frozenset({"mappings", "assumptions"}),

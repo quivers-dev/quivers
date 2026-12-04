@@ -75,13 +75,24 @@ from quivers.dsl.ast_nodes import (
     OptionEntry,
     OptionFlag,
     OptionName,
+    QiecComputationDecl,
+    QiecEffectRow,
     QiecIndexDecl,
+    QiecReturnComputation,
+    QiecTypeName,
+    QiecValueParameter,
     RuleInstantiation,
     SchemaConstraint,
     SequentRule,
     Statement,
     SymbolOrigin,
     TypeName,
+)
+from quivers.dsl.compiler._deduction_positions import (
+    is_pattern_variable,
+    pattern_arguments,
+    position_slots,
+    rule_position_variables,
 )
 from quivers.dsl.deduction_reification import ReificationError, reify_cores
 from quivers.dsl.deduction_schemata import (
@@ -95,6 +106,7 @@ from quivers.dsl.deduction_schemata import (
     schema_parameters,
     shared_weight_key,
 )
+from quivers.qiec.names import member_name
 
 
 class CompositionError(ValueError):
@@ -777,7 +789,9 @@ def _needs_composition(statement: Statement) -> bool:
             statement.extends
             or statement.lexicons
             or statement.instantiations
-            or any(rule.parameters for rule in statement.rules)
+            or any(
+                rule.parameters or rule.guard is not None for rule in statement.rules
+            )
         )
     return False
 
@@ -843,11 +857,75 @@ def compose_deductions(module: Module) -> Module:
             continue
         if isinstance(statement, DeductionDecl) and _needs_composition(statement):
             statement = _compose(statement, signatures, lexicons, deductions, sorts)
+            statement, guards = _lower_inline_guards(statement)
+            statements.extend(guards)
         statements.append(statement)
     try:
         return reify_cores(module.with_(statements=tuple(statements)))
     except ReificationError as error:
         raise CompositionError(str(error), error.line, error.col) from error
+
+
+def _lower_inline_guards(
+    deduction: DeductionDecl,
+) -> tuple[DeductionDecl, tuple[QiecComputationDecl, ...]]:
+    """Give each inline condition the same checked ABI as a named guard."""
+    if all(rule.guard is None for rule in deduction.rules):
+        return deduction, ()
+    atoms = frozenset((*deduction.atoms, *deduction.binders))
+    slots = position_slots(deduction)
+    guards: list[QiecComputationDecl] = []
+    rules: list[SequentRule] = []
+    for rule in deduction.rules:
+        if rule.guard is None:
+            rules.append(rule)
+            continue
+        if any(option.key == "guard" for option in rule.options):
+            raise CompositionError(
+                "a rule may give either when or #[guard=...], one condition per rule",
+                rule.line,
+                rule.col,
+            )
+        positions = rule_position_variables(deduction, slots, rule)
+        variables: dict[str, None] = {}
+        pending = list(reversed((*rule.premises, rule.conclusion)))
+        while pending:
+            pattern = pending.pop()
+            if isinstance(pattern, TypeName) and is_pattern_variable(pattern, atoms):
+                variables[pattern.name] = None
+            else:
+                pending.extend(reversed(pattern_arguments(pattern)))
+        guard = member_name(deduction.name, f"when_{rule.name}")
+        parameters = tuple(
+            QiecValueParameter(
+                name=name,
+                type_expr=QiecTypeName(
+                    name="Int"
+                    if name in positions
+                    else member_name(deduction.name, "Item")
+                ),
+            )
+            for name in variables
+        )
+        guards.append(
+            QiecComputationDecl(
+                name=guard,
+                parameters=parameters,
+                result_type=QiecTypeName(name="Bool"),
+                effects=QiecEffectRow(),
+                body=QiecReturnComputation(
+                    value=rule.guard, line=rule.line, col=rule.col
+                ),
+                line=rule.line,
+                col=rule.col,
+            )
+        )
+        options = (
+            *rule.options,
+            OptionEntry(key="guard", value=OptionName(value=guard)),
+        )
+        rules.append(rule.with_(guard=None, options=options))
+    return deduction.with_(rules=tuple(rules)), tuple(guards)
 
 
 def _check_signature(
