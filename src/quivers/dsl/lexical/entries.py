@@ -108,7 +108,7 @@ class Instance(dx.Model):
         Returns
         -------
         LexiconEntry
-            The entry, with no option but ``learnable``.
+            The entry with its name and learnability options, when present.
 
         Raises
         ------
@@ -383,7 +383,7 @@ def instances(
             schema.col,
         )
     mode = _name(schema.options, "instantiate", where, schema.line, schema.col)
-    entry_name = _name(schema.options, "entry", where, schema.line, schema.col)
+    entry_name = _name(schema.options, "entry", where, schema.line, schema.col) or None
     if entry_name and mode == "lazy":
         raise LexicalError(
             f"{where}: named proof entries use bounded instantiation",
