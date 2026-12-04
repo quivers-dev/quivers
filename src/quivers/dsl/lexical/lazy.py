@@ -188,6 +188,10 @@ def specialize(
     names: dict[int, str] = {}
     for position, instance in enumerate(lazy):
         where = f"{owner}: lexicon entry {instance.word!r}"
+        if instance.meaning is None:
+            raise LexicalError(
+                f"{where}: a lazy entry needs a form", instance.line, instance.col
+            )
         meaning = render(from_meaning(instance.meaning, owner=where))
         # An entry that weighs each instance apart has one placeholder for
         # all of them, which weighs nothing: the rules specialized to it

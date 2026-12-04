@@ -18,6 +18,7 @@ from quivers.dsl.ast_nodes import (
     LexiconCategoryFixed,
     LexiconCategoryRestricted,
     LexiconCategoryWildcard,
+    Module,
     ObjectExpr,
     TypeName,
 )
@@ -1227,7 +1228,8 @@ class _DeductionsMixin:
     """
 
     _morphisms: dict
-    _deductions: dict
+    _deductions: dict[str, DeductionSystem]
+    _module: Module
     _signatures: dict
     _encoders: dict
     _agenda_plans: Mapping[str, AgendaPlan]
@@ -1238,6 +1240,24 @@ class _DeductionsMixin:
     def _lex_globals_for_structural(self) -> dict:
         """Provided by `_StructuralMixin`."""
         raise NotImplementedError
+
+    def compile_deduction(self, name: str) -> DeductionSystem:
+        """Compile a named standalone deduction using the agenda backend."""
+        existing = getattr(self, "_deductions", {}).get(name)
+        if existing is not None:
+            return existing
+        declaration = next(
+            (
+                item
+                for item in self._module.statements
+                if isinstance(item, DeductionDecl) and item.name == name
+            ),
+            None,
+        )
+        if declaration is None:
+            raise CompileError(f"unknown deduction {name!r}")
+        self._compile_deduction(declaration)
+        return self._deductions[name]
 
     def _compile_deduction(self, decl: DeductionDecl) -> None:
         """Compile a ``deduction { … }`` block into an agenda-engine

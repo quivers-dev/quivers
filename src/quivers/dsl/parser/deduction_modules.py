@@ -207,6 +207,7 @@ def _walk_rule(t: _Tree, vid: str, pragma: PragmaWalker) -> SequentRule:
     """Walk one ``deduction_rule`` vertex."""
     name = _required_text(t, t.field(vid, "name"), vid, "name")
     conclusion = t.field(vid, "conclusion")
+    guard = t.field(vid, "guard")
     if conclusion is None:
         raise ParseError(f"deduction_rule missing conclusion at {vid}")
     line, col = t.line_col(vid)
@@ -219,6 +220,7 @@ def _walk_rule(t: _Tree, vid: str, pragma: PragmaWalker) -> SequentRule:
         name=name,
         premises=tuple(walk_rule_pattern(t, p) for p in t.fields(vid, "premises")),
         conclusion=walk_rule_pattern(t, conclusion),
+        guard=_walk_let_arith(t, guard) if guard is not None else None,
         options=pragma(t, t.field(vid, "pragma")),
         line=line,
         col=col,

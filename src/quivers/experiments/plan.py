@@ -62,7 +62,9 @@ from quivers.dsl.modules import (
     module_display,
 )
 from quivers.dsl.parser import parse
+from quivers.experiments.data import data_reader_key
 from quivers.experiments.errors import ExperimentError
+from quivers.experiments._lockfile import resolve_pin, write_lock
 from quivers.experiments.methods import (
     ExperimentMethod,
     MethodKind,
@@ -85,7 +87,7 @@ from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.module import QiecModule
 from quivers.qiec.names import member_name
 
-EXPERIMENT_FORMAT = "qvr-experiment/v1"
+EXPERIMENT_FORMAT = "qvr-experiment/v2"
 """The format of an experiment's hash inputs; part of every hash."""
 
 WRAPPER_MEMBER = "entry"
@@ -105,7 +107,9 @@ class PlannedData(dx.Model):
     written : str
         The path as the experiment writes it.
     pin : ContentPin | None
-        The pinned content hash.
+        The resolved content hash.
+    inline_pin : bool
+        Whether the source declares the pin directly.
     line : int
         The clause's line.
     column : int
@@ -118,6 +122,7 @@ class PlannedData(dx.Model):
     pin: ContentPin | None
     line: int
     column: int
+    inline_pin: bool = True
 
 
 class PointValue(dx.Model):
@@ -262,6 +267,7 @@ class ExperimentPlan(ValueModel):
     handlers: tuple[str, ...]
     module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     model: Model | None = dx.field(default=None, opaque=True, extras=OPAQUE_BY_IDENTITY)
+    locked: bool = False
 
     def option_values(self) -> dict[str, OptionValue]:
         """The method's options as values.
@@ -663,7 +669,14 @@ def point_hash(
                 line=item.line,
                 column=item.column,
             )
-        pins.append([item.name, item.pin.algorithm, item.pin.digest])
+        pins.append(
+            [
+                item.name,
+                data_reader_key(Path(item.path)),
+                item.pin.algorithm,
+                item.pin.digest,
+            ]
+        )
     return tagged_digest(
         "experiment-point",
         cast(
@@ -719,30 +732,13 @@ def _sources(flat: FlatProgram) -> tuple[SourceFile, ...]:
     return tuple(files)
 
 
-def _check_data_pins(data: tuple[PlannedData, ...], file: str) -> None:
-    for item in data:
-        if item.pin is not None:
-            continue
-        path = Path(item.path)
-        try:
-            digest = content_digest(path.read_bytes())
-        except OSError as error:
-            raise ExperimentError(
-                "experiment-data-read",
-                f"data {item.name} is not pinned and {item.written} cannot be "
-                f"read: {error.strerror or error}",
-                file=file,
-                line=item.line,
-                column=item.column,
-            ) from error
-        raise ExperimentError(
-            "experiment-data-pin",
-            f"data {item.name} is not pinned, so the experiment's hash would "
-            f"not cover its content; write @blake3:{digest} after the path",
-            file=file,
-            line=item.line,
-            column=item.column,
-        )
+def lock_experiment(
+    path: str | Path, name: str | None, *, update: bool = False
+) -> Path:
+    """Write generated file pins for a single experiment."""
+    return write_lock(
+        path, _select(declared_experiments(path), name, str(path)), update=update
+    )
 
 
 def plan_experiment(
@@ -750,6 +746,7 @@ def plan_experiment(
     name: str | None = None,
     *,
     roots: tuple[str | Path, ...] | None = None,
+    locked: bool = False,
 ) -> ExperimentPlan:
     """Resolve one experiment of a module file into a plan.
 
@@ -764,6 +761,8 @@ def plan_experiment(
         of a package is read in its package's build
         (`quivers.packages.workspace.load_package_file`), and any other
         file's imports are found below its own directory.
+    locked : bool
+        Require inline or generated pins for all declared files.
 
     Returns
     -------
@@ -776,7 +775,7 @@ def plan_experiment(
         If the experiment does not exist, names no entry, gives a value to
         a name the entry does not have, leaves a computation's parameter
         without one, names an unknown method or option, leaves data
-        unpinned, installs a handler that does not apply, or runs a program
+        unpinned in locked mode, installs a handler that does not apply, or runs a program
         with typed holes or unfilled holes.
     ModuleError
         If the module graph does not load or resolve.
@@ -929,13 +928,15 @@ def plan_experiment(
             name=item.name,
             path=str((base / item.path).resolve()),
             written=item.path,
-            pin=item.pin,
+            pin=resolve_pin(file, experiment.name, item, locked=locked),
+            inline_pin=item.pin is not None,
             line=item.line,
             column=item.col,
         )
         for item in experiment.data
     )
-    _check_data_pins(data, file)
+    if locked and experiment.reference is not None:
+        resolve_pin(file, experiment.name, experiment.reference, locked=True)
     if model is not None:
         content = ModuleContent(model.checked_module)
         entry_hash = tagged_digest(
@@ -1010,6 +1011,7 @@ def plan_experiment(
         ),
         module=module,
         model=model,
+        locked=locked,
     )
 
 
@@ -1023,6 +1025,7 @@ __all__ = [
     "WRAPPER_MEMBER",
     "declared_experiments",
     "experiment_hash",
+    "lock_experiment",
     "plan_experiment",
     "point_hash",
     "swhid",

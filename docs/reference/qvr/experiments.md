@@ -18,7 +18,7 @@ export program regression(scale : Real) : Obs -> Obs
 
 experiment fit_regression
     program regression
-    data y <- "data/y.json" @blake3:0d9a5e8a1b7e4f6c0f2b9d3c8a7e6f5d4c3b2a1908f7e6d5c4b3a29180706f5e
+    data y <- "data/y.json"
     fix scale = 1.0
     infer nuts(warmup = 500, draws = 1000, chains = 4)
     seed 7
@@ -30,12 +30,12 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 | Clause | Meaning |
 | --- | --- |
 | `program E` | the entry the experiment runs: a `program` or a `define` of the module, or `M.e` of an imported module `M` |
-| `data x <- "PATH" @blake3:HEX` | the parameter (or sample site) `x` takes the value of the file `PATH`, whose content hash is pinned |
+| `data x <- "PATH"` | the parameter (or sample site) `x` takes the value of the file `PATH` |
 | `fix x = V` | `x` takes the literal value `V` |
 | `infer M(k = v, ...)` | the inference method `M` and its options |
 | `seed N` | the seed every draw of the run starts from |
 | `sweep x in [V1, ..., Vn]` | `x` ranges over the listed values; the experiment is one run per point |
-| `reference "PATH" @blake3:HEX` | the stored reference results `qvr experiment check` compares against |
+| `reference "PATH"` | the stored reference results `qvr experiment check` compares against |
 | `tolerance k = v, ...` | the pinned tolerances of that comparison |
 | `link P = M` | the hole `P` of the program's package is filled with the module `M` for this experiment |
 | `handle I with H` | the handler `H` is installed for the instance `I` around the entry |
@@ -56,13 +56,15 @@ define data(seed : Int) : Int !{} =
 An experiment runs the code and is not part of it. Like a test, it is kept beside the module's
 statements: compiling, transpiling, and hashing the module never read it.
 
-## Data and pins
+## Data and lockfiles
 
-A `data` clause pins the content hash of its file with `@blake3:` and the file's 64-digit BLAKE3
-digest. The pin is part of the experiment's hash, so the hash is known without reading the data,
-and reading checks the file against it: a file whose content no longer matches its pin is refused,
-naming the clause, the digest the file has, and the pin that would accept it. A `data` clause
-without a pin is refused too, with the pin to write.
+Run `qvr experiment lock model.qvr:posterior` to write the BLAKE3 digests of the
+experiment's data and reference files to `qvr.experiments.lock`. Use `--update` after changing
+a pinned file. Quivers checks data pins even when it uses a cached run.
+
+Pass `--locked` to `run`, `check`, `hash`, or `export` to require a pin for every declared file.
+Otherwise, Quivers hashes an unpinned file when it needs the digest. If a file has both an
+inline `@blake3:HEX` pin and a lockfile pin, they must agree.
 
 A file is read by the reader its suffix selects. A `.json` file is its JSON value. A `.csv` file
 with a header row is one list per column, keyed by the column's header, with numeric cells read as
@@ -104,7 +106,7 @@ export program regression(scale : Real) : Obs -> Obs
 
 experiment prior_sensitivity
     program regression
-    data y <- "data/y.json" @blake3:0d9a5e8a1b7e4f6c0f2b9d3c8a7e6f5d4c3b2a1908f7e6d5c4b3a29180706f5e
+    data y <- "data/y.json"
     infer sample
     seed 3
     sweep scale in [0.5, 1.0, 2.0]
@@ -181,11 +183,11 @@ export program regression(scale : Real) : Obs -> Obs
 
 experiment posterior
     program regression
-    data y <- "data/y.json" @blake3:0d9a5e8a1b7e4f6c0f2b9d3c8a7e6f5d4c3b2a1908f7e6d5c4b3a29180706f5e
+    data y <- "data/y.json"
     fix scale = 1.0
     infer nuts(warmup = 500, draws = 1000, chains = 4)
     seed 7
-    reference "reference/posterior.json" @blake3:5b1c4e8f2a9d7c6b3e0f1a2d4c5b6a7980e1f2d3c4b5a6978e0f1d2c3b4a5968
+    reference "reference/posterior.json"
     tolerance mean = 0.1, sd = 0.2
 ```
 
@@ -194,8 +196,9 @@ values. For a fit it compares every site's posterior mean, which must lie within
 standard deviations of the reference mean, and its posterior standard deviation, which must lie
 within `sd` times the reference standard deviation of it. For a run it compares the value, which
 must lie within the absolute tolerance `value`. Each compared statistic needs a pinned tolerance.
-`qvr experiment check --write-reference PATH` stores the current results as a reference file and
-prints the `reference` clause that pins it.
+`qvr experiment check --write-reference PATH` writes the current results to `PATH`. If the
+experiment declares that path without an inline pin, the command also updates the lockfile.
+To attach a new reference, add `reference "PATH"` and run `qvr experiment lock`.
 
 ## Literate documents
 

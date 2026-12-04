@@ -2578,6 +2578,7 @@ module.exports = grammar({
       optional(field('premises', commaSep1($._object_expr))),
       choice('|-', '⊢'),
       field('conclusion', $._object_expr),
+      optional(seq('when', field('guard', $._let_arith))),
       optional(field('pragma', $.lexicon_pragma)),
       $._newline,
     ),

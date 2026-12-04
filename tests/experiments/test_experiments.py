@@ -253,15 +253,19 @@ def test_a_data_file_whose_hash_does_not_match_is_refused(tmp_path: Path) -> Non
     assert pin_of(tmp_path / "y.json") in error.message
 
 
-def test_unpinned_data_is_refused_with_the_pin_to_write(tmp_path: Path) -> None:
+def test_unpinned_data_has_the_same_hash_and_requires_a_pin_in_locked_mode(
+    tmp_path: Path,
+) -> None:
     module = write_program(tmp_path)
+    pinned = plan_experiment(module, "forward")
     text = module.read_text()
     start = text.index(" @blake3:")
     module.write_text(text[:start] + text[text.index("\n", start) :])
+    assert plan_experiment(module, "forward").hash == pinned.hash
     with pytest.raises(ExperimentError) as caught:
-        plan_experiment(module, "forward")
+        plan_experiment(module, "forward", locked=True)
     assert caught.value.code == "experiment-data-pin"
-    assert pin_of(tmp_path / "y.json") in caught.value.message
+    assert "qvr experiment lock" in caught.value.message
 
 
 @pytest.mark.parametrize(

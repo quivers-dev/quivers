@@ -44,7 +44,6 @@ from quivers.dsl.ast_nodes import (
     QiecTypeBinder,
     QiecTypeKind,
     QiecFamilyConstructor,
-    QiecIndexName,
     DeductionDecl,
     DeductionExtension,
     DeductionSignatureDecl,
@@ -68,6 +67,10 @@ from quivers.dsl.ast_nodes import (
     LetExprBool,
     LetExprLiteral,
     LetExprString,
+    QiecIndexApplication,
+    QiecIndexExpr,
+    QiecIndexLiteral,
+    QiecIndexName,
     QiecStaticArgument,
     QiecTypeApplication,
     QiecTypeExpr,
@@ -747,6 +750,29 @@ def map_type(
     if not isinstance(result, QiecTypeExpr):
         raise TypeError(f"a type was rewritten to {type(result).__name__}")
     return result
+
+
+def _alias_index(argument: QiecStaticArgument) -> QiecIndexExpr:
+    """Interpret a bracket argument in an index position in an alias body."""
+    if isinstance(argument, QiecIndexLiteral):
+        return argument
+    if isinstance(argument, QiecTypeName):
+        return QiecIndexName(name=argument.name, line=argument.line, col=argument.col)
+    if isinstance(argument, QiecTypeApplication):
+        return QiecIndexApplication(
+            constructor=argument.constructor,
+            arguments=(
+                *(_alias_index(item) for item in argument.static_arguments),
+                *argument.indices,
+            ),
+            line=argument.line,
+            col=argument.col,
+        )
+    raise module_error(
+        "module-application",
+        "the alias parameter is used as an index, but this argument is not an index",
+        SourceLocation(file="<program>", line=argument.line, column=argument.col),
+    )
 
 
 def _map_node(
@@ -3606,6 +3632,8 @@ class ModuleSystem:
             def replace(inner: dx.Model) -> dx.Model | None:
                 if isinstance(inner, QiecTypeName) and inner.name in arguments:
                     return arguments[inner.name]
+                if isinstance(inner, QiecIndexName) and inner.name in arguments:
+                    return _alias_index(arguments[inner.name])
                 return None
 
             return map_type(found.type_expr, replace)

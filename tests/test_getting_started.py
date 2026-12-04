@@ -5,9 +5,8 @@ The page ``docs/getting-started/quickstart.md`` builds a package: a manifest
 ``<!-- compile: file PATH -->`` blocks, which the documentation gate checks
 as the files of one package). These tests write exactly those blocks to a
 fresh directory and run every command the page runs, through ``qvr``'s own
-entry point: ``check``, ``lock``, ``test``, an unpinned data clause refused
-with the pin the page prints, and ``experiment run`` twice, the second
-reading the stored record. Each output the page shows is compared with the
+entry point: ``check``, ``lock``, ``test``, ``experiment lock``, and
+``experiment run --locked`` twice. The second run reads the stored record. Each output the page shows is compared with the
 command's output, and the fitted posterior with the exact conjugate
 posterior that the module's test states.
 """
@@ -121,21 +120,26 @@ def test_the_package_checks_locks_tests_and_fits_as_the_page_shows(
     assert status == 0, out
     assert out == _following("qvr test .\n```\n")
 
-    model = root / "coins" / "model.qvr"
-    pinned = model.read_text("utf-8")
-    model.write_text(re.sub(r" @blake3:[0-9a-f]{64}", "", pinned), "utf-8")
-    status, out = _qvr(
-        ["experiment", "hash", "coins/model.qvr:posterior"], monkeypatch, capsys
-    )
+    target = "coins/model.qvr:posterior"
+    status, unlocked_hash = _qvr(["experiment", "hash", target], monkeypatch, capsys)
+    assert status == 0, unlocked_hash
+    status, out = _qvr(["experiment", "hash", target, "--locked"], monkeypatch, capsys)
     assert status != 0
-    assert out == _following("it with the pin to write:")
-    model.write_text(pinned, "utf-8")
+    assert "flips.json is not pinned" in out
 
-    status, out = _qvr(
-        ["experiment", "run", "coins/model.qvr:posterior"], monkeypatch, capsys
-    )
+    status, out = _qvr(["experiment", "lock", target], monkeypatch, capsys)
     assert status == 0, out
-    shown = _following("qvr experiment run coins/model.qvr:posterior\n```\n")
+    assert (root / "qvr.experiments.lock").is_file()
+    status, locked_hash = _qvr(
+        ["experiment", "hash", target, "--locked"], monkeypatch, capsys
+    )
+    assert status == 0, locked_hash
+    assert locked_hash == unlocked_hash
+
+    run = ["experiment", "run", target, "--locked"]
+    status, out = _qvr(run, monkeypatch, capsys)
+    assert status == 0, out
+    shown = _following("qvr experiment run coins/model.qvr:posterior --locked\n```\n")
     assert _shortened(out) == _shortened(shown)
     (fitted,) = _SUMMARY.findall(out)
     (displayed,) = _SUMMARY.findall(shown)
@@ -143,13 +147,13 @@ def test_the_package_checks_locks_tests_and_fits_as_the_page_shows(
         assert abs(float(mean) - _EXACT_MEAN) < _MEAN_TOLERANCE
         assert abs(float(sd) - _EXACT_SD) < _SD_TOLERANCE
 
-    status, again = _qvr(
-        ["experiment", "run", "coins/model.qvr:posterior"], monkeypatch, capsys
-    )
+    status, again = _qvr(run, monkeypatch, capsys)
     assert status == 0, again
     assert again == out.replace(": computed", ": stored")
     assert _shortened(again) == _shortened(
-        _following("reads the stored record instead of sampling:")
+        _following(
+            "Run the same command again to read the stored record from `.qvr/cache`."
+        )
     )
 
 
@@ -167,8 +171,8 @@ def _shortened(output: str) -> str:
 
 def test_the_page_shortens_every_hash_it_shows() -> None:
     for marker in (
-        "qvr experiment run coins/model.qvr:posterior\n```\n",
-        "reads the stored record instead of sampling:",
+        "qvr experiment run coins/model.qvr:posterior --locked\n```\n",
+        "Run the same command again to read the stored record from `.qvr/cache`.",
     ):
         block = _following(marker)
         assert len(_SHORT_HASH.findall(block)) == 2, block

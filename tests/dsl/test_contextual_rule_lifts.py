@@ -221,6 +221,10 @@ def test_contextual_lifts_keep_the_original_static_call_site() -> None:
         )
 
 
+def test_contextual_lift_infers_static_arguments_from_an_operand_call() -> None:
+    load_source(SOURCE.replace(FIRST, FIRST.replace("[2]", ""), 1))
+
+
 @pytest.mark.parametrize(
     ("before", "after", "message"),
     [
@@ -228,11 +232,6 @@ def test_contextual_lifts_keep_the_original_static_call_site() -> None:
             FIRST,
             FIRST.replace("frame", "picked(p)"),
             "already evaluated frame",
-        ),
-        (
-            FIRST,
-            FIRST.replace("[2]", ""),
-            "supplies 0 static argument",
         ),
         (
             FIRST,

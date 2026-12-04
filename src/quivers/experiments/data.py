@@ -1,11 +1,8 @@
 """Data files of an experiment: pinned content hashes and readers.
 
-A ``data`` clause names a file and pins its content hash. The pin is part of
-the experiment's hash, so the hash of an experiment is known without reading
-its data; reading checks the file against the pin, and a file whose content
-does not match is refused, as an import with a mismatched integrity check is
-refused in Dhall. A file is read by the reader registered for its suffix
-(`register_reader`); JSON and CSV readers are built in.
+A data clause names a file. Its reader and resolved content pin enter the
+experiment's hash. Reading verifies the file against the pin, then decodes it
+with the reader registered for its suffix. JSON and CSV readers are built in.
 """
 
 from __future__ import annotations
@@ -87,6 +84,15 @@ def register_reader(suffix: str, reader: DataReader) -> None:
     _READERS[suffix] = reader
 
 
+def data_reader_key(path: Path) -> str:
+    """Identify the data reader selected by the longest registered suffix."""
+    return max(
+        (suffix for suffix in _READERS if path.name.endswith(suffix)),
+        key=len,
+        default=path.suffix,
+    )
+
+
 def _read_json(data: bytes) -> JsonValue:
     """Read a JSON file.
 
@@ -154,7 +160,13 @@ register_reader(".csv", _read_csv)
 
 
 def read_pinned(
-    path: Path, pin: ContentPin | None, *, origin: str, line: int, column: int
+    path: Path,
+    pin: ContentPin | None,
+    *,
+    origin: str,
+    line: int,
+    column: int,
+    remedy: str | None = None,
 ) -> tuple[str, JsonValue]:
     """Read a pinned data file, checking its content hash.
 
@@ -170,6 +182,8 @@ def read_pinned(
         The clause's line.
     column : int
         The clause's column.
+    remedy : str or None
+        How to accept an intentional digest change.
 
     Returns
     -------
@@ -195,15 +209,8 @@ def read_pinned(
             column=column,
         ) from error
     digest = file_digest(data)
-    check_pin(path, pin, digest, origin=origin, line=line, column=column)
-    reader = next(
-        (
-            _READERS[suffix]
-            for suffix in sorted(_READERS, key=len, reverse=True)
-            if path.name.endswith(suffix)
-        ),
-        None,
-    )
+    check_pin(path, pin, digest, origin=origin, line=line, column=column, remedy=remedy)
+    reader = _READERS.get(data_reader_key(path))
     if reader is None:
         raise ExperimentError(
             "experiment-data-read",
@@ -233,6 +240,7 @@ def check_pin(
     origin: str,
     line: int,
     column: int,
+    remedy: str | None = None,
 ) -> None:
     """Refuse a file whose digest is not the one pinned.
 
@@ -250,6 +258,8 @@ def check_pin(
         The clause's line.
     column : int
         The clause's column.
+    remedy : str or None
+        How to accept an intentional digest change.
 
     Raises
     ------
@@ -276,12 +286,11 @@ def check_pin(
             column=column,
         )
     if pin.digest != digest:
+        action = remedy or f"pin the new content with {render_pin(digest)}"
         raise ExperimentError(
             "experiment-data-pin",
             f"{path.name} has content hash {PIN_ALGORITHM}:{digest}, not the "
-            f"pinned {PIN_ALGORITHM}:{pin.digest}; the file changed since it "
-            f"was pinned (pin the new content with {render_pin(digest)} if "
-            "the change is intended)",
+            f"pinned {PIN_ALGORITHM}:{pin.digest}; if this change is intended, {action}",
             file=origin,
             line=line,
             column=column,

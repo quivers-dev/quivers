@@ -34,6 +34,9 @@
       "include": "#module-inclusion"
     },
     {
+      "include": "#deduction-guard"
+    },
+    {
       "include": "#keyword-control"
     },
     {
@@ -227,6 +230,14 @@
         },
         "5": {
           "name": "keyword.control.import.qvr"
+        }
+      }
+    },
+    "deduction-guard": {
+      "match": "^[ \\t]*rule\\b[^#\\n]*(?:\\|-|⊢)[^#\\n]*?[ \\t]+(when)(?=[ \\t]+[^# \\t])",
+      "captures": {
+        "1": {
+          "name": "keyword.control.qvr"
         }
       }
     },

@@ -418,7 +418,7 @@ def _classify(
         # user wrote. Context wins first because QIEC permits
         # declarations such as ``index Nat`` whose name also has a
         # built-in spelling.
-        if text in _KEYWORD_TOKENS:
+        if text in _KEYWORD_TOKENS and text != "when":
             return "keyword"
         if text in _BUILTIN_FUNCTION_TOKENS:
             return "function"

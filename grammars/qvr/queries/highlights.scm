@@ -212,6 +212,7 @@
   "via"
   "view"
   "weight"
+  "when"
   "where"
   "with"
   "within"

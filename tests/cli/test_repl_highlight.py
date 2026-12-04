@@ -28,6 +28,24 @@ from quivers.dsl.pygments_lexer import QvrLexer
 SAMPLE = "object X : FinSet 3\nmorphism f : X -> X [role=parameter]\n# comment\n"
 
 
+def test_deduction_when_is_a_contextual_keyword() -> None:
+    source = """deduction signature G
+    atoms span, S
+    rule join : span(I, K, X), span(K, J, Y) |- span(I, J, S) when X != Y
+define when(value : Bool) : Bool !{} =
+    return value
+"""
+    assert [span.token for span in tokenize(source) if span.text == "when"] == [
+        "keyword",
+        "function",
+    ]
+    assert [
+        token
+        for _, token, word in QvrLexer().get_tokens_unprocessed(source)
+        if word == "when"
+    ] == [Keyword, Name.Function]
+
+
 def test_static_index_addition_highlights_without_reserving_constructor_names() -> None:
     source = """index Count = zero | nat_add(Count, Count)
 define padded[n : Nat](x : Real[Fin nat_add(n, 1)]) : Real[Fin nat_add(n, 1)] !{} =

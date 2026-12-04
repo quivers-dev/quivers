@@ -42,6 +42,10 @@ handler and the form fills the chart item's fourth argument. The compiler checks
 the lexical handler's result at the image of `Cat` under the interpretation's
 index map. A handler can be nullary or take the matched word as a `String`.
 
+An axiom handler for an eagerly expanded polymorphic entry applies to every specialization.
+Quivers checks its result type at each category. A rule handler named for a rule schema applies
+to all its instances unless an instance names its own handler.
+
 ## Category sets
 
 ```text

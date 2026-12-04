@@ -114,6 +114,7 @@ from quivers.dsl._deduction_outcomes import (
 )
 from quivers.dsl.structural_elaboration import _StructuralElaboration
 from quivers.dsl.patterns.elaboration import _PatternElaboration
+from quivers.dsl.patterns.unification import _StaticInference, unsolved
 from quivers.dsl._axis_elaboration import _AxisElaboration
 from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl._hole_elaboration import _HoleElaboration, qualify_holes
@@ -7349,22 +7350,20 @@ class _Elaborator(
                 )
             )
         if isinstance(authored, surface.QiecBindComputation):
-            first = self._lower_computation(
-                authored.first,
-                scope,
-                context,
-                (*path, "first"),
-                static_bindings,
+            annotation = (
+                None
+                if authored.binder.type_expr is None
+                else self._lower_type(authored.binder.type_expr, scope, static_bindings)
             )
+            with self._expect_result(annotation):
+                first = self._lower_computation(
+                    authored.first, scope, context, (*path, "first"), static_bindings
+                )
             try:
                 inferred = infer_computation(first, self.registry, context)
             except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
                 self._fail_kernel(authored.first, error)
-            binder_type = (
-                inferred.result
-                if authored.binder.type_expr is None
-                else self._lower_type(authored.binder.type_expr, scope, static_bindings)
-            )
+            binder_type = inferred.result if annotation is None else annotation
             binder = Local(name=authored.binder.name, type=binder_type)
             then_context = context.extend(binder)
             return Bind(
@@ -7379,13 +7378,10 @@ class _Elaborator(
                 ),
             )
         if isinstance(authored, surface.QiecSequenceComputation):
-            first = self._lower_computation(
-                authored.first,
-                scope,
-                context,
-                (*path, "first"),
-                static_bindings,
-            )
+            with self._expect_result(None):
+                first = self._lower_computation(
+                    authored.first, scope, context, (*path, "first"), static_bindings
+                )
             try:
                 inferred = infer_computation(first, self.registry, context)
             except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
@@ -7428,32 +7424,70 @@ class _Elaborator(
                     f"{request.operation!r}",
                     code="qiec-handler",
                 )
-            if len(request.static_arguments) != len(operation.telescope):
+            if len(request.arguments) != len(operation.arguments):
+                self._fail(
+                    request,
+                    f"operation {operation.name!r} takes {len(operation.arguments)} "
+                    f"argument(s), got {len(request.arguments)}",
+                    code="qiec-kind",
+                )
+            if operation.telescope and not request.static_arguments:
+                local_names = {binder.name for binder in operation.telescope}
+                in_scope = tuple(
+                    (binder, argument)
+                    for binder, argument in zip(
+                        definition.telescope,
+                        instance.entry.effect.arguments,
+                        strict=True,
+                    )
+                    if binder.name not in local_names
+                )
+                outside = instantiate_telescope(
+                    tuple(binder for binder, _ in in_scope),
+                    tuple(argument for _, argument in in_scope),
+                )
+                expected = self._expected_result
+                static_arguments = self._infer_application_statics(
+                    request,
+                    operation.telescope,
+                    request.arguments,
+                    tuple(
+                        substitute_type(parameter.type, outside)
+                        for parameter in operation.arguments
+                    ),
+                    scope,
+                    context,
+                    static_bindings,
+                    path,
+                    subject=f"operation {operation.name!r}",
+                    evidence=(
+                        (substitute_type(operation.result_type, outside), expected),
+                    )
+                    if expected is not None
+                    else (),
+                )
+            elif len(request.static_arguments) != len(operation.telescope):
                 self._fail(
                     request,
                     f"operation {operation.name!r} expects "
                     f"{len(operation.telescope)} static arguments",
                     code="qiec-kind",
                 )
-            static_arguments = tuple(
-                self._lower_static_argument(argument, binder, scope, static_bindings)
-                for argument, binder in zip(
-                    request.static_arguments, operation.telescope, strict=True
+            else:
+                static_arguments = tuple(
+                    self._lower_static_argument(
+                        argument, binder, scope, static_bindings
+                    )
+                    for argument, binder in zip(
+                        request.static_arguments, operation.telescope, strict=True
+                    )
                 )
-            )
             outer = instantiate_telescope(
                 definition.telescope, instance.entry.effect.arguments
             )
             parameter_types, result_type = instantiate_operation(
                 operation, static_arguments, outer
             )
-            if len(request.arguments) != len(parameter_types):
-                self._fail(
-                    request,
-                    f"operation {operation.name!r} takes {len(parameter_types)} "
-                    f"argument(s), got {len(request.arguments)}",
-                    code="qiec-kind",
-                )
             return Perform(
                 request=EffectRequest(
                     instance=instance.entry.instance,
@@ -7508,6 +7542,32 @@ class _Elaborator(
                         code="qiec-scoped-operation",
                     )
                 captures = self._static_scope_captures(authored.handler, context)
+                static_arguments = ()
+            elif handler.telescope and not authored.handler.static_arguments:
+                parameters = tuple(parameter.type for parameter in handler.parameters)
+                if len(authored.handler.values) != len(parameters):
+                    self._fail(
+                        authored.handler,
+                        f"handler {handler.name!r} takes {len(parameters)} value(s)",
+                        code="qiec-handler",
+                    )
+                evidence: tuple[tuple[StaticArgument, StaticArgument], ...] = (
+                    (handler.effect, instance.entry.effect),
+                )
+                if self._expected_result is not None:
+                    evidence += ((handler.output_type, self._expected_result),)
+                static_arguments = self._infer_application_statics(
+                    authored.handler,
+                    handler.telescope,
+                    authored.handler.values,
+                    parameters,
+                    scope,
+                    context,
+                    static_bindings,
+                    (*path, "arguments"),
+                    subject=f"handler {handler.name!r}",
+                    evidence=evidence,
+                )
             elif len(authored.handler.static_arguments) != len(handler.telescope):
                 self._fail(
                     authored.handler,
@@ -7515,14 +7575,17 @@ class _Elaborator(
                     "static arguments",
                     code="qiec-kind",
                 )
-            static_arguments = tuple(
-                self._lower_static_argument(argument, binder, scope, static_bindings)
-                for argument, binder in zip(
-                    authored.handler.static_arguments if portable is None else (),
-                    handler.telescope,
-                    strict=True,
+            else:
+                static_arguments = tuple(
+                    self._lower_static_argument(
+                        argument, binder, scope, static_bindings
+                    )
+                    for argument, binder in zip(
+                        authored.handler.static_arguments,
+                        handler.telescope,
+                        strict=True,
+                    )
                 )
-            )
             statics = instantiate_telescope(handler.telescope, static_arguments)
             arguments = self._lower_handler_arguments(
                 authored.handler,
@@ -7538,16 +7601,10 @@ class _Elaborator(
                 subject=f"handler {handler.name!r}",
                 code="qiec-handler",
             )
-            outer_expectation = self._expected_result
-            self._expected_result = substitute_type(handler.input_type, statics)
-            handled = self._lower_computation(
-                authored.body,
-                scope,
-                context,
-                (*path, "handled"),
-                static_bindings,
-            )
-            self._expected_result = outer_expectation
+            with self._expect_result(substitute_type(handler.input_type, statics)):
+                handled = self._lower_computation(
+                    authored.body, scope, context, (*path, "handled"), static_bindings
+                )
             if portable is not None:
                 try:
                     return _elaborate_static_scope(
@@ -7898,6 +7955,113 @@ class _Elaborator(
             origin=self._origin(authored, path, "local-instance"),
         )
 
+    def _lower_call_operand(
+        self,
+        argument: surface.LetExprCall,
+        expected: TypeExpr | None,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+    ) -> tuple[Computation, TypeExpr]:
+        call = surface.QiecCallComputation(
+            callee=argument.func,
+            arguments=argument.args,
+            line=argument.line,
+            col=argument.col,
+        )
+        with self._expect_result(expected):
+            operand = self._lower_call(call, scope, context, path, static_bindings)
+        try:
+            return operand, infer_computation(operand, self.registry, context).result
+        except (KernelError, dx.ValidationError) as error:
+            self._fail_kernel(call, error, fallback="qiec-call")
+
+    @contextmanager
+    def _expect_result(self, expected: TypeExpr | None) -> Iterator[None]:
+        enclosing = self._expected_result
+        self._expected_result = expected
+        try:
+            yield
+        finally:
+            self._expected_result = enclosing
+
+    def _infer_application_statics(
+        self,
+        authored: dx.Model,
+        telescope: Telescope,
+        arguments: tuple[surface.LetExprNode, ...],
+        parameter_types: tuple[TypeExpr, ...],
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+        *,
+        subject: str,
+        evidence: tuple[tuple[StaticArgument, StaticArgument], ...] = (),
+    ) -> tuple[StaticArgument, ...]:
+        """Infer an application from its expected result and operands."""
+        inference = _StaticInference(telescope)
+
+        def constrain(pattern: StaticArgument, actual: StaticArgument) -> None:
+            wanted = inference.instantiate(pattern)
+            if unsolved(wanted) and not inference.constrain(wanted, actual):
+                self._fail(
+                    authored,
+                    f"{subject} gives incompatible static types "
+                    f"{render_static(wanted)} and {render_static(actual)}",
+                    code="qiec-kind",
+                )
+
+        for formal, actual in evidence:
+            constrain(formal, actual)
+        for position, (argument, parameter) in enumerate(
+            zip(arguments, parameter_types, strict=True)
+        ):
+            if not unsolved(inference.instantiate(parameter)):
+                continue
+            try:
+                application = _call_operand(
+                    argument,
+                    self.computation_signatures,
+                    self.distribution_families,
+                    self._lambda_macros,
+                )
+                argument_path = (*path, position)
+                if application is None:
+                    operand = self._lower_value(
+                        argument, scope, context, static_bindings, argument_path
+                    )
+                    actual = self._value_type(operand, context, argument)
+                else:
+                    _, actual = self._lower_call_operand(
+                        application,
+                        None,
+                        scope,
+                        context,
+                        static_bindings,
+                        argument_path,
+                    )
+            except QiecDiagnosticError:
+                # The operand may need a type fixed by another operand.
+                continue
+            constrain(parameter, actual)
+
+        resolved = inference.resolved()
+        missing = [
+            binder.name
+            for binder, value in zip(telescope, resolved, strict=True)
+            if unsolved(value)
+        ]
+        if missing:
+            self._fail(
+                authored,
+                f"{subject} cannot infer static argument(s) {', '.join(missing)}; "
+                "give their values explicitly",
+                code="qiec-kind",
+            )
+        return resolved
+
     def _lower_call(
         self,
         authored: surface.QiecCallComputation,
@@ -7959,7 +8123,30 @@ class _Elaborator(
                 f"unknown computation {authored.callee!r}",
                 code="qiec-route",
             )
-        if len(authored.static_arguments) != len(signature.telescope):
+        if len(authored.arguments) != len(signature.parameters):
+            self._fail(
+                authored,
+                f"call to {authored.callee!r} passes {len(authored.arguments)} "
+                f"argument(s); the declaration takes {len(signature.parameters)}",
+                code="qiec-call-arity",
+            )
+        if signature.telescope and not authored.static_arguments:
+            expected = self._expected_result
+            static_arguments = self._infer_application_statics(
+                authored,
+                signature.telescope,
+                authored.arguments,
+                signature.parameters,
+                scope,
+                context,
+                static_bindings,
+                path,
+                subject=f"call to {authored.callee!r}",
+                evidence=((signature.result, expected),)
+                if expected is not None
+                else (),
+            )
+        elif len(authored.static_arguments) != len(signature.telescope):
             self._fail(
                 authored,
                 f"call to {authored.callee!r} supplies "
@@ -7967,12 +8154,13 @@ class _Elaborator(
                 f"declaration binds {len(signature.telescope)}",
                 code="qiec-kind",
             )
-        static_arguments = tuple(
-            self._lower_static_argument(argument, binder, scope, static_bindings)
-            for argument, binder in zip(
-                authored.static_arguments, signature.telescope, strict=True
+        else:
+            static_arguments = tuple(
+                self._lower_static_argument(argument, binder, scope, static_bindings)
+                for argument, binder in zip(
+                    authored.static_arguments, signature.telescope, strict=True
+                )
             )
-        )
         try:
             substitution = instantiate_telescope(signature.telescope, static_arguments)
         except (TypeError, ValueError, dx.ValidationError) as error:
@@ -7994,21 +8182,15 @@ class _Elaborator(
         ):
             argument_path = (*path, position)
             if application is not None:
-                operand = self._lower_call(
-                    surface.QiecCallComputation(
-                        callee=application.func,
-                        arguments=application.args,
-                        line=application.line,
-                        col=application.col,
-                    ),
+                expected = substitute_type(signature.parameters[position], substitution)
+                operand, type_ = self._lower_call_operand(
+                    application,
+                    expected,
                     scope,
                     context,
-                    argument_path,
                     static_bindings,
+                    argument_path,
                 )
-                # A value expression supplies no static instantiation. The
-                # recursive call checks this against the operand's telescope.
-                type_ = self.computation_signatures[application.func].result
             else:
                 parameter = (
                     substitute_type(signature.parameters[position], substitution)
@@ -8074,9 +8256,17 @@ class _Elaborator(
             saved, scope, context, static_bindings, (*path, "frame")
         )
         frame_type = self._value_type(frame, context, saved)
-        invocation = self._lower_call(
-            call, scope, context, (*path, "rule"), static_bindings
-        )
+        expected = self._expected_result
+        rule_result = None
+        if (
+            isinstance(expected, TypeApplication)
+            and expected.constructor == product_type(frame_type, frame_type).constructor
+        ):
+            rule_result = cast(TypeExpr, expected.arguments[0 if first else 1])
+        with self._expect_result(rule_result):
+            invocation = self._lower_call(
+                call, scope, context, (*path, "rule"), static_bindings
+            )
         try:
             output = infer_computation(invocation, self.registry, context).result
         except (KernelError, dx.ValidationError) as error:

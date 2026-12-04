@@ -111,6 +111,21 @@ describes how callers pass the resulting policy to a planner.
 
 ## Calls and row propagation
 
+Omit a call's static arguments when the operand types or the expected result determine them.
+In `zeros()` below, the return type of `three_zeros` fixes `n` to `3`.
+
+<!-- compile: qiec -->
+```qvr
+define zeros[n : Nat]() : Real[Fin n] !{} =
+    return for i : Fin n. 0.0
+
+define three_zeros() : Real[Fin 3] !{} =
+    zeros()
+```
+
+Effect requests also use their operands and expected result. Handler applications also use the
+type of the effect instance. Write the static arguments when the checker cannot infer them.
+
 The *residual row* of a computation is the effect row left after its own
 [handlers](effects-and-handlers.md#handler-declarations) have run. A caller's row must include the
 callee's residual row after the static arguments are substituted. If a helper may request
@@ -134,9 +149,9 @@ computation may make, and the body determines how many it makes and in what orde
 A named computation can take other calls as direct operands. Each operand is evaluated once,
 from left to right, and the results are passed to the outer computation in that order. The
 caller must account for the residual rows of the operand calls as well as the outer call.
-An operand call must have no static arguments. Bind an explicitly instantiated call with
-`<-` before passing its result to an operation. Calls inside a pure operator or collection
-expression still use the rules for [values](#built-in-values-and-distributions).
+The outer call's parameter type can fix static arguments for an operand call. Use a separate
+`<-` binding to write an operand call's static arguments explicitly. Calls inside a pure operator
+or collection expression follow the rules for [values](#built-in-values-and-distributions).
 
 <!-- compile: qiec -->
 ```qvr

@@ -2653,6 +2653,8 @@ class DeductionSystem(QiecModel):
         self,
         input_value: Any,
         probabilities: Mapping[str, torch.Tensor] | None = None,
+        *,
+        extra_axioms: Sequence[tuple[Item, torch.Tensor]] = (),
     ) -> AgendaResult:
         """Run the deduction system on an input value.
 
@@ -2669,6 +2671,8 @@ class DeductionSystem(QiecModel):
             learned weights, for a grammar normalized per left-hand
             side: one vector per left-hand side with several
             productions, keyed by its label (`production_groups`).
+        extra_axioms : Sequence of (Item, Tensor)
+            Additional weighted items for this run, after the ordinary input axioms.
 
         Returns
         -------
@@ -2693,7 +2697,7 @@ class DeductionSystem(QiecModel):
         else:
             scope = nullcontext()
         with scope:
-            return self._run(input_value)
+            return self._run(input_value, extra_axioms)
 
     def _goal_for(self, input_value: HeldValue) -> Callable[[Item], bool]:
         """The goal predicate of one run.
@@ -2736,13 +2740,17 @@ class DeductionSystem(QiecModel):
 
         return covering
 
-    def _run(self, input_value: Any) -> AgendaResult:
+    def _run(
+        self, input_value: Any, extra_axioms: Sequence[tuple[Item, torch.Tensor]] = ()
+    ) -> AgendaResult:
         """Run the deduction under the weights already in scope.
 
         Parameters
         ----------
         input_value : Any
             The input the axiom injector reads.
+        extra_axioms : Sequence of (Item, Tensor)
+            Additional input axioms.
 
         Returns
         -------
@@ -2750,7 +2758,7 @@ class DeductionSystem(QiecModel):
             The completed chart, its goal items, and any attached
             loss.
         """
-        axioms = self.axiom_injector(input_value)
+        axioms = [*self.axiom_injector(input_value), *extra_axioms]
         registry = self.losses.get(self.name)
         deduction_name = self.name
         rule_loss_acc: list[torch.Tensor] = []
@@ -2831,6 +2839,8 @@ class DeductionSystem(QiecModel):
         self,
         input_value: Any,
         probabilities: Mapping[str, torch.Tensor] | None = None,
+        *,
+        extra_axioms: Sequence[tuple[Item, torch.Tensor]] = (),
     ) -> ChartView:
         """Run the deduction and return a `ChartView`.
 
@@ -2845,6 +2855,8 @@ class DeductionSystem(QiecModel):
         probabilities : Mapping[str, torch.Tensor] | None
             Production probabilities to read instead of the learned
             weights, as for `run`.
+        extra_axioms : Sequence of (Item, Tensor)
+            Additional weighted input items, as for `run`.
 
         Returns
         -------
@@ -2856,7 +2868,9 @@ class DeductionSystem(QiecModel):
         ValueError
             If the probabilities do not fit the system, as for `run`.
         """
-        return ChartView(self.run(input_value, probabilities))
+        return ChartView(
+            self.run(input_value, probabilities, extra_axioms=extra_axioms)
+        )
 
     def corpus(
         self,

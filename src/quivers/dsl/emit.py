@@ -2886,7 +2886,9 @@ def _emit_sequent_rule(rule: SequentRule, indent: int) -> str:
     return (
         f"{_pad(indent)}rule {rule.name}{_emit_qiec_telescope(rule.parameters)} : "
         f"{premises + ' ' if premises else ''}|- "
-        f"{_emit_object_expr(rule.conclusion)}{_emit_pragma(rule.options)}"
+        f"{_emit_object_expr(rule.conclusion)}"
+        f"{' when ' + _emit_qiec_value(rule.guard) if rule.guard is not None else ''}"
+        f"{_emit_pragma(rule.options)}"
     )
 
 
