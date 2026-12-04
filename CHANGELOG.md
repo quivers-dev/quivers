@@ -4,6 +4,19 @@ All notable changes to the quivers library are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.75.0] - 2026-12-04
+
+### Added
+
+- **Static argument inference.** Named computations, contextual rule calls, program calls, effect requests, and parameterized handlers can omit static arguments when their operands and the surrounding expected type determine them.
+- **Inline deduction guards.** Write `when CONDITION` after a rule's conclusion. Guards in deduction signatures carry over to extensions. Reindexed interpretations can select named polymorphic lexical entries and rule schemata.
+- **Experiment input locks.** Use paths directly in experiment declarations and run `qvr experiment lock FILE:NAME` to record data and reference digests. Use `--locked` to require pins in reproducible runs.
+- **Standalone deduction loading.** Load a named agenda deduction with `quivers.dsl.load_deduction` and pass additional weighted axioms when running it.
+
+### Fixed
+
+- **Indexed type aliases.** Transparent aliases substitute natural-number and other index arguments inside their bodies, including tensor extents.
+
 ## [0.74.0] - 2026-12-03
 
 ### Added
