@@ -373,6 +373,39 @@ def test_document_symbols_nest_calls_locals_and_handler_clauses() -> None:
     ]
 
 
+def test_inline_deduction_guard_is_a_semantic_keyword(tmp_path: Path) -> None:
+    source = """deduction signature Core
+    atoms item, distinct
+    rule different : item(X), item(Y) |- distinct(X, Y) when X != Y
+define when(value : Bool) : Bool !{} =
+    return value
+"""
+    uri = (tmp_path / "guard.qvr").as_uri()
+    server = build_server()
+    diagnostics = []
+    server.text_document_publish_diagnostics = diagnostics.append  # type: ignore[method-assign]
+    features = server.protocol.fm.features
+    features[lsp.TEXT_DOCUMENT_DID_OPEN](
+        lsp.DidOpenTextDocumentParams(
+            text_document=lsp.TextDocumentItem(
+                uri=uri, language_id="qvr", version=1, text=source
+            )
+        )
+    )
+    assert diagnostics[-1].diagnostics == []
+    tokens = features[lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL](
+        lsp.SemanticTokensParams(text_document=lsp.TextDocumentIdentifier(uri=uri))
+    )
+    line, col = 0, 0
+    kinds = []
+    for by_line, by_col, width, kind, _ in batched(tokens.data, 5, strict=True):
+        line += by_line
+        col = by_col if by_line else col + by_col
+        if source.splitlines()[line][col : col + width] == "when":
+            kinds.append(SEMANTIC_TOKEN_TYPES[kind])
+    assert kinds == ["keyword", "function"]
+
+
 def test_reindexed_ccg_index_map_has_outline_hover_and_completion() -> None:
     path = (
         Path(__file__).resolve().parents[2]

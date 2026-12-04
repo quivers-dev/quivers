@@ -168,6 +168,7 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "v0.72.0",
         "v0.73.0",
         "v0.74.0",
+        "v0.75.0",
         "HEAD",
     )
     assert CHAIN[-len(recent_revisions) :] == recent_revisions
@@ -192,13 +193,17 @@ def test_release_hop_checks_and_preserves_untouched_released_source() -> None:
         migrate(b"\x00\x00\x00")
 
 
-def test_v074_identity_hops_use_the_frozen_release_assets() -> None:
+def test_v075_additive_grammar_migration_uses_frozen_release_assets() -> None:
     source = b"import std.semiring\r\ndeduction signature Core\r\n    atoms S\r\n"
     assert _manifest.snapshot_for("v0.73.0") == "v0.73.0"
     assert _manifest.snapshot_for("v0.74.0") == "v0.73.0"
-    assert commit_id("v0.73.0") == commit_id("v0.74.0") == commit_id("HEAD")
-    assert _grammar.grammar_identity("v0.74.0") == _grammar.grammar_identity("HEAD")
-    assert {("v0.73.0", "v0.74.0"), ("v0.74.0", "HEAD")} <= IDENTITY_PAIRS
+    assert commit_id("v0.73.0") == commit_id("v0.74.0")
+    assert commit_id("v0.74.0") != commit_id("v0.75.0") == commit_id("HEAD")
+    assert _manifest.snapshot_for("v0.75.0") == "v0.75.0"
+    assert _grammar.grammar_identity("v0.75.0") == _grammar.grammar_identity("HEAD")
+    assert {("v0.73.0", "v0.74.0"), ("v0.75.0", "HEAD")} <= IDENTITY_PAIRS
+    assert ("v0.74.0", "v0.75.0") not in IDENTITY_PAIRS
+    assert compose_migration("v0.74.0", "v0.75.0")(source) == source
     assert compose_migration("v0.73.0", "v0.74.0")(source) == source
     migrate = compose_migration("v0.73.0", "HEAD")
     assert migrate(source) == source

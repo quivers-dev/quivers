@@ -57,6 +57,17 @@ def test_textmate_module_inclusion_scopes_keywords_and_module_names() -> None:
         assert blocks["captures"][group]["name"] == "entity.name.namespace.qvr"
 
 
+def test_textmate_deduction_guard_is_contextual() -> None:
+    guard = _repository()["deduction-guard"]
+    match = re.compile(guard["match"])
+    result = match.match(
+        "    rule different : item(X), item(Y) |- distinct(X,Y) when X != Y"
+    )
+    assert result is not None and result.groups() == ("when",)
+    assert match.match("    rule name : X |- when #[learnable]") is None
+    assert match.match("define when(value : Bool) : Bool !{} =") is None
+
+
 def test_textmate_effect_law_keyword_is_contextual() -> None:
     declaration = re.compile(_repository()["effect-law-declaration"]["match"])
     law = declaration.match("effect_law read_after_write [instance=cell]")
