@@ -1409,9 +1409,10 @@ class _PatternElaboration:
                 dict(static_bindings or {}),
                 subject="let",
             )
-        first = self._lower_computation(
-            authored.first, scope, context, (*path, "first"), static_bindings
-        )
+        with self._expect_result(None):
+            first = self._lower_computation(
+                authored.first, scope, context, (*path, "first"), static_bindings
+            )
         try:
             inferred = infer_computation(first, self.registry, context)
         except (KernelError, TypeError, ValueError, dx.ValidationError) as error:

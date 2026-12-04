@@ -6268,14 +6268,20 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                         name, signature.parameters[position], state, extents
                     )
                 self._declare_parameter(name, type_, "data", scope, state, step)
-        if (
-            signature is not None
-            and signature.telescope
-            and not step.call.static_arguments
-        ):
-            call = self._call_with_inferred_extents(step, signature, scope, path)
-        else:
+        try:
             call = self._lower_call(step.call, (), scope.context(), path, None)
+        except QiecDiagnosticError:
+            if not (
+                signature is not None
+                and signature.telescope
+                and not step.call.static_arguments
+                and all(
+                    isinstance(binder, IndexBinder) and binder.sort == NAT
+                    for binder in signature.telescope
+                )
+            ):
+                raise
+            call = self._call_with_inferred_extents(step, signature, scope, path)
         try:
             call_type = infer_computation(call, self.registry, scope.context())
         except (KernelError, TypeError, ValueError, dx.ValidationError) as error:

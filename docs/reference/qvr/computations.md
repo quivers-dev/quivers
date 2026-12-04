@@ -109,6 +109,13 @@ describes how callers pass the resulting policy to a planner.
 
 ## Calls and row propagation
 
+A named call can omit its static arguments when the argument types or the expected result type
+determine them. For instance, `identity(7)` fixes `A` to `Int`, and `zeros()` checks at
+`Real[Fin 3]` when the surrounding return type fixes the extent. Effect requests use their
+argument types and expected answer in the same way. A parameterized handler also uses its
+instance type and expected handled result. Write explicit static arguments when these
+constraints leave a binder open.
+
 The *residual row* of a computation is the effect row left after its own
 [handlers](effects-and-handlers.md#handler-declarations) have run. A caller's row must include the
 callee's residual row after the static arguments are substituted. If a helper may request
@@ -132,8 +139,8 @@ computation may make, and the body determines how many it makes and in what orde
 A named computation can take other calls as direct operands. Each operand is evaluated once,
 from left to right, and the results are passed to the outer computation in that order. The
 caller must account for the residual rows of the operand calls as well as the outer call.
-An operand call must have no static arguments. Bind an explicitly instantiated call with
-`<-` before passing its result to an operation. Calls inside a pure operator or collection
+Operand calls can infer static arguments from their own operands and the outer parameter type.
+Bind a call with `<-` when its static arguments need spelling out. Calls inside a pure operator or collection
 expression still use the rules for [values](#built-in-values-and-distributions).
 
 <!-- compile: qiec -->

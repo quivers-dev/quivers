@@ -100,6 +100,21 @@ restriction to names and numeric literals as explicit static actuals;
 this addition extends checked index expressions, without changing that
 call grammar or converting indices into runtime values.
 
+## Transparent type aliases
+
+A family declared with `= TYPE` expands to its body wherever it is used. Bracket parameters
+can name types and static indices, including natural-number sizes in tensor axes.
+
+<!-- compile: qiec -->
+```qvr
+family BatchedSquare[b : Nat, w : Nat] : Type = Real[Fin b, Fin w, Fin w]
+
+define keep_square[b : Nat, w : Nat](x : BatchedSquare[b, w]) : BatchedSquare[b, w] !{} =
+    return x
+```
+
+Export an alias to make the abbreviation available to importing modules.
+
 ## Family declarations
 
 `Vec[A](n)` is a list of elements of type `A` whose type also records its length `n`. `Nil` has

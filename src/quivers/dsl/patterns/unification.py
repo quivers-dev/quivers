@@ -16,7 +16,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from quivers.qiec.kinds import EffectBinder, IndexBinder, Telescope, TypeBinder
-from quivers.qiec.substitution import StaticSubstitution, substitute_static
+from quivers.qiec.substitution import (
+    StaticSubstitution,
+    instantiate_telescope,
+    substitute_static,
+)
 from quivers.qiec.types import (
     EffectRef,
     EffectVariable,
@@ -39,6 +43,31 @@ META = "?"
 
 type Solution = dict[str, StaticArgument]
 """Metavariable names and the static terms they are solved to."""
+
+
+class StaticInference:
+    """An application of a telescope whose static arguments are inferred."""
+
+    def __init__(self, telescope: Telescope) -> None:
+        self.arguments = metavariables(telescope, "argument.")
+        self.substitution = instantiate_telescope(telescope, self.arguments)
+        self.solution: Solution = {}
+
+    def instantiate(self, term: StaticArgument) -> StaticArgument:
+        """Freshen formal binders and apply solutions known so far."""
+        return apply(substitute_static(term, self.substitution), self.solution)
+
+    def constrain(self, formal: StaticArgument, actual: StaticArgument) -> bool:
+        """Learn from one equation, retaining the current solution on failure."""
+        previous = self.solution.copy()
+        if unify(formal, actual, self.solution):
+            return True
+        self.solution = previous
+        return False
+
+    def resolved(self) -> tuple[StaticArgument, ...]:
+        """Return the arguments, including any still-unsolved metavariables."""
+        return tuple(apply(argument, self.solution) for argument in self.arguments)
 
 
 def metavariables(telescope: Telescope, prefix: str) -> tuple[StaticArgument, ...]:
@@ -294,6 +323,7 @@ def _unify_shift(
 __all__ = [
     "META",
     "Solution",
+    "StaticInference",
     "apply",
     "metavariables",
     "unify",
