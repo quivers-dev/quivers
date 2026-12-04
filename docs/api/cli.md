@@ -309,29 +309,27 @@ Sizes take a `K`, `M`, or `G` suffix (powers of 1024) and ages an `s`, `m`, `h`,
 
 ## `qvr experiment`
 
-Run, hash, check, and export the [experiments](../reference/qvr/experiments.md) a module declares.
-Each action takes `FILE:NAME` (a `.qvr` or `.qvr.md` file, or a dotted module path below
-`--root`), where `:NAME` may be left out when the module declares one experiment. The command exits
-with 0 on success and 1 when anything is refused or a check fails; a refusal names its code and
-its clause's line and column (`error[experiment-data-pin]: model.qvr:13:4: ...`).
+Run, hash, check, export, and lock the [experiments](../reference/qvr/experiments.md) a module
+declares. Each action takes `FILE:NAME` (a `.qvr` or `.qvr.md` file, or a dotted module path below
+`--root`). Omit `:NAME` when the module declares one experiment. The command exits with 0 on
+success and 1 on failure. A diagnostic includes its location and code when available.
 
-Actions:
+- `run TARGET [--rerun] [--json] [--export DIR]` runs or loads each point from the project's
+  cache. Use `--rerun` to compute every point, and `--export DIR` to write a Workflow Run RO-Crate.
+- `hash TARGET [--json]` prints the experiment's hash, its program's content hash, and each
+  point's hash. [`plan_experiment`][quivers.experiments.plan.plan_experiment]
+- `check TARGET [--json] [--write-reference PATH]` compares the runs with the reference within
+  the declared tolerances. Use `--write-reference` to store the current results and update the
+  lockfile when the declaration names that file without an inline pin.
+  [`check_experiment`][quivers.experiments.check.check_experiment]
+- `export TARGET --to DIR` writes a Workflow Run RO-Crate with a W3C PROV account of each run.
+  [`write_crate`][quivers.experiments.provenance.write_crate]
+- `lock TARGET [--update]` records data and reference digests in `qvr.experiments.lock`.
+  Use `--update` to accept deliberate changes to existing entries.
+- `list FILE` lists the experiments a module declares with their entries and methods.
 
-- `run TARGET [--rerun] [--json] [--export DIR]`: run every point of the experiment and store each
-  record under its hash in the project's cache (namespace `experiment`); a point whose record is
-  stored is read, not run, unless `--rerun` is given. `--export DIR` also writes a Workflow Run
-  RO-Crate of the runs.
-- `hash TARGET [--json]`: print the experiment's hash, its program's content hash, and each point's
-  hash, without running anything
-  ([`plan_experiment`][quivers.experiments.plan.plan_experiment]).
-- `check TARGET [--json] [--write-reference PATH]`: compare the runs with the experiment's pinned
-  reference within its pinned tolerances
-  ([`check_experiment`][quivers.experiments.check.check_experiment]); with `--write-reference`,
-  store the current results as the reference file `PATH` and print the `reference` clause that pins
-  it.
-- `export TARGET --to DIR`: write a Workflow Run RO-Crate with a W3C PROV account of each run
-  ([`write_crate`][quivers.experiments.provenance.write_crate]).
-- `list FILE`: list the experiments a module declares with their entries and methods.
+Pass `--locked` to `run`, `hash`, `check`, or `export` to require a pin for every declared
+input. Existing inline pins and generated pins both satisfy this requirement.
 
 ## `qvr weave DOCUMENTS...`
 
