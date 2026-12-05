@@ -379,3 +379,26 @@ export first
         for item in _qiec_local_completion_items(document, "", line=3, col=use)
     }
     assert items["w"].detail == "w : Real[Fin Row]"
+
+
+def test_experiment_prepare_name_resolves_to_its_computation() -> None:
+    source = """define make_input(a : Real) : {x : Real} !{} =
+    return {x = a}
+
+export define echo(x : Real) : Real !{} =
+    return x
+
+experiment trial
+    program echo
+    fix a = 2.0
+    prepare make_input(a)
+    infer sample
+    seed 1
+"""
+    document = DocumentState(uri="file:///tmp/preparation.qvr")
+    document.update(source=source, version=1)
+    assert document.diagnostics == []
+    assert document.name_at_position(9, 14) == "make_input"
+    decl = document.find_decl("make_input", line=9, col=14)
+    assert getattr(decl, "line") == 1
+    assert (9, 12) in _reference_positions(document, "make_input", line=9, col=14)

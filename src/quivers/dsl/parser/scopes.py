@@ -208,6 +208,7 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         # A fixed value is a literal; `true` and `false` lex as identifiers.
         ("experiment_fix", "value"),
         ("experiment_sweep", "name"),
+        ("experiment_prepare", "arguments"),
         ("experiment_infer", "method"),
         # A typed hole's name names the hole, not anything in scope.
         ("let_hole", "name"),
@@ -348,6 +349,7 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("argument_variable", "annotation"),
         ("hole_decl", "signature"),
         ("experiment_program", "entry"),
+        ("experiment_prepare", "entry"),
         ("experiment_handle", "instance"),
         ("share_decl", "site"),
         ("share_decl", "target"),

@@ -193,6 +193,27 @@ class ExperimentHandler(dx.Model):
     col: int = 0
 
 
+class ExperimentPreparation(dx.Model):
+    """A checked computation that returns new named experiment inputs.
+
+    Parameters
+    ----------
+    entry
+        The computation's name, resolved in its declaring module.
+    arguments
+        The existing experiment bindings passed to the computation, in order.
+    line
+        The 1-based source line.
+    col
+        The 0-based source column.
+    """
+
+    entry: str
+    arguments: tuple[str, ...]
+    line: int
+    col: int
+
+
 class ExperimentDecl(dx.Model):
     """An ``experiment`` declaration.
 
@@ -216,6 +237,8 @@ class ExperimentDecl(dx.Model):
     sweeps
         Its sweeps, in source order; the experiment is the family of runs
         indexed by their product.
+    preparation
+        Its preparation computations, in dependency order.
     reference
         The stored reference results ``qvr experiment check`` compares
         against, or None.
@@ -241,6 +264,7 @@ class ExperimentDecl(dx.Model):
     data: tuple[ExperimentData, ...] = ()
     fixed: tuple[ExperimentValue, ...] = ()
     sweeps: tuple[ExperimentSweep, ...] = ()
+    preparation: tuple[ExperimentPreparation, ...] = ()
     reference: ExperimentReference | None = None
     tolerances: tuple[ExperimentValue, ...] = ()
     links: tuple[ExperimentLink, ...] = ()
@@ -257,6 +281,7 @@ __all__ = [
     "ExperimentHandler",
     "ExperimentInfer",
     "ExperimentLink",
+    "ExperimentPreparation",
     "ExperimentReference",
     "ExperimentSweep",
     "ExperimentValue",

@@ -1636,6 +1636,7 @@ module.exports = grammar({
       $.experiment_infer,
       $.experiment_seed,
       $.experiment_sweep,
+      $.experiment_prepare,
       $.experiment_reference,
       $.experiment_tolerance,
       $.experiment_handle,
@@ -1679,6 +1680,13 @@ module.exports = grammar({
       field('name', $.identifier),
       'in',
       field('values', $.option_list),
+      $._newline,
+    ),
+
+    experiment_prepare: $ => seq(
+      'prepare',
+      field('entry', $.identifier),
+      parenthesizedList($, field('arguments', $.identifier)),
       $._newline,
     ),
 
