@@ -317,3 +317,29 @@ def test_operator_classification() -> None:
     )
     operators = {p[1] for p in pairs if p[0] == "operator"}
     assert "->" in operators
+
+
+def test_prepare_is_highlighted_only_at_the_experiment_clause_head() -> None:
+    source = """define prepare(raw : Real) : {x : Real} !{} =
+    return {x = raw}
+
+export define value(x : Real) : Real !{} =
+    return x
+
+experiment trial
+    program value
+    fix raw = 2.0
+    prepare prepare(raw)
+    infer sample
+    seed 1
+"""
+    assert [span.token for span in tokenize(source) if span.text == "prepare"] == [
+        "function",
+        "keyword",
+        "function",
+    ]
+    assert [
+        token
+        for _, token, text in QvrLexer().get_tokens_unprocessed(source)
+        if text == "prepare"
+    ] == [Name.Function, Keyword, Name.Function]

@@ -2,6 +2,17 @@
 
 Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Experiment preparation.** A `prepare` clause binds the fields of a checked computation's result to experiment inputs. Sweep points reuse preparation artifacts when their dependencies agree.
+- **Layers snapshots.** The optional Lairs adapter validates records from a pinned repository revision or a portable snapshot against a versioned lexicon tree.
+
+### Fixed
+
+- **Lexical chart compilation.** The checked chart joins each lexical match before checking the next entry. Large lexicons compile without duplicating the remaining entries at each branch.
+
 ## [0.75.0] - 2026-12-04
 
 ### Added

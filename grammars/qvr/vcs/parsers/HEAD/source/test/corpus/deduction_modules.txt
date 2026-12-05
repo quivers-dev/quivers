@@ -351,3 +351,41 @@ define plain(module D : Deduction, i : D.Item) : Int !{} =
     (qiec_return_computation
       (let_literal
         (integer)))))
+
+================================================================================
+Inline deduction rule guard
+================================================================================
+
+deduction signature Core deriving (Eq)
+    atoms item
+    rule distinct : item(X), item(Y) |- item(Y) when X != Y
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_signature_decl
+    (identifier)
+    (deriving_clause
+      (deriving_class
+        (identifier)))
+    (deduction_atoms
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (let_binop
+        (let_var
+          (identifier))
+        (let_var
+          (identifier))))))

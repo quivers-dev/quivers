@@ -72,6 +72,7 @@ from quivers.experiments.methods import (
     experiment_method,
     experiment_methods,
 )
+from quivers.experiments.preparation import PlannedPreparation, plan_preparation
 from quivers.incremental.fits import program_source_digest
 from quivers.modeling.model import Model
 from quivers.modeling.source import ProgramSource
@@ -240,6 +241,8 @@ class ExperimentPlan(ValueModel):
     handlers : tuple[str, ...]
         The handlers installed, as ``instance with handler``, outermost
         first.
+    preparation : tuple[PlannedPreparation, ...]
+        The checked computation stages that bind prepared program inputs.
     module : QiecModule
         The checked module the entry runs in.
     model : Model | None
@@ -268,6 +271,7 @@ class ExperimentPlan(ValueModel):
     module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     model: Model | None = dx.field(default=None, opaque=True, extras=OPAQUE_BY_IDENTITY)
     locked: bool = False
+    preparation: tuple[PlannedPreparation, ...] = ()
 
     def option_values(self) -> dict[str, OptionValue]:
         """The method's options as values.
@@ -886,13 +890,38 @@ def plan_experiment(
             if point.kind == "program"
             else "parameter of the computation"
         )
-    named: dict[str, tuple[int, int]] = {}
-    for item_name, line, column in (
+    initial = (
         *((item.name, item.line, item.col) for item in experiment.data),
         *((item.name, item.line, item.col) for item in experiment.fixed),
         *((item.name, item.line, item.col) for item in experiment.sweeps),
-    ):
-        if item_name not in accepted:
+    )
+    parameter_types = {}
+    if experiment.preparation:
+        if point.kind == "program":
+            parameters = next(
+                entry for entry in module.entries if entry.name == entry_name
+            )
+        else:
+            parameters = next(
+                computation
+                for computation in module.computations
+                if computation.name == entry_name
+            )
+        parameter_types = {
+            parameter.name: parameter.type for parameter in parameters.parameters
+        }
+    stages = plan_preparation(
+        module,
+        file,
+        experiment.preparation,
+        {item_name for item_name, _, _ in initial},
+        parameter_types,
+    )
+    preparation_inputs = {name for stage in stages for name in stage.source.arguments}
+    prepared_fields = {name for stage in stages for name in stage.fields}
+    named: dict[str, tuple[int, int]] = {}
+    for item_name, line, column in initial:
+        if item_name not in accepted and item_name not in preparation_inputs:
             raise ExperimentError(
                 "experiment-name",
                 f"{item_name} is not a {kind_label} {experiment.program}; it "
@@ -911,7 +940,11 @@ def plan_experiment(
             )
         named[item_name] = (line, column)
     if point.kind == "computation":
-        missing = [p.name for p in point.parameters if p.name not in named]
+        missing = [
+            p.name
+            for p in point.parameters
+            if p.name not in named and p.name not in prepared_fields
+        ]
         if missing:
             raise ExperimentError(
                 "experiment-name",
@@ -962,6 +995,17 @@ def plan_experiment(
             )
             .hash
         )
+    run_entry_hash = (
+        tagged_digest(
+            "experiment-prepared-entry",
+            [
+                entry_hash,
+                [[stage.digest, list(stage.source.arguments)] for stage in stages],
+            ],
+        )
+        if stages
+        else entry_hash
+    )
     fixed = tuple(
         PointValue(name=item.name, value=item.value) for item in experiment.fixed
     )
@@ -978,7 +1022,7 @@ def plan_experiment(
                 sweep=swept,
                 hash=point_hash(
                     kind=method.kind,
-                    entry_hash=entry_hash,
+                    entry_hash=run_entry_hash,
                     data=data,
                     values=(*fixed, *swept),
                     method=method.name,
@@ -1012,6 +1056,7 @@ def plan_experiment(
         module=module,
         model=model,
         locked=locked,
+        preparation=stages,
     )
 
 

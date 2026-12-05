@@ -5084,6 +5084,10 @@
             "named": true
           },
           {
+            "type": "experiment_prepare",
+            "named": true
+          },
+          {
             "type": "experiment_program",
             "named": true
           },
@@ -5219,6 +5223,32 @@
         "types": [
           {
             "type": "option_entry",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "experiment_prepare",
+    "named": true,
+    "fields": {
+      "arguments": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "entry": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -24070,6 +24100,10 @@
   },
   {
     "type": "perform",
+    "named": false
+  },
+  {
+    "type": "prepare",
     "named": false
   },
   {

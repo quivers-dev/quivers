@@ -19,6 +19,7 @@ from quivers.dsl.ast_nodes.experiments import (
     ExperimentHandler,
     ExperimentInfer,
     ExperimentLink,
+    ExperimentPreparation,
     ExperimentReference,
     ExperimentSweep,
     ExperimentValue,
@@ -208,6 +209,7 @@ def walk_experiment_decl(t: _Tree, vid: str) -> ExperimentDecl:
     data: list[ExperimentData] = []
     fixed: list[ExperimentValue] = []
     sweeps: list[ExperimentSweep] = []
+    preparation: list[ExperimentPreparation] = []
     tolerances: list[ExperimentValue] = []
     links: list[ExperimentLink] = []
     handlers: list[ExperimentHandler] = []
@@ -267,6 +269,17 @@ def walk_experiment_decl(t: _Tree, vid: str) -> ExperimentDecl:
                     col=clause_col,
                 )
             )
+        elif kind == "experiment_prepare":
+            preparation.append(
+                ExperimentPreparation(
+                    entry=_field_text(t, clause, "entry"),
+                    arguments=tuple(
+                        _raw(t, item) for item in t.fields(clause, "arguments")
+                    ),
+                    line=clause_line,
+                    col=clause_col,
+                )
+            )
         elif kind == "experiment_reference":
             reference = ExperimentReference(
                 path=string_content(_raw(t, _required_field(t, clause, "path"))),
@@ -312,6 +325,7 @@ def walk_experiment_decl(t: _Tree, vid: str) -> ExperimentDecl:
         data=tuple(data),
         fixed=tuple(fixed),
         sweeps=tuple(sweeps),
+        preparation=tuple(preparation),
         reference=reference,
         tolerances=tuple(tolerances),
         links=tuple(links),

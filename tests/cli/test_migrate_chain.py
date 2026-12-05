@@ -198,10 +198,11 @@ def test_v075_additive_grammar_migration_uses_frozen_release_assets() -> None:
     assert _manifest.snapshot_for("v0.73.0") == "v0.73.0"
     assert _manifest.snapshot_for("v0.74.0") == "v0.73.0"
     assert commit_id("v0.73.0") == commit_id("v0.74.0")
-    assert commit_id("v0.74.0") != commit_id("v0.75.0") == commit_id("HEAD")
+    assert commit_id("v0.74.0") != commit_id("v0.75.0") != commit_id("HEAD")
     assert _manifest.snapshot_for("v0.75.0") == "v0.75.0"
-    assert _grammar.grammar_identity("v0.75.0") == _grammar.grammar_identity("HEAD")
-    assert {("v0.73.0", "v0.74.0"), ("v0.75.0", "HEAD")} <= IDENTITY_PAIRS
+    assert _grammar.grammar_identity("v0.75.0") != _grammar.grammar_identity("HEAD")
+    assert ("v0.73.0", "v0.74.0") in IDENTITY_PAIRS
+    assert ("v0.75.0", "HEAD") not in IDENTITY_PAIRS
     assert ("v0.74.0", "v0.75.0") not in IDENTITY_PAIRS
     assert compose_migration("v0.74.0", "v0.75.0")(source) == source
     assert compose_migration("v0.73.0", "v0.74.0")(source) == source
@@ -987,3 +988,11 @@ def test_compiled_parsers_are_cached_per_architecture(
     assert paths[0].parent.name.endswith("-arm64")
     assert paths[1].parent.name.endswith("-x86_64")
     assert len(built) == 2
+
+
+def test_prepare_remains_an_identifier_in_released_source() -> None:
+    from quivers.cli.migrations.v0_75_0_to_v0_76_0 import FEATURES
+
+    (feature,) = FEATURES
+    (probe,) = feature.probes
+    assert compose_migration("v0.75.0", "HEAD")(probe.source) == probe.source

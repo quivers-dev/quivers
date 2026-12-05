@@ -12,7 +12,7 @@ inputs:
     default: "0.13.10"
   extras:
     description: Extras of the package to install, separated by commas.
-    default: data,dev,diagnostics,docs,formulas,lsp,repl,targets
+    default: data,dev,diagnostics,docs,formulas,layers,lsp,repl,targets
   dependencies:
     description: >-
       `locked` installs the versions of uv.lock; `newest` the newest versions

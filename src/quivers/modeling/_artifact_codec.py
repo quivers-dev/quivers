@@ -306,6 +306,34 @@ class _Codec:
             key = str(len(self.tensors))
             self.tensors[key] = value.detach().clone()
             return {"kind": "tensor", "key": key, "requires_grad": value.requires_grad}
+        from quivers.qiec.evaluator import (
+            RuntimeConstructor,
+            RuntimeRecord,
+            RuntimeVariant,
+        )
+
+        if isinstance(value, RuntimeRecord):
+            return {
+                "kind": "qiec_record",
+                "labels": list(value.labels),
+                "values": self.encode(value.values),
+            }
+        if isinstance(value, RuntimeVariant):
+            return {
+                "kind": "qiec_variant",
+                "label": value.label,
+                "payload": self.encode(value.payload),
+            }
+        if isinstance(value, RuntimeConstructor):
+            from quivers.qiec.serialization import to_data
+
+            return {
+                "kind": "qiec_constructor",
+                "signature": to_data(
+                    (value.constructor, value.static_arguments, value.result_type)
+                ),
+                "fields": self.encode(value.fields),
+            }
         if type(value).__module__.split(".")[0] == "numpy":
             import numpy as np
 
@@ -449,6 +477,41 @@ class _Codec:
             return float.fromhex(node["value"])
         if kind == "tensor":
             return self.tensors[node["key"]].requires_grad_(node["requires_grad"])
+        if kind in ("qiec_record", "qiec_variant", "qiec_constructor"):
+            from quivers.qiec.evaluator import (
+                RuntimeConstructor,
+                RuntimeRecord,
+                RuntimeVariant,
+            )
+            from quivers.qiec.identifiers import ConstructorId
+            from quivers.qiec.serialization import from_data
+            from quivers.qiec.types import TypeApplication
+
+            if kind == "qiec_record":
+                return RuntimeRecord(
+                    labels=tuple(node["labels"]),
+                    values=self.decode(node["values"], context),
+                )
+            if kind == "qiec_variant":
+                return RuntimeVariant(
+                    label=node["label"], payload=self.decode(node["payload"], context)
+                )
+            signature = from_data(node["signature"])
+            if not isinstance(signature, tuple) or len(signature) != 3:
+                raise ValueError("invalid QIEC constructor signature")
+            constructor, static_arguments, result_type = signature
+            if not (
+                isinstance(constructor, ConstructorId)
+                and isinstance(static_arguments, tuple)
+                and isinstance(result_type, TypeApplication)
+            ):
+                raise ValueError("invalid QIEC constructor signature")
+            return RuntimeConstructor(
+                constructor=constructor,
+                static_arguments=static_arguments,
+                fields=self.decode(node["fields"], context),
+                result_type=result_type,
+            )
         if kind in ("numpy_scalar", "numpy_array"):
             import numpy as np
 

@@ -1,0 +1,289 @@
+"""Check experiment preparation, binding, and independent cache keys."""
+
+from pathlib import Path
+
+import pytest
+
+from quivers.dsl.emit import module_to_source
+from quivers.dsl.parser import parse
+from quivers.experiments import ExperimentError, plan_experiment, run_experiment
+
+from tests.experiments._support import at, store_of
+
+
+SOURCE = """define measure(raw : Real) : {weight : Real} !{} =
+    return {weight = raw * 2.0}
+
+define inputs(weight : Real, include_weight : Bool) : {predictor : Real} !{} =
+    return {predictor = select(include_weight, weight, 0.0)}
+
+export define estimate(predictor : Real) : Real !{} =
+    return predictor + 1.0
+
+experiment compare
+    program estimate
+    data raw <- "source.json"
+    sweep include_weight in [true, false]
+    prepare measure(raw)
+    prepare inputs(weight, include_weight)
+    infer sample
+    seed 1
+"""
+
+
+def _write(directory: Path, source: str = SOURCE) -> Path:
+    (directory / "source.json").write_text("4.0\n")
+    file = directory / "main.qvr"
+    file.write_text(source)
+    return file
+
+
+def test_a_fixed_stage_is_shared_across_sweep_points_and_runs(tmp_path: Path) -> None:
+    file = _write(tmp_path)
+    store = store_of(tmp_path)
+    original = plan_experiment(file)
+    first, second = run_experiment(original, store=store)
+    assert [
+        at(run.record, "outputs", "result", "value") for run in (first, second)
+    ] == [
+        9.0,
+        1.0,
+    ]
+    assert at(first.record, "log", 0).endswith(": computed")
+    assert at(second.record, "log", 0).endswith(": reused")
+    assert at(second.record, "log", 1).endswith(": computed")
+    file.write_text(SOURCE.replace("seed 1", "seed 2"))
+    changed = plan_experiment(file)
+    assert changed.hash != original.hash
+    runs = run_experiment(changed, store=store)
+    assert all(
+        not run.hit and at(run.record, "log", 0).endswith(": reused") for run in runs
+    )
+
+
+def test_a_changed_input_pin_and_preparation_change_the_run_identity(
+    tmp_path: Path,
+) -> None:
+    file = _write(tmp_path)
+    store = store_of(tmp_path)
+    original = plan_experiment(file)
+    run_experiment(original, store=store)
+    (tmp_path / "source.json").write_text(" 4.0\n")
+    changed = plan_experiment(file)
+    assert changed.hash != original.hash
+    run, _ = run_experiment(changed, store=store)
+    assert at(run.record, "log", 0).endswith(": computed")
+    file.write_text(SOURCE.replace("raw * 2.0", "raw * 3.0"))
+    edited = plan_experiment(file)
+    assert edited.hash != changed.hash
+    run, _ = run_experiment(edited, store=store)
+    assert at(run.record, "outputs", "result", "value") == 13.0
+
+
+@pytest.mark.parametrize(
+    ("source", "diagnostic"),
+    [
+        (
+            SOURCE.replace(
+                "estimate(predictor : Real)", "estimate(predictor : Bool)"
+            ).replace("return predictor + 1.0", "return select(predictor, 1.0, 0.0)"),
+            "the program expects Bool",
+        ),
+        (
+            SOURCE.replace(
+                "prepare inputs(weight, include_weight)", "prepare inputs(raw, missing)"
+            ),
+            "input 'missing' is unavailable",
+        ),
+        (
+            SOURCE.replace(
+                "prepare inputs(weight, include_weight)", "prepare inputs(weight)"
+            ),
+            "takes 2 preparation arguments",
+        ),
+        (
+            SOURCE.replace("data raw <-", "data predictor <-").replace(
+                "prepare measure(raw)", "prepare measure(predictor)"
+            ),
+            "would overwrite the binding 'predictor'",
+        ),
+        (
+            SOURCE.replace(
+                "prepare inputs(weight, include_weight)", "prepare estimate(weight)"
+            ),
+            "must return a closed record",
+        ),
+    ],
+)
+def test_preparation_binding_refusals(
+    tmp_path: Path, source: str, diagnostic: str
+) -> None:
+    with pytest.raises(ExperimentError, match=diagnostic) as refusal:
+        plan_experiment(_write(tmp_path, source))
+    assert refusal.value.code == "experiment-prepare"
+    assert refusal.value.line > 0
+
+
+def test_preparation_round_trips() -> None:
+    parsed = parse(SOURCE)
+    actual = parse(module_to_source(parsed)).experiments[0].preparation
+    assert [(step.entry, step.arguments) for step in actual] == [
+        ("measure", ("raw",)),
+        ("inputs", ("weight", "include_weight")),
+    ]
+
+
+def test_cached_stage_preserves_nominal_values_records_and_tensor_axes(
+    tmp_path: Path,
+) -> None:
+    source = """index Item = First | Second
+
+family Box : Type
+    constructor Boxed : {label : String, amount : Real} -> Box
+
+define package(raw : {label : String, amount : Real}) : {box : Box, weights : Real[Item]} !{} =
+    return {box = Boxed(raw), weights = for _ : Item. raw.amount}
+
+define measure(box : Box, weights : Real[Item], enabled : Bool) : {result : Real} !{} =
+    case box
+        Boxed(raw) =>
+            return {result = select(enabled, raw.amount + weights[First], 0.0)}
+
+export define estimate(result : Real) : Real !{} =
+    return result
+
+experiment compare
+    program estimate
+    data raw <- "source.json"
+    sweep enabled in [true, false]
+    prepare package(raw)
+    prepare measure(box, weights, enabled)
+    infer sample
+    seed 1
+"""
+    file = _write(tmp_path, source)
+    (tmp_path / "source.json").write_text('{"label": "a", "amount": 4.0}')
+    plan = plan_experiment(file)
+    first, second = run_experiment(plan, store=store_of(tmp_path))
+    assert at(first.record, "outputs", "result", "value") == 8.0
+    assert at(second.record, "outputs", "result", "value") == 0.0
+    assert at(first.record, "inputs", "preparation", 0, "reused") is False
+    assert at(second.record, "inputs", "preparation", 0, "reused") is True
+    assert at(first.record, "inputs", "preparation", 0, "key") == at(
+        second.record, "inputs", "preparation", 0, "key"
+    )
+
+
+def test_equal_size_named_axes_do_not_cross_preparation_stages(tmp_path: Path) -> None:
+    source = """index First = A | B
+index Second = A2 | B2
+
+define stage(x : Real) : {items : Real[First]} !{} =
+    return {items = for _ : First. x}
+
+export define finish(items : Real[Second]) : Real !{} =
+    return items[A2]
+
+experiment compare
+    program finish
+    fix x = 1.0
+    prepare stage(x)
+    infer sample
+    seed 1
+"""
+    with pytest.raises(
+        ExperimentError, match=r"prepared items has type.*First.*Second"
+    ):
+        plan_experiment(_write(tmp_path, source))
+
+
+def test_prepared_observations_match_direct_observations_in_nuts(
+    tmp_path: Path,
+) -> None:
+    file = _write(
+        tmp_path,
+        """object Obs : FinSet 3
+
+define center(raw : Real[Fin 3]) : {y : Real[Fin 3]} !{} =
+    return {y = for i : Fin 3. raw[i] - 1.0}
+
+export program regression : Obs -> Obs
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Obs <- Normal(loc=a, scale=0.5)
+    return a
+
+experiment prepared
+    program regression
+    data raw <- "source.json"
+    prepare center(raw)
+    infer nuts(warmup = 20, draws = 20, chains = 2)
+    seed 5
+
+experiment direct
+    program regression
+    fix y = [1.0, 2.0, 3.0]
+    infer nuts(warmup = 20, draws = 20, chains = 2)
+    seed 5
+""",
+    )
+    (tmp_path / "source.json").write_text("[2.0, 3.0, 4.0]")
+    (prepared,) = run_experiment(
+        plan_experiment(file, "prepared"), store=store_of(tmp_path / "prepared")
+    )
+    (direct,) = run_experiment(
+        plan_experiment(file, "direct"), store=store_of(tmp_path / "direct")
+    )
+    assert at(prepared.record, "outputs", "draws") == at(
+        direct.record, "outputs", "draws"
+    )
+
+
+def test_preparation_resolves_an_imported_computation(tmp_path: Path) -> None:
+    (tmp_path / "derive.qvr").write_text(
+        """export define scale(raw : Real) : {x : Real} !{} =
+    return {x = raw * 2.0}
+"""
+    )
+    file = _write(
+        tmp_path,
+        """import derive as D
+
+export define estimate(x : Real) : Real !{} =
+    return x
+
+experiment compare
+    program estimate
+    data raw <- "source.json"
+    prepare D.scale(raw)
+    infer sample
+    seed 1
+""",
+    )
+    (run,) = run_experiment(plan_experiment(file), store=store_of(tmp_path))
+    assert at(run.record, "outputs", "result", "value") == 8.0
+
+
+def test_preparation_refuses_an_unhandled_effect(tmp_path: Path) -> None:
+    file = _write(
+        tmp_path,
+        """effect Reader
+    value : Unit -> Real
+
+instance source : Reader
+
+define load_value() : {x : Real} !{source} =
+    let x <- perform source.value()
+    return {x = x}
+
+export define estimate(x : Real) : Real !{} =
+    return x
+
+experiment trial
+    program estimate
+    prepare load_value()
+    infer sample
+    seed 1
+""",
+    )
+    with pytest.raises(ExperimentError, match="closed empty effect row"):
+        plan_experiment(file)

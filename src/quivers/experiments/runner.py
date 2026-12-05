@@ -36,11 +36,12 @@ import torch
 from quivers import __version__
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.diagnostics.convergence import summary
-from quivers.experiments.data import read_pinned
+from quivers.experiments.data import data_reader_key, read_pinned
 from quivers.experiments.errors import ExperimentError
 from quivers.experiments._lockfile import update_command
 from quivers.experiments.methods import experiment_method
 from quivers.experiments.plan import ExperimentPlan, ExperimentPoint
+from quivers.experiments.preparation import PreparationRun, prepare_values
 from quivers.incremental.engine import engine_identity
 from quivers.incremental.fits import ExternalValue, FitCache
 from quivers.incremental.store import ArtifactStore
@@ -163,7 +164,7 @@ def read_data(plan: ExperimentPlan) -> dict[str, JsonValue]:
 
 def _run_outputs(
     plan: ExperimentPlan,
-    given: Mapping[str, JsonValue],
+    given: Mapping[str, HostValue],
     cache: FitCache,
 ) -> JsonValue:
     method = experiment_method(plan.method)
@@ -171,18 +172,15 @@ def _run_outputs(
         raise ExperimentError("experiment-method", f"{plan.method} is not a run method")
     settings = method.build_run(plan.option_values())
     point = entry_point(plan.module, plan.entry)
-    host = {
-        name: json_value(value) for name, value in given.items() if value is not None
-    }
     parameters = [parameter.name for parameter in point.parameters]
     arguments: tuple[HostValue, ...] = ()
     data: dict[str, HostValue] = {}
     sites: dict[str, HostValue] = {}
     if point.kind == "computation":
-        arguments = tuple(host[name] for name in parameters)
+        arguments = tuple(given[name] for name in parameters)
     else:
-        data = {name: value for name, value in host.items() if name in parameters}
-        sites = {name: value for name, value in host.items() if name not in parameters}
+        data = {name: value for name, value in given.items() if name in parameters}
+        sites = {name: value for name, value in given.items() if name not in parameters}
     cached = cache.run(
         plan.module,
         plan.entry,
@@ -198,7 +196,7 @@ def _run_outputs(
 
 def _fit_outputs(
     plan: ExperimentPlan,
-    given: Mapping[str, JsonValue],
+    given: Mapping[str, HostValue],
     cache: FitCache,
 ) -> JsonValue:
     method = experiment_method(plan.method)
@@ -206,9 +204,17 @@ def _fit_outputs(
         raise ExperimentError("experiment-method", f"{plan.method} is not a fit method")
     options = plan.option_values()
     fit_method = method.build_fit(options, plan.seed)
+    # File and literal reals enter inference at the default tensor dtype.
+    # Treat tensors computed in the reference machine's float64 domain
+    # the same way at this boundary.
     data = cast(
-        dict[str, ExternalValue],
-        {name: json_value(value) for name, value in given.items() if value is not None},
+        Mapping[str, ExternalValue],
+        {
+            name: value.to(torch.get_default_dtype())
+            if isinstance(value, torch.Tensor) and value.is_floating_point()
+            else value
+            for name, value in given.items()
+        },
     )
     fit = cache.fit(plan.model, data, method=fit_method, seed=plan.seed)
     if not isinstance(fit, ModelFit):
@@ -245,6 +251,7 @@ def _record(
     started: datetime,
     ended: datetime,
     log: list[str],
+    preparation: list[PreparationRun],
 ) -> JsonValue:
     base = Path(plan.file).resolve().parent
     return {
@@ -275,6 +282,25 @@ def _record(
                 for item in plan.data
             ],
             "values": _values(plan, point),
+            **(
+                {
+                    "preparation": [
+                        {
+                            "entry": run.entry,
+                            "key": run.key,
+                            "reused": run.reused,
+                            "computation": stage.digest,
+                            "arguments": list(stage.source.arguments),
+                            "outputs": list(stage.fields),
+                        }
+                        for stage, run in zip(
+                            plan.preparation, preparation, strict=True
+                        )
+                    ]
+                }
+                if preparation
+                else {}
+            ),
             "method": plan.method,
             "options": {item.name: json.loads(item.value) for item in plan.options},
             "seed": plan.seed,
@@ -382,6 +408,24 @@ def run_experiment(
     artifacts = _store(store, plan)
     identity = engine_identity() if engine is None else engine
     data = read_data(plan)
+    provenance = {
+        item.name: tagged_digest(
+            "experiment-data-input",
+            [data_reader_key(Path(item.path)), item.pin.algorithm, item.pin.digest],
+        )
+        for item in plan.data
+        if item.pin is not None
+    }
+    target_names = (
+        {parameter.name for parameter in plan.model.schema.entry.parameters}
+        if plan.model is not None
+        else None
+    )
+    if plan.preparation and target_names is None:
+        entry = entry_point(plan.module, plan.entry)
+        target_names = {parameter.name for parameter in entry.parameters} | set(
+            entry.sites
+        )
     cache = FitCache(artifacts, engine=identity)
     runs: list[PointRun] = []
     for point in plan.points:
@@ -392,10 +436,29 @@ def run_experiment(
                 PointRun(point=point, key=key, hit=True, record=json.loads(stored))
             )
             continue
-        given = {**data, **_values(plan, point)}
+        given = {
+            name: json_value(value)
+            for name, value in {**data, **_values(plan, point)}.items()
+            if value is not None or plan.preparation
+        }
         started = datetime.now(UTC)
         clock = time.perf_counter()
         before = len(cache.log)
+        preparation: list[PreparationRun] = []
+        if plan.preparation:
+            assert target_names is not None
+            prepared, preparation = prepare_values(
+                plan.module,
+                plan.file,
+                plan.preparation,
+                given,
+                provenance,
+                artifacts,
+                identity,
+            )
+            given = {
+                name: value for name, value in prepared.items() if name in target_names
+            }
         outputs = (
             _run_outputs(plan, given, cache)
             if plan.kind == "run"
@@ -403,11 +466,19 @@ def run_experiment(
         )
         ended = datetime.now(UTC)
         log = [
-            f"{event.kind} {event.key}: {'reused' if event.hit else 'computed'}"
-            for event in cache.log[before:]
+            *(
+                f"prepare {run.key}: {'reused' if run.reused else 'computed'}"
+                for run in preparation
+            ),
+            *(
+                f"{event.kind} {event.key}: {'reused' if event.hit else 'computed'}"
+                for event in cache.log[before:]
+            ),
         ]
         log.append(f"{plan.method} took {time.perf_counter() - clock:.3f} s")
-        record = _record(plan, point, identity, outputs, started, ended, log)
+        record = _record(
+            plan, point, identity, outputs, started, ended, log, preparation
+        )
         artifacts.put(
             RECORD_NAMESPACE,
             key,

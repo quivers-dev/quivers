@@ -34,7 +34,7 @@ from quivers.qiec.execution import (
 )
 from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
 from quivers.qiec.distributions import seed_reference_rng
-from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord, RuntimeVariant
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.numbers import NumberDomain, host_value
 from quivers.qiec.module import NamedComputation, QiecModule
@@ -60,6 +60,8 @@ type HostValue = (
     | str
     | torch.Tensor
     | RuntimeConstructor
+    | RuntimeRecord
+    | RuntimeVariant
     | tuple["HostValue", ...]
     | Mapping[str, "HostValue"]
 )

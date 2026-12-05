@@ -30,6 +30,7 @@ from quivers.qiec.canonical import tensor_type
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.identifiers import ConstructorId, FamilyId, StaticScopeId
 from quivers.qiec.terms import (
+    Bind,
     Case,
     CaseBranch,
     CaseMotive,
@@ -168,68 +169,44 @@ class _Chart:
         c = self.c
         token = Gather(value=tokens, index=position, result_type=STRING)
 
-        def entries(index: int, current: Value) -> Computation:
-            """Add the entries from one index on that match the token.
-
-            Parameters
-            ----------
-            index : int
-                The entry tested here.
-            current : Value
-                The chart so far.
-
-            Returns
-            -------
-            Computation
-                The chart with the matching entries added, then the next
-                token read.
-            """
-            if index == len(self.s.entries):
-                return self.call(
-                    "chart_lexicon",
-                    c.primitive("add_int", position, self.integer(1)),
+        current = chart
+        entries = []
+        for index, entry in enumerate(self.s.entries):
+            added = c.entry_weight(
+                index,
+                entry,
+                lambda weight: self.call(
+                    "chart_add",
                     current,
-                    tokens,
-                )
-            entry = self.s.entries[index]
-
-            def added(weight: Value) -> Computation:
-                """Add the entry's span at its weight, then go on.
-
-                Parameters
-                ----------
-                weight : Value
-                    The entry's weight.
-
-                Returns
-                -------
-                Computation
-                    The rest of the reading.
-                """
-                return c.bind(
-                    "added",
-                    self.type,
-                    self.call(
-                        "chart_add",
-                        current,
-                        c.lexical_item(index, position),
-                        weight,
-                        self.integer(1),
-                    ),
-                    lambda next_: entries(index + 1, Var(local=next_)),
-                )
-
-            return If(
+                    c.lexical_item(index, position),
+                    weight,
+                    self.integer(1),
+                ),
+            )
+            branch = If(
                 condition=c.primitive(
                     "eq_string", token, LiteralValue(value=entry.word, type=STRING)
                 ),
-                then=c.entry_weight(index, entry, added),
-                otherwise=entries(index + 1, current),
+                then=added,
+                otherwise=Return(value=current),
             )
+            next_chart = Local(name=f"entry_{index}", type=self.type)
+            entries.append((next_chart, branch))
+            current = Var(local=next_chart)
 
+        read: Computation = self.call(
+            "chart_lexicon",
+            c.primitive("add_int", position, self.integer(1)),
+            current,
+            tokens,
+        )
+        # Join each test before trying the next entry. This keeps a single
+        # continuation for entries that match and entries that do not.
+        for binder, branch in reversed(entries):
+            read = Bind(binder=binder, first=branch, then=read)
         return If(
             condition=c.primitive("lt_int", position, self.length()),
-            then=entries(0, chart),
+            then=read,
             otherwise=Return(value=chart),
         )
 
