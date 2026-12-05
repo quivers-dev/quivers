@@ -4,16 +4,20 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.76.0] - 2026-12-05
+
 ### Added
 
 - **Experiment let bindings.** Use `let x = EXPR` for a value or `let x <- CALL` for a computation with an empty effect row. Sweep points reuse each binding when its inputs agree.
-- **Layers snapshots.** The optional Lairs adapter validates records from a pinned repository revision or a portable snapshot against a versioned lexicon tree.
+- **Layers snapshots.** Bind a pinned `.layers.json` file as `std.layers.Snapshot` in an experiment. Lairs validates the records against a versioned lexicon tree, and the input pin and schema contribute to the run identity.
 - **Weighted chart goals.** Pass typed extra facts to a lexical deduction and get goal items paired with their semiring weights. Declare item constructors explicitly when they occur only in the input.
-- **Conditioned relations.** Bind observed sequences to named tapes and query pair mass, conditional log probability, or expected edits. Live weights retain their gradients.
+- **Conditioned relations.** For a relation over enumerated character alphabets, bind observed words to their named tapes and query pair mass, conditional log probability, or expected edits in QVR. Live weights retain their gradients.
+- **Derived Layers records.** Validate and export annotation layers and alignments after a run, with source record identities and the producing run's provenance.
 
 ### Fixed
 
-- **Lexical chart compilation.** The checked chart joins each lexical match before checking the next entry. Large lexicons compile without duplicating the remaining entries at each branch.
+- **Lexical chart compilation.** Large lexicons compile and hash without duplicating continuations or growing a linear stack.
+- **Experiment diagnostics.** The CLI reports checked type errors with their source locations.
 
 ## [0.75.0] - 2026-12-04
 
