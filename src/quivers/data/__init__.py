@@ -10,7 +10,9 @@ declarations + ``observations`` dict consumed by inference.
 
 The dataframe library is not a hard dependency. Users install pandas,
 polars, or any other Narwhals-supported backend; ``DatasetSchema``
-accepts whichever they hand in.
+accepts whichever they hand in. With the Layers extra, `project_layers`
+uses a checked QVR computation to derive typed rows and their provenance
+before building a `DatasetSchema`.
 """
 
 from quivers.data.encoding import (
@@ -18,12 +20,22 @@ from quivers.data.encoding import (
     MissingPolicy,
     encode_column,
 )
+from quivers.data.layers import (
+    LayersProjectionProvenance,
+    LayersRowProvenance,
+    ProjectedLayers,
+    project_layers,
+)
 from quivers.data.schema import DatasetSchema, compose
 
 __all__ = [
     "ColumnRole",
     "MissingPolicy",
     "DatasetSchema",
+    "LayersProjectionProvenance",
+    "LayersRowProvenance",
+    "ProjectedLayers",
     "compose",
     "encode_column",
+    "project_layers",
 ]

@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 import json
 from math import isfinite
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.module import QiecModule
@@ -18,6 +18,9 @@ from quivers.qiec.types import (
     STRING,
     TypeApplication,
 )
+
+if TYPE_CHECKING:
+    from quivers.experiments.layers import LayersSnapshot
 
 
 _LAYERS = "std.layers"
@@ -158,9 +161,17 @@ def decode_layers(data: bytes, digest: str, module: QiecModule) -> RuntimeConstr
     """Validate the pinned bytes with Lairs before exposing the original records."""
     from quivers.experiments.layers import LayersSnapshot
 
-    snapshot = LayersSnapshot.from_bytes(data, digest=digest)
+    return checked_snapshot_value(
+        LayersSnapshot.from_bytes(data, digest=digest), module
+    )
+
+
+def checked_snapshot_value(
+    snapshot: LayersSnapshot, module: QiecModule
+) -> RuntimeConstructor:
+    """Give a validated snapshot the nominal type of an imported `std.layers`."""
     values = _SnapshotValues(module)
-    body = json.loads(data, parse_float=_Decimal)
+    body = json.loads(snapshot.to_bytes(), parse_float=_Decimal)
     records = cast(dict[str, _WireValue], body["records"])
     revision = (
         values.build(_DATA, "None", values.option)

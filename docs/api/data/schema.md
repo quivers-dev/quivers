@@ -7,3 +7,12 @@ schema to align the model's finite index sets with the table's
 [category codes](../../guides/inference-foundations.md#host-data-per-row-covariates-and-index-arrays).
 
 ::: quivers.data.schema
+
+## Layers projections
+
+`project_layers` runs a checked computation on a pinned snapshot. The
+result contains Didactic rows and their source coordinates in projection
+order. Its `dataset_schema` method maps the rows to the existing model
+encoders. [Python example](../../guides/analysis-data-and-formulas.md#layers-snapshots-quiversdata)
+
+::: quivers.data.layers
