@@ -49,9 +49,10 @@ const PREC = {
   let_or: 1,
   let_and: 2,
   let_compare: 3,
-  let_add: 4,
-  let_mul: 5,
-  let_unary: 6,
+  let_compose: 4,
+  let_add: 5,
+  let_mul: 6,
+  let_unary: 7,
 };
 
 module.exports = grammar({
@@ -3988,7 +3989,7 @@ module.exports = grammar({
     // let-arithmetic
     // -----------------------------------------------------------------
 
-    _let_arith: $ => choice($.let_binop, $.let_unary, $._let_atom),
+    _let_arith: $ => choice($.let_binop, $.arrow_compose_expr, $.let_unary, $._let_atom),
 
     _let_atom: $ => choice(
       $.let_hole,
@@ -4167,6 +4168,12 @@ module.exports = grammar({
     let_unary: $ => prec(PREC.let_unary, seq(
       field('op', choice('-', 'not')),
       field('operand', $._let_atom),
+    )),
+
+    arrow_compose_expr: $ => prec.left(PREC.let_compose, seq(
+      field('left', $._let_arith),
+      field('op', choice('>>', '<<')),
+      field('right', $._let_arith),
     )),
 
     let_binop: $ => choice(
