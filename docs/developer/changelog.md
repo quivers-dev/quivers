@@ -8,6 +8,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 - **Experiment let bindings.** Use `let x = EXPR` for a value or `let x <- CALL` for a computation with an empty effect row. Sweep points reuse each binding when its inputs agree.
 - **Layers snapshots.** The optional Lairs adapter validates records from a pinned repository revision or a portable snapshot against a versioned lexicon tree.
+- **Weighted chart goals.** Pass typed extra facts to a lexical deduction and get goal items paired with their semiring weights. Declare item constructors explicitly when they occur only in the input.
+- **Conditioned relations.** Bind observed sequences to named tapes and query pair mass, conditional log probability, or expected edits. Live weights retain their gradients.
 
 ### Fixed
 

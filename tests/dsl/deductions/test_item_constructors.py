@@ -58,7 +58,5 @@ def test_constructors_of_distinct_origins_cannot_share_a_name() -> None:
         "deduction signature Right\n    extends Core",
         "deduction signature Right\n    constructor silence : Int -> Item",
     )
-    with pytest.raises(
-        CompileError, match=r"item constructor 'silence'.*Core.*Right"
-    ):
+    with pytest.raises(CompileError, match=r"item constructor 'silence'.*Core.*Right"):
         loads(source)
