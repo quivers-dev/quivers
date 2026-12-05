@@ -196,6 +196,8 @@ This project was developed by [Aaron Steven White](https://aaronstevenwhite.io/)
 at the University of Rochester with support from the National Science
 Foundation (NSF-BCS-2237175 *CAREER: Logical Form Induction*,
 NSF-BCS-2040831 *Computational Modeling of the Internal Structure of Events*).
+It was architected and implemented with substantial assistance from Claude and
+ChatGPT.
 
 ## License
 
