@@ -72,7 +72,10 @@ from quivers.experiments.methods import (
     experiment_method,
     experiment_methods,
 )
-from quivers.experiments._preparation import PlannedPreparation, plan_preparation
+from quivers.experiments._preparation import (
+    PlannedPreparation,
+    check_experiment_bindings,
+)
 from quivers.incremental.fits import program_source_digest
 from quivers.modeling.model import Model
 from quivers.modeling.source import ProgramSource
@@ -895,32 +898,8 @@ def plan_experiment(
         *((item.name, item.line, item.col) for item in experiment.fixed),
         *((item.name, item.line, item.col) for item in experiment.sweeps),
     )
-    parameter_types = {}
-    if experiment.bindings:
-        if point.kind == "program":
-            parameters = next(
-                entry for entry in module.entries if entry.name == entry_name
-            )
-        else:
-            parameters = next(
-                computation
-                for computation in module.computations
-                if computation.name == entry_name
-            )
-        parameter_types = {
-            parameter.name: parameter.type for parameter in parameters.parameters
-        }
-    module, stages = plan_preparation(
-        module,
-        flat.module,
-        file,
-        experiment.bindings,
-        {item_name for item_name, _, _ in initial},
-        parameter_types,
-        {
-            **{item.name: (item.value,) for item in experiment.fixed},
-            **{item.name: item.values for item in experiment.sweeps},
-        },
+    module, stages = check_experiment_bindings(
+        module, flat.module, file, experiment, entry=entry_name
     )
     preparation_inputs = {name for stage in stages for name in stage.arguments}
     prepared_fields = {stage.source.binder.name for stage in stages}

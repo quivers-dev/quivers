@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from lsprotocol import types as lsp
 
 from quivers.dsl import parse
@@ -497,3 +499,49 @@ experiment trial
     assert "let x = saved.x" in edit.new_text
     (experiment,) = parse(edit.new_text).experiments
     assert [binding.binder.name for binding in experiment.bindings] == ["saved", "x"]
+
+
+def test_experiment_let_types_are_checked_without_reading_inputs(
+    tmp_path: Path,
+) -> None:
+    source = """effect External
+    read : Unit -> Real
+
+instance external : External
+
+export define model(x : Real) : Real !{} =
+    return x
+
+experiment valid
+    program model
+    data raw <- "unavailable.json"
+    let centered = raw - 1.0
+    let x = centered + 3.0
+    infer sample
+    seed 1
+
+experiment bad_type
+    program model
+    let x = false
+    infer sample
+    seed 1
+
+experiment bad_effect
+    program model
+    let x <- perform external.read()
+    infer sample
+    seed 1
+"""
+    document = DocumentState(uri=(tmp_path / "model.qvr").as_uri())
+    document.update(source=source, version=1)
+
+    diagnostics = {item.line: item for item in document.diagnostics}
+    assert set(diagnostics) == {19, 25}
+    assert "Bool" in diagnostics[19].message and "Real" in diagnostics[19].message
+    assert "empty effect row" in diagnostics[25].message
+    assert {
+        item.label: item.detail
+        for item in _qiec_local_completion_items(document, "", line=11, col=15)
+    }["centered"] == "centered : Real"
+    assert not (tmp_path / "unavailable.json").exists()
+    assert not (tmp_path / "qvr.experiments.lock").exists()

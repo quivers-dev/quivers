@@ -70,6 +70,7 @@ from quivers.dsl.parser import (
     top_level_statements,
     walk_tree,
 )
+from quivers.lsp._experiments import analyze_experiment_bindings
 from quivers.lsp.holes import hole_diagnostics
 from quivers.lsp.workspace import Workspace, file_of_uri
 from quivers.dsl.qiec_tooling import (
@@ -218,6 +219,7 @@ class DocumentState:
         self._base_diagnostics: list[Diagnostic] = []
         self._registry: KernelRegistry | None = None
         self._experiments: tuple[_ExperimentScope, ...] = ()
+        self._experiment_types: dict[tuple[int, int], str] = {}
         self._experiment_references: dict[int, tuple[tuple[int, str], ...]] = {}
 
     def update(self, *, source: str, version: int) -> None:
@@ -233,6 +235,7 @@ class DocumentState:
         self._source_map = None
         self.flat_module = None
         self._experiments = ()
+        self._experiment_types = {}
         self._experiment_references = {}
         try:
             tree = parse_tree(source, file_path=self.uri)
@@ -310,6 +313,11 @@ class DocumentState:
         self.qiec_module = analysis.qiec_module
         if analysis.qiec_module is not None:
             self.diagnostics.extend(hole_diagnostics(analysis.qiec_module))
+            if analyzed.experiments:
+                diagnostics, self._experiment_types = analyze_experiment_bindings(
+                    analyzed, analysis.qiec_module, self.uri
+                )
+                self.diagnostics.extend(diagnostics)
         if self._source_map is not None:
             self.diagnostics = [self._located(item) for item in self.diagnostics]
         self._base_diagnostics = list(self.diagnostics)
@@ -568,6 +576,10 @@ class DocumentState:
             ),
             None,
         )
+
+    def inferred_experiment_type(self, binder: QiecLocalBinding) -> str | None:
+        """Return the checked carrier of a let binding in an experiment."""
+        return self._experiment_types.get((binder.line, binder.col))
 
     def _experiment_at(self, offset: int) -> _ExperimentScope | None:
         return next(

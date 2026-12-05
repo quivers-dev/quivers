@@ -1241,7 +1241,7 @@ def _render_hover(
     if isinstance(
         decl, QiecBinder | QiecValueParameter | QiecLocalBinding | ProgramParam
     ) or (isinstance(decl, QiecTypeName) and qiec_local is decl):
-        qvr = _qiec_local_signature(decl)
+        qvr = _qiec_local_signature(decl, doc)
     if qvr is None:
         if isinstance(decl, Statement):
             qvr = module_to_source(type(doc.module)(statements=(decl,))).rstrip()
@@ -1278,7 +1278,7 @@ def _render_hover(
         parts.append(f"**Inferred row**\n\n```qvr\n{inferred}\n```")
     lookup_name = qiec_binding.qualified_name if qiec_binding is not None else name
     if qiec_local is decl:
-        signature = _qiec_local_signature(decl)
+        signature = _qiec_local_signature(decl, doc)
     else:
         signature = render_qiec_signature(doc.module, lookup_name) or render_signature(
             doc.compiler, name
@@ -1993,7 +1993,7 @@ def _declaration_identity(declaration: object, name: str) -> tuple[object, ...]:
     )
 
 
-def _qiec_local_signature(local: object) -> str:
+def _qiec_local_signature(local: object, doc: DocumentState) -> str:
     """Render one lexical QIEC binder for hover and completion details."""
 
     name = str(getattr(local, "name", ""))
@@ -2004,11 +2004,12 @@ def _qiec_local_signature(local: object) -> str:
     if isinstance(local, QiecValueParameter):
         return f"{name} : {_emit_qiec_type(local.type_expr)}"
     if isinstance(local, QiecLocalBinding):
-        return (
-            f"{name} : {_emit_qiec_type(local.type_expr)}"
+        type_name = (
+            _emit_qiec_type(local.type_expr)
             if local.type_expr is not None
-            else f"{name} : (inferred)"
+            else doc.inferred_experiment_type(local) or "(inferred)"
         )
+        return f"{name} : {type_name}"
     if isinstance(local, QiecTypeName):
         return f"{name} : (branch static)"
     raise TypeError(f"unsupported QIEC local {type(local).__name__}")
@@ -2042,7 +2043,7 @@ def _qiec_local_completion_items(
                 )
                 else lsp.CompletionItemKind.Variable
             ),
-            detail=_qiec_local_signature(local),
+            detail=_qiec_local_signature(local, doc),
         )
         for name, local in locals_by_name.items()
         if name.startswith(prefix)

@@ -12,7 +12,7 @@ import didactic.api as dx
 import torch
 
 from quivers.dsl.ast_nodes import Module, QiecCallComputation, QiecReturnComputation
-from quivers.dsl.ast_nodes.experiments import ExperimentBinding
+from quivers.dsl.ast_nodes.experiments import ExperimentBinding, ExperimentDecl
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import QvrQiecSource, _Elaborator
 from quivers.dsl.row_inference import InferenceError, _Inference
@@ -31,9 +31,20 @@ from quivers.qiec.entries import HostValue, aligned_arguments, json_value
 from quivers.qiec.identifiers import ComputationId
 from quivers.qiec.terms import Local
 from quivers.qiec.evaluator import RuntimeRecord
-from quivers.qiec.execution import ExecutionFailure, run_named
-from quivers.qiec.module import NamedComputation, QiecModule, validate_module
+from quivers.qiec.execution import (
+    ExecutionFailure,
+    RuntimeConfiguration,
+    RuntimeSelection,
+    run_named,
+)
+from quivers.qiec.module import (
+    NamedComputation,
+    QiecModule,
+    reached_handlers,
+    validate_module,
+)
 from quivers.qiec.numbers import NumberDomain, machine_value
+from quivers.qiec.program_runtime import foreign_handler_configuration
 from quivers.qiec.serialization import JsonValue
 from quivers.qiec.types import (
     BOOL,
@@ -223,6 +234,50 @@ class _Bindings:
         )
 
 
+def check_experiment_bindings(
+    module: QiecModule,
+    syntax: Module,
+    file: str,
+    experiment: ExperimentDecl,
+    *,
+    entry: str | None = None,
+) -> tuple[QiecModule, tuple[PlannedPreparation, ...]]:
+    """Check the experiment's let clauses using declarations and literals only."""
+    if not experiment.bindings:
+        return module, ()
+    target_name = experiment.program if entry is None else entry
+    program = next((item for item in module.entries if item.name == target_name), None)
+    target = (
+        program
+        if program is not None
+        else next(
+            (item for item in module.computations if item.name == target_name), None
+        )
+    )
+    if target is None:
+        raise ExperimentError(
+            "experiment-entry",
+            f"{experiment.program} is not an entry of the checked module",
+            file=file,
+            line=experiment.program_line,
+        )
+    return plan_preparation(
+        module,
+        syntax,
+        file,
+        experiment.bindings,
+        {
+            item.name
+            for item in (*experiment.data, *experiment.fixed, *experiment.sweeps)
+        },
+        {parameter.name: parameter.type for parameter in target.parameters},
+        {
+            **{item.name: (item.value,) for item in experiment.fixed},
+            **{item.name: item.values for item in experiment.sweeps},
+        },
+    )
+
+
 def plan_preparation(
     module: QiecModule,
     syntax: Module,
@@ -278,6 +333,25 @@ def plan_preparation(
                 file, step, f"experiment binding {step.binder.name!r} is unused"
             )
     module = module.with_(computations=(*module.computations, *computations))
+    opaque = {
+        item.id: item.name
+        for item in module.handlers
+        if item.implementation == "foreign" and item.foreign is None
+    }
+    if opaque:
+        for step, computation in zip(preparation, computations, strict=True):
+            names = sorted(
+                opaque[handler]
+                for handler in reached_handlers(module, computation.id)
+                if handler in opaque
+            )
+            if names:
+                raise _error(
+                    file,
+                    step,
+                    "experiment bindings require declared handler semantics for "
+                    + ", ".join(names),
+                )
     content = ModuleContent(module)
     return module, tuple(
         PlannedPreparation(
@@ -403,7 +477,21 @@ def prepare_values(
         if cached is None:
             try:
                 aligned = aligned_arguments(module, stage.entry, arguments)
-                value = run_named(module, stage.entry, aligned).value
+                handlers = foreign_handler_configuration(
+                    module, reached=reached_handlers(module, computation.id)
+                )
+                runtime = (
+                    RuntimeConfiguration(
+                        selections=(
+                            RuntimeSelection(
+                                provider="core", options={"handlers": handlers}
+                            ),
+                        )
+                    )
+                    if handlers
+                    else None
+                )
+                value = run_named(module, stage.entry, aligned, runtime=runtime).value
                 payload = _pack(value)
             except (ExecutionFailure, TypeError, ValueError) as error:
                 raise _error(file, step, str(error)) from error

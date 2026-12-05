@@ -354,3 +354,80 @@ def test_locked_let_hash_does_not_need_data_bytes(tmp_path: Path) -> None:
         ("raw",),
         ("include_weight", "weight"),
     ]
+
+
+def test_closed_stage_refuses_a_handler_without_declared_semantics(
+    tmp_path: Path,
+) -> None:
+    file = _write(
+        tmp_path,
+        """effect Source
+    read : Unit -> Int
+
+instance source : Source
+
+handler from_host for Source : Int -> Int [coverage=total, forwards=none, implementation=foreign]
+    read resumes 1
+
+define read_data() : Int !{} =
+    handle source with from_host in
+        perform source.read()
+
+export define model(x : Int) : Int !{} =
+    return x
+
+experiment trial
+    program model
+    let x <- read_data()
+    infer sample
+    seed 1
+""",
+    )
+    with pytest.raises(
+        ExperimentError, match="declared handler semantics for from_host"
+    ):
+        plan_experiment(file)
+
+
+def test_experiment_runs_and_reuses_checked_chart_goals(tmp_path: Path) -> None:
+    file = _write(
+        tmp_path,
+        """import std.semiring
+
+object Token : FinSet 2
+
+deduction G[Weight = std.semiring.Boolean] : Token -> Token [start=accepted]
+    atoms span, fact, accepted, S, First
+    rule check : span(I,J,S), fact(I,J,X) |- accepted(I,J,X)
+    lexicon
+        "word" : S = First
+
+define query(words : String[Fin 1]) : G.WeightedItems !{} =
+    let facts = G.weighted_cons(G.fact(0, 1, G.First), true, G.weighted_nil)
+    G.goals(words, facts)
+
+define accepted(goals : G.WeightedItems) : Bool !{} =
+    case goals
+        G.weighted_nil =>
+            return false
+        G.weighted_cons(_, weight, _) =>
+            return weight
+
+export define model(x : Bool) : Bool !{} =
+    return x
+
+experiment trial
+    program model
+    fix words = ["word"]
+    sweep gate in [true, false]
+    let goals <- query(words)
+    let positive <- accepted(goals)
+    let x = positive && gate
+    infer sample
+    seed 1
+""",
+    )
+    first, second = run_experiment(plan_experiment(file), store=store_of(tmp_path))
+    assert at(first.record, "outputs", "result", "value") is True
+    assert at(second.record, "outputs", "result", "value") is False
+    assert at(second.record, "inputs", "preparation", 0, "reused") is True
