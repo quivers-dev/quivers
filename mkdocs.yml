@@ -385,6 +385,7 @@ nav:
       - Overview: reference/stdlib/index.md
       - std.data: reference/stdlib/data.qvr.md
       - std.fn: reference/stdlib/fn.qvr.md
+      - std.layers: reference/stdlib/layers.qvr.md
       - std.semiring: reference/stdlib/semiring.qvr.md
       - std.syntax.lambda: reference/stdlib/syntax/lambda.qvr.md
       - std.syntax.typed_lambda: reference/stdlib/syntax/typed_lambda.qvr.md

@@ -50,13 +50,10 @@ which the fitted model is compiled from. When an experiment uses `let`, its orde
 contribute their checked computations, bound names, and dependency names to the entry hash. The
 experiment's hash is the digest of its points' hashes in index order.
 
-Two consequences follow. First, the hash is invariant under everything that does not change what
-a run computes, including renaming the experiment or the module's entry or other declarations,
-reordering the independent clauses, editing comments, changing formatting, and spelling out a
-default option.
-Second, any change to what a run computes changes the hash: an edit to the entry or to anything it
-calls, a different filling of a hole, a different handler, a different data file, a fixed or swept
-value, the method or an option, or the seed. Quivers can compute this hash without opening data
+Comments, formatting, spelling out a default option, and reordering independent
+clauses preserve a point's hash. The hash changes when the entry or a dependency
+has different checked content, an input has a different pin or value, or the
+handler, inference settings, or seed changes. Quivers can compute this hash without opening data
 files when all digests are recorded inline or in the experiment lockfile. For an unlocked local
 input it obtains the digest from the current file bytes.
 
