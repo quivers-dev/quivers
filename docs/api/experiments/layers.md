@@ -12,11 +12,11 @@ from quivers.experiments.layers import LayersSnapshot
 snapshot = LayersSnapshot.from_repository(Path("corpus"))
 portable = snapshot.to_bytes()
 Path("corpus.layers.json").write_bytes(portable)
-print(snapshot.digest)
 ```
 
-Record `snapshot.digest` with the experiment inputs. To open the same snapshot
-on another machine, pass those bytes and the recorded digest to
+For a [QVR experiment](../../reference/qvr/experiments.md#layers-snapshots),
+name the file in a `data` clause and run `qvr experiment lock` to record its
+digest. To reopen the file from Python, pass its bytes and `snapshot.digest` to
 `LayersSnapshot.from_bytes`. The installed Lairs lexicon tree must match the
 snapshot's tree hash. The `records` mapping gives the validated Lairs models by
 AT-URI. The portable bytes retain the original record values.

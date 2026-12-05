@@ -63,6 +63,11 @@ Before running a point or returning its cached record, Quivers reads each data f
 its BLAKE3 digest against the resolved pin. In locked mode each declared file needs an inline
 or lockfile pin. If both are present, they must agree.
 
+A checked reader binds a closed QIEC type declared in the module. For a Layers
+snapshot, the reader's version and lexicon tree identify the decoding contract.
+They enter the point hash and the keys of any `let` bindings that use the file.
+The decoded value is determined by that contract and the pinned bytes.
+
 ## Caching by constructive trace
 
 A point's *record* is stored in the project's [artifact

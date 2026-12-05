@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from io import BytesIO
 import json
+from pathlib import Path
 import pickle
 from collections.abc import Mapping
 from typing import cast
@@ -16,6 +17,7 @@ from quivers.dsl.ast_nodes.experiments import ExperimentBinding, ExperimentDecl
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import QvrQiecSource, _Elaborator
 from quivers.dsl.row_inference import InferenceError, _Inference
+from quivers.experiments.data import checked_data_reader
 from quivers.experiments.errors import ExperimentError
 from quivers.incremental.fits import FitCacheError, value_digest
 from quivers.modeling._artifact_codec import _Codec
@@ -116,11 +118,15 @@ class _Bindings:
         parameters: Mapping[str, TypeExpr],
         literals: Mapping[str, tuple[str, ...]],
         annotations: Mapping[str, TypeExpr],
+        source_types: Mapping[str, TypeExpr],
     ) -> dict[str, TypeExpr]:
         """Find the types of external inputs from their uses and literal values."""
         inference = _Inference()
         initial = {
-            name: parameters.get(name) or inference.fresh("type") for name in inputs
+            name: source_types.get(name)
+            or parameters.get(name)
+            or inference.fresh("type")
+            for name in inputs
         }
         env = dict(initial)
         functions = {
@@ -243,8 +249,6 @@ def check_experiment_bindings(
     entry: str | None = None,
 ) -> tuple[QiecModule, tuple[PlannedPreparation, ...]]:
     """Check the experiment's let clauses using declarations and literals only."""
-    if not experiment.bindings:
-        return module, ()
     target_name = experiment.program if entry is None else entry
     program = next((item for item in module.entries if item.name == target_name), None)
     target = (
@@ -261,6 +265,34 @@ def check_experiment_bindings(
             file=file,
             line=experiment.program_line,
         )
+    parameters = {parameter.name: parameter.type for parameter in target.parameters}
+    source_types = {}
+    base = Path(file).resolve().parent
+    for item in experiment.data:
+        reader = checked_data_reader((base / item.path).resolve())
+        if reader is None:
+            continue
+        try:
+            type_ = reader.type(module)
+        except ValueError as error:
+            raise ExperimentError(
+                "experiment-data-read",
+                str(error),
+                file=file,
+                line=item.line,
+                column=item.col,
+            ) from error
+        expected = parameters.get(item.name)
+        if expected is not None and type_ != expected:
+            raise ExperimentError(
+                "experiment-data-read",
+                f"data {item.name} binds {render_static(type_)}, "
+                f"but the entry expects {render_static(expected)}",
+                file=file,
+                line=item.line,
+                column=item.col,
+            )
+        source_types[item.name] = type_
     return plan_preparation(
         module,
         syntax,
@@ -270,11 +302,12 @@ def check_experiment_bindings(
             item.name
             for item in (*experiment.data, *experiment.fixed, *experiment.sweeps)
         },
-        {parameter.name: parameter.type for parameter in target.parameters},
+        parameters,
         {
             **{item.name: (item.value,) for item in experiment.fixed},
             **{item.name: item.values for item in experiment.sweeps},
         },
+        source_types,
     )
 
 
@@ -286,6 +319,7 @@ def plan_preparation(
     inputs: set[str],
     parameters: Mapping[str, TypeExpr],
     literals: Mapping[str, tuple[str, ...]],
+    source_types: Mapping[str, TypeExpr],
 ) -> tuple[QiecModule, tuple[PlannedPreparation, ...]]:
     """Check each RHS as an ordinary pure QIEC fragment with its exact inputs."""
     if not preparation:
@@ -300,7 +334,9 @@ def plan_preparation(
         produced.add(name)
         if step.binder.type_expr is not None:
             annotations[name] = checker.lowerer._lower_type(step.binder.type_expr, ())
-    types = checker.input_types(preparation, inputs, parameters, literals, annotations)
+    types = checker.input_types(
+        preparation, inputs, parameters, literals, annotations, source_types
+    )
     used = set(parameters)
     occupied = {item.name for item in module.computations}
     computations = []
@@ -444,6 +480,8 @@ def prepare_values(
     provenance: Mapping[str, str],
     artifacts: ArtifactStore,
     engine: str,
+    *,
+    checked_inputs: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, HostValue], list[PreparationRun]]:
     """Evaluate each stage or reuse its checked record from the artifact store."""
     values = dict(inputs)
@@ -467,7 +505,16 @@ def prepare_values(
                 [
                     engine,
                     stage.digest,
-                    [value_digest(argument) for argument in arguments],
+                    [
+                        # A checked reader defines its value by its version,
+                        # schema, and pinned bytes.
+                        identities[dependency]
+                        if dependency in checked_inputs
+                        else value_digest(argument)
+                        for argument, dependency in zip(
+                            arguments, stage.arguments, strict=True
+                        )
+                    ],
                     [identities.get(dependency) for dependency in stage.arguments],
                 ],
             )

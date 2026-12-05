@@ -74,6 +74,33 @@ numbers; a file with one column is that column's list. A program parameter of a 
 [named axes](finite-axes.md) is given its data by label, as `qvr run` gives it.
 [`register_reader`][quivers.experiments.data.register_reader] adds a reader for another suffix.
 
+### Layers snapshots
+
+Install `quivers[layers]` to bind a [portable Layers snapshot](../../api/experiments/layers.md).
+A `data` clause with the `.layers.json` suffix binds a `std.layers.Snapshot`. The
+reader checks the file against its content pin and validates its records against
+the Layers lexicons named in the snapshot.
+
+```qvr
+import std.layers as L
+
+define report(digest : String) : String !{} =
+    return digest
+
+experiment report_snapshot
+    program report
+    data snapshot <- "data/corpus.layers.json"
+    let digest <- L.digest(snapshot)
+    infer sample
+    seed 1
+```
+
+`L.record_at(snapshot, uri)` looks up a record by AT-URI and returns an option.
+`L.field(value, name)` returns `Some(L.Null)` for a JSON null and `None` when
+the field is absent. Use `L.at(value, index)` to look up an array element by
+its zero-based position. The run record includes the content pin and the
+versioned reader identity.
+
 ## Let bindings
 
 An experiment's `let` bindings can read its `data`, `fix`, and `sweep` inputs and

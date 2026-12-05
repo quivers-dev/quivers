@@ -49,6 +49,7 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.ast_nodes.experiments import (
     ContentPin,
+    ExperimentData,
     ExperimentDecl,
     ExperimentHandler,
     ExperimentLink,
@@ -62,7 +63,7 @@ from quivers.dsl.modules import (
     module_display,
 )
 from quivers.dsl.parser import parse
-from quivers.experiments.data import data_reader_key
+from quivers.experiments.data import checked_data_reader, data_reader_key
 from quivers.experiments.errors import ExperimentError
 from quivers.experiments._lockfile import resolve_pin, write_lock
 from quivers.experiments.methods import (
@@ -114,6 +115,8 @@ class PlannedData(dx.Model):
         The resolved content hash.
     inline_pin : bool
         Whether the source declares the pin directly.
+    reader_identity : str or None
+        The typed reader and schema, or None for a JSON-shaped reader.
     line : int
         The clause's line.
     column : int
@@ -127,6 +130,12 @@ class PlannedData(dx.Model):
     line: int
     column: int
     inline_pin: bool = True
+    reader_identity: str | None = None
+
+    @property
+    def reader(self) -> str:
+        """The data reader identity that participates in cache keys."""
+        return self.reader_identity or data_reader_key(Path(self.path))
 
 
 class PointValue(dx.Model):
@@ -679,7 +688,7 @@ def point_hash(
         pins.append(
             [
                 item.name,
-                data_reader_key(Path(item.path)),
+                item.reader,
                 item.pin.algorithm,
                 item.pin.digest,
             ]
@@ -745,6 +754,33 @@ def lock_experiment(
     """Write generated file pins for a single experiment."""
     return write_lock(
         path, _select(declared_experiments(path), name, str(path)), update=update
+    )
+
+
+def _planned_data(
+    file: str, experiment: str, item: ExperimentData, *, locked: bool
+) -> PlannedData:
+    path = (Path(file).resolve().parent / item.path).resolve()
+    reader = checked_data_reader(path)
+    try:
+        identity = reader.identity() if reader is not None else None
+    except (OSError, ValueError) as error:
+        raise ExperimentError(
+            "experiment-data-read",
+            str(error),
+            file=file,
+            line=item.line,
+            column=item.col,
+        ) from error
+    return PlannedData(
+        name=item.name,
+        path=str(path),
+        written=item.path,
+        pin=resolve_pin(file, experiment, item, locked=locked),
+        inline_pin=item.pin is not None,
+        line=item.line,
+        column=item.col,
+        reader_identity=identity,
     )
 
 
@@ -939,17 +975,8 @@ def plan_experiment(
                 line=experiment.line,
                 column=experiment.col,
             )
-    base = Path(path).resolve().parent
     data = tuple(
-        PlannedData(
-            name=item.name,
-            path=str((base / item.path).resolve()),
-            written=item.path,
-            pin=resolve_pin(file, experiment.name, item, locked=locked),
-            inline_pin=item.pin is not None,
-            line=item.line,
-            column=item.col,
-        )
+        _planned_data(file, experiment.name, item, locked=locked)
         for item in experiment.data
     )
     if locked and experiment.reference is not None:

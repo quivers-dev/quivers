@@ -1,0 +1,115 @@
+#! Records in a portable Layers snapshot. An experiment binds a pinned
+#! `.layers.json` file as `Snapshot` after validating its records.
+import std.data as D
+
+#! A JSON value in the original Layers record. Decimal text preserves the
+#! spelling of the number alongside its machine approximation.
+export family Value : Type
+    constructor Null : Value
+    constructor Boolean : Bool -> Value
+    constructor Integer : Int -> Value
+    constructor LargeInteger : String -> Value
+    constructor Decimal : Real * String -> Value
+    constructor LargeDecimal : String -> Value
+    constructor Text : String -> Value
+    constructor Array : Elements -> Value
+    constructor Fields : FieldsByName -> Value
+
+#! A balanced tree of array elements in their original order. The first
+#! field of `ElementsSplit` gives the size of its left subtree.
+export family Elements : Type
+    constructor ElementsEmpty : Elements
+    constructor ElementsOne : Value -> Elements
+    constructor ElementsSplit : Int * Elements * Elements -> Elements
+
+#! Object fields keyed by name, with lesser names in the left subtree.
+export family FieldsByName : Type
+    constructor FieldsEmpty : FieldsByName
+    constructor FieldEntry : String * Value * FieldsByName * FieldsByName -> FieldsByName
+
+#! The exact file digest, lexicon tree hash, optional source revision, and
+#! validated records keyed by AT-URI.
+export family Snapshot : Type
+    constructor BoundSnapshot : String * String * D.Option[String] * FieldsByName -> Snapshot
+
+#! The BLAKE3 content digest of the original portable file.
+export define digest(snapshot : Snapshot) : String !{} =
+    case snapshot
+        BoundSnapshot(value, _, _, _) =>
+            return value
+
+#! The hash of the Layers lexicon tree used to check the file.
+export define schema(snapshot : Snapshot) : String !{} =
+    case snapshot
+        BoundSnapshot(_, value, _, _) =>
+            return value
+
+#! The Lairs source revision, if the portable file records one.
+export define revision(snapshot : Snapshot) : D.Option[String] !{} =
+    case snapshot
+        BoundSnapshot(_, _, value, _) =>
+            return value
+
+#! The validated source records and their original AT-URIs.
+export define records(snapshot : Snapshot) : FieldsByName !{} =
+    case snapshot
+        BoundSnapshot(_, _, _, value) =>
+            return value
+
+#! Look up a record by its AT-URI, if the snapshot contains it.
+export define record_at(snapshot : Snapshot, uri : String) : D.Option[Value] !{} =
+    let entries <- records(snapshot)
+    lookup(entries, uri)
+
+#! Look up a field in a record or nested object. A JSON null is `Some(Null)`.
+export define field(value : Value, name : String) : D.Option[Value] !{} =
+    case value
+        Fields(entries) =>
+            lookup(entries, name)
+        _ =>
+            return D.None
+
+#! Extract a string if `value` is a JSON string.
+export define text(value : Value) : D.Option[String] !{} =
+    case value
+        Text(content) =>
+            return D.Some(content)
+        _ =>
+            return D.None
+
+#! Look up a zero-based position in a JSON array.
+export define at(value : Value, index : Int) : D.Option[Value] !{} =
+    case value
+        Array(elements) =>
+            element_at(elements, index)
+        _ =>
+            return D.None
+
+define lookup(entries : FieldsByName, key : String) : D.Option[Value] !{} =
+    case entries
+        FieldsEmpty =>
+            return D.None
+        FieldEntry(name, value, left, right) =>
+            let order <- D.ord_string(key, name)
+            if order < 0 then
+                lookup(left, key)
+            else
+                if order > 0 then
+                    lookup(right, key)
+                else
+                    return D.Some(value)
+
+define element_at(elements : Elements, index : Int) : D.Option[Value] !{} =
+    case elements
+        ElementsEmpty =>
+            return D.None
+        ElementsOne(value) =>
+            if index == 0 then
+                return D.Some(value)
+            else
+                return D.None
+        ElementsSplit(left_size, left, right) =>
+            if index < left_size then
+                element_at(left, index)
+            else
+                element_at(right, index - left_size)

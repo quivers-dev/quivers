@@ -20,7 +20,7 @@ def analyze_experiment_bindings(
     for experiment in syntax.experiments:
         # The experiment can select a different module graph from the
         # document's graph. The experiment planner checks the linked graph.
-        if not experiment.bindings or experiment.links:
+        if (not experiment.bindings and not experiment.data) or experiment.links:
             continue
         try:
             checked, stages = check_experiment_bindings(

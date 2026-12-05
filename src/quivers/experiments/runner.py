@@ -36,11 +36,11 @@ import torch
 from quivers import __version__
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.diagnostics.convergence import summary
-from quivers.experiments.data import data_reader_key, read_pinned
+from quivers.experiments.data import checked_data_reader, read_pinned, read_pinned_bytes
 from quivers.experiments.errors import ExperimentError
 from quivers.experiments._lockfile import update_command
 from quivers.experiments.methods import experiment_method
-from quivers.experiments.plan import ExperimentPlan, ExperimentPoint
+from quivers.experiments.plan import ExperimentPlan, ExperimentPoint, PlannedData
 from quivers.experiments._preparation import PreparationRun, prepare_values
 from quivers.incremental.engine import engine_identity
 from quivers.incremental.fits import ExternalValue, FitCache
@@ -128,52 +128,69 @@ def _values(plan: ExperimentPlan, point: ExperimentPoint) -> dict[str, JsonValue
     }
 
 
-def read_data(plan: ExperimentPlan) -> dict[str, JsonValue]:
-    """Read and check every data file of an experiment.
+type _DataValue = JsonValue | HostValue
 
-    Parameters
-    ----------
-    plan : ExperimentPlan
-        The experiment.
 
-    Returns
-    -------
-    dict[str, JsonValue]
-        Each data clause's value, by the name it is given to.
-
-    Raises
-    ------
-    ExperimentError
-        If a file cannot be read or does not match its pin.
-    """
-    values: dict[str, JsonValue] = {}
-    for item in plan.data:
-        _, value = read_pinned(
-            Path(item.path),
+def _read_input(plan: ExperimentPlan, item: PlannedData) -> _DataValue:
+    path = Path(item.path)
+    remedy = None if item.inline_pin else f"run {update_command(plan.file, plan.name)}"
+    if item.reader_identity is None:
+        _, json_data = read_pinned(
+            path,
             item.pin,
             origin=plan.file,
             line=item.line,
             column=item.column,
-            remedy=None
-            if item.inline_pin
-            else f"run {update_command(plan.file, plan.name)}",
+            remedy=remedy,
         )
-        values[item.name] = value
-    return values
+        return json_data
+    digest, payload = read_pinned_bytes(
+        path,
+        item.pin,
+        origin=plan.file,
+        line=item.line,
+        column=item.column,
+        remedy=remedy,
+    )
+    try:
+        reader = checked_data_reader(path)
+        if reader is None or reader.identity() != item.reader_identity:
+            raise ValueError("the typed reader or its schema changed after planning")
+        return reader.decode(payload, digest, plan.module)
+    except (OSError, ValueError) as error:
+        raise ExperimentError(
+            "experiment-data-read",
+            f"data file {path} does not read: {error}",
+            file=plan.file,
+            line=item.line,
+            column=item.column,
+        ) from error
+
+
+def read_data(plan: ExperimentPlan) -> dict[str, _DataValue]:
+    """Read and check every data file of an experiment.
+
+    Typed readers return checked host values. Other readers return JSON-shaped
+    values. A file that cannot be read or fails its pin raises `ExperimentError`.
+    """
+    return {item.name: _read_input(plan, item) for item in plan.data}
 
 
 def _host_values(
-    plan: ExperimentPlan, point: ExperimentPoint, data: Mapping[str, JsonValue]
+    plan: ExperimentPlan, point: ExperimentPoint, data: Mapping[str, _DataValue]
 ) -> dict[str, HostValue]:
     clauses = {item.name: item for item in plan.data}
     values = {}
     for name, value in {**data, **_values(plan, point)}.items():
+        source = clauses.get(name)
+        if source is not None and source.reader_identity is not None:
+            values[name] = cast(HostValue, value)
+            continue
         if value is None and not plan.preparation:
             continue
         try:
-            values[name] = json_value(value)
+            values[name] = json_value(cast(JsonValue, value))
         except ValueError as error:
-            source = clauses.get(name)
             path = f" from {source.written!r}" if source is not None else ""
             raise ExperimentError(
                 "experiment-data-read",
@@ -301,6 +318,11 @@ def _record(
                     "path": item.written,
                     "algorithm": item.pin.algorithm if item.pin else "",
                     "digest": item.pin.digest if item.pin else "",
+                    **(
+                        {"reader": item.reader_identity}
+                        if item.reader_identity is not None
+                        else {}
+                    ),
                 }
                 for item in plan.data
             ],
@@ -434,11 +456,14 @@ def run_experiment(
     provenance = {
         item.name: tagged_digest(
             "experiment-data-input",
-            [data_reader_key(Path(item.path)), item.pin.algorithm, item.pin.digest],
+            [item.reader, item.pin.algorithm, item.pin.digest],
         )
         for item in plan.data
         if item.pin is not None
     }
+    checked_inputs = frozenset(
+        item.name for item in plan.data if item.reader_identity is not None
+    )
     target_names = (
         {parameter.name for parameter in plan.model.schema.entry.parameters}
         if plan.model is not None
@@ -474,6 +499,7 @@ def run_experiment(
                 provenance,
                 artifacts,
                 identity,
+                checked_inputs=checked_inputs,
             )
             given = {
                 name: value for name, value in prepared.items() if name in target_names

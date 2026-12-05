@@ -189,6 +189,11 @@ def prov_document(record: JsonValue) -> dict[str, JsonValue]:
             "prov:label": name,
             "prov:location": _text(item.get("path"), "data path"),
             "qvr:blake3": _text(item.get("digest"), "data digest"),
+            **(
+                {"qvr:reader": _text(item["reader"], "data reader")}
+                if "reader" in item
+                else {}
+            ),
         }
         derived[f"_:result_from_data{index}"] = {
             "prov:generatedEntity": result,
