@@ -438,6 +438,30 @@ def test_real_textual_app_highlights_both_experiment_let_forms() -> None:
     asyncio.run(exercise())
 
 
+def test_real_textual_app_highlights_local_arrow_operators() -> None:
+    from textual.widgets import TextArea
+
+    from quivers.cli.repl_tui import _build_tui_app
+
+    source = """program composed : A -> C
+    let forward = a >> b
+    let reverse = b << a
+    return forward
+"""
+
+    async def exercise() -> None:
+        app = _build_tui_app(ReplSession())
+        async with app.run_test(size=(120, 40)) as pilot:  # type: ignore[attr-defined]
+            editor = app.query_one("#input", TextArea)  # type: ignore[attr-defined]
+            editor.text = source
+            await pilot.pause()
+            for row, symbol in ((1, ">>"), (2, "<<")):
+                column = source.splitlines()[row].index(symbol)
+                assert (column, column + 2, "operator") in editor._highlights[row]  # noqa: SLF001
+
+    asyncio.run(exercise())
+
+
 def test_real_textual_app_exposes_reindexed_ccg_bindings() -> None:
     from textual.widgets import TextArea, Tree
 

@@ -169,6 +169,7 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "v0.73.0",
         "v0.74.0",
         "v0.75.0",
+        "v0.76.0",
         "HEAD",
     )
     assert CHAIN[-len(recent_revisions) :] == recent_revisions
@@ -995,4 +996,4 @@ def test_experiment_let_migration_preserves_released_source() -> None:
 
     for feature in FEATURES:
         for probe in feature.probes:
-            assert compose_migration("v0.75.0", "HEAD")(probe.source) == probe.source
+            assert compose_migration("v0.75.0", "v0.76.0")(probe.source) == probe.source

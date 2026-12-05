@@ -319,6 +319,27 @@ def test_operator_classification() -> None:
     assert "->" in operators
 
 
+def test_local_arrow_composition_uses_complete_operator_tokens() -> None:
+    source = """program composed : A -> C
+    let forward = a>>b
+    let reverse = b<<a
+    return forward
+"""
+    arrows = {"->", ">>", "<<", ">", "<"}
+    assert [
+        (span.text, span.token) for span in tokenize(source) if span.text in arrows
+    ] == [
+        ("->", "operator"),
+        (">>", "operator"),
+        ("<<", "operator"),
+    ]
+    assert [
+        (text, token)
+        for _, token, text in QvrLexer().get_tokens_unprocessed(source)
+        if text in arrows
+    ] == [("->", Operator), (">>", Operator), ("<<", Operator)]
+
+
 def test_experiment_let_and_callee_use_ordinary_highlighting() -> None:
     source = """define prepare(raw : Real) : Real !{} =
     return raw

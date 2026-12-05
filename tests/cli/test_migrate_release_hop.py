@@ -20,6 +20,7 @@ from quivers.cli.migrations import (
     vcs_coverage_report,
 )
 from quivers.cli.migrations import v0_72_0_to_v0_73_0 as release
+from quivers.cli.migrations import v0_76_0_to_v0_77_0 as arrow_release
 from quivers.cli.migrations._common import SchemaView, parse_validated_source
 from quivers.cli.migrations._features import (
     Cut,
@@ -352,6 +353,25 @@ def test_feature_modules_are_all_loaded_in_name_order() -> None:
         if not path.stem.startswith("_")
     )
     assert names == modules
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [probe for feature in arrow_release.FEATURES for probe in feature.probes],
+    ids=lambda probe: probe.name,
+)
+def test_local_arrow_hop_preserves_released_parse_trees(probe: IdentityProbe) -> None:
+    before = parse_at(arrow_release.SOURCE_REVISION, probe.source)
+    after = parse_at(arrow_release.TARGET_REVISION, probe.source)
+    assert tree_signature(before, probe.renamed_kinds) == tree_signature(after)
+    assert arrow_release.migrate(probe.source) == probe.source
+
+
+def test_local_arrow_composition_requires_the_new_grammar() -> None:
+    source = b"program product : A -> C\n    let composite = f >> g\n    return composite\n"
+    with pytest.raises(MigrationError, match="v0.76.0"):
+        parse_at(arrow_release.SOURCE_REVISION, source)
+    parse_at(arrow_release.TARGET_REVISION, source)
 
 
 # ---------------------------------------------------------------------------

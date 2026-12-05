@@ -68,6 +68,35 @@ def test_textmate_deduction_guard_is_contextual() -> None:
     assert match.match("define when(value : Bool) : Bool !{} =") is None
 
 
+def test_editors_highlight_local_arrow_composition() -> None:
+    import tree_sitter
+
+    from quivers.dsl.pygments_lexer import _load_parser
+
+    source = b"""program composed : A -> C
+    let forward = a >> b
+    let reverse = b << a
+    return forward
+"""
+    pattern = next(
+        entry["match"]
+        for entry in _repository()["keyword-operator"]["patterns"]
+        if entry["name"] == "keyword.operator.qvr" and ">>" in entry["match"]
+    )
+    assert re.findall(pattern, source.decode()) == ["->", ">>", "<<"]
+
+    parser, language, _ = _load_parser()
+    tree = parser.parse(source)
+    assert not tree.root_node.has_error
+    highlights = (ZED / "languages/qvr/highlights.scm").read_text()
+    query = tree_sitter.Query(language, highlights)
+    captures = tree_sitter.QueryCursor(query).captures(tree.root_node)
+    assert {(node.start_point.row, node.text) for node in captures["operator"]} >= {
+        (1, b">>"),
+        (2, b"<<"),
+    }
+
+
 def test_textmate_effect_law_keyword_is_contextual() -> None:
     declaration = re.compile(_repository()["effect-law-declaration"]["match"])
     law = declaration.match("effect_law read_after_write [instance=cell]")
