@@ -24,3 +24,59 @@ AT-URI. The portable bytes retain the original record values.
 ::: quivers.experiments.layers.LayersSnapshot
 
 ::: quivers.experiments.layers.LayersSnapshotError
+
+## Tokenizations and alignments
+
+Resolve a tokenization with its segmentation AT-URI and tokenization UUID.
+The resulting view checks that each token has the index it occupies in the
+tokenization. A coordinate carries the snapshot pin and both identifiers.
+
+```python
+from quivers.experiments.layers import TokenAlignment
+
+alignment = snapshot.token_alignment(
+    "at://did:web:example.org/pub.layers.alignment.alignment/normalization"
+)
+if isinstance(alignment, TokenAlignment):
+    parser_token = alignment.source.coordinate(6)
+    for presented in alignment.forward(parser_token):
+        print(alignment.target.token(presented).text)
+```
+
+`forward` and `backward` return the distinct coordinates in the opposite
+tokenization, in link order. An empty tuple means that no link matches the
+coordinate. The original links and their metadata are available on the
+alignment record. An absent endpoint returns `None`; a reference to a
+record or UUID outside the snapshot returns `UnresolvedLayersReference`.
+Pass `segmentation_context` to resolve UUIDs local to a segmentation.
+
+`region_responses` selects by judgment-set AT-URI, judgment index, and a
+coordinate in the chosen presentation tokenization. It checks that the
+judgment and its region refer to the presented expression or tokenization.
+A matching response retains its reading time in milliseconds, including
+zero, and an absent measurement remains `None` on the response.
+The result keeps matching responses in record order, with an explicit
+unresolved value for each matching response whose reference is unavailable.
+
+## QIEC coordinate values
+
+`TokenizationView.qiec_axis()` builds a closed QIEC family of coordinates
+whose identity is derived from the snapshot pin, segmentation AT-URI, and
+tokenization UUID. The family and its constructors can be registered in a
+QIEC module. `coordinate_value` constructs an inhabitant of that family and
+`labeled_data` labels a vector on its named tensor axis. Equal token counts
+leave the families distinct. The caller registers these declarations and
+passes the coordinate values or labeled data when invoking the checked
+computation.
+
+::: quivers.experiments.layers.TokenSpace
+
+::: quivers.experiments.layers.TokenCoordinate
+
+::: quivers.experiments.layers.TokenizationView
+
+::: quivers.experiments.layers.TokenAlignment
+
+::: quivers.experiments.layers.TokenAxis
+
+::: quivers.experiments.layers.UnresolvedLayersReference

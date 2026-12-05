@@ -118,3 +118,265 @@ def test_an_offline_multimodal_snapshot_keeps_scopes_and_optional_values() -> No
     assert record.anchor.tokenRefSequence.tokenIndexes == (0, 2)
     assert source not in snapshot.records
     assert json.loads(snapshot.to_bytes())["records"][uri] == clip
+
+
+def test_equal_size_tokenizations_keep_distinct_coordinates() -> None:
+    from quivers.experiments.layers import TokenAlignment, TokenizationView
+
+    raw = json.loads(_SOURCE.read_text())
+    snapshot = LayersSnapshot.from_records(raw)
+    parser = snapshot.tokenization(
+        _ROOT + "segmentation.segmentation/parser", "parser-words"
+    )
+    shown = snapshot.tokenization(
+        _ROOT + "segmentation.segmentation/presented", "presentation-regions"
+    )
+    link = snapshot.token_alignment(_ROOT + "alignment.alignment/normalization")
+    assert isinstance(parser, TokenizationView)
+    assert isinstance(shown, TokenizationView)
+    assert isinstance(link, TokenAlignment)
+    assert len(parser.source.tokens) == len(shown.source.tokens)
+    source = parser.coordinate(6)
+    target = shown.coordinate(6)
+    assert source != target
+    assert parser.token(source).text == "followed"
+    assert shown.token(target).text == "folowed"
+    assert link.forward(source) == (target,)
+    assert link.backward(target) == (source,)
+    with pytest.raises(LayersSnapshotError, match="different tokenization"):
+        shown.token(source)
+    with pytest.raises(LayersSnapshotError, match="different tokenization"):
+        link.forward(target)
+    for invalid in (-1, len(parser.source.tokens), True):
+        with pytest.raises(LayersSnapshotError, match="no token at index"):
+            parser.coordinate(invalid)
+
+
+def test_alignments_preserve_absent_unresolved_and_many_matches() -> None:
+    from quivers.experiments.layers import TokenAlignment, UnresolvedLayersReference
+
+    raw = json.loads(_SOURCE.read_text())
+    uri = _ROOT + "alignment.alignment/normalization"
+    link = raw[uri]
+    raw[uri + "-none"] = {**link, "links": []}
+    raw[uri + "-missing-endpoint"] = {**link, "target": None}
+    raw[uri + "-unknown-id"] = {
+        **link,
+        "target": {**link["target"], "objectId": {"value": "other-tokenization"}},
+    }
+    raw[uri + "-unknown-record"] = {
+        **link,
+        "target": {
+            **link["target"],
+            "recordRef": link["target"]["recordRef"] + "-missing",
+        },
+    }
+    raw[uri + "-many"] = {
+        **link,
+        "links": [
+            {"sourceIndices": [6, 7], "targetIndices": [6], "confidence": 0},
+            {"sourceIndices": [6], "targetIndices": [6, 8], "label": "alternative"},
+            {"sourceIndices": [8], "targetIndices": []},
+        ],
+    }
+    raw[uri + "-out-of-range"] = {
+        **link,
+        "links": [{"sourceIndices": [14], "targetIndices": [6]}],
+    }
+    snapshot = LayersSnapshot.from_records(raw)
+    absent = snapshot.token_alignment(uri + "-missing-endpoint")
+    unresolved = snapshot.token_alignment(uri + "-unknown-id")
+    missing = snapshot.token_alignment(uri + "-unknown-record")
+    assert absent is None
+    assert unresolved == UnresolvedLayersReference(
+        link["target"]["recordRef"], "other-tokenization"
+    )
+    assert missing == UnresolvedLayersReference(
+        link["target"]["recordRef"] + "-missing", "presentation-regions"
+    )
+
+    none = snapshot.token_alignment(uri + "-none")
+    assert isinstance(none, TokenAlignment)
+    assert none.forward(none.source.coordinate(6)) == ()
+
+    many = snapshot.token_alignment(uri + "-many")
+    assert isinstance(many, TokenAlignment)
+    assert many.forward(many.source.coordinate(6)) == (
+        many.target.coordinate(6),
+        many.target.coordinate(8),
+    )
+    assert many.backward(many.target.coordinate(6)) == (
+        many.source.coordinate(6),
+        many.source.coordinate(7),
+    )
+    assert many.forward(many.source.coordinate(8)) == ()
+    assert many.record.links[0].confidence == 0
+    assert many.record.links[1].label == "alternative"
+    with pytest.raises(LayersSnapshotError, match="no token at index 14"):
+        snapshot.token_alignment(uri + "-out-of-range")
+
+
+def test_region_measurements_select_the_presentation_space_and_keep_zero() -> None:
+    from quivers.experiments.layers import TokenAlignment, UnresolvedLayersReference
+
+    raw = json.loads(_SOURCE.read_text())
+    judge = _ROOT + "judgment.judgmentSet/reader-01"
+    item = raw[judge]["judgments"][0]
+    response = item["regionResponses"][0]
+    raw[judge]["judgments"].extend(
+        [
+            {**item, "regionResponses": [{**response, "readingTimeMs": 0}]},
+            {**item, "regionResponses": [{**response, "readingTimeMs": None}]},
+            {
+                **item,
+                "regionResponses": [
+                    {
+                        **response,
+                        "region": {
+                            "recordRef": response["region"]["recordRef"] + "-unknown"
+                        },
+                    }
+                ],
+            },
+        ]
+    )
+    snapshot = LayersSnapshot.from_records(raw)
+    link = snapshot.token_alignment(_ROOT + "alignment.alignment/normalization")
+    assert isinstance(link, TokenAlignment)
+    presented = link.target.coordinate(6)
+    with pytest.raises(LayersSnapshotError, match="outside the presentation"):
+        snapshot.region_responses(judge, 0, link.source.coordinate(6))
+    selected = snapshot.region_responses(judge, 0, presented)
+    assert isinstance(selected, tuple)
+    assert tuple(item.readingTimeMs for item in selected) == (412,)
+    for i, expected in [(1, 0), (2, None)]:
+        selected = snapshot.region_responses(judge, i, presented)
+        assert isinstance(selected, tuple)
+        assert tuple(item.readingTimeMs for item in selected) == (expected,)
+    assert snapshot.region_responses(judge, 0, link.target.coordinate(0)) == ()
+    assert snapshot.region_responses(judge, 3, presented) == (
+        UnresolvedLayersReference(response["region"]["recordRef"] + "-unknown"),
+    )
+
+
+def test_tokenization_families_and_tensor_axes_are_nominal_in_qiec() -> None:
+    from quivers.experiments.layers import TokenAlignment
+    from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
+    from quivers.qiec.canonical import tensor_type
+    from quivers.qiec.effects import EMPTY_ROW, ComputationType
+    from quivers.qiec.entries import invoke_entry
+    from quivers.qiec.execution import ExecutionFailure
+    from quivers.qiec.identifiers import ComputationId, SourceOrigin
+    from quivers.qiec.module import NamedComputation, QiecModule, validate_module
+    from quivers.qiec.terms import Local, Return, Var
+    from quivers.qiec.types import REAL
+
+    snapshot = LayersSnapshot.from_records(json.loads(_SOURCE.read_text()))
+    link = snapshot.token_alignment(_ROOT + "alignment.alignment/normalization")
+    assert isinstance(link, TokenAlignment)
+    source, target = link.source.qiec_axis(), link.target.qiec_axis()
+    coordinate = Local(name="coordinate", type=source.coordinate_type)
+    entry = NamedComputation(
+        name="accept_source",
+        id=ComputationId.derive("layers-fixture", "accept_source"),
+        telescope=(),
+        parameters=(coordinate,),
+        body=Return(value=Var(local=coordinate)),
+        type=ComputationType(effects=EMPTY_ROW, result=source.coordinate_type),
+        origin=SourceOrigin(
+            module="layers-fixture",
+            structural_path=("accept_source",),
+            role="computation",
+            source_protocol="layers-fixture",
+        ),
+    )
+    module = QiecModule(
+        module="layers-fixture",
+        source_protocol="layers-fixture",
+        families=(source.family, target.family),
+        constructors=source.constructors + target.constructors,
+        computations=(entry,),
+    )
+    validate_module(module)
+    assert source.extent.value == target.extent.value
+    source_type = tensor_type(REAL, (source.extent,))
+    target_type = tensor_type(REAL, (target.extent,))
+    assert source_type != target_type
+    data = source.labeled_data(list(range(len(source.constructors))))
+    declarations = ModuleDeclarations(module)
+    assert align_value(data, source_type, declarations, name="scores") == tuple(
+        range(len(source.constructors))
+    )
+    with pytest.raises(AxisDataError, match="dimensions"):
+        align_value(data, target_type, declarations, name="scores")
+
+    source_value = source.coordinate_value(link.source.coordinate(6))
+    target_value = target.coordinate_value(link.target.coordinate(6))
+    assert invoke_entry(module, entry.name, (source_value,)).value == source_value
+    with pytest.raises(ExecutionFailure):
+        invoke_entry(module, entry.name, (target_value,))
+    assert source_value.result_type == source.coordinate_type
+    with pytest.raises(LayersSnapshotError, match="different tokenization"):
+        source.coordinate_value(link.target.coordinate(6))
+
+
+def test_alignment_resolves_local_tokenizations_in_an_explicit_segmentation() -> None:
+    from quivers.experiments.layers import TokenAlignment, UnresolvedLayersReference
+
+    raw = json.loads(_SOURCE.read_text())
+    uri = _ROOT + "alignment.alignment/normalization"
+    link = raw[uri]
+    segmentation_uri = link["source"]["recordRef"]
+    original = raw[segmentation_uri]["tokenizations"][0]
+    raw[segmentation_uri]["tokenizations"].append(
+        {**original, "uuid": {"value": "another-tokenization"}}
+    )
+    raw[uri] = {
+        **link,
+        "source": {"localId": original["uuid"]},
+        "target": {"localId": {"value": "another-tokenization"}},
+    }
+    snapshot = LayersSnapshot.from_records(raw)
+    assert snapshot.token_alignment(uri) == UnresolvedLayersReference(
+        None, "parser-words"
+    )
+    resolved = snapshot.token_alignment(uri, segmentation_context=segmentation_uri)
+    assert isinstance(resolved, TokenAlignment)
+    assert resolved.source.expression == resolved.target.expression
+    source = resolved.source.coordinate(6)
+    target = resolved.target.coordinate(6)
+    assert source != target
+    assert resolved.forward(source) == (target,)
+
+
+def test_empty_tokenization_has_a_closed_empty_qiec_axis() -> None:
+    from quivers.experiments.layers import TokenizationView
+    from quivers.qiec.axis_data import ModuleDeclarations, align_value
+    from quivers.qiec.canonical import tensor_type
+    from quivers.qiec.module import QiecModule, validate_module
+    from quivers.qiec.types import REAL
+
+    raw = json.loads(_SOURCE.read_text())
+    uri = _ROOT + "segmentation.segmentation/parser"
+    raw[uri]["tokenizations"][0]["tokens"] = []
+    view = LayersSnapshot.from_records(raw).tokenization(uri, "parser-words")
+    assert isinstance(view, TokenizationView)
+    axis = view.qiec_axis()
+    module = QiecModule(
+        module="empty-tokenization",
+        source_protocol="layers-fixture",
+        families=(axis.family,),
+        constructors=axis.constructors,
+    )
+    validate_module(module)
+    assert axis.family.closed
+    assert axis.extent.value == 0
+    assert (
+        align_value(
+            axis.labeled_data([]),
+            tensor_type(REAL, (axis.extent,)),
+            ModuleDeclarations(module),
+            name="scores",
+        )
+        == ()
+    )

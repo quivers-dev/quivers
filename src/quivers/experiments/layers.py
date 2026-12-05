@@ -10,22 +10,44 @@ from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 import didactic.api as dx
 
 from quivers.experiments.data import file_digest
+from quivers.experiments._layers_views import (
+    LayersSnapshotError,
+    TokenAlignment,
+    TokenAxis,
+    TokenCoordinate,
+    TokenizationView,
+    TokenSpace,
+    UnresolvedLayersReference,
+)
 from quivers.qiec.serialization import JsonValue
 
 
-__all__ = ["LayersSnapshot", "LayersSnapshotError"]
+if TYPE_CHECKING:
+    from lairs.records._generated.defs import ObjectRef as _ObjectRef
+    from lairs.records._generated.judgment import RegionResponse as _RegionResponse
+else:
+    _ObjectRef = _RegionResponse = dx.Model
+
+
+__all__ = [
+    "LayersSnapshot",
+    "LayersSnapshotError",
+    "TokenAlignment",
+    "TokenAxis",
+    "TokenCoordinate",
+    "TokenSpace",
+    "TokenizationView",
+    "UnresolvedLayersReference",
+]
 
 
 _FORMAT = "quivers-layers-snapshot/v1"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
-
-
-class LayersSnapshotError(ValueError):
-    """A Layers snapshot or its provenance could not be validated."""
 
 
 def _schema_digest() -> str:
@@ -74,6 +96,18 @@ def _record(uri: str, value: JsonValue) -> dx.Model:
         return decode(RecordEnvelope(uri=uri, cid="", value=value), model)
     except dx.ValidationError as error:
         raise LayersSnapshotError(f"{uri}: {error}") from error
+
+
+def _unresolved_reference(endpoint: _ObjectRef) -> UnresolvedLayersReference:
+    identifier = endpoint.objectId or endpoint.localId
+    knowledge = endpoint.knowledgeRef
+    return UnresolvedLayersReference(
+        endpoint.recordRef,
+        identifier.value if identifier is not None else None,
+        (knowledge.sourceUri or knowledge.source, knowledge.identifier)
+        if knowledge is not None
+        else None,
+    )
 
 
 @dataclass(frozen=True)
@@ -194,3 +228,142 @@ class LayersSnapshot:
     def to_bytes(self) -> bytes:
         """Return the portable snapshot exactly as its digest pins it."""
         return self._payload
+
+    def tokenization(
+        self, record: str, tokenization: str
+    ) -> TokenizationView | UnresolvedLayersReference:
+        """Resolve a tokenization by segmentation AT-URI and local UUID."""
+        from lairs.records import segmentation
+
+        source = self.records.get(record)
+        if source is None:
+            return UnresolvedLayersReference(record, tokenization)
+        if not isinstance(source, segmentation.Segmentation):
+            raise LayersSnapshotError(f"{record}: expected a segmentation record")
+        matches = [
+            item for item in source.tokenizations if item.uuid.value == tokenization
+        ]
+        if not matches:
+            return UnresolvedLayersReference(record, tokenization)
+        if len(matches) != 1:
+            raise LayersSnapshotError(
+                f"{record}: repeated tokenization UUID {tokenization!r}"
+            )
+        (match,) = matches
+        return TokenizationView(
+            TokenSpace(self.digest, record, tokenization),
+            match.expressionRef or source.expression,
+            match,
+        )
+
+    def token_alignment(
+        self, record: str, *, segmentation_context: str | None = None
+    ) -> TokenAlignment | UnresolvedLayersReference | None:
+        """Read a tokenization alignment, including absent or unresolved endpoints.
+
+        A local UUID is resolved in the segmentation explicitly passed as context.
+        """
+        from lairs.records import alignment
+
+        source = self.records.get(record)
+        if source is None:
+            return UnresolvedLayersReference(record)
+        if not isinstance(source, alignment.Alignment):
+            raise LayersSnapshotError(f"{record}: expected an alignment record")
+        left = source.source
+        right = source.target
+        if left is None or right is None:
+            return None
+        left_view = self._alignment_endpoint(record, left, segmentation_context)
+        if isinstance(left_view, UnresolvedLayersReference):
+            return left_view
+        right_view = self._alignment_endpoint(record, right, segmentation_context)
+        if isinstance(right_view, UnresolvedLayersReference):
+            return right_view
+        return TokenAlignment(left_view, right_view, source)
+
+    def _alignment_endpoint(
+        self, alignment: str, endpoint: _ObjectRef, segmentation_context: str | None
+    ) -> TokenizationView | UnresolvedLayersReference:
+        if endpoint.knowledgeRef is not None:
+            return _unresolved_reference(endpoint)
+        if endpoint.recordRef is not None and endpoint.localId is None:
+            uri = endpoint.recordRef
+            object_id = endpoint.objectId
+        elif endpoint.recordRef is None and endpoint.objectId is None:
+            uri = segmentation_context
+            object_id = endpoint.localId
+        else:
+            raise LayersSnapshotError(
+                f"{alignment}: alignment endpoint has conflicting identities"
+            )
+        if object_id is None:
+            raise LayersSnapshotError(
+                f"{alignment}: selecting a tokenization requires its UUID"
+            )
+        if uri is None:
+            return UnresolvedLayersReference(None, object_id.value)
+        return self.tokenization(uri, object_id.value)
+
+    def region_responses(
+        self, record: str, judgment_index: int, coordinate: TokenCoordinate
+    ) -> (
+        tuple[_RegionResponse | UnresolvedLayersReference, ...]
+        | UnresolvedLayersReference
+    ):
+        """Select responses in an explicitly chosen presentation tokenization."""
+        from lairs.records import judgment
+
+        space = coordinate.space
+        if space.snapshot != self.digest:
+            raise LayersSnapshotError("coordinate belongs to a different snapshot")
+        presented = self.tokenization(space.record, space.tokenization)
+        if isinstance(presented, UnresolvedLayersReference):
+            return presented
+        presented.token(coordinate)
+        source = self.records.get(record)
+        if source is None:
+            return UnresolvedLayersReference(record)
+        if not isinstance(source, judgment.JudgmentSet):
+            raise LayersSnapshotError(f"{record}: expected a judgment set")
+        if type(judgment_index) is not int or not 0 <= judgment_index < len(
+            source.judgments
+        ):
+            raise LayersSnapshotError(
+                f"{record}: no judgment at index {judgment_index!r}"
+            )
+        selected = source.judgments[judgment_index]
+        if selected.item.recordRef not in self.records:
+            return _unresolved_reference(selected.item)
+        if not self._presentation_reference(selected.item, presented):
+            raise LayersSnapshotError(
+                "judgment item lies outside the presentation coordinate space"
+            )
+        responses: list[_RegionResponse | UnresolvedLayersReference] = []
+        for response in selected.regionResponses or ():
+            if response.regionIndex != coordinate.index:
+                continue
+            target = response.region
+            if target.recordRef not in self.records:
+                responses.append(_unresolved_reference(target))
+                continue
+            if not self._presentation_reference(target, presented):
+                raise LayersSnapshotError(
+                    "judgment region lies outside the presentation coordinate space"
+                )
+            responses.append(response)
+        return tuple(responses)
+
+    @staticmethod
+    def _presentation_reference(
+        reference: _ObjectRef, presented: TokenizationView
+    ) -> bool:
+        if reference.localId is not None or reference.knowledgeRef is not None:
+            return False
+        if reference.recordRef == presented.expression:
+            return reference.objectId is None
+        return (
+            reference.recordRef == presented.space.record
+            and reference.objectId is not None
+            and reference.objectId.value == presented.space.tokenization
+        )

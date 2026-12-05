@@ -31,7 +31,16 @@ from quivers.experiments.data import (
     render_pin,
 )
 from quivers.experiments.errors import ExperimentError, ExperimentErrorCode
-from quivers.experiments.layers import LayersSnapshot, LayersSnapshotError
+from quivers.experiments.layers import (
+    LayersSnapshot,
+    LayersSnapshotError,
+    TokenAlignment,
+    TokenAxis,
+    TokenCoordinate,
+    TokenSpace,
+    TokenizationView,
+    UnresolvedLayersReference,
+)
 from quivers.experiments.methods import (
     ExperimentMethod,
     FitBuilder,
@@ -107,6 +116,12 @@ __all__ = [
     "ExperimentPoint",
     "LayersSnapshot",
     "LayersSnapshotError",
+    "TokenAlignment",
+    "TokenAxis",
+    "TokenCoordinate",
+    "TokenSpace",
+    "TokenizationView",
+    "UnresolvedLayersReference",
     "FitBuilder",
     "MethodKind",
     "MethodOption",
