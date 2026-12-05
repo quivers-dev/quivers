@@ -12,7 +12,7 @@ from quivers.experiments.layers import LayersSnapshot, LayersSnapshotError
 
 pytest.importorskip("lairs")
 
-from lairs.records import alignment, judgment, segmentation
+from lairs.records import alignment, expression, judgment, segmentation
 from lairs.store.repository import Repository
 
 
@@ -78,3 +78,43 @@ def test_layers_portable_snapshot_refuses_pin_schema_and_record_mismatches() -> 
         LayersSnapshot.from_records(
             {uri: {**raw[uri], "$type": "pub.layers.corpus.corpus"}}
         )
+
+
+def test_an_offline_multimodal_snapshot_keeps_scopes_and_optional_values() -> None:
+    uri = _ROOT + "expression.expression/turn"
+    source = _ROOT + "media.media/recording"
+    clip = {
+        "$type": "pub.layers.expression.expression",
+        "createdAt": "2026-12-04T00:00:00Z",
+        "id": "turn",
+        "kind": "community-turn-label",
+        "text": "hé",
+        "anchor": {
+            "textSpan": {"byteStart": 0, "byteEnd": 3},
+            "temporalSpan": {"start": -3, "ending": 0, "endingNanos": 0},
+            "signalSpan": {
+                "startSample": -4,
+                "endSample": 0,
+                "scope": {"mediaRef": source, "trackIndex": 0},
+            },
+            "tokenRefSequence": {
+                "tokenizationId": {"value": "tokens"},
+                "tokenIndexes": [0, 2],
+            },
+        },
+        "metadata": {"confidence": 0, "tool": "manual"},
+    }
+    snapshot = LayersSnapshot.from_records({uri: clip})
+    record = snapshot.records[uri]
+    assert isinstance(record, expression.Expression)
+    assert record.kind == "community-turn-label"
+    assert record.metadata.confidence == 0
+    assert record.anchor.textSpan.byteEnd == len("hé".encode())
+    assert record.anchor.temporalSpan.endingNanos == 0
+    assert record.anchor.temporalSpan.startNanos is None
+    assert record.anchor.signalSpan.scope.mediaRef == source
+    assert record.anchor.signalSpan.endSample == 0
+    assert record.anchor.signalSpan.epochIndex is None
+    assert record.anchor.tokenRefSequence.tokenIndexes == (0, 2)
+    assert source not in snapshot.records
+    assert json.loads(snapshot.to_bytes())["records"][uri] == clip
