@@ -70,6 +70,28 @@ def test_running_twice_reuses_every_record(tmp_path: Path) -> None:
     assert [run.record for run in second] == [run.record for run in first]
 
 
+def test_experiment_serializes_records_inside_a_family(tmp_path: Path) -> None:
+    source = tmp_path / "rows.qvr"
+    source.write_text("""\
+import std.data as D
+
+record Row {trial : Int, measured : Bool}
+
+export define rows() : D.List[Row] !{} =
+    return D.Cons({trial = 8, measured = true}, D.Nil)
+
+experiment projected
+    program rows
+    infer sample
+    seed 1
+""")
+    (run,) = run_experiment(plan_experiment(source), store=store_of(tmp_path))
+    assert at(run.record, "outputs", "result", "value", "fields", 0) == {
+        "measured": True,
+        "trial": 8,
+    }
+
+
 def test_a_sweep_is_one_record_per_point_each_with_its_own_hash(tmp_path: Path) -> None:
     module = write_program(tmp_path)
     plan = plan_experiment(module, "forward")
