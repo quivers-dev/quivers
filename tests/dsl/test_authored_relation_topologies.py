@@ -216,3 +216,100 @@ relation alternate [algebra=markov, states=2]
     assert relation_b.weight_parameters == (ids["one"], ids["shared"])
     assert relation_a.topology.arcs[0].labels == (0, None)
     assert relation_b.topology.arcs[0].labels == (1,)
+
+
+def test_spelling_pair_counts_match_enumerated_alignments_and_gradients():
+    compiler, module = _compile(
+        """object Canonical : FinSet 1
+object Written : FinSet 1
+
+relation spelling [algebra=markov, states=6]
+    input Canonical
+    output Written
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0, 0), weight=keep]
+    arc 1 -> 3 [labels=(0, eps), weight=drop]
+    arc 0 -> 2 [labels=(0, eps), weight=drop]
+    arc 2 -> 3 [labels=(0, 0), weight=keep]
+    arc 0 -> 4 [labels=(0, eps), weight=drop]
+    arc 4 -> 5 [labels=(0, eps), weight=drop]
+    arc 5 -> 3 [labels=(eps, 0), weight=insert]
+    arc 1 -> 3 [labels=(0, 0), weight=keep]
+    final 3 [weight=one]
+
+define pair : Real = pair_weight(spelling)
+define edits : Real = expected_path_cost(spelling)
+define likelihood : LogWeight = conditional_log_prob(spelling)
+"""
+    )
+    relation = compiler.relation_specs["spelling"]
+    assert relation.tapes == (("Canonical", 1), ("Written", 1))
+    leaves = tuple(
+        nn.Parameter(torch.tensor(value, dtype=torch.float64))
+        for value in (0.8, 0.1, 0.2)
+    )
+    keep, drop, insert = leaves
+    weights = {
+        "one": keep.new_tensor(1.0),
+        "keep": keep,
+        "drop": drop,
+        "insert": insert,
+    }
+    parameters = {
+        parameter: weights[name]
+        for name, parameter in zip(
+            relation.weight_names, relation.weight_parameters, strict=True
+        )
+    }
+
+    # Two single-deletion alignments and one deletion/deletion/insertion.
+    paths = torch.stack((keep * drop, drop * keep, drop**2 * insert))
+    mass = paths.sum()
+    words = ((0, 0), (0,))
+    pair = FixedRelationRequest(
+        relation=relation,
+        operation="pair_weight",
+        words=words,
+        max_states=32,
+        max_work=96,
+    )
+    deletion = FixedRelationCostRequest(
+        relation=relation,
+        words=words,
+        max_states=32,
+        max_work=96,
+        arc_costs=(0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0),
+    )
+    checks = (
+        (_execute("pair", pair, parameters, module), mass),
+        (
+            _execute("edits", deletion, parameters, module),
+            (paths * paths.new_tensor([1.0, 1.0, 2.0])).sum() / mass,
+        ),
+        (
+            _execute(
+                "edits",
+                deletion.with_(arc_costs=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)),
+                parameters,
+                module,
+            ),
+            paths[2] / mass,
+        ),
+        (
+            _execute(
+                "likelihood",
+                pair.with_(operation="conditional_log_prob"),
+                parameters,
+                module,
+            ),
+            torch.log(mass / (mass + keep**2)),
+        ),
+    )
+    for actual, expected in checks:
+        torch.testing.assert_close(actual, expected)
+        for computed, oracle in zip(
+            torch.autograd.grad(actual, leaves, retain_graph=True),
+            torch.autograd.grad(expected, leaves, retain_graph=True),
+            strict=True,
+        ):
+            torch.testing.assert_close(computed, oracle)
