@@ -530,6 +530,19 @@ body {
   border-radius: 0;
 }
 
+.md-typeset .highlight > .filename {
+  color: var(--qv-code-fg);
+  background: var(--qv-code-bg);
+  border: 1px solid color-mix(in srgb, var(--qv-code-fg) 13%, transparent);
+  border-radius: var(--qv-radius) var(--qv-radius) 0 0;
+}
+
+.md-typeset .highlight > .filename + :is(pre, .highlighttable) {
+  margin-block-start: 0;
+  border-top: 0;
+  border-radius: 0 0 var(--qv-radius) var(--qv-radius);
+}
+
 /*
  * Pygments emits line-numbered listings as a two-cell table. Treat that
  * table as one code surface: the gutter and source must share an edge,
