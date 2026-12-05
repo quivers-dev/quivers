@@ -1,5 +1,7 @@
 # Bayesian Semantics Case Study
 
+## Overview
+
 The reading-time model pools participant and item effects and sums over two
 analyses shared by the trials for each item. A categorial parser contributes
 the summed weight of the derivations of a sentence. An indexed family tracks
