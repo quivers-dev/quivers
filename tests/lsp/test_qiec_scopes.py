@@ -545,3 +545,23 @@ experiment bad_effect
     }["centered"] == "centered : Real"
     assert not (tmp_path / "unavailable.json").exists()
     assert not (tmp_path / "qvr.experiments.lock").exists()
+
+
+def test_document_symbols_nest_explicit_deduction_item_constructors() -> None:
+    from quivers.lsp.server import _statement_symbols
+
+    doc = DocumentState(uri="file:///tmp/chart-facts.qvr")
+    doc.update(
+        source="""deduction signature Facts
+    atoms at
+    constructor marker : Int -> Item
+""",
+        version=1,
+    )
+    (signature,) = _statement_symbols(doc, doc.module.statements)
+    assert signature.name == "Facts"
+    assert signature.children is not None
+    (constructor,) = signature.children
+    assert constructor.name == "marker"
+    assert constructor.kind == lsp.SymbolKind.Constructor
+    assert constructor.selection_range.start == lsp.Position(line=2, character=16)

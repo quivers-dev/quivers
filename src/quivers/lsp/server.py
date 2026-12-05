@@ -49,6 +49,8 @@ from quivers.cli.repl_session import (
 )
 from quivers.dsl.ast_nodes import (
     ContinuousConstructor,
+    DeductionDecl,
+    DeductionSignatureDecl,
     DefineDecl,
     MorphismDecl,
     ObjectDecl,
@@ -1580,6 +1582,9 @@ def _statement_symbol_children(
     elif isinstance(statement, QiecIndexMapDecl):
         members = statement.clauses
         kind = lsp.SymbolKind.EnumMember
+    elif isinstance(statement, DeductionDecl | DeductionSignatureDecl):
+        members = statement.item_constructors
+        kind = lsp.SymbolKind.Constructor
     elif isinstance(statement, QiecFamilyDecl):
         members = statement.constructors
         kind = lsp.SymbolKind.Constructor
