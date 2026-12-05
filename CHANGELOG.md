@@ -4,9 +4,18 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.77.0] - 2026-12-05
+
+### Added
+
+- **Layers projections for Python fitting.** Run the same checked QVR computation from Python and an experiment. `project_layers` returns typed Didactic rows with source records, alignments, and token coordinates. Call `projected.dataset_schema()` to use the existing model encoders.
+- **Local finite-arrow composition.** Use `>>` and `<<` on finite arrow tables within a program. The checker infers endpoints from a real-valued draw's `iid_over` and `over` axes, or reads them from a `Mor[A, B]` annotation. The real and product-fuzzy rules check the middle object by identity.
+
 ### Fixed
 
 - **Deduction extension diagnostics.** `qvr check` retains the declared semiring when comparing a deduction with its signature. Zero-weight chart items do not count as witnesses.
+- **Structured experiment results.** JSON output retains checked record fields inside lists and other constructed values.
+- **Plate indices from numeric columns.** Dataframe-backed dataset schemas use the same category labels to declare a finite object and encode its indices.
 
 ## [0.76.0] - 2026-12-05
 
