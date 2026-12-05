@@ -448,3 +448,27 @@ def test_the_exact_method_runs_in_rationals(tmp_path: Path) -> None:
         plan_experiment(module, "tripled"), store=store_of(tmp_path)
     )
     assert _value(run) == 12
+
+
+def test_experiment_cli_reports_source_type_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from quivers.cli import main
+
+    source = tmp_path / "invalid.qvr"
+    source.write_text(
+        """define bad() : Int !{} =
+    return false
+
+experiment bad_return
+    program bad
+    infer sample
+    seed 1
+"""
+    )
+
+    assert main(["experiment", "run", f"{source}:bad_return"]) == 1
+    diagnostic = capsys.readouterr().err
+    assert f"{source}:1:0: [qiec-kind]" in diagnostic
+    assert "Bool" in diagnostic and "Int" in diagnostic
+    assert "Traceback" not in diagnostic
