@@ -248,6 +248,7 @@ nav:
       - Execution and targets:
         - Execution and tooling: reference/qvr/execution-and-tooling.md
         - Transpilation support: transpile-support.md
+        - Probabilistic programming capabilities: reference/qvr/capabilities-comparison.md
   - Semantics:
     - Overview: semantics/index.md
     - Setting and notation: semantics/setting.md
