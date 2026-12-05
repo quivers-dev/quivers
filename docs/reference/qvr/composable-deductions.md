@@ -64,8 +64,8 @@ deduction CCG : Term -> Term [start=S, depth=6]
 its own; whose rules are those of its signatures, then its own; and whose lexicon is the entries
 of its lexicon modules in the order they are named, then its own inline entries. It keeps its own
 header: its options, its [semiring](semirings.md), and its `deriving` clause. A signature's body takes `atoms`,
-`binders`, `rule`, `rules`, and `extends` lines; a lexicon block in it does not parse. A lexicon
-module's `atoms` line declares the logical-form constants it introduces.
+`constructor`, `binders`, `rule`, `rules`, and `extends` lines. Put lexical entries in a lexicon module or a
+deduction. A lexicon module's `atoms` line declares the logical-form constants it introduces.
 
 Parts are identified by where they are declared, never by spelling:
 
@@ -74,7 +74,7 @@ Parts are identified by where they are declared, never by spelling:
 - two declarations introducing one atom name (two lexicon modules, a lexicon module and a
   signature, or a deduction and a signature it extends) are refused, naming both;
 - two rules of one name from different declarations are refused;
-- every symbol a signature's rule applies is an atom of the signature or of one it extends;
+- a rule can apply the atoms and item constructors declared in its own signature or in a signature it extends;
 - a rule's identifiers are resolved where the rule is written, so an atom a deduction or a
   signature declares downstream never captures a variable of a rule it inherits: a grammar may
   name a category `A` or `X` while extending rules whose variables are spelled `A` and `X`;
@@ -86,9 +86,9 @@ not a core. Signatures that extend one another in a cycle are refused with the c
 
 ## Constructors for input facts
 
-A deduction can declare the items that a caller uses to build facts. This is
-useful when the rules pass a value through a chart and the value's constructor
-occurs only in the input.
+Declare a constructor explicitly when a caller passes an item whose shape the
+rules leave unspecified. For instance, a caller can put a silent position in a
+fact that the rules carry through the chart.
 
 ```qvr
 deduction signature Positions
@@ -106,8 +106,7 @@ constructor name, the diagnostic names both origins.
 ## Weighted chart goals
 
 A lexical deduction with a chart exposes `G.goals(tokens, facts)`. Pass
-the tokens as `String[Fin n]` and the optional facts as a value of type
-`G.WeightedItems`:
+the tokens as `String[Fin n]` and the facts as `G.WeightedItems`.
 
 ```qvr
 import std.semiring
@@ -127,9 +126,9 @@ define goals(tokens : String[Fin 1]) : G.WeightedItems !{} =
 
 The list uses the same constructors for facts and results. In each
 `G.weighted_cons(item, weight, tail)`, the item belongs to `G.Item` and the
-weight belongs to the deduction's semiring. Use `G.weighted_nil` to run
-with only lexical axioms. A rule that reads learned parameters contributes
-the corresponding effect to the query's row.
+weight has the deduction's semiring carrier type. Use `G.weighted_nil` to run
+with only lexical axioms. Learned weights in rules or lexical entries add
+the deduction's `Param` instance to the query's effect row.
 
 ## Inline rule guards
 

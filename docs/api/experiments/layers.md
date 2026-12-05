@@ -28,8 +28,7 @@ AT-URI. The portable bytes retain the original record values.
 ## Tokenizations and alignments
 
 Resolve a tokenization with its segmentation AT-URI and tokenization UUID.
-The resulting view checks that each token has the index it occupies in the
-tokenization. A coordinate carries the snapshot pin and both identifiers.
+The view checks that each token's recorded index matches its position. A coordinate carries the snapshot pin and both identifiers.
 
 ```python
 from quivers.experiments.layers import TokenAlignment
@@ -46,8 +45,8 @@ if isinstance(alignment, TokenAlignment):
 `forward` and `backward` return the distinct coordinates in the opposite
 tokenization, in link order. An empty tuple means that no link matches the
 coordinate. The original links and their metadata are available on the
-alignment record. An absent endpoint returns `None`; a reference to a
-record or UUID outside the snapshot returns `UnresolvedLayersReference`.
+alignment record. An omitted endpoint returns `None`. An endpoint that names
+a record or UUID outside the snapshot returns `UnresolvedLayersReference`.
 Pass `segmentation_context` to resolve UUIDs local to a segmentation.
 
 `region_responses` selects by judgment-set AT-URI, judgment index, and a

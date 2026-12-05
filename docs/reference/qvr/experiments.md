@@ -30,9 +30,9 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 | Clause | Meaning |
 | --- | --- |
 | `program E` | the entry the experiment runs: a `program` or a `define` of the module, or `M.e` of an imported module `M` |
-| `data x <- "PATH"` | the parameter (or sample site) `x` takes the value of the file `PATH` |
+| `data x <- "PATH"` | bind the file's value to `x` |
 | `fix x = V` | `x` takes the literal value `V` |
-| `let x = V` | bind the value of an expression before running the entry |
+| `let x = EXPR` | bind the value of an expression before running the entry |
 | `let x <- E(...)` | bind the result of a computation before running the entry |
 | `infer M(k = v, ...)` | the inference method `M` and its options |
 | `seed N` | the seed every draw of the run starts from |
@@ -42,8 +42,9 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 | `link P = M` | the hole `P` of the program's package is filled with the module `M` for this experiment |
 | `handle I with H` | the handler `H` is installed for the instance `I` around the entry |
 
-A value written in an experiment (`V`, an option, a tolerance) is a literal: a number, a string,
-`true`, `false`, or a list of them. A path is relative to the module's directory.
+The values in `fix`, `sweep`, inference options, and tolerances use literal syntax.
+The right-hand side of `let x = EXPR` can be a value expression. Paths are relative to
+the module's directory.
 
 The clause words `program`, `data`, `fix`, `infer`, `seed`, `sweep`, `reference`, and `tolerance`
 are keywords only at the start of a clause, so `data`, `seed`, and the others remain ordinary names
@@ -78,8 +79,8 @@ numbers; a file with one column is that column's list. A program parameter of a 
 
 Install `quivers[layers]` to bind a [portable Layers snapshot](../../api/experiments/layers.md).
 A `data` clause with the `.layers.json` suffix binds a `std.layers.Snapshot`. The
-reader checks the file against its content pin and validates its records against
-the Layers lexicons named in the snapshot.
+reader checks the file against its content pin and validates its records with Lairs.
+The installed Layers lexicon tree must match the hash in the snapshot.
 
 ```qvr
 import std.layers as L
@@ -138,7 +139,7 @@ experiment compare
     seed 7
 ```
 
-Both points read the same `raw` value, so they reuse the result of `center`.
+The second sweep point reuses `center(raw)` because both points use the same `raw` value.
 Each point evaluates the second binding with its own value of
 `include_predictor`. The run record identifies each binding's dependencies and
 cached artifact. A local can have a type annotation, as in

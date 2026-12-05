@@ -395,12 +395,12 @@ and candidate arcs explored.
 
 A transducer also generates `conditional_log_prob`, which normalizes
 over outputs for the given input. `expected_edit_count` takes one
-additional argument, an `Int` tensor giving the edit count of each arc
-in source order. Both operations accept the same live weight tensor as
+additional argument, an `Int` tensor with one nonnegative edit count
+per arc in source order. Both operations accept the same live weight tensor as
 `pair_weight`. Markov relations take real weights, and LogProb relations
 take log weights. The reference machine installs the checked handler
-when an experiment calls the query. Transpilation reports a capability
-diagnostic at a call that needs the sparse relation runtime.
+when an experiment calls the query. Targets that lack the sparse
+relation runtime report a capability diagnostic.
 
 ## Authored relation topologies
 

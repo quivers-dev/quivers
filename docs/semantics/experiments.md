@@ -22,8 +22,9 @@ runs is the linked program. Resolution fixes:
    so a handler that does not handle its instance's interface is refused. The experiment then runs
    $E.\mathsf{entry}$ in place of $e$;
 3. the *assignment* $\sigma$, mapping each name of a `data`, `fix`, or `sweep` clause to its value.
-   Every name is a parameter of the entry or, for a program run, one of its sample sites; a
-   computation needs a value for every parameter. A name given twice is refused;
+   A name can be a local used by a `let`, a parameter of the entry, or a sample site of a
+   program run. Each parameter of a computation receives its value from one of these
+   clauses or from a `let`. A name given twice is refused;
 4. the method $m$ and its options $o$, every option the experiment omits taking its declared
    default;
 5. the seed $s$.
@@ -45,12 +46,14 @@ Here $\mathsf{hash}(e)$ is the entry's [content hash](content-identity.md), and 
 pairs the data reader key with the file digest. Quivers sorts each set by name before hashing. For a fit,
 $\mathsf{hash}(e)$ also covers the program's interpretation bindings and the digest of its program
 source (the statement digests of the root and of every module it imports, with the hole fillings),
-which the fitted model is compiled from. The experiment's hash is the digest of its points'
-hashes in index order.
+which the fitted model is compiled from. When an experiment uses `let`, its ordered bindings
+contribute their checked computations, bound names, and dependency names to the entry hash. The
+experiment's hash is the digest of its points' hashes in index order.
 
 Two consequences follow. First, the hash is invariant under everything that does not change what
-a run computes: renaming the experiment, the entry, or any declaration (content hashes are
-alpha-invariant), reordering clauses, comments, formatting, and writing a default option out.
+a run computes, including renaming the experiment or the module's entry or other declarations,
+reordering the independent clauses, editing comments, changing formatting, and spelling out a
+default option.
 Second, any change to what a run computes changes the hash: an edit to the entry or to anything it
 calls, a different filling of a hole, a different handler, a different data file, a fixed or swept
 value, the method or an option, or the seed. Quivers can compute this hash without opening data
@@ -111,7 +114,8 @@ crate conforms to the Process Run Crate, Workflow Run Crate, and Workflow RO-Cra
 At each sweep point, a `let` extends the environment of data, fixed values,
 sweep values, and earlier bindings. It introduces a fresh name. Its checked
 right-hand side has an empty residual effect row. A binding for an entry
-parameter must have the type of that parameter.
+parameter must have the type of that parameter. Every foreign handler a
+binding reaches must have declared semantics.
 
 The runner caches each right-hand side by its checked content, the engine, and
 the values and provenance of its free locals. A file contributes its reader and
