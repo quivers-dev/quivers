@@ -8,20 +8,22 @@ The references page uses ``<!-- bibliography: all -->`` for the full list.
 from __future__ import annotations
 
 from html import escape
+from html.parser import HTMLParser
 from pathlib import Path
 import re
 
 from mkdocs.exceptions import PluginError
+from mkdocs.structure.toc import AnchorLink
 from pybtex.backends.html import Backend
 from pybtex.database import parse_file
 from pybtex.plugin import find_plugin
 from pybtex.richtext import Text
 
 
-_CITATION = re.compile(r"\[@([^\]\n]+)\]")
+_CITATION = re.compile(r"\[@([^\]]+)\]")
 _KEYS = re.compile(r"[A-Za-z0-9_:-]+(?:\s*;\s*@[A-Za-z0-9_:-]+)*")
-_INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
 _ALL = "<!-- bibliography: all -->"
+_LITERAL_ELEMENTS = {"a", "code", "pre", "script", "style", "textarea"}
 _data = None
 _formatted: dict[str, str] = {}
 _backend = Backend()
@@ -96,75 +98,83 @@ def _references(keys: list[str]) -> str:
     )
 
 
-def on_page_markdown(markdown, page, **kwargs):
-    """Resolve citations outside code and append only the page's references."""
-    used: list[str] = []
+class _CitationMarkup(HTMLParser):
+    """Find citations in prose, preserving the renderer's original HTML."""
 
-    def replace(match):
+    def __init__(self, html: str, source: str):
+        super().__init__(convert_charrefs=False)
+        self.source = source
+        self.line_offsets = [0, *(match.end() for match in re.finditer("\n", html))]
+        self.literal_depth = 0
+        self.used: dict[str, None] = {}
+        self.edits: list[tuple[int, int, str]] = []
+        self.full_bibliography = False
+
+    def source_offset(self) -> int:
+        line, column = self.getpos()
+        return self.line_offsets[line - 1] + column
+
+    def handle_starttag(self, tag, attrs):
+        if tag in _LITERAL_ELEMENTS:
+            self.literal_depth += 1
+
+    def handle_endtag(self, tag):
+        if tag in _LITERAL_ELEMENTS:
+            self.literal_depth -= 1
+
+    def handle_comment(self, data):
+        if not self.literal_depth and f"<!--{data}-->" == _ALL:
+            start = self.source_offset()
+            self.edits.append((start, start + len(_ALL), _references(list(_formatted))))
+            self.full_bibliography = True
+
+    def handle_data(self, data):
+        if self.literal_depth or "[@" not in data:
+            return
+        offset = self.source_offset()
+        for match in _CITATION.finditer(data):
+            replacement = self.link_group(match)
+            self.edits.append((offset + match.start(), offset + match.end(), replacement))
+
+    def link_group(self, match):
         raw = match.group(1)
         if not _KEYS.fullmatch(raw):
             raise PluginError(
-                f"Invalid citation {match.group(0)!r} in {page.file.src_uri}"
+                f"Invalid citation {match.group(0)!r} in {self.source}"
             )
         keys = [key.strip().lstrip("@") for key in raw.split(";")]
         links = []
         for key in keys:
             if key not in _formatted:
-                raise PluginError(f"Unknown citation {key!r} in {page.file.src_uri}")
-            if key not in used:
-                used.append(key)
+                raise PluginError(f"Unknown citation {key!r} in {self.source}")
+            self.used[key] = None
             links.append(
                 f'<a class="qv-citation" href="#ref-{escape(key, quote=True)}">{_label(key)}</a>'
             )
         return "(" + "; ".join(links) + ")"
 
-    lines = []
-    prose = []
 
-    def flush_prose():
-        source = "".join(prose)
-        start = 0
-        for code in _INLINE_CODE.finditer(source):
-            lines.extend(
-                (_CITATION.sub(replace, source[start : code.start()]), code[0])
-            )
-            start = code.end()
-        lines.append(_CITATION.sub(replace, source[start:]))
-        prose.clear()
-
-    fence = None
-    full_bibliography = False
-    for line in markdown.splitlines(keepends=True):
-        # Quoted fences also contain literal code. Keep their quote markers.
-        logical = re.sub(r"^(?: {0,3}> ?)+", "", line)
-        marker = re.match(r"^\s*(`{3,}|~{3,})", logical)
-        if fence is not None:
-            lines.append(line)
-            if (
-                marker
-                and marker[1][0] == fence[0]
-                and len(marker[1]) >= len(fence)
-                and not logical[marker.end() :].strip()
-            ):
-                fence = None
-            continue
-        if marker:
-            flush_prose()
-            fence = marker[1]
-            lines.append(line)
-            continue
-        if re.match(r"^(?: {4}|\t)", logical):
-            flush_prose()
-            lines.append(line)
-            continue
-        if line.strip() == _ALL:
-            flush_prose()
-            full_bibliography = True
-            lines.append(_references(list(_formatted)))
-            continue
-        prose.append(line)
-    flush_prose()
-    result = "".join(lines)
-    if used and not full_bibliography:
-        result += "\n\n## Cited sources\n" + _references(used)
-    return result
+def on_page_content(html, page, **kwargs):
+    """Link citations in rendered prose, including generated API documentation."""
+    if "[@" not in html and _ALL not in html:
+        return html
+    markup = _CitationMarkup(html, page.file.src_uri)
+    markup.feed(html)
+    markup.close()
+    parts = []
+    start = 0
+    for left, right, replacement in markup.edits:
+        parts.extend((html[start:left], replacement))
+        start = right
+    parts.append(html[start:])
+    if markup.used and not markup.full_bibliography:
+        items = page.toc.items
+        if items and items[-1].level == 1:
+            items = items[-1].children
+        items.append(AnchorLink("Cited sources", "cited-sources", 2))
+        parts.append(
+            '\n<h2 id="cited-sources">Cited sources'
+            '<a class="headerlink" href="#cited-sources" title="Permanent link">&para;</a></h2>'
+        )
+        parts.append(_references(list(markup.used)))
+    return "".join(parts)

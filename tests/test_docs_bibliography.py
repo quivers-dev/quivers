@@ -31,10 +31,21 @@ def bibliography(tmp_path):
     return hook
 
 
-def render(hook, source):
-    return hook.on_page_markdown(
-        source, SimpleNamespace(file=SimpleNamespace(src_uri="example.md"))
+def render_html(hook, html):
+    page = SimpleNamespace(
+        file=SimpleNamespace(src_uri="example.md"), toc=SimpleNamespace(items=[])
     )
+    return hook.on_page_content(html, page)
+
+
+def markdown_html(source):
+    from markdown import markdown
+
+    return markdown(source, extensions=["pymdownx.superfences"])
+
+
+def render(hook, source):
+    return render_html(hook, markdown_html(source))
 
 
 def test_grouped_citations_link_to_one_entry_per_source(bibliography):
@@ -49,8 +60,7 @@ def test_grouped_citations_link_to_one_entry_per_source(bibliography):
 
 def test_literal_citation_syntax_in_examples_is_untouched(bibliography):
     source = "Use `[@missing]` literally.\n\n```python\nx = '[@missing]'\n```\n"
-    source += "\n    ~~~text\n    [@missing]\n    ~~~\n"
-    assert render(bibliography, source) == source
+    assert render(bibliography, source) == markdown_html(source)
 
 
 def test_unknown_citation_fails_with_page_and_key(bibliography):
@@ -67,10 +77,32 @@ def test_unknown_citation_fails_with_page_and_key(bibliography):
         "Literal ``code `[@missing]` code`` here.\n",
         "\n    [@missing]\n",
         "> ```text\n> [@missing]\n> ```\n",
+        "- A list item with code.\n\n    ~~~text\n    [@missing]\n    ~~~\n",
     ],
 )
 def test_other_markdown_code_forms_are_preserved(bibliography, source):
-    assert render(bibliography, source) == source
+    assert render(bibliography, source) == markdown_html(source)
+
+
+def test_citation_group_spans_lines_in_a_list(bibliography):
+    html = render(bibliography, "- Read [@first;\n    @second] for details.\n")
+    assert 'href="#ref-first"' in html
+    assert 'href="#ref-second"' in html
+    assert "[@" not in html
+
+
+def test_generated_api_prose_has_one_bibliography(bibliography):
+    html = render_html(
+        bibliography,
+        "<p>Overview [@first].</p>"
+        '<div class="doc-contents"><p>API details [@first; @second].</p>'
+        "<pre><code>[@missing]</code></pre></div>",
+    )
+    assert html.count('href="#ref-first"') == 2
+    assert html.count('id="ref-first"') == 1
+    assert 'href="#ref-second"' in html
+    assert 'id="ref-second"' in html
+    assert "<pre><code>[@missing]</code></pre>" in html
 
 
 def test_complete_bibliography_does_not_depend_on_page_order(bibliography):
