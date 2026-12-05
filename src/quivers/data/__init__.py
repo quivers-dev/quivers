@@ -8,11 +8,11 @@ backend) and the QVR DSL: derives object cardinalities from
 deterministic categorical orderings, and emits the ``object``
 declarations + ``observations`` dict consumed by inference.
 
-The dataframe library is not a hard dependency. Users install pandas,
-polars, or any other Narwhals-supported backend; ``DatasetSchema``
-accepts whichever they hand in. With the Layers extra, `project_layers`
-uses a checked QVR computation to derive typed rows and their provenance
-before building a `DatasetSchema`.
+``DatasetSchema`` accepts pandas, Polars, PyArrow, and other
+Narwhals-supported dataframes. With the Layers extra, `project_layers`
+uses a checked QVR computation to derive typed rows and their provenance.
+Its dataset schema uses PyArrow to preserve the types of the projected
+columns, including when the projection returns no rows.
 """
 
 from quivers.data.encoding import (
