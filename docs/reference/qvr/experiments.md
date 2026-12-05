@@ -30,8 +30,10 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 | Clause | Meaning |
 | --- | --- |
 | `program E` | the entry the experiment runs: a `program` or a `define` of the module, or `M.e` of an imported module `M` |
-| `data x <- "PATH"` | the parameter (or sample site) `x` takes the value of the file `PATH` |
+| `data x <- "PATH"` | bind the file's value to `x` |
 | `fix x = V` | `x` takes the literal value `V` |
+| `let x = EXPR` | bind the value of an expression before running the entry |
+| `let x <- E(...)` | bind the result of a computation before running the entry |
 | `infer M(k = v, ...)` | the inference method `M` and its options |
 | `seed N` | the seed every draw of the run starts from |
 | `sweep x in [V1, ..., Vn]` | `x` ranges over the listed values; the experiment is one run per point |
@@ -40,8 +42,9 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 | `link P = M` | the hole `P` of the program's package is filled with the module `M` for this experiment |
 | `handle I with H` | the handler `H` is installed for the instance `I` around the entry |
 
-A value written in an experiment (`V`, an option, a tolerance) is a literal: a number, a string,
-`true`, `false`, or a list of them. A path is relative to the module's directory.
+The values in `fix`, `sweep`, inference options, and tolerances use literal syntax.
+The right-hand side of `let x = EXPR` can be a value expression. Paths are relative to
+the module's directory.
 
 The clause words `program`, `data`, `fix`, `infer`, `seed`, `sweep`, `reference`, and `tolerance`
 are keywords only at the start of a clause, so `data`, `seed`, and the others remain ordinary names
@@ -71,6 +74,76 @@ with a header row is one list per column, keyed by the column's header, with num
 numbers; a file with one column is that column's list. A program parameter of a type with
 [named axes](finite-axes.md) is given its data by label, as `qvr run` gives it.
 [`register_reader`][quivers.experiments.data.register_reader] adds a reader for another suffix.
+
+### Layers snapshots
+
+Install `quivers[layers]` to bind a [portable Layers snapshot](../../api/experiments/layers.md).
+A `data` clause with the `.layers.json` suffix binds a `std.layers.Snapshot`. The
+reader checks the file against its content pin and validates its records with Lairs.
+The installed Layers lexicon tree must match the hash in the snapshot.
+
+```qvr
+import std.layers as L
+
+define report(digest : String) : String !{} =
+    return digest
+
+experiment report_snapshot
+    program report
+    data snapshot <- "data/corpus.layers.json"
+    let digest <- L.digest(snapshot)
+    infer sample
+    seed 1
+```
+
+`L.record_at(snapshot, uri)` looks up a record by AT-URI and returns an option.
+`L.field(value, name)` returns `Some(L.Null)` for a JSON null and `None` when
+the field is absent. Use `L.at(value, index)` to look up an array element by
+its zero-based position. The run record includes the content pin and the
+versioned reader identity.
+
+The annotation join fixture uses `let` to project a discontinuous entity span
+through a declared alignment and read two ranked dependency analyses. Its
+source and target coordinates have distinct types even though the two
+tokenizations have the same size. It retains unmapped source tokens, target
+tokens without annotations, missing confidence scores, and observed zeros as
+distinct cases. [Annotation join fixture](https://github.com/quivers-dev/quivers/blob/main/tests/experiments/fixtures/annotation-join.qvr)
+
+The projection checks the records and tokenizations named by the selected
+alignment. A zero-resumption handler turns a missing required record into an
+`Err` that contains its AT-URI. The snapshot can retain unresolved references
+that the projection never uses.
+
+## Let bindings
+
+An experiment's `let` bindings can read its `data`, `fix`, and `sweep` inputs and
+any earlier `let` bindings. Use `=` for a value expression and `<-` to bind the
+result of a computation. A binding that names a parameter of the entry must
+have that parameter's type. A computation in a binding must have an empty
+residual effect row.
+
+```qvr
+define center(raw : Real) : {centered : Real} !{} =
+    return {centered = raw - 4.0}
+
+export define predict(x : Real) : Real !{} =
+    return x + 2.0
+
+experiment compare
+    program predict
+    data raw <- "data/raw.json"
+    sweep include_predictor in [true, false]
+    let inputs <- center(raw)
+    let x = select(include_predictor, inputs.centered, 0.0)
+    infer sample
+    seed 7
+```
+
+The second sweep point reuses `center(raw)` because both points use the same `raw` value.
+Each point evaluates the second binding with its own value of
+`include_predictor`. The run record identifies each binding's dependencies and
+cached artifact. A local can have a type annotation, as in
+`let x : Real = raw - 4.0`.
 
 ## Inference methods
 

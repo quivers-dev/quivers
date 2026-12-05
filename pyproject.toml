@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quivers"
-version = "0.75.0"
+version = "0.76.0"
 description = "A typed functional probabilistic programming language with a PyTorch runtime and eleven transpilation targets."
 readme = "README.md"
 license = {text = "MIT"}
@@ -61,6 +61,7 @@ docs = [
     "pygments",
     "pybtex>=0.25,<0.27",
 ]
+layers = ["lairs>=0.10.5,<0.11"]
 data = [
     "narwhals>=2.21",
     "scikit-learn>=1.6",

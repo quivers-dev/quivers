@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from functools import partial
 from hashlib import sha256
+from typing import Literal
 
 import torch
 
@@ -43,6 +44,7 @@ from quivers.qiec.relation_transforms import (
     UnaryRelationTransformSpec,
 )
 from quivers.qiec.relations import (
+    ConditionedRelation,
     RelationWeightBindings,
     RelationWeightComplement,
     FixedMinimizedRelationRequest,
@@ -51,7 +53,7 @@ from quivers.qiec.relations import (
     FixedRelationRequest,
     RationalRelationSpec,
 )
-from quivers.qiec.types import UNIT, TypeExpr
+from quivers.qiec.types import REAL, UNIT, TypeExpr
 
 
 _RELATION_SCORE_HANDLER_PREFIX = "__relation_score_"
@@ -172,7 +174,7 @@ def _selected_arc_counts(
 
 
 def _fixed_compute_definition(
-    module: QiecModule, name: str, result: TypeExpr
+    module: QiecModule, name: str, result: TypeExpr, *, argument: TypeExpr = UNIT
 ) -> HandlerDef:
     """Require a checked foreign once-resuming Compute handler.
 
@@ -183,7 +185,9 @@ def _fixed_compute_definition(
     name : str
         The required name, including any request ownership identity.
     result : TypeExpr
-        The exact result type of `Compute[Unit, A]`.
+        The exact result type of `Compute[X, A]`.
+    argument : TypeExpr
+        The exact argument type of `Compute[X, A]`.
 
     Returns
     -------
@@ -204,7 +208,7 @@ def _fixed_compute_definition(
     clauses = tuple((clause.operation, clause.grade) for clause in definition.clauses)
     if (
         definition.implementation != "foreign"
-        or definition.effect != COMPUTE.with_(arguments=(UNIT, result))
+        or definition.effect != COMPUTE.with_(arguments=(argument, result))
         or definition.input_type != result
         or definition.output_type != result
         or clauses != ((COMPUTE_APPLY, ResumptionGrade.LINEAR),)
@@ -637,4 +641,148 @@ class FixedRelationRuntimeProvider:
         return validate
 
 
-__all__ = ["FixedRelationRuntimeProvider"]
+class ConditionedRelationRuntimeProvider:
+    """Attach a typed observation to a checked foreign Compute handler.
+
+    The handler must take the observation's weight tensor and return a
+    scalar of the chosen operation's type. Each call receives its own
+    weights from the running program. The provider keeps only the fixed
+    observation, the operation, and its sparse plans.
+
+    Parameters
+    ----------
+    observation : ConditionedRelation
+        The fixed topology, words, and search limits.
+    handler_name : str
+        The module's checked foreign handler.
+    operation : str
+        The requested path sum, conditional probability, or expected edit
+        count.
+    edits : tuple[int, ...] or None
+        The original arc edit counts for the expected edit operation.
+    """
+
+    name = "conditioned-relation"
+
+    def __init__(
+        self,
+        observation: ConditionedRelation,
+        *,
+        handler_name: str,
+        operation: Literal["path_sum", "conditional_log_prob", "expected_edit_count"],
+        edits: tuple[int, ...] | None = None,
+    ) -> None:
+        self._observation = observation
+        self._handler_name = handler_name
+        if operation == "expected_edit_count":
+            if edits is None:
+                raise ValueError("expected edit count requires arc edit counts")
+            observation._validate_edits(edits)
+            self._result_type = REAL
+            self._operation = partial(observation.expected_edit_count, edits=edits)
+        else:
+            if edits is not None:
+                raise ValueError("arc edit counts require the expected edit operation")
+            match operation:
+                case "path_sum":
+                    self._result_type = observation.path_sum_type
+                    self._operation = observation.path_sum
+                case "conditional_log_prob":
+                    self._result_type = LOG_WEIGHT
+                    self._operation = observation.conditional_log_prob
+                case _:
+                    raise ValueError(
+                        f"unknown conditioned relation operation {operation!r}"
+                    )
+
+    def _evaluate(self, argument: object, _context: ClauseContext) -> torch.Tensor:
+        """Apply the selected operation to the live weight vector.
+
+        Parameters
+        ----------
+        argument : object
+            The checked weight vector.
+        _context : ClauseContext
+            The current handler context, unused by this operation.
+
+        Returns
+        -------
+        torch.Tensor
+            A differentiable scalar of the operation's result type.
+
+        Raises
+        ------
+        TypeError
+            The argument is not a tensor.
+        """
+        if not isinstance(argument, torch.Tensor):
+            raise TypeError("a conditioned relation expects a weight tensor")
+        return self._operation(argument)
+
+    def attach(self, module: QiecModule, attachments: RuntimeAttachments) -> None:
+        """Bind a foreign once-resuming handler of the exact argument and result types.
+
+        Parameters
+        ----------
+        module : QiecModule
+            The module declaring the foreign handler.
+        attachments : RuntimeAttachments
+            The handler bindings for this run.
+        """
+        result = self._result_type
+        definition = _fixed_compute_definition(
+            module, self._handler_name, result, argument=self._observation.weights_type
+        )
+        validator = self.validator_for(result)
+        assert validator is not None
+        runtime = compute_handler(
+            self._evaluate,
+            effect=definition.effect,
+            result_validator=validator,
+            answer_type=result,
+            key=self._handler_name,
+        )
+        attachments.bind_handler(runtime.with_(definition=definition))
+
+    def validator_for(self, type_: TypeExpr) -> RuntimeValidator | None:
+        """Check the scalar carrier returned by the chosen operation.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The requested runtime result type.
+
+        Returns
+        -------
+        RuntimeValidator or None
+            The carrier predicate when this provider covers the requested
+            type.
+        """
+        if type_ != self._result_type:
+            return None
+        algebra = LOG_PROB if type_ == LOG_WEIGHT else REAL_ALGEBRA
+
+        def validate(value: object) -> bool:
+            """Check a scalar in the relation's result carrier.
+
+            Parameters
+            ----------
+            value : object
+                The candidate result.
+
+            Returns
+            -------
+            bool
+                Whether the candidate inhabits the result carrier.
+            """
+            return (
+                isinstance(value, torch.Tensor)
+                and value.shape == ()
+                and value.is_floating_point()
+                and bool(algebra.contains(value))
+            )
+
+        return validate
+
+
+__all__ = ["ConditionedRelationRuntimeProvider", "FixedRelationRuntimeProvider"]

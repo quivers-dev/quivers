@@ -1,0 +1,283 @@
+import std.data as D
+import std.layers as L
+
+family SourceWord : Type
+    constructor FromEntity : Int -> SourceWord
+
+family TargetWord : Type
+    constructor InDependency : Int -> TargetWord
+
+family Confidence : Type
+    constructor Unmeasured : Confidence
+    constructor Measured : Int -> Confidence
+
+family Head : Type
+    constructor Root : Head
+    constructor Governor : TargetWord -> Head
+
+family Dependency : Type
+    constructor Arc : String * String * Int * String * Head * Confidence -> Dependency
+
+family Observation : Type
+    constructor NoAnalysis : TargetWord -> Observation
+    constructor Analyses : TargetWord * D.List[Dependency] -> Observation
+
+family Projection : Type
+    constructor Unmapped : SourceWord -> Projection
+    constructor Mapped : SourceWord * D.List[Observation] -> Projection
+
+family CoordinateSpace : Type
+    constructor Tokenization : String * String * String -> CoordinateSpace
+
+family Report : Type
+    constructor Joined : String * String * String * CoordinateSpace * CoordinateSpace * D.List[Projection] -> Report
+
+family Problem : Type
+    constructor InvalidReference : String * String -> Problem
+
+effect InvalidInput
+    reject[A : Type] : Problem -> A
+
+instance inputs : InvalidInput
+
+handler report_invalid for InvalidInput : Report -> D.Result[Problem, Report] [coverage=total, forwards=none, implementation=authored]
+    return report =>
+        return D.Ok(report)
+    reject[A : Type](problem : Problem) resumes 0 =>
+        return D.Err(problem)
+
+record Space {record_id : String, uuid : String, expression : String, tokens : L.Value}
+record Analysis {record_id : String, rank : Int, arcs : L.Value}
+record Alignment {source : Space, target : Space, links : L.Value}
+
+define need[A : Type](value : D.Option[A], origin : String, detail : String) : A !{inputs} =
+    case value
+        D.None =>
+            perform inputs.reject[A](InvalidReference(origin, detail))
+        D.Some(found) =>
+            return found
+
+define record_at(snapshot : L.Snapshot, uri : String) : L.Value !{inputs} =
+    let value <- L.record_at(snapshot, uri)
+    need(value, uri, "record is absent from the pinned snapshot")
+
+define field(value : L.Value, label : String, origin : String) : L.Value !{inputs} =
+    let found <- L.field(value, label)
+    need(found, origin, "missing field " + label)
+
+define first(value : L.Value, origin : String) : L.Value !{inputs} =
+    let found <- L.at(value, 0)
+    need(found, origin, "expected an array with an initial element")
+
+define text(value : L.Value, label : String, origin : String) : String !{inputs} =
+    let wire <- field(value, label, origin)
+    let found <- L.text(wire)
+    need(found, origin, "expected text in " + label)
+
+define integer(value : L.Value, origin : String) : Int !{inputs} =
+    case value
+        L.Integer(n) =>
+            return n
+        _ =>
+            perform inputs.reject[Int](InvalidReference(origin, "expected an integer"))
+
+define integers(value : L.Value, index : Int, origin : String) : D.List[Int] !{inputs} =
+    let choice <- L.at(value, index)
+    case choice
+        D.None =>
+            return D.Nil
+        D.Some(item) =>
+            let number <- integer(item, origin)
+            let rest <- integers(value, index + 1, origin)
+            return D.Cons(number, rest)
+
+define uuid(value : L.Value, label : String, origin : String) : String !{inputs} =
+    let entry <- field(value, label, origin)
+    text(entry, "value", origin)
+
+define tokenization(entries : L.Value, index : Int, wanted : String, origin : String) : L.Value !{inputs} =
+    let found <- L.at(entries, index)
+    let item <- need(found, origin, "tokenization " + wanted + " is absent")
+    let id <- uuid(item, "uuid", origin)
+    if id == wanted then
+        field(item, "tokens", origin)
+    else
+        tokenization(entries, index + 1, wanted, origin)
+
+define space(snapshot : L.Snapshot, endpoint : L.Value, alignment_uri : String) : Space !{inputs} =
+    let uri <- text(endpoint, "recordRef", alignment_uri)
+    let name <- uuid(endpoint, "objectId", alignment_uri)
+    let segmentation <- record_at(snapshot, uri)
+    let expression <- text(segmentation, "expression", uri)
+    let choices <- field(segmentation, "tokenizations", uri)
+    let tokens <- tokenization(choices, 0, name, uri)
+    return {record_id = uri, uuid = name, expression = expression, tokens = tokens}
+
+define alignment(snapshot : L.Snapshot, uri : String) : Alignment !{inputs} =
+    let value <- record_at(snapshot, uri)
+    let left <- field(value, "source", uri)
+    let right <- field(value, "target", uri)
+    let source <- space(snapshot, left, uri)
+    let target <- space(snapshot, right, uri)
+    let links <- field(value, "links", uri)
+    return {source = source, target = target, links = links}
+
+define check_token(space : Space, index : Int) : Unit !{inputs} =
+    let found <- L.at(space.tokens, index)
+    let token <- need(found, space.record_id, "token coordinate is outside " + space.uuid)
+    let raw <- field(token, "tokenIndex", space.record_id)
+    let declared <- integer(raw, space.record_id)
+    if declared == index then
+        return unit
+    else
+        perform inputs.reject[Unit](InvalidReference(space.record_id, "token index disagrees with its position"))
+
+define analysis(value : L.Value, uri : String, target : Space) : Analysis !{inputs} =
+    let name <- uuid(value, "tokenizationId", uri)
+    let expression <- text(value, "expression", uri)
+    if name == target.uuid && expression == target.expression then
+        let rank_wire <- field(value, "rank", uri)
+        let rank <- integer(rank_wire, uri)
+        let arcs <- field(value, "annotations", uri)
+        return {record_id = uri, rank = rank, arcs = arcs}
+    else
+        perform inputs.reject[Analysis](InvalidReference(uri, "analysis uses a different tokenization"))
+
+define confidence(arc : L.Value) : Confidence !{} =
+    let value <- L.field(arc, "confidence")
+    case value
+        D.Some(L.Integer(n)) =>
+            return Measured(n)
+        _ =>
+            return Unmeasured
+
+define head(value : L.Value, space : Space, origin : String) : Head !{inputs} =
+    let raw <- field(value, "headIndex", origin)
+    let index <- integer(raw, origin)
+    if index == -1 then
+        return Root
+    else
+        let _ <- check_token(space, index)
+        return Governor(InDependency(index))
+
+define matching_arcs(analysis : Analysis, space : Space, target : TargetWord, index : Int) : D.List[Dependency] !{inputs} =
+    case target
+        InDependency(wanted) =>
+            let choice <- L.at(analysis.arcs, index)
+            case choice
+                D.None =>
+                    return D.Nil
+                D.Some(item) =>
+                    let raw <- field(item, "targetIndex", analysis.record_id)
+                    let token <- integer(raw, analysis.record_id)
+                    let tail <- matching_arcs(analysis, space, target, index + 1)
+                    if token == wanted then
+                        let id <- uuid(item, "uuid", analysis.record_id)
+                        let label <- text(item, "label", analysis.record_id)
+                        let parent <- head(item, space, analysis.record_id)
+                        let score <- confidence(item)
+                        return D.Cons(Arc(analysis.record_id, id, analysis.rank, label, parent, score), tail)
+                    else
+                        return tail
+
+define aligned_words(source : SourceWord, links : L.Value, index : Int, origin : String) : D.List[Int] !{inputs} =
+    case source
+        FromEntity(token) =>
+            let choice <- L.at(links, index)
+            case choice
+                D.None =>
+                    return D.Nil
+                D.Some(link) =>
+                    let raw <- field(link, "sourceIndices", origin)
+                    let coordinates <- integers(raw, 0, origin)
+                    let takes_token <- D.member(D.eq_int, token, coordinates)
+                    let rest <- aligned_words(source, links, index + 1, origin)
+                    if takes_token then
+                        let target <- field(link, "targetIndices", origin)
+                        let matched <- integers(target, 0, origin)
+                        D.append(matched, rest)
+                    else
+                        return rest
+
+define observations(coords : D.List[Int], target : Space, primary : Analysis, alternative : Analysis) : D.List[Observation] !{inputs} =
+    case coords
+        D.Nil =>
+            return D.Nil
+        D.Cons(index, rest) =>
+            let _ <- check_token(target, index)
+            let token = InDependency(index)
+            let first_rank <- matching_arcs(primary, target, token, 0)
+            let second_rank <- matching_arcs(alternative, target, token, 0)
+            let answers <- D.append(first_rank, second_rank)
+            let tail <- observations(rest, target, primary, alternative)
+            case answers
+                D.Nil =>
+                    return D.Cons(NoAnalysis(token), tail)
+                _ =>
+                    return D.Cons(Analyses(token, answers), tail)
+
+define projections(coords : D.List[Int], mapping : Alignment, origin : String, primary : Analysis, alternative : Analysis) : D.List[Projection] !{inputs} =
+    case coords
+        D.Nil =>
+            return D.Nil
+        D.Cons(index, rest) =>
+            let _ <- check_token(mapping.source, index)
+            let token = FromEntity(index)
+            let matched <- aligned_words(token, mapping.links, 0, origin)
+            let joined <- observations(matched, mapping.target, primary, alternative)
+            let tail <- projections(rest, mapping, origin, primary, alternative)
+            case joined
+                D.Nil =>
+                    return D.Cons(Unmapped(token), tail)
+                _ =>
+                    return D.Cons(Mapped(token, joined), tail)
+
+define join(snapshot : L.Snapshot, alignment_uri : String, mentions_uri : String, primary_uri : String, alternative_uri : String) : Report !{inputs} =
+    let mapping <- alignment(snapshot, alignment_uri)
+    let ranked_first <- record_at(snapshot, primary_uri)
+    let ranked_second <- record_at(snapshot, alternative_uri)
+    let group <- text(ranked_second, "alternativesRef", alternative_uri)
+    if group == primary_uri then
+        project_mention(snapshot, mapping, alignment_uri, mentions_uri, primary_uri, alternative_uri, ranked_first, ranked_second)
+    else
+        perform inputs.reject[Report](InvalidReference(alternative_uri, "analysis belongs to a different alternatives group"))
+
+define project_mention(snapshot : L.Snapshot, mapping : Alignment, alignment_uri : String, mentions_uri : String, primary_uri : String, alternative_uri : String, ranked_first : L.Value, ranked_second : L.Value) : Report !{inputs} =
+    let primary <- analysis(ranked_first, primary_uri, mapping.target)
+    let alternative <- analysis(ranked_second, alternative_uri, mapping.target)
+    let mentions <- record_at(snapshot, mentions_uri)
+    let expression <- text(mentions, "expression", mentions_uri)
+    let mention_values <- field(mentions, "annotations", mentions_uri)
+    let mention <- first(mention_values, mentions_uri)
+    let id <- uuid(mention, "uuid", mentions_uri)
+    let anchor <- field(mention, "anchor", mentions_uri)
+    let span <- field(anchor, "tokenRefSequence", mentions_uri)
+    let tokenization <- uuid(span, "tokenizationId", mentions_uri)
+    if tokenization == mapping.source.uuid && expression == mapping.source.expression then
+        let wire <- field(span, "tokenIndexes", mentions_uri)
+        let discontinuous <- integers(wire, 0, mentions_uri)
+        let predictor <- projections(discontinuous, mapping, alignment_uri, primary, alternative)
+        let digest <- L.digest(snapshot)
+        let source = Tokenization(mapping.source.record_id, mapping.source.uuid, mapping.source.expression)
+        let target = Tokenization(mapping.target.record_id, mapping.target.uuid, mapping.target.expression)
+        return Joined(digest, mentions_uri, id, source, target, predictor)
+    else
+        perform inputs.reject[Report](InvalidReference(mentions_uri, "entity span uses a different tokenization"))
+
+define prepare(snapshot : L.Snapshot, alignment_uri : String, mentions_uri : String, primary_uri : String, alternative_uri : String) : D.Result[Problem, Report] !{} =
+    handle inputs with report_invalid in
+        join(snapshot, alignment_uri, mentions_uri, primary_uri, alternative_uri)
+
+define report(projection : D.Result[Problem, Report]) : D.Result[Problem, Report] !{} =
+    return projection
+
+experiment annotation_join
+    program report
+    data snapshot <- "annotation-join.layers.json"
+    fix mentions_uri = "at://did:web:example.org/pub.layers.annotation.annotationLayer/mentions"
+    fix primary_uri = "at://did:web:example.org/pub.layers.annotation.annotationLayer/analysis"
+    fix alternative_uri = "at://did:web:example.org/pub.layers.annotation.annotationLayer/analysis-alternative"
+    sweep alignment_uri in ["at://did:web:example.org/pub.layers.alignment.alignment/entity-to-dependency", "at://did:web:example.org/pub.layers.alignment.alignment/missing-endpoint"]
+    let projection <- prepare(snapshot, alignment_uri, mentions_uri, primary_uri, alternative_uri)
+    infer sample
+    seed 4

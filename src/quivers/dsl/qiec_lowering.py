@@ -104,6 +104,10 @@ from quivers.dsl._deduction_interpretations import (
 )
 from quivers.dsl._scoped_interpretations import declare_scoped_types
 from quivers.dsl._relation_scores import declare_relation_scores, lower_relation_scores
+from quivers.dsl._text_relation_scores import (
+    declare_text_relation_queries,
+    declare_text_relation_words,
+)
 from quivers.dsl._packed_boolean_outcomes import (
     check_packed_boolean_bodies,
     declare_packed_boolean_computations,
@@ -2170,6 +2174,7 @@ class _Elaborator(
         self.declare_data_layer()
         scoped_interpretations = declare_scoped_types(self)
         self._declare_records()
+        declare_text_relation_words(self)
         self._declare_computation_signatures()
         interpretations = declare_interpretations(self, scoped_interpretations)
         relation_routes = declare_relation_scores(self)
@@ -2181,6 +2186,7 @@ class _Elaborator(
         boolean_outcomes, boolean_operations = declare_packed_boolean_computations(self)
         structural = self._declare_structural_computations()
         relation_scores = lower_relation_scores(self, relation_routes)
+        text_relation_queries = declare_text_relation_queries(self)
         programs = self._declare_programs()
         computations = self._declare_computations()
         bodies = (
@@ -2189,6 +2195,7 @@ class _Elaborator(
             *boolean_outcomes,
             *structural,
             *relation_scores,
+            *text_relation_queries,
             *interpretations,
             *programs,
             *computations,

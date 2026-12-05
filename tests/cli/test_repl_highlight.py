@@ -317,3 +317,46 @@ def test_operator_classification() -> None:
     )
     operators = {p[1] for p in pairs if p[0] == "operator"}
     assert "->" in operators
+
+
+def test_experiment_let_and_callee_use_ordinary_highlighting() -> None:
+    source = """define prepare(raw : Real) : Real !{} =
+    return raw
+
+export define value(x : Real) : Real !{} =
+    return x
+
+experiment trial
+    program value
+    fix raw = 2.0
+    let first <- prepare(raw)
+    let x = first
+    infer sample
+    seed 1
+"""
+    assert [span.token for span in tokenize(source) if span.text == "let"] == [
+        "keyword",
+        "keyword",
+    ]
+    assert [
+        token
+        for _, token, text in QvrLexer().get_tokens_unprocessed(source)
+        if text == "let"
+    ] == [Keyword, Keyword]
+
+
+def test_deduction_constructor_uses_the_existing_constructor_keyword() -> None:
+    source = """deduction signature Facts
+    constructor silent : Int * Int -> Item
+"""
+    assert [
+        (span.text, span.token)
+        for span in tokenize(source)
+        if span.text in {"constructor", "silent", "Int", "Item"}
+    ] == [
+        ("constructor", "keyword"),
+        ("silent", "function"),
+        ("Int", "type"),
+        ("Int", "type"),
+        ("Item", "type"),
+    ]

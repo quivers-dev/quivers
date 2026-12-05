@@ -1,0 +1,449 @@
+{
+  "at://did:web:example.org/pub.layers.corpus.corpus/reading-demo": {
+    "$type": "pub.layers.corpus.corpus",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "name": "Illustrative reading-time records"
+  },
+  "at://did:web:example.org/pub.layers.expression.expression/canonical": {
+    "$type": "pub.layers.expression.expression",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "id": "canonical",
+    "kind": "sentence",
+    "text": "the bus driver who the kids followed wondered about the location of a hotel"
+  },
+  "at://did:web:example.org/pub.layers.expression.expression/shown": {
+    "$type": "pub.layers.expression.expression",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "id": "shown",
+    "kind": "sentence",
+    "text": "the bus driver who the kids folowed wondered about the location of a hotel"
+  },
+  "at://did:web:example.org/pub.layers.corpus.membership/canonical": {
+    "$type": "pub.layers.corpus.membership",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "corpusRef": "at://did:web:example.org/pub.layers.corpus.corpus/reading-demo",
+    "expressionRef": "at://did:web:example.org/pub.layers.expression.expression/canonical",
+    "ordinal": 0
+  },
+  "at://did:web:example.org/pub.layers.corpus.membership/shown": {
+    "$type": "pub.layers.corpus.membership",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "corpusRef": "at://did:web:example.org/pub.layers.corpus.corpus/reading-demo",
+    "expressionRef": "at://did:web:example.org/pub.layers.expression.expression/shown",
+    "ordinal": 1
+  },
+  "at://did:web:example.org/pub.layers.segmentation.segmentation/parser": {
+    "$type": "pub.layers.segmentation.segmentation",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "expression": "at://did:web:example.org/pub.layers.expression.expression/canonical",
+    "tokenizations": [
+      {
+        "uuid": {
+          "value": "parser-words"
+        },
+        "kind": "whitespace",
+        "tokens": [
+          {
+            "tokenIndex": 0,
+            "text": "the",
+            "textSpan": {
+              "byteStart": 0,
+              "byteEnd": 3
+            }
+          },
+          {
+            "tokenIndex": 1,
+            "text": "bus",
+            "textSpan": {
+              "byteStart": 4,
+              "byteEnd": 7
+            }
+          },
+          {
+            "tokenIndex": 2,
+            "text": "driver",
+            "textSpan": {
+              "byteStart": 8,
+              "byteEnd": 14
+            }
+          },
+          {
+            "tokenIndex": 3,
+            "text": "who",
+            "textSpan": {
+              "byteStart": 15,
+              "byteEnd": 18
+            }
+          },
+          {
+            "tokenIndex": 4,
+            "text": "the",
+            "textSpan": {
+              "byteStart": 19,
+              "byteEnd": 22
+            }
+          },
+          {
+            "tokenIndex": 5,
+            "text": "kids",
+            "textSpan": {
+              "byteStart": 23,
+              "byteEnd": 27
+            }
+          },
+          {
+            "tokenIndex": 6,
+            "text": "followed",
+            "textSpan": {
+              "byteStart": 28,
+              "byteEnd": 36
+            }
+          },
+          {
+            "tokenIndex": 7,
+            "text": "wondered",
+            "textSpan": {
+              "byteStart": 37,
+              "byteEnd": 45
+            }
+          },
+          {
+            "tokenIndex": 8,
+            "text": "about",
+            "textSpan": {
+              "byteStart": 46,
+              "byteEnd": 51
+            }
+          },
+          {
+            "tokenIndex": 9,
+            "text": "the",
+            "textSpan": {
+              "byteStart": 52,
+              "byteEnd": 55
+            }
+          },
+          {
+            "tokenIndex": 10,
+            "text": "location",
+            "textSpan": {
+              "byteStart": 56,
+              "byteEnd": 64
+            }
+          },
+          {
+            "tokenIndex": 11,
+            "text": "of",
+            "textSpan": {
+              "byteStart": 65,
+              "byteEnd": 67
+            }
+          },
+          {
+            "tokenIndex": 12,
+            "text": "a",
+            "textSpan": {
+              "byteStart": 68,
+              "byteEnd": 69
+            }
+          },
+          {
+            "tokenIndex": 13,
+            "text": "hotel",
+            "textSpan": {
+              "byteStart": 70,
+              "byteEnd": 75
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "at://did:web:example.org/pub.layers.segmentation.segmentation/presented": {
+    "$type": "pub.layers.segmentation.segmentation",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "expression": "at://did:web:example.org/pub.layers.expression.expression/shown",
+    "tokenizations": [
+      {
+        "uuid": {
+          "value": "presentation-regions"
+        },
+        "kind": "whitespace",
+        "tokens": [
+          {
+            "tokenIndex": 0,
+            "text": "the",
+            "textSpan": {
+              "byteStart": 0,
+              "byteEnd": 3
+            }
+          },
+          {
+            "tokenIndex": 1,
+            "text": "bus",
+            "textSpan": {
+              "byteStart": 4,
+              "byteEnd": 7
+            }
+          },
+          {
+            "tokenIndex": 2,
+            "text": "driver",
+            "textSpan": {
+              "byteStart": 8,
+              "byteEnd": 14
+            }
+          },
+          {
+            "tokenIndex": 3,
+            "text": "who",
+            "textSpan": {
+              "byteStart": 15,
+              "byteEnd": 18
+            }
+          },
+          {
+            "tokenIndex": 4,
+            "text": "the",
+            "textSpan": {
+              "byteStart": 19,
+              "byteEnd": 22
+            }
+          },
+          {
+            "tokenIndex": 5,
+            "text": "kids",
+            "textSpan": {
+              "byteStart": 23,
+              "byteEnd": 27
+            }
+          },
+          {
+            "tokenIndex": 6,
+            "text": "folowed",
+            "textSpan": {
+              "byteStart": 28,
+              "byteEnd": 35
+            }
+          },
+          {
+            "tokenIndex": 7,
+            "text": "wondered",
+            "textSpan": {
+              "byteStart": 36,
+              "byteEnd": 44
+            }
+          },
+          {
+            "tokenIndex": 8,
+            "text": "about",
+            "textSpan": {
+              "byteStart": 45,
+              "byteEnd": 50
+            }
+          },
+          {
+            "tokenIndex": 9,
+            "text": "the",
+            "textSpan": {
+              "byteStart": 51,
+              "byteEnd": 54
+            }
+          },
+          {
+            "tokenIndex": 10,
+            "text": "location",
+            "textSpan": {
+              "byteStart": 55,
+              "byteEnd": 63
+            }
+          },
+          {
+            "tokenIndex": 11,
+            "text": "of",
+            "textSpan": {
+              "byteStart": 64,
+              "byteEnd": 66
+            }
+          },
+          {
+            "tokenIndex": 12,
+            "text": "a",
+            "textSpan": {
+              "byteStart": 67,
+              "byteEnd": 68
+            }
+          },
+          {
+            "tokenIndex": 13,
+            "text": "hotel",
+            "textSpan": {
+              "byteStart": 69,
+              "byteEnd": 74
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "at://did:web:example.org/pub.layers.alignment.alignment/normalization": {
+    "$type": "pub.layers.alignment.alignment",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "kind": "tokenization-to-tokenization",
+    "source": {
+      "recordRef": "at://did:web:example.org/pub.layers.segmentation.segmentation/parser",
+      "objectId": {
+        "value": "parser-words"
+      }
+    },
+    "target": {
+      "recordRef": "at://did:web:example.org/pub.layers.segmentation.segmentation/presented",
+      "objectId": {
+        "value": "presentation-regions"
+      }
+    },
+    "links": [
+      {
+        "sourceIndices": [
+          0
+        ],
+        "targetIndices": [
+          0
+        ]
+      },
+      {
+        "sourceIndices": [
+          1
+        ],
+        "targetIndices": [
+          1
+        ]
+      },
+      {
+        "sourceIndices": [
+          2
+        ],
+        "targetIndices": [
+          2
+        ]
+      },
+      {
+        "sourceIndices": [
+          3
+        ],
+        "targetIndices": [
+          3
+        ]
+      },
+      {
+        "sourceIndices": [
+          4
+        ],
+        "targetIndices": [
+          4
+        ]
+      },
+      {
+        "sourceIndices": [
+          5
+        ],
+        "targetIndices": [
+          5
+        ]
+      },
+      {
+        "sourceIndices": [
+          6
+        ],
+        "targetIndices": [
+          6
+        ]
+      },
+      {
+        "sourceIndices": [
+          7
+        ],
+        "targetIndices": [
+          7
+        ]
+      },
+      {
+        "sourceIndices": [
+          8
+        ],
+        "targetIndices": [
+          8
+        ]
+      },
+      {
+        "sourceIndices": [
+          9
+        ],
+        "targetIndices": [
+          9
+        ]
+      },
+      {
+        "sourceIndices": [
+          10
+        ],
+        "targetIndices": [
+          10
+        ]
+      },
+      {
+        "sourceIndices": [
+          11
+        ],
+        "targetIndices": [
+          11
+        ]
+      },
+      {
+        "sourceIndices": [
+          12
+        ],
+        "targetIndices": [
+          12
+        ]
+      },
+      {
+        "sourceIndices": [
+          13
+        ],
+        "targetIndices": [
+          13
+        ]
+      }
+    ]
+  },
+  "at://did:web:example.org/pub.layers.judgment.experimentDef/spr": {
+    "$type": "pub.layers.judgment.experimentDef",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "name": "Illustrative self-paced reading"
+  },
+  "at://did:web:example.org/pub.layers.judgment.judgmentSet/reader-01": {
+    "$type": "pub.layers.judgment.judgmentSet",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "experimentRef": "at://did:web:example.org/pub.layers.judgment.experimentDef/spr",
+    "agent": {
+      "id": "reader-01"
+    },
+    "judgments": [
+      {
+        "item": {
+          "recordRef": "at://did:web:example.org/pub.layers.expression.expression/shown"
+        },
+        "regionResponses": [
+          {
+            "region": {
+              "recordRef": "at://did:web:example.org/pub.layers.expression.expression/shown"
+            },
+            "regionIndex": 6,
+            "readingTimeMs": 412
+          }
+        ]
+      }
+    ]
+  }
+}

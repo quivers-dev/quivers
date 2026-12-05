@@ -984,6 +984,82 @@ class DeductionBooleanOutcomes(QiecModel):
         )
 
 
+def supports_boolean_chart(presentation: RulePresentation) -> bool:
+    """Whether Boolean closure can use just its ground rules and input items.
+
+    Parameters
+    ----------
+    presentation
+        The checked rules and their attachments.
+
+    Returns
+    -------
+    bool
+        Whether every rule uses the unit weight and ordinary premises.
+    """
+    return not (
+        presentation.conditions
+        or presentation.equations
+        or any(
+            rule.weight is not None
+            or rule.side_condition is not None
+            or rule.values
+            or any(premise.hypotheses for premise in rule.premises)
+            for rule in presentation.rules
+        )
+    )
+
+
+class DeductionBooleanChart(QiecModel):
+    """The least Boolean support of a checked lexical chart and extra facts.
+
+    Parameters
+    ----------
+    presentation
+        The checked rule presentation of the chart.
+    words
+        The input word of each lexical entry, in term argument order.
+    start
+        The head of a goal or the atom of a goal span, when specified.
+    depth
+        The maximum constructor depth of a rule conclusion, when specified.
+    item_type
+        The nominal family of chart items.
+    item_constructors
+        Presentation symbols paired with their checked family constructors.
+    empty, entry
+        The empty and nonempty constructors of the Boolean item list.
+    """
+
+    presentation: object = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    words: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    start: str | None
+    depth: int | None
+    item_type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    item_constructors: tuple[tuple[str, ConstructorId], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    empty: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    entry: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["deduction-boolean-chart"] = "deduction-boolean-chart"
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Require a checked presentation of ordinary unit rules.
+
+        Raises
+        ------
+        ValueError
+            If the closure cannot use just ground rules and input items.
+        """
+        from quivers.qiec.rules import RulePresentation
+
+        if not isinstance(self.presentation, RulePresentation) or not (
+            supports_boolean_chart(self.presentation)
+        ):
+            raise ValueError("indexed Boolean charts require ordinary unit rules")
+
+
 class DeductionOutcomeGrouping(QiecModel):
     """Group a typed list of finite log masses by exact structural equality.
 
@@ -1016,6 +1092,64 @@ class DeductionOutcomeLaw(QiecModel):
     tag: Literal["deduction-outcome-law"] = "deduction-outcome-law"
 
 
+class TextRelationQuery(QiecModel):
+    """A sparse query over checked words in source-declared character alphabets.
+
+    Parameters
+    ----------
+    relation : RationalRelationSpec
+        The source-declared sparse topology and weight identities.
+    alphabets : tuple[str, ...]
+        One character string per tape, in arc label order.
+    words : tuple[ConstructorId, ...]
+        The nominal text constructor of each tape.
+    operation : str
+        The query evaluated by the handler.
+    tag : str
+        The serialization discriminator.
+    """
+
+    relation: object = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    alphabets: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    words: tuple[ConstructorId, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    operation: Literal["pair_weight", "conditional_log_prob", "expected_edit_count"]
+    tag: Literal["text-relation-query"] = "text-relation-query"
+
+    @dx.model_validator()
+    def _validate_query(self) -> None:
+        """Check the structure of the encoded tape declarations.
+
+        Raises
+        ------
+        ValueError
+            A tape, alphabet, relation, or query is incompatible with the
+            request.
+        """
+        from quivers.qiec.relations import RationalRelationSpec
+
+        if not isinstance(self.relation, RationalRelationSpec):
+            raise ValueError("a text relation query requires a rational relation")
+        if (
+            len(self.alphabets) != len(self.relation.tapes)
+            or len(self.words) != len(self.relation.tapes)
+            or len(set(self.words)) != len(self.words)
+        ):
+            raise ValueError("expected one nominal word type and alphabet per tape")
+        if any(
+            len(alphabet) != size or len(set(alphabet)) != size
+            for alphabet, (_, size) in zip(
+                self.alphabets, self.relation.tapes, strict=True
+            )
+        ):
+            raise ValueError(
+                "text relation alphabets need one distinct character per symbol"
+            )
+        if self.operation == "conditional_log_prob" and not (
+            0 < self.relation.input_tapes < len(self.relation.tapes)
+        ):
+            raise ValueError("conditional likelihood requires input and output tapes")
+
+
 type ForeignSemantics = (
     SemiringSum
     | SemiringProduct
@@ -1025,13 +1159,17 @@ type ForeignSemantics = (
     | DeductionOutcomes
     | DeductionProofs
     | DeductionBooleanOutcomes
+    | DeductionBooleanChart
     | DeductionOutcomeGrouping
     | DeductionOutcomeLaw
+    | TextRelationQuery
 )
 """What a foreign handler computes."""
 
 
 __all__ = [
+    "TextRelationQuery",
+    "DeductionBooleanChart",
     "DeductionBooleanOutcomes",
     "DeductionLinearGoal",
     "DeductionOutcomeGrouping",

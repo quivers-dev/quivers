@@ -14,6 +14,7 @@ type ExperimentErrorCode = Literal[
     "experiment-method",
     "experiment-option",
     "experiment-handler",
+    "experiment-binding",
     "experiment-link",
     "experiment-reference",
     "experiment-check",

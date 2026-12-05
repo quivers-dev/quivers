@@ -210,7 +210,7 @@ def test_target_frontends_preserve_identical_messages_locations_and_order(
 
     syntax, checked_module = document.module, document.qiec_module
     with (
-        patch("quivers.lsp.document.parse", side_effect=AssertionError("reparse")),
+        patch("quivers.lsp.document.parse_tree", side_effect=AssertionError("reparse")),
         patch(
             "quivers.lsp.document.analyze_module",
             side_effect=AssertionError("reanalyze"),

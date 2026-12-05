@@ -251,6 +251,7 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("let_record_field", "label"),
         ("qiec_row_field", "label"),
         ("deduction_atoms", "atoms"),
+        ("deduction_item_constructor", "name"),
         ("deduction_binders", "binders"),
         # A deduction's category sets, templates, and featured atoms are
         # its private language, as its atoms are.
@@ -498,6 +499,7 @@ grammar is in exactly one of these tables, which
 CLOSED_KINDS: frozenset[str] = frozenset(
     {
         "deduction_atoms",
+        "deduction_item_constructor",
         "deduction_binders",
         "deduction_lexicon",
         "deduction_lexicon_from_file",
@@ -1464,6 +1466,23 @@ class _Walk:
         closed_fields = _CLOSED_FIELDS.get(kind, frozenset())
         if kind in WHOLE_SCOPES:
             env = env | self.field_binders(vid, WHOLE_SCOPES[kind])
+        if kind == "experiment_decl":
+            inputs = frozenset(
+                self.tree.text(name)
+                for _, clause in self.children(vid)
+                if self.tree.kind(clause)
+                in {"experiment_data", "experiment_fix", "experiment_sweep"}
+                for name in [self.tree.field(clause, "name")]
+                if name is not None
+            )
+            running = inputs | env
+            for _, child in self.children(vid):
+                if self.tree.kind(child) == "experiment_let":
+                    self.visit(child, running, exported=exported)
+                    running |= self.field_binders(child, frozenset({"binder"}))
+                else:
+                    self.visit(child, env, exported=exported)
+            return
         if kind == "define_decl":
             env = env | {
                 self.tree.text(name)

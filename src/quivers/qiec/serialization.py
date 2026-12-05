@@ -200,11 +200,13 @@ from quivers.qiec.relation_transforms import (
     UnaryRelationTransformSpec,
 )
 from quivers.qiec.relations import (
+    ConditionedRelation,
     FixedMinimizedRelationRequest,
     FixedRelationArcCountsRequest,
     FixedRelationCostRequest,
     FixedRelationRequest,
     RationalRelationSpec,
+    RelationTapeWord,
     RelationWeightComplement,
 )
 from quivers.qiec.string_graphs import StringFactorGraphSpec, TreeStringGraphRequest
@@ -270,6 +272,8 @@ from quivers.qiec._deduction_guards import _TermGuard
 from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
+    DeductionBooleanChart,
+    TextRelationQuery,
     DeductionBooleanOutcomes,
     DeductionOutcomeGrouping,
     DeductionOutcomeLaw,
@@ -547,6 +551,8 @@ _NODE_CLASSES = (
     FixedCyclicRelationPathSampleRequest,
     FixedRelationRequest,
     RationalRelationSpec,
+    RelationTapeWord,
+    ConditionedRelation,
     RelationWeightComplement,
     StringFactorGraphSpec,
     JointAlignmentMapConfig,
@@ -622,6 +628,8 @@ _NODE_CLASSES = (
     _NodeBoundedDeductionProofs,
     IndexMap,
     IndexMapClause,
+    DeductionBooleanChart,
+    TextRelationQuery,
     DeductionBooleanOutcomes,
     _TermGuard,
     DeductionOutcomeGrouping,

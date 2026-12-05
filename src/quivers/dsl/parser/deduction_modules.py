@@ -12,11 +12,13 @@ pattern of a rule schema and `quivers.dsl.parser.expressions` refuses it.
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Literal, cast
 
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     DeductionExtension,
+    DeductionItemConstructor,
     DeductionSignatureDecl,
     LexiconDecl,
     LexiconEntry,
@@ -77,6 +79,7 @@ class DeductionBody(dx.Model):
     """
 
     atoms: tuple[str, ...] = ()
+    item_constructors: tuple[DeductionItemConstructor, ...] = ()
     binders: tuple[str, ...] = ()
     rules: tuple[SequentRule, ...] = ()
     lexicon: tuple[LexiconEntry, ...] = ()
@@ -255,6 +258,7 @@ def walk_deduction_body(
         If an entry is malformed.
     """
     atoms: list[str] = []
+    item_constructors: list[DeductionItemConstructor] = []
     binders: list[str] = []
     rules: list[SequentRule] = []
     lexicon: list[LexiconEntry] = []
@@ -268,6 +272,19 @@ def walk_deduction_body(
         kind = t.kind(child)
         if kind == "deduction_atoms":
             atoms.extend(t.text(atom) for atom in t.fields(child, "atoms"))
+        elif kind == "deduction_item_constructor":
+            line, col = t.line_col(child)
+            item_constructors.append(
+                DeductionItemConstructor(
+                    name=_required_text(t, t.field(child, "name"), child, "name"),
+                    slots=tuple(
+                        cast(Literal["Int", "Item"], t.text(slot))
+                        for slot in t.fields(child, "slots")
+                    ),
+                    line=line,
+                    col=col,
+                )
+            )
         elif kind == "deduction_binders":
             binders.extend(t.text(binder) for binder in t.fields(child, "binders"))
         elif kind == "deduction_rule":
@@ -331,6 +348,7 @@ def walk_deduction_body(
                 )
     return DeductionBody(
         atoms=tuple(atoms),
+        item_constructors=tuple(item_constructors),
         binders=tuple(binders),
         rules=tuple(rules),
         lexicon=tuple(lexicon),
@@ -398,6 +416,7 @@ def walk_deduction_signature_decl(
         name=name,
         extends=body.extends,
         atoms=body.atoms,
+        item_constructors=body.item_constructors,
         binders=body.binders,
         rules=body.rules,
         instantiations=body.instantiations,

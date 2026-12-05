@@ -31,6 +31,7 @@ export model
 MODULES = (
     "std.data",
     "std.fn",
+    "std.layers",
     "std.semiring",
     "std.syntax.lambda",
     "std.syntax.types",

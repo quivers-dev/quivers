@@ -49,6 +49,7 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.ast_nodes.experiments import (
     ContentPin,
+    ExperimentData,
     ExperimentDecl,
     ExperimentHandler,
     ExperimentLink,
@@ -62,7 +63,7 @@ from quivers.dsl.modules import (
     module_display,
 )
 from quivers.dsl.parser import parse
-from quivers.experiments.data import data_reader_key
+from quivers.experiments.data import checked_data_reader, data_reader_key
 from quivers.experiments.errors import ExperimentError
 from quivers.experiments._lockfile import resolve_pin, write_lock
 from quivers.experiments.methods import (
@@ -71,6 +72,10 @@ from quivers.experiments.methods import (
     OptionValue,
     experiment_method,
     experiment_methods,
+)
+from quivers.experiments._preparation import (
+    PlannedPreparation,
+    check_experiment_bindings,
 )
 from quivers.incremental.fits import program_source_digest
 from quivers.modeling.model import Model
@@ -110,6 +115,8 @@ class PlannedData(dx.Model):
         The resolved content hash.
     inline_pin : bool
         Whether the source declares the pin directly.
+    reader_identity : str or None
+        The typed reader and schema, or None for a JSON-shaped reader.
     line : int
         The clause's line.
     column : int
@@ -123,6 +130,12 @@ class PlannedData(dx.Model):
     line: int
     column: int
     inline_pin: bool = True
+    reader_identity: str | None = None
+
+    @property
+    def reader(self) -> str:
+        """The data reader identity that participates in cache keys."""
+        return self.reader_identity or data_reader_key(Path(self.path))
 
 
 class PointValue(dx.Model):
@@ -240,6 +253,8 @@ class ExperimentPlan(ValueModel):
     handlers : tuple[str, ...]
         The handlers installed, as ``instance with handler``, outermost
         first.
+    preparation : tuple[PlannedPreparation, ...]
+        The checked computation stages that bind prepared program inputs.
     module : QiecModule
         The checked module the entry runs in.
     model : Model | None
@@ -268,6 +283,7 @@ class ExperimentPlan(ValueModel):
     module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     model: Model | None = dx.field(default=None, opaque=True, extras=OPAQUE_BY_IDENTITY)
     locked: bool = False
+    preparation: tuple[PlannedPreparation, ...] = ()
 
     def option_values(self) -> dict[str, OptionValue]:
         """The method's options as values.
@@ -672,7 +688,7 @@ def point_hash(
         pins.append(
             [
                 item.name,
-                data_reader_key(Path(item.path)),
+                item.reader,
                 item.pin.algorithm,
                 item.pin.digest,
             ]
@@ -738,6 +754,33 @@ def lock_experiment(
     """Write generated file pins for a single experiment."""
     return write_lock(
         path, _select(declared_experiments(path), name, str(path)), update=update
+    )
+
+
+def _planned_data(
+    file: str, experiment: str, item: ExperimentData, *, locked: bool
+) -> PlannedData:
+    path = (Path(file).resolve().parent / item.path).resolve()
+    reader = checked_data_reader(path)
+    try:
+        identity = reader.identity() if reader is not None else None
+    except (OSError, ValueError) as error:
+        raise ExperimentError(
+            "experiment-data-read",
+            str(error),
+            file=file,
+            line=item.line,
+            column=item.col,
+        ) from error
+    return PlannedData(
+        name=item.name,
+        path=str(path),
+        written=item.path,
+        pin=resolve_pin(file, experiment, item, locked=locked),
+        inline_pin=item.pin is not None,
+        line=item.line,
+        column=item.col,
+        reader_identity=identity,
     )
 
 
@@ -886,13 +929,19 @@ def plan_experiment(
             if point.kind == "program"
             else "parameter of the computation"
         )
-    named: dict[str, tuple[int, int]] = {}
-    for item_name, line, column in (
+    initial = (
         *((item.name, item.line, item.col) for item in experiment.data),
         *((item.name, item.line, item.col) for item in experiment.fixed),
         *((item.name, item.line, item.col) for item in experiment.sweeps),
-    ):
-        if item_name not in accepted:
+    )
+    module, stages = check_experiment_bindings(
+        module, flat.module, file, experiment, entry=entry_name
+    )
+    preparation_inputs = {name for stage in stages for name in stage.arguments}
+    prepared_fields = {stage.source.binder.name for stage in stages}
+    named: dict[str, tuple[int, int]] = {}
+    for item_name, line, column in initial:
+        if item_name not in accepted and item_name not in preparation_inputs:
             raise ExperimentError(
                 "experiment-name",
                 f"{item_name} is not a {kind_label} {experiment.program}; it "
@@ -911,7 +960,11 @@ def plan_experiment(
             )
         named[item_name] = (line, column)
     if point.kind == "computation":
-        missing = [p.name for p in point.parameters if p.name not in named]
+        missing = [
+            p.name
+            for p in point.parameters
+            if p.name not in named and p.name not in prepared_fields
+        ]
         if missing:
             raise ExperimentError(
                 "experiment-name",
@@ -922,17 +975,8 @@ def plan_experiment(
                 line=experiment.line,
                 column=experiment.col,
             )
-    base = Path(path).resolve().parent
     data = tuple(
-        PlannedData(
-            name=item.name,
-            path=str((base / item.path).resolve()),
-            written=item.path,
-            pin=resolve_pin(file, experiment.name, item, locked=locked),
-            inline_pin=item.pin is not None,
-            line=item.line,
-            column=item.col,
-        )
+        _planned_data(file, experiment.name, item, locked=locked)
         for item in experiment.data
     )
     if locked and experiment.reference is not None:
@@ -962,6 +1006,20 @@ def plan_experiment(
             )
             .hash
         )
+    run_entry_hash = (
+        tagged_digest(
+            "experiment-prepared-entry",
+            [
+                entry_hash,
+                [
+                    [stage.source.binder.name, stage.digest, list(stage.arguments)]
+                    for stage in stages
+                ],
+            ],
+        )
+        if stages
+        else entry_hash
+    )
     fixed = tuple(
         PointValue(name=item.name, value=item.value) for item in experiment.fixed
     )
@@ -978,7 +1036,7 @@ def plan_experiment(
                 sweep=swept,
                 hash=point_hash(
                     kind=method.kind,
-                    entry_hash=entry_hash,
+                    entry_hash=run_entry_hash,
                     data=data,
                     values=(*fixed, *swept),
                     method=method.name,
@@ -1012,6 +1070,7 @@ def plan_experiment(
         module=module,
         model=model,
         locked=locked,
+        preparation=stages,
     )
 
 

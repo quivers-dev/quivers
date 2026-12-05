@@ -16,7 +16,7 @@ from quivers.dsl.ast_nodes import (
     QiecRelationDecl,
     QiecRelationTransformDecl,
 )
-from quivers.dsl.ast_nodes.declarations import ObjectDecl, TypeFromExpr
+from quivers.dsl.ast_nodes.declarations import ObjectDecl, TypeEnumSet, TypeFromExpr
 from quivers.dsl.ast_nodes.objects import DiscreteConstructor, TypeName
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec._relation_operations import _UnaryOperation
@@ -42,18 +42,24 @@ type _Declaration = (
 )
 
 
-def _alphabet(name: str, objects: dict[str, ObjectDecl]) -> FinSet:
+def _alphabet(
+    name: str, objects: dict[str, ObjectDecl]
+) -> tuple[FinSet, tuple[str, ...] | None]:
     visited: set[str] = set()
     original = name
     while name in objects and name not in visited:
         visited.add(name)
         init = objects[name].init
+        if isinstance(init, TypeEnumSet):
+            if len(set(init.elements)) != len(init.elements):
+                raise ValueError(f"relation alphabet {name!r} repeats a symbol")
+            return FinSet(name=name, cardinality=len(init.elements)), init.elements
         if not isinstance(init, TypeFromExpr):
             break
         expr = init.expr
         if isinstance(expr, TypeName):
             if expr.name.isdecimal():
-                return FinSet(name=name, cardinality=int(expr.name))
+                return FinSet(name=name, cardinality=int(expr.name)), None
             name = expr.name
             continue
         if (
@@ -63,9 +69,37 @@ def _alphabet(name: str, objects: dict[str, ObjectDecl]) -> FinSet:
             and len(expr.args) == 1
             and expr.args[0].isdecimal()
         ):
-            return FinSet(name=name, cardinality=int(expr.args[0]))
+            return FinSet(name=name, cardinality=int(expr.args[0])), None
         break
     raise ValueError(f"relation tape {original!r} requires a declared finite alphabet")
+
+
+def character_alphabets(
+    syntax: Module,
+) -> dict[str, tuple[QiecRelationDecl, tuple[str, ...]]]:
+    """Read source tape alphabets that encode text as individual characters."""
+    objects = {
+        name: statement
+        for statement in syntax.statements
+        if isinstance(statement, ObjectDecl)
+        for name in statement.names
+    }
+    result = {}
+    for declaration in syntax.statements:
+        if not isinstance(declaration, QiecRelationDecl):
+            continue
+        alphabets: list[str] = []
+        for tape in declaration.tapes:
+            try:
+                _, elements = _alphabet(tape.alphabet, objects)
+            except ValueError:
+                break
+            if elements is None or any(len(element) != 1 for element in elements):
+                break
+            alphabets.append("".join(elements))
+        else:
+            result[declaration.name] = (declaration, tuple(alphabets))
+    return result
 
 
 def _specification(
@@ -78,7 +112,7 @@ def _specification(
     if order != ("input",) * count + ("output",) * (len(order) - count):
         raise ValueError("input relation tapes must precede output tapes")
     tapes = tuple(
-        StringSet(alphabet=_alphabet(tape.alphabet, objects))
+        StringSet(alphabet=_alphabet(tape.alphabet, objects)[0])
         for tape in declaration.tapes
     )
     slots = tuple(

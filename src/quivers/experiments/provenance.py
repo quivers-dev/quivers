@@ -178,14 +178,22 @@ def prov_document(record: JsonValue) -> dict[str, JsonValue]:
             "prov:usedEntity": identifier,
         }
         usages.append(identifier)
+    bindings: dict[str, str] = {}
     for index, data in enumerate(_list(inputs.get("data"), "data")):
         item = _object(data, "data")
         identifier = f"run:{run_hash}.data{index}"
+        name = _text(item.get("name"), "data name")
+        bindings[name] = identifier
         entities[identifier] = {
             "prov:type": {"$": "qvr:Data", "type": "prov:QUALIFIED_NAME"},
-            "prov:label": _text(item.get("name"), "data name"),
+            "prov:label": name,
             "prov:location": _text(item.get("path"), "data path"),
             "qvr:blake3": _text(item.get("digest"), "data digest"),
+            **(
+                {"qvr:reader": _text(item["reader"], "data reader")}
+                if "reader" in item
+                else {}
+            ),
         }
         derived[f"_:result_from_data{index}"] = {
             "prov:generatedEntity": result,
@@ -193,6 +201,37 @@ def prov_document(record: JsonValue) -> dict[str, JsonValue]:
             "prov:activity": activity,
         }
         usages.append(identifier)
+    for index, prepared in enumerate(
+        _list(inputs.get("preparation", []), "preparation")
+    ):
+        item = _object(prepared, "preparation stage")
+        identifier = f"run:{run_hash}.preparation{index}"
+        entities[identifier] = {
+            "prov:type": {"$": "qvr:PreparedInputs", "type": "prov:QUALIFIED_NAME"},
+            "prov:label": _text(item.get("entry"), "preparation entry"),
+            "qvr:artifactKey": _text(item.get("key"), "preparation key"),
+            "qvr:contentHash": _text(
+                item.get("computation"), "preparation computation"
+            ),
+            "qvr:outputs": json.dumps(item.get("outputs")),
+        }
+        dependencies = dict.fromkeys(
+            bindings.get(_text(name, "preparation argument"), configuration)
+            for name in _list(item.get("arguments"), "preparation arguments")
+        )
+        for arg, dependency in enumerate(dependencies):
+            derived[f"_:preparation{index}_from_argument{arg}"] = {
+                "prov:generatedEntity": identifier,
+                "prov:usedEntity": dependency,
+            }
+        derived[f"_:result_from_preparation{index}"] = {
+            "prov:generatedEntity": result,
+            "prov:usedEntity": identifier,
+            "prov:activity": activity,
+        }
+        usages.append(identifier)
+        for name in _list(item.get("outputs"), "preparation outputs"):
+            bindings[_text(name, "preparation output")] = identifier
     for index, entity in enumerate(usages):
         used[f"_:used{index}"] = {
             "prov:activity": activity,

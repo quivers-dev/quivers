@@ -1636,6 +1636,7 @@ module.exports = grammar({
       $.experiment_infer,
       $.experiment_seed,
       $.experiment_sweep,
+      $.experiment_let,
       $.experiment_reference,
       $.experiment_tolerance,
       $.experiment_handle,
@@ -1680,6 +1681,15 @@ module.exports = grammar({
       'in',
       field('values', $.option_list),
       $._newline,
+    ),
+
+    experiment_let: $ => seq(
+      'let',
+      field('binder', $.qiec_local_binding),
+      choice(
+        seq('=', field('value', $._qiec_value), $._newline),
+        seq('<-', field('first', $._qiec_inline_computation)),
+      ),
     ),
 
     experiment_reference: $ => seq(
@@ -2362,6 +2372,7 @@ module.exports = grammar({
 
     _deduction_body_entry: $ => choice(
       $.deduction_atoms,
+      $.deduction_item_constructor,
       $.deduction_binders,
       $.deduction_rule,
       $.deduction_lexicon,
@@ -2484,6 +2495,19 @@ module.exports = grammar({
       field('atoms', commaSep1(choice($.identifier, $.atom_features))),
       $._newline,
     ),
+
+    deduction_item_constructor: $ => seq(
+      'constructor',
+      field('name', $.identifier),
+      ':',
+      field('slots', $.deduction_item_slot),
+      repeat(seq('*', field('slots', $.deduction_item_slot))),
+      '->',
+      'Item',
+      $._newline,
+    ),
+
+    deduction_item_slot: _ => choice('Int', 'Item'),
 
     /* ``NP[num : Num]``: an atom that carries features, each ranging over a
      * declared category set; a refinement adds them to its base's atoms. */

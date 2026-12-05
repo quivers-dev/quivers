@@ -10,11 +10,12 @@ documentSymbol, completion) read from a coherent snapshot.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from quivers.cli.repl_session import Diagnostic
-from quivers.dsl import Compiler, ParseError, parse
+from quivers.dsl import Compiler, ParseError
 from quivers.dsl.ast_nodes import (
     DefineDecl,
     ExportDecl,
@@ -26,6 +27,7 @@ from quivers.dsl.ast_nodes import (
     SpliceDecl,
     Statement,
 )
+from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.program_steps import (
     CallStep,
     LetStep,
@@ -60,6 +62,15 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 from quivers.dsl.constraints import check_constraints
 from quivers.dsl.modules import ModuleError, SourceMap, interpret, interpret_source
+from quivers.dsl.parser import (
+    ParseTree,
+    file_names,
+    local_name_view,
+    parse_tree,
+    top_level_statements,
+    walk_tree,
+)
+from quivers.lsp._experiments import analyze_experiment_bindings
 from quivers.lsp.holes import hole_diagnostics
 from quivers.lsp.workspace import Workspace, file_of_uri
 from quivers.dsl.qiec_tooling import (
@@ -93,6 +104,72 @@ type QiecLocalDecl = (
     QiecBinder | QiecValueParameter | QiecLocalBinding | QiecTypeName | ProgramParam
 )
 """A source binder whose identity is lexical rather than module-level."""
+
+
+@dataclass(frozen=True)
+class _ExperimentScope:
+    """An experiment's source extent and the lexical extents of its clauses."""
+
+    start: int
+    end: int
+    inputs: tuple[QiecLocalBinding, ...]
+    bindings: tuple[tuple[int, int, QiecLocalBinding], ...]
+
+    def visible(self, offset: int, line: int, col: int) -> tuple[QiecLocalBinding, ...]:
+        earlier: list[QiecLocalBinding] = []
+        for start, end, binder in self.bindings:
+            if start <= offset < end:
+                current = (binder,) if _position_covers_name(binder, line, col) else ()
+                return (*self.inputs, *earlier, *current)
+            if start > offset:
+                break
+            earlier.append(binder)
+        return tuple(
+            binder for binder in self.inputs if _position_covers_name(binder, line, col)
+        )
+
+
+def _experiment_scopes(
+    tree: ParseTree, experiments: tuple[ExperimentDecl, ...]
+) -> tuple[_ExperimentScope, ...]:
+    """Read clause extents and local declaration tokens from the source tree."""
+
+    def span(vertex: str) -> tuple[int, int]:
+        location = tree.consts(vertex)
+        return int(location["start-byte"]), int(location["end-byte"])
+
+    vertices = (
+        node
+        for node in top_level_statements(tree)
+        if tree.kind(node) == "experiment_decl"
+    )
+    scopes = []
+    for vertex, experiment in zip(vertices, experiments, strict=True):
+        clauses = tree.fields(vertex, "clauses")
+        inputs = []
+        for clause in clauses:
+            if tree.kind(clause) not in {
+                "experiment_data",
+                "experiment_fix",
+                "experiment_sweep",
+            }:
+                continue
+            name = tree.field(clause, "name")
+            assert name is not None
+            line, col = tree.line_col(name)
+            inputs.append(QiecLocalBinding(name=tree.text(name), line=line, col=col))
+        lets = (clause for clause in clauses if tree.kind(clause) == "experiment_let")
+        scopes.append(
+            _ExperimentScope(
+                *span(vertex),
+                tuple(inputs),
+                tuple(
+                    (*span(clause), binding.binder)
+                    for clause, binding in zip(lets, experiment.bindings, strict=True)
+                ),
+            )
+        )
+    return tuple(scopes)
 
 
 class DocumentState:
@@ -141,6 +218,9 @@ class DocumentState:
         #: capability pass adds its own.
         self._base_diagnostics: list[Diagnostic] = []
         self._registry: KernelRegistry | None = None
+        self._experiments: tuple[_ExperimentScope, ...] = ()
+        self._experiment_types: dict[tuple[int, int], str] = {}
+        self._experiment_references: dict[int, tuple[tuple[int, str], ...]] = {}
 
     def update(self, *, source: str, version: int) -> None:
         """Re-parse + re-elaborate after a text change."""
@@ -154,8 +234,14 @@ class DocumentState:
         self.env = {}
         self._source_map = None
         self.flat_module = None
+        self._experiments = ()
+        self._experiment_types = {}
+        self._experiment_references = {}
         try:
-            module = parse(source, file_path=self.uri)
+            tree = parse_tree(source, file_path=self.uri)
+            names = file_names(tree, file_path=self.uri)
+            tree.set_view(local_name_view(names))
+            module = walk_tree(tree, names, file_path=self.uri)
         except ParseError as e:
             line, col = _extract_position(str(e))
             self.diagnostics.append(
@@ -170,6 +256,17 @@ class DocumentState:
             self._base_diagnostics = list(self.diagnostics)
             return
         self.module = module
+        if module.experiments:
+            self._experiments = _experiment_scopes(tree, module.experiments)
+            references: dict[int, list[tuple[int, str]]] = {}
+            for occurrence in names.occurrences:
+                if occurrence.role == "reference" and occurrence.local:
+                    references.setdefault(occurrence.line, []).append(
+                        (occurrence.column, occurrence.segments[0])
+                    )
+            self._experiment_references = {
+                line: tuple(items) for line, items in references.items()
+            }
         analyzed = self._flat_module(module)
         self.flat_module = analyzed
         if analyzed is None:
@@ -216,6 +313,11 @@ class DocumentState:
         self.qiec_module = analysis.qiec_module
         if analysis.qiec_module is not None:
             self.diagnostics.extend(hole_diagnostics(analysis.qiec_module))
+            if analyzed.experiments:
+                diagnostics, self._experiment_types = analyze_experiment_bindings(
+                    analyzed, analysis.qiec_module, self.uri
+                )
+                self.diagnostics.extend(diagnostics)
         if self._source_map is not None:
             self.diagnostics = [self._located(item) for item in self.diagnostics]
         self._base_diagnostics = list(self.diagnostics)
@@ -475,6 +577,23 @@ class DocumentState:
             None,
         )
 
+    def inferred_experiment_type(self, binder: QiecLocalBinding) -> str | None:
+        """Return the checked carrier of a let binding in an experiment."""
+        return self._experiment_types.get((binder.line, binder.col))
+
+    def _experiment_at(self, offset: int) -> _ExperimentScope | None:
+        return next(
+            (scope for scope in self._experiments if scope.start <= offset < scope.end),
+            None,
+        )
+
+    def _source_position(self, line: int, col: int | None) -> tuple[int, int]:
+        """Return the byte offset and column for an LSP source position."""
+        lines = self.source.split("\n")
+        byte_col = len(lines[line][:col].encode("utf-8")) if line < len(lines) else 0
+        offset = sum(len(text.encode("utf-8")) + 1 for text in lines[:line])
+        return offset + byte_col, byte_col
+
     def find_qiec_local(
         self,
         name: str,
@@ -487,7 +606,7 @@ class DocumentState:
         if line is None:
             return None
         visible = self.visible_qiec_locals(line=line, col=col)
-        return next(
+        local = next(
             (
                 local
                 for local in reversed(visible)
@@ -495,6 +614,18 @@ class DocumentState:
             ),
             None,
         )
+        if local is not None and self._experiments and col is not None:
+            offset, source_col = self._source_position(line, col)
+            if self._experiment_at(offset) is not None and not (
+                _position_covers_name(local, line + 1, source_col)
+                or any(
+                    name == spelling
+                    and start <= source_col < start + len(spelling.encode())
+                    for start, spelling in self._experiment_references.get(line + 1, ())
+                )
+            ):
+                return None
+        return local
 
     def visible_qiec_locals(
         self,
@@ -510,6 +641,11 @@ class DocumentState:
         """
 
         source_line = line + 1
+        if self._experiments:
+            offset, source_col = self._source_position(line, col)
+            experiment = self._experiment_at(offset)
+            if experiment is not None:
+                return experiment.visible(offset, source_line, source_col)
         owner = _top_level_statement_at(self.module.statements, source_line)
         if owner is None:
             return ()

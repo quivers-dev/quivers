@@ -48,6 +48,7 @@ from quivers.dsl.ast_nodes._shared import (
 from quivers.dsl.ast_nodes.deduction_parts import (
     DeductionCore,
     DeductionExtension,
+    DeductionItemConstructor,
     LexiconReference,
     RuleInstantiation,
     SymbolOrigin,
@@ -586,6 +587,7 @@ class DeductionDecl(Statement):
     codomain: ObjectExpr
     options: tuple[OptionEntry, ...] = ()
     atoms: tuple[str, ...] = ()
+    item_constructors: tuple[DeductionItemConstructor, ...] = ()
     binders: tuple[str, ...] = ()
     rules: tuple[SequentRule, ...] = ()
     lexicon: tuple[LexiconEntry, ...] = ()

@@ -442,6 +442,16 @@ def _emit_experiment(experiment: ExperimentDecl) -> str:
     for sweep in experiment.sweeps:
         values = ", ".join(_emit_experiment_value(value) for value in sweep.values)
         lines.append(f"{pad}sweep {sweep.name} in [{values}]")
+    for binding in experiment.bindings:
+        binder = binding.binder.name
+        if binding.binder.type_expr is not None:
+            binder += f" : {_emit_qiec_type(binding.binder.type_expr)}"
+        if isinstance(binding.rhs, QiecReturnComputation):
+            lines.append(f"{pad}let {binder} = {_emit_qiec_value(binding.rhs.value)}")
+        else:
+            lines.append(
+                f"{pad}let {binder} <- {_emit_qiec_inline_computation(binding.rhs)}"
+            )
     if experiment.reference is not None:
         pin = (
             ""
@@ -2829,6 +2839,9 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
                 for atom in decl.atoms
             )
         )
+    for constructor in decl.item_constructors:
+        fields = " * ".join(constructor.slots)
+        lines.append(f"{pad1}constructor {constructor.name} : {fields} -> Item")
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))
     for category_set in decl.category_sets:
@@ -2953,6 +2966,9 @@ def _emit_deduction_signature(decl: DeductionSignatureDecl, indent: int) -> str:
     pad1 = _pad(indent + 1)
     if decl.atoms:
         lines.append(f"{pad1}atoms " + ", ".join(decl.atoms))
+    for constructor in decl.item_constructors:
+        fields = " * ".join(constructor.slots)
+        lines.append(f"{pad1}constructor {constructor.name} : {fields} -> Item")
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))
     if decl.extends:

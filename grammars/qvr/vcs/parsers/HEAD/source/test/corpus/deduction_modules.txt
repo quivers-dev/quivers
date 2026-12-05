@@ -351,3 +351,95 @@ define plain(module D : Deduction, i : D.Item) : Int !{} =
     (qiec_return_computation
       (let_literal
         (integer)))))
+
+================================================================================
+Inline deduction rule guard
+================================================================================
+
+deduction signature Core deriving (Eq)
+    atoms item
+    rule distinct : item(X), item(Y) |- item(Y) when X != Y
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_signature_decl
+    (identifier)
+    (deriving_clause
+      (deriving_class
+        (identifier)))
+    (deduction_atoms
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (let_binop
+        (let_var
+          (identifier))
+        (let_var
+          (identifier))))))
+
+==================
+Deduction item constructors
+==================
+
+deduction signature Facts
+    atoms at, answer, flag
+    constructor word : Int -> Item
+    constructor silence : Int * Item -> Item
+    rule close : at(0, P) |- answer(P)
+
+deduction G : Word -> Word
+    extends Facts
+    constructor coordinate : Int -> Item
+
+---
+
+(source_file
+  (deduction_signature_decl
+    (identifier)
+    (deduction_atoms
+      (identifier)
+      (identifier)
+      (identifier))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot)
+      (deduction_item_slot))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (integer)
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))))
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (deduction_extends
+      (deduction_extension
+        (identifier)))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot))))

@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from lsprotocol import types as lsp
+
+from quivers.dsl import parse
 
 from quivers.lsp.document import DocumentState
 from quivers.lsp.server import (
+    _experiment_symbols,
     _find_references,
+    _format_document,
     _qiec_local_completion_items,
     _render_hover,
     build_server,
@@ -379,3 +385,183 @@ export first
         for item in _qiec_local_completion_items(document, "", line=3, col=use)
     }
     assert items["w"].detail == "w : Real[Fin Row]"
+
+
+def test_experiment_let_callee_resolves_to_its_computation() -> None:
+    source = """define make_input(a : Real) : {x : Real} !{} =
+    return {x = a}
+
+export define echo(x : Real) : Real !{} =
+    return x
+
+experiment trial
+    program echo
+    fix a = 2.0
+    let made <- make_input(a)
+    let x = made.x
+    infer sample
+    seed 1
+"""
+    document = DocumentState(uri="file:///tmp/preparation.qvr")
+    document.update(source=source, version=1)
+    assert document.diagnostics == []
+    assert document.name_at_position(9, 19) == "make_input"
+    decl = document.find_decl("make_input", line=9, col=19)
+    assert getattr(decl, "line") == 1
+    assert (9, 16) in _reference_positions(document, "make_input", line=9, col=19)
+
+
+def test_experiment_lets_resolve_to_earlier_locals_without_crossing_experiments() -> (
+    None
+):
+    source = """define pack(value : Real) : {centered : Real} !{} =
+    return {centered = value}
+
+export define echo(value : Real) : Real !{} =
+    return value
+
+experiment trial
+    program echo
+    let centered : Real = raw - 1.0
+    let wrapped <- pack(centered)
+    let value = wrapped.centered + centered # centered
+    fix raw = 2.0
+    infer sample
+    seed 1
+
+experiment another
+    program echo
+    let centered = 3.0
+    let value = centered
+    infer sample
+    seed 1
+"""
+    document = DocumentState(uri="file:///tmp/experiment-let.qvr")
+    document.update(source=source, version=1)
+    assert document.diagnostics == []
+
+    raw_use = source.splitlines()[8].index("raw")
+    centered_binder = source.splitlines()[8].index("centered")
+    call_argument = source.splitlines()[9].index("centered")
+    projection_label = source.splitlines()[10].index("centered")
+    centered_use = source.splitlines()[10].index("centered", projection_label + 8)
+    wrapped_use = source.splitlines()[10].index("wrapped")
+    raw_declaration = document.find_qiec_local("raw", line=8, col=raw_use)
+    assert raw_declaration is not None and raw_declaration.line == 12
+    wrapped_declaration = document.find_qiec_local("wrapped", line=10, col=wrapped_use)
+    assert wrapped_declaration is not None and wrapped_declaration.line == 10
+
+    assert _reference_positions(document, "centered", line=9, col=call_argument) == {
+        (8, centered_binder),
+        (9, call_argument),
+        (10, centered_use),
+    }
+    assert document.find_qiec_local("centered", line=10, col=projection_label) is None
+    assert document.find_qiec_local("wrapped", line=17, col=16) is None
+
+    hover = _render_hover(document, "centered", line=9, col=call_argument)
+    assert hover is not None and "centered : Real" in hover
+    right_hand_side = {
+        item.label: item.detail
+        for item in _qiec_local_completion_items(
+            document, "", line=9, col=call_argument
+        )
+    }
+    assert right_hand_side == {"raw": "raw : (inferred)", "centered": "centered : Real"}
+    other = {
+        item.label
+        for item in _qiec_local_completion_items(document, "", line=17, col=16)
+    }
+    assert other == {"centered"}
+
+
+def test_experiment_outline_and_formatting_preserve_both_let_forms() -> None:
+    source = """#! One run.
+experiment trial
+    program echo
+    let saved <- make_input(2.0)
+    let x= saved.x
+    infer sample
+    seed 1
+"""
+    document = DocumentState(uri="file:///tmp/experiment-format.qvr")
+    document.update(source=source, version=1)
+    assert document.module.experiments
+    (symbol,) = _experiment_symbols(document)
+    assert symbol.name == "trial"
+    assert symbol.range.start == lsp.Position(line=1, character=11)
+    assert symbol.children is not None
+    assert [child.name for child in symbol.children] == ["saved", "x"]
+    edits = _format_document(document)
+    assert edits is not None
+    (edit,) = edits
+    assert "let saved <- make_input(2.0)" in edit.new_text
+    assert "let x = saved.x" in edit.new_text
+    (experiment,) = parse(edit.new_text).experiments
+    assert [binding.binder.name for binding in experiment.bindings] == ["saved", "x"]
+
+
+def test_experiment_let_types_are_checked_without_reading_inputs(
+    tmp_path: Path,
+) -> None:
+    source = """effect External
+    read : Unit -> Real
+
+instance external : External
+
+export define model(x : Real) : Real !{} =
+    return x
+
+experiment valid
+    program model
+    data raw <- "unavailable.json"
+    let centered = raw - 1.0
+    let x = centered + 3.0
+    infer sample
+    seed 1
+
+experiment bad_type
+    program model
+    let x = false
+    infer sample
+    seed 1
+
+experiment bad_effect
+    program model
+    let x <- perform external.read()
+    infer sample
+    seed 1
+"""
+    document = DocumentState(uri=(tmp_path / "model.qvr").as_uri())
+    document.update(source=source, version=1)
+
+    diagnostics = {item.line: item for item in document.diagnostics}
+    assert set(diagnostics) == {19, 25}
+    assert "Bool" in diagnostics[19].message and "Real" in diagnostics[19].message
+    assert "empty effect row" in diagnostics[25].message
+    assert {
+        item.label: item.detail
+        for item in _qiec_local_completion_items(document, "", line=11, col=15)
+    }["centered"] == "centered : Real"
+    assert not (tmp_path / "unavailable.json").exists()
+    assert not (tmp_path / "qvr.experiments.lock").exists()
+
+
+def test_document_symbols_nest_explicit_deduction_item_constructors() -> None:
+    from quivers.lsp.server import _statement_symbols
+
+    doc = DocumentState(uri="file:///tmp/chart-facts.qvr")
+    doc.update(
+        source="""deduction signature Facts
+    atoms at
+    constructor marker : Int -> Item
+""",
+        version=1,
+    )
+    (signature,) = _statement_symbols(doc, doc.module.statements)
+    assert signature.name == "Facts"
+    assert signature.children is not None
+    (constructor,) = signature.children
+    assert constructor.name == "marker"
+    assert constructor.kind == lsp.SymbolKind.Constructor
+    assert constructor.selection_range.start == lsp.Position(line=2, character=16)

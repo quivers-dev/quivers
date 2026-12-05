@@ -16,6 +16,7 @@ from quivers.dsl.ast_nodes._shared import Statement
 from quivers.dsl.ast_nodes.declarations import LexiconEntry, SequentRule
 from quivers.dsl.ast_nodes.deduction_parts import (
     DeductionExtension,
+    DeductionItemConstructor,
     RuleInstantiation,
 )
 from quivers.dsl.ast_nodes.qiec import DerivingClass
@@ -32,6 +33,8 @@ class DeductionSignatureDecl(Statement):
         The signatures it includes.
     atoms
         The atoms it declares.
+    item_constructors
+        The explicitly declared constructors of its generated Item family.
     binders
         The binder constructors it declares.
     rules
@@ -53,6 +56,7 @@ class DeductionSignatureDecl(Statement):
     name: str
     extends: tuple[DeductionExtension, ...] = ()
     atoms: tuple[str, ...] = ()
+    item_constructors: tuple[DeductionItemConstructor, ...] = ()
     binders: tuple[str, ...] = ()
     rules: tuple[SequentRule, ...] = ()
     instantiations: tuple[RuleInstantiation, ...] = ()

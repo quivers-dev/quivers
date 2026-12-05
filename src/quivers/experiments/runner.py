@@ -36,11 +36,12 @@ import torch
 from quivers import __version__
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.diagnostics.convergence import summary
-from quivers.experiments.data import read_pinned
+from quivers.experiments.data import checked_data_reader, read_pinned, read_pinned_bytes
 from quivers.experiments.errors import ExperimentError
 from quivers.experiments._lockfile import update_command
 from quivers.experiments.methods import experiment_method
-from quivers.experiments.plan import ExperimentPlan, ExperimentPoint
+from quivers.experiments.plan import ExperimentPlan, ExperimentPoint, PlannedData
+from quivers.experiments._preparation import PreparationRun, prepare_values
 from quivers.incremental.engine import engine_identity
 from quivers.incremental.fits import ExternalValue, FitCache
 from quivers.incremental.store import ArtifactStore
@@ -127,43 +128,83 @@ def _values(plan: ExperimentPlan, point: ExperimentPoint) -> dict[str, JsonValue
     }
 
 
-def read_data(plan: ExperimentPlan) -> dict[str, JsonValue]:
-    """Read and check every data file of an experiment.
+type _DataValue = JsonValue | HostValue
 
-    Parameters
-    ----------
-    plan : ExperimentPlan
-        The experiment.
 
-    Returns
-    -------
-    dict[str, JsonValue]
-        Each data clause's value, by the name it is given to.
-
-    Raises
-    ------
-    ExperimentError
-        If a file cannot be read or does not match its pin.
-    """
-    values: dict[str, JsonValue] = {}
-    for item in plan.data:
-        _, value = read_pinned(
-            Path(item.path),
+def _read_input(plan: ExperimentPlan, item: PlannedData) -> _DataValue:
+    path = Path(item.path)
+    remedy = None if item.inline_pin else f"run {update_command(plan.file, plan.name)}"
+    if item.reader_identity is None:
+        _, json_data = read_pinned(
+            path,
             item.pin,
             origin=plan.file,
             line=item.line,
             column=item.column,
-            remedy=None
-            if item.inline_pin
-            else f"run {update_command(plan.file, plan.name)}",
+            remedy=remedy,
         )
-        values[item.name] = value
+        return json_data
+    digest, payload = read_pinned_bytes(
+        path,
+        item.pin,
+        origin=plan.file,
+        line=item.line,
+        column=item.column,
+        remedy=remedy,
+    )
+    try:
+        reader = checked_data_reader(path)
+        if reader is None or reader.identity() != item.reader_identity:
+            raise ValueError("the typed reader or its schema changed after planning")
+        return reader.decode(payload, digest, plan.module)
+    except (OSError, ValueError) as error:
+        raise ExperimentError(
+            "experiment-data-read",
+            f"data file {path} does not read: {error}",
+            file=plan.file,
+            line=item.line,
+            column=item.column,
+        ) from error
+
+
+def read_data(plan: ExperimentPlan) -> dict[str, _DataValue]:
+    """Read and check every data file of an experiment.
+
+    Typed readers return checked host values. Other readers return JSON-shaped
+    values. A file that cannot be read or fails its pin raises `ExperimentError`.
+    """
+    return {item.name: _read_input(plan, item) for item in plan.data}
+
+
+def _host_values(
+    plan: ExperimentPlan, point: ExperimentPoint, data: Mapping[str, _DataValue]
+) -> dict[str, HostValue]:
+    clauses = {item.name: item for item in plan.data}
+    values = {}
+    for name, value in {**data, **_values(plan, point)}.items():
+        source = clauses.get(name)
+        if source is not None and source.reader_identity is not None:
+            values[name] = cast(HostValue, value)
+            continue
+        if value is None and not plan.preparation:
+            continue
+        try:
+            values[name] = json_value(cast(JsonValue, value))
+        except ValueError as error:
+            path = f" from {source.written!r}" if source is not None else ""
+            raise ExperimentError(
+                "experiment-data-read",
+                f"cannot bind {name!r}{path}: {error}",
+                file=plan.file,
+                line=source.line if source is not None else 0,
+                column=source.column if source is not None else 0,
+            ) from error
     return values
 
 
 def _run_outputs(
     plan: ExperimentPlan,
-    given: Mapping[str, JsonValue],
+    given: Mapping[str, HostValue],
     cache: FitCache,
 ) -> JsonValue:
     method = experiment_method(plan.method)
@@ -171,18 +212,15 @@ def _run_outputs(
         raise ExperimentError("experiment-method", f"{plan.method} is not a run method")
     settings = method.build_run(plan.option_values())
     point = entry_point(plan.module, plan.entry)
-    host = {
-        name: json_value(value) for name, value in given.items() if value is not None
-    }
     parameters = [parameter.name for parameter in point.parameters]
     arguments: tuple[HostValue, ...] = ()
     data: dict[str, HostValue] = {}
     sites: dict[str, HostValue] = {}
     if point.kind == "computation":
-        arguments = tuple(host[name] for name in parameters)
+        arguments = tuple(given[name] for name in parameters)
     else:
-        data = {name: value for name, value in host.items() if name in parameters}
-        sites = {name: value for name, value in host.items() if name not in parameters}
+        data = {name: value for name, value in given.items() if name in parameters}
+        sites = {name: value for name, value in given.items() if name not in parameters}
     cached = cache.run(
         plan.module,
         plan.entry,
@@ -198,7 +236,7 @@ def _run_outputs(
 
 def _fit_outputs(
     plan: ExperimentPlan,
-    given: Mapping[str, JsonValue],
+    given: Mapping[str, HostValue],
     cache: FitCache,
 ) -> JsonValue:
     method = experiment_method(plan.method)
@@ -206,9 +244,17 @@ def _fit_outputs(
         raise ExperimentError("experiment-method", f"{plan.method} is not a fit method")
     options = plan.option_values()
     fit_method = method.build_fit(options, plan.seed)
+    # File and literal reals enter inference at the default tensor dtype.
+    # Treat tensors computed in the reference machine's float64 domain
+    # the same way at this boundary.
     data = cast(
-        dict[str, ExternalValue],
-        {name: json_value(value) for name, value in given.items() if value is not None},
+        Mapping[str, ExternalValue],
+        {
+            name: value.to(torch.get_default_dtype())
+            if isinstance(value, torch.Tensor) and value.is_floating_point()
+            else value
+            for name, value in given.items()
+        },
     )
     fit = cache.fit(plan.model, data, method=fit_method, seed=plan.seed)
     if not isinstance(fit, ModelFit):
@@ -245,6 +291,7 @@ def _record(
     started: datetime,
     ended: datetime,
     log: list[str],
+    preparation: list[PreparationRun],
 ) -> JsonValue:
     base = Path(plan.file).resolve().parent
     return {
@@ -271,10 +318,34 @@ def _record(
                     "path": item.written,
                     "algorithm": item.pin.algorithm if item.pin else "",
                     "digest": item.pin.digest if item.pin else "",
+                    **(
+                        {"reader": item.reader_identity}
+                        if item.reader_identity is not None
+                        else {}
+                    ),
                 }
                 for item in plan.data
             ],
             "values": _values(plan, point),
+            **(
+                {
+                    "preparation": [
+                        {
+                            "entry": run.entry,
+                            "key": run.key,
+                            "reused": run.reused,
+                            "computation": stage.digest,
+                            "arguments": list(stage.arguments),
+                            "outputs": [stage.source.binder.name],
+                        }
+                        for stage, run in zip(
+                            plan.preparation, preparation, strict=True
+                        )
+                    ]
+                }
+                if preparation
+                else {}
+            ),
             "method": plan.method,
             "options": {item.name: json.loads(item.value) for item in plan.options},
             "seed": plan.seed,
@@ -382,6 +453,27 @@ def run_experiment(
     artifacts = _store(store, plan)
     identity = engine_identity() if engine is None else engine
     data = read_data(plan)
+    provenance = {
+        item.name: tagged_digest(
+            "experiment-data-input",
+            [item.reader, item.pin.algorithm, item.pin.digest],
+        )
+        for item in plan.data
+        if item.pin is not None
+    }
+    checked_inputs = frozenset(
+        item.name for item in plan.data if item.reader_identity is not None
+    )
+    target_names = (
+        {parameter.name for parameter in plan.model.schema.entry.parameters}
+        if plan.model is not None
+        else None
+    )
+    if plan.preparation and target_names is None:
+        entry = entry_point(plan.module, plan.entry)
+        target_names = {parameter.name for parameter in entry.parameters} | set(
+            entry.sites
+        )
     cache = FitCache(artifacts, engine=identity)
     runs: list[PointRun] = []
     for point in plan.points:
@@ -392,10 +484,26 @@ def run_experiment(
                 PointRun(point=point, key=key, hit=True, record=json.loads(stored))
             )
             continue
-        given = {**data, **_values(plan, point)}
+        given = _host_values(plan, point, data)
         started = datetime.now(UTC)
         clock = time.perf_counter()
         before = len(cache.log)
+        preparation: list[PreparationRun] = []
+        if plan.preparation:
+            assert target_names is not None
+            prepared, preparation = prepare_values(
+                plan.module,
+                plan.file,
+                plan.preparation,
+                given,
+                provenance,
+                artifacts,
+                identity,
+                checked_inputs=checked_inputs,
+            )
+            given = {
+                name: value for name, value in prepared.items() if name in target_names
+            }
         outputs = (
             _run_outputs(plan, given, cache)
             if plan.kind == "run"
@@ -403,11 +511,19 @@ def run_experiment(
         )
         ended = datetime.now(UTC)
         log = [
-            f"{event.kind} {event.key}: {'reused' if event.hit else 'computed'}"
-            for event in cache.log[before:]
+            *(
+                f"let {run.key}: {'reused' if run.reused else 'computed'}"
+                for run in preparation
+            ),
+            *(
+                f"{event.kind} {event.key}: {'reused' if event.hit else 'computed'}"
+                for event in cache.log[before:]
+            ),
         ]
         log.append(f"{plan.method} took {time.perf_counter() - clock:.3f} s")
-        record = _record(plan, point, identity, outputs, started, ended, log)
+        record = _record(
+            plan, point, identity, outputs, started, ended, log, preparation
+        )
         artifacts.put(
             RECORD_NAMESPACE,
             key,

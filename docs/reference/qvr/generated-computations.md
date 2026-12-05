@@ -354,6 +354,54 @@ ordinary QIEC provider boundary remains explicit for other hosts.
 
 [fixed-relation-wire]: ../../api/qiec/serialization.md#fixed-word-relation-requests
 
+## Relation queries over text
+
+When every tape has an enumerated alphabet of single characters, a
+`relation` also generates computations over text. The order of the
+enumeration fixes each character's numeric arc label.
+
+<!-- compile: qiec -->
+```qvr
+object Canonical : {a, b}
+object Observed : {a, b}
+
+relation spelling [algebra=markov, states=2]
+    input Canonical
+    output Observed
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0, 0), weight=copy]
+    arc 0 -> 1 [labels=(0, 1), weight=substitute]
+    final 1 [weight=one]
+
+export define score(canonical : String, observed : String, weights : Real[Fin 3]) : Real !{} =
+    spelling.pair_weight(spelling.tape0(canonical), spelling.tape1(observed), weights, 64, 256)
+
+experiment spelling_pair
+    program score
+    fix canonical = "a"
+    fix observed = "b"
+    fix weights = [1.0, 0.8, 0.2]
+    infer sample
+    seed 1
+```
+
+The constructors `spelling.tape0` and `spelling.tape1` produce the
+distinct types `spelling.Tape0` and `spelling.Tape1`, even when the
+two alphabets contain the same characters. The query rejects characters
+outside the declared alphabet. Pass one tensor element per distinct
+weight name, in order of first use among the initial states, arcs,
+and final states. The last two arguments bound the number of states
+and candidate arcs explored.
+
+A transducer also generates `conditional_log_prob`, which normalizes
+over outputs for the given input. `expected_edit_count` takes one
+additional argument, an `Int` tensor with one nonnegative edit count
+per arc in source order. Both operations accept the same live weight tensor as
+`pair_weight`. Markov relations take real weights, and LogProb relations
+take log weights. The reference machine installs the checked handler
+when an experiment calls the query. Targets that lack the sparse
+relation runtime report a capability diagnostic.
+
 ## Authored relation topologies
 
 Declare the control states, typed tapes, and weighted occurrences of a

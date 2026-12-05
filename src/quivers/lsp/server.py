@@ -49,6 +49,8 @@ from quivers.cli.repl_session import (
 )
 from quivers.dsl.ast_nodes import (
     ContinuousConstructor,
+    DeductionDecl,
+    DeductionSignatureDecl,
     DefineDecl,
     MorphismDecl,
     ObjectDecl,
@@ -555,7 +557,13 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         doc = docs.get(params.text_document.uri)
         if doc is None:
             return []
-        return _statement_symbols(doc, doc.module.statements)
+        return sorted(
+            [
+                *_statement_symbols(doc, doc.module.statements),
+                *_experiment_symbols(doc),
+            ],
+            key=lambda symbol: (symbol.range.start.line, symbol.range.start.character),
+        )
 
     # ----- completion ---------------------------------------------------
 
@@ -974,7 +982,7 @@ def _format_document(doc: DocumentState) -> list[lsp.TextEdit] | None:
     could erase the evidence for the diagnostic, so the formatter declines it.
     """
 
-    if not doc.module.statements:
+    if not (doc.module.statements or doc.module.tests or doc.module.experiments):
         return None
     if any(
         diagnostic.severity == "error"
@@ -1235,7 +1243,7 @@ def _render_hover(
     if isinstance(
         decl, QiecBinder | QiecValueParameter | QiecLocalBinding | ProgramParam
     ) or (isinstance(decl, QiecTypeName) and qiec_local is decl):
-        qvr = _qiec_local_signature(decl)
+        qvr = _qiec_local_signature(decl, doc)
     if qvr is None:
         if isinstance(decl, Statement):
             qvr = module_to_source(type(doc.module)(statements=(decl,))).rstrip()
@@ -1272,7 +1280,7 @@ def _render_hover(
         parts.append(f"**Inferred row**\n\n```qvr\n{inferred}\n```")
     lookup_name = qiec_binding.qualified_name if qiec_binding is not None else name
     if qiec_local is decl:
-        signature = _qiec_local_signature(decl)
+        signature = _qiec_local_signature(decl, doc)
     else:
         signature = render_qiec_signature(doc.module, lookup_name) or render_signature(
             doc.compiler, name
@@ -1428,7 +1436,11 @@ def _decl_line_span(doc: DocumentState, decl: object) -> tuple[int, int] | None:
     if start_line - 1 >= len(lines):
         return None
     end_line = len(lines) + 1
-    candidates: list[object] = list(doc.module.statements)
+    candidates: list[object] = [
+        *doc.module.statements,
+        *doc.module.tests,
+        *doc.module.experiments,
+    ]
     binding = next(
         (item for item in qiec_bindings(doc.module) if item.declaration == decl),
         None,
@@ -1521,6 +1533,36 @@ def _statement_symbols(
     return out
 
 
+def _experiment_symbols(doc: DocumentState) -> list[lsp.DocumentSymbol]:
+    """Place an experiment and its let clauses in the document outline."""
+    symbols = []
+    for experiment in doc.module.experiments:
+        line, col = _name_position(doc, experiment, experiment.name)
+        start = _wire_position(doc.source, line, col)
+        end = _wire_position(doc.source, line, col + len(experiment.name))
+        name_range = lsp.Range(start=start, end=end)
+        symbol = lsp.DocumentSymbol(
+            name=experiment.name,
+            kind=lsp.SymbolKind.Function,
+            detail="experiment",
+            range=name_range,
+            selection_range=name_range,
+        )
+        symbol.children = [
+            _symbol_at(
+                doc,
+                binding.binder.name,
+                binding.binder.line - 1,
+                binding.binder.col,
+                lsp.SymbolKind.Variable,
+                "let",
+            )
+            for binding in experiment.bindings
+        ] or None
+        symbols.append(symbol)
+    return symbols
+
+
 def _statement_symbol_children(
     doc: DocumentState, statement: Statement
 ) -> list[lsp.DocumentSymbol]:
@@ -1540,6 +1582,9 @@ def _statement_symbol_children(
     elif isinstance(statement, QiecIndexMapDecl):
         members = statement.clauses
         kind = lsp.SymbolKind.EnumMember
+    elif isinstance(statement, DeductionDecl | DeductionSignatureDecl):
+        members = statement.item_constructors
+        kind = lsp.SymbolKind.Constructor
     elif isinstance(statement, QiecFamilyDecl):
         members = statement.constructors
         kind = lsp.SymbolKind.Constructor
@@ -1953,7 +1998,7 @@ def _declaration_identity(declaration: object, name: str) -> tuple[object, ...]:
     )
 
 
-def _qiec_local_signature(local: object) -> str:
+def _qiec_local_signature(local: object, doc: DocumentState) -> str:
     """Render one lexical QIEC binder for hover and completion details."""
 
     name = str(getattr(local, "name", ""))
@@ -1964,11 +2009,12 @@ def _qiec_local_signature(local: object) -> str:
     if isinstance(local, QiecValueParameter):
         return f"{name} : {_emit_qiec_type(local.type_expr)}"
     if isinstance(local, QiecLocalBinding):
-        return (
-            f"{name} : {_emit_qiec_type(local.type_expr)}"
+        type_name = (
+            _emit_qiec_type(local.type_expr)
             if local.type_expr is not None
-            else f"{name} : (inferred)"
+            else doc.inferred_experiment_type(local) or "(inferred)"
         )
+        return f"{name} : {type_name}"
     if isinstance(local, QiecTypeName):
         return f"{name} : (branch static)"
     raise TypeError(f"unsupported QIEC local {type(local).__name__}")
@@ -2002,7 +2048,7 @@ def _qiec_local_completion_items(
                 )
                 else lsp.CompletionItemKind.Variable
             ),
-            detail=_qiec_local_signature(local),
+            detail=_qiec_local_signature(local, doc),
         )
         for name, local in locals_by_name.items()
         if name.startswith(prefix)

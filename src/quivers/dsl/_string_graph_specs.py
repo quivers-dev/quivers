@@ -63,7 +63,7 @@ def authored_string_graph_specs(
                 )
             variables = []
             for variable in declaration.variables:
-                alphabet = _alphabet(variable.alphabet, objects)
+                alphabet, _ = _alphabet(variable.alphabet, objects)
                 variables.append(
                     (
                         variable.name,

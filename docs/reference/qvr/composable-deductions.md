@@ -13,6 +13,7 @@ checking. [The semantics](../../semantics/composable-deductions.md) defines the 
 | Form | Where | Meaning |
 | --- | --- | --- |
 | `deduction signature S` | statement | atoms, binders, rules, and schemata; no lexicon and no header |
+| `constructor word : Int -> Item` | body line of a deduction or a signature | declare a constructor of the generated item family |
 | `extends S, T[n <= 1]` | body line of a deduction or a signature | include the signatures, restricting `T`'s schema instances |
 | `lexicon L for S` | statement | lexical entries whose categories are atoms of `S` |
 | `lexicon L, M` | body line of a deduction | take the entries of the lexicon modules |
@@ -63,8 +64,8 @@ deduction CCG : Term -> Term [start=S, depth=6]
 its own; whose rules are those of its signatures, then its own; and whose lexicon is the entries
 of its lexicon modules in the order they are named, then its own inline entries. It keeps its own
 header: its options, its [semiring](semirings.md), and its `deriving` clause. A signature's body takes `atoms`,
-`binders`, `rule`, `rules`, and `extends` lines; a lexicon block in it does not parse. A lexicon
-module's `atoms` line declares the logical-form constants it introduces.
+`constructor`, `binders`, `rule`, `rules`, and `extends` lines. Put lexical entries in a lexicon module or a
+deduction. A lexicon module's `atoms` line declares the logical-form constants it introduces.
 
 Parts are identified by where they are declared, never by spelling:
 
@@ -73,7 +74,7 @@ Parts are identified by where they are declared, never by spelling:
 - two declarations introducing one atom name (two lexicon modules, a lexicon module and a
   signature, or a deduction and a signature it extends) are refused, naming both;
 - two rules of one name from different declarations are refused;
-- every symbol a signature's rule applies is an atom of the signature or of one it extends;
+- a rule can apply the atoms and item constructors declared in its own signature or in a signature it extends;
 - a rule's identifiers are resolved where the rule is written, so an atom a deduction or a
   signature declares downstream never captures a variable of a rule it inherits: a grammar may
   name a category `A` or `X` while extending rules whose variables are spelled `A` and `X`;
@@ -82,6 +83,52 @@ Parts are identified by where they are declared, never by spelling:
 
 `extends` takes signatures only: a deduction cannot be extended, since its lexicon and header are
 not a core. Signatures that extend one another in a cycle are refused with the cycle.
+
+## Constructors for input facts
+
+Declare a constructor explicitly when a caller passes an item whose shape the
+rules leave unspecified. For instance, a caller can put a silent position in a
+fact that the rules carry through the chart.
+
+```qvr
+deduction signature Positions
+    atoms at, answer
+    constructor silent : Int * Int -> Item
+    rule finish : at(0, P) |- answer(P)
+```
+
+In a deduction `G` extending `Positions`, `G.silent(2, 1)` has type `G.Item`.
+The fields in a declaration can be `Int` or `Item`. An explicit constructor
+has a fixed arity and field types. A signature reached through several
+extensions contributes the declaration once. If two parts declare the same
+constructor name, the diagnostic names both origins.
+
+## Weighted chart goals
+
+A lexical deduction with a chart exposes `G.goals(tokens, facts)`. Pass
+the tokens as `String[Fin n]` and the facts as `G.WeightedItems`.
+
+```qvr
+import std.semiring
+
+object Token : FinSet 2
+
+deduction G[Weight = std.semiring.Boolean] : Token -> Token [start=accepted]
+    atoms span, S, permit, accepted, word
+    rule finish : span(I, J, S), permit(I) |- accepted(I, J)
+    lexicon
+        "word" : S = word
+
+define goals(tokens : String[Fin 1]) : G.WeightedItems !{} =
+    let facts = G.weighted_cons(G.permit(0), true, G.weighted_nil)
+    G.goals(tokens, facts)
+```
+
+The list uses the same constructors for facts and results. In each
+`G.weighted_cons(item, weight, tail)`, the item belongs to `G.Item` and the
+weight has the deduction's semiring carrier type. Use `G.weighted_nil` to run
+with only lexical axioms. Learned weights in rules or lexical entries add
+the deduction's `Param` instance to the query's effect row.
 
 ## Inline rule guards
 
@@ -234,7 +281,7 @@ define category(module D : Deduction extends CCGCore, item : D.Item) : D.Item !{
 ```
 
 `Deduction extends S` is the signature of every deduction extending `S`: its members are the item
-family `Item` and one constructor per atom and binder of `S`, named `D.span`, `D.Fwd` (and `D.bound`,
+family `Item` and the constructors from `S`, such as `D.span` and `D.Fwd` (and `D.bound`,
 the bound-variable item, when `S` has binders). The body is checked
 once against an item family with the core constructors and an unnamed constructor that
 represents extensions. A case must also cover the extension constructor. If it covers

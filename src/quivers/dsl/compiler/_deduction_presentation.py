@@ -387,10 +387,17 @@ class _Reader:
 
     def __init__(self, decl: DeductionDecl) -> None:
         self.decl = decl
-        self.atoms = frozenset(decl.atoms)
+        self.atoms = frozenset(
+            (*decl.atoms, *(item.name for item in decl.item_constructors))
+        )
         self.slots = position_slots(decl)
-        self.forms: dict[str, TermForm] = {}
-        self.term_arities: dict[str, int] = {}
+        self.forms = {
+            item.name: TermForm(kind="application", text=item.name)
+            for item in decl.item_constructors
+        }
+        self.term_arities = {
+            item.name: len(item.slots) for item in decl.item_constructors
+        }
         self.lexical_arities: dict[str, int] = {}
         self.families: dict[str, list[bool]] = {}
         self.uses_forms = bool(decl.binders) or any(
@@ -1017,6 +1024,23 @@ def deduction_presentation(
         rule's parent is not declared.
     """
     reader = _Reader(decl)
+    for item in decl.item_constructors:
+        flags = reader.slots[item.name]
+        if len(flags) != len(item.slots):
+            raise DeductionPresentationError(
+                f"constructor {item.name!r} declares {len(item.slots)} arguments and is used at arity {len(flags)}",
+                item.line,
+                item.col,
+            )
+        for position, (positional, sort) in enumerate(
+            zip(flags, item.slots, strict=True), 1
+        ):
+            if positional and sort != "Int":
+                raise DeductionPresentationError(
+                    f"argument {position} of {item.name!r} is declared Item and is used as Int",
+                    item.line,
+                    item.col,
+                )
     for misplaced in misplaced_positions(decl, reader.slots):
         raise DeductionPresentationError(
             misplaced.message(decl.name), misplaced.line, misplaced.col

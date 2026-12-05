@@ -321,6 +321,7 @@ from quivers.dsl.ast_nodes.experiments import (
     ContentPin,
     ExperimentData,
     ExperimentDecl,
+    ExperimentBinding,
     ExperimentHandler,
     ExperimentInfer,
     ExperimentLink,
@@ -366,6 +367,7 @@ from quivers.dsl.ast_nodes.plans import AgendaPlan
 from quivers.dsl.ast_nodes.deduction_parts import (
     DeductionCore,
     DeductionExtension,
+    DeductionItemConstructor,
     LexiconReference,
     RuleInstantiation,
     SchemaCondition,
@@ -769,6 +771,7 @@ __all__ += [
     "ContentPin",
     "ExperimentData",
     "ExperimentDecl",
+    "ExperimentBinding",
     "ExperimentHandler",
     "ExperimentInfer",
     "ExperimentLink",
@@ -779,6 +782,7 @@ __all__ += [
 __all__ += [
     "DeductionCore",
     "DeductionExtension",
+    "DeductionItemConstructor",
     "DeductionSignatureDecl",
     "LexiconDecl",
     "LexiconReference",

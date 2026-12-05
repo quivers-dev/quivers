@@ -22,8 +22,9 @@ runs is the linked program. Resolution fixes:
    so a handler that does not handle its instance's interface is refused. The experiment then runs
    $E.\mathsf{entry}$ in place of $e$;
 3. the *assignment* $\sigma$, mapping each name of a `data`, `fix`, or `sweep` clause to its value.
-   Every name is a parameter of the entry or, for a program run, one of its sample sites; a
-   computation needs a value for every parameter. A name given twice is refused;
+   A name can be a local used by a `let`, a parameter of the entry, or a sample site of a
+   program run. Each parameter of a computation receives its value from one of these
+   clauses or from a `let`. A name given twice is refused;
 4. the method $m$ and its options $o$, every option the experiment omits taking its declared
    default;
 5. the seed $s$.
@@ -45,15 +46,14 @@ Here $\mathsf{hash}(e)$ is the entry's [content hash](content-identity.md), and 
 pairs the data reader key with the file digest. Quivers sorts each set by name before hashing. For a fit,
 $\mathsf{hash}(e)$ also covers the program's interpretation bindings and the digest of its program
 source (the statement digests of the root and of every module it imports, with the hole fillings),
-which the fitted model is compiled from. The experiment's hash is the digest of its points'
-hashes in index order.
+which the fitted model is compiled from. When an experiment uses `let`, its ordered bindings
+contribute their checked computations, bound names, and dependency names to the entry hash. The
+experiment's hash is the digest of its points' hashes in index order.
 
-Two consequences follow. First, the hash is invariant under everything that does not change what
-a run computes: renaming the experiment, the entry, or any declaration (content hashes are
-alpha-invariant), reordering clauses, comments, formatting, and writing a default option out.
-Second, any change to what a run computes changes the hash: an edit to the entry or to anything it
-calls, a different filling of a hole, a different handler, a different data file, a fixed or swept
-value, the method or an option, or the seed. Quivers can compute this hash without opening data
+Comments, formatting, spelling out a default option, and reordering independent
+clauses preserve a point's hash. The hash changes when the entry or a dependency
+has different checked content, an input has a different pin or value, or the
+handler, inference settings, or seed changes. Quivers can compute this hash without opening data
 files when all digests are recorded inline or in the experiment lockfile. For an unlocked local
 input it obtains the digest from the current file bytes.
 
@@ -62,6 +62,11 @@ input it obtains the digest from the current file bytes.
 Before running a point or returning its cached record, Quivers reads each data file and checks
 its BLAKE3 digest against the resolved pin. In locked mode each declared file needs an inline
 or lockfile pin. If both are present, they must agree.
+
+A checked reader binds a closed QIEC type declared in the module. For a Layers
+snapshot, the reader's version and lexicon tree identify the decoding contract.
+They enter the point hash and the keys of any `let` bindings that use the file.
+The decoded value is determined by that contract and the pinned bytes.
 
 ## Caching by constructive trace
 
@@ -100,6 +105,25 @@ is the crate's main *computational workflow*, whose formal parameters are the na
 gives values to; each run is a `CreateAction` whose instrument is the workflow, whose objects are
 the data files and values it used, and whose results are its record and its PROV account; and the
 crate conforms to the Process Run Crate, Workflow Run Crate, and Workflow RO-Crate profiles.
+
+## Let bindings
+
+At each sweep point, a `let` extends the environment of data, fixed values,
+sweep values, and earlier bindings. It introduces a fresh name. Its checked
+right-hand side has an empty residual effect row. A binding for an entry
+parameter must have the type of that parameter. Every foreign handler a
+binding reaches must have declared semantics.
+
+The runner caches each right-hand side by its checked content, the engine, and
+the values and provenance of its free locals. A file contributes its reader and
+content pin. An earlier binding contributes its artifact key. Changing a sweep
+value leaves bindings that have no dependency on it reusable. Changing the
+experiment's seed leaves pure bindings reusable.
+
+The point hash includes these computations and the binding flow. Each run
+record stores the artifact key and dependencies of every binding. The
+provenance export relates the artifact to those dependencies and to the point
+that uses it.
 
 ## Reference checks
 

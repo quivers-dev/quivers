@@ -138,6 +138,43 @@ score that same declaration with its live weights.
 
 ::: quivers.qiec.relation_runtime.FixedRelationRuntimeProvider
 
+## Conditioning on typed tape words
+
+A `RelationTapeWord` assigns bounded symbols to a tape and its nominal
+alphabet. It can also name the coordinate axis for those symbols, for
+instance a tokenization from a pinned Layers snapshot.
+`ConditionedRelation` checks the symbols against the relation and the
+coordinate axis against the declared axis for that tape. It serializes
+the topology, observation, and search limits.
+
+Each evaluation takes a weight vector ordered by `weight_owners`.
+Slots that share a parameter identity read the same element and
+contribute to its gradient. `path_sum` sums the weights of accepting
+paths. For a transducer, `conditional_log_prob` returns the log ratio of
+the observed pair's mass to the mass of all outputs at that input.
+`expected_edit_count` takes a nonnegative edit count for each original
+arc and averages their total over the observed pair's paths.
+
+To call one of these operations from QVR, install a
+`ConditionedRelationRuntimeProvider` in the Python
+`RuntimeConfiguration`. Bind it to a checked foreign `Compute` handler
+that resumes once. For instance, a Markov relation with four weight
+identities uses `Compute[Real[Fin 4], Real]` for its path sum. The QVR
+program passes the weight tensor when it performs the operation.
+
+QVR relations over enumerated character alphabets generate checked
+computations with a portable `TextRelationQuery` handler. The handler
+records the alphabet order and topology. At each call it reads the words,
+weights, and search limits. An experiment can pass text read from pinned
+data. See the [handler API][quivers.qiec.foreign.TextRelationQuery] and
+the [QVR interface](../../reference/qvr/generated-computations.md#relation-queries-over-text).
+
+::: quivers.qiec.relations.RelationTapeWord
+
+::: quivers.qiec.relations.ConditionedRelation
+
+::: quivers.qiec.relation_runtime.ConditionedRelationRuntimeProvider
+
 ## Compact backoff relation requests
 
 A `FixedBackoffRelationRequest` scores a word against an authored

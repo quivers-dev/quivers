@@ -126,6 +126,8 @@ def _node_kind_to_pygments_token(
     if kind == "string":
         return String
     if kind == "identifier":
+        if parent_kind == "experiment_program" and field_name == "entry":
+            return Name.Function
         # Context-sensitive tagging: identifiers inside type-like
         # productions colour as types; inside constructors as
         # builtin types/functions; the default is a variable.
@@ -200,6 +202,7 @@ def _node_kind_to_pygments_token(
             "qiec_index_constructor",
             "qiec_index_application",
             "qiec_constructor_decl",
+            "deduction_item_constructor",
             "qiec_constructor_value",
             "qiec_constructor_pattern",
             "pattern_synonym_decl",
@@ -241,6 +244,10 @@ def _node_kind_to_pygments_token(
         # The opening bracket and the first option key are one lexical
         # token; it reads as the keyword it names.
         return Keyword
+    if parent_kind == "deduction_item_slot" or (
+        kind == "Item" and parent_kind == "deduction_item_constructor"
+    ):
+        return Name.Class
     if kind in {"qiec_bool_literal", "qiec_unit_literal"}:
         return Keyword.Constant
     if kind == "test_exact":

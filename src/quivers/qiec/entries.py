@@ -28,19 +28,27 @@ from quivers.qiec.execution import (
     ExecutionFailure,
     ExecutionResult,
     RuntimeConfiguration,
+    RuntimeSelection,
     TraceObserver,
     parse_static_arguments,
     run_named,
 )
 from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
 from quivers.qiec.distributions import seed_reference_rng
-from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.evaluator import (
+    RuntimeClosure,
+    RuntimeConstructor,
+    RuntimeRecord,
+    RuntimeVariant,
+)
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.numbers import NumberDomain, host_value
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.kinds import IndexBinder
 from quivers.qiec.program_runtime import (
+    _reached,
     broadcast_shared_data,
+    foreign_handler_configuration,
     program_entry,
     sample_program,
     static_arguments_for,
@@ -59,7 +67,10 @@ type HostValue = (
     | float
     | str
     | torch.Tensor
+    | RuntimeClosure
     | RuntimeConstructor
+    | RuntimeRecord
+    | RuntimeVariant
     | tuple["HostValue", ...]
     | Mapping[str, "HostValue"]
 )
@@ -316,6 +327,33 @@ def entry_point(module: QiecModule, name: str) -> EntryPoint:
     )
 
 
+def _computation_runtime(module: QiecModule, name: str) -> RuntimeConfiguration:
+    """Select the declared handlers of a checked computation's default runtime.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module of the entry.
+    name : str
+        The name of the computation being invoked.
+
+    Returns
+    -------
+    RuntimeConfiguration
+        The core runtime with reachable declared handlers.
+    """
+    handlers = foreign_handler_configuration(module, reached=_reached(module, name))
+    return (
+        RuntimeConfiguration(
+            selections=(
+                RuntimeSelection(provider="core", options={"handlers": handlers}),
+            )
+        )
+        if handlers
+        else RuntimeConfiguration()
+    )
+
+
 def invoke_entry(
     module: QiecModule,
     name: str,
@@ -356,8 +394,9 @@ def invoke_entry(
         static argument only for an extent no data fixes, a template's
         object parameter.
     runtime : RuntimeConfiguration | None
-        The providers a computation runs under; the core provider alone
-        by default. A program's handlers are fixed by the run, so only
+        The providers a computation runs under. By default the core provider
+        serves its reachable handlers with declared semantics. A program's
+        handlers are fixed by the run, so only
         the default configuration is accepted for a program.
     fuel : int | None
         A step budget for the run.
@@ -398,6 +437,8 @@ def invoke_entry(
             _refuse(name, "a computation has no sites to condition on")
         statics = parse_static_arguments(module, name, tuple(static_arguments))
         arguments = aligned_arguments(module, name, arguments)
+        if runtime is None:
+            runtime = _computation_runtime(module, name)
         result = run_named(
             module,
             name,

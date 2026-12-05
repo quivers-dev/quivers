@@ -15,7 +15,11 @@ from __future__ import annotations
 
 import didactic.api as dx
 
-from quivers.dsl.ast_nodes.qiec import QiecHandlerApplication
+from quivers.dsl.ast_nodes.qiec import (
+    QiecComputation,
+    QiecHandlerApplication,
+    QiecLocalBinding,
+)
 
 
 class ContentPin(dx.Model):
@@ -193,6 +197,15 @@ class ExperimentHandler(dx.Model):
     col: int = 0
 
 
+class ExperimentBinding(dx.Model):
+    """An experiment local bound to a value or computation's result."""
+
+    binder: QiecLocalBinding
+    rhs: QiecComputation
+    line: int
+    col: int
+
+
 class ExperimentDecl(dx.Model):
     """An ``experiment`` declaration.
 
@@ -216,6 +229,8 @@ class ExperimentDecl(dx.Model):
     sweeps
         Its sweeps, in source order; the experiment is the family of runs
         indexed by their product.
+    bindings
+        Its let bindings, in source order.
     reference
         The stored reference results ``qvr experiment check`` compares
         against, or None.
@@ -241,6 +256,7 @@ class ExperimentDecl(dx.Model):
     data: tuple[ExperimentData, ...] = ()
     fixed: tuple[ExperimentValue, ...] = ()
     sweeps: tuple[ExperimentSweep, ...] = ()
+    bindings: tuple[ExperimentBinding, ...] = ()
     reference: ExperimentReference | None = None
     tolerances: tuple[ExperimentValue, ...] = ()
     links: tuple[ExperimentLink, ...] = ()
@@ -257,6 +273,7 @@ __all__ = [
     "ExperimentHandler",
     "ExperimentInfer",
     "ExperimentLink",
+    "ExperimentBinding",
     "ExperimentReference",
     "ExperimentSweep",
     "ExperimentValue",

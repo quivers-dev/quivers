@@ -282,3 +282,26 @@ def test_a_swhid_is_the_git_blob_identifier(tmp_path: Path) -> None:
         ["git", "hash-object", str(module)], capture_output=True, text=True, check=True
     ).stdout.strip()
     assert swhid(module.read_bytes()) == f"swh:1:cnt:{blob}"
+
+
+def test_prov_preserves_preparation_dependencies(tmp_path: Path) -> None:
+    from tests.experiments.test_preparation import _write
+
+    module = _write(tmp_path)
+    first, _ = run_experiment(plan_experiment(module), store=store_of(tmp_path))
+    document = prov_document(first.record)
+    _validator().validate(document)
+    key = f"run:{first.point.hash}"
+    bundle = obj(document, "bundle", key)
+    assert at(bundle, "entity", f"{key}.preparation0", "qvr:artifactKey") == at(
+        first.record, "inputs", "preparation", 0, "key"
+    )
+    relationships = obj(bundle, "wasDerivedFrom")
+    assert (
+        at(relationships, "_:preparation0_from_argument0", "prov:usedEntity")
+        == f"{key}.data0"
+    )
+    assert {
+        at(relationships, f"_:preparation1_from_argument{i}", "prov:usedEntity")
+        for i in range(2)
+    } == {f"{key}.preparation0", f"{key}.configuration"}

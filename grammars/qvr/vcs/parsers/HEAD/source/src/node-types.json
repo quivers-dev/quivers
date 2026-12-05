@@ -2606,6 +2606,10 @@
           "named": true
         },
         {
+          "type": "deduction_item_constructor",
+          "named": true
+        },
+        {
           "type": "deduction_lexical_rule",
           "named": true
         },
@@ -2695,6 +2699,37 @@
         ]
       }
     }
+  },
+  {
+    "type": "deduction_item_constructor",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "slots": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "deduction_item_slot",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "deduction_item_slot",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "deduction_lexical_rule",
@@ -3130,6 +3165,10 @@
         },
         {
           "type": "deduction_extends",
+          "named": true
+        },
+        {
+          "type": "deduction_item_constructor",
           "named": true
         },
         {
@@ -5084,6 +5123,10 @@
             "named": true
           },
           {
+            "type": "experiment_let",
+            "named": true
+          },
+          {
             "type": "experiment_program",
             "named": true
           },
@@ -5219,6 +5262,138 @@
         "types": [
           {
             "type": "option_entry",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "experiment_let",
+    "named": true,
+    "fields": {
+      "binder": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_local_binding",
+            "named": true
+          }
+        ]
+      },
+      "first": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_call_computation",
+            "named": true
+          },
+          {
+            "type": "qiec_perform_computation",
+            "named": true
+          },
+          {
+            "type": "qiec_resume_computation",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "let_binop",
+            "named": true
+          },
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_call",
+            "named": true
+          },
+          {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_reduction",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_tabulation",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -23408,6 +23583,14 @@
   },
   {
     "type": "FreeResiduated",
+    "named": false
+  },
+  {
+    "type": "Int",
+    "named": false
+  },
+  {
+    "type": "Item",
     "named": false
   },
   {

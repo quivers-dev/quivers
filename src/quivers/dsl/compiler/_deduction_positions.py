@@ -143,8 +143,11 @@ def position_slots(decl: DeductionDecl) -> PositionSlots:
         largest arity the symbol is applied at), ``True`` where the
         slot holds a position.
     """
-    atoms = frozenset(decl.atoms)
-    slots: PositionSlots = {}
+    atoms = frozenset((*decl.atoms, *(item.name for item in decl.item_constructors)))
+    slots: PositionSlots = {
+        item.name: [slot == "Int" for slot in item.slots]
+        for item in decl.item_constructors
+    }
 
     def ensure(symbol: str, arity: int) -> list[bool]:
         """The flags of a symbol, grown to an arity.

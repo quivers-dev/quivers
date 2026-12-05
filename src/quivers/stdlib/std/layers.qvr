@@ -1,0 +1,141 @@
+# Records in a portable Layers snapshot. An experiment binds a pinned
+# `.layers.json` file as `Snapshot` after validating its records.
+import std.data as D
+
+#! A JSON value in the original Layers record. Decimal text preserves the
+#! spelling of the number alongside its machine approximation.
+#! example "a JSON string":
+#!     expect text(value=Text("cat")) == D.Some("cat")
+export family Value : Type
+    constructor Null : Value
+    constructor Boolean : Bool -> Value
+    constructor Integer : Int -> Value
+    constructor LargeInteger : String -> Value
+    constructor Decimal : Real * String -> Value
+    constructor LargeDecimal : String -> Value
+    constructor Text : String -> Value
+    constructor Array : Elements -> Value
+    constructor Fields : FieldsByName -> Value
+
+#! A balanced tree of array elements in their original order. The first
+#! field of `ElementsSplit` gives the size of its left subtree.
+#! example "the second element of an array":
+#!     expect at(value=Array(ElementsSplit(1, ElementsOne(Integer(4)), ElementsOne(Integer(8)))), index=1) == D.Some(Integer(8))
+export family Elements : Type
+    constructor ElementsEmpty : Elements
+    constructor ElementsOne : Value -> Elements
+    constructor ElementsSplit : Int * Elements * Elements -> Elements
+
+#! Object fields keyed by name, with lesser names in the left subtree.
+#! example "a field with value zero":
+#!     expect field(value=Fields(FieldEntry("count", Integer(0), FieldsEmpty, FieldsEmpty)), name="count") == D.Some(Integer(0))
+export family FieldsByName : Type
+    constructor FieldsEmpty : FieldsByName
+    constructor FieldEntry : String * Value * FieldsByName * FieldsByName -> FieldsByName
+
+#! The exact file digest, lexicon tree hash, optional source revision, and
+#! validated records keyed by AT-URI.
+#! example "an in-memory snapshot for a test":
+#!     expect digest(snapshot=BoundSnapshot("pin", "schema", D.None, FieldsEmpty)) == "pin"
+export family Snapshot : Type
+    constructor BoundSnapshot : String * String * D.Option[String] * FieldsByName -> Snapshot
+
+#! The BLAKE3 content digest of the original portable file.
+#! example "the file digest of an in-memory fixture":
+#!     expect digest(snapshot=BoundSnapshot("file-pin", "lexicon-pin", D.None, FieldsEmpty)) == "file-pin"
+export define digest(snapshot : Snapshot) : String !{} =
+    case snapshot
+        BoundSnapshot(value, _, _, _) =>
+            return value
+
+#! The hash of the Layers lexicon tree used to check the file.
+#! example "the lexicon identity of an in-memory fixture":
+#!     expect schema(snapshot=BoundSnapshot("file-pin", "lexicon-pin", D.None, FieldsEmpty)) == "lexicon-pin"
+export define schema(snapshot : Snapshot) : String !{} =
+    case snapshot
+        BoundSnapshot(_, value, _, _) =>
+            return value
+
+#! The Lairs source revision, if the portable file records one.
+#! example "a snapshot with a source revision":
+#!     expect revision(snapshot=BoundSnapshot("pin", "schema", D.Some("revision"), FieldsEmpty)) == D.Some("revision")
+export define revision(snapshot : Snapshot) : D.Option[String] !{} =
+    case snapshot
+        BoundSnapshot(_, _, value, _) =>
+            return value
+
+#! The validated source records and their original AT-URIs.
+#! example "the records of an empty fixture":
+#!     expect records(snapshot=BoundSnapshot("pin", "schema", D.None, FieldsEmpty)) == FieldsEmpty
+export define records(snapshot : Snapshot) : FieldsByName !{} =
+    case snapshot
+        BoundSnapshot(_, _, _, value) =>
+            return value
+
+#! Look up a record by its AT-URI, if the snapshot contains it.
+#! example "an AT-URI absent from the snapshot":
+#!     expect record_at(snapshot=BoundSnapshot("pin", "schema", D.None, FieldsEmpty), uri="at://did:web:example.org/pub.layers.expression.expression/missing") == D.None
+export define record_at(snapshot : Snapshot, uri : String) : D.Option[Value] !{} =
+    let entries <- records(snapshot)
+    lookup(entries, uri)
+
+#! Look up a field in a record or nested object. A JSON null is `Some(Null)`.
+#! example "a null field and an absent field":
+#!     expect field(value=Fields(FieldEntry("tag", Null, FieldsEmpty, FieldsEmpty)), name="tag") == D.Some(Null)
+#!     expect field(value=Fields(FieldsEmpty), name="tag") == D.None
+export define field(value : Value, name : String) : D.Option[Value] !{} =
+    case value
+        Fields(entries) =>
+            lookup(entries, name)
+        _ =>
+            return D.None
+
+#! Extract a string if `value` is a JSON string.
+#! example "a nonstring value":
+#!     expect text(value=Integer(4)) == D.None
+export define text(value : Value) : D.Option[String] !{} =
+    case value
+        Text(content) =>
+            return D.Some(content)
+        _ =>
+            return D.None
+
+#! Look up a zero-based position in a JSON array.
+#! example "the first element and an index beyond the end":
+#!     expect at(value=Array(ElementsOne(Integer(4))), index=0) == D.Some(Integer(4))
+#!     expect at(value=Array(ElementsOne(Integer(4))), index=1) == D.None
+export define at(value : Value, index : Int) : D.Option[Value] !{} =
+    case value
+        Array(elements) =>
+            element_at(elements, index)
+        _ =>
+            return D.None
+
+define lookup(entries : FieldsByName, key : String) : D.Option[Value] !{} =
+    case entries
+        FieldsEmpty =>
+            return D.None
+        FieldEntry(name, value, left, right) =>
+            let order <- D.ord_string(key, name)
+            if order < 0 then
+                lookup(left, key)
+            else
+                if order > 0 then
+                    lookup(right, key)
+                else
+                    return D.Some(value)
+
+define element_at(elements : Elements, index : Int) : D.Option[Value] !{} =
+    case elements
+        ElementsEmpty =>
+            return D.None
+        ElementsOne(value) =>
+            if index == 0 then
+                return D.Some(value)
+            else
+                return D.None
+        ElementsSplit(left_size, left, right) =>
+            if index < left_size then
+                element_at(left, index)
+            else
+                element_at(right, index - left_size)

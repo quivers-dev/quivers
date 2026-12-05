@@ -16,6 +16,7 @@ import re
 from typing import cast
 
 from quivers.dsl.ast_nodes.experiments import ContentPin
+from quivers.experiments._data_sources import CHECKED_READERS, CheckedDataReader
 from quivers.experiments.errors import ExperimentError
 from quivers.qiec.content_hash import content_digest
 from quivers.qiec.serialization import JsonValue
@@ -79,7 +80,7 @@ def register_reader(suffix: str, reader: DataReader) -> None:
     ValueError
         If a reader for the suffix is already registered.
     """
-    if suffix in _READERS:
+    if suffix in _READERS or suffix in CHECKED_READERS:
         raise ValueError(f"a data reader for {suffix!r} is already registered")
     _READERS[suffix] = reader
 
@@ -87,10 +88,19 @@ def register_reader(suffix: str, reader: DataReader) -> None:
 def data_reader_key(path: Path) -> str:
     """Identify the data reader selected by the longest registered suffix."""
     return max(
-        (suffix for suffix in _READERS if path.name.endswith(suffix)),
+        (
+            suffix
+            for suffix in (*_READERS, *CHECKED_READERS)
+            if path.name.endswith(suffix)
+        ),
         key=len,
         default=path.suffix,
     )
+
+
+def checked_data_reader(path: Path) -> CheckedDataReader | None:
+    """The checked reader selected for a typed data file, if any."""
+    return CHECKED_READERS.get(data_reader_key(path))
 
 
 def _read_json(data: bytes) -> JsonValue:
@@ -198,18 +208,9 @@ def read_pinned(
         message gives the pin to write); ``experiment-data-read`` if the
         file cannot be read or no reader knows its suffix.
     """
-    try:
-        data = path.read_bytes()
-    except OSError as error:
-        raise ExperimentError(
-            "experiment-data-read",
-            f"cannot read data file {path}: {error.strerror or error}",
-            file=origin,
-            line=line,
-            column=column,
-        ) from error
-    digest = file_digest(data)
-    check_pin(path, pin, digest, origin=origin, line=line, column=column, remedy=remedy)
+    digest, data = read_pinned_bytes(
+        path, pin, origin=origin, line=line, column=column, remedy=remedy
+    )
     reader = _READERS.get(data_reader_key(path))
     if reader is None:
         raise ExperimentError(
@@ -230,6 +231,31 @@ def read_pinned(
             line=line,
             column=column,
         ) from error
+
+
+def read_pinned_bytes(
+    path: Path,
+    pin: ContentPin | None,
+    *,
+    origin: str,
+    line: int,
+    column: int,
+    remedy: str | None = None,
+) -> tuple[str, bytes]:
+    """Read the exact bytes of a data file and verify their content pin."""
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        raise ExperimentError(
+            "experiment-data-read",
+            f"cannot read data file {path}: {error.strerror or error}",
+            file=origin,
+            line=line,
+            column=column,
+        ) from error
+    digest = file_digest(data)
+    check_pin(path, pin, digest, origin=origin, line=line, column=column, remedy=remedy)
+    return digest, data
 
 
 def check_pin(

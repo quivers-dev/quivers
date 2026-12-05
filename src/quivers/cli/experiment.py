@@ -21,6 +21,7 @@ from quivers.cli._targets import parse_target, search_roots
 from quivers.dsl.compiler import CompileError
 from quivers.dsl.modules import FileSystemLoader, ModuleError, parse_module_path
 from quivers.dsl.parser import ParseError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.experiments.check import check_experiment, write_reference
 from quivers.experiments.errors import ExperimentError
 from quivers.experiments._lockfile import write_lock
@@ -259,6 +260,8 @@ def main(args: argparse.Namespace) -> int:
     except ExperimentError as error:
         sys.stderr.write(f"error[{error.code}]: {error}\n")
     except ModuleError as error:
+        sys.stderr.write(f"{error}\n")
+    except QiecDiagnosticError as error:
         sys.stderr.write(f"{error}\n")
     except (ParseError, CompileError) as error:
         sys.stderr.write(f"error[compile]: {error}\n")
