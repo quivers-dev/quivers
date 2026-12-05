@@ -200,11 +200,13 @@ from quivers.qiec.relation_transforms import (
     UnaryRelationTransformSpec,
 )
 from quivers.qiec.relations import (
+    ConditionedRelation,
     FixedMinimizedRelationRequest,
     FixedRelationArcCountsRequest,
     FixedRelationCostRequest,
     FixedRelationRequest,
     RationalRelationSpec,
+    RelationTapeWord,
     RelationWeightComplement,
 )
 from quivers.qiec.string_graphs import StringFactorGraphSpec, TreeStringGraphRequest
@@ -547,6 +549,8 @@ _NODE_CLASSES = (
     FixedCyclicRelationPathSampleRequest,
     FixedRelationRequest,
     RationalRelationSpec,
+    RelationTapeWord,
+    ConditionedRelation,
     RelationWeightComplement,
     StringFactorGraphSpec,
     JointAlignmentMapConfig,

@@ -747,7 +747,10 @@ from quivers.qiec.reference_support import (
     DistributionError,
 )
 from quivers.qiec.relation_ranked import FixedRankedOTRelationRequest
-from quivers.qiec.relation_runtime import FixedRelationRuntimeProvider
+from quivers.qiec.relation_runtime import (
+    ConditionedRelationRuntimeProvider,
+    FixedRelationRuntimeProvider,
+)
 from quivers.qiec.pruned_string_graph_runtime import (
     PrunedStringGraphRequest,
     PrunedStringGraphRuntimeProvider,
@@ -830,11 +833,13 @@ from quivers.qiec.relation_transforms import (
     UnaryRelationTransformSpec,
 )
 from quivers.qiec.relations import (
+    ConditionedRelation,
     FixedMinimizedRelationRequest,
     FixedRelationArcCountsRequest,
     FixedRelationCostRequest,
     FixedRelationRequest,
     RationalRelationSpec,
+    RelationTapeWord,
     RelationWeightBindings,
     RelationWeightComplement,
 )
@@ -1413,8 +1418,11 @@ __all__ = [
     "CappedRelationPathLaw",
     "RelationPathLaw",
     "FixedRelationRequest",
+    "ConditionedRelation",
+    "RelationTapeWord",
     "RelationWeightBindings",
     "RelationWeightComplement",
+    "ConditionedRelationRuntimeProvider",
     "FixedRelationRuntimeProvider",
     "RationalRelationSpec",
     "StringFactorGraphSpec",
