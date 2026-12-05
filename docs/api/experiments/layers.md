@@ -80,3 +80,29 @@ computation.
 ::: quivers.experiments.layers.TokenAxis
 
 ::: quivers.experiments.layers.UnresolvedLayersReference
+
+## Derived annotations
+
+After an experiment finishes, pass its point record and the source snapshot to
+`write_derived_layers`. Give each annotation layer or alignment a new AT-URI.
+For a layer that uses token positions, include the AT-URI of the segmentation
+that defines its tokenization.
+
+```python
+from quivers.experiments import write_derived_layers
+
+digest = write_derived_layers(
+    Path("tenure.layers-export.json"),
+    snapshot,
+    runs[0].record,
+    {annotation_uri: annotation_json},
+    source_records=(segmentation_uri,),
+)
+```
+
+The export records the source snapshot's digest and the content identifiers of
+the referenced records. It also includes the producing run's provenance and
+output digest. The `derived.records` object contains the Layers records, keyed
+by AT-URI, for import into a Lairs repository.
+
+::: quivers.experiments.layers_export.write_derived_layers

@@ -88,6 +88,7 @@ from quivers.experiments.runner import (
     run_experiment,
     stored_records,
 )
+from quivers.experiments.layers_export import write_derived_layers
 
 __all__ = [
     "COMPUTATIONAL_WORKFLOW_PROFILE",
@@ -106,6 +107,7 @@ __all__ = [
     "prov_document",
     "reference_data",
     "write_crate",
+    "write_derived_layers",
     "write_reference",
     "DataReader",
     "EXPERIMENT_FORMAT",
