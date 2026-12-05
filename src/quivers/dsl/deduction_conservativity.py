@@ -45,7 +45,9 @@ from quivers.dsl.ast_nodes import (
     ObjectDecl,
     ObjectEffectApply,
     ObjectExpr,
+    SemiringDecl,
     SequentRule,
+    TheoryDecl,
     TypeName,
 )
 from quivers.dsl.compiler import Compiler
@@ -195,14 +197,14 @@ def _in_language(item: tuple[object, ...] | object, atoms: frozenset[str]) -> bo
 
 
 def _system(module: Module, deduction: DeductionDecl) -> DeductionSystem:
-    """Compile one deduction with the objects it needs."""
-    objects = tuple(
+    """Compile one deduction with its objects and semiring declarations."""
+    declarations = tuple(
         statement
         for statement in module.statements
-        if isinstance(statement, ObjectDecl)
+        if isinstance(statement, ObjectDecl | SemiringDecl | TheoryDecl)
     )
     compiled = Compiler(
-        module.with_(statements=(*objects, deduction), tests=())
+        module.with_(statements=(*declarations, deduction), tests=())
     ).compile()
     deductions = getattr(compiled, "deductions")
     assert isinstance(deductions, dict)
@@ -310,12 +312,16 @@ def classify_extension(
             core = _system(module, deduction.with_(rules=core_rules, deriving=()))
             extended = _system(module, deduction.with_(deriving=()))
         for sentence in _sentences(words):
-            known = {repr(item) for item, _ in core(list(sentence)).chart.items()}
+            known = {
+                repr(item)
+                for item, weight in core(list(sentence)).chart.items()
+                if not core.semiring.is_zero(weight).all()
+            }
             for item, weight in extended(list(sentence)).chart.items():
                 if (
-                    float(weight.detach()) != float("-inf")
-                    and _in_language(item, atoms)
+                    _in_language(item, atoms)
                     and repr(item) not in known
+                    and not extended.semiring.is_zero(weight).all()
                 ):
                     return base.with_(
                         classification="neither",
