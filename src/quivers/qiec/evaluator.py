@@ -6029,6 +6029,8 @@ __all__ = [
     "RuntimeClause",
     "RuntimeClosure",
     "RuntimeConstructor",
+    "RuntimeRecord",
+    "RuntimeVariant",
     "RuntimeHandler",
     "RuntimeRequest",
     "RuntimeTypeMismatch",

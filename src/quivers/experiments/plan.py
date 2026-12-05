@@ -72,7 +72,7 @@ from quivers.experiments.methods import (
     experiment_method,
     experiment_methods,
 )
-from quivers.experiments.preparation import PlannedPreparation, plan_preparation
+from quivers.experiments._preparation import PlannedPreparation, plan_preparation
 from quivers.incremental.fits import program_source_digest
 from quivers.modeling.model import Model
 from quivers.modeling.source import ProgramSource

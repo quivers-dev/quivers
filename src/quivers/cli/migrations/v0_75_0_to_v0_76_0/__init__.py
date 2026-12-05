@@ -18,3 +18,6 @@ def migrate(source: bytes) -> bytes:
         source_revision=SOURCE_REVISION,
         target_revision=TARGET_REVISION,
     )
+
+
+__all__: list[str] = []

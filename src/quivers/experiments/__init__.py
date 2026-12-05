@@ -31,6 +31,7 @@ from quivers.experiments.data import (
     render_pin,
 )
 from quivers.experiments.errors import ExperimentError, ExperimentErrorCode
+from quivers.experiments.layers import LayersSnapshot, LayersSnapshotError
 from quivers.experiments.methods import (
     ExperimentMethod,
     FitBuilder,
@@ -104,6 +105,8 @@ __all__ = [
     "ExperimentMethod",
     "ExperimentPlan",
     "ExperimentPoint",
+    "LayersSnapshot",
+    "LayersSnapshotError",
     "FitBuilder",
     "MethodKind",
     "MethodOption",

@@ -41,7 +41,7 @@ from quivers.experiments.errors import ExperimentError
 from quivers.experiments._lockfile import update_command
 from quivers.experiments.methods import experiment_method
 from quivers.experiments.plan import ExperimentPlan, ExperimentPoint
-from quivers.experiments.preparation import PreparationRun, prepare_values
+from quivers.experiments._preparation import PreparationRun, prepare_values
 from quivers.incremental.engine import engine_identity
 from quivers.incremental.fits import ExternalValue, FitCache
 from quivers.incremental.store import ArtifactStore
