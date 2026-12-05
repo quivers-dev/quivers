@@ -648,6 +648,18 @@ class ConditionedRelationRuntimeProvider:
     scalar of the chosen operation's type. Each call receives its own
     weights from the running program. The provider keeps only the fixed
     observation, the operation, and its sparse plans.
+
+    Parameters
+    ----------
+    observation : ConditionedRelation
+        The fixed topology, words, and search limits.
+    handler_name : str
+        The module's checked foreign handler.
+    operation : str
+        The requested path sum, conditional probability, or expected edit
+        count.
+    edits : tuple[int, ...] or None
+        The original arc edit counts for the expected edit operation.
     """
 
     name = "conditioned-relation"
@@ -684,12 +696,39 @@ class ConditionedRelationRuntimeProvider:
                     )
 
     def _evaluate(self, argument: object, _context: ClauseContext) -> torch.Tensor:
+        """Apply the selected operation to the live weight vector.
+
+        Parameters
+        ----------
+        argument : object
+            The checked weight vector.
+        _context : ClauseContext
+            The current handler context, unused by this operation.
+
+        Returns
+        -------
+        torch.Tensor
+            A differentiable scalar of the operation's result type.
+
+        Raises
+        ------
+        TypeError
+            The argument is not a tensor.
+        """
         if not isinstance(argument, torch.Tensor):
             raise TypeError("a conditioned relation expects a weight tensor")
         return self._operation(argument)
 
     def attach(self, module: QiecModule, attachments: RuntimeAttachments) -> None:
-        """Bind a foreign once-resuming handler of the exact argument and result types."""
+        """Bind a foreign once-resuming handler of the exact argument and result types.
+
+        Parameters
+        ----------
+        module : QiecModule
+            The module declaring the foreign handler.
+        attachments : RuntimeAttachments
+            The handler bindings for this run.
+        """
         result = self._result_type
         definition = _fixed_compute_definition(
             module, self._handler_name, result, argument=self._observation.weights_type
@@ -706,12 +745,36 @@ class ConditionedRelationRuntimeProvider:
         attachments.bind_handler(runtime.with_(definition=definition))
 
     def validator_for(self, type_: TypeExpr) -> RuntimeValidator | None:
-        """Check the scalar carrier returned by the chosen operation."""
+        """Check the scalar carrier returned by the chosen operation.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The requested runtime result type.
+
+        Returns
+        -------
+        RuntimeValidator or None
+            The carrier predicate when this provider covers the requested
+            type.
+        """
         if type_ != self._result_type:
             return None
         algebra = LOG_PROB if type_ == LOG_WEIGHT else REAL_ALGEBRA
 
         def validate(value: object) -> bool:
+            """Check a scalar in the relation's result carrier.
+
+            Parameters
+            ----------
+            value : object
+                The candidate result.
+
+            Returns
+            -------
+            bool
+                Whether the candidate inhabits the result carrier.
+            """
             return (
                 isinstance(value, torch.Tensor)
                 and value.shape == ()

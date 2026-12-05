@@ -64,6 +64,7 @@ from quivers.qiec.content_hash import (
     tagged_digest,
 )
 from quivers.qiec.entries import (
+    _computation_runtime,
     HostValue,
     aligned_arguments,
     aligned_data,
@@ -656,14 +657,20 @@ class FitCache:
                 "a run without a seed continues the generator's state, so no "
                 "stored run reproduces it; pass a seed to cache it"
             )
-        configuration = runtime or RuntimeConfiguration()
+        program = next((entry for entry in module.entries if entry.name == name), None)
+        configuration = runtime
+        if configuration is None:
+            configuration = (
+                _computation_runtime(module, name)
+                if program is None
+                else RuntimeConfiguration()
+            )
         if configuration.providers:
             raise FitCacheError(
                 "programmatic runtime providers have no content identity; "
                 "select providers by name to cache a run"
             )
         content = ModuleContent(module)
-        program = next((entry for entry in module.entries if entry.name == name), None)
         # Labeled data keys the run by its entries in the canonical order its
         # type fixes, so the order its rows were given in never changes the key.
         if program is None:

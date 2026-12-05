@@ -420,6 +420,17 @@ class RelationTapeWord(QiecModel):
     positions, as when its symbols come from a Layers tokenization. Its
     extent agrees with the word's length. Alphabet indices name symbols,
     and coordinates name their occurrences in the observation.
+
+    Parameters
+    ----------
+    tape : int
+        Zero-based position in the relation's tape declaration.
+    alphabet : tuple[str, int]
+        The nominal alphabet and its cardinality.
+    symbols : tuple[int, ...]
+        The observation's zero-based symbol indices.
+    coordinates : AxisExtent or None
+        The named axis of the symbol occurrences, when known.
     """
 
     tape: int
@@ -431,6 +442,14 @@ class RelationTapeWord(QiecModel):
 
     @dx.model_validator()
     def _validate_word(self) -> None:
+        """Check the tape, alphabet, symbol bounds, and coordinate extent.
+
+        Raises
+        ------
+        ValueError
+            The observation does not inhabit its declared tape, alphabet, or
+            axis.
+        """
         name, size = self.alphabet
         if type(self.tape) is not int or self.tape < 0:
             raise ValueError("a relation word needs a nonnegative tape position")
@@ -459,6 +478,20 @@ class ConditionedRelation(QiecModel):
     order. Tied slots read the same value, and its derivatives reach every
     occurrence. An evaluation can pass a tensor computed from other
     model values and can pass different weights on a subsequent call.
+
+    Parameters
+    ----------
+    relation : RationalRelationSpec
+        The checked sparse topology and parameter identities.
+    tapes : tuple[RelationTapeWord, ...]
+        The fixed observations in tape order.
+    max_states, max_work : int
+        The bounds on states and candidate arcs explored per plan.
+    max_closure_size : int or None
+        The matrix-order bound for productive epsilon closure.
+    tape_axes : tuple or None
+        The coordinate space expected on each tape, if the observations have
+        named axes.
     """
 
     relation: RationalRelationSpec = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -472,6 +505,13 @@ class ConditionedRelation(QiecModel):
 
     @dx.model_validator()
     def _validate_conditioning(self) -> None:
+        """Check that the observation matches the relation and its declared axes.
+
+        Raises
+        ------
+        ValueError
+            A tape differs from its declaration or a budget is invalid.
+        """
         n_tapes = len(self.relation.tapes)
         if len(self.tapes) != n_tapes:
             raise ValueError("conditioning requires one word per tape")
@@ -502,19 +542,47 @@ class ConditionedRelation(QiecModel):
 
     @property
     def _words(self) -> Words:
+        """Read the observations as sparse-executor inputs.
+
+        Returns
+        -------
+        Words
+            The encoded symbols of each tape.
+        """
         return tuple(tape.symbols for tape in self.tapes)
 
     @property
     def _algebra(self) -> Semiring:
+        """Resolve the validated weight algebra.
+
+        Returns
+        -------
+        Semiring
+            Markov or LogProb, according to the relation's claim.
+        """
         return LOG_PROB if self.relation.algebra == LOG_PROB.subject else MARKOV
 
     @cached_property
     def weight_owners(self) -> tuple[ParameterId, ...]:
-        """Original parameter identities in the order of the weight input."""
+        """Original parameter identities in the order of the weight input.
+
+        Returns
+        -------
+        tuple[ParameterId, ...]
+            Each original identity once, in the order its earliest slot
+            appears.
+        """
         return tuple(dict.fromkeys(self.relation.weight_parameters))
 
     @cached_property
     def _owner_slots(self) -> tuple[int, ...]:
+        """Map local weight slots to the original owners.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The position in the input vector of each local weight.
+        """
         positions = {identity: i for i, identity in enumerate(self.weight_owners)}
         return tuple(
             positions[identity] for identity in self.relation.weight_parameters
@@ -522,17 +590,48 @@ class ConditionedRelation(QiecModel):
 
     @property
     def path_sum_type(self) -> TypeExpr:
-        """The QIEC scalar carrier of the unnormalized path sum."""
+        """The QIEC scalar carrier of the unnormalized path sum.
+
+        Returns
+        -------
+        TypeExpr
+            Real for Markov or LogWeight for LogProb.
+        """
         return LOG_WEIGHT if self._algebra is LOG_PROB else REAL
 
     @property
     def weights_type(self) -> TypeExpr:
-        """The QIEC tensor type of the original scalar weight inputs."""
+        """The QIEC tensor type of the original scalar weight inputs.
+
+        Returns
+        -------
+        TypeExpr
+            One element of the relation's scalar carrier per original
+            parameter.
+        """
         return tensor_type(
             self.path_sum_type, (IndexLiteral(value=len(self.weight_owners), sort=NAT),)
         )
 
     def _slots(self, weights: torch.Tensor) -> torch.Tensor:
+        """Expand the original vector to the relation's local weight slots.
+
+        Parameters
+        ----------
+        weights : torch.Tensor
+            The weight vector in original parameter order.
+
+        Returns
+        -------
+        torch.Tensor
+            A differentiable vector indexed by slot.
+
+        Raises
+        ------
+        TypeError or ValueError
+            The vector is unsupported, has a different extent, or contains
+            values outside the algebra.
+        """
         if (
             not isinstance(weights, torch.Tensor)
             or weights.layout != torch.strided
@@ -553,6 +652,13 @@ class ConditionedRelation(QiecModel):
 
     @cached_property
     def _pair_plan(self) -> _PathPlan:
+        """Compile the graph at the observed tapes.
+
+        Returns
+        -------
+        _PathPlan
+            The bounded sparse path-sum plan.
+        """
         return _compile_paths(
             self.relation.topology,
             self._words,
@@ -563,6 +669,13 @@ class ConditionedRelation(QiecModel):
 
     @cached_property
     def _walks(self) -> _PathWalks:
+        """Compile path queries that retain original arc occurrences.
+
+        Returns
+        -------
+        _PathWalks
+            The bounded graph for posterior traversal counts.
+        """
         return _PathWalks(
             self.relation.topology,
             self._words,
@@ -573,21 +686,63 @@ class ConditionedRelation(QiecModel):
 
     @property
     def work(self) -> QueryWork:
-        """Work of compiling the fixed-word path sum."""
+        """Work of compiling the fixed-word path sum.
+
+        Returns
+        -------
+        QueryWork
+            Observation state, arc, and closure counts.
+        """
         return self._pair_plan.work
 
     def path_sum(self, weights: torch.Tensor) -> torch.Tensor:
-        """Sum the accepting paths at the observed words in the declared algebra."""
+        """Sum the accepting paths at the observed words in the declared algebra.
+
+        Parameters
+        ----------
+        weights : torch.Tensor
+            The weight vector in original parameter order.
+
+        Returns
+        -------
+        torch.Tensor
+            A differentiable scalar of the operation's result type.
+        """
         return self._pair_plan.evaluate(self._slots(weights), self._algebra)
 
     def expected_arc_counts(self, weights: torch.Tensor) -> ArcCounts:
-        """Return sparse posterior traversal counts by original arc occurrence."""
+        """Return sparse posterior traversal counts by original arc occurrence.
+
+        Parameters
+        ----------
+        weights : torch.Tensor
+            The weight vector in original parameter order.
+
+        Returns
+        -------
+        ArcCounts
+            Expected traversal counts for the arcs that contribute to the
+            observation.
+        """
         return self._walks.counts(self._slots(weights), self._algebra)
 
     def expected_edit_count(
         self, weights: torch.Tensor, edits: tuple[int, ...]
     ) -> torch.Tensor:
-        """Return the posterior expectation of nonnegative edits per original arc."""
+        """Return the posterior expectation of nonnegative edits per original arc.
+
+        Parameters
+        ----------
+        weights : torch.Tensor
+            The weight vector in original parameter order.
+        edits : tuple[int, ...]
+            Nonnegative edit counts in original arc order.
+
+        Returns
+        -------
+        torch.Tensor
+            A differentiable scalar of the operation's result type.
+        """
         self._validate_edits(edits)
         counts = self.expected_arc_counts(weights)
         contributions = counts.counts.new_tensor(
@@ -596,6 +751,18 @@ class ConditionedRelation(QiecModel):
         return (counts.counts * contributions).sum()
 
     def _validate_edits(self, edits: tuple[int, ...]) -> None:
+        """Check that edit counts label the original arc occurrences.
+
+        Parameters
+        ----------
+        edits : tuple[int, ...]
+            One nonnegative integer per arc.
+
+        Raises
+        ------
+        ValueError
+            The count or representation of edit values is invalid.
+        """
         if len(edits) != len(self.relation.arcs) or any(
             type(count) is not int or count < 0 for count in edits
         ):
@@ -605,6 +772,18 @@ class ConditionedRelation(QiecModel):
 
     @cached_property
     def _output_mass_plan(self) -> _PathPlan:
+        """Compile the input observation with the output tapes marginalized.
+
+        Returns
+        -------
+        _PathPlan
+            The bounded path-sum plan for all outputs at the given input.
+
+        Raises
+        ------
+        ValueError
+            The relation has no input or no output tapes.
+        """
         topology = self.relation.topology
         split = topology.input_tapes
         if not 0 < split < len(topology.tapes):
@@ -628,7 +807,18 @@ class ConditionedRelation(QiecModel):
         )
 
     def conditional_log_prob(self, weights: torch.Tensor) -> torch.Tensor:
-        """Normalize the observed output against all outputs at the observed input."""
+        """Normalize the observed output against all outputs at the observed input.
+
+        Parameters
+        ----------
+        weights : torch.Tensor
+            The weight vector in original parameter order.
+
+        Returns
+        -------
+        torch.Tensor
+            A differentiable scalar of the operation's result type.
+        """
         slots = self._slots(weights)
         algebra = self._algebra
         return _conditional_log_ratio(

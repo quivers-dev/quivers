@@ -1092,6 +1092,64 @@ class DeductionOutcomeLaw(QiecModel):
     tag: Literal["deduction-outcome-law"] = "deduction-outcome-law"
 
 
+class TextRelationQuery(QiecModel):
+    """A sparse query over checked words in source-declared character alphabets.
+
+    Parameters
+    ----------
+    relation : RationalRelationSpec
+        The source-declared sparse topology and weight identities.
+    alphabets : tuple[str, ...]
+        One character string per tape, in arc label order.
+    words : tuple[ConstructorId, ...]
+        The nominal text constructor of each tape.
+    operation : str
+        The query evaluated by the handler.
+    tag : str
+        The serialization discriminator.
+    """
+
+    relation: object = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    alphabets: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    words: tuple[ConstructorId, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    operation: Literal["pair_weight", "conditional_log_prob", "expected_edit_count"]
+    tag: Literal["text-relation-query"] = "text-relation-query"
+
+    @dx.model_validator()
+    def _validate_query(self) -> None:
+        """Check the structure of the encoded tape declarations.
+
+        Raises
+        ------
+        ValueError
+            A tape, alphabet, relation, or query is incompatible with the
+            request.
+        """
+        from quivers.qiec.relations import RationalRelationSpec
+
+        if not isinstance(self.relation, RationalRelationSpec):
+            raise ValueError("a text relation query requires a rational relation")
+        if (
+            len(self.alphabets) != len(self.relation.tapes)
+            or len(self.words) != len(self.relation.tapes)
+            or len(set(self.words)) != len(self.words)
+        ):
+            raise ValueError("expected one nominal word type and alphabet per tape")
+        if any(
+            len(alphabet) != size or len(set(alphabet)) != size
+            for alphabet, (_, size) in zip(
+                self.alphabets, self.relation.tapes, strict=True
+            )
+        ):
+            raise ValueError(
+                "text relation alphabets need one distinct character per symbol"
+            )
+        if self.operation == "conditional_log_prob" and not (
+            0 < self.relation.input_tapes < len(self.relation.tapes)
+        ):
+            raise ValueError("conditional likelihood requires input and output tapes")
+
+
 type ForeignSemantics = (
     SemiringSum
     | SemiringProduct
@@ -1104,11 +1162,13 @@ type ForeignSemantics = (
     | DeductionBooleanChart
     | DeductionOutcomeGrouping
     | DeductionOutcomeLaw
+    | TextRelationQuery
 )
 """What a foreign handler computes."""
 
 
 __all__ = [
+    "TextRelationQuery",
     "DeductionBooleanChart",
     "DeductionBooleanOutcomes",
     "DeductionLinearGoal",

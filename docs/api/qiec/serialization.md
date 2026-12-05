@@ -160,15 +160,21 @@ To call one of these operations from QVR, install a
 `RuntimeConfiguration`. Bind it to a checked foreign `Compute` handler
 that resumes once. For instance, a Markov relation with four weight
 identities uses `Compute[Real[Fin 4], Real]` for its path sum. The QVR
-program passes the weight tensor when it performs the operation. The
-CLI experiment runner would need a source operation to construct the
-observation from pinned inputs and install the handler.
+program passes the weight tensor when it performs the operation.
+
+QVR relations over enumerated character alphabets generate checked
+computations with a portable `TextRelationQuery` handler. The handler
+contains the alphabet order and topology and reads the words, weights,
+and search limits at each call. An experiment can call these computations
+with text read from pinned data. See the [source interface](../../reference/qvr/generated-computations.md#relation-queries-over-text).
 
 ::: quivers.qiec.relations.RelationTapeWord
 
 ::: quivers.qiec.relations.ConditionedRelation
 
 ::: quivers.qiec.relation_runtime.ConditionedRelationRuntimeProvider
+
+::: quivers.qiec.foreign.TextRelationQuery
 
 ## Compact backoff relation requests
 

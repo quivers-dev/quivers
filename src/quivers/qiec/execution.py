@@ -70,6 +70,7 @@ from quivers.qiec.effects import HandlerDef, ResumptionGrade
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
     DeductionBooleanChart,
+    TextRelationQuery,
     DeductionBooleanOutcomes,
     DeductionOutcomeGrouping,
     DeductionOutcomeLaw,
@@ -706,6 +707,10 @@ class CoreRuntimeProvider(QiecModel):
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
             )
+        if isinstance(semantics, TextRelationQuery):
+            from quivers.qiec._text_relation import text_relation_handler
+
+            return text_relation_handler(definition, semantics)
         if isinstance(semantics, DeductionBooleanChart):
             from quivers.qiec._boolean_chart import boolean_chart_handler
 
