@@ -18,27 +18,7 @@ The `model` relation assigns weights to paths that read candidate words. The scr
 
 <!-- compile: qiec -->
 ```qvr
-object Symbols : FinSet 2
-
-relation model [algebra=logprob, states=11]
-    input Symbols
-    initial 0 [weight=unit_weight]
-    arc 0 -> 1 [labels=(0), weight=feature]
-    arc 1 -> 2 [labels=(0), weight=unit_weight]
-    arc 1 -> 2 [labels=(0), weight=feature]
-    arc 2 -> 3 [labels=(1), weight=unit_weight]
-    arc 0 -> 4 [labels=(0), weight=unit_weight]
-    arc 4 -> 5 [labels=(0), weight=unit_weight]
-    arc 1 -> 6 [labels=(1), weight=unit_weight]
-    arc 6 -> 7 [labels=(eps), weight=feature]
-    arc 7 -> 8 [labels=(0), weight=feature]
-    arc 0 -> 9 [labels=(1), weight=feature]
-    arc 9 -> 10 [labels=(1), weight=feature]
-    final 3 [weight=unit_weight]
-    final 5 [weight=unit_weight]
-    final 6 [weight=unit_weight]
-    final 8 [weight=unit_weight]
-    final 10 [weight=unit_weight]
+--8<-- "docs/examples/qiec/contrastive-word-model.qvr"
 ```
 
 ## Understanding the model
@@ -68,6 +48,7 @@ At the initial parameter, the two partitions have masses 2 and 5. Compare the ob
 <!-- python: run -->
 ```python
 import math
+from pathlib import Path
 
 import torch
 
@@ -139,29 +120,7 @@ def neighborhood_source(context, neighbors, *, max_states):
     return "\n".join(lines) + "\n"
 
 
-model_source = """
-object Symbols : FinSet 2
-
-relation model [algebra=logprob, states=11]
-    input Symbols
-    initial 0 [weight=unit_weight]
-    arc 0 -> 1 [labels=(0), weight=feature]
-    arc 1 -> 2 [labels=(0), weight=unit_weight]
-    arc 1 -> 2 [labels=(0), weight=feature]
-    arc 2 -> 3 [labels=(1), weight=unit_weight]
-    arc 0 -> 4 [labels=(0), weight=unit_weight]
-    arc 4 -> 5 [labels=(0), weight=unit_weight]
-    arc 1 -> 6 [labels=(1), weight=unit_weight]
-    arc 6 -> 7 [labels=(eps), weight=feature]
-    arc 7 -> 8 [labels=(0), weight=feature]
-    arc 0 -> 9 [labels=(1), weight=feature]
-    arc 9 -> 10 [labels=(1), weight=feature]
-    final 3 [weight=unit_weight]
-    final 5 [weight=unit_weight]
-    final 6 [weight=unit_weight]
-    final 8 [weight=unit_weight]
-    final 10 [weight=unit_weight]
-
+model_source = Path("docs/examples/qiec/contrastive-word-model.qvr").read_text() + """
 relation joint = join(neighborhood, model, 1, 0, keep_shared=true)
 relation total = project(joint, (0))
 define observed_weight : LogWeight = pair_weight(joint)

@@ -10,7 +10,10 @@ surely for $0\leq p<1$.
 
 ## QVR source
 
-The `geometric` relation provides the length prior. The `deletion` relation writes the observed symbols. The joined relation retains the source string for the posterior length calculation.
+The `geometric` relation defines the length prior. The `deletion` relation
+generates a `conditional_log_prob` query that scores an observed word given
+a source word. Joining the two relations keeps the source string available
+for posterior queries.
 
 <!-- compile: qiec -->
 ```qvr
@@ -34,9 +37,9 @@ at every source word.
 
 ## Walkthrough
 
-Score a fixed target word, then sum over possible source lengths through
-the checked relation. The direct geometric calculation checks the
-posterior and the derivative of its log normalizer.
+The calculation checks the probability of observing two symbols given a
+source of length three against the binomial law. The geometric sum checks
+the evidence after integrating over the source length.
 
 ## Try it
 
@@ -58,6 +61,7 @@ from quivers.qiec import (
     run_named,
     run_program,
 )
+from quivers.qiec.entries import invoke_entry
 
 source = Path("docs/examples/qiec/noisy-deletion-channel.qvr").read_text()
 
@@ -65,6 +69,13 @@ compiler = Compiler(parse(source), module_name="noisy-deletion")
 module = compiler.qiec_module
 assert module is not None
 p = torch.nn.Parameter(torch.tensor(0.25, dtype=torch.float64))
+conditional = invoke_entry(module, "conditional_length", ("aaa", "aa", p)).value.exp()
+expected_conditional = 3 * p * (1 - p)**2
+torch.testing.assert_close(conditional, expected_conditional)
+torch.testing.assert_close(
+    torch.autograd.grad(conditional, p)[0], torch.autograd.grad(expected_conditional, p)[0],
+)
+
 owner = ParameterId.derive(module.module, "relation_weights", "repeat_or_delete")
 weights = {
     owner: p,

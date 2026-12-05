@@ -1,0 +1,21 @@
+object Symbols : FinSet 2
+
+relation model [algebra=logprob, states=11]
+    input Symbols
+    initial 0 [weight=unit_weight]
+    arc 0 -> 1 [labels=(0), weight=feature]
+    arc 1 -> 2 [labels=(0), weight=unit_weight]
+    arc 1 -> 2 [labels=(0), weight=feature]
+    arc 2 -> 3 [labels=(1), weight=unit_weight]
+    arc 0 -> 4 [labels=(0), weight=unit_weight]
+    arc 4 -> 5 [labels=(0), weight=unit_weight]
+    arc 1 -> 6 [labels=(1), weight=unit_weight]
+    arc 6 -> 7 [labels=(eps), weight=feature]
+    arc 7 -> 8 [labels=(0), weight=feature]
+    arc 0 -> 9 [labels=(1), weight=feature]
+    arc 9 -> 10 [labels=(1), weight=feature]
+    final 3 [weight=unit_weight]
+    final 5 [weight=unit_weight]
+    final 6 [weight=unit_weight]
+    final 8 [weight=unit_weight]
+    final 10 [weight=unit_weight]

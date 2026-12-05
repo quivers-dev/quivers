@@ -1,52 +1,48 @@
 # Bayesian Semantics Case Study
 
-## Overview
+The reading-time model pools participant and item effects and sums over two
+analyses shared by the trials for each item. A categorial parser contributes
+the summed weight of the derivations of a sentence. An indexed family tracks
+whether a measurement is observed, and a handler places the intercept on the
+log-millisecond scale.
 
-Four modules form a checked package for a reading experiment. A parser uses the
-standard library's categorial combinators to sum over sentence derivations, and a
-structural autoencoder learns codes for logical forms. An indexed family
-distinguishes observed and missing reading times under a contamination measure.
-The reading-time model uses an authored handler for its intercept prior, pools
-participant and item effects, and sums over an item-level analysis exactly.
-
-Each module exposes a typed entry, and the calls between entries form a checked
-computation graph. The reconstruction loss trains the autoencoder on the logical
-forms. The reading-time model takes no codes from that encoder and fits its own
-parameters.
+The package also declares a reconstruction loss for an autoencoder over
+logical forms. That loss trains the encoder and decoder independently of the
+reading-time likelihood.
 
 ## QVR source
 
-The package's manifest:
+The manifest names the package's root module.
 
 ```toml
 --8<-- "docs/examples/source/bayesian_semantics_case_study/qvr.toml"
 ```
 
-`bayesian_semantics_case_study.grammar` is the categorial parser:
+`bayesian_semantics_case_study.grammar` declares the categorial parser.
 
 ```qvr
 --8<-- "docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study/grammar.qvr"
 ```
 
-`bayesian_semantics_case_study.logical_forms` declares the logical forms as an [object language](../reference/qvr/object-languages.md) and the structural autoencoder over them:
+`bayesian_semantics_case_study.logical_forms` declares the logical forms as an [object language](../reference/qvr/object-languages.md) and defines the structural autoencoder.
 
 ```qvr
 --8<-- "docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study/logical_forms.qvr"
 ```
 
-`bayesian_semantics_case_study.measurement` declares the [indexed family](../reference/qvr/types-and-indexed-families.md) that separates observed from missing measurements:
+`bayesian_semantics_case_study.measurement` declares the [indexed family](../reference/qvr/types-and-indexed-families.md) that separates observed from missing measurements.
 
 ```qvr
 --8<-- "docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study/measurement.qvr"
 ```
 
-`bayesian_semantics_case_study.scale` places the intercept on the measurement scale through an effect and its handler:
+`bayesian_semantics_case_study.scale` places the intercept on the measurement scale through an effect and its handler.
 
 ```qvr
 --8<-- "docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study/scale.qvr"
 ```
 
-The root module completes a measurement under the contamination measure, a computation that performs on the program's `random` and `score` instances, and composes the four modules into the reading-time program:
+The root module defines the reading-time program and an experiment that runs it on simulated trial data.
 
 ```qvr
 --8<-- "docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study.qvr"
@@ -147,7 +143,7 @@ define complete[s : Availability](measurement : Measurement(s), location : Real,
             perform score.add(log_prob(likelihood, value))
             return value
         Absent =>
-            let value <- perform random.sample[Real](site("held_out_reading_time"), likelihood)
+            let value <- perform random.sample(site("held_out_reading_time"), likelihood)
             return value
 ```
 
@@ -164,8 +160,10 @@ on three degrees of freedom, with density
 
 without introducing a sampled mixture label. A caller cannot construct
 `Present` at the `Missing` index or reach the wrong branch through a runtime
-flag. The reading-time program calls `complete[Missing]` at the model's
-intercept and residual scale, so the held-out site's density is that mixture.
+flag. The type of `Absent()` fixes the `Missing` index in
+`complete(Absent(), intercept, residual_scale)`. The component measures fix the
+sample type at `Real`, so the held-out site draws from the mixture at the
+model's intercept and residual scale.
 
 ### Authored scale handler
 
@@ -237,6 +235,29 @@ from marginalizing every trial independently: the item shares one latent
 analysis across its trials. The Try-it measures that difference.
 
 ## Try it
+
+### Run the experiment
+
+For each of two Dirichlet concentrations, `replay_reading_times` draws the
+parameters from their priors and evaluates the joint score on the same 640
+simulated trials. The CSV stores times in milliseconds. `TrialIndices` and
+`TrialValues` both require 640 entries and distinguish integer indices from
+real measurements.
+
+The experiment projects the index and rating columns with `let =` and binds
+the log-transformed times with `let <-`. The second sweep point reuses that
+transformation because both points read the same pinned file.
+
+```sh
+cd docs/examples/source/bayesian_semantics_case_study
+qvr experiment run bayesian_semantics_case_study.qvr:replay_reading_times --locked
+```
+
+Run `qvr experiment lock bayesian_semantics_case_study.qvr:replay_reading_times --update`
+after changing the CSV. The run record stores the input pin and identifies each
+reused binding. [Experiment reference](../reference/qvr/experiments.md)
+
+### Inspect the checked entries
 
 Compile the package, inspect its entries, and run the authored handler. An entry a module of the package declares is named by its module path and its name, `bayesian_semantics_case_study.scale:locate_intercept`; the root module's own entries keep their bare names:
 
@@ -316,11 +337,13 @@ print("inside log weight:", parser_weight)
 Replaying every latent at known values and scoring the program on the
 [reference machine](../developer/qiec.md#reference-evaluator) with
 [`run_program`](../api/qiec/program_runtime.md#quivers.qiec.program_runtime.run_program)
-must give the density written out above, term by term, with raw
-`torch.distributions`. The data are drawn from the model itself at those
-values.
+must give the density written out above, term by term, with
+`torch.distributions`. The CSV contains trials simulated at these values.
 
 ```python
+import csv
+from pathlib import Path
+
 import torch
 from torch.distributions import Dirichlet, Normal, StudentT
 from quivers.qiec.program_runtime import run_program
@@ -328,8 +351,14 @@ from quivers.qiec.program_runtime import run_program
 torch.manual_seed(1)
 torch.set_default_dtype(torch.float64)
 P, I, T = 40, 64, 640
-participant_idx = torch.arange(T) % P
-item_idx = torch.arange(T) % I
+trial_file = Path("docs/examples/source/bayesian_semantics_case_study/data/trials.csv")
+with trial_file.open() as trials:
+    rows = list(csv.DictReader(trials))
+assert len(rows) == T
+participant_idx = torch.tensor([int(row["participant_idx"]) for row in rows])
+item_idx = torch.tensor([int(row["item_idx"]) for row in rows])
+log_rt = torch.tensor([float(row["reading_time_ms"]) for row in rows]).log()
+rating = torch.tensor([float(row["ambiguity_rating"]) for row in rows])
 concentration = 2.0
 truth = {
     "participant_scale": 0.3, "item_scale": 0.2, "residual_scale": 0.4,
@@ -338,13 +367,10 @@ truth = {
     "analysis_prob": Dirichlet(torch.full((2,), concentration)).sample((I,)),
     "intercept_raw": 0.3,
 }
-analysis = torch.multinomial(truth["analysis_prob"], 1).squeeze(1)
 intercept = 6.0 + 0.5 * truth["intercept_raw"]
 mean_log_rt = (intercept
                + truth["participant_scale"] * truth["participant_raw"][participant_idx]
                + truth["item_scale"] * truth["item_raw"][item_idx])
-log_rt = mean_log_rt + truth["residual_scale"] * torch.randn(T)
-rating = truth["analysis_shift"][analysis][item_idx] + truth["residual_scale"] * torch.randn(T)
 held_out = 6.4
 
 

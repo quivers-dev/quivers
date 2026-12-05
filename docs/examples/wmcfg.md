@@ -21,102 +21,16 @@ the $i$-th object is governed by the $i$-th verb: *lönd* ("let") takes the accu
 ## QVR source
 
 ```qvr
-import std.semiring
-
-# Weighted Multiple Context-Free Grammar
-#
-# A multiple context-free grammar (MCFG) whose productions carry
-# learnable log-weights. A rank-k nonterminal of an MCFG derives a
-# k-tuple of strings, and a production combines its premises'
-# components by a linear yield function: every component is used
-# exactly once, in a fixed order. The rank-1 case is CFG.
-#
-# The grammar covers Swiss German cross-serial verb clusters
-# (Shieber 1985), the standard evidence that natural language is
-# not context-free. In
-#
-#     mer d'chind em Hans es huus lönd hälfe aastriiche
-#     we  the children(ACC) Hans(DAT) the house(ACC) let help paint
-#     "we let the children help Hans paint the house"
-#
-# the i-th noun phrase is the object of the i-th verb, and each
-# verb fixes its object's case: lönd ("let") and aastriiche
-# ("paint") take accusatives, hälfe ("help") a dative. The
-# dependencies cross rather than nest, and the case agreement makes
-# them visible in the string.
-#
-# The rank-2 nonterminal vc pairs a run of objects with the run of
-# verbs that take them:
-#
-#     vc(I1, J1, I2, J2)   objects span [I1, J1), verbs span [I2, J2)
-#
-# vc_acc and vc_dat realize the yield function
-#
-#     VC(np x1, v x2) :- NP_c(np), V_c(v), VC(x1, x2)
-#
-# where the object np and the verb v agree in case c. The inner
-# item's two components are separated by the verb v, which this
-# rule places between them, so every vc item below the top of the
-# cluster is discontinuous: in the sentence above,
-# vc(2, 4, 7, 8) covers "em Hans" and "hälfe" with "es huus lönd"
-# in between. fin_acc and fin_dat close the cluster with its finite
-# first verb, making the two components adjacent. A rule's weight
-# is keyed by its category bindings; span positions are not part of
-# the key.
-
-object Term : FinSet 16
-
-object LogWeight : Real 1
-
-deduction WMCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=2]
-    atoms S, VC, Nom, Dat, Acc, DetDat, DetAcc, Noun, VDat, VAcc, VDatFin, VAccFin, vc, span, mer, chind, em, es, hans, huus, loend, laa, haelfed, haelfe, aastriiche
-    # Noun phrases: the article carries the case.
-    rule dat_np : span(I, K, DetDat), span(K, J, Noun) |- span(I, J, Dat) #[learnable]
-    rule acc_np : span(I, K, DetAcc), span(K, J, Noun) |- span(I, J, Acc) #[learnable]
-    # Innermost object-verb pair: VC(np, v) :- NP_c(np), V_c(v).
-    rule vc_acc_base : span(I1, J1, Acc), span(I2, J2, VAcc) |- vc(I1, J1, I2, J2) #[learnable]
-    rule vc_dat_base : span(I1, J1, Dat), span(I2, J2, VDat) |- vc(I1, J1, I2, J2) #[learnable]
-    # VC(np x1, v x2) :- NP_c(np), V_c(v), VC(x1, x2).
-    rule vc_acc : span(I, J, Acc), vc(J, K, M, P), span(L, M, VAcc) |- vc(I, K, L, P) #[learnable]
-    rule vc_dat : span(I, J, Dat), vc(J, K, M, P), span(L, M, VDat) |- vc(I, K, L, P) #[learnable]
-    # The finite verb opens the cluster: VC(np x1 v x2) :- NP_c(np),
-    # Vfin_c(v), VC(x1, x2), a rank-1 constituent.
-    rule fin_acc : span(I, J, Acc), vc(J, K, M, P), span(K, M, VAccFin) |- span(I, P, VC) #[learnable]
-    rule fin_dat : span(I, J, Dat), vc(J, K, M, P), span(K, M, VDatFin) |- span(I, P, VC) #[learnable]
-    rule clause : span(I, J, Nom), span(J, K, VC) |- span(I, K, S) #[learnable]
-    lexicon
-        "mer"        : Nom     = mer        #[learnable]
-        "d'chind"    : Acc     = chind      #[learnable]
-        "em"         : DetDat  = em         #[learnable]
-        "es"         : DetAcc  = es         #[learnable]
-        "Hans"       : Noun    = hans       #[learnable]
-        "huus"       : Noun    = huus       #[learnable]
-        "lönd"       : VAccFin = loend      #[learnable]
-        "laa"        : VAcc    = laa        #[learnable]
-        "hälfed"     : VDatFin = haelfed    #[learnable]
-        "hälfe"      : VDat    = haelfe     #[learnable]
-        "aastriiche" : VAcc    = aastriiche #[learnable]
-
-# The grammar's contribution to a probabilistic program: parsing an
-# observed sentence and scoring the chart's goal weight adds the
-# inside log-weight log Z(s), summed over every derivation of S, to
-# the program's log-joint. The program returns that one real number,
-# so its codomain is LogWeight : Real 1.
-program score_sentence : Term -> LogWeight
-    let chart = parse(WMCFG, sentence)
-    score log_Z = chart.goal_weight()
-    return log_Z
-
-export score_sentence
+--8<-- "docs/examples/source/wmcfg.qvr"
 ```
 
 ## Understanding the model
 
 A [context-free chart item](pcfg.md#understanding-the-model) covers one
 continuous interval. An MCFG item of rank 2 holds two intervals that belong to
-one constituent. Here the rank-2 nonterminal `vc` pairs a run of objects with
-the run of verbs that take them: `vc(I1, J1, I2, J2)` says that the objects
-span `[I1, J1)` and their verbs span `[I2, J2)`.
+one constituent. The constructor `vc` declares four integer positions. In
+`vc(I1, J1, I2, J2)`, the objects span `[I1, J1)` and their verbs span
+`[I2, J2)`.
 
 The recursive productions realize the yield function
 
@@ -172,10 +86,9 @@ mismatch. The discontinuous item of the example sentence appears in its chart.
 
 ```python
 import torch
-from quivers.dsl import load
+from quivers.dsl import load_deduction
 
-prog = load("docs/examples/source/wmcfg.qvr")
-ded = prog.deductions["WMCFG"]
+ded = load_deduction("docs/examples/source/wmcfg.qvr", "WMCFG")
 
 
 def parses(sentence):
@@ -203,6 +116,33 @@ chart = ded("mer d'chind em Hans es huus lönd hälfe aastriiche".split())
 vc_items = sorted(item for item, _ in chart.chart.items() if item[0] == "vc")
 print(vc_items)
 assert ("vc", 2, 4, 7, 8) in vc_items  # em Hans ... hälfe
+```
+
+### Adding a weighted lexical fact
+
+A caller can add a weighted axiom alongside the lexicon. Here a tagger assigns
+the noun category to *Anna* at positions `[2, 3)` with mass 0.25. Each complete
+derivation uses the axiom once, so the derivative of the inside log weight with
+respect to the axiom's log weight is one.
+
+<!-- python: run -->
+```python
+from math import log
+
+import torch
+from quivers.dsl import load_deduction
+
+grammar = load_deduction("docs/examples/source/wmcfg.qvr", "WMCFG")
+known = "mer em Hans es huus hälfed aastriiche".split()
+tagged = "mer em Anna es huus hälfed aastriiche".split()
+noun_item = ("span", 2, 3, ("atom", "Noun"))
+log_weight = torch.tensor(log(0.25), requires_grad=True)
+
+assert not torch.isfinite(grammar(tagged).goal_weight())
+score = grammar(tagged, extra_axioms=[(noun_item, log_weight)]).goal_weight()
+torch.testing.assert_close(score, grammar(known).goal_weight() + log_weight)
+(gradient,) = torch.autograd.grad(score, log_weight)
+torch.testing.assert_close(gradient, torch.ones_like(log_weight))
 ```
 
 ### Recovering a length-conditional distribution
@@ -251,8 +191,8 @@ print(len(strings), "seven-word sentences")
 assert all(parses(" ".join(s)) for s in strings)
 
 torch.manual_seed(0)
-truth = load("docs/examples/source/wmcfg.qvr").deductions["WMCFG"]
-model = load("docs/examples/source/wmcfg.qvr").deductions["WMCFG"]
+truth = load_deduction("docs/examples/source/wmcfg.qvr", "WMCFG")
+model = load_deduction("docs/examples/source/wmcfg.qvr", "WMCFG")
 
 
 def log_conditional(system):

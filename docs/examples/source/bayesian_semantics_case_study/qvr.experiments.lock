@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "inputs": [
+    {
+      "module": "bayesian_semantics_case_study.qvr",
+      "experiment": "replay_reading_times",
+      "role": "data",
+      "name": "trials",
+      "path": "data/trials.csv",
+      "reader": ".csv",
+      "pin": {
+        "algorithm": "blake3",
+        "digest": "09757f9a8703668affab50662e77c63d4bdc747a661d6cd381b62242c9a26c89"
+      }
+    }
+  ]
+}

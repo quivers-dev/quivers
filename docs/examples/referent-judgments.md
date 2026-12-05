@@ -65,10 +65,20 @@ $(-16/147,-39/196)$ for a negative judgment.
 
 ## Try it
 
-Run this from the repository root. The finite sum over readings gives an
-independent likelihood and computes both posterior counts directly. The
-reference and discharged programs also agree on the observation score
-address.
+Run the two judgments from the repository root.
+
+```bash
+qvr experiment run docs/examples/source/referent_judgments.qvr:replay_judgments
+```
+
+The experiment converts fixed lexical and pronoun odds to logits. Both
+points return $71/120$ and share the cached logits. The log joint is
+$\log(71/120)$ for `truth = true` and $\log(49/120)$ for `truth = false`.
+
+The Python check enumerates the four readings to compute the likelihood
+and the two posterior probabilities used in the gradients. It also
+compares the observation score address before and after discharging
+the handlers.
 
 <!-- python: run -->
 ```python

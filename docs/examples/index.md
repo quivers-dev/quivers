@@ -71,17 +71,22 @@ The [conceptual introduction](../getting-started/concepts.md) defines the probab
 - [Weighted Combinatory Categorial Grammar](ccg.md): forward and backward application, harmonic and crossed composition, each needed by some sentence of the lexicon.
 - [Schema-Bundled Chart Parser](schema-chart-parser.md): pattern-polymorphic rule schemas bundled into a differentiable CKY chart parser.
 - [Type-Logical Grammar (Lambek calculus)](type-logical.md): a chart parser whose every rule is a theorem of the associative Lambek calculus.
-- [Weighted Multiple Context-Free Grammar](wmcfg.md): rank-2 nonterminals deriving Swiss German cross-serial verb clusters.
+- [Weighted Multiple Context-Free Grammar](wmcfg.md) derives Swiss German
+  cross-serial verb clusters and accepts a weighted lexical fact for an unseen noun.
 - [Multimodal Type-Logical Grammar](multimodal-tlg.md): the Lambek calculus with residuated diamond and box modalities and one controlled structural postulate.
 - [Variational Information Bottleneck for Parsing](variational-parsing-bottleneck.md) learns noisy token representations with a projective dependency parser and analytic Gaussian KL penalties.
 
 ## String models and morphology
 
-- [A Noisy Deletion Channel](noisy-deletion-channel.md) computes the posterior mean of the source length from the surviving symbols. The source length has no fixed upper bound.
+- [A Noisy Deletion Channel](noisy-deletion-channel.md) computes the posterior
+  probability of a source length given the surviving symbols, with no fixed
+  upper bound on the source length.
 - [A Contextual Edit Channel](contextual-edit-channel.md) learns edit probabilities from the input context by summing the alignments of observed word pairs.
 - [Contrastive Estimation](contrastive-estimation.md) fits a latent string model by comparing an observed word with a finite edit neighborhood.
 - [Minimum-Risk Annealing](minimum-risk-annealing.md) fits a latent alignment model under a schedule of tempered expected-loss objectives.
-- [Name Phylogeny](name-phylogeny.md) fits a transducer by summing over directed trees of observed name types.
+- [Name Phylogeny](name-phylogeny.md) conditions a transducer on pairs of
+  names and fits the probability of copying a retained symbol by summing
+  over directed trees.
 - [Mention Phylogeny](mention-phylogeny.md) estimates entity clusters over mention tokens by sampling latent orders and copying histories.
 - [Latent Morphs and Phonology](latent-morph-phonology.md) learns a phonological transducer from words with shared latent stems and suffixes.
 - [Collapsed Paradigm Reanalysis](paradigm-reanalysis.md) reassigns tokens to morphological lexeme tables and inflectional slots using finite-state spell-out scores.
@@ -90,20 +95,19 @@ The [conceptual introduction](../getting-started/concepts.md) defines the probab
 
 - [Quantifier Scope](quantifier-scope.md): surface and inverse readings from the continuation monad's two applicative orders.
 - [Montague NLI](montague-nli.md): Montague-style lambda-term logical forms plus a syllogistic entailment prover.
-- [Referent Choice and Pronoun Judgments](referent-judgments.md): two weighted
-  choices enclose a state handler in a judgment model, with exact posterior
-  derivatives for both logits.
+- [Referent Choice and Pronoun Judgments](referent-judgments.md) reuses the
+  lexical and pronoun logits for two judgments and checks the gradients of
+  the observation log likelihood.
 - [Term Autoencoder](term-autoencoder.md): a signature, encoder, decoder, and loss compressing typed lambda terms.
 - [Lexical-Uncertainty RSA](lexical-uncertainty-rsa.md): the specificity
   model of [@bergen2016pragmatic],
   with a literal listener nested inside a pragmatic speaker and a listener
   that traverses and marginalizes over three lexica.
-- [Bayesian Semantics Case Study](bayesian-semantics-case-study.md): four views
-  of one reading experiment in a checked module: a schema-backed categorial
-  parser summing over derivations, a structural logical-form autoencoder, an
-  indexed family separating observed from missing reading times under a
-  contamination measure, and a hierarchical reading-time model with grouped
-  exact marginalization.
+- [Bayesian Semantics Case Study](bayesian-semantics-case-study.md) runs a
+  hierarchical reading-time model on pinned simulated trials. The model sums
+  over categorial derivations and item-level analyses, then draws a held-out
+  reading time. The package also includes a structural autoencoder for logical
+  forms.
 
 ## Language feature map
 
@@ -117,9 +121,12 @@ Find an example by the QVR construct it uses.
 | learned deterministic functions threaded by a scan | [Vanilla RNN LM](vanilla-rnn-lm.md) | per-position observation sites and maximum-likelihood training |
 | direct deduction, learned rule weights, program-to-deduction call | [PCFG](pcfg.md) and [CCG](ccg.md) | inside weights, parameter store, scored parser call |
 | schema and bundle elaboration, generated search and weight effects | [Schema-Bundled Chart Parser](schema-chart-parser.md) | classic chart against `run_deduction` |
+| input-specific weighted axioms | [Weighted Multiple Context-Free Grammar](wmcfg.md#adding-a-weighted-lexical-fact) | a weighted noun axiom for a token outside the lexicon |
+| conditioned string relations | [Name Phylogeny](name-phylogeny.md) | pairwise conditional log probabilities feed the tree likelihood |
 | structural signature, encoder, decoder, loss, typed PyTorch attachments | [Term Autoencoder](term-autoencoder.md) | `Program.run("reconstruct", term)` and autograd |
 | finite collection traversal, indexed effects, nested computation calls, lexical uncertainty | [Lexical-Uncertainty RSA](lexical-uncertainty-rsa.md) | `map`/`fold` normalization, `traverse` over worlds and lexica, lexical marginalization, observed-or-predicted interpretation |
 | measure-algebra families | [Bayesian Semantics Case Study](bayesian-semantics-case-study.md) | heterogeneous `Mixture` value used for scoring and prediction |
+| locked experiment inputs and cached bindings | [Bayesian Semantics Case Study](bayesian-semantics-case-study.md#run-the-experiment) | one log transformation for both points of a concentration sweep |
 | indexed families, authored handlers, computation calls, parser search, structural attachments, grouped marginalization | [Bayesian Semantics Case Study](bayesian-semantics-case-study.md) | mixed entry list, effect trace, target-capability diagnostics |
 
 Execution by the reference evaluator and translation to a backend require different capabilities. A source can run in the reference evaluator even when a target cannot translate one of its operations.

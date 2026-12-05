@@ -23,7 +23,7 @@ object LogWeight : Real 1
 meta define scope_quote : Morph !{} =
     let categories <- continuation_categories()
     let words <- word_constants()
-    let clauses <- seq_append[MorphClause](categories, words)
+    let clauses <- seq_append(categories, words)
     return Morph(clauses)
 
 #! The grammar: the monadic combinators, application, and the words.
@@ -35,15 +35,14 @@ deduction QScope[W = std.semiring.LogProb] : Term -> Term [start=S, depth=4] der
 #! has a free variable, which no item of this grammar has.
 define reading(item : QScope.Item) : D.Option[L.Lambda.Term] !{} =
     let sign <- QScope.Item.quote(item)
-    let lf <- M.normal_meaning(sign)
-    return lf
+    M.normal_meaning(sign)
 
 #! The grammar's contribution to a probabilistic program: the log-sum
 #! over every derivation of S, and thus over both scope readings of a
 #! doubly quantified sentence, of the learnable log-weights each uses.
 program fit_scope : Term -> LogWeight
-    let chart = parse(QScope, sentence)
-    score log_Z = chart.goal_weight()
+    let log_weight <- QScope.run(sentence)
+    score log_Z = weight_value(log_weight)
     return log_Z
 
 export fit_scope

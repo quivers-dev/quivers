@@ -11,47 +11,12 @@ model follows the generative structure of
 
 ## QVR source
 
-These relations define the prior on morphs, concatenation, and the spelling model. The script in [Try it](#try-it) uses them to construct two graphs with different sets of observed words.
+The two graphs share the `{a, b}` alphabet and the relations for the
+prior on morphs, concatenation, and spelling.
 
 <!-- compile: qiec -->
 ```qvr
-object Segments : FinSet 2
-
-relation prior [algebra=markov, states=2]
-    output Segments
-    initial 0 [weight=one]
-    arc 0 -> 1 [labels=(0), weight=uniform]
-    arc 0 -> 1 [labels=(1), weight=uniform]
-    final 1 [weight=one]
-
-relation concat [algebra=markov, states=3]
-    input Segments
-    input Segments
-    output Segments
-    initial 0 [weight=one]
-    arc 0 -> 1 [labels=(0, eps, 0), weight=one]
-    arc 0 -> 1 [labels=(1, eps, 1), weight=one]
-    arc 1 -> 2 [labels=(eps, 0, 0), weight=one]
-    arc 1 -> 2 [labels=(eps, 1, 1), weight=one]
-    final 2 [weight=one]
-
-relation phonology [algebra=markov, states=4]
-    input Segments
-    output Segments
-    initial 0 [weight=one]
-    arc 0 -> 1 [labels=(0, 0), weight=copy]
-    arc 0 -> 1 [labels=(0, 1), weight=flip]
-    arc 0 -> 2 [labels=(1, 0), weight=flip]
-    arc 0 -> 2 [labels=(1, 1), weight=copy]
-    arc 1 -> 3 [labels=(0, 0), weight=copy]
-    arc 1 -> 3 [labels=(0, 1), weight=flip]
-    arc 1 -> 3 [labels=(1, 0), weight=match_stem]
-    arc 1 -> 3 [labels=(1, 1), weight=match_suffix]
-    arc 2 -> 3 [labels=(0, 0), weight=match_suffix]
-    arc 2 -> 3 [labels=(0, 1), weight=match_stem]
-    arc 2 -> 3 [labels=(1, 0), weight=flip]
-    arc 2 -> 3 [labels=(1, 1), weight=copy]
-    final 3 [weight=one]
+--8<-- "docs/examples/qiec/latent-morph-phonology.qvr"
 ```
 
 ## Understanding the model
@@ -82,6 +47,7 @@ Fit the tree using its exact partition and compare the suffix posterior and trai
 <!-- python: run -->
 ```python
 from itertools import product
+from pathlib import Path
 
 import torch
 
@@ -98,46 +64,6 @@ from quivers.qiec import (
     run_named,
 )
 
-relations = """
-object Segments : FinSet 2
-
-relation prior [algebra=markov, states=2]
-    output Segments
-    initial 0 [weight=one]
-    arc 0 -> 1 [labels=(0), weight=uniform]
-    arc 0 -> 1 [labels=(1), weight=uniform]
-    final 1 [weight=one]
-
-relation concat [algebra=markov, states=3]
-    input Segments
-    input Segments
-    output Segments
-    initial 0 [weight=one]
-    arc 0 -> 1 [labels=(0, eps, 0), weight=one]
-    arc 0 -> 1 [labels=(1, eps, 1), weight=one]
-    arc 1 -> 2 [labels=(eps, 0, 0), weight=one]
-    arc 1 -> 2 [labels=(eps, 1, 1), weight=one]
-    final 2 [weight=one]
-
-relation phonology [algebra=markov, states=4]
-    input Segments
-    output Segments
-    initial 0 [weight=one]
-    arc 0 -> 1 [labels=(0, 0), weight=copy]
-    arc 0 -> 1 [labels=(0, 1), weight=flip]
-    arc 0 -> 2 [labels=(1, 0), weight=flip]
-    arc 0 -> 2 [labels=(1, 1), weight=copy]
-    arc 1 -> 3 [labels=(0, 0), weight=copy]
-    arc 1 -> 3 [labels=(0, 1), weight=flip]
-    arc 1 -> 3 [labels=(1, 0), weight=match_stem]
-    arc 1 -> 3 [labels=(1, 1), weight=match_suffix]
-    arc 2 -> 3 [labels=(0, 0), weight=match_suffix]
-    arc 2 -> 3 [labels=(0, 1), weight=match_stem]
-    arc 2 -> 3 [labels=(1, 0), weight=flip]
-    arc 2 -> 3 [labels=(1, 1), weight=copy]
-    final 3 [weight=one]
-"""
-
 lexicon = ("stem_a", "stem_b", "suffix_a", "suffix_b")
 training = (
     ("stem_a", "suffix_a", (0, 0)),
@@ -149,22 +75,17 @@ one_segment = ((0,), (1,))
 two_segments = tuple(product(range(2), repeat=2))
 
 
-def graph_source(name, data):
-    lines = [f"\nstring_graph {name}"]
-    lines.extend(f"    variable {morph} : Segments" for morph in lexicon)
-    lines.extend(f"    factor prior({morph})" for morph in lexicon)
-    supports = dict.fromkeys(lexicon, one_segment)
-    for i, (stem, suffix, surface) in enumerate(data):
-        underlying, observed = f"underlying_{i}", f"surface_{i}"
-        lines.extend((
-            f"    variable {underlying} : Segments",
-            f"    variable {observed} : Segments [observed={surface}]",
-            f"    factor concat({stem}, {suffix}, {underlying})",
-            f"    factor phonology({underlying}, {observed})",
-        ))
-        supports[underlying] = two_segments
-        supports[observed] = (surface,)
-    return "\n".join(lines) + "\n", tuple(supports.items())
+def word_support(graph):
+    supports = []
+    for name, _, _, observed in graph.variables:
+        if observed is not None:
+            words = (observed,)
+        elif name in lexicon:
+            words = one_segment
+        else:
+            words = two_segments
+        supports.append((name, words))
+    return tuple(supports)
 
 
 def belief_source(export, request):
@@ -188,35 +109,26 @@ define {export} : {result} !{{}} =
 """
 
 
-forest_source, forest_support = graph_source("forest", training)
-cycle_source, cycle_support = graph_source("cycle", loopy_data)
-source = relations + forest_source + cycle_source + """
-define partition : Real = tree_partition(forest)
-define suffix : LogWeight = tree_log_prob(forest)
-
-define log_evidence : Real !{} =
-    let mass <- partition()
-    return log(mass)
-"""
+source = Path("docs/examples/qiec/latent-morph-phonology.qvr").read_text()
 compiler = Compiler(parse(source), module_name="latent_morph")
 forest = compiler.string_graph_specs["forest"]
 cycle = compiler.string_graph_specs["cycle"]
 limits = dict(max_states=4096, max_work=32768)
 
 
-def belief_request(graph, supports):
+def belief_request(graph):
     return PrunedStringGraphRequest(
         graph=graph,
         config=PrunedStringBPConfig(
-            supports=supports, beam=4, max_sweeps=80, max_entries=192,
+            supports=word_support(graph), beam=4, max_sweeps=80, max_entries=192,
             damping=0.2, tolerance=1e-9, **limits,
         ),
         variable="suffix_a",
     )
 
 
-forest_belief = belief_request(forest, forest_support)
-cycle_belief = belief_request(cycle, cycle_support)
+forest_belief = belief_request(forest)
+cycle_belief = belief_request(cycle)
 source += belief_source("forest_belief", forest_belief)
 source += belief_source("cycle_belief", cycle_belief)
 module = Compiler(parse(source), module_name="latent_morph").qiec_module

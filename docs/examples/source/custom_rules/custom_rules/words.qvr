@@ -33,5 +33,4 @@ export lexicon Words for Fragment
 export meta define fragment_clauses : Seq[MorphClause] !{} =
     let categories <- C.atoms("Fragment", SeqCons("NP", SeqCons("N", SeqNil)))
     let words <- C.atoms("Words", SeqCons("the", SeqCons("dog", SeqCons("cat", SeqCons("mary", SeqCons("saw", SeqCons("runs", SeqCons("barks", SeqCons("whom", SeqCons("that", SeqCons("today", SeqNil)))))))))))
-    let clauses <- seq_append[MorphClause](categories, words)
-    return clauses
+    seq_append(categories, words)

@@ -164,7 +164,7 @@ A corpus of 300 sentences is sampled from the generating grammar and the grammar
 ```python
 from collections import Counter
 
-from quivers.dsl import load
+from quivers.dsl import load_deduction
 from quivers.stochastic.deduction import adam_fit_deduction
 
 corpus, counts = sample_corpus(300, seed=2026)
@@ -172,7 +172,7 @@ uses = Counter()
 for (lhs, _), c in counts.items():
     uses[lhs] += c
 
-grammar = load("docs/examples/source/pcfg/pcfg.qvr").deductions["PCFG"]
+grammar = load_deduction("docs/examples/source/pcfg/pcfg.qvr", "PCFG")
 history = adam_fit_deduction(grammar, corpus, steps=300, lr=0.1)
 relative = {
     lhs: {label: counts[(lhs, label)] / uses[lhs] for label, _, _ in prods}
@@ -203,7 +203,12 @@ for tokens in corpus[:10]:
 
 ### A Bayesian PCFG
 
-A program can place a [prior on the production probabilities](../guides/deduction.md#priors-on-production-probabilities) of a normalized grammar and infer their posterior, the Bayesian PCFG of [@johnson2007bayesian]. The source below is the same grammar without learned weights. The program draws each two-production left-hand side's probabilities from `Dirichlet(1, 1)` and binds them in the `parse` call. The corpus is one input of one run, a table with one sentence per object of `Sentence`, and `chart.goal_weight()` is the sum of the sentences' log inside weights.
+A program can place a [prior on the production probabilities](../guides/deduction.md#priors-on-production-probabilities)
+of a normalized grammar and infer their posterior, the Bayesian PCFG of [@johnson2007bayesian].
+The program imports `PCFG` from the package. For each left-hand side with two
+productions, it draws their probabilities from a `Dirichlet(1, 1)` and passes
+them to `parse` as weights. `chart.goal_weight()` sums the log inside weights
+of the sentences in the corpus.
 
 Because every sentence has one derivation, each left-hand side's posterior is the conjugate $\mathrm{Dirichlet}(1 + n)$, with $n$ the production counts. On 60 sampled sentences, the program's log joint at a fixed point must equal the CKY reference calculation (the `Dirichlet(1, 1)` density is one) to 1e-9 on the [reference machine](../developer/qiec.md#reference-evaluator) and to 1e-3 on the compiled runtime. NUTS (two chains, 200 warmup and 300 kept draws each) must then reach an effective sample size of at least 100 for every site and put every posterior mean within $4\,\mathrm{sd} / \sqrt{100}$ of the exact posterior mean, and the exact posterior mean must lie within four posterior standard deviations of the generating probabilities.
 
@@ -217,26 +222,11 @@ from quivers.inference.trace import trace
 BAYESIAN_SOURCE = """
 # Bayesian Probabilistic Context-Free Grammar
 #
-# The pcfg package's grammar with a Dirichlet prior on each left-hand
-# side's production probabilities. The program imports the package's
-# signature and lexicon and binds each left-hand side of several
-# productions (Det, N, V) to a simplex-valued sample site, so the bound
-# probabilities replace that group's learned weights. The corpus is one
-# input of one run: a table with one sentence per object of `Sentence`.
-# The program's log-joint is the Dirichlet log densities plus the corpus
-# log-likelihood, the density a sampler of the posterior over the
-# grammar targets.
-
-import pcfg.phrases (Phrases)
-import pcfg.words (Words)
+import pcfg (PCFG)
 
 object Term : FinSet 16
 object Weight : Real 1
 object Sentence : FinSet 60
-
-deduction PCFG : Term -> Term [start=S, depth=4, normalize=lhs]
-    extends Phrases
-    lexicon Words
 
 program bayesian_pcfg : Term -> Weight
     let p_det <- sample Dirichlet(concentration=[1.0, 1.0])

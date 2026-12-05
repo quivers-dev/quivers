@@ -145,10 +145,9 @@ without the rule it is meant to exercise.
 ```python
 
 import torch
-from quivers.dsl import load
+from quivers.dsl import load_deduction
 
-prog = load("docs/examples/source/custom_rules/custom_rules.qvr")
-ded = prog.deductions["AB"]
+ded = load_deduction("docs/examples/source/custom_rules/custom_rules.qvr", "AB")
 
 
 def parses(system, sentence):
@@ -192,8 +191,8 @@ from quivers.stochastic.deduction import sample_corpus
 
 torch.manual_seed(0)
 VOCAB = ["the", "dog", "cat", "Mary", "saw", "runs", "barks", "whom", "that", "today"]
-truth = load("docs/examples/source/custom_rules/custom_rules.qvr").deductions["AB"]
-model = load("docs/examples/source/custom_rules/custom_rules.qvr").deductions["AB"]
+truth = load_deduction("docs/examples/source/custom_rules/custom_rules.qvr", "AB")
+model = load_deduction("docs/examples/source/custom_rules/custom_rules.qvr", "AB")
 
 strings = [
     list(words)

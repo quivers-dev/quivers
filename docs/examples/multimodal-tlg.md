@@ -74,12 +74,12 @@ import itertools
 from functools import lru_cache
 
 import torch
-from quivers.dsl import load, loads
+from quivers.dsl import load_deduction, loads
 
 PACKAGE = "docs/examples/source/multimodal_tlg"
 SOURCE = f"{PACKAGE}/multimodal_tlg.qvr"
 WORDS = f"{PACKAGE}/multimodal_tlg/words.qvr"
-ded = load(SOURCE).deductions["MMTLG"]
+ded = load_deduction(SOURCE, "MMTLG")
 
 atom = lambda name: ("atom", name)
 S, NP, N = atom("S"), atom("NP"), atom("N")
