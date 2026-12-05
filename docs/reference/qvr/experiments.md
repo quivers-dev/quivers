@@ -101,6 +101,18 @@ the field is absent. Use `L.at(value, index)` to look up an array element by
 its zero-based position. The run record includes the content pin and the
 versioned reader identity.
 
+The annotation join fixture uses `let` to project a discontinuous entity span
+through a declared alignment and read two ranked dependency analyses. Its
+source and target coordinates have distinct types even though the two
+tokenizations have the same size. It retains unmapped source tokens, target
+tokens without annotations, missing confidence scores, and observed zeros as
+distinct cases. [Annotation join fixture](https://github.com/quivers-dev/quivers/blob/main/tests/experiments/fixtures/annotation-join.qvr)
+
+The projection checks the records and tokenizations named by the selected
+alignment. A zero-resumption handler turns a missing required record into an
+`Err` that contains its AT-URI. The snapshot can retain unresolved references
+that the projection never uses.
+
 ## Let bindings
 
 An experiment's `let` bindings can read its `data`, `fix`, and `sweep` inputs and

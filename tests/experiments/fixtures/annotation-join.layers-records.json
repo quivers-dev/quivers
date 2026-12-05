@@ -1,0 +1,90 @@
+{
+  "at://did:web:example.org/pub.layers.expression.expression/sentence": {
+    "$type": "pub.layers.expression.expression",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "id": "sentence",
+    "kind": "sentence",
+    "text": "New York and New Jersey State"
+  },
+  "at://did:web:example.org/pub.layers.segmentation.segmentation/entity-words": {
+    "$type": "pub.layers.segmentation.segmentation",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "expression": "at://did:web:example.org/pub.layers.expression.expression/sentence",
+    "tokenizations": [{"uuid": {"value": "entities"}, "kind": "custom", "tokens": [
+      {"tokenIndex": 0, "text": "New York"},
+      {"tokenIndex": 1, "text": " "},
+      {"tokenIndex": 2, "text": "and"},
+      {"tokenIndex": 3, "text": "New Jersey"},
+      {"tokenIndex": 4, "text": "State"}
+    ]}]
+  },
+  "at://did:web:example.org/pub.layers.segmentation.segmentation/dependency-words": {
+    "$type": "pub.layers.segmentation.segmentation",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "expression": "at://did:web:example.org/pub.layers.expression.expression/sentence",
+    "tokenizations": [{"uuid": {"value": "dependencies"}, "kind": "custom", "tokens": [
+      {"tokenIndex": 0, "text": "New"},
+      {"tokenIndex": 1, "text": "York"},
+      {"tokenIndex": 2, "text": "and"},
+      {"tokenIndex": 3, "text": "New"},
+      {"tokenIndex": 4, "text": "Jersey State"}
+    ]}]
+  },
+  "at://did:web:example.org/pub.layers.annotation.annotationLayer/mentions": {
+    "$type": "pub.layers.annotation.annotationLayer",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "kind": "span",
+    "subkind": "entity-mention",
+    "expression": "at://did:web:example.org/pub.layers.expression.expression/sentence",
+    "tokenizationId": {"value": "entities"},
+    "annotations": [{"uuid": {"value": "geopolitical-group"}, "label": "GPE",
+      "anchor": {"tokenRefSequence": {"tokenizationId": {"value": "entities"}, "tokenIndexes": [0, 3, 4]}}}]
+  },
+  "at://did:web:example.org/pub.layers.annotation.annotationLayer/analysis": {
+    "$type": "pub.layers.annotation.annotationLayer",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "kind": "graph",
+    "subkind": "dependency",
+    "formalism": "universal-dependencies",
+    "expression": "at://did:web:example.org/pub.layers.expression.expression/sentence",
+    "tokenizationId": {"value": "dependencies"},
+    "rank": 1,
+    "annotations": [
+      {"uuid": {"value": "rank-1-root"}, "headIndex": -1, "targetIndex": 1, "label": "root", "confidence": 0},
+      {"uuid": {"value": "rank-1-compound"}, "headIndex": 4, "targetIndex": 3, "label": "compound"}
+    ]
+  },
+  "at://did:web:example.org/pub.layers.annotation.annotationLayer/analysis-alternative": {
+    "$type": "pub.layers.annotation.annotationLayer",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "kind": "graph",
+    "subkind": "dependency",
+    "formalism": "universal-dependencies",
+    "expression": "at://did:web:example.org/pub.layers.expression.expression/sentence",
+    "tokenizationId": {"value": "dependencies"},
+    "rank": 2,
+    "alternativesRef": "at://did:web:example.org/pub.layers.annotation.annotationLayer/analysis",
+    "annotations": [
+      {"uuid": {"value": "rank-2-flat"}, "headIndex": 4, "targetIndex": 3, "label": "flat", "confidence": 850}
+    ]
+  },
+  "at://did:web:example.org/pub.layers.alignment.alignment/entity-to-dependency": {
+    "$type": "pub.layers.alignment.alignment",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "kind": "tokenization-to-tokenization",
+    "source": {"recordRef": "at://did:web:example.org/pub.layers.segmentation.segmentation/entity-words", "objectId": {"value": "entities"}},
+    "target": {"recordRef": "at://did:web:example.org/pub.layers.segmentation.segmentation/dependency-words", "objectId": {"value": "dependencies"}},
+    "links": [
+      {"sourceIndices": [0], "targetIndices": [0, 1]},
+      {"sourceIndices": [3], "targetIndices": [3, 4]}
+    ]
+  },
+  "at://did:web:example.org/pub.layers.alignment.alignment/missing-endpoint": {
+    "$type": "pub.layers.alignment.alignment",
+    "createdAt": "2026-12-04T00:00:00Z",
+    "kind": "tokenization-to-tokenization",
+    "source": {"recordRef": "at://did:web:example.org/pub.layers.segmentation.segmentation/entity-words", "objectId": {"value": "entities"}},
+    "target": {"recordRef": "at://did:web:example.org/pub.layers.segmentation.segmentation/absent", "objectId": {"value": "dependencies"}},
+    "links": []
+  }
+}
