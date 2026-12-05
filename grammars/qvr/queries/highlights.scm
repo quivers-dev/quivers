@@ -18,6 +18,8 @@
 
 [
   "Fin"
+  "Int"
+  "Item"
   "aff"
   "algebra"
   "along"

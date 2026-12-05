@@ -251,6 +251,7 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("let_record_field", "label"),
         ("qiec_row_field", "label"),
         ("deduction_atoms", "atoms"),
+        ("deduction_item_constructor", "name"),
         ("deduction_binders", "binders"),
         # A deduction's category sets, templates, and featured atoms are
         # its private language, as its atoms are.
@@ -498,6 +499,7 @@ grammar is in exactly one of these tables, which
 CLOSED_KINDS: frozenset[str] = frozenset(
     {
         "deduction_atoms",
+        "deduction_item_constructor",
         "deduction_binders",
         "deduction_lexicon",
         "deduction_lexicon_from_file",

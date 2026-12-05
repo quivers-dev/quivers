@@ -2281,6 +2281,15 @@ class _DeductionElaboration:
         atoms = set(declaration.atoms)
         for atom in declaration.atoms:
             system.symbols.setdefault(atom, [])
+        layouts: dict[str, list[Sort]] = {}
+        for constructor in declaration.item_constructors:
+            layout: list[Sort] = [
+                "int" if slot == "Int" else "item" for slot in constructor.slots
+            ]
+            layouts[constructor.name] = layout
+            system.symbols[constructor.name] = list(layout)
+            if not layout:
+                system.bare.add(constructor.name)
         for misplaced in misplaced_positions(declaration, position_slots(declaration)):
             rule_node = next(
                 rule for rule in declaration.rules if rule.name == misplaced.rule
@@ -2369,6 +2378,14 @@ class _DeductionElaboration:
                 }
             )
         self._infer_sorts(system)
+        for constructor in declaration.item_constructors:
+            if system.symbols[constructor.name] != layouts[constructor.name]:
+                self._fail(
+                    constructor,
+                    f"constructor {constructor.name!r} has a declared Item slot "
+                    "used as a position",
+                    code="qiec-program",
+                )
         system.span_shaped_cell[0] = bool(system.entries) and all(
             _is_span(pattern)
             for rule in system.rules
@@ -3549,6 +3566,26 @@ class _DeductionElaboration:
                 ("chart_times", (carrier, carrier), carrier, pure),
             ):
                 declare(system.name(suffix), (extent,), parameters, result, effects)
+            if system.entries and not weighted:
+                items = TypeApplication(
+                    constructor=self.families[
+                        system.name("WeightedItems")
+                    ].type_constructor,
+                    arguments=(),
+                )
+                for suffix, parameters, result, effects in (
+                    ("chart_with_facts", (chart, items), chart, pure),
+                    ("chart_weighted_goals", (chart,), items, pure),
+                    (
+                        "chart_step_with_facts",
+                        (chart, tokens_type, items),
+                        chart,
+                        outer,
+                    ),
+                    ("derive_goals", (chart, INT, tokens_type, items), items, outer),
+                    ("goals", (tokens_type, items), items, outer),
+                ):
+                    declare(system.name(suffix), (extent,), parameters, result, effects)
             for rule_index, rule in enumerate(system.rules):
                 for position in range(len(rule.premises) + 1):
                     declare(

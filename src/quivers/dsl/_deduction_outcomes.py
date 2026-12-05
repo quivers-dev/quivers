@@ -43,6 +43,7 @@ from quivers.qiec.foreign import (
     DeductionOutcomeLaw,
     DeductionOutcomes,
     DeductionProofs,
+    ForeignSemantics,
     _NodeBoundedDeductionProofs,
 )
 from quivers.qiec.identifiers import (
@@ -61,6 +62,7 @@ from quivers.qiec.module import (
     NamedEffectInstance,
     _first_handled_call,
 )
+from quivers.qiec.names import member_name
 from quivers.qiec.rules import RulePresentation
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
 from quivers.qiec.terms import (
@@ -90,7 +92,6 @@ from quivers.qiec.types import (
     TypeApplication,
     TypeExpr,
 )
-from quivers.qiec.names import member_name
 
 if TYPE_CHECKING:
     from quivers.dsl._reindexed_interpretations import ReindexedSource
@@ -902,12 +903,7 @@ def _register_query_handler(
     operation: OperationDef,
     instance_name: str,
     handler_name: str,
-    semantics: DeductionLinearGoal
-    | DeductionOutcomes
-    | DeductionProofs
-    | DeductionBooleanOutcomes
-    | DeductionOutcomeGrouping
-    | DeductionOutcomeLaw,
+    semantics: ForeignSemantics,
 ) -> tuple[NamedEffectInstance, HandlerDef]:
     """Register a closed linear query with one private effect instance."""
     module = elaborator.source.module_name

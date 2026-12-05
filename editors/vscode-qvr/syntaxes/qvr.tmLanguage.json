@@ -37,6 +37,9 @@
       "include": "#deduction-guard"
     },
     {
+      "include": "#deduction-item-constructor"
+    },
+    {
       "include": "#keyword-control"
     },
     {
@@ -232,6 +235,33 @@
           "name": "keyword.control.import.qvr"
         }
       }
+    },
+    "deduction-item-constructor": {
+      "begin": "^[ \\t]+(constructor)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)(?=[ \\t]*:[ \\t]*(?:Int|Item)\\b)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.declaration.qvr"
+        },
+        "2": {
+          "name": "entity.name.type.constructor.qvr"
+        }
+      },
+      "end": "$",
+      "patterns": [
+        {
+          "name": "storage.type.qvr",
+          "match": "\\b(Int|Item)\\b"
+        },
+        {
+          "include": "#keyword-operator"
+        },
+        {
+          "include": "#punctuation"
+        },
+        {
+          "include": "#comment"
+        }
+      ]
     },
     "deduction-guard": {
       "match": "^[ \\t]*rule\\b[^#\\n]*(?:\\|-|⊢)[^#\\n]*?[ \\t]+(when)(?=[ \\t]+[^# \\t])",

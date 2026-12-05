@@ -19111,6 +19111,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "deduction_item_constructor"
+        },
+        {
+          "type": "SYMBOL",
           "name": "deduction_binders"
         },
         {
@@ -19739,6 +19743,80 @@
         {
           "type": "SYMBOL",
           "name": "_newline"
+        }
+      ]
+    },
+    "deduction_item_constructor": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "constructor"
+        },
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": ":"
+        },
+        {
+          "type": "FIELD",
+          "name": "slots",
+          "content": {
+            "type": "SYMBOL",
+            "name": "deduction_item_slot"
+          }
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "*"
+              },
+              {
+                "type": "FIELD",
+                "name": "slots",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "deduction_item_slot"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "->"
+        },
+        {
+          "type": "STRING",
+          "value": "Item"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_newline"
+        }
+      ]
+    },
+    "deduction_item_slot": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "Int"
+        },
+        {
+          "type": "STRING",
+          "value": "Item"
         }
       ]
     },

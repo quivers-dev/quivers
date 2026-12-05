@@ -272,6 +272,7 @@ from quivers.qiec._deduction_guards import _TermGuard
 from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
+    DeductionBooleanChart,
     DeductionBooleanOutcomes,
     DeductionOutcomeGrouping,
     DeductionOutcomeLaw,
@@ -626,6 +627,7 @@ _NODE_CLASSES = (
     _NodeBoundedDeductionProofs,
     IndexMap,
     IndexMapClause,
+    DeductionBooleanChart,
     DeductionBooleanOutcomes,
     _TermGuard,
     DeductionOutcomeGrouping,

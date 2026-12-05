@@ -4134,7 +4134,7 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
     )
     affected = _outcome_dependents(
         module,
-        _OUTCOME_SEMANTICS | fo.DeductionLinearGoal,
+        _OUTCOME_SEMANTICS | fo.DeductionLinearGoal | fo.DeductionBooleanChart,
         (
             *computed_weights,
             *_guarded_deduction_bodies(module),
@@ -4200,6 +4200,11 @@ def outcome_capability_diagnostics(
             _outcome_dependents(module, fo.DeductionLinearGoal),
             "deduction-linear-goal",
             "has no checked runtime for certified linear deduction goals",
+        ),
+        (
+            _outcome_dependents(module, fo.DeductionBooleanChart),
+            "deduction-outcomes",
+            "has no checked runtime for indexed Boolean charts",
         ),
         (
             _outcome_dependents(module, None, _guarded_deduction_bodies(module)),

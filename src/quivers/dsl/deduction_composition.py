@@ -56,6 +56,7 @@ from quivers.dsl.ast_nodes import (
     DeductionCore,
     DeductionDecl,
     DeductionExtension,
+    DeductionItemConstructor,
     DeductionSignatureDecl,
     ExportDecl,
     ExprIdent,
@@ -157,6 +158,9 @@ class _Composition:
         self.deductions = deductions
         self.sorts = sorts
         self.atoms: dict[str, _Declared] = {}
+        self.item_constructors: dict[
+            str, tuple[DeductionItemConstructor, _Declared]
+        ] = {}
         self.binders: dict[str, _Declared] = {}
         self.rules: dict[str, tuple[SequentRule, _Declared]] = {}
         self.instantiations: list[tuple[RuleInstantiation, str]] = []
@@ -170,6 +174,7 @@ class _Composition:
 
     def add_atom(self, atom: str, declared: _Declared) -> None:
         """Add an atom, refusing a second declaration of its name."""
+        self.check_constructor_name(atom, declared)
         existing = self.atoms.get(atom) or self.binders.get(atom)
         if existing is None:
             self.atoms[atom] = declared
@@ -189,6 +194,7 @@ class _Composition:
 
     def add_binder(self, binder: str, declared: _Declared) -> None:
         """Add a binder constructor, refusing a second declaration."""
+        self.check_constructor_name(binder, declared)
         existing = self.binders.get(binder) or self.atoms.get(binder)
         if existing is not None and existing.origin != declared.origin:
             raise CompositionError(
@@ -198,6 +204,35 @@ class _Composition:
                 declared.col,
             )
         self.binders.setdefault(binder, declared)
+
+    def check_constructor_name(self, name: str, declared: _Declared) -> None:
+        """Require explicit constructors to have a distinct symbol name."""
+        existing = self.item_constructors.get(name)
+        if existing is not None:
+            self.constructor_conflict(name, existing[1], declared)
+
+    def constructor_conflict(
+        self, name: str, existing: _Declared, declared: _Declared
+    ) -> None:
+        """Report both origins of an explicit constructor collision."""
+        raise CompositionError(
+            f"{self.description}: item constructor {name!r} has declarations in "
+            f"{existing.description} (line {existing.line}) and "
+            f"{declared.description} (line {declared.line})",
+            declared.line,
+            declared.col,
+        )
+
+    def add_item_constructor(
+        self, constructor: DeductionItemConstructor, declared: _Declared
+    ) -> None:
+        """Include a constructor from this deduction or an extended signature."""
+        name = constructor.name
+        self.check_constructor_name(name, declared)
+        other = self.atoms.get(name) or self.binders.get(name)
+        if other is not None:
+            self.constructor_conflict(name, other, declared)
+        self.item_constructors[name] = constructor, declared
 
     def add_rule(self, rule: SequentRule, declared: _Declared) -> None:
         """Add a rule or schema, refusing a second rule of its name."""
@@ -279,6 +314,11 @@ class _Composition:
             self.add_binder(
                 binder, _Declared(name, description, signature.line, signature.col)
             )
+        for constructor in signature.item_constructors:
+            self.add_item_constructor(
+                constructor,
+                _Declared(name, description, constructor.line, constructor.col),
+            )
         for rule in signature.rules:
             self.add_rule(rule, _Declared(name, description, rule.line, rule.col))
         self.instantiations.extend((item, name) for item in signature.instantiations)
@@ -304,14 +344,22 @@ class _Composition:
         """
         if origin in self.closures:
             return self.atoms_of(origin)
-        return frozenset(self.atoms) | frozenset(self.binders)
+        return (
+            frozenset(self.atoms)
+            | frozenset(self.binders)
+            | frozenset(self.item_constructors)
+        )
 
     def atoms_of(self, signature: str) -> frozenset[str]:
         """The atoms and binders a signature declares or includes."""
         closure = self.closures.get(signature, frozenset({signature}))
         return frozenset(
             symbol
-            for symbol, declared in (*self.atoms.items(), *self.binders.items())
+            for symbol, declared in (
+                *self.atoms.items(),
+                *self.binders.items(),
+                *((name, item[1]) for name, item in self.item_constructors.items()),
+            )
             if declared.origin in closure
         )
 
@@ -489,7 +537,11 @@ class _Composition:
                 instance = self._weighed(instance, rule, declared.origin)
                 self._check_shared(instance)
                 rules.append((instance, declared.origin))
-        composed = frozenset(self.atoms) | frozenset(self.binders)
+        composed = (
+            frozenset(self.atoms)
+            | frozenset(self.binders)
+            | frozenset(self.item_constructors)
+        )
         return [
             (_hygienic(rule, self.visible(origin), composed), origin)
             for rule, origin in rules
@@ -994,6 +1046,13 @@ def _compose(
         composition.add_atom(atom, own)
     for binder in deduction.binders:
         composition.add_binder(binder, own)
+    for constructor in deduction.item_constructors:
+        composition.add_item_constructor(
+            constructor,
+            _Declared(
+                deduction.name, own.description, constructor.line, constructor.col
+            ),
+        )
     for rule in deduction.rules:
         composition.add_rule(
             rule, _Declared(deduction.name, own.description, rule.line, rule.col)
@@ -1006,6 +1065,7 @@ def _compose(
         for symbol, declared in (
             *composition.atoms.items(),
             *composition.binders.items(),
+            *((name, item[1]) for name, item in composition.item_constructors.items()),
         )
     )
     rule_origins = tuple(
@@ -1019,6 +1079,10 @@ def _compose(
                 for symbol, declared in (
                     *composition.atoms.items(),
                     *composition.binders.items(),
+                    *(
+                        (name, item[1])
+                        for name, item in composition.item_constructors.items()
+                    ),
                 )
                 if declared.origin in composition.closures[name]
             ),
@@ -1033,6 +1097,9 @@ def _compose(
     )
     return deduction.with_(
         atoms=tuple(composition.atoms),
+        item_constructors=tuple(
+            item[0] for item in composition.item_constructors.values()
+        ),
         binders=tuple(composition.binders),
         rules=tuple(rule for rule, _ in rules),
         lexicon=(*composition.entries, *deduction.lexicon),

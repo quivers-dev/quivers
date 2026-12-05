@@ -1802,6 +1802,10 @@ class ClauseContext:
         if hook is not None and (payload := detail()) is not None:
             hook(event, payload)
 
+    def spend_step(self) -> None:
+        """Charge native clause work to the enclosing run's fuel."""
+        self._evaluator._tick()
+
     def evaluate(self, computation: Computation) -> object:
         """Evaluate a clause body in the outer handler context.
 

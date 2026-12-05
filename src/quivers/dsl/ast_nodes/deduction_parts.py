@@ -75,6 +75,15 @@ type WeightMode = Literal["unweighted", "shared", "per instance"]
 """How an extending deduction weighs what it takes from a signature or lexicon."""
 
 
+class DeductionItemConstructor(dx.Model):
+    """An explicit constructor of a deduction's generated Item family."""
+
+    name: str
+    slots: tuple[Literal["Int", "Item"], ...]
+    line: int = 0
+    col: int = 0
+
+
 class DeductionExtension(dx.Model):
     """One entry of an ``extends`` line: a signature and its restriction.
 
@@ -194,6 +203,7 @@ class DeductionCore(dx.Model):
 __all__ = [
     "DeductionCore",
     "DeductionExtension",
+    "DeductionItemConstructor",
     "LexiconReference",
     "RuleInstantiation",
     "SchemaCondition",

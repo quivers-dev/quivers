@@ -25,28 +25,50 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from quivers.core.algebras import BOOLEAN
+from quivers.dsl._deduction_outcomes import _register_query_handler
 from quivers.dsl.compiler._deduction_positions import SPAN_SYMBOL
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
-from quivers.qiec.identifiers import ConstructorId, FamilyId, StaticScopeId
+from quivers.qiec.effects import ArgumentDef, EffectRef, OperationDef
+from quivers.qiec.foreign import DeductionBooleanChart, supports_boolean_chart
+from quivers.qiec.identifiers import (
+    ConstructorId,
+    EffectId,
+    FamilyId,
+    OperationId,
+    StaticScopeId,
+)
+from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.terms import (
     Bind,
     Case,
     CaseBranch,
     CaseMotive,
-    Computation,
     Comprehension,
+    Computation,
     ConstructorValue,
     Gather,
-    Reduction,
+    Handle,
     If,
     LiteralValue,
     Local,
+    Reduction,
     Return,
+    TensorValue,
     Value,
     Var,
 )
-from quivers.qiec.types import BOOL, INT, REAL, STRING, TypeApplication, TypeExpr
+from quivers.qiec.types import (
+    BOOL,
+    INT,
+    REAL,
+    STRING,
+    IndexLiteral,
+    IndexVariable,
+    TypeApplication,
+    TypeExpr,
+)
 
 if TYPE_CHECKING:
     from quivers.dsl.deduction_elaboration import _Context, _System
@@ -64,39 +86,38 @@ def declare_chart(elaborator: _Elaborator, system: _System) -> None:
     system : _System
         The deduction whose item and weight types label entries.
     """
-    name = system.name("Chart")
-    identity = FamilyId.derive(elaborator.source.module_name, "family", name)
-    ids = tuple(ConstructorId.derive(identity, tag) for tag in ("nil", "cons"))
-    family = FamilyDecl(
-        id=identity, name=name, parameters=(), indices=(), constructors=ids
-    )
-    chart = TypeApplication(constructor=family.type_constructor, arguments=())
-    elaborator.families[name] = family
-    elaborator.registry.register_family(family)
-    for tag, constructor_id, fields in zip(
-        ("nil", "cons"),
-        ids,
-        (
-            (),
-            (
-                FieldDef(name="item", type=system.item),
-                FieldDef(name="weight", type=system.carrier),
-                FieldDef(name="count", type=INT),
-                FieldDef(name="tail", type=chart),
-            ),
-        ),
-        strict=True,
-    ):
-        constructor = ConstructorDecl(
-            id=constructor_id,
-            family=identity,
-            name=system.name(f"chart_{tag}"),
-            telescope=(),
-            fields=fields,
-            result_indices=(),
+    layouts = (("Chart", "chart", (FieldDef(name="count", type=INT),)),)
+    if system.entries:
+        layouts += (("WeightedItems", "weighted", ()),)
+    for name, prefix, count_fields in layouts:
+        name = system.name(name)
+        identity = FamilyId.derive(elaborator.source.module_name, "family", name)
+        ids = tuple(ConstructorId.derive(identity, tag) for tag in ("nil", "cons"))
+        family = FamilyDecl(
+            id=identity, name=name, parameters=(), indices=(), constructors=ids
         )
-        elaborator.constructors[constructor.name] = constructor
-        elaborator.registry.register_constructor(constructor)
+        tail = TypeApplication(constructor=family.type_constructor, arguments=())
+        elaborator.families[name] = family
+        elaborator.registry.register_family(family)
+        rows = (
+            FieldDef(name="item", type=system.item),
+            FieldDef(name="weight", type=system.carrier),
+            *count_fields,
+            FieldDef(name="tail", type=tail),
+        )
+        for tag, constructor_id, fields in zip(
+            ("nil", "cons"), ids, ((), rows), strict=True
+        ):
+            constructor = ConstructorDecl(
+                id=constructor_id,
+                family=identity,
+                name=system.name(f"{prefix}_{tag}"),
+                telescope=(),
+                fields=fields,
+                result_indices=(),
+            )
+            elaborator.constructors[constructor.name] = constructor
+            elaborator.registry.register_constructor(constructor)
 
 
 class _Chart:
@@ -403,9 +424,11 @@ class _Chart:
         value: Value,
         result: TypeExpr,
         empty: Computation,
-        node: Callable[[Value, Value, Value, Value], Computation],
+        node: Callable[..., Computation],
+        *,
+        constructors: tuple[ConstructorDecl, ConstructorDecl] | None = None,
     ) -> Case:
-        """Eliminate an empty chart or one item-weight-count entry.
+        """Eliminate an empty chart or an entry.
 
         Parameters
         ----------
@@ -415,20 +438,21 @@ class _Chart:
             The type the elimination produces.
         empty : Computation
             The body for the empty chart.
-        node : Callable[[Value, Value, Value, Value], Computation]
+        node
             The body for an entry, given its fields.
+        constructors
+            The list constructors when eliminating weighted items.
 
         Returns
         -------
         Case
             The elimination.
         """
-        fields = tuple(
-            self.s.local(field.name, field.type) for field in self.cons.fields
-        )
+        nil, cons = constructors or (self.nil, self.cons)
+        fields = tuple(self.s.local(field.name, field.type) for field in cons.fields)
         bodies = (
-            (self.nil, (), empty),
-            (self.cons, fields, node(*(Var(local=f) for f in fields))),
+            (nil, (), empty),
+            (cons, fields, node(*(Var(local=f) for f in fields))),
         )
         return Case(
             scrutinee=value,
@@ -864,6 +888,87 @@ class _Chart:
             ),
         )
 
+    def weighted_layout(
+        self,
+    ) -> tuple[TypeApplication, ConstructorDecl, ConstructorDecl]:
+        """Return the lexical query's weighted-item type and constructors."""
+        elaborator = self.c.elaborator
+        family = elaborator.families[self.s.name("WeightedItems")]
+        return (
+            TypeApplication(constructor=family.type_constructor, arguments=()),
+            elaborator.constructors[self.s.name("weighted_nil")],
+            elaborator.constructors[self.s.name("weighted_cons")],
+        )
+
+    def weighted_goals(self, chart: Value) -> Computation:
+        """Return the supported goal items with their aggregate weights."""
+        rows, nil, cons = self.weighted_layout()
+        c = self.c
+
+        def row(item: Value, weight: Value, _count: Value, tail: Value) -> Computation:
+            return c.bind(
+                "goals",
+                rows,
+                self.call("chart_weighted_goals", tail),
+                lambda rest: c.bind(
+                    "accept",
+                    BOOL,
+                    self.call("goal", item),
+                    lambda accept: c.bind(
+                        "covers",
+                        BOOL,
+                        self.covers(item),
+                        lambda covers: If(
+                            condition=c.primitive(
+                                "and",
+                                Var(local=accept),
+                                c.primitive(
+                                    "and",
+                                    Var(local=covers),
+                                    c.primitive("not", self.is_zero(weight)),
+                                ),
+                            ),
+                            then=Return(
+                                value=ConstructorValue(
+                                    constructor=cons.id,
+                                    static_arguments=(),
+                                    fields=(item, weight, Var(local=rest)),
+                                    result_type=rows,
+                                )
+                            ),
+                            otherwise=Return(value=Var(local=rest)),
+                        ),
+                    ),
+                ),
+            )
+
+        return self.case(
+            chart,
+            rows,
+            Return(
+                value=ConstructorValue(
+                    constructor=nil.id, static_arguments=(), fields=(), result_type=rows
+                )
+            ),
+            row,
+        )
+
+    def with_facts(self, chart: Value, facts: Value) -> Computation:
+        """Add each weighted fact as one occurrence, preserving duplicates."""
+        _, nil, cons = self.weighted_layout()
+        return self.case(
+            facts,
+            self.type,
+            Return(value=chart),
+            lambda item, weight, tail: self.c.bind(
+                "added",
+                self.type,
+                self.call("chart_add", chart, item, weight, self.integer(1)),
+                lambda added: self.call("chart_with_facts", Var(local=added), tail),
+            ),
+            constructors=(nil, cons),
+        )
+
     def axioms(
         self, position: Value, chart: Value, axioms: Value, weights: Value
     ) -> Computation:
@@ -943,7 +1048,9 @@ class _Chart:
 
         ``product`` is the product of the chosen premises' weights and
         ``count`` the product of their counts, the number of derivations
-        of the premise tuple.
+        of the premise tuple. Match each candidate against the prefix
+        before exploring another premise, so failed joins do not multiply
+        the number of combinations tried.
 
         Parameters
         ----------
@@ -970,23 +1077,24 @@ class _Chart:
             The round's chart with the rule's contributions added.
         """
         c, rule = self.c, self.s.rules[index]
-        if position < len(rule.premises):
-            return self.case(
-                cursor,
-                self.type,
-                Return(value=accumulated),
-                lambda item, weight, counted, tail: If(
-                    condition=self.is_zero(weight),
-                    then=self.call(
+
+        def choose(bindings: dict[str, Local]) -> Computation:
+            def candidate(
+                item: Value, weight: Value, counted: Value, tail: Value
+            ) -> Computation:
+                def advance(updated: Value) -> Computation:
+                    return self.call(
                         f"chart_rule{index}_{position}",
                         old,
                         tail,
-                        accumulated,
+                        updated,
                         product,
                         count,
                         *premises,
-                    ),
-                    otherwise=self.times(
+                    )
+
+                def matched_candidate(_: dict[str, Local]) -> Computation:
+                    return self.times(
                         product,
                         weight,
                         lambda extended: c.bind(
@@ -1002,19 +1110,33 @@ class _Chart:
                                 *premises,
                                 item,
                             ),
-                            lambda next_: self.call(
-                                f"chart_rule{index}_{position}",
-                                old,
-                                tail,
-                                Var(local=next_),
-                                product,
-                                count,
-                                *premises,
-                            ),
+                            lambda next_: advance(Var(local=next_)),
+                        ),
+                    )
+
+                return If(
+                    condition=self.is_zero(weight),
+                    then=advance(accumulated),
+                    otherwise=c.bind(
+                        "candidate",
+                        self.s.item,
+                        Return(value=item),
+                        lambda local: c.match(
+                            local,
+                            rule.premises[position],
+                            bindings,
+                            self.type,
+                            matched_candidate,
+                            "chart",
+                            index,
+                            position,
+                            "candidate",
+                            failed=lambda: advance(accumulated),
                         ),
                     ),
-                ),
-            )
+                )
+
+            return self.case(cursor, self.type, Return(value=accumulated), candidate)
 
         def matched(bindings: dict[str, Local]) -> Computation:
             """Add the conclusion of a matched premise tuple.
@@ -1090,7 +1212,11 @@ class _Chart:
                 The matches, innermost the conclusion.
             """
             if position_ == len(premises):
-                return matched(bindings)
+                return (
+                    matched(bindings)
+                    if position == len(rule.premises)
+                    else choose(bindings)
+                )
             return c.bind(
                 "premise",
                 self.s.item,
@@ -1110,7 +1236,9 @@ class _Chart:
 
         return match(0, {})
 
-    def step(self, old: Value, *inputs: Value) -> Computation:
+    def step(
+        self, old: Value, *inputs: Value, facts: Value | None = None
+    ) -> Computation:
         """Compute axioms plus the rule contributions from the old chart.
 
         Parameters
@@ -1157,6 +1285,16 @@ class _Chart:
                 lambda next_: rules(index + 1, Var(local=next_)),
             )
 
+        def seeded(chart: Local) -> Computation:
+            if facts is None:
+                return rules(0, Var(local=chart))
+            return self.c.bind(
+                "seeded",
+                self.type,
+                self.call("chart_with_facts", Var(local=chart), facts),
+                lambda all_axioms: rules(0, Var(local=all_axioms)),
+            )
+
         return self.c.bind(
             "cleared",
             self.type,
@@ -1165,11 +1303,13 @@ class _Chart:
                 "base",
                 self.type,
                 self.call(self.reader, self.integer(0), Var(local=cleared), *inputs),
-                lambda base: rules(0, Var(local=base)),
+                seeded,
             ),
         )
 
-    def derive(self, old: Value, round_: Value, *inputs: Value) -> Computation:
+    def derive(
+        self, old: Value, round_: Value, *inputs: Value, facts: Value | None = None
+    ) -> Computation:
         """Iterate until two rounds agree, and stop at the goal's weight.
 
         Equal counts stop the iteration with a certificate. Agreeing
@@ -1214,6 +1354,28 @@ class _Chart:
             Computation
                 The stop.
             """
+            if facts is not None:
+                handlers = self.s.handlers_cell[0]
+                assert handlers is not None
+                return c.bind(
+                    "residual",
+                    REAL,
+                    self.call("chart_residual", old, current),
+                    lambda residual: c.bind(
+                        "certified",
+                        self.s.carrier,
+                        c.settled(
+                            c.stop(
+                                self.zero(),
+                                c.certified(agree, settled),
+                                Var(local=residual),
+                            ),
+                            handlers,
+                        ),
+                        lambda _: self.call("chart_weighted_goals", current),
+                    ),
+                )
+
             return c.bind(
                 "goal",
                 self.s.carrier,
@@ -1269,7 +1431,9 @@ class _Chart:
         return c.bind(
             "current",
             self.type,
-            self.call("chart_step", old, *inputs),
+            self.call("chart_step", old, *inputs)
+            if facts is None
+            else self.call("chart_step_with_facts", old, *inputs, facts),
             lambda current: c.bind(
                 "agree",
                 BOOL,
@@ -1290,10 +1454,11 @@ class _Chart:
                                 Var(local=settled),
                             ),
                             otherwise=self.call(
-                                "derive",
+                                "derive" if facts is None else "derive_goals",
                                 Var(local=current),
                                 c.primitive("add_int", round_, self.integer(1)),
                                 *inputs,
+                                *((facts,) if facts is not None else ()),
                             ),
                         ),
                     ),
@@ -1348,6 +1513,97 @@ class _Chart:
         )
 
 
+def _indexed_goals(context: _Context) -> Callable[[Value, Value], Computation] | None:
+    """Build the indexed adapter only for ordinary Boolean rule presentations."""
+    system = context.system
+    presented = system.presentation_cell[0]
+    if (
+        not system.entries
+        or system.semiring.algebra != BOOLEAN.subject
+        or system.normalized_cell[0]
+        or presented is None
+        or not supports_boolean_chart(presented.presentation)
+        # The presentation represents embedded numerals, including binder
+        # levels, as symbols. The ordinary chart matches their Int values.
+        or any(form.kind == "numeral" for form in presented.forms.values())
+        or any(
+            option.key == "guard"
+            for rule in system.rules
+            for option in rule.presented.source.options
+        )
+    ):
+        return None
+    elaborator = context.elaborator
+    output, nil, cons = _Chart(context).weighted_layout()
+    words = tuple(entry.word for entry in system.entries)
+    terms = tuple(
+        context.ground(term)
+        for entry in system.entries
+        for term in (
+            (entry.category, entry.form)
+            if system.uses_forms_cell[0] and entry.form is not None
+            else (entry.category,)
+        )
+    )
+    term_type = tensor_type(system.item, (IndexLiteral(value=len(terms), sort=NAT),))
+    effect_name = system.name("BooleanChart")
+    effect_id = EffectId.derive(elaborator.source.module_name, "effect", effect_name)
+    operation = OperationDef(
+        id=OperationId.derive(effect_id, "operation", "query"),
+        name="query",
+        telescope=(IndexBinder(name="n", sort=NAT),),
+        arguments=(
+            ArgumentDef(
+                name="tokens",
+                type=tensor_type(STRING, (IndexVariable(name="n", sort=NAT),)),
+            ),
+            ArgumentDef(name="facts", type=output),
+            ArgumentDef(name="lexicon", type=term_type),
+        ),
+        result_type=output,
+    )
+    adapter = DeductionBooleanChart(
+        presentation=presented.presentation,
+        words=words,
+        start=system.start,
+        depth=system.depth_cell[0],
+        item_type=system.item,
+        item_constructors=tuple(
+            (label, declaration.id)
+            for label, declaration in system.constructors.items()
+        ),
+        empty=nil.id,
+        entry=cons.id,
+    )
+    instance, handler = _register_query_handler(
+        elaborator,
+        system.decl,
+        EffectRef(id=effect_id, name=effect_name),
+        operation,
+        system.name("boolean_chart_query"),
+        system.name("query_boolean_chart"),
+        adapter,
+    )
+    elaborator.registry.register_handler(handler)
+
+    def query(tokens: Value, facts: Value) -> Computation:
+        return Handle(
+            instance=instance.entry.instance,
+            handler=handler.id,
+            computation=context.request(
+                instance,
+                operation.name,
+                (context.extent,),
+                (tokens, facts, TensorValue(items=terms, result_type=term_type)),
+                output,
+                "goals",
+            ),
+            static_arguments=(),
+        )
+
+    return query
+
+
 def elaborate_chart(context: _Context) -> list[NamedComputation]:
     """Build and check the chart helpers, fixed point, and public entry.
 
@@ -1382,6 +1638,39 @@ def elaborate_chart(context: _Context) -> list[NamedComputation]:
         # weights: the round, the iteration and the entry, and the
         # lexicon's axioms.
         result = result[-4:] if chart.lexical else result[-3:]
+    elif chart.lexical:
+        result.extend(
+            (
+                chart.build("chart_with_facts", ("chart", "facts"), chart.with_facts),
+                chart.build("chart_weighted_goals", ("chart",), chart.weighted_goals),
+                chart.build(
+                    "chart_step_with_facts",
+                    ("old", "tokens", "facts"),
+                    lambda old, tokens, facts: chart.step(old, tokens, facts=facts),
+                ),
+                chart.build(
+                    "derive_goals",
+                    ("old", "round", "tokens", "facts"),
+                    lambda old, round_, tokens, facts: chart.derive(
+                        old, round_, tokens, facts=facts
+                    ),
+                ),
+                chart.build(
+                    "goals",
+                    ("tokens", "facts"),
+                    _indexed_goals(context)
+                    or (
+                        lambda tokens, facts: chart.call(
+                            "derive_goals",
+                            chart.empty(),
+                            chart.integer(1),
+                            tokens,
+                            facts,
+                        )
+                    ),
+                ),
+            )
+        )
     for index, rule in enumerate(context.system.rules):
         for position in range(len(rule.premises) + 1):
             result.append(

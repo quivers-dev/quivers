@@ -984,6 +984,82 @@ class DeductionBooleanOutcomes(QiecModel):
         )
 
 
+def supports_boolean_chart(presentation: RulePresentation) -> bool:
+    """Whether Boolean closure can use just its ground rules and input items.
+
+    Parameters
+    ----------
+    presentation
+        The checked rules and their attachments.
+
+    Returns
+    -------
+    bool
+        Whether every rule uses the unit weight and ordinary premises.
+    """
+    return not (
+        presentation.conditions
+        or presentation.equations
+        or any(
+            rule.weight is not None
+            or rule.side_condition is not None
+            or rule.values
+            or any(premise.hypotheses for premise in rule.premises)
+            for rule in presentation.rules
+        )
+    )
+
+
+class DeductionBooleanChart(QiecModel):
+    """The least Boolean support of a checked lexical chart and extra facts.
+
+    Parameters
+    ----------
+    presentation
+        The checked rule presentation of the chart.
+    words
+        The input word of each lexical entry, in term argument order.
+    start
+        The head of a goal or the atom of a goal span, when specified.
+    depth
+        The maximum constructor depth of a rule conclusion, when specified.
+    item_type
+        The nominal family of chart items.
+    item_constructors
+        Presentation symbols paired with their checked family constructors.
+    empty, entry
+        The empty and nonempty constructors of the Boolean item list.
+    """
+
+    presentation: object = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    words: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    start: str | None
+    depth: int | None
+    item_type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    item_constructors: tuple[tuple[str, ConstructorId], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    empty: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    entry: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["deduction-boolean-chart"] = "deduction-boolean-chart"
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Require a checked presentation of ordinary unit rules.
+
+        Raises
+        ------
+        ValueError
+            If the closure cannot use just ground rules and input items.
+        """
+        from quivers.qiec.rules import RulePresentation
+
+        if not isinstance(self.presentation, RulePresentation) or not (
+            supports_boolean_chart(self.presentation)
+        ):
+            raise ValueError("indexed Boolean charts require ordinary unit rules")
+
+
 class DeductionOutcomeGrouping(QiecModel):
     """Group a typed list of finite log masses by exact structural equality.
 
@@ -1025,6 +1101,7 @@ type ForeignSemantics = (
     | DeductionOutcomes
     | DeductionProofs
     | DeductionBooleanOutcomes
+    | DeductionBooleanChart
     | DeductionOutcomeGrouping
     | DeductionOutcomeLaw
 )
@@ -1032,6 +1109,7 @@ type ForeignSemantics = (
 
 
 __all__ = [
+    "DeductionBooleanChart",
     "DeductionBooleanOutcomes",
     "DeductionLinearGoal",
     "DeductionOutcomeGrouping",

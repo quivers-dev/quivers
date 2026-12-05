@@ -28,7 +28,7 @@ section 6 well defined.
 
 ## 2. Composition by origin
 
-Each declaration contributes atoms, binder constructors, and rules, each tagged by its *origin*,
+Each declaration contributes atoms, item constructors, binder constructors, and rules, each tagged by its *origin*,
 the declaration that introduces it: a deduction signature, a lexicon module, or the deduction
 itself. A deduction $G$ that extends signatures $S_1, \dots, S_n$ and takes lexicon modules
 $L_1, \dots, L_m$ denotes the [colimit](https://ncatlab.org/nlab/show/colimit) of the diagram of inclusions among its parts, where $S_i$
@@ -41,6 +41,10 @@ Names play no part in this identification. Two elements of different origins tha
 spelling are two atoms of the colimit, and the item family of $G$ names its constructors by
 spelling, so the colimit has no faithful item family; composition refuses it rather than renaming
 one of them. The refusal names both declarations. Rules are treated alike.
+
+An explicit item constructor fixes the arity and the types of its fields in
+the generated item family. Its declaration contributes even if every occurrence
+of the constructor is in a fact provided at run time.
 
 A lexicon module $L$ is typed against a signature $S$: every atom of every category of an entry
 of $L$ is an atom whose origin is $S$ or a signature $S$ includes. A deduction takes $L$ only if

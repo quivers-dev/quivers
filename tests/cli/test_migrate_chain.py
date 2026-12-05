@@ -993,6 +993,6 @@ def test_compiled_parsers_are_cached_per_architecture(
 def test_experiment_let_migration_preserves_released_source() -> None:
     from quivers.cli.migrations.v0_75_0_to_v0_76_0 import FEATURES
 
-    (feature,) = FEATURES
-    (probe,) = feature.probes
-    assert compose_migration("v0.75.0", "HEAD")(probe.source) == probe.source
+    for feature in FEATURES:
+        for probe in feature.probes:
+            assert compose_migration("v0.75.0", "HEAD")(probe.source) == probe.source

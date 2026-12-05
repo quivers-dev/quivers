@@ -2839,6 +2839,9 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
                 for atom in decl.atoms
             )
         )
+    for constructor in decl.item_constructors:
+        fields = " * ".join(constructor.slots)
+        lines.append(f"{pad1}constructor {constructor.name} : {fields} -> Item")
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))
     for category_set in decl.category_sets:
@@ -2963,6 +2966,9 @@ def _emit_deduction_signature(decl: DeductionSignatureDecl, indent: int) -> str:
     pad1 = _pad(indent + 1)
     if decl.atoms:
         lines.append(f"{pad1}atoms " + ", ".join(decl.atoms))
+    for constructor in decl.item_constructors:
+        fields = " * ".join(constructor.slots)
+        lines.append(f"{pad1}constructor {constructor.name} : {fields} -> Item")
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))
     if decl.extends:

@@ -343,3 +343,20 @@ experiment trial
         for _, token, text in QvrLexer().get_tokens_unprocessed(source)
         if text == "let"
     ] == [Keyword, Keyword]
+
+
+def test_deduction_constructor_uses_the_existing_constructor_keyword() -> None:
+    source = """deduction signature Facts
+    constructor silent : Int * Int -> Item
+"""
+    assert [
+        (span.text, span.token)
+        for span in tokenize(source)
+        if span.text in {"constructor", "silent", "Int", "Item"}
+    ] == [
+        ("constructor", "keyword"),
+        ("silent", "function"),
+        ("Int", "type"),
+        ("Int", "type"),
+        ("Item", "type"),
+    ]
