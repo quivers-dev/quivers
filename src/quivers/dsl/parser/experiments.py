@@ -19,15 +19,20 @@ from quivers.dsl.ast_nodes.experiments import (
     ExperimentHandler,
     ExperimentInfer,
     ExperimentLink,
-    ExperimentPreparation,
+    ExperimentBinding,
     ExperimentReference,
     ExperimentSweep,
     ExperimentValue,
 )
-from quivers.dsl.ast_nodes.qiec import QiecHandlerApplication
+from quivers.dsl.ast_nodes.qiec import QiecHandlerApplication, QiecReturnComputation
 from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser._registry import ParseError, _Tree
-from quivers.dsl.parser.qiec import _walk_static_arguments, _walk_value
+from quivers.dsl.parser.qiec import (
+    _walk_computation,
+    _walk_local,
+    _walk_static_arguments,
+    _walk_value,
+)
 from quivers.dsl.parser.testing import _docs
 
 EXPERIMENT_KIND = "experiment_decl"
@@ -209,7 +214,7 @@ def walk_experiment_decl(t: _Tree, vid: str) -> ExperimentDecl:
     data: list[ExperimentData] = []
     fixed: list[ExperimentValue] = []
     sweeps: list[ExperimentSweep] = []
-    preparation: list[ExperimentPreparation] = []
+    bindings: list[ExperimentBinding] = []
     tolerances: list[ExperimentValue] = []
     links: list[ExperimentLink] = []
     handlers: list[ExperimentHandler] = []
@@ -269,13 +274,19 @@ def walk_experiment_decl(t: _Tree, vid: str) -> ExperimentDecl:
                     col=clause_col,
                 )
             )
-        elif kind == "experiment_prepare":
-            preparation.append(
-                ExperimentPreparation(
-                    entry=_field_text(t, clause, "entry"),
-                    arguments=tuple(
-                        _raw(t, item) for item in t.fields(clause, "arguments")
-                    ),
+        elif kind == "experiment_let":
+            value = t.field(clause, "value")
+            rhs = (
+                QiecReturnComputation(
+                    value=_walk_value(t, value), line=clause_line, col=clause_col
+                )
+                if value is not None
+                else _walk_computation(t, _required_field(t, clause, "first"))
+            )
+            bindings.append(
+                ExperimentBinding(
+                    binder=_walk_local(t, _required_field(t, clause, "binder")),
+                    rhs=rhs,
                     line=clause_line,
                     col=clause_col,
                 )
@@ -325,7 +336,7 @@ def walk_experiment_decl(t: _Tree, vid: str) -> ExperimentDecl:
         data=tuple(data),
         fixed=tuple(fixed),
         sweeps=tuple(sweeps),
-        preparation=tuple(preparation),
+        bindings=tuple(bindings),
         reference=reference,
         tolerances=tuple(tolerances),
         links=tuple(links),

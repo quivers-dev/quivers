@@ -313,8 +313,8 @@ def _record(
                             "key": run.key,
                             "reused": run.reused,
                             "computation": stage.digest,
-                            "arguments": list(stage.source.arguments),
-                            "outputs": list(stage.fields),
+                            "arguments": list(stage.arguments),
+                            "outputs": [stage.source.binder.name],
                         }
                         for stage, run in zip(
                             plan.preparation, preparation, strict=True
@@ -486,7 +486,7 @@ def run_experiment(
         ended = datetime.now(UTC)
         log = [
             *(
-                f"prepare {run.key}: {'reused' if run.reused else 'computed'}"
+                f"let {run.key}: {'reused' if run.reused else 'computed'}"
                 for run in preparation
             ),
             *(

@@ -301,11 +301,7 @@ def test_prov_preserves_preparation_dependencies(tmp_path: Path) -> None:
         at(relationships, "_:preparation0_from_argument0", "prov:usedEntity")
         == f"{key}.data0"
     )
-    assert (
-        at(relationships, "_:preparation1_from_argument0", "prov:usedEntity")
-        == f"{key}.preparation0"
-    )
-    assert (
-        at(relationships, "_:preparation1_from_argument1", "prov:usedEntity")
-        == f"{key}.configuration"
-    )
+    assert {
+        at(relationships, f"_:preparation1_from_argument{i}", "prov:usedEntity")
+        for i in range(2)
+    } == {f"{key}.preparation0", f"{key}.configuration"}

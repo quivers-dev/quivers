@@ -126,10 +126,7 @@ def _node_kind_to_pygments_token(
     if kind == "string":
         return String
     if kind == "identifier":
-        if (
-            parent_kind in {"experiment_prepare", "experiment_program"}
-            and field_name == "entry"
-        ):
+        if parent_kind == "experiment_program" and field_name == "entry":
             return Name.Function
         # Context-sensitive tagging: identifiers inside type-like
         # productions colour as types; inside constructors as

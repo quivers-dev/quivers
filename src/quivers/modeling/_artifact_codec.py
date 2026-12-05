@@ -307,6 +307,7 @@ class _Codec:
             self.tensors[key] = value.detach().clone()
             return {"kind": "tensor", "key": key, "requires_grad": value.requires_grad}
         from quivers.qiec.evaluator import (
+            RuntimeClosure,
             RuntimeConstructor,
             RuntimeRecord,
             RuntimeVariant,
@@ -323,6 +324,17 @@ class _Codec:
                 "kind": "qiec_variant",
                 "label": value.label,
                 "payload": self.encode(value.payload),
+            }
+        if isinstance(value, RuntimeClosure):
+            from quivers.qiec.serialization import to_data
+
+            locals_ = tuple(sorted(value.environment, key=lambda local: local.name))
+            return {
+                "kind": "qiec_closure",
+                "code": to_data((value.function, value.group, locals_)),
+                "values": self.encode(
+                    tuple(value.environment[local] for local in locals_)
+                ),
             }
         if isinstance(value, RuntimeConstructor):
             from quivers.qiec.serialization import to_data
@@ -477,6 +489,29 @@ class _Codec:
             return float.fromhex(node["value"])
         if kind == "tensor":
             return self.tensors[node["key"]].requires_grad_(node["requires_grad"])
+        if kind == "qiec_closure":
+            from quivers.qiec.evaluator import RuntimeClosure
+            from quivers.qiec.serialization import from_data
+            from quivers.qiec.terms import Lambda, Local, RecursiveBinding
+
+            code = from_data(node["code"])
+            if not isinstance(code, tuple) or len(code) != 3:
+                raise ValueError("invalid QIEC closure code")
+            function, group, locals_ = code
+            if not (
+                isinstance(function, Lambda)
+                and isinstance(group, tuple)
+                and all(isinstance(item, RecursiveBinding) for item in group)
+                and isinstance(locals_, tuple)
+                and all(isinstance(local, Local) for local in locals_)
+            ):
+                raise ValueError("invalid QIEC closure code")
+            values = self.decode(node["values"], context)
+            return RuntimeClosure(
+                function=function,
+                group=group,
+                environment=dict(zip(locals_, values, strict=True)),
+            )
         if kind in ("qiec_record", "qiec_variant", "qiec_constructor"):
             from quivers.qiec.evaluator import (
                 RuntimeConstructor,

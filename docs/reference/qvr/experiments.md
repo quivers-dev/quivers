@@ -32,7 +32,8 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 | `program E` | the entry the experiment runs: a `program` or a `define` of the module, or `M.e` of an imported module `M` |
 | `data x <- "PATH"` | the parameter (or sample site) `x` takes the value of the file `PATH` |
 | `fix x = V` | `x` takes the literal value `V` |
-| `prepare E(x, ...)` | call the computation `E` and bind each field of its result by name |
+| `let x = V` | bind the value of an expression before running the entry |
+| `let x <- E(...)` | bind the result of a computation before running the entry |
 | `infer M(k = v, ...)` | the inference method `M` and its options |
 | `seed N` | the seed every draw of the run starts from |
 | `sweep x in [V1, ..., Vn]` | `x` ranges over the listed values; the experiment is one run per point |
@@ -44,7 +45,7 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 A value written in an experiment (`V`, an option, a tolerance) is a literal: a number, a string,
 `true`, `false`, or a list of them. A path is relative to the module's directory.
 
-The clause words `program`, `data`, `fix`, `prepare`, `infer`, `seed`, `sweep`, `reference`, and `tolerance`
+The clause words `program`, `data`, `fix`, `infer`, `seed`, `sweep`, `reference`, and `tolerance`
 are keywords only at the start of a clause, so `data`, `seed`, and the others remain ordinary names
 everywhere else:
 
@@ -73,19 +74,17 @@ numbers; a file with one column is that column's list. A program parameter of a 
 [named axes](finite-axes.md) is given its data by label, as `qvr run` gives it.
 [`register_reader`][quivers.experiments.data.register_reader] adds a reader for another suffix.
 
-## Preparation
+## Let bindings
 
-A `prepare` clause runs a computation before the experiment's entry. Its arguments name
-data, fixed values, sweep values, or fields returned by earlier preparation clauses.
-The computation has a closed empty effect row, takes no static parameters, and returns a
-closed record. The record's fields bind inputs of later clauses or parameters of the entry.
+An experiment's `let` bindings can read its `data`, `fix`, and `sweep` inputs and
+any earlier `let` bindings. Use `=` for a value expression and `<-` to bind the
+result of a computation. A binding that names a parameter of the entry must
+have that parameter's type. A computation in a binding must have an empty
+residual effect row.
 
 ```qvr
 define center(raw : Real) : {centered : Real} !{} =
     return {centered = raw - 4.0}
-
-define predictors(centered : Real, include_predictor : Bool) : {x : Real} !{} =
-    return {x = select(include_predictor, centered, 0.0)}
 
 export define predict(x : Real) : Real !{} =
     return x + 2.0
@@ -94,20 +93,17 @@ experiment compare
     program predict
     data raw <- "data/raw.json"
     sweep include_predictor in [true, false]
-    prepare center(raw)
-    prepare predictors(centered, include_predictor)
+    let inputs <- center(raw)
+    let x = select(include_predictor, inputs.centered, 0.0)
     infer sample
     seed 7
 ```
 
-Both points use the same `raw` value, so they share a cached result of `center`.
-Each point calls `predictors` with its own value of `include_predictor`. Changing the
-experiment's seed changes the runs and leaves these preparation results reusable.
-
-Preparation fields must have the types expected by their consumers. A field cannot
-overwrite a binding or remain unused. Arguments that name files are checked against
-the computation's parameter types when Quivers reads the pinned data. The experiment
-record gives the computation name and artifact key for each preparation clause.
+Both points read the same `raw` value, so they reuse the result of `center`.
+Each point evaluates the second binding with its own value of
+`include_predictor`. The run record identifies each binding's dependencies and
+cached artifact. A local can have a type annotation, as in
+`let x : Real = raw - 4.0`.
 
 ## Inference methods
 

@@ -990,7 +990,7 @@ def test_compiled_parsers_are_cached_per_architecture(
     assert len(built) == 2
 
 
-def test_prepare_remains_an_identifier_in_released_source() -> None:
+def test_experiment_let_migration_preserves_released_source() -> None:
     from quivers.cli.migrations.v0_75_0_to_v0_76_0 import FEATURES
 
     (feature,) = FEATURES

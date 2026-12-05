@@ -1636,7 +1636,7 @@ module.exports = grammar({
       $.experiment_infer,
       $.experiment_seed,
       $.experiment_sweep,
-      $.experiment_prepare,
+      $.experiment_let,
       $.experiment_reference,
       $.experiment_tolerance,
       $.experiment_handle,
@@ -1683,11 +1683,13 @@ module.exports = grammar({
       $._newline,
     ),
 
-    experiment_prepare: $ => seq(
-      'prepare',
-      field('entry', $.identifier),
-      parenthesizedList($, field('arguments', $.identifier)),
-      $._newline,
+    experiment_let: $ => seq(
+      'let',
+      field('binder', $.qiec_local_binding),
+      choice(
+        seq('=', field('value', $._qiec_value), $._newline),
+        seq('<-', field('first', $._qiec_inline_computation)),
+      ),
     ),
 
     experiment_reference: $ => seq(

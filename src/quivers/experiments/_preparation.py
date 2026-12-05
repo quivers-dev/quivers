@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+import json
 import pickle
 from collections.abc import Mapping
 from typing import cast
@@ -10,7 +11,11 @@ from typing import cast
 import didactic.api as dx
 import torch
 
-from quivers.dsl.ast_nodes.experiments import ExperimentPreparation
+from quivers.dsl.ast_nodes import Module, QiecCallComputation, QiecReturnComputation
+from quivers.dsl.ast_nodes.experiments import ExperimentBinding
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import QvrQiecSource, _Elaborator
+from quivers.dsl.row_inference import InferenceError, _Inference
 from quivers.experiments.errors import ExperimentError
 from quivers.incremental.fits import FitCacheError, value_digest
 from quivers.modeling._artifact_codec import _Codec
@@ -19,112 +24,270 @@ from quivers.qiec.axes import named_dimensions, tensor_axes
 from quivers.qiec.axis_data import ModuleDeclarations, align_value
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.content_hash import ModuleContent, tagged_digest
-from quivers.qiec.entries import HostValue, invoke_entry, json_value
+from quivers.qiec.checking import CheckContext, KernelError, infer_computation
+from quivers.qiec.effects import EMPTY_ROW
+from quivers.qiec.elimination import free_locals, nodes
+from quivers.qiec.entries import HostValue, aligned_arguments, json_value
+from quivers.qiec.identifiers import ComputationId
+from quivers.qiec.terms import Local
 from quivers.qiec.evaluator import RuntimeRecord
-from quivers.qiec.execution import ExecutionFailure
-from quivers.qiec.module import QiecModule
+from quivers.qiec.execution import ExecutionFailure, run_named
+from quivers.qiec.module import NamedComputation, QiecModule, validate_module
 from quivers.qiec.numbers import NumberDomain, machine_value
 from quivers.qiec.serialization import JsonValue
-from quivers.qiec.types import RecordType, TypeExpr, render_static
+from quivers.qiec.types import (
+    BOOL,
+    INT,
+    REAL,
+    STRING,
+    FunctionType,
+    RecordType,
+    TypeExpr,
+    product_type,
+    render_static,
+)
 
 PREPARATION_NAMESPACE = "experiment-preparation"
 
 
 class PlannedPreparation(dx.Model):
-    """One checked stage, with its declared outputs and content digest."""
+    """One checked experiment binding and the free inputs of its RHS."""
 
-    source: ExperimentPreparation
-    fields: tuple[str, ...]
+    source: ExperimentBinding
+    arguments: tuple[str, ...]
+    entry: str
     digest: str
 
 
-def _error(file: str, step: ExperimentPreparation, message: str) -> ExperimentError:
+def _error(file: str, step: ExperimentBinding, message: str) -> ExperimentError:
     return ExperimentError(
-        "experiment-prepare", message, file=file, line=step.line, column=step.col
+        "experiment-binding", message, file=file, line=step.line, column=step.col
     )
+
+
+def _literal_type(values: tuple[str, ...]) -> TypeExpr | None:
+    types = {type(json.loads(value)) for value in values}
+    if len(types) != 1:
+        return None
+    return {bool: BOOL, int: INT, float: REAL, str: STRING}.get(next(iter(types)))
+
+
+class _Bindings:
+    """Elaborate experiment expressions against the checked module."""
+
+    def __init__(self, source: Module, module: QiecModule, file: str) -> None:
+        self.lowerer = _Elaborator(
+            QvrQiecSource(
+                syntax=source,
+                module_name=module.module,
+                file_path=file,
+                distribution_families=module.distribution_families,
+            )
+        )
+        lowerer = self.lowerer
+        lowerer.registry = validate_module(module)
+        lowerer.index_sorts.update((item.name, item) for item in module.index_sorts)
+        lowerer.families.update((item.name, item) for item in module.families)
+        lowerer.constructors.update((item.name, item) for item in module.constructors)
+        lowerer.effects.update((item.ref.name, item) for item in module.effects)
+        lowerer.instances.update((item.name, item) for item in module.instances)
+        lowerer.handlers.update((item.name, item) for item in module.handlers)
+        lowerer.computation_signatures.update(
+            (item.name, lowerer.registry.computation(item.id))
+            for item in module.computations
+        )
+        self.file = file
+
+    def input_types(
+        self,
+        bindings: tuple[ExperimentBinding, ...],
+        inputs: set[str],
+        parameters: Mapping[str, TypeExpr],
+        literals: Mapping[str, tuple[str, ...]],
+        annotations: Mapping[str, TypeExpr],
+    ) -> dict[str, TypeExpr]:
+        """Find the types of external inputs from their uses and literal values."""
+        inference = _Inference()
+        initial = {
+            name: parameters.get(name) or inference.fresh("type") for name in inputs
+        }
+        env = dict(initial)
+        functions = {
+            name: FunctionType(
+                parameter=signature.parameters[0]
+                if len(signature.parameters) == 1
+                else product_type(*signature.parameters),
+                result=signature.result,
+                effects=EMPTY_ROW,
+            )
+            for name, signature in self.lowerer.computation_signatures.items()
+            if signature.parameters and not signature.telescope
+        }
+
+        def closed(t: TypeExpr) -> bool:
+            return not any(inference.is_meta(term) for term in nodes(t))
+
+        for step in bindings:
+            name = step.binder.name
+            wanted = (
+                annotations.get(name) or parameters.get(name) or inference.fresh("type")
+            )
+            rhs = step.rhs
+            snapshot = (
+                dict(inference.solution),
+                {key: set(value) for key, value in inference.lacks.items()},
+                list(inference.predicates),
+            )
+            try:
+                type_var = inference.fresh("type")
+                # The same inference pass handles values, and first-order
+                # computation signatures provide the argument constraints.
+                expressions = {
+                    **functions,
+                    "select": FunctionType(
+                        parameter=product_type(BOOL, type_var, type_var),
+                        result=type_var,
+                        effects=EMPTY_ROW,
+                    ),
+                    **env,
+                }
+                if isinstance(rhs, QiecReturnComputation):
+                    result = inference.infer(rhs.value, expressions)
+                    inference.unify(wanted, result, rhs)
+                elif isinstance(rhs, QiecCallComputation) and not rhs.static_arguments:
+                    signature = self.lowerer.computation_signatures.get(rhs.callee)
+                    if signature is not None and not signature.telescope:
+                        for argument, expected in zip(
+                            rhs.arguments, signature.parameters
+                        ):
+                            # A parameter describes the argument independently
+                            # of the result type.
+                            given = inference.infer(argument, expressions)
+                            inference.unify(expected, given, argument)
+                        inference.unify(wanted, signature.result, rhs)
+            except InferenceError:
+                # The ordinary lowerer checks the RHS with the closed types
+                # that its other uses establish.
+                inference.solution, inference.lacks, inference.predicates = snapshot
+            env[name] = wanted
+
+        known = {}
+        for name, type_ in initial.items():
+            inferred = inference.resolve(type_)
+            if closed(inferred):
+                known[name] = inferred
+                continue
+            literal = _literal_type(literals.get(name, ()))
+            if literal is not None:
+                known[name] = literal
+        return known
+
+    def lower(
+        self,
+        step: ExperimentBinding,
+        types: Mapping[str, TypeExpr],
+        expected: TypeExpr | None,
+        entry: str,
+    ) -> NamedComputation:
+        path = ("experiment", entry, "binding")
+        context = CheckContext(
+            locals=tuple(Local(name=name, type=type_) for name, type_ in types.items())
+        )
+        lowerer = self.lowerer
+        with lowerer._expect_result(expected):
+            body = lowerer._lower_computation(step.rhs, (), context, path)
+        actual = infer_computation(body, lowerer.registry, context)
+        if actual.effects != EMPTY_ROW:
+            raise _error(
+                self.file,
+                step,
+                "an experiment binding requires a closed empty effect row",
+            )
+        if expected is not None and actual.result != expected:
+            raise _error(
+                self.file,
+                step,
+                f"{step.binder.name} has type {render_static(actual.result)}, "
+                f"expected {render_static(expected)}",
+            )
+        return NamedComputation(
+            id=ComputationId.derive(
+                lowerer.source.module_name, "experiment-binding", entry
+            ),
+            name=entry,
+            telescope=(),
+            parameters=free_locals(body),
+            body=body,
+            type=actual,
+            origin=lowerer._origin(step, path, "computation"),
+        )
 
 
 def plan_preparation(
     module: QiecModule,
+    syntax: Module,
     file: str,
-    preparation: tuple[ExperimentPreparation, ...],
+    preparation: tuple[ExperimentBinding, ...],
     inputs: set[str],
     parameters: Mapping[str, TypeExpr],
-) -> tuple[PlannedPreparation, ...]:
-    """Check the flow of named values through pure record-producing stages."""
+    literals: Mapping[str, tuple[str, ...]],
+) -> tuple[QiecModule, tuple[PlannedPreparation, ...]]:
+    """Check each RHS as an ordinary pure QIEC fragment with its exact inputs."""
     if not preparation:
-        return ()
-    computations = {item.name: item for item in module.computations}
-    programs = {entry.computation for entry in module.entries}
-    content = ModuleContent(module)
-    bindings: dict[str, TypeExpr | None] = {
-        name: parameters.get(name) for name in inputs
-    }
-    stages = []
-    produced: dict[str, ExperimentPreparation] = {}
-    used = set(parameters)
+        return module, ()
+    checker = _Bindings(syntax, module, file)
+    annotations = {}
+    produced = set(inputs)
     for step in preparation:
-        computation = computations.get(step.entry)
-        if computation is None or computation.id in programs:
-            raise _error(file, step, f"{step.entry} must name a define computation")
-        effects = computation.type.effects
-        if computation.telescope or effects.entries or effects.tail is not None:
+        name = step.binder.name
+        if name in produced:
+            raise _error(file, step, f"experiment binding {name!r} is already defined")
+        produced.add(name)
+        if step.binder.type_expr is not None:
+            annotations[name] = checker.lowerer._lower_type(step.binder.type_expr, ())
+    types = checker.input_types(preparation, inputs, parameters, literals, annotations)
+    used = set(parameters)
+    occupied = {item.name for item in module.computations}
+    computations = []
+    for index, step in enumerate(preparation):
+        name = step.binder.name
+        entry = f"__experiment_bind_{index}"
+        while entry in occupied:
+            entry += "_"
+        occupied.add(entry)
+        try:
+            computation = checker.lower(
+                step, types, annotations.get(name) or parameters.get(name), entry
+            )
+        except QiecDiagnosticError as error:
+            raise _error(file, step, error.message) from error
+        except (KernelError, dx.ValidationError) as error:
+            raise _error(file, step, str(error)) from error
+        target = parameters.get(name)
+        if target is not None and computation.type.result != target:
             raise _error(
-                file,
-                step,
-                f"{step.entry} must have no static parameters and a closed empty effect row",
+                file, step, f"the program expects {name} : {render_static(target)}"
             )
-        result = computation.type.result
-        if not isinstance(result, RecordType) or not result.row.closed:
-            raise _error(file, step, f"{step.entry} must return a closed record")
-        if len(step.arguments) != len(computation.parameters):
+        types[name] = computation.type.result
+        used.update(item.name for item in computation.parameters)
+        computations.append(computation)
+
+    for step in preparation:
+        if step.binder.name not in used:
             raise _error(
-                file,
-                step,
-                f"{step.entry} takes {len(computation.parameters)} preparation arguments",
+                file, step, f"experiment binding {step.binder.name!r} is unused"
             )
-        for name, parameter in zip(step.arguments, computation.parameters, strict=True):
-            if name not in bindings:
-                raise _error(file, step, f"preparation input {name!r} is unavailable")
-            previous = bindings[name]
-            if previous is not None and previous != parameter.type:
-                raise _error(
-                    file,
-                    step,
-                    f"{name} has type {render_static(previous)}; "
-                    f"{step.entry} expects {render_static(parameter.type)}",
-                )
-            bindings[name] = parameter.type
-            used.add(name)
-        fields = []
-        for field in result.row.fields:
-            name = field.label
-            if name in bindings:
-                raise _error(
-                    file, step, f"preparation would overwrite the binding {name!r}"
-                )
-            expected = parameters.get(name)
-            if expected is not None and expected != field.type:
-                raise _error(
-                    file,
-                    step,
-                    f"prepared {name} has type {render_static(field.type)}; "
-                    f"the program expects {render_static(expected)}",
-                )
-            bindings[name] = field.type
-            produced[name] = step
-            fields.append(name)
-        stages.append(
-            PlannedPreparation(
-                source=step,
-                fields=tuple(fields),
-                digest=content.hashes.declaration("computation", step.entry).hash,
-            )
+    module = module.with_(computations=(*module.computations, *computations))
+    content = ModuleContent(module)
+    return module, tuple(
+        PlannedPreparation(
+            source=step,
+            arguments=tuple(item.name for item in computation.parameters),
+            entry=computation.name,
+            digest=content.hashes.declaration("computation", computation.name).hash,
         )
-    for name, step in produced.items():
-        if name not in used:
-            raise _error(file, step, f"prepared field {name!r} is unused")
-    return tuple(stages)
+        for step, computation in zip(preparation, computations, strict=True)
+    )
 
 
 def _record_argument(
@@ -178,17 +341,17 @@ def _prepared_argument(
     }
 
 
-def _pack(record: RuntimeRecord) -> bytes:
+def _pack(value: object) -> bytes:
     codec = _Codec()
-    encoded = codec.encode(record)
+    encoded = codec.encode(value)
     buffer = BytesIO()
     torch.save((encoded, codec.tensors), buffer)
     return buffer.getvalue()
 
 
-def _unpack(data: bytes) -> RuntimeRecord:
+def _unpack(data: bytes) -> object:
     encoded, tensors = torch.load(BytesIO(data), map_location="cpu", weights_only=True)
-    return cast(RuntimeRecord, _Codec(tensors=tensors).decode(encoded))
+    return _Codec(tensors=tensors).decode(encoded)
 
 
 class PreparationRun(dx.Model):
@@ -216,21 +379,22 @@ def prepare_values(
     runs = []
     for stage in stages:
         step = stage.source
-        computation = computations[step.entry]
+        name = step.binder.name
+        computation = computations[stage.entry]
         try:
             arguments = tuple(
-                _record_argument(values[name], parameter.type, declarations, name)
-                for name, parameter in zip(
-                    step.arguments, computation.parameters, strict=True
+                _record_argument(
+                    values[parameter.name], parameter.type, declarations, parameter.name
                 )
+                for parameter in computation.parameters
             )
             key = tagged_digest(
-                "experiment-preparation",
+                "experiment-let/v1",
                 [
                     engine,
                     stage.digest,
                     [value_digest(argument) for argument in arguments],
-                    [identities.get(name) for name in step.arguments],
+                    [identities.get(dependency) for dependency in stage.arguments],
                 ],
             )
         except (FitCacheError, ValueError) as error:
@@ -238,31 +402,15 @@ def prepare_values(
         cached = artifacts.get(PREPARATION_NAMESPACE, key)
         if cached is None:
             try:
-                result = invoke_entry(module, step.entry, arguments)
-                record = result.value
-                if (
-                    not isinstance(record, RuntimeRecord)
-                    or record.labels != stage.fields
-                ):
-                    raise ValueError(
-                        "the result disagrees with the checked record fields"
-                    )
-                payload = _pack(record)
+                aligned = aligned_arguments(module, stage.entry, arguments)
+                value = run_named(module, stage.entry, aligned).value
+                payload = _pack(value)
             except (ExecutionFailure, TypeError, ValueError) as error:
                 raise _error(file, step, str(error)) from error
-            artifacts.put(
-                PREPARATION_NAMESPACE, key, payload, label=f"prepare {step.entry}"
-            )
+            artifacts.put(PREPARATION_NAMESPACE, key, payload, label=f"let {name}")
         else:
             try:
-                record = _unpack(cached)
-                if (
-                    not isinstance(record, RuntimeRecord)
-                    or record.labels != stage.fields
-                ):
-                    raise ValueError(
-                        "the artifact disagrees with the checked record fields"
-                    )
+                value = _unpack(cached)
             except (
                 EOFError,
                 KeyError,
@@ -274,14 +422,9 @@ def prepare_values(
                 raise StoreError(
                     f"invalid preparation artifact {key}: {error}"
                 ) from error
-        result_type = computation.type.result
-        assert isinstance(result_type, RecordType)
-        for field, value in zip(result_type.row.fields, record.values, strict=True):
-            values[field.label] = _prepared_argument(
-                cast(HostValue, value), field.type, declarations
-            )
-            identities[field.label] = key
-        runs.append(
-            PreparationRun(entry=step.entry, key=key, reused=cached is not None)
+        values[name] = _prepared_argument(
+            cast(HostValue, value), computation.type.result, declarations
         )
+        identities[name] = key
+        runs.append(PreparationRun(entry=name, key=key, reused=cached is not None))
     return values, runs

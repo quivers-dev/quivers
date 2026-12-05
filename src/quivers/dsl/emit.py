@@ -442,8 +442,16 @@ def _emit_experiment(experiment: ExperimentDecl) -> str:
     for sweep in experiment.sweeps:
         values = ", ".join(_emit_experiment_value(value) for value in sweep.values)
         lines.append(f"{pad}sweep {sweep.name} in [{values}]")
-    for step in experiment.preparation:
-        lines.append(f"{pad}prepare {step.entry}({', '.join(step.arguments)})")
+    for binding in experiment.bindings:
+        binder = binding.binder.name
+        if binding.binder.type_expr is not None:
+            binder += f" : {_emit_qiec_type(binding.binder.type_expr)}"
+        if isinstance(binding.rhs, QiecReturnComputation):
+            lines.append(f"{pad}let {binder} = {_emit_qiec_value(binding.rhs.value)}")
+        else:
+            lines.append(
+                f"{pad}let {binder} <- {_emit_qiec_inline_computation(binding.rhs)}"
+            )
     if experiment.reference is not None:
         pin = (
             ""

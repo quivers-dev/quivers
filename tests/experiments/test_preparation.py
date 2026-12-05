@@ -11,11 +11,8 @@ from quivers.experiments import ExperimentError, plan_experiment, run_experiment
 from tests.experiments._support import at, store_of
 
 
-SOURCE = """define measure(raw : Real) : {weight : Real} !{} =
-    return {weight = raw * 2.0}
-
-define inputs(weight : Real, include_weight : Bool) : {predictor : Real} !{} =
-    return {predictor = select(include_weight, weight, 0.0)}
+SOURCE = """define inputs(weight : Real, include_weight : Bool) : Real !{} =
+    return select(include_weight, weight, 0.0)
 
 export define estimate(predictor : Real) : Real !{} =
     return predictor + 1.0
@@ -24,8 +21,8 @@ experiment compare
     program estimate
     data raw <- "source.json"
     sweep include_weight in [true, false]
-    prepare measure(raw)
-    prepare inputs(weight, include_weight)
+    let weight = raw * 2.0
+    let predictor <- inputs(weight, include_weight)
     infer sample
     seed 1
 """
@@ -87,31 +84,26 @@ def test_a_changed_input_pin_and_preparation_change_the_run_identity(
             SOURCE.replace(
                 "estimate(predictor : Real)", "estimate(predictor : Bool)"
             ).replace("return predictor + 1.0", "return select(predictor, 1.0, 0.0)"),
-            "the program expects Bool",
+            "predictor has type Real, expected Bool",
+        ),
+        (
+            SOURCE.replace("inputs(weight, include_weight)", "inputs(weight, missing)"),
+            "missing",
+        ),
+        (
+            SOURCE.replace("inputs(weight, include_weight)", "inputs(weight)"),
+            "declaration takes 2",
+        ),
+        (
+            SOURCE.replace("let weight = raw * 2.0", "let raw = raw * 2.0"),
+            "binding 'raw' is already defined",
         ),
         (
             SOURCE.replace(
-                "prepare inputs(weight, include_weight)", "prepare inputs(raw, missing)"
+                "let predictor <- inputs(weight, include_weight)",
+                "let unused = weight\n    let predictor <- inputs(weight, include_weight)",
             ),
-            "input 'missing' is unavailable",
-        ),
-        (
-            SOURCE.replace(
-                "prepare inputs(weight, include_weight)", "prepare inputs(weight)"
-            ),
-            "takes 2 preparation arguments",
-        ),
-        (
-            SOURCE.replace("data raw <-", "data predictor <-").replace(
-                "prepare measure(raw)", "prepare measure(predictor)"
-            ),
-            "would overwrite the binding 'predictor'",
-        ),
-        (
-            SOURCE.replace(
-                "prepare inputs(weight, include_weight)", "prepare estimate(weight)"
-            ),
-            "must return a closed record",
+            "binding 'unused' is unused",
         ),
     ],
 )
@@ -120,17 +112,19 @@ def test_preparation_binding_refusals(
 ) -> None:
     with pytest.raises(ExperimentError, match=diagnostic) as refusal:
         plan_experiment(_write(tmp_path, source))
-    assert refusal.value.code == "experiment-prepare"
+    assert refusal.value.code == "experiment-binding"
     assert refusal.value.line > 0
 
 
 def test_preparation_round_trips() -> None:
     parsed = parse(SOURCE)
-    actual = parse(module_to_source(parsed)).experiments[0].preparation
-    assert [(step.entry, step.arguments) for step in actual] == [
-        ("measure", ("raw",)),
-        ("inputs", ("weight", "include_weight")),
+    actual = parse(module_to_source(parsed)).experiments[0].bindings
+    expected = parsed.experiments[0].bindings
+    assert [(step.binder.name, step.rhs.kind) for step in actual] == [
+        ("weight", "qiec_return_computation"),
+        ("predictor", "qiec_call_computation"),
     ]
+    assert len(actual) == len(expected)
 
 
 def test_cached_stage_preserves_nominal_values_records_and_tensor_axes(
@@ -156,8 +150,9 @@ experiment compare
     program estimate
     data raw <- "source.json"
     sweep enabled in [true, false]
-    prepare package(raw)
-    prepare measure(box, weights, enabled)
+    let package_data <- package(raw)
+    let measured <- measure(package_data.box, package_data.weights, enabled)
+    let result = measured.result
     infer sample
     seed 1
 """
@@ -187,13 +182,12 @@ export define finish(items : Real[Second]) : Real !{} =
 experiment compare
     program finish
     fix x = 1.0
-    prepare stage(x)
+    let bundle <- stage(x)
+    let items = bundle.items
     infer sample
     seed 1
 """
-    with pytest.raises(
-        ExperimentError, match=r"prepared items has type.*First.*Second"
-    ):
+    with pytest.raises(ExperimentError, match=r"items has type.*First.*Second"):
         plan_experiment(_write(tmp_path, source))
 
 
@@ -215,7 +209,8 @@ export program regression : Obs -> Obs
 experiment prepared
     program regression
     data raw <- "source.json"
-    prepare center(raw)
+    let centered <- center(raw)
+    let y = centered.y
     infer nuts(warmup = 20, draws = 20, chains = 2)
     seed 5
 
@@ -254,7 +249,8 @@ export define estimate(x : Real) : Real !{} =
 experiment compare
     program estimate
     data raw <- "source.json"
-    prepare D.scale(raw)
+    let scaled <- D.scale(raw)
+    let x = scaled.x
     infer sample
     seed 1
 """,
@@ -280,7 +276,8 @@ export define estimate(x : Real) : Real !{} =
 
 experiment trial
     program estimate
-    prepare load_value()
+    let loaded <- load_value()
+    let x = loaded.x
     infer sample
     seed 1
 """,
@@ -295,7 +292,7 @@ def test_malformed_data_is_reported_at_its_binding(tmp_path: Path) -> None:
     with pytest.raises(ExperimentError, match="cannot bind 'raw'.*null") as rejected:
         run_experiment(plan_experiment(file), store=store_of(tmp_path))
     assert rejected.value.code == "experiment-data-read"
-    assert rejected.value.line == 12
+    assert rejected.value.line == 9
 
 
 def test_cli_runs_and_rechecks_a_locked_preparation(
@@ -323,3 +320,37 @@ def test_cli_runs_and_rechecks_a_locked_preparation(
     (tmp_path / "source.json").write_text("6.0")
     assert main(command) == 1
     assert "error[experiment-data-pin]" in capsys.readouterr().err
+
+
+def test_pure_lambda_binding_keeps_captures_when_reused(tmp_path: Path) -> None:
+    source = """export define answer(result : Real) : Real !{} =
+    return result
+
+experiment compare
+    program answer
+    fix offset = 3.0
+    sweep x in [1.0, 2.0]
+    let adjust = value -> value + offset
+    let result <- adjust(x)
+    infer sample
+    seed 0
+"""
+    file = _write(tmp_path, source)
+    first, second = run_experiment(plan_experiment(file), store=store_of(tmp_path))
+    assert at(first.record, "outputs", "result", "value") == 4.0
+    assert at(second.record, "outputs", "result", "value") == 5.0
+    assert at(second.record, "inputs", "preparation", 0, "reused") is True
+
+
+def test_locked_let_hash_does_not_need_data_bytes(tmp_path: Path) -> None:
+    from quivers.experiments.plan import lock_experiment
+
+    file = _write(tmp_path)
+    lock_experiment(file, "compare")
+    (tmp_path / "source.json").unlink()
+    plan = plan_experiment(file, locked=True)
+    assert len(plan.points) == 2
+    assert [stage.arguments for stage in plan.preparation] == [
+        ("raw",),
+        ("include_weight", "weight"),
+    ]

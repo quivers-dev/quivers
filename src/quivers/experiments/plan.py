@@ -896,7 +896,7 @@ def plan_experiment(
         *((item.name, item.line, item.col) for item in experiment.sweeps),
     )
     parameter_types = {}
-    if experiment.preparation:
+    if experiment.bindings:
         if point.kind == "program":
             parameters = next(
                 entry for entry in module.entries if entry.name == entry_name
@@ -910,15 +910,20 @@ def plan_experiment(
         parameter_types = {
             parameter.name: parameter.type for parameter in parameters.parameters
         }
-    stages = plan_preparation(
+    module, stages = plan_preparation(
         module,
+        flat.module,
         file,
-        experiment.preparation,
+        experiment.bindings,
         {item_name for item_name, _, _ in initial},
         parameter_types,
+        {
+            **{item.name: (item.value,) for item in experiment.fixed},
+            **{item.name: item.values for item in experiment.sweeps},
+        },
     )
-    preparation_inputs = {name for stage in stages for name in stage.source.arguments}
-    prepared_fields = {name for stage in stages for name in stage.fields}
+    preparation_inputs = {name for stage in stages for name in stage.arguments}
+    prepared_fields = {stage.source.binder.name for stage in stages}
     named: dict[str, tuple[int, int]] = {}
     for item_name, line, column in initial:
         if item_name not in accepted and item_name not in preparation_inputs:
@@ -1000,7 +1005,10 @@ def plan_experiment(
             "experiment-prepared-entry",
             [
                 entry_hash,
-                [[stage.digest, list(stage.source.arguments)] for stage in stages],
+                [
+                    [stage.source.binder.name, stage.digest, list(stage.arguments)]
+                    for stage in stages
+                ],
             ],
         )
         if stages

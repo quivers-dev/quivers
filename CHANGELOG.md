@@ -6,7 +6,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Added
 
-- **Experiment preparation.** A `prepare` clause binds the fields of a checked computation's result to experiment inputs. Sweep points reuse preparation artifacts when their dependencies agree.
+- **Experiment let bindings.** Use `let x = EXPR` for a value or `let x <- CALL` for a computation with an empty effect row. Sweep points reuse each binding when its inputs agree.
 - **Layers snapshots.** The optional Lairs adapter validates records from a pinned repository revision or a portable snapshot against a versioned lexicon tree.
 
 ### Fixed

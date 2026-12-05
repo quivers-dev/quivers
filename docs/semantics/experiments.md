@@ -101,23 +101,23 @@ gives values to; each run is a `CreateAction` whose instrument is the workflow, 
 the data files and values it used, and whose results are its record and its PROV account; and the
 crate conforms to the Process Run Crate, Workflow Run Crate, and Workflow RO-Crate profiles.
 
-## Preparation
+## Let bindings
 
-Preparation clauses run in declaration order at each sweep point. A clause calls a
-closed computation with empty residual effects and binds the fields of its result.
-The record row is closed, and each label is fresh among the point's inputs and any
-fields already bound. The checker compares each known input type with the type of
-the corresponding parameter. Reading a pinned file and checking its value against
-the parameter type take place before the call.
+At each sweep point, a `let` extends the environment of data, fixed values,
+sweep values, and earlier bindings. It introduces a fresh name. Its checked
+right-hand side has an empty residual effect row. A binding for an entry
+parameter must have the type of that parameter.
 
-A preparation artifact is identified by the engine, the checked computation's
-content hash, the values it receives, and their provenance. A file contributes its
-reader and content pin. A field produced by another clause contributes that clause's
-artifact key. Thus a sweep value can change without invalidating a clause that
-doesn't read it or depend on another clause that does. The point hash includes the
-stages' computation hashes and the flow of names through their inputs and outputs.
-The run record stores each stage's artifact key and the names it reads and binds. The
-provenance export relates the artifact to those inputs and to the point that uses it.
+The runner caches each right-hand side by its checked content, the engine, and
+the values and provenance of its free locals. A file contributes its reader and
+content pin. An earlier binding contributes its artifact key. Changing a sweep
+value leaves bindings that have no dependency on it reusable. Changing the
+experiment's seed leaves pure bindings reusable.
+
+The point hash includes these computations and the binding flow. Each run
+record stores the artifact key and dependencies of every binding. The
+provenance export relates the artifact to those dependencies and to the point
+that uses it.
 
 ## Reference checks
 

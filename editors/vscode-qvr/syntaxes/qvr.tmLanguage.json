@@ -972,7 +972,7 @@
           }
         },
         {
-          "match": "^\\s+(program|data|fix|prepare|infer|seed|sweep|reference|tolerance)\\b(?=\\s+\\S)",
+          "match": "^\\s+(program|data|fix|infer|seed|sweep|reference|tolerance)\\b(?=\\s+\\S)",
           "captures": {
             "1": {
               "name": "keyword.other.experiment.qvr"

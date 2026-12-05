@@ -411,6 +411,33 @@ def test_real_textual_app_executes_qiec_run_end_to_end(tmp_path: Path) -> None:
     asyncio.run(exercise())
 
 
+def test_real_textual_app_highlights_both_experiment_let_forms() -> None:
+    from textual.widgets import TextArea
+
+    from quivers.cli.repl_tui import _build_tui_app
+
+    source = """experiment trial
+    program echo
+    let wrapped <- make_input(2.0)
+    let x = wrapped.x
+    infer sample
+    seed 1
+"""
+
+    async def exercise() -> None:
+        app = _build_tui_app(ReplSession())
+        async with app.run_test(size=(120, 40)) as pilot:  # type: ignore[attr-defined]
+            editor = app.query_one("#input", TextArea)  # type: ignore[attr-defined]
+            editor.text = source
+            await pilot.pause()
+            assert editor.language == "qvr"
+            for row, binder in ((2, "wrapped"), (3, "x")):
+                assert (4, 7, "keyword") in editor._highlights[row]  # noqa: SLF001
+                assert (8, 8 + len(binder), "variable") in editor._highlights[row]  # noqa: SLF001
+
+    asyncio.run(exercise())
+
+
 def test_real_textual_app_exposes_reindexed_ccg_bindings() -> None:
     from textual.widgets import TextArea, Tree
 

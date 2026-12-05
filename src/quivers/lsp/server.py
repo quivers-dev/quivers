@@ -555,7 +555,13 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         doc = docs.get(params.text_document.uri)
         if doc is None:
             return []
-        return _statement_symbols(doc, doc.module.statements)
+        return sorted(
+            [
+                *_statement_symbols(doc, doc.module.statements),
+                *_experiment_symbols(doc),
+            ],
+            key=lambda symbol: (symbol.range.start.line, symbol.range.start.character),
+        )
 
     # ----- completion ---------------------------------------------------
 
@@ -974,7 +980,7 @@ def _format_document(doc: DocumentState) -> list[lsp.TextEdit] | None:
     could erase the evidence for the diagnostic, so the formatter declines it.
     """
 
-    if not doc.module.statements:
+    if not (doc.module.statements or doc.module.tests or doc.module.experiments):
         return None
     if any(
         diagnostic.severity == "error"
@@ -1428,7 +1434,11 @@ def _decl_line_span(doc: DocumentState, decl: object) -> tuple[int, int] | None:
     if start_line - 1 >= len(lines):
         return None
     end_line = len(lines) + 1
-    candidates: list[object] = list(doc.module.statements)
+    candidates: list[object] = [
+        *doc.module.statements,
+        *doc.module.tests,
+        *doc.module.experiments,
+    ]
     binding = next(
         (item for item in qiec_bindings(doc.module) if item.declaration == decl),
         None,
@@ -1519,6 +1529,36 @@ def _statement_symbols(
                 )
             )
     return out
+
+
+def _experiment_symbols(doc: DocumentState) -> list[lsp.DocumentSymbol]:
+    """Place an experiment and its let clauses in the document outline."""
+    symbols = []
+    for experiment in doc.module.experiments:
+        line, col = _name_position(doc, experiment, experiment.name)
+        start = _wire_position(doc.source, line, col)
+        end = _wire_position(doc.source, line, col + len(experiment.name))
+        name_range = lsp.Range(start=start, end=end)
+        symbol = lsp.DocumentSymbol(
+            name=experiment.name,
+            kind=lsp.SymbolKind.Function,
+            detail="experiment",
+            range=name_range,
+            selection_range=name_range,
+        )
+        symbol.children = [
+            _symbol_at(
+                doc,
+                binding.binder.name,
+                binding.binder.line - 1,
+                binding.binder.col,
+                lsp.SymbolKind.Variable,
+                "let",
+            )
+            for binding in experiment.bindings
+        ] or None
+        symbols.append(symbol)
+    return symbols
 
 
 def _statement_symbol_children(

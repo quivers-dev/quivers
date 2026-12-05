@@ -319,9 +319,9 @@ def test_operator_classification() -> None:
     assert "->" in operators
 
 
-def test_prepare_is_highlighted_only_at_the_experiment_clause_head() -> None:
-    source = """define prepare(raw : Real) : {x : Real} !{} =
-    return {x = raw}
+def test_experiment_let_and_callee_use_ordinary_highlighting() -> None:
+    source = """define prepare(raw : Real) : Real !{} =
+    return raw
 
 export define value(x : Real) : Real !{} =
     return x
@@ -329,17 +329,17 @@ export define value(x : Real) : Real !{} =
 experiment trial
     program value
     fix raw = 2.0
-    prepare prepare(raw)
+    let first <- prepare(raw)
+    let x = first
     infer sample
     seed 1
 """
-    assert [span.token for span in tokenize(source) if span.text == "prepare"] == [
-        "function",
+    assert [span.token for span in tokenize(source) if span.text == "let"] == [
         "keyword",
-        "function",
+        "keyword",
     ]
     assert [
         token
         for _, token, text in QvrLexer().get_tokens_unprocessed(source)
-        if text == "prepare"
-    ] == [Name.Function, Keyword, Name.Function]
+        if text == "let"
+    ] == [Keyword, Keyword]
