@@ -40,6 +40,10 @@ by the type:
 | `{a : A, b : B}` | records, fields in label order, the first label varying slowest |
 | `<a : A, b : B>` | the labels in order, each with its payload's elements |
 
+For a [local finite arrow](probabilistic-programs.md#local-finite-arrow-composition),
+domain and codomain come from the binding or an explicit annotation. An unordered
+pair of named tensor axes does not determine those roles.
+
 A tensor over a finite type is a different type from one over `Fin n` of the same size, and from
 one over another type of that size, so `Real[World]` is never passed where `Real[Fin 4]` is
 expected. `Fin n` is written only as an axis; the positions it ranges over are `Int` values.

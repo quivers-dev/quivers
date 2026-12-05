@@ -551,6 +551,10 @@ program p : Out -> Out
     return mu
 ```
 
+In a program, `let combined = f >> g` can also compose tables with named finite
+endpoints. See [local finite-arrow composition](../reference/qvr/probabilistic-programs.md#local-finite-arrow-composition)
+for how a draw or a type annotation determines the endpoints.
+
 ### Checked primitive reference
 
 The primitives below are those of the checked core, and the compiler resolves each

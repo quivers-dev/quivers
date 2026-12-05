@@ -124,6 +124,11 @@ class CompositionDecl(Statement):
     col: int = 0
     kind: Literal["composition_decl"] = "composition_decl"
 
+    @property
+    def registry_name(self) -> str:
+        """The built-in name, without the prefix added by module flattening."""
+        return self.name.rsplit(":", 1)[-1].lower()
+
 
 # ---------------------------------------------------------------------------
 # category

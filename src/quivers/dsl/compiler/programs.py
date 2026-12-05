@@ -155,6 +155,7 @@ from quivers.dsl.ast_nodes import (
     PlateDrawStep,
     ProgramDecl,
     ProgramStep,
+    QiecAnnotatedValue,
     QiecIndexBinder,
     QiecTypeName,
     QiecValueParameter,
@@ -805,8 +806,10 @@ def _calls_a_computation(
     return visit(steps)
 
 
-def _reads_finite_axes(decl: ProgramDecl) -> bool:
-    """Whether a program tabulates, reduces, or reads data over finite types.
+def _uses_checked_tensors(
+    decl: ProgramDecl, *, has_finite_arrow_type: Callable[[], bool]
+) -> bool:
+    """Whether a program uses finite axes or finite arrow values.
 
     Such a program runs as its checked computation, where elements of
     finite types select axes and labeled data is aligned to them.
@@ -815,12 +818,14 @@ def _reads_finite_axes(decl: ProgramDecl) -> bool:
     ----------
     decl : ProgramDecl
         The program.
+    has_finite_arrow_type : callable
+        Whether ``Mor`` names the built-in finite arrow type here.
 
     Returns
     -------
     bool
-        True when a step holds a tabulation or a typed reduction, or a
-        parameter's tensor type has an axis that is not ``Fin n``.
+        True when a body needs checked tensor operations or a parameter
+        has a named axis or a finite arrow type.
     """
     for parameter in decl.value_parameters:
         written = parameter.type_expr
@@ -828,6 +833,8 @@ def _reads_finite_axes(decl: ProgramDecl) -> bool:
             return True
         if not isinstance(written, QiecTypeApplication) or not written.static_arguments:
             continue
+        if written.constructor == "Mor" and has_finite_arrow_type():
+            return True
         tensor = written.constructor in _ELEMENT_TYPES or any(
             isinstance(argument, QiecFinType) for argument in written.static_arguments
         )
@@ -839,6 +846,15 @@ def _reads_finite_axes(decl: ProgramDecl) -> bool:
     while stack:
         node = stack.pop()
         if isinstance(node, LetExprTabulation | LetExprReduction):
+            return True
+        if isinstance(node, LetExprBinOp) and node.op in (">>", "<<"):
+            return True
+        if (
+            isinstance(node, QiecAnnotatedValue)
+            and isinstance(node.type_expr, QiecTypeApplication)
+            and node.type_expr.constructor == "Mor"
+            and has_finite_arrow_type()
+        ):
             return True
         if isinstance(node, tuple):
             stack.extend(node)
@@ -4456,7 +4472,9 @@ class _ProgramsMixin:
         if not step_program and (
             any(_marginal_draw(step) is not None for step in decl.draws)
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
-            or _reads_finite_axes(decl)
+            or _uses_checked_tensors(
+                decl, has_finite_arrow_type=self._has_finite_arrow_type
+            )
         ):
             # Named calls and marginal draws execute their checked computation.
             self._bind_checked_program(decl, domain, codomain)
@@ -6280,6 +6298,11 @@ class _ProgramsMixin:
             return Call(name=step.name, program=callee, args=tuple(arguments))
         except ValueError as error:
             raise CompileError(str(error), step.line, step.col) from error
+
+    def _has_finite_arrow_type(self) -> bool:
+        """Whether the built-in short name is free of an authored QIEC family."""
+        module = self.qiec_module
+        return module is None or all(family.name != "Mor" for family in module.families)
 
     def _bind_checked_program(
         self,

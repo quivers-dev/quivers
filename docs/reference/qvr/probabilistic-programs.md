@@ -67,6 +67,67 @@ value. Its binding identifies the observation in the model’s entry interface.
 A `score` step adds the weight of its expression without introducing an
 observation input.
 
+## Local finite-arrow composition
+
+A real-valued draw with one finite `iid_over=A` axis and one finite `over=B`
+axis binds a table with domain `A` and codomain `B`. Compose it with a table from `B` to `C` using `>>`. The same
+composite can be written in reverse order with `<<`. Here `u >> v` gives one
+logit for each inventory and vowel pair.
+
+<!-- compile: qiec -->
+```qvr
+composition real [level=algebra]
+
+object Inventory : FinSet 4
+object Factor : FinSet 2
+object Vowel : FinSet 3
+object Cell : FinSet 12
+
+export program vowel_factorization(
+    inventory_idx : Int[Fin Cell],
+    vowel_idx : Int[Fin Cell],
+) : Cell -> Cell
+    let u : Inventory <- sample Normal(loc=0.0, scale=1.0) [iid_over=Inventory, over=Factor]
+    let v : Factor <- sample Normal(loc=0.0, scale=1.0) [iid_over=Factor, over=Vowel]
+    let logits = u >> v
+    let eta = logits[inventory_idx, vowel_idx]
+    observe y : Cell <- Bernoulli(logits=eta)
+    return y
+```
+
+Both operands must name the same middle object. A different size-2 object
+does not match `Factor`. Composition reuses the two sampled tables, and
+gradients of the log likelihood flow through `logits` to both tables.
+
+An ordinary rank-two tensor can acquire a direction with an annotation
+`(table : Mor[A, B])`. Its row and column extents must match `A` and `B`,
+respectively. This program annotates a computed table and composes it with
+an annotated input.
+
+<!-- compile: qiec -->
+```qvr
+composition real [level=algebra]
+
+object Source : FinSet 2
+object Bridge : FinSet 3
+object Target : FinSet 2
+object Out : Real 1
+
+export program adjusted(
+    table : Real[Fin 2, Fin 3],
+    readout : Real[Fin 3, Fin 2],
+) : Source -> Out
+    let first = ((table + 0.25) : Mor[Source, Bridge])
+    let second = (readout : Mor[Bridge, Target])
+    let combined = first >> second
+    return combined[0, 0]
+```
+
+Assigning or reusing an oriented value preserves its endpoints. Local
+composition supports the `real` and `product_fuzzy` algebra rules. See
+[finite weighted morphisms](../../semantics/morphisms.md#local-finite-arrows)
+and the [product-fuzzy example](../../tutorials/qvr/07-categorical.md#composing-drawn-tables).
+
 ## Data inputs {#host-data}
 
 Optional typed parameters in the program header use QIEC types, such as

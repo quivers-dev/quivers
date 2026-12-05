@@ -114,6 +114,32 @@ $$
 
 a morphism $A \to Y$. Naming a factor that the codomain does not have is an error.
 
+### Local finite arrows
+
+Inside a program, a table with an ordered pair of finite endpoints denotes
+an arrow value. Write $f : A \to B$ and $g : B \to C$ for two such values.
+The checker identifies their common endpoint by object identity. The values
+of `f >> g` and `g << f` are both the table
+
+$$
+(f ; g)(a,c) = \bigoplus_{b \in B} f(a,b) \otimes g(b,c).
+$$
+
+For a real-valued draw with one finite `iid_over` axis and one finite `over`
+axis, the first is the domain and the second is the codomain. Annotating
+a rank-two real tensor as `Mor[A, B]` checks
+the two extents in that order and assigns their roles. Elaboration retains the
+two endpoints of the result, including when a single object plays both roles.
+The contraction is pure and reads the operands from the current environment.
+A draw retains its original site and extent regardless of how often a
+composition uses it.
+
+The real rule uses sum and product. The product-fuzzy rule uses products
+and the same noisy-OR reduction as declared finite morphisms, including its
+boundary convention. In either case the elaborator carries the grouping of
+the source expression into the checked contraction. See the
+[program reference](../reference/qvr/probabilistic-programs.md#local-finite-arrow-composition).
+
 ## 2. Finite stochastic morphisms
 
 A declaration with the default role, a finite codomain, and no family initializer,
