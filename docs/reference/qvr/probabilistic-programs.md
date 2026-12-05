@@ -120,7 +120,8 @@ export program adjusted(
     let first = ((table + 0.25) : Mor[Source, Bridge])
     let second = (readout : Mor[Bridge, Target])
     let combined = first >> second
-    return combined[0, 0]
+    let entry = combined[0, 0]
+    return entry
 ```
 
 Assigning or reusing an oriented value preserves its endpoints. Local
