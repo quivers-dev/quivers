@@ -116,7 +116,8 @@ reader and content pin. A field produced by another clause contributes that clau
 artifact key. Thus a sweep value can change without invalidating a clause that
 doesn't read it or depend on another clause that does. The point hash includes the
 stages' computation hashes and the flow of names through their inputs and outputs.
-The run record stores the artifact key for each stage at that point.
+The run record stores each stage's artifact key and the names it reads and binds. The
+provenance export relates the artifact to those inputs and to the point that uses it.
 
 ## Reference checks
 

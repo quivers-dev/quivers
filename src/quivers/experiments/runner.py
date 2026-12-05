@@ -285,8 +285,17 @@ def _record(
             **(
                 {
                     "preparation": [
-                        {"entry": run.entry, "key": run.key, "reused": run.reused}
-                        for run in preparation
+                        {
+                            "entry": run.entry,
+                            "key": run.key,
+                            "reused": run.reused,
+                            "computation": stage.digest,
+                            "arguments": list(stage.source.arguments),
+                            "outputs": list(stage.fields),
+                        }
+                        for stage, run in zip(
+                            plan.preparation, preparation, strict=True
+                        )
                     ]
                 }
                 if preparation
