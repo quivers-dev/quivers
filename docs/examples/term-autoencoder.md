@@ -68,7 +68,8 @@ The checked `reconstruct` entry calls `Enc` and `Dec.nll`, each backed
 by a PyTorch module. `program.run("reconstruct", term)` checks those calls
 and returns the same loss tensor as `losses.evaluate({"term": term})`, with
 autograd edges to both modules. Their learned tensors are available through
-`program.parameters()` and `program.state_dict()`.
+`program.parameters()` and `program.state_dict()`. Target support is listed
+in the [transpilation support matrix](../transpile-support.md).
 
 ## Try it
 

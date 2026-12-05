@@ -248,7 +248,7 @@ SENTENCE = "every linguist admires some model".split()
 EPSILON = 0.1            # judgment noise: p(report the wrong truth value)
 TRUE_PREFERENCE = 0.7    # p(surface reading)
 
-terms = readings(" ".join(SENTENCE))
+terms = [normal_reading(item) for item, _ in ded(SENTENCE).goal_items]
 truth = torch.tensor([[float(denote(term, SCENARIOS[s])) for term in terms]
                       for s in ("A", "B")])                  # (scenario, reading)
 surface_index = terms.index(SURFACE)
