@@ -287,3 +287,39 @@ experiment trial
     )
     with pytest.raises(ExperimentError, match="closed empty effect row"):
         plan_experiment(file)
+
+
+def test_malformed_data_is_reported_at_its_binding(tmp_path: Path) -> None:
+    file = _write(tmp_path)
+    (tmp_path / "source.json").write_text("null")
+    with pytest.raises(ExperimentError, match="cannot bind 'raw'.*null") as rejected:
+        run_experiment(plan_experiment(file), store=store_of(tmp_path))
+    assert rejected.value.code == "experiment-data-read"
+    assert rejected.value.line == 12
+
+
+def test_cli_runs_and_rechecks_a_locked_preparation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    from quivers.cli import main
+
+    file = _write(tmp_path)
+    target = f"{file}:compare"
+    (tmp_path / ".qvr").mkdir()
+    assert main(["experiment", "lock", target]) == 0
+    capsys.readouterr()
+    command = ["experiment", "run", target, "--locked", "--json"]
+    assert main(command) == 0
+    records = json.loads(capsys.readouterr().out)["points"]
+    assert [row["record"]["outputs"]["result"]["value"] for row in records] == [
+        9.0,
+        1.0,
+    ]
+    assert records[1]["record"]["inputs"]["preparation"][0]["reused"]
+    assert main(command) == 0
+    assert all(row["stored"] for row in json.loads(capsys.readouterr().out)["points"])
+    (tmp_path / "source.json").write_text("6.0")
+    assert main(command) == 1
+    assert "error[experiment-data-pin]" in capsys.readouterr().err

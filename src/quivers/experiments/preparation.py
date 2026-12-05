@@ -264,6 +264,7 @@ def prepare_values(
                         "the artifact disagrees with the checked record fields"
                     )
             except (
+                EOFError,
                 KeyError,
                 RuntimeError,
                 TypeError,

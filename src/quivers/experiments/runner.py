@@ -162,6 +162,29 @@ def read_data(plan: ExperimentPlan) -> dict[str, JsonValue]:
     return values
 
 
+def _host_values(
+    plan: ExperimentPlan, point: ExperimentPoint, data: Mapping[str, JsonValue]
+) -> dict[str, HostValue]:
+    clauses = {item.name: item for item in plan.data}
+    values = {}
+    for name, value in {**data, **_values(plan, point)}.items():
+        if value is None and not plan.preparation:
+            continue
+        try:
+            values[name] = json_value(value)
+        except ValueError as error:
+            source = clauses.get(name)
+            path = f" from {source.written!r}" if source is not None else ""
+            raise ExperimentError(
+                "experiment-data-read",
+                f"cannot bind {name!r}{path}: {error}",
+                file=plan.file,
+                line=source.line if source is not None else 0,
+                column=source.column if source is not None else 0,
+            ) from error
+    return values
+
+
 def _run_outputs(
     plan: ExperimentPlan,
     given: Mapping[str, HostValue],
@@ -436,11 +459,7 @@ def run_experiment(
                 PointRun(point=point, key=key, hit=True, record=json.loads(stored))
             )
             continue
-        given = {
-            name: json_value(value)
-            for name, value in {**data, **_values(plan, point)}.items()
-            if value is not None or plan.preparation
-        }
+        given = _host_values(plan, point, data)
         started = datetime.now(UTC)
         clock = time.perf_counter()
         before = len(cache.log)
