@@ -164,17 +164,16 @@ program passes the weight tensor when it performs the operation.
 
 QVR relations over enumerated character alphabets generate checked
 computations with a portable `TextRelationQuery` handler. The handler
-contains the alphabet order and topology and reads the words, weights,
-and search limits at each call. An experiment can call these computations
-with text read from pinned data. See the [source interface](../../reference/qvr/generated-computations.md#relation-queries-over-text).
+records the alphabet order and topology. At each call it reads the words,
+weights, and search limits. An experiment can pass text read from pinned
+data. See the [handler API][quivers.qiec.foreign.TextRelationQuery] and
+the [QVR interface](../../reference/qvr/generated-computations.md#relation-queries-over-text).
 
 ::: quivers.qiec.relations.RelationTapeWord
 
 ::: quivers.qiec.relations.ConditionedRelation
 
 ::: quivers.qiec.relation_runtime.ConditionedRelationRuntimeProvider
-
-::: quivers.qiec.foreign.TextRelationQuery
 
 ## Compact backoff relation requests
 
