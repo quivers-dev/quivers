@@ -21,6 +21,9 @@ digest. To reopen the file from Python, pass its bytes and `snapshot.digest` to
 snapshot's tree hash. The `records` mapping gives the validated Lairs models by
 AT-URI. The portable bytes retain the original record values.
 
+Use a [Layers projection](../data/schema.md#layers-projections) to prepare
+model rows from the same snapshot in Python and in a QVR experiment.
+
 ::: quivers.experiments.layers.LayersSnapshot
 
 ::: quivers.experiments.layers.LayersSnapshotError

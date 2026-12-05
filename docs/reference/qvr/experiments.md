@@ -114,6 +114,11 @@ alignment. A zero-resumption handler turns a missing required record into an
 `Err` that contains its AT-URI. The snapshot can retain unresolved references
 that the projection never uses.
 
+A projection that returns typed model rows can also be called from Python,
+where it provides the data for a `DatasetSchema`. Both callers run the same
+checked computation and use its record and alignment selections.
+[Layers snapshots in Python](../../guides/analysis-data-and-formulas.md#layers-snapshots-quiversdata)
+
 ## Let bindings
 
 An experiment's `let` bindings can read its `data`, `fix`, and `sweep` inputs and

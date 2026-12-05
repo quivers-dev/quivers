@@ -1577,6 +1577,7 @@ def _walk_value(t: _Tree, vid: str) -> QiecValue:
     """
     kind = t.kind(vid)
     if kind.startswith(("let_", "qiec_")) or kind in (
+        "arrow_compose_expr",
         "integer",
         "float",
         "signed_number",

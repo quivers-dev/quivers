@@ -29320,6 +29320,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "arrow_compose_expr"
+        },
+        {
+          "type": "SYMBOL",
           "name": "let_unary"
         },
         {
@@ -30226,7 +30230,7 @@
     },
     "let_unary": {
       "type": "PREC",
-      "value": 6,
+      "value": 7,
       "content": {
         "type": "SEQ",
         "members": [
@@ -30253,6 +30257,48 @@
             "content": {
               "type": "SYMBOL",
               "name": "_let_atom"
+            }
+          }
+        ]
+      }
+    },
+    "arrow_compose_expr": {
+      "type": "PREC_LEFT",
+      "value": 4,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "left",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_let_arith"
+            }
+          },
+          {
+            "type": "FIELD",
+            "name": "op",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": ">>"
+                },
+                {
+                  "type": "STRING",
+                  "value": "<<"
+                }
+              ]
+            }
+          },
+          {
+            "type": "FIELD",
+            "name": "right",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_let_arith"
             }
           }
         ]
@@ -30387,7 +30433,7 @@
         },
         {
           "type": "PREC_LEFT",
-          "value": 4,
+          "value": 5,
           "content": {
             "type": "SEQ",
             "members": [
@@ -30433,7 +30479,7 @@
         },
         {
           "type": "PREC_LEFT",
-          "value": 5,
+          "value": 6,
           "content": {
             "type": "SEQ",
             "members": [

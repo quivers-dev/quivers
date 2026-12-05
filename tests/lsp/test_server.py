@@ -737,6 +737,35 @@ def test_scan_options_check_highlight_and_format() -> None:
     assert "scan(tag, outputs=all)" in formatted
 
 
+def test_sampled_arrow_composition_checks_and_formats() -> None:
+    source = """composition real [level=algebra]
+object Inventory : FinSet 4
+object Latent : FinSet 2
+object Vowel : FinSet 3
+object Cell : FinSet 12
+object Value : Real 1
+
+program fitted : Cell -> Value
+    let left : Inventory <- sample Normal(loc=0.0, scale=1.0) [over=Latent, iid_over=Inventory]
+    let right : Latent <- sample Normal(loc=0.0, scale=1.0) [over=Vowel, iid_over=Latent]
+    let logits = left>>right
+    let other = right<<left
+    let eta = (logits[inventory_idx, vowel_idx] + other[inventory_idx, vowel_idx]) / 2.0
+    observe y : Cell <- Bernoulli(logits=eta)
+    return y
+
+export fitted
+"""
+    doc = _doc(source=source)
+    assert doc.diagnostics == []
+    edits = _format_document(doc)
+    assert edits is not None
+    formatted = edits[0].new_text
+    assert "let logits = left >> right" in formatted
+    assert "let other = right << left" in formatted
+    assert _doc(source=formatted).diagnostics == []
+
+
 def test_a_malformed_scan_option_is_a_located_diagnostic() -> None:
     doc = _doc(source="define s = scan(c, outputs=every)\n")
     (diagnostic,) = doc.diagnostics

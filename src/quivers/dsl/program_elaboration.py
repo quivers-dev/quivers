@@ -25,6 +25,7 @@ import didactic.api as dx
 
 import math
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NoReturn, cast
 
@@ -46,6 +47,7 @@ from quivers.qiec.foreign import DEDUCTION_OUTCOME_KEYS
 from quivers.dsl.ast_nodes.program_steps import ApplyBinding
 from quivers.dsl.ast_nodes import (
     CallStep,
+    CompositionDecl,
     ContinuousConstructor,
     DiscreteConstructor,
     DrawArg,
@@ -85,6 +87,9 @@ from quivers.dsl.ast_nodes import (
     ProgramDecl,
     ProgramStep,
     ReturnStep,
+    QiecAnnotatedValue,
+    QiecTypeApplication,
+    QiecTypeExpr,
     QiecTypeName,
     QiecValueParameter,
     QiecIndexLiteral,
@@ -722,6 +727,19 @@ class _Scope(QiecModel):
         for item in reversed(chain):
             locals_.extend(item.locals.values())
         return CheckContext(locals=tuple(locals_))
+
+
+@dataclass(frozen=True)
+class _FiniteArrow:
+    """An oriented table over two nominal finite objects."""
+
+    domain: PlateAxis
+    codomain: PlateAxis
+
+    @property
+    def tensor(self) -> TypeExpr:
+        """The positional row-by-column representation used by QIEC."""
+        return tensor_type(REAL, (self.domain.size, self.codomain.size))
 
 
 def _scanned_names(steps: tuple[ProgramStep, ...]) -> frozenset[str]:
@@ -2431,6 +2449,8 @@ def _unify_free_shapes(
         if isinstance(node, LetExprVar):
             return {node.name} if node.name in free else set()
         if isinstance(node, LetExprBinOp):
+            if node.op in (">>", "<<"):
+                return set()
             return bare(node.left) | bare(node.right)
         if isinstance(node, LetExprUnaryOp):
             return bare(node.operand)
@@ -2471,6 +2491,8 @@ def _unify_free_shapes(
             return 0 if split is None else len(split[1])
         if isinstance(node, LetExprUnaryOp):
             return rank(node.operand)
+        if isinstance(node, LetExprBinOp) and node.op in (">>", "<<"):
+            return 2
         if isinstance(node, LetExprCall) and tensor_query(node):
             return 0
         if isinstance(node, LetExprBinOp | LetExprCall):
@@ -2515,6 +2537,10 @@ def _unify_free_shapes(
         if isinstance(node, LetExprUnaryOp):
             return batch(node.operand)
         if isinstance(node, LetExprBinOp):
+            if node.op in (">>", "<<"):
+                left = node.left if node.op == ">>" else node.right
+                plates = batch(left)
+                return None if plates is None else plates[:1]
             left, right = batch(node.left), batch(node.right)
             if left is None and right is not None:
                 meet(node.left, right)
@@ -3424,8 +3450,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 for name, info in self._program_objects.items()
                 if info.extent is not None
             }
+            arrow = self._arrow_annotation(step.type_expr)
             declared_type = (
-                INT
+                arrow.tensor
+                if arrow is not None
+                else INT
                 if isinstance(step.type_expr, QiecTypeName)
                 and step.type_expr.name == "Nat"
                 else self._lower_type(
@@ -3444,6 +3473,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     name if name is not None else inferred
                     for name, inferred in zip(written, axes, strict=True)
                 )
+            if arrow is not None:
+                axes = (arrow.domain.name, arrow.codomain.name)
             self._declare_parameter(
                 step.name,
                 declared_type,
@@ -3460,6 +3491,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 and step.type_expr.name == "Nat"
                 else None,
             )
+            if arrow is not None:
+                state.arrows[step.name] = (scope.locals[step.name], arrow)
             split = tensor_shape(declared_type)
             if split is not None:
                 state.batch_shapes[step.name] = tuple(split[1])
@@ -3910,7 +3943,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 event=event_axes,
             )
         )
-        self._bind_step(scope, name, sampled, Perform(request=request), step)
+        local = self._bind_step(scope, name, sampled, Perform(request=request), step)
+        plate = distribution.plate
+        if len(plate.batch) == len(plate.event) == 1:
+            arrow = _FiniteArrow(plate.batch[0], plate.event[0])
+            if sampled == arrow.tensor and all(
+                axis.name in self._program_objects
+                and self._program_objects[axis.name].finite
+                for axis in (arrow.domain, arrow.codomain)
+            ):
+                state.arrows[name] = (local, arrow)
 
     def _elaborate_program_draw(
         self: _Elaborator, step: SampleStep, scope: _Scope, state: _ProgramState
@@ -4861,7 +4903,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             return
         value = self._let_value(step.value, scope, state, step)
         type_ = self._value_type(value, scope.context(), step.value)
-        self._bind_step(scope, step.name, type_, Return(value=value), step)
+        arrow = self._arrow_orientation(step.value, scope.context())
+        local = self._bind_step(scope, step.name, type_, Return(value=value), step)
+        if arrow is not None:
+            state.arrows[step.name] = (local, arrow)
         self._record_batch(step.name, step.value, scope, state)
 
     def _parse_call(
@@ -6797,6 +6842,122 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             scope.context(),
             None,
             ("programs", state.declaration.name, "lets"),
+        )
+
+    def _arrow_annotation(
+        self: _Elaborator, written: QiecTypeExpr
+    ) -> _FiniteArrow | None:
+        """Read `Mor[A, B]` as a local finite table's orientation."""
+        if (
+            not isinstance(written, QiecTypeApplication)
+            or written.constructor != "Mor"
+            or written.constructor in self.families
+        ):
+            return None
+        if self._program_state is None:
+            self._fail(
+                written,
+                "Mor[A, B] orients a finite table inside a program",
+                code="qiec-arrow",
+            )
+        if written.indices or len(written.static_arguments) != 2:
+            self._fail(written, "Mor takes a domain and a codomain", code="qiec-arrow")
+        endpoints: list[PlateAxis] = []
+        for argument in written.static_arguments:
+            if not isinstance(argument, QiecTypeName):
+                self._fail(
+                    argument,
+                    "a finite arrow endpoint must name a FinSet object",
+                    code="qiec-arrow",
+                )
+            info = self._program_objects.get(argument.name)
+            if info is None or not info.finite or info.extent is None:
+                self._fail(
+                    argument,
+                    f"finite arrow endpoint {argument.name!r} is not a FinSet object",
+                    code="qiec-arrow",
+                )
+            endpoints.append(self._axis(argument.name, argument))
+        return _FiniteArrow(endpoints[0], endpoints[1])
+
+    def _arrow_orientation(
+        self: _Elaborator, expression: LetExprNode, context: CheckContext
+    ) -> _FiniteArrow | None:
+        """Read orientation from an annotation, binding, or composition."""
+        if isinstance(expression, QiecAnnotatedValue):
+            annotation = self._arrow_annotation(expression.type_expr)
+            if annotation is not None:
+                inherited = self._arrow_orientation(expression.value, context)
+                if inherited is not None and inherited != annotation:
+                    self._fail(
+                        expression,
+                        "an annotation cannot change a finite arrow's endpoints",
+                        code="qiec-arrow",
+                    )
+                return annotation
+            return self._arrow_orientation(expression.value, context)
+        if isinstance(expression, LetExprVar) and self._program_state is not None:
+            binding = self._program_state.arrows.get(expression.name)
+            if binding is not None and binding[0] is next(
+                (
+                    local
+                    for local in reversed(context.locals)
+                    if local.name == expression.name
+                ),
+                None,
+            ):
+                return binding[1]
+        if isinstance(expression, LetExprBinOp) and expression.op in (">>", "<<"):
+            left, right = self._arrow_operands(expression, context)
+            return _FiniteArrow(left.domain, right.codomain)
+        return None
+
+    def _arrow_operands(
+        self: _Elaborator, expression: LetExprBinOp, context: CheckContext
+    ) -> tuple[_FiniteArrow, _FiniteArrow]:
+        """Read the operands in composition order and check the shared object."""
+        first, second = (
+            (expression.left, expression.right)
+            if expression.op == ">>"
+            else (expression.right, expression.left)
+        )
+        left = self._arrow_orientation(first, context)
+        right = self._arrow_orientation(second, context)
+        if left is None or right is None:
+            self._fail(
+                first if left is None else second,
+                "finite arrow composition needs oriented operands. Annotate the table as (value : Mor[Domain, Codomain])",
+                code="qiec-arrow",
+            )
+        if left.codomain != right.domain:
+            self._fail(
+                expression,
+                f"cannot compose a finite arrow into {left.codomain.name!r} with one from {right.domain.name!r}",
+                code="qiec-arrow",
+            )
+        return left, right
+
+    def _arrow_uses_noisy_or(self: _Elaborator, expression: LetExprBinOp) -> bool:
+        """Choose the supported denotation from the active composition rule."""
+        state = self._program_state
+        assert state is not None
+        active = None
+        for statement in self.source.syntax.statements:
+            if (
+                isinstance(statement, ProgramDecl)
+                and statement.name == state.declaration.name
+            ):
+                break
+            if isinstance(statement, CompositionDecl):
+                active = statement
+        if active is None:
+            return True
+        if active.registry_name in {"real", "product_fuzzy"} and not active.body:
+            return active.registry_name == "product_fuzzy"
+        self._fail(
+            expression,
+            f"finite arrow composition has no checked lowering for composition rule {active.name!r}",
+            code="qiec-arrow",
         )
 
     def _function_morphism(self: _Elaborator, name: str) -> MorphismDecl | None:
@@ -12407,6 +12568,8 @@ class _ProgramState(QiecModel):
         The plate extents each bound name ranges over, outermost first:
         a site's batch axes, a plated input's axes, and those a let
         inherits from the plated values it combines.
+    arrows
+        Oriented finite tables and the locals that bind them.
     parameter_axes
         The axis names of each parameter's dimensions.
     per_row
@@ -12509,6 +12672,9 @@ class _ProgramState(QiecModel):
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     batch_shapes: dict[str, tuple[IndexTerm, ...]] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    arrows: dict[str, tuple[Local, _FiniteArrow]] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     parameter_axes: dict[str, tuple[str, ...]] = dx.field(

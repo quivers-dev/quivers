@@ -109,6 +109,40 @@ The rule `material_impl` uses the Reichenbach implication $a \to b = 1 - a + ab$
 
 `f >> g` fails when the operands' rules differ. No operator changes the rule silently. To compose across rules, apply [`change_base`](../../api/core/morphisms.md) to one operand first.
 
+### Composing drawn tables
+
+Suppose each route from a source to a destination uses one intermediate
+node. Draw the probability of each edge from a Beta distribution. For each
+source and destination, the product-fuzzy rule multiplies the edge probabilities
+along each route and applies noisy-OR to those products. The observation uses
+the composed entry as a Bernoulli probability.
+
+<!-- compile: qiec -->
+```qvr
+composition product_fuzzy [level=algebra]
+
+object Source : FinSet 3
+object Middle : FinSet 2
+object Destination : FinSet 4
+object Observation : FinSet 12
+
+export program routes(
+    source_idx : Int[Fin Observation],
+    destination_idx : Int[Fin Observation],
+) : Observation -> Observation
+    let first : Source <- sample Beta(concentration1=2.0, concentration0=2.0) [iid_over=Source, over=Middle]
+    let second : Middle <- sample Beta(concentration1=2.0, concentration0=2.0) [iid_over=Middle, over=Destination]
+    let reach = second << first
+    let probability = reach[source_idx, destination_idx]
+    observe reached : Observation <- Bernoulli(probs=probability)
+    return reached
+```
+
+`reach[i, j]` is $1 - \prod_k (1 - \text{first}[i,k] \, \text{second}[k,j])$,
+with the algebra's numerical convention at the boundary. `second << first`
+uses the draws in the same order as `first >> second`. With three or more
+tables, parenthesizing the composition can change the returned probabilities. [Local finite arrows](../../semantics/morphisms.md#local-finite-arrows)
+
 ## Change of base
 
 `f.change_base(phi)` applies a map `phi` to the tensor of `f` and retags the result with the target rule. `phi` is one of two kinds:

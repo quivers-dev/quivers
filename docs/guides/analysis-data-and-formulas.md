@@ -88,6 +88,57 @@ rows, `IMPUTE` replaces a missing entry with the column's mean or most frequent 
 and `MASK` codes it as `NaN` for a numeric column or `-1` for a categorical one, to be
 paired with a likelihood that handles missing values.
 
+## Layers snapshots: `quivers.data`
+
+Install `quivers[data,layers]` to fit a Python model to rows selected by a
+checked QVR computation. The computation takes one `std.layers.Snapshot`
+and returns a list of records. The `values` field contains model columns,
+and the remaining fields name the Layers records and token coordinates
+from which the row was derived. The same computation can be called in an
+[experiment binding](../reference/qvr/experiments.md#let-bindings).
+A fallible computation can wrap the list in `Result`.
+
+<!-- compile: qiec -->
+```qvr
+import std.data as D
+
+record ReadingRow {reader : String, trial : Int, reading_time_ms : Real, tenure : Int}
+record Location {role : String, record_id : String, tokenization : String, index : Int}
+record ProjectedRow {values : ReadingRow, records : D.List[String], alignments : D.List[String], coordinates : D.List[Location]}
+```
+
+In this example `project_rows` in `study.qvr` returns a `D.List[ProjectedRow]`.
+The Python caller names the columns that together identify a row and uses
+the same mappings as the dataframe workflow to bind data to the model.
+
+```python
+from pathlib import Path
+
+from quivers.data import project_layers
+from quivers.experiments.layers import LayersSnapshot
+
+snapshot = LayersSnapshot.from_repository(Path("corpus"))
+projected = project_layers(
+    snapshot, Path("study.qvr"), "project_rows", row_key=("reader", "trial"),
+)
+schema = projected.dataset_schema(
+    objects={"reader": "Reader"},
+    plate_indices={"reader": "reader_idx"},
+    covariates={"tenure": "tenure"},
+    observations={"reading_time_ms": "response"},
+)
+data = schema.observations_dict()
+```
+
+The checked result type defines the Didactic models in `projected.rows`.
+`projected.row_provenance` follows the same order. It records a role for
+each coordinate and the alignments used to connect distinct tokenizations
+in a row. Decide which
+rows to retain in QVR so that Python and experiments use the same policy.
+A QVR `Option` column can represent a missing value independently of an
+observed zero. `projected.provenance` identifies the snapshot, the checked
+computation and its inputs, and the row schema. [Layers projection API](../api/data/schema.md#layers-projections)
+
 ## Formulas: `quivers.formulas`
 
 For penalized `s(x, bs='ps')` bases, see

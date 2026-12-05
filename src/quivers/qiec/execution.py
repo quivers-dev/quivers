@@ -3176,9 +3176,10 @@ def _json_value(value: object) -> object:
     object
         JSON scalars unchanged; an exact rational as its ``p/q`` text, so it
         is never rounded; bytes as a hex object; tuples and lists as
-        lists; mappings with string keys; runtime constructors as objects
-        naming their constructor, static arguments, fields, and result type;
-        and anything else as its Python type name and ``repr``.
+        lists; mappings and runtime records as objects with string keys;
+        runtime constructors as objects naming their constructor, static
+        arguments, fields, and result type; and anything else as its Python
+        type name and ``repr``.
     """
     if value is None or isinstance(value, bool | int | float | str):
         return value
@@ -3194,6 +3195,11 @@ def _json_value(value: object) -> object:
         return [_json_value(item) for item in value]
     if isinstance(value, Mapping):
         return {str(key): _json_value(item) for key, item in value.items()}
+    if isinstance(value, RuntimeRecord):
+        return {
+            label: _json_value(item)
+            for label, item in zip(value.labels, value.values, strict=True)
+        }
     if isinstance(value, Indeterminate):
         return {
             "indeterminate": {

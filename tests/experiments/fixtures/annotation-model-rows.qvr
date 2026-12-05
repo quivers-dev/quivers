@@ -1,0 +1,119 @@
+# Convert the checked annotation join to model rows in the same module.
+record LayerCoordinate {role : String, record_id : String, tokenization : String, index : Int}
+record ModelValues {mention : String, arc : String, source_index : Int, target_index : Int, rank : Int, status : String, confidence : D.Option[Int]}
+record ModelRow {values : ModelValues, records : D.List[String], alignments : D.List[String], coordinates : D.List[LayerCoordinate]}
+record ModelContext {source : CoordinateSpace, target : CoordinateSpace, mention : String, layer : String, mapping : String}
+
+define position(space : CoordinateSpace, role : String, index : Int) : LayerCoordinate !{} =
+    case space
+        Tokenization(record_id, tokenization, _) =>
+            return {role = role, record_id = record_id, tokenization = tokenization, index = index}
+
+define model_row(context : ModelContext, coordinates : D.List[LayerCoordinate], source_index : Int, target_index : Int, arc : String, rank : Int, status : String, confidence : D.Option[Int], records : D.List[String]) : ModelRow !{} =
+    let values = {mention = context.mention, arc = arc, source_index = source_index, target_index = target_index, rank = rank, status = status, confidence = confidence}
+    return {values = values, records = D.Cons(context.layer, records), alignments = D.Cons(context.mapping, D.Nil), coordinates = coordinates}
+
+define analysis_rows(answers : D.List[Dependency], context : ModelContext, source_index : Int, target_index : Int, coordinates : D.List[LayerCoordinate]) : D.List[ModelRow] !{} =
+    case answers
+        D.Nil =>
+            return D.Nil
+        D.Cons(Arc(record_id, arc, rank, _, _, confidence), rest) =>
+            let tail <- analysis_rows(rest, context, source_index, target_index, coordinates)
+            let records = D.Cons(record_id, D.Nil)
+            case confidence
+                Unmeasured =>
+                    let row <- model_row(context, coordinates, source_index, target_index, arc, rank, "unmeasured", D.None, records)
+                    return D.Cons(row, tail)
+                Measured(n) =>
+                    let row <- model_row(context, coordinates, source_index, target_index, arc, rank, "measured", D.Some(n), records)
+                    return D.Cons(row, tail)
+
+define observed_rows(answers : D.List[Observation], context : ModelContext, source : LayerCoordinate) : D.List[ModelRow] !{} =
+    case answers
+        D.Nil =>
+            return D.Nil
+        D.Cons(NoAnalysis(InDependency(index)), rest) =>
+            let target <- position(context.target, "target", index)
+            let coordinates = D.Cons(source, D.Cons(target, D.Nil))
+            let row <- model_row(context, coordinates, source.index, index, "", 0, "no-analysis", D.None, D.Nil)
+            let tail <- observed_rows(rest, context, source)
+            return D.Cons(row, tail)
+        D.Cons(Analyses(InDependency(index), analyses), rest) =>
+            let target <- position(context.target, "target", index)
+            let coordinates = D.Cons(source, D.Cons(target, D.Nil))
+            let rows <- analysis_rows(analyses, context, source.index, index, coordinates)
+            let tail <- observed_rows(rest, context, source)
+            D.append(rows, tail)
+
+define projected_rows(projections : D.List[Projection], context : ModelContext) : D.List[ModelRow] !{} =
+    case projections
+        D.Nil =>
+            return D.Nil
+        D.Cons(Unmapped(FromEntity(index)), rest) =>
+            let source <- position(context.source, "source", index)
+            let row <- model_row(context, D.Cons(source, D.Nil), index, -1, "", 0, "unmapped", D.None, D.Nil)
+            let tail <- projected_rows(rest, context)
+            return D.Cons(row, tail)
+        D.Cons(Mapped(FromEntity(index), answers), rest) =>
+            let source <- position(context.source, "source", index)
+            let rows <- observed_rows(answers, context, source)
+            let tail <- projected_rows(rest, context)
+            D.append(rows, tail)
+
+define project_rows(snapshot : L.Snapshot, alignment_uri : String, mentions_uri : String, primary_uri : String, alternative_uri : String) : D.Result[Problem, D.List[ModelRow]] !{} =
+    let report <- prepare(snapshot, alignment_uri, mentions_uri, primary_uri, alternative_uri)
+    case report
+        D.Err(problem) =>
+            return D.Err(problem)
+        D.Ok(Joined(_, layer, mention, source, target, projections)) =>
+            let context = {source = source, target = target, mention = mention, layer = layer, mapping = alignment_uri}
+            let rows <- projected_rows(projections, context)
+            return D.Ok(rows)
+
+family ModelInputs : Type
+    constructor Input : Int * Int * Int * String * D.Option[Int] -> ModelInputs
+
+define model_inputs(rows : D.List[ModelRow]) : D.List[ModelInputs] !{} =
+    case rows
+        D.Nil =>
+            return D.Nil
+        D.Cons(row, rest) =>
+            let values = row.values
+            let tail <- model_inputs(rest)
+            return D.Cons(Input(values.source_index, values.target_index, values.rank, values.status, values.confidence), tail)
+
+define model_rows(rows : D.Result[Problem, D.List[ModelRow]]) : D.Result[Problem, D.List[ModelInputs]] !{} =
+    case rows
+        D.Err(problem) =>
+            return D.Err(problem)
+        D.Ok(table) =>
+            let inputs <- model_inputs(table)
+            return D.Ok(inputs)
+
+define empty_rows(snapshot : L.Snapshot) : D.List[ModelRow] !{} =
+    return D.Nil
+
+define effectful_rows(snapshot : L.Snapshot) : D.List[ModelRow] !{inputs} =
+    perform inputs.reject[D.List[ModelRow]](InvalidReference("unreachable", "effectful projection"))
+
+define project_with_citation(snapshot : L.Snapshot, alignment_uri : String, mentions_uri : String, primary_uri : String, alternative_uri : String, claimed_uri : String) : D.Result[Problem, D.List[ModelRow]] !{} =
+    let report <- project_rows(snapshot, alignment_uri, mentions_uri, primary_uri, alternative_uri)
+    case report
+        D.Err(problem) =>
+            return D.Err(problem)
+        D.Ok(D.Nil) =>
+            return D.Ok(D.Nil)
+        D.Ok(D.Cons(row, _)) =>
+            let cited = {values = row.values, records = row.records, alignments = D.Cons(claimed_uri, D.Nil), coordinates = row.coordinates}
+            return D.Ok(D.Cons(cited, D.Nil))
+
+experiment annotation_rows
+    program model_rows
+    data snapshot <- "annotation-join.layers.json"
+    fix mentions_uri = "at://did:web:example.org/pub.layers.annotation.annotationLayer/mentions"
+    fix primary_uri = "at://did:web:example.org/pub.layers.annotation.annotationLayer/analysis"
+    fix alternative_uri = "at://did:web:example.org/pub.layers.annotation.annotationLayer/analysis-alternative"
+    fix alignment_uri = "at://did:web:example.org/pub.layers.alignment.alignment/entity-to-dependency"
+    let rows <- project_rows(snapshot, alignment_uri, mentions_uri, primary_uri, alternative_uri)
+    infer sample
+    seed 4

@@ -148,7 +148,7 @@ def encode_column(
             )
         cat_index = {c: i for i, c in enumerate(categories)}
         values = series.to_list()
-        codes = [cat_index[v] if v is not None else -1 for v in values]
+        codes = [cat_index[str(v)] if v is not None else -1 for v in values]
         return torch.tensor(codes, dtype=torch.long)
 
     if role == ColumnRole.OBSERVATION and not is_numeric:

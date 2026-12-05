@@ -327,6 +327,7 @@ PROGRAM_CONTEXT_TYPES = (
     surface.ProgramDecl,
     surface.DeductionDecl,
     surface.ObjectDecl,
+    surface.CompositionDecl,
     surface.MorphismDecl,
     surface.DefineDecl,
     surface.SchemaDecl,
@@ -4381,6 +4382,20 @@ class _Elaborator(
                 expected,
             )
         if isinstance(authored, surface.QiecAnnotatedValue):
+            arrow = self._arrow_annotation(authored.type_expr)
+            if arrow is not None:
+                self._arrow_orientation(authored, context)
+                value = self._lower_value(
+                    authored.value, scope, context, static_bindings, path, arrow.tensor
+                )
+                actual = self._value_type(value, context, authored.value)
+                if actual != arrow.tensor:
+                    self._fail(
+                        authored,
+                        f"Mor[{arrow.domain.name}, {arrow.codomain.name}] expects a row-by-column table of type {self._render(arrow.tensor)}, got {self._render(actual)}",
+                        code="qiec-arrow",
+                    )
+                return value
             return self._lower_annotated_value(
                 authored, scope, context, static_bindings, path, expected
             )
@@ -4470,6 +4485,10 @@ class _Elaborator(
                 name = "not"
             return self._primitive(name, (operand,), authored, path, shape)
         if isinstance(authored, surface.LetExprBinOp):
+            if authored.op in (">>", "<<"):
+                return self._lower_arrow_compose(
+                    authored, scope, context, static_bindings, path
+                )
             left = self._lower_value(
                 authored.left, scope, context, static_bindings, (*path, "left")
             )
@@ -6576,12 +6595,71 @@ class _Elaborator(
                 f"second, of extent {render_static(right[0])}; they differ",
                 code="qiec-primitive",
             )
+        return self._finite_contraction(authored, arguments, left, right, context, path)
+
+    def _lower_arrow_compose(
+        self,
+        authored: surface.LetExprBinOp,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+    ) -> Value:
+        """Compose two checked positional tables over their shared finite object."""
+        if self._program_state is None:
+            self._fail(
+                authored,
+                "local finite arrows compose inside a program",
+                code="qiec-arrow",
+            )
+        first, second = self._arrow_operands(authored, context)
+        # Read operands in authored order, then pass them to the contraction
+        # in composition order. Binding the operands preserves reuse.
+        natural = (
+            self._lower_value(
+                authored.left, scope, context, static_bindings, (*path, "left")
+            ),
+            self._lower_value(
+                authored.right, scope, context, static_bindings, (*path, "right")
+            ),
+        )
+        arguments = natural if authored.op == ">>" else natural[::-1]
+        for value, arrow in zip(arguments, (first, second), strict=True):
+            actual = self._value_type(value, context, authored)
+            if actual != arrow.tensor:
+                self._fail(
+                    authored,
+                    f"finite arrow has type {self._render(actual)}; its endpoints require {self._render(arrow.tensor)}",
+                    code="qiec-arrow",
+                )
+        return self._finite_contraction(
+            authored,
+            arguments,
+            (first.domain.size, first.codomain.size),
+            (second.domain.size, second.codomain.size),
+            context,
+            path,
+            noisy_or=self._arrow_uses_noisy_or(authored),
+        )
+
+    def _finite_contraction(
+        self,
+        authored: surface.LetExprNode,
+        arguments: tuple[Value, ...],
+        left: tuple[IndexTerm, ...],
+        right: tuple[IndexTerm, ...],
+        context: CheckContext,
+        path: tuple[str | int, ...],
+        *,
+        noisy_or: bool = False,
+    ) -> Value:
+        """Contract compatible real tensors over one positional axis."""
         bindings: list[LetBinding] = []
         a = self._bound_operand(
-            "matmul_left", arguments[0], types[0], context, bindings
+            "matmul_left", arguments[0], tensor_type(REAL, left), context, bindings
         )
         b = self._bound_operand(
-            "matmul_right", arguments[1], types[1], context, bindings
+            "matmul_right", arguments[1], tensor_type(REAL, right), context, bindings
         )
         stem = "_".join(str(item) for item in path)
         taken = {local.name for local in context.locals} | {
@@ -6635,6 +6713,26 @@ class _Elaborator(
             authored,
             (*path, "product"),
         )
+        if noisy_or:
+            from quivers.core._util import EPS
+
+            # The same clamp and log-complement calculation as
+            # ProductFuzzyAlgebra.compose. Keep every composition's sum in
+            # its own comprehension so that brackets are preserved.
+            lower = LiteralValue(value=0.0, type=REAL)
+            upper = LiteralValue(value=1.0 - EPS, type=REAL)
+            product = self._primitive(
+                "max_real", (product, lower), authored, (*path, "lower")
+            )
+            product = self._primitive(
+                "min_real", (product, upper), authored, (*path, "upper")
+            )
+            product = self._primitive(
+                "neg_real", (product,), authored, (*path, "negative")
+            )
+            product = self._primitive(
+                "log1p", (product,), authored, (*path, "complement")
+            )
         body: Value = Reduction(
             operator="sum",
             value=Comprehension(
@@ -6645,6 +6743,9 @@ class _Elaborator(
             ),
             result_type=REAL,
         )
+        if noisy_or:
+            body = self._primitive("expm1", (body,), authored, (*path, "join"))
+            body = self._primitive("neg_real", (body,), authored, (*path, "result"))
         trailing: tuple[IndexTerm, ...] = ()
         if column is not None:
             trailing = (right[1],)

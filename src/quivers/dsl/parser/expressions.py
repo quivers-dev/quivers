@@ -768,6 +768,8 @@ _BINARY_OPERATORS = frozenset(
         "<=",
         ">",
         ">=",
+        ">>",
+        "<<",
         "&&",
         "||",
         "++",
@@ -852,7 +854,7 @@ def _walk_let_arith(t: _Tree, vid: str) -> LetExprNode:
             line=line,
             col=col,
         )
-    if k == "let_binop":
+    if k in ("let_binop", "arrow_compose_expr"):
         left_vid = t.field(vid, "left")
         right_vid = t.field(vid, "right")
         if left_vid is None or right_vid is None:

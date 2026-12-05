@@ -487,7 +487,7 @@ class _DeclarationsMixin:
         if decl.body:
             rule = self._build_custom_composition_rule(decl, level)
         else:
-            key = decl.name.lower()
+            key = decl.registry_name
             if key not in _ALGEBRA_REGISTRY:
                 raise CompileError(
                     f"unknown {level} {decl.name!r}; available: "

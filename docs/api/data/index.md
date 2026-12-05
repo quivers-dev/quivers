@@ -8,4 +8,7 @@ categories and the missing-value policy, so an encoded integer has the same inte
 wherever the model reads its
 [data inputs](../../guides/inference-foundations.md#host-data-per-row-covariates-and-index-arrays).
 
+For a pinned Layers corpus, a [checked projection](schema.md#layers-projections)
+selects the rows and records their provenance before encoding the columns.
+
 ::: quivers.data

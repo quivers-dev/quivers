@@ -38,6 +38,80 @@ define x = f >> g @ k
           (identifier))))))
 
 ==================
+local arrow composition
+==================
+
+program composed : A -> B
+    let forward = u >> v >> w
+    let grouped = u >> (v >> w)
+    let reverse = w << (v << u)
+    let comparison = u + v >> w == x << y * z
+    return forward
+
+---
+
+(source_file
+  (program_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (let_step
+      (identifier)
+      (arrow_compose_expr
+        (arrow_compose_expr
+          (let_var
+            (identifier))
+          (let_var
+            (identifier)))
+        (let_var
+          (identifier))))
+    (let_step
+      (identifier)
+      (arrow_compose_expr
+        (let_var
+          (identifier))
+        (let_paren
+          (arrow_compose_expr
+            (let_var
+              (identifier))
+            (let_var
+              (identifier))))))
+    (let_step
+      (identifier)
+      (arrow_compose_expr
+        (let_var
+          (identifier))
+        (let_paren
+          (arrow_compose_expr
+            (let_var
+              (identifier))
+            (let_var
+              (identifier))))))
+    (let_step
+      (identifier)
+      (let_binop
+        (arrow_compose_expr
+          (let_binop
+            (let_var
+              (identifier))
+            (let_var
+              (identifier)))
+          (let_var
+            (identifier)))
+        (arrow_compose_expr
+          (let_var
+            (identifier))
+          (let_binop
+            (let_var
+              (identifier))
+            (let_var
+              (identifier))))))
+    (return_step
+      (identifier))))
+
+==================
 postfix methods
 ==================
 

@@ -1,0 +1,145 @@
+==================
+Experiment with every clause
+==================
+
+experiment fit_boolean
+    program regression
+    data responses <- "data/responses.json" @blake3:9f2c00ab
+    fix sigma = 0.3
+    infer nuts(warmup = 1000, draws = 1000, chains = 4)
+    seed 7
+    sweep prior_scale in [0.5, 1.0, 2.0]
+    let projected <- project(responses, prior_scale)
+    let y = projected.y
+    reference "reference/posterior.json" @blake3:0011
+    tolerance mean = 0.05, sd = 0.1
+    link Worlds = worlds.boolean
+    handle D.world with T.above(2)
+
+---
+
+(source_file
+  (experiment_decl
+    (identifier)
+    (experiment_program
+      (identifier))
+    (experiment_data
+      (identifier)
+      (string)
+      (content_pin))
+    (experiment_fix
+      (identifier)
+      (signed_number
+        (float)))
+    (experiment_infer
+      (identifier)
+      (option_entry
+        (identifier)
+        (signed_number
+          (integer)))
+      (option_entry
+        (identifier)
+        (signed_number
+          (integer)))
+      (option_entry
+        (identifier)
+        (signed_number
+          (integer))))
+    (experiment_seed
+      (integer))
+    (experiment_sweep
+      (identifier)
+      (option_list
+        (signed_number
+          (float))
+        (signed_number
+          (float))
+        (signed_number
+          (float))))
+    (experiment_let
+      (qiec_local_binding
+        (identifier))
+      (qiec_call_computation
+        (identifier)
+        (let_var
+          (identifier))
+        (let_var
+          (identifier))))
+    (experiment_let
+      (qiec_local_binding
+        (identifier))
+      (let_var
+        (identifier)))
+    (experiment_reference
+      (string)
+      (content_pin))
+    (experiment_tolerance
+      (option_entry
+        (identifier)
+        (signed_number
+          (float)))
+      (option_entry
+        (identifier)
+        (signed_number
+          (float))))
+    (link_decl
+      (identifier)
+      (identifier))
+    (experiment_handle
+      (identifier)
+      (qiec_handler_application
+        (identifier)
+        (let_literal
+          (integer))))))
+
+==================
+Experiment data without a pin and a method without options
+==================
+
+experiment draw
+    program M.simulate
+    data counts <- "counts.json"
+    infer sample
+
+---
+
+(source_file
+  (experiment_decl
+    (identifier)
+    (experiment_program
+      (identifier))
+    (experiment_data
+      (identifier)
+      (string))
+    (experiment_infer
+      (identifier))))
+
+==================
+Clause words stay names outside experiments
+==================
+
+define data(seed : Int) : Int !{} =
+    let fix = seed
+    return fix
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_pure_binding
+      (qiec_local_binding
+        (identifier))
+      (let_var
+        (identifier))
+      (qiec_return_computation
+        (let_var
+          (identifier))))))
