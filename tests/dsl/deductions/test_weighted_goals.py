@@ -7,6 +7,7 @@ import torch
 
 from quivers.dsl import QiecDiagnosticError, loads
 from quivers.qiec import RuntimeConstructor, deduction_item, run_named
+from quivers.qiec.content_hash import ModuleContent
 from quivers.qiec.execution import RuntimeConfiguration, RuntimeSelection
 from quivers.qiec.foreign import DeductionBooleanChart
 from quivers.qiec.module import QiecModule, reached_handlers
@@ -159,3 +160,14 @@ define query(tokens : String[Fin 1]) : G.WeightedItems !{} =
         QiecDiagnosticError, match=r"G\.WeightedItems.*H\.WeightedItems"
     ):
         loads(source)
+
+
+def test_large_lexical_charts_can_be_content_hashed() -> None:
+    entries = "\n".join(f'        "word-{i}" : S = First' for i in range(224))
+    source = SOURCE.replace("SEMIRING", "Boolean").replace("CARRIER", "Bool")
+    source = source.replace('        "word" : S = First', entries)
+    program = loads(source)
+    assert program.qiec is not None
+
+    content = ModuleContent(program.qiec)
+    assert content.hashes.declaration("computation", "G.goals").hash

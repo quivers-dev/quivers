@@ -190,45 +190,61 @@ class _Chart:
         c = self.c
         token = Gather(value=tokens, index=position, result_type=STRING)
 
-        current = chart
-        entries = []
-        for index, entry in enumerate(self.s.entries):
-            added = c.entry_weight(
-                index,
-                entry,
-                lambda weight: self.call(
-                    "chart_add",
-                    current,
-                    c.lexical_item(index, position),
-                    weight,
-                    self.integer(1),
-                ),
-            )
-            branch = If(
+        def add(index: int, current: Value) -> Computation:
+            entry = self.s.entries[index]
+            return If(
                 condition=c.primitive(
                     "eq_string", token, LiteralValue(value=entry.word, type=STRING)
                 ),
-                then=added,
+                then=c.entry_weight(
+                    index,
+                    entry,
+                    lambda weight: self.call(
+                        "chart_add",
+                        current,
+                        c.lexical_item(index, position),
+                        weight,
+                        self.integer(1),
+                    ),
+                ),
                 otherwise=Return(value=current),
             )
-            next_chart = Local(name=f"entry_{index}", type=self.type)
-            entries.append((next_chart, branch))
-            current = Var(local=next_chart)
 
-        read: Computation = self.call(
-            "chart_lexicon",
-            c.primitive("add_int", position, self.integer(1)),
-            current,
-            tokens,
+        read = c.bind(
+            "entries",
+            self.type,
+            self.accumulate(0, len(self.s.entries), chart, add),
+            lambda present: self.call(
+                "chart_lexicon",
+                c.primitive("add_int", position, self.integer(1)),
+                Var(local=present),
+                tokens,
+            ),
         )
-        # Join each test before trying the next entry. This keeps a single
-        # continuation for entries that match and entries that do not.
-        for binder, branch in reversed(entries):
-            read = Bind(binder=binder, first=branch, then=read)
         return If(
             condition=c.primitive("lt_int", position, self.length()),
             then=read,
             otherwise=Return(value=chart),
+        )
+
+    def accumulate(
+        self,
+        start: int,
+        stop: int,
+        initial: Value,
+        add: Callable[[int, Value], Computation],
+    ) -> Computation:
+        """Apply the steps in order with logarithmic nesting in the checked body."""
+        if start == stop:
+            return Return(value=initial)
+        if stop == start + 1:
+            return add(start, initial)
+        middle = (start + stop) // 2
+        return self.c.bind(
+            "combined",
+            self.type,
+            self.accumulate(start, middle, initial, add),
+            lambda left: self.accumulate(middle, stop, Var(local=left), add),
         )
 
     def covers(self, item: Value) -> Computation:
@@ -1254,45 +1270,26 @@ class _Chart:
             The next round's chart.
         """
 
-        def rules(index: int, accumulated: Value) -> Computation:
-            """Fire the rules from one index on.
-
-            Parameters
-            ----------
-            index : int
-                The rule's index.
-            accumulated : Value
-                The chart of this round so far.
-
-            Returns
-            -------
-            Computation
-                The chart with every rule's contributions.
-            """
-            if index == len(self.s.rules):
-                return Return(value=accumulated)
-            return self.c.bind(
-                "next",
-                self.type,
-                self.call(
-                    f"chart_rule{index}_0",
-                    old,
-                    old,
-                    accumulated,
-                    self.unit(),
-                    self.integer(1),
-                ),
-                lambda next_: rules(index + 1, Var(local=next_)),
+        def add_rule(index: int, accumulated: Value) -> Computation:
+            return self.call(
+                f"chart_rule{index}_0",
+                old,
+                old,
+                accumulated,
+                self.unit(),
+                self.integer(1),
             )
 
         def seeded(chart: Local) -> Computation:
             if facts is None:
-                return rules(0, Var(local=chart))
+                return self.accumulate(0, len(self.s.rules), Var(local=chart), add_rule)
             return self.c.bind(
                 "seeded",
                 self.type,
                 self.call("chart_with_facts", Var(local=chart), facts),
-                lambda all_axioms: rules(0, Var(local=all_axioms)),
+                lambda all_axioms: self.accumulate(
+                    0, len(self.s.rules), Var(local=all_axioms), add_rule
+                ),
             )
 
         return self.c.bind(
