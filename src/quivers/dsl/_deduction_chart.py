@@ -41,7 +41,6 @@ from quivers.qiec.identifiers import (
 )
 from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.terms import (
-    Bind,
     Case,
     CaseBranch,
     CaseMotive,
