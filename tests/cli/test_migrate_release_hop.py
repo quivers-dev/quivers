@@ -368,7 +368,9 @@ def test_local_arrow_hop_preserves_released_parse_trees(probe: IdentityProbe) ->
 
 
 def test_local_arrow_composition_requires_the_new_grammar() -> None:
-    source = b"program product : A -> C\n    let composite = f >> g\n    return composite\n"
+    source = (
+        b"program product : A -> C\n    let composite = f >> g\n    return composite\n"
+    )
     with pytest.raises(MigrationError, match="v0.76.0"):
         parse_at(arrow_release.SOURCE_REVISION, source)
     parse_at(arrow_release.TARGET_REVISION, source)
