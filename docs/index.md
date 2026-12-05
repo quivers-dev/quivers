@@ -11,46 +11,80 @@ hide:
 <section class="qv-hero" markdown="block">
 <div class="qv-hero__copy" markdown="block">
 
-# Probabilistic programs and weighted relations
+# Probabilistic models and symbolic computation
 
-<p class="qv-hero__lede">Write Bayesian models in QVR and fit them in PyTorch. Quivers composes weighted relations and Markov kernels and can sum over discrete alternatives when scoring a model.</p>
+<p class="qv-hero__lede">QVR is a typed language for writing Bayesian models, defining grammars, and computing with terms and proofs. The Quivers Python library fits models in PyTorch and provides operations for composing weighted relations and Markov kernels.</p>
 
 <div class="qv-hero__actions">
   <a href="getting-started/quickstart/" class="md-button md-button--primary">Fit a first model</a>
-  <a href="examples/" class="md-button">Browse the examples</a>
+  <a href="examples/bayesian-semantics-case-study/" class="md-button">Explore a model with a grammar</a>
 </div>
 
 </div>
 
 <div class="qv-hero__code" markdown="block">
 
-```qvr
-object Item : FinSet 100
+```qvr title="A weighted categorial grammar"
+import std.grammar.ccg as C
 
-program regression : Item -> Item [effects=[Sample, Score]]
-    let sigma  <- sample HalfNormal(scale=1.0)
-    let beta_0 <- sample Normal(loc=0.0, scale=5.0)
-    let beta_1 <- sample Normal(loc=0.0, scale=2.0)
-    let mu = beta_0 + beta_1 * x
-    observe y : Item <- Normal(loc=mu, scale=sigma)
-    return y
+object Word : FinSet 2
 
-export regression
+export deduction Grammar : Word -> Word [start=S]
+    extends C.Application
+    atoms NP, fish, swim
+    lexicon
+        "fish" : NP = fish #[learnable]
+        "fish" : Bwd(S, NP) = fish #[learnable]
+        "swim" : Bwd(S, NP) = swim
 ```
 
 </div>
 </section>
 
-## A regression in QVR
+## Start with a task
 
-The program above is a [Bayesian linear regression](https://en.wikipedia.org/wiki/Bayesian_linear_regression).
-The `let … <- sample` bindings draw the scale and coefficients from their priors.
-The pure `let` binding computes the mean, and `observe` scores one response
-for each element of the finite set `Item`. The compiler treats `x` as a
-[data input](reference/qvr/probabilistic-programs.md#host-data) that the caller
-provides at run time. The option
-`[effects=[Sample, Score]]` declares the effects the body may perform, and the
-compiler rejects a body that performs any other.
+<div class="grid cards" markdown="block">
+
+-   [**Fit a statistical model**](getting-started/quickstart.md)
+
+    Estimate the coefficients of a Bayesian regression, or fit a
+    [mixed-effects model](guides/analysis-data-and-formulas.md) from a dataframe.
+
+-   [**Build a grammar**](tutorials/qvr/11-parsing-and-search.md)
+
+    Define the rules of a chart parser, or give an
+    [object language](tutorials/qvr/15-object-languages.qvr.md) its own
+    syntax, binding, and equations.
+
+-   [**Compose in Python**](tutorials/python/01-first-quiver.md)
+
+    Compose weighted relations along a shared axis and choose how to combine
+    the weights of alternative paths.
+
+-   [**Replay an experiment**](reference/qvr/experiments.md)
+
+    Pin input files in a lockfile and compare a run with a reference result.
+
+</div>
+
+## From a grammar to a statistical model
+
+The grammar above gives *fish* two categories, a noun phrase (`NP`) and a verb
+that takes a noun phrase on its left (`Bwd(S, NP)`). In *fish swim*,
+backward application combines the noun phrase with *swim* to derive a sentence.
+The two lexical entries for *fish* each have a learnable weight.
+
+The reading-time case study uses a larger grammar. Its parser sums the weights
+of a sentence's derivations, and the model adds the log of that sum to its log
+joint alongside the log likelihood of the measured reading times.
+[Read the full model](examples/bayesian-semantics-case-study.md).
+
+The same package defines the syntax of logical forms and uses a
+[term autoencoder](examples/bayesian-semantics-case-study.md#parser-and-structural-heads)
+to encode and reconstruct them.
+Probabilistic programs, deductions, and computations over terms elaborate to the
+[Quivers Indexed Effect Core (QIEC)](reference/qvr/index.md), where types
+and effects are checked before execution.
 
 ## What composes
 
@@ -73,10 +107,7 @@ side by side on a pair of inputs,
 [`change_base`](api/core/morphisms.md) applies an entrywise map or a row
 normalization to a morphism's weights, and a program's `marginalize` step
 [sums a discrete latent variable out](tutorials/qvr/04-marginalize.md#a-two-component-gaussian-mixture)
-of the likelihood. Probabilistic programs, weighted deduction systems declared
-with `deduction` (for instance a [CKY](https://en.wikipedia.org/wiki/CYK_algorithm)
-parser), and tree autoencoders declared with `syntax` elaborate to the same
-core language.
+of the likelihood.
 
 ## Fitting and inspecting models
 
@@ -89,8 +120,6 @@ statistics, posterior predictive checks, and model comparison through ArviZ.
 Models use the [discrete and continuous distribution families](api/continuous/families.md)
 and can be inspected through [static analyses](api/analysis/index.md), including plate diagrams.
 
-The compiler elaborates QVR source to the [Quivers Indexed Effect Core (QIEC)](reference/qvr/index.md)
-and checks its types and effects.
 Inspect a checked model with the [interactive tools](guides/repl-and-lsp.md)
 or use the [Python API](api/index.md) to assemble morphisms and run inference
 directly. The [transpilation support table](transpile-support.md) shows which
