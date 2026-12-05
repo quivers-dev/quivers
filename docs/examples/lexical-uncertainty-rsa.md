@@ -59,11 +59,11 @@ keeps the probability of *some* in each of the six lexicon–world pairs.
 ### Score an observed exchange
 
 The exported program draws `raw_alpha` from a standard Normal and sets
-$\alpha=\exp(\texttt{raw\_alpha})$. The `Answered` case of `interpret`
-scores the observed world under the pragmatic listener, and the
-`marginalize` block scores whether the speaker said *some* by summing over
-the six lexicon–world pairs. When the utterance was *some*, the product of
-these two likelihood terms is $m_w$ for the chosen world.
+$\alpha=\exp(\texttt{raw\_alpha})$. In `interpret(Chose(choice), ...)`,
+the constructor determines the `Answered` index, whose branch scores
+the observed world. The `marginalize` block sums over the six lexicon–world
+pairs to score whether the speaker said *some*. For that utterance, the
+product of the two likelihood terms is $m_w$ for the chosen world.
 
 ## Try it
 
@@ -74,15 +74,11 @@ against the six pair masses computed directly in probability space.
 <!-- python: run -->
 ```python
 from math import exp, fsum, isclose, log, pi
-from pathlib import Path
 
-from quivers.dsl import Compiler, parse
-from quivers.qiec import run_program
+from quivers.dsl import load
 
-source = Path("docs/examples/qiec/lexical-uncertainty-rsa.qvr").read_text()
-module = Compiler(parse(source)).qiec_module
-run = run_program(
-    module,
+program = load("docs/examples/qiec/lexical-uncertainty-rsa.qvr")
+run = program.run(
     "lexical_uncertainty_rsa",
     data={"listener_choice": 0.0, "heard_some": [True]},
     sites={"raw_alpha": 0.0},

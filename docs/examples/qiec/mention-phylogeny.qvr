@@ -2,9 +2,11 @@ object Mention : FinSet 3
 object Parent : FinSet 4
 object Result : Real 1
 
+family ParentScores : Type = Real[Fin Mention, Fin Parent]
+
 # The parent lanes of both tensors use the same ordering mask.
 # The last parent lane is the source of a new entity.
-program order_log_mass(prior : Real[Fin Mention, Fin Parent], joint : Real[Fin Mention, Fin Parent]) : Mention -> Result
+program order_log_mass(prior : ParentScores, joint : ParentScores) : Mention -> Result
     let mass_by_mention = logsumexp(joint) - logsumexp(prior)
     let total = sum(mass_by_mention)
     return total

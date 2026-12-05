@@ -56,3 +56,13 @@ program judgment(lexical_logit : Real, pronoun_logit : Real) : Question -> Judge
     return probability
 
 export judgment
+
+experiment replay_judgments
+    program judgment
+    fix lexical_odds = 0.5
+    fix pronoun_odds = 3.0
+    sweep truth in [true, false]
+    let lexical_logit = log(lexical_odds)
+    let pronoun_logit = log(pronoun_odds)
+    infer sample
+    seed 0

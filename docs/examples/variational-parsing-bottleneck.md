@@ -44,9 +44,11 @@ probability. The artificial root has a learned deterministic code and
 contributes no KL term. The example uses three words per sentence and
 $\beta=0.4$, $\gamma=0.3$.
 
-QVR takes standard Normal noise as an explicit input and computes
-$t_i=\mu_i+\sigma_i\epsilon_i$. This makes the pathwise derivative available
-at the same noise values used for the forward pass. Each draw estimates the
+The contextual features, context-independent features, and standard Normal
+noise each have one real value per token. The alias `TokenFeatures` names
+this common type. The program computes $t_i=\mu_i+\sigma_i\epsilon_i$ and
+uses the same noise values to evaluate the loss and its pathwise derivative.
+Each draw estimates the
 expected parsing loss, while the KL terms are analytic. For finite parameter
 values the decoder scores and their derivatives grow at most polynomially in
 the Gaussian noise in a compact parameter neighborhood. This permits

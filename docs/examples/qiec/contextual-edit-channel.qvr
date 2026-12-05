@@ -12,7 +12,7 @@ object Result : Real 1
 
 program observed_pairs : Trial -> Result
     let values <- likelihoods()
-    let terms = map([0, 1, 2, 3], i -> weight_value(values[i]))
+    let terms = map(values, value -> weight_value(value))
     score pairs = sum(terms)
     return pairs
 

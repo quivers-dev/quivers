@@ -4,6 +4,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Fixed
+
+- **Deduction extension diagnostics.** `qvr check` retains the declared semiring when comparing a deduction with its signature. Zero-weight chart items do not count as witnesses.
+
 ## [0.76.0] - 2026-12-05
 
 ### Added

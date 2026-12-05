@@ -15,10 +15,9 @@
 #   4. bayesian_semantics_case_study.scale: an authored handler places
 #      the intercept on the log-millisecond scale.
 #
-# This module composes them into a hierarchical reading-time program
-# that places a prior on the intercept through the scale handler,
-# pools participant and item effects, and marginalizes an item-level
-# analysis exactly.
+# The reading-time program uses the parser and the scale handler, pools
+# participant and item effects, and marginalizes an item-level analysis
+# exactly. The experiment replays the program on synthetic trial data.
 
 import bayesian_semantics_case_study.grammar (SemanticParser)
 import bayesian_semantics_case_study.logical_forms (reconstruct)
@@ -41,7 +40,7 @@ define complete[s : Availability](measurement : Measurement(s), location : Real,
             perform score.add(log_prob(likelihood, value))
             return value
         Absent =>
-            let value <- perform random.sample[Real](site("held_out_reading_time"), likelihood)
+            let value <- perform random.sample(site("held_out_reading_time"), likelihood)
             return value
 
 composition log_prob [level=algebra]
@@ -79,8 +78,28 @@ program reading_times(concentration : Real) : Trial -> ReadingTime
     marginalize analysis : Analysis <- Categorical(probs=analysis_prob) [over=Item, reduction=logsumexp]
         observe ambiguity_rating : Trial <- Normal(loc=analysis_shift[analysis], scale=residual_scale) [via=item_idx]
 
-    let held_out <- complete[Missing]((Absent() : Measurement(Missing)), intercept, residual_scale)
+    let held_out <- complete(Absent(), intercept, residual_scale)
     return held_out
+
+family TrialValues : Type = Real[Fin 640]
+family TrialIndices : Type = Int[Fin 640]
+
+record TrialData {participant_idx : TrialIndices, item_idx : TrialIndices, reading_time_ms : TrialValues, ambiguity_rating : TrialValues}
+
+define log_reading_times(trials : TrialData) : TrialValues !{} =
+    return for trial : Fin 640. log(trials.reading_time_ms[trial])
+
+experiment replay_reading_times
+    program reading_times
+    data trials <- "data/trials.csv"
+    let log_rt <- log_reading_times(trials)
+    let participant_idx = trials.participant_idx
+    let item_idx = trials.item_idx
+    let ambiguity_rating = trials.ambiguity_rating
+    fix sentence = ["linguist", "predicts"]
+    sweep concentration in [1.0, 2.0]
+    infer sample
+    seed 1
 
 export SemanticParser
 export reading_times

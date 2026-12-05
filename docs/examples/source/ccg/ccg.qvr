@@ -44,7 +44,7 @@ object LogWeight : Real 1
 meta define fragment_quote : Morph !{} =
     let categories <- english_categories()
     let words <- word_constants()
-    let clauses <- seq_append[MorphClause](categories, words)
+    let clauses <- seq_append(categories, words)
     return Morph(clauses)
 
 #! The grammar: the fragment's categories, application and degree-one

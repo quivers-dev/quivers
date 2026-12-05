@@ -1,66 +1,24 @@
 import std.semiring
 
-# Montague Grammar + Syllogistic Entailment
-#
-# Two-stage natural-language-inference architecture composed
-# entirely in QVR's weighted-deduction fragment:
-#
-#   1. A Montague-style grammar derives a logical form for every
-#      token span. Common nouns and intransitive verbs denote
-#      honest lambda terms over a user-declared free term algebra;
-#      ``Lam`` is listed in the ``binders`` block, so the compiler
-#      treats its first argument as a bound variable and
-#      alpha-renames it to a fresh canonical symbol per term
-#      construction. Structural equality on the chart is thus
-#      alpha-equivalence in the source language.
-#
-#   2. An entailment prover closes the resulting claims under
-#      three syllogistic rules. The prover's items are the
-#      grammar's own logical forms wrapped in ``Claim``, so the
-#      two deductions share one term language.
-#
-# Why the sentence LF is built in normal form
-# -------------------------------------------
-# A deduction rule's conclusion is a constructor tree over the
-# rule's pattern variables, and the runtime instantiates it by
-# structural substitution alone. There is no beta-rule: nothing
-# reduces a redex, and the chart never normalizes an item. So a
-# determiner cannot denote a continuation-form lambda term
-# ``Lam(P, Lam(Q, ...))`` that later beta-reduces against its
-# arguments; the chart would simply carry the unreduced redex
-# forever, and no prover rule could see through it.
-#
-# The grammar thus builds the sentence LF in normal form
-# directly, in the generalised-quantifier style of
-# [Barwise and Cooper (1981)](https://doi.org/10.1007/BF00350139):
-# a determiner denotes a relation between two sets, written here
-# as the binary constructors ``Every(P, Q)`` and ``Some(P, Q)``.
-# A determiner contributes a nullary LF constant (``every_q`` or
-# ``some_q``); sentence rules inspect that constant to build the
-# matching constructor. Restrictor and scope stay genuine lambda
-# terms, so the ``binders`` declaration is doing real work at the
-# predicate level.
-#
-# Reference: [Montague (1973)](https://doi.org/10.1007/978-94-010-2506-5_10).
+# A weighted Montague-style grammar paired with a syllogistic prover.
+# Sentence rules construct Every(P, Q) or Some(P, Q) in normal form.
+# The prover accepts those forms as premises and closes them under
+# Barbara, Darii, and subalternation with an existence premise.
 
 object Term : FinSet 8
 
 object LogWeight : Real 1
 
-# ---------------------------------------------------------------------------
-# Grammar deduction
-# ---------------------------------------------------------------------------
-
-deduction Montague[S = std.semiring.LogProb] : Term -> Term [start=S, depth=12]
-    # Categories, the chart-item constructor ``span``, the LF
-    # constructors (``App``, ``Var``, ``Every``, ``Some``), and the
-    # predicate constants all live in ``atoms``.
-    atoms S, N, VP, Nom, Art, Cop, Det, QNP, span, App, Var, Every, Some, dog_p, cat_p, animal_p, bark_p, walk_p, every_q, some_q, an_q, is_q
-    # ``Lam`` is the binder constructor: ``Lam(x, body)``. The
-    # compiler alpha-renames ``x`` to a fresh canonical symbol per
-    # lexicon entry, so the predicate a word denotes is one
-    # canonical term wherever that word occurs.
+#! The grammar and prover use the same constructors for logical forms.
+deduction signature LogicalForm
+    atoms App, Var, Every, Some
     binders Lam
+
+# Derive one logical form for each sentence.
+deduction Montague[S = std.semiring.LogProb] : Term -> Term [start=S, depth=12]
+    extends LogicalForm
+    atoms S, N, VP, Nom, Art, Cop, Det, QNP, span
+    atoms dog_p, cat_p, animal_p, bark_p, walk_p, every_q, some_q, an_q, is_q
     # Determiner + common noun. One syntactic rule packages the
     # determiner's LF constant together with the restrictor.
     rule det_np : span(I, K, Det, D), span(K, J, N, P) |- span(I, J, QNP, App(D, P)) #[learnable]
@@ -90,30 +48,10 @@ deduction Montague[S = std.semiring.LogProb] : Term -> Term [start=S, depth=12]
         "an"     : Art      = an_q    #[learnable]
         "is"     : Cop      = is_q    #[learnable]
 
-# ---------------------------------------------------------------------------
-# Prover deduction
-# ---------------------------------------------------------------------------
-#
-# The prover's items are ``Claim(phi)`` for ``phi`` a sentence LF
-# the grammar built, plus ``Nonempty(P)`` for an explicit
-# existence premise. All three rules are classically valid on the
-# generalised-quantifier reading
-#
-#     Every(P, Q)  =  forall x. P(x) -> Q(x)
-#     Some(P, Q)   =  exists x. P(x) & Q(x)
-#     Nonempty(P)  =  exists x. P(x)
-#
-# ``ex_import`` is the one that needs care. ``Every(P, Q)`` alone
-# does *not* entail ``Some(P, Q)``: on the standard first-order
-# reading a universal over an empty restrictor is vacuously true,
-# while the existential is false. The inference is valid only
-# under existential import, so the rule takes ``Nonempty(P)`` as a
-# second premise rather than smuggling the assumption in. A caller
-# that wants the inference must provide that premise.
-
+# Add all claims licensed by the input axioms.
 deduction Prover[S = std.semiring.LogProb] : Term -> Term [depth=12, tolerance=0.0]
-    atoms Claim, Every, Some, Nonempty, App, Var
-    binders Lam
+    extends LogicalForm
+    atoms Claim, Nonempty
     # Barbara: every P is Q, every Q is R, thus every P is R.
     # Valid with no existence assumption.
     rule barbara : Claim(Every(P, Q)), Claim(Every(Q, R)) |- Claim(Every(P, R)) #[learnable]
@@ -124,14 +62,7 @@ deduction Prover[S = std.semiring.LogProb] : Term -> Term [depth=12, tolerance=0
     # premise on the restrictor.
     rule ex_import : Claim(Every(P, Q)), Claim(Nonempty(P)) |- Claim(Some(P, Q)) #[learnable]
 
-# ---------------------------------------------------------------------------
-# Fit program: the chart's goal weight is the inside log-marginal
-# of the sentence at the start symbol under the current parameters.
-# The program returns that log-marginal, one real number, so its
-# codomain is LogWeight : Real 1 rather than the Term index the
-# deduction ranges over.
-# ---------------------------------------------------------------------------
-
+# Score the full-span inside weight.
 program fit_grammar : Term -> LogWeight
     let chart = parse(Montague, sentence)
     score log_Z = chart.goal_weight()

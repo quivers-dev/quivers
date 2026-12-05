@@ -11,7 +11,7 @@
 #! vocabulary that the decoder samples and scores leaves from.
 syntax STLC
     sorts
-        Term : object
+        Term : object [dim=24]
         Type : object [dim=24]
         Name : data   [dim=24, vocab=["f", "x", "plus", "base"]]
     constructors
@@ -26,7 +26,6 @@ syntax STLC
 #! scaffold. Bound variables enter the context as their type's
 #! annotation embedding.
 encoder Enc : STLC
-    dim Term = 24
     op App(fun, arg) |-> relu(fun + arg)
     var_init Term from Type as ty |-> ty
 
@@ -34,7 +33,6 @@ encoder Enc : STLC
 #! binder, and bound-variable candidates at every node down to a
 #! bounded depth.
 decoder Dec : STLC [depth=6]
-    dim Term = 24
     body |-> recursive
 
 #! Reconstruction negative log-likelihood of the round trip.

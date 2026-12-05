@@ -20,48 +20,7 @@ that follows.
 ## QVR source
 
 ```qvr
-# Term Autoencoder
-#
-# A stochastic autoencoder on simply typed lambda terms: a
-# multi-sorted syntax fixes the term algebra, an encoder folds
-# each term bottom-up into one fixed-width code vector, a decoder
-# corecursively expands a code back into a term, and a loss head
-# scores the round trip by reconstruction negative log-likelihood.
-
-#! Simply typed lambda terms: Term and Type are the recursively
-#! decoded object sorts; Name is a data sort with a closed
-#! vocabulary that the decoder samples and scores leaves from.
-syntax STLC
-    sorts
-        Term : object
-        Type : object [dim=24]
-        Name : data   [dim=24, vocab=["f", "x", "plus", "base"]]
-    constructors
-        Const : Name -> Term
-        App   : Term, Term -> Term
-        Base  : Name -> Type
-    constructors
-        Lam : (ty : Type), (x : Term : ty).Term -> Term
-
-#! Fold a term bottom-up into one code vector. App carries an
-#! explicit op rule; every other operator keeps its learned
-#! scaffold. Bound variables enter the context as their type's
-#! annotation embedding.
-encoder Enc : STLC
-    dim Term = 24
-    op App(fun, arg) |-> relu(fun + arg)
-    var_init Term from Type as ty |-> ty
-
-#! Expand a code vector back into a term, scoring constructor,
-#! binder, and bound-variable candidates at every node down to a
-#! bounded depth.
-decoder Dec : STLC [depth=6]
-    dim Term = 24
-    body |-> recursive
-
-#! Reconstruction negative log-likelihood of the round trip.
-loss reconstruct [weight=1.0, on=decoder(Dec)]
-    -Dec.log_prob(term, Enc(term))
+--8<-- "docs/examples/source/term_autoencoder.qvr"
 ```
 
 ## Understanding the model
@@ -80,57 +39,37 @@ printed name does not change which binder it denotes.
 
 ### The syntax
 
-<!-- compile: false, because it repeats the syntax declaration of the QVR source above, which compiles as a whole -->
-```qvr
-syntax STLC
-    sorts
-        Term : object
-        Type : object [dim=24]
-        Name : data   [dim=24, vocab=["f", "x", "plus", "base"]]
-    constructors
-        Const : Name -> Term
-        App   : Term, Term -> Term
-        Base  : Name -> Type
-    constructors
-        Lam : (ty : Type), (x : Term : ty).Term -> Term
-```
-
-`Term` and `Type` are `object` sorts, decoded recursively. `Name` is a `data` sort whose closed `vocab` provides the tokens the decoder samples and scores leaves from. `Term` deliberately omits its `dim`: each encoder or decoder over the syntax must then provide one via a `dim Term = 24` body entry, and the compiler raises when neither the syntax nor the block does. The `Lam` binder introduces a `Term`-sorted variable annotated by a `Type`. The framework threads that annotation through a typed de Bruijn context during both encoding and decoding.
+`Term` and `Type` are recursive sorts. The `STLC` signature gives each a
+24-dimensional representation, which both `Enc` and `Dec` use. The
+`Name` sort lists the four tokens that can occur at leaves. The `Lam`
+binder introduces a term variable with a type annotation. The encoder and
+decoder carry that annotation in the de Bruijn context.
 
 ### The encoder
 
-<!-- compile: false, because it repeats the encoder of the QVR source above, which compiles as a whole with its syntax -->
-```qvr
-encoder Enc : STLC
-    dim Term = 24
-    op App(fun, arg) |-> relu(fun + arg)
-    var_init Term from Type as ty |-> ty
-```
-
-Every encoder body entry is keyword-led. The `op` keyword introduces a per-operation rewrite rule: `App`'s two child embeddings are summed and passed through `relu`. Operators without a rule (`Const`, `Base`, `Lam`) receive a compiler-scaffolded 2-layer MLP with the correct per-argument dimensions, so a body may override as few or as many operations as the model demands. The `var_init` entry sets the embedding a `Lam`-bound variable enters the context with. Here the type annotation's embedding is passed through unchanged.
+The `App` rule adds the embeddings of the function and its argument, then
+applies `relu`. The compiler generates a two-layer MLP for each remaining
+operator. When the encoder enters the body of a `Lam`, `var_init` puts
+the embedding of the type annotation into the variable context.
 
 ### The decoder
 
-<!-- compile: false, because it repeats the decoder of the QVR source above, which compiles as a whole with its syntax -->
-```qvr
-decoder Dec : STLC [depth=6]
-    dim Term = 24
-    body |-> recursive
-```
-
-The decoder header names its syntax after `:`, exactly like the encoder header. `body |-> recursive` accepts the scaffolded corecursion: at every node the runtime scores constructor, binder, and bound-variable candidates for the current sort, splits the parent vector into per-child vectors, and recurses down to the `depth` bound. Each slot (structure, primitive, factor, binder selection) can instead be overridden with an explicit rule, as described in the [decoders and losses guide](../guides/structural-compression-decoders-and-losses.md).
+`body |-> recursive` uses the generated decoder. For the current sort, it
+scores constructors, binders, and bound variables, then splits the parent
+vector into child vectors down to the `depth` bound. The
+[decoders and losses guide](../guides/structural-compression-decoders-and-losses.md)
+describes how to write a rule for any of those choices.
 
 ### The loss
 
-<!-- compile: false, because it repeats the loss of the QVR source above, which compiles as a whole with the encoder and decoder it reads -->
-```qvr
-loss reconstruct [weight=1.0, on=decoder(Dec)]
-    -Dec.log_prob(term, Enc(term))
-```
-
 A `loss` declaration registers a weighted scalar head in the module's [`LossRegistry`](../api/structural/losses.md#quivers.structural.losses.LossRegistry). The body is compiled as a let-expression closure over an environment: `Enc` and `Dec` resolve to the compiled module's own artifacts, while `term` is provided by the caller at evaluation time. The `on=decoder(Dec)` option attaches the entry to a named site, so a training driver may evaluate it selectively via [`evaluate_on`](../api/structural/losses.md#quivers.structural.losses.LossRegistry.evaluate_on). `weight=1.0` sets the multiplier applied by [`evaluate`](../api/structural/losses.md#quivers.structural.losses.LossRegistry.evaluate).
 
-The same declarations lower to a checked QIEC graph. `STLC` becomes an opaque term family indexed by `Term`, `Type`, and `Name`. `Enc`, `Dec`, and `Dec__nll` become typed host-computation requests. And `reconstruct` calls `Enc` followed by `Dec__nll`. `program.run("reconstruct", term)` provides the compiled PyTorch modules for those requests and validates their host results against the checked types. Its result is the same tensor as `losses.evaluate({"term": term})`, including the autograd edges to encoder and decoder parameters. The encoder and decoder are registered submodules, so `program.parameters()` and `program.state_dict()` expose their learned tensors. The [support matrix](../transpile-support.md) records which targets can execute these structural computations.
+The checked `reconstruct` entry calls `Enc` and `Dec.nll`, each backed
+by a PyTorch module. `program.run("reconstruct", term)` checks those calls
+and returns the same loss tensor as `losses.evaluate({"term": term})`, with
+autograd edges to both modules. Their learned tensors are available through
+`program.parameters()` and `program.state_dict()`. Target support is listed
+in the [transpilation support matrix](../transpile-support.md).
 
 ## Try it
 
@@ -163,7 +102,12 @@ print("reconstruction root op:", recon.op)
 
 ### Score and train the round trip
 
-[`Decoder.log_prob`](../api/structural/decoder.md) scores an observed term against a code vector. The registry's `evaluate` sums every registered loss under a caller-provided environment, and `prog.run("reconstruct", term)` computes the same loss through the checked `reconstruct -> Enc -> Dec__nll` graph. The block first asserts that the two paths agree on every term. It then trains the encoder and decoder on six distinct terms, two of which bind variables (one with a nested binder whose body refers to the outer variable, de Bruijn index 1), and checks reconstruction two ways: the decoder must assign each training term probability above 0.99 given its own code, and 20 independent decodes of each code must reproduce the term exactly, compared as full trees with [`Term.to_tuple`](../api/structural/signature.md#quivers.structural.signature.Term.to_tuple) so that binders and indices count. Two held-out terms are reported separately.
+The block checks agreement between the registry and the checked loss, then
+fits the encoder and decoder to six terms. One term has nested binders
+whose body refers to the outer variable at de Bruijn index 1. After fitting,
+each training term must receive probability above 0.99 given its own code,
+and 20 independent draws must reproduce its full tree. The block also reports
+reconstruction for two held-out terms.
 
 ```python
 import torch

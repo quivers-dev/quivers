@@ -117,19 +117,25 @@ def test_a_rule_forgetting_a_variable_leaves_it_undetermined_unless_refuted() ->
     )
 
 
+@pytest.mark.parametrize("instance", (None, "LogProb", "Boolean"))
 def test_qvr_check_notes_an_extension_whose_core_results_do_not_carry_over(
     tmp_path: Path,
+    instance: str | None,
 ) -> None:
+    source = PARTS
+    if instance is not None:
+        source = "import std.semiring as SR\n\n" + PARTS.replace(
+            "deduction CCG :", f"deduction CCG[W = SR.{instance}] :"
+        )
+    if instance == "Boolean":
+        source = source.replace(" #[learnable]", "")
     path = tmp_path / "ccg.qvr"
-    path.write_text(PARTS)
-    notes = [
-        diagnostic
-        for diagnostic in check_file(path)
-        if diagnostic.code == "deduction-extension"
-    ]
-    assert [note.severity for note in notes] == ["note"]
-    assert "deduction CCG extends CCGCore: neither" in notes[0].message
-    assert "hold for CCGCore only" in notes[0].message
+    path.write_text(source)
+    (note,) = check_file(path)
+    assert note.code == "deduction-extension"
+    assert note.severity == "note"
+    assert "deduction CCG extends CCGCore: neither" in note.message
+    assert "hold for CCGCore only" in note.message
 
 
 GUARDED = """\

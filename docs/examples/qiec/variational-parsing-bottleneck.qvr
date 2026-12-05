@@ -2,8 +2,19 @@ object Word : FinSet 3
 object Node : FinSet 4
 object Result : Real 1
 
+family TokenFeatures : Type = Real[Fin Word]
+
 # The final node is the artificial root. It has a learned code and no KL term.
-program bottleneck(x : Real[Fin Word], x_type : Real[Fin Word], noise : Real[Fin Word], gold : Real[Fin Node, Fin Node], encoder : Real[Fin 5], prior : Real[Fin 2], type_encoder : Real[Fin 3], decoder : Real[Fin 3]) : Node -> Result
+program bottleneck(
+    x : TokenFeatures,
+    x_type : TokenFeatures,
+    noise : TokenFeatures,
+    gold : Real[Fin Node, Fin Node],
+    encoder : Real[Fin 5],
+    prior : Real[Fin 2],
+    type_encoder : Real[Fin 3],
+    decoder : Real[Fin 3],
+) : Node -> Result
     let hidden = tanh(encoder[0] * x + encoder[1])
     let mu = encoder[2] * hidden
     let log_sd = encoder[3] * hidden + encoder[4]

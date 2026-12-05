@@ -107,7 +107,8 @@ sentence has without adding a parameter to any one derivation.
 `C.Reified` defines how to quote `S`, the two slash categories, and a
 chart item as the category it spans. The two modules export clauses for
 the atoms they add, and `fragment_quote` combines those clauses in
-`deriving (Quote[C.Category via fragment_quote])`. The compiler generates
+`deriving (Quote[C.Category via fragment_quote])`. The two lists determine
+the element type of `seq_append`. The `deriving` clause generates
 `CCG.Item.quote` and the inclusion from the library's items into
 `CCG.Item`. A `qvr test` case checks that quoting an included item agrees
 with its library quotation. The deduction uses the default log semiring.
@@ -143,10 +144,9 @@ without the rule it is meant to exercise.
 ```python
 
 import torch
-from quivers.dsl import load
+from quivers.dsl import load_deduction
 
-prog = load("docs/examples/source/ccg/ccg.qvr")
-ded = prog.deductions["CCG"]
+ded = load_deduction("docs/examples/source/ccg/ccg.qvr", "CCG")
 
 
 def parses(system, sentence):
@@ -199,8 +199,8 @@ VOCAB = [
     "the", "cat", "dog", "Mary", "saw", "sleeps", "purrs",
     "whom", "that", "probably", "today", "yesterday",
 ]
-truth = load("docs/examples/source/ccg/ccg.qvr").deductions["CCG"]
-model = load("docs/examples/source/ccg/ccg.qvr").deductions["CCG"]
+truth = load_deduction("docs/examples/source/ccg/ccg.qvr", "CCG")
+model = load_deduction("docs/examples/source/ccg/ccg.qvr", "CCG")
 
 strings = [
     list(words)

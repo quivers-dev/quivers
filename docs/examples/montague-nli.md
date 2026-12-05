@@ -2,158 +2,15 @@
 
 ## Overview
 
-The Montague-style grammar builds logical forms for spans, and the entailment
-prover closes those forms under three syllogistic rules. Both stages are
-weighted deductions written with QVR's `atoms`, `binders`, and `rule` sequents.
-The declarations define the grammar formalism and proof system.
-
-The same term language serves the grammar's outputs and the prover's items.
-Consequently an entailment error can backpropagate to the lexical log weights
-that determined the analyses. The example demonstrates this with one Adam step.
+The Montague-style grammar derives a logical form for each sentence in the
+fragment. The prover applies three syllogistic rules to the weighted premises.
+Both deductions extend `LogicalForm`, which declares the constructors and
+the lambda binder.
 
 ## QVR source
 
 ```qvr
-import std.semiring
-
-# Montague Grammar + Syllogistic Entailment
-#
-# Two-stage natural-language-inference architecture composed
-# entirely in QVR's weighted-deduction fragment:
-#
-#   1. A Montague-style grammar derives a logical form for every
-#      token span. Common nouns and intransitive verbs denote
-#      honest lambda terms over a user-declared free term algebra;
-#      ``Lam`` is listed in the ``binders`` block, so the compiler
-#      treats its first argument as a bound variable and
-#      alpha-renames it to a fresh canonical symbol per term
-#      construction. Structural equality on the chart is thus
-#      alpha-equivalence in the source language.
-#
-#   2. An entailment prover closes the resulting claims under
-#      three syllogistic rules. The prover's items are the
-#      grammar's own logical forms wrapped in ``Claim``, so the
-#      two deductions share one term language.
-#
-# Why the sentence LF is built in normal form
-# -------------------------------------------
-# A deduction rule's conclusion is a constructor tree over the
-# rule's pattern variables, and the runtime instantiates it by
-# structural substitution alone. There is no beta-rule: nothing
-# reduces a redex, and the chart never normalizes an item. So a
-# determiner cannot denote a continuation-form lambda term
-# ``Lam(P, Lam(Q, ...))`` that later beta-reduces against its
-# arguments; the chart would simply carry the unreduced redex
-# forever, and no prover rule could see through it.
-#
-# The grammar thus builds the sentence LF in normal form
-# directly, in the generalised-quantifier style of
-# [Barwise and Cooper (1981)](https://doi.org/10.1007/BF00350139):
-# a determiner denotes a relation between two sets, written here
-# as the binary constructors ``Every(P, Q)`` and ``Some(P, Q)``.
-# A determiner contributes a nullary LF constant (``every_q`` or
-# ``some_q``); sentence rules inspect that constant to build the
-# matching constructor. Restrictor and scope stay genuine lambda
-# terms, so the ``binders`` declaration is doing real work at the
-# predicate level.
-#
-# Reference: [Montague (1973)](https://doi.org/10.1007/978-94-010-2506-5_10).
-
-object Term : FinSet 8
-
-object LogWeight : Real 1
-
-# ---------------------------------------------------------------------------
-# Grammar deduction
-# ---------------------------------------------------------------------------
-
-deduction Montague[S = std.semiring.LogProb] : Term -> Term [start=S, depth=12]
-    # Categories, the chart-item constructor ``span``, the LF
-    # constructors (``App``, ``Var``, ``Every``, ``Some``), and the
-    # predicate constants all live in ``atoms``.
-    atoms S, N, VP, Nom, Art, Cop, Det, QNP, span, App, Var, Every, Some, dog_p, cat_p, animal_p, bark_p, walk_p, every_q, some_q, an_q, is_q
-    # ``Lam`` is the binder constructor: ``Lam(x, body)``. The
-    # compiler alpha-renames ``x`` to a fresh canonical symbol per
-    # lexicon entry, so the predicate a word denotes is one
-    # canonical term wherever that word occurs.
-    binders Lam
-    # Determiner + common noun. One syntactic rule packages the
-    # determiner's LF constant together with the restrictor.
-    rule det_np : span(I, K, Det, D), span(K, J, N, P) |- span(I, J, QNP, App(D, P)) #[learnable]
-    # Quantified NP + verb phrase. Matching ``every_q`` and
-    # ``some_q`` inside the LF selects the force of the resulting
-    # generalised quantifier, already in normal form.
-    rule every_s : span(I, K, QNP, App(every_q, P)), span(K, J, VP, Q) |- span(I, J, S, Every(P, Q)) #[learnable]
-    rule some_s : span(I, K, QNP, App(some_q, P)), span(K, J, VP, Q) |- span(I, J, S, Some(P, Q)) #[learnable]
-    # Predicative "is an N": the article and the copula are
-    # semantically vacuous, so both rules pass the noun's predicate
-    # through unchanged.
-    rule art_n : span(I, K, Art, D), span(K, J, N, P) |- span(I, J, Nom, P) #[learnable]
-    rule cop_nom : span(I, K, Cop, D), span(K, J, Nom, P) |- span(I, J, VP, P) #[learnable]
-    lexicon
-        # Common nouns are unary predicates: ``λx. dog(x)``.
-        "dog"    : N  = Lam(x, App(dog_p, Var(x)))      #[learnable]
-        "cat"    : N  = Lam(x, App(cat_p, Var(x)))      #[learnable]
-        "animal" : N  = Lam(x, App(animal_p, Var(x)))   #[learnable]
-        # Intransitive verbs are unary predicates over individuals.
-        "barks"  : VP = Lam(x, App(bark_p, Var(x)))     #[learnable]
-        "walks"  : VP = Lam(x, App(walk_p, Var(x)))     #[learnable]
-        # Determiners contribute their force as an LF constant;
-        # the semantically vacuous article and copula are consumed
-        # by rules that ignore their constants.
-        "every"  : Det = every_q #[learnable]
-        "some"   : Det = some_q  #[learnable]
-        "an"     : Art      = an_q    #[learnable]
-        "is"     : Cop      = is_q    #[learnable]
-
-# ---------------------------------------------------------------------------
-# Prover deduction
-# ---------------------------------------------------------------------------
-#
-# The prover's items are ``Claim(phi)`` for ``phi`` a sentence LF
-# the grammar built, plus ``Nonempty(P)`` for an explicit
-# existence premise. All three rules are classically valid on the
-# generalised-quantifier reading
-#
-#     Every(P, Q)  =  forall x. P(x) -> Q(x)
-#     Some(P, Q)   =  exists x. P(x) & Q(x)
-#     Nonempty(P)  =  exists x. P(x)
-#
-# ``ex_import`` is the one that needs care. ``Every(P, Q)`` alone
-# does *not* entail ``Some(P, Q)``: on the standard first-order
-# reading a universal over an empty restrictor is vacuously true,
-# while the existential is false. The inference is valid only
-# under existential import, so the rule takes ``Nonempty(P)`` as a
-# second premise rather than smuggling the assumption in. A caller
-# that wants the inference must provide that premise.
-
-deduction Prover[S = std.semiring.LogProb] : Term -> Term [depth=12, tolerance=0.0]
-    atoms Claim, Every, Some, Nonempty, App, Var
-    binders Lam
-    # Barbara: every P is Q, every Q is R, thus every P is R.
-    # Valid with no existence assumption.
-    rule barbara : Claim(Every(P, Q)), Claim(Every(Q, R)) |- Claim(Every(P, R)) #[learnable]
-    # Darii: some P is Q, every Q is R, thus some P is R.
-    # Valid; the existential premise carries the witness.
-    rule darii : Claim(Some(P, Q)), Claim(Every(Q, R)) |- Claim(Some(P, R)) #[learnable]
-    # Subalternation, licensed only by an explicit non-emptiness
-    # premise on the restrictor.
-    rule ex_import : Claim(Every(P, Q)), Claim(Nonempty(P)) |- Claim(Some(P, Q)) #[learnable]
-
-# ---------------------------------------------------------------------------
-# Fit program: the chart's goal weight is the inside log-marginal
-# of the sentence at the start symbol under the current parameters.
-# The program returns that log-marginal, one real number, so its
-# codomain is LogWeight : Real 1 rather than the Term index the
-# deduction ranges over.
-# ---------------------------------------------------------------------------
-
-program fit_grammar : Term -> LogWeight
-    let chart = parse(Montague, sentence)
-    score log_Z = chart.goal_weight()
-    return log_Z
-
-export fit_grammar
+--8<-- "docs/examples/source/montague_nli.qvr"
 ```
 
 ## Understanding the model
@@ -171,7 +28,11 @@ An absent derivation can reflect a missing premise or rule.
 
 ## Walkthrough
 
-The grammar half declares the categories (`S`, `N`, `VP`, `Nom`, `QNP`, and the closed-class categories `Art`, `Cop`, `Det`), the chart-item constructor `span(I, J, X, F)` that packages a derivation covering tokens `[I, J)` of category `X` with logical form `F`, the logical-form constructors `App`, `Var`, `Every`, and `Some`, and the predicate constants `dog_p`, `cat_p`, `animal_p`, `bark_p`, `walk_p`. The `binders Lam` block tells the compiler that `Lam`'s first argument is a binding site, so every bound variable is alpha-renamed to a fresh canonical symbol per lexicon entry and structural equality on the chart uses [alpha-equivalence](https://en.wikipedia.org/wiki/Lambda_calculus#Alpha_equivalence). This matters for the prover: because "dog" is compiled once, the predicate it denotes is one canonical term, and the prover's pattern variables bind it by structural equality wherever it occurs.
+The item `span(I, J, X, F)` has category `X` and logical form `F` over
+tokens `[I, J)`. The binder `Lam` marks its first argument as a variable
+that binds in the second. The grammar canonicalizes these binders in the
+lexicon, so the prover can match the predicate introduced by *dog* across
+premises using structural equality.
 
 ### Why the sentence LF is built in normal form
 
@@ -242,14 +103,9 @@ print(f"loss: {history[0]:.2f} -> {history[-1]:.2f}")
 
 
 def sentence_lf(sentence):
-    """The logical form the grammar assigns to the whole sentence,
-    paired with the chart's goal weight for that derivation."""
-    chart = grammar(sentence)
-    target = ("span", 0, len(sentence), ("atom", "S"))
-    for item, _ in chart.chart.items():
-        if isinstance(item, tuple) and item[:4] == target:
-            return item[4], chart.goal_weight()
-    raise ValueError(f"no S-derivation for {' '.join(sentence)!r}")
+    """Return the sentence's one full-span logical form and its weight."""
+    ((item, weight),) = grammar(sentence).goal_items
+    return item[4], weight
 
 
 for sentence in corpus:
@@ -261,13 +117,12 @@ Every logical form printed there is in normal form: its head is `Every` or `Some
 
 ### Entailment via the prover
 
-The prover accepts `(item, log_weight)` axioms. For
-`Claim(premise_lf)`, use the grammar's goal weight on the premise.
-A derivation that uses the claim then depends on the lexical
-parameters that scored the premise. Differentiating the weight
-of `Claim(hypothesis_lf)` can consequently update those parameters.
-
-The NLI corpus below is three entailments and one non-entailment. The third pair is the interesting one. It is licensed only by the explicit `Nonempty(DOG)` premise, which asserts that the dog predicate has a witness. Without it, `every dog barks` would not entail `some dog barks`, and the prover would (correctly) derive nothing.
+Pass `(item, log_weight)` pairs as `extra_axioms` to the prover. A
+`Claim(premise_lf)` uses the weight of the grammar's full-span goal, so
+differentiating the hypothesis weight can update the lexical parameters.
+The third example derives *some dog barks* from *every dog barks* and the
+explicit premise `Nonempty(DOG)`, which asserts that the dog predicate
+has a witness.
 
 ```python
 def noun_pred(noun):
@@ -314,7 +169,7 @@ def entailment_score(premises, nonempty_nouns, hypothesis):
     for noun in nonempty_nouns:
         axioms.append((("Claim", ("Nonempty", noun_pred(noun))), torch.zeros(())))
     h_lf, _ = sentence_lf(hypothesis)
-    chart = prover(axioms)
+    chart = prover([], extra_axioms=axioms)
     claims = torch.stack(
         [w for item, w in chart.chart.items() if item[0] == "Claim"]
     )

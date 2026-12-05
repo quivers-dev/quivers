@@ -9,7 +9,9 @@ parameters of this predictor.
 
 ## QVR source
 
-The `batch` request returns one log weight per observed pair. The program sums those weights. The Python script binds the foreign handler to the edit network.
+The `batch` request returns one log weight per observed pair.
+`observed_pairs` reads the log probabilities and sums them. The Python
+script binds the handler to the edit network.
 
 <!-- compile: qiec -->
 ```qvr

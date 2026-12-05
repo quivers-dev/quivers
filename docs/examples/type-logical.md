@@ -78,12 +78,11 @@ import itertools
 from functools import lru_cache
 
 import torch
-from quivers.dsl import load, loads
+from quivers.dsl import load_deduction, loads
 
 PACKAGE = "docs/examples/source/type_logical"
 SOURCE = f"{PACKAGE}/type_logical.qvr"
-prog = load(SOURCE)
-ded = prog.deductions["Lambek"]
+ded = load_deduction(SOURCE, "Lambek")
 
 atom = lambda name: ("atom", name)
 S, NP, N = atom("S"), atom("NP"), atom("N")

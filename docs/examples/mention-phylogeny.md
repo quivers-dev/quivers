@@ -11,7 +11,9 @@ a single entity type. [Andrews, Eisner, and Dredze (2014), §§3–5](https://ac
 
 ## QVR source
 
-[Open the complete QVR source](https://github.com/quivers-dev/quivers/blob/main/docs/examples/qiec/mention-phylogeny.qvr). The program scores one proposed order using the fixed-word edit masses and the parent logits.
+The program scores one proposed order. Its two `ParentScores` arguments
+contain the parent logits before and after adding the edit log probabilities.
+[Complete QVR source](https://github.com/quivers-dev/quivers/blob/main/docs/examples/qiec/mention-phylogeny.qvr)
 
 <!-- compile: qiec -->
 ```qvr
@@ -71,10 +73,10 @@ the root.
 
 Run this from the repository root.
 
+<!-- python: run -->
 ```python
 from itertools import permutations, product
 from math import factorial
-from pathlib import Path
 
 import torch
 from torch import nn

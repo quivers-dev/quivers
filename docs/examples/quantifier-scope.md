@@ -65,7 +65,10 @@ An explicit rule for the applicative unit would add a second derivation of the r
 
 Categories are written result first. For instance, `Fwd(A, B)` is $A/B$, and `Bwd(A, B)` is $B\backslash A$. The determiner constants `every_q` and `some_q` take a restrictor and a scope, while the relation `admire_p` takes the object before the subject. A rule conclusion introduces bound variables with `Lam`, and those occurrences are represented by de Bruijn indices when the item is quoted.
 
-`fit_scope` parses the data parameter `sentence` and scores the chart's goal weight, which for a doubly quantified sentence is the log-sum over both readings. That is the unnormalized string weight with the reading summed out. The judgment model below reads the per-reading weights from the same chart.
+`fit_scope` calls `QScope.run(sentence)`. The call infers the token
+extent from `sentence` and returns the chart's goal log weight, the
+log-sum over both readings for a doubly quantified sentence. The judgment
+model below uses the individual readings and their weights from the agenda.
 
 ## Try it
 
@@ -110,11 +113,6 @@ def normal_reading(item):
     return local_names(host_result(program.qiec, program, term))
 
 
-def readings(sentence):
-    chart = ded(sentence.split())
-    return [normal_reading(item) for item, _ in chart.goal_items]
-
-
 every_linguist = app(const("every_q"), const("linguist_p"))
 some_model = app(const("some_q"), const("model_p"))
 admires = lambda obj, subj: app(app(const("admire_p"), obj), subj)
@@ -157,11 +155,14 @@ def closed(term, depth=0):
 
 
 for sentence, expected in CASES.items():
-    chart = ded(sentence.split())
+    tokens = sentence.split()
+    chart = ded(tokens)
     found = [normal_reading(item) for item, _ in chart.goal_items]
     assert len(found) == len(expected) and set(found) == set(expected), sentence
     goal = float(chart.goal_weight().detach())
     assert math.isclose(goal, math.log(len(expected)), abs_tol=1e-7), sentence
+    run = program.run("fit_scope", data={"sentence": tokens})
+    assert math.isclose(float(run.log_joint), goal, abs_tol=1e-7), sentence
     assert all(no_redex(term) and closed(term) for term in found)
 ```
 
@@ -247,7 +248,7 @@ SENTENCE = "every linguist admires some model".split()
 EPSILON = 0.1            # judgment noise: p(report the wrong truth value)
 TRUE_PREFERENCE = 0.7    # p(surface reading)
 
-terms = readings(" ".join(SENTENCE))
+terms = [normal_reading(item) for item, _ in ded(SENTENCE).goal_items]
 truth = torch.tensor([[float(denote(term, SCENARIOS[s])) for term in terms]
                       for s in ("A", "B")])                  # (scenario, reading)
 surface_index = terms.index(SURFACE)

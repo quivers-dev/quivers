@@ -46,7 +46,8 @@ object Term : FinSet 16
 object LogWeight : Real 1
 
 deduction WMCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=2]
-    atoms S, VC, Nom, Dat, Acc, DetDat, DetAcc, Noun, VDat, VAcc, VDatFin, VAccFin, vc, span, mer, chind, em, es, hans, huus, loend, laa, haelfed, haelfe, aastriiche
+    atoms S, VC, Nom, Dat, Acc, DetDat, DetAcc, Noun, VDat, VAcc, VDatFin, VAccFin, span, mer, chind, em, es, hans, huus, loend, laa, haelfed, haelfe, aastriiche
+    constructor vc : Int * Int * Int * Int -> Item
     # Noun phrases: the article carries the case.
     rule dat_np : span(I, K, DetDat), span(K, J, Noun) |- span(I, J, Dat) #[learnable]
     rule acc_np : span(I, K, DetAcc), span(K, J, Noun) |- span(I, J, Acc) #[learnable]
