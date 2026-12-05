@@ -13,11 +13,11 @@ hide:
 
 # Probabilistic models and symbolic computation
 
-<p class="qv-hero__lede">QVR is a typed language for writing Bayesian models, defining grammars, and computing with terms and proofs. The Quivers Python library fits models in PyTorch and provides operations for composing weighted relations and Markov kernels.</p>
+<p class="qv-hero__lede">QVR is a typed language for writing Bayesian models, defining grammars, and computing with terms and proofs. Use the Quivers Python library to compose weighted relations and Markov kernels or fit models in PyTorch.</p>
 
 <div class="qv-hero__actions">
   <a href="getting-started/quickstart/" class="md-button md-button--primary">Fit a first model</a>
-  <a href="examples/bayesian-semantics-case-study/" class="md-button">Explore a model with a grammar</a>
+  <a href="examples/bayesian-semantics-case-study/" class="md-button">Read the case study</a>
 </div>
 
 </div>
@@ -41,14 +41,11 @@ export deduction Grammar : Word -> Word [start=S]
 </div>
 </section>
 
-## Start with a task
-
 <div class="grid cards" markdown="block">
 
--   [**Fit a statistical model**](getting-started/quickstart.md)
+-   [**Fit a model from a formula**](guides/analysis-data-and-formulas.md)
 
-    Estimate the coefficients of a Bayesian regression, or fit a
-    [mixed-effects model](guides/analysis-data-and-formulas.md) from a dataframe.
+    Fit a mixed-effects model from a dataframe and save the generated QVR.
 
 -   [**Build a grammar**](tutorials/qvr/11-parsing-and-search.md)
 
@@ -67,17 +64,16 @@ export deduction Grammar : Word -> Word [start=S]
 
 </div>
 
-## From a grammar to a statistical model
+## Weighted parsing
 
 The grammar above gives *fish* two categories, a noun phrase (`NP`) and a verb
 that takes a noun phrase on its left (`Bwd(S, NP)`). In *fish swim*,
 backward application combines the noun phrase with *swim* to derive a sentence.
 The two lexical entries for *fish* each have a learnable weight.
 
-The reading-time case study uses a larger grammar. Its parser sums the weights
-of a sentence's derivations, and the model adds the log of that sum to its log
-joint alongside the log likelihood of the measured reading times.
-[Read the full model](examples/bayesian-semantics-case-study.md).
+In the reading-time case study, the parser sums the weights of a sentence's
+derivations. The model adds the log of that sum to its log joint alongside the
+log likelihood of the measured reading times.
 
 The same package defines the syntax of logical forms and uses a
 [term autoencoder](examples/bayesian-semantics-case-study.md#parser-and-structural-heads)
