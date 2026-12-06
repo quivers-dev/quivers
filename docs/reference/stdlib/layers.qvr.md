@@ -15,6 +15,26 @@ import std.data as D
 
 Imports: [`std.data`](data.qvr.md)
 
+## `AlignmentProblem` (family)
+
+`family AlignmentProblem : Type`
+
+Constructors:
+
+- `InvalidAlignment`: `constructor InvalidAlignment : String * String -> AlignmentProblem`
+- `InvalidTokenIndex`: `constructor InvalidTokenIndex : String * TokenSpace * Int -> AlignmentProblem`
+- `MissingAlignment`: `constructor MissingAlignment : String -> AlignmentProblem`
+- `MissingAlignmentEndpoints`: `constructor MissingAlignmentEndpoints : String -> AlignmentProblem`
+- `UncheckedAlignment`: `constructor UncheckedAlignment : String -> AlignmentProblem`
+- `UnresolvedAlignmentEndpoint`: `constructor UnresolvedAlignmentEndpoint : String * D.Option[String] * D.Option[String] * D.Option[String * String] -> AlignmentProblem`
+- `WrongTokenSpace`: `constructor WrongTokenSpace : String * TokenSpace * TokenSpace -> AlignmentProblem`
+
+Failures in opening an alignment or projecting a coordinate. Each starts
+with the requested alignment AT-URI. `UnresolvedAlignmentEndpoint` gives
+the endpoint's record AT-URI, object ID, and knowledge reference when
+available. `WrongTokenSpace` gives the expected space followed by the
+space passed by the caller. `InvalidTokenIndex` gives the space and index.
+
 ## `Elements` (family)
 
 `family Elements : Type`
@@ -60,13 +80,32 @@ Constructors:
 - `BoundSnapshot`: `constructor BoundSnapshot : String * String * D.Option[String] * FieldsByName -> Snapshot`
 
 The exact file digest, lexicon tree hash, optional source revision, and
-validated records keyed by AT-URI.
+validated records keyed by AT-URI. Read the original tree with `records`
+or look up one record with `record_at`.
 
 Example: an in-memory snapshot for a test.
 
 ```qvr example
 expect digest(snapshot=BoundSnapshot("pin", "schema", D.None, FieldsEmpty)) == "pin"
 ```
+
+## `TokenAlignment` (family)
+
+`family TokenAlignment : Type`
+
+Constructors:
+
+- `ResolvedTokenAlignment`: `constructor ResolvedTokenAlignment : String * TokenSpace * TokenSpace * FieldsByName * FieldsByName -> TokenAlignment`
+
+The source and target spaces named by a Layers token alignment, with the
+checked matches in both directions. Open it with `token_alignment`.
+
+## `TokenSpace` (record)
+
+`record TokenSpace {snapshot : String, record_id : String, tokenization : String, expression : String, size : Int}`
+
+The identity and size of a tokenization in a pinned snapshot.
+`record_id` is the segmentation AT-URI and `tokenization` is its local UUID.
 
 ## `Value` (family)
 
@@ -92,6 +131,24 @@ Example: a JSON string.
 ```qvr example
 expect text(value=Text("cat")) == D.Some("cat")
 ```
+
+## `alignment_source` (computation)
+
+`define alignment_source(link : TokenAlignment) : TokenSpace !{}`
+
+The tokenization at the source endpoint of an alignment.
+
+## `alignment_target` (computation)
+
+`define alignment_target(link : TokenAlignment) : TokenSpace !{}`
+
+The tokenization at the target endpoint of an alignment.
+
+## `alignment_uri` (computation)
+
+`define alignment_uri(link : TokenAlignment) : String !{}`
+
+The AT-URI that identifies the original alignment record.
 
 ## `at` (computation)
 
@@ -155,6 +212,14 @@ Example: the records of an empty fixture.
 expect records(snapshot=BoundSnapshot("pin", "schema", D.None, FieldsEmpty)) == FieldsEmpty
 ```
 
+## `region_matches` (computation)
+
+`define region_matches(link : TokenAlignment, space : TokenSpace, index : Int) : D.Result[AlignmentProblem, D.List[Int]] !{}`
+
+Project one target region to its distinct source positions. A region
+with zero matches returns `Ok(Nil)`. The caller decides how to handle
+several matches.
+
 ## `revision` (computation)
 
 `define revision(snapshot : Snapshot) : D.Option[String] !{}`
@@ -190,3 +255,20 @@ Example: a nonstring value.
 ```qvr example
 expect text(value=Integer(4)) == D.None
 ```
+
+## `token_alignment` (computation)
+
+`define token_alignment(snapshot : Snapshot, uri : String) : D.Result[AlignmentProblem, TokenAlignment] !{}`
+
+Open a checked token alignment by its original record AT-URI. The pinned
+reader resolves endpoints and validates link positions in their named
+tokenizations. Each endpoint must name its segmentation AT-URI and local
+UUID. A bare local UUID yields `UnresolvedAlignmentEndpoint`.
+
+## `token_matches` (computation)
+
+`define token_matches(link : TokenAlignment, space : TokenSpace, index : Int) : D.Result[AlignmentProblem, D.List[Int]] !{}`
+
+Project one source position to its distinct target positions, in the
+order they first appear in the Layers links. The source space must match
+the alignment, including the snapshot digest and tokenization identity.

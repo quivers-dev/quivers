@@ -30,7 +30,7 @@ class CheckedDataReader:
 
 CHECKED_READERS = {
     ".layers.json": CheckedDataReader(
-        version="layers-snapshot/v1",
+        version="layers-snapshot/v2",
         type=layers_type,
         schema=layers_schema,
         decode=decode_layers,
