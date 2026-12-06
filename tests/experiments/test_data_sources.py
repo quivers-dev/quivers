@@ -109,7 +109,7 @@ def test_locked_cli_binds_layers_and_reuses_its_projection_across_the_sweep(
     ] == [[False, False], [True, True]]
     inputs = records[0]["inputs"]["data"][0]
     assert inputs["digest"] == snapshot.digest
-    assert inputs["reader"].startswith("layers-snapshot/v1/")
+    assert inputs["reader"].startswith("layers-snapshot/v2/")
     provenance = prov_document(records[0])
     key = f"run:{records[0]['hash']}"
     assert (

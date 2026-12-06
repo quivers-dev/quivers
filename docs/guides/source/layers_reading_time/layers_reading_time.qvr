@@ -1,0 +1,207 @@
+import std.data as D
+import std.layers as L
+import layers_reading_time.measure as M
+import layers_reading_time.visits as V
+import layers_reading_time.regression as R
+
+record Selection {judgments : String, alignment : String, presentation : String}
+record Location {role : String, record_id : String, tokenization : String, index : Int}
+record ReadingRow {reader : String, item : String, region : Int, tenure : Int, reading_time_ms : Int, y : Real}
+record ProjectedRow {values : ReadingRow, records : D.List[String], alignments : D.List[String], coordinates : D.List[Location]}
+record FitData {ready : Bool, tenure : Real[Fin 2], y : Real[Fin 2]}
+
+define field(value : D.Option[L.Value], name : String) : D.Option[L.Value] !{} =
+    case value
+        D.Some(v) =>
+            L.field(v, name)
+        D.None =>
+            return D.None
+
+define at(value : D.Option[L.Value], index : Int) : D.Option[L.Value] !{} =
+    case value
+        D.Some(v) =>
+            L.at(v, index)
+        D.None =>
+            return D.None
+
+define text(value : D.Option[L.Value], name : String) : String !{} =
+    let member <- field(value, name)
+    case member
+        D.Some(L.Text(s)) =>
+            return s
+        _ =>
+            return ""
+
+define integer(value : D.Option[L.Value], name : String) : Int !{} =
+    let member <- field(value, name)
+    case member
+        D.Some(L.Integer(i)) =>
+            return i
+        _ =>
+            return -1
+
+define tokens_at(axes : D.Option[L.Value], wanted : String, i : Int) : D.Option[L.Value] !{} =
+    let axis <- at(axes, i)
+    case axis
+        D.Some(_) =>
+            let uuid <- field(axis, "uuid")
+            let name <- text(uuid, "value")
+            if name == wanted then
+                field(axis, "tokens")
+            else
+                tokens_at(axes, wanted, i + 1)
+        D.None =>
+            return D.None
+
+define word_at(words : D.Option[L.Value], i : Int) : String !{} =
+    let word <- at(words, i)
+    text(word, "text")
+
+define tenure_at(rows : D.List[V.WordTenure], position : Int) : Int !{} =
+    case rows
+        D.Nil =>
+            return -1
+        D.Cons(row, rest) =>
+            if row.position == position then
+                return row.tenure
+            else
+                tenure_at(rest, position)
+
+define project_word(snapshot : L.Snapshot, source : L.TokenSpace, position : Int) : D.Option[Int] !{} =
+    let parser <- L.record_at(snapshot, source.record_id)
+    let axes <- field(parser, "tokenizations")
+    let words <- tokens_at(axes, source.tokenization, 0)
+    case words
+        D.None =>
+            return D.None
+        D.Some(_) =>
+            if source.size != 14 then
+                return D.None
+            else
+                let indices : Int[Fin 14] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+                let stimulus <- traverse(indices, i -> word_at(words, i))
+                let measured <- M.read_tenure(stimulus)
+                case measured
+                    D.None =>
+                        return D.None
+                    D.Some(rows) =>
+                        let tenure <- tenure_at(rows, position)
+                        if tenure < 0 then
+                            return D.None
+                        else
+                            return D.Some(tenure)
+
+define project_aligned(
+    snapshot : L.Snapshot, selection : Selection, link : L.TokenAlignment,
+    reader : String, item : String, region : Int, ms : Int,
+) : D.Result[String, ProjectedRow] !{} =
+    let source <- L.alignment_source(link)
+    let target <- L.alignment_target(link)
+    if target.record_id != selection.presentation || target.expression != item then
+        return D.Err("alignment does not target the selected presentation " + selection.presentation)
+    else
+        let matches <- L.region_matches(link, target, region)
+        case matches
+            D.Err(_) =>
+                return D.Err("invalid response region in " + selection.judgments)
+            D.Ok(D.Cons(position, D.Nil)) =>
+                let measured <- project_word(snapshot, source, position)
+                case measured
+                    D.None =>
+                        return D.Err("no Tenure measurement for " + source.record_id)
+                    D.Some(tenure) =>
+                        let y = (real(ms) - 400.0) / 250.0
+                        let values = {reader = reader, item = item, region = region, tenure = tenure, reading_time_ms = ms, y = y}
+                        let parsed = {role = "parser", record_id = source.record_id, tokenization = source.tokenization, index = position}
+                        let shown = {role = "presentation", record_id = target.record_id, tokenization = target.tokenization, index = region}
+                        let records = D.Cons(selection.judgments, D.Cons(item, D.Cons(source.record_id, D.Cons(target.record_id, D.Nil))))
+                        let alignments = D.Cons(selection.alignment, D.Nil)
+                        let coordinates = D.Cons(parsed, D.Cons(shown, D.Nil))
+                        return D.Ok({values = values, records = records, alignments = alignments, coordinates = coordinates})
+            D.Ok(_) =>
+                return D.Err("expected one aligned parser token for " + selection.judgments)
+
+define project_trial(snapshot : L.Snapshot, selection : Selection) : D.Result[String, ProjectedRow] !{} =
+    let judgments <- L.record_at(snapshot, selection.judgments)
+    let agent <- field(judgments, "agent")
+    let reader <- text(agent, "id")
+    let trials <- field(judgments, "judgments")
+    let trial <- at(trials, 0)
+    let item_ref <- field(trial, "item")
+    let item <- text(item_ref, "recordRef")
+    let responses <- field(trial, "regionResponses")
+    let response <- at(responses, 0)
+    let region <- integer(response, "regionIndex")
+    let ms <- integer(response, "readingTimeMs")
+    let target <- field(response, "region")
+    let target_item <- text(target, "recordRef")
+    if reader == "" || item == "" || item != target_item || region < 0 || ms < 0 then
+        return D.Err("missing or invalid reading-time response in " + selection.judgments)
+    else
+        let alignment <- L.token_alignment(snapshot, selection.alignment)
+        case alignment
+            D.Err(_) =>
+                return D.Err("cannot resolve token alignment " + selection.alignment)
+            D.Ok(link) =>
+                project_aligned(snapshot, selection, link, reader, item, region, ms)
+
+define trial_selection(condition : String) : Selection !{} =
+    let base = "at://did:web:example.org/pub.layers."
+    let judgments = base + "judgment.judgmentSet/" + condition + "-reader"
+    let alignment = base + "alignment.alignment/" + condition + "-normalization"
+    let presentation = base + "segmentation.segmentation/" + condition + "-presented"
+    return {judgments = judgments, alignment = alignment, presentation = presentation}
+
+export define project_rows(snapshot : L.Snapshot) : D.Result[String, D.List[ProjectedRow]] !{} =
+    let subject <- trial_selection("subject")
+    let object_relative <- trial_selection("object")
+    let a <- project_trial(snapshot, subject)
+    let b <- project_trial(snapshot, object_relative)
+    case (a, b)
+        (D.Ok(first), D.Ok(second)) =>
+            return D.Ok(D.Cons(first, D.Cons(second, D.Nil)))
+        (D.Err(problem), _) =>
+            return D.Err(problem)
+        (_, D.Err(problem)) =>
+            return D.Err(problem)
+
+define fit_inputs(rows : D.Result[String, D.List[ProjectedRow]]) : FitData !{} =
+    case rows
+        D.Ok(D.Cons(a, D.Cons(b, D.Nil))) =>
+            let first = a.values
+            let second = b.values
+            return {ready = true, tenure = [real(first.tenure), real(second.tenure)], y = [first.y, second.y]}
+        _ =>
+            return {ready = false, tenure = [0.0, 0.0], y = [0.0, 0.0]}
+
+define predictor(values : Real[Fin 2], include : Bool) : Real[Fin 2] !{} =
+    return for o : Fin 2. select(include, values[o], 0.0)
+
+define report(inputs : FitData) : FitData !{} =
+    return inputs
+
+experiment inspect_inputs
+    program report
+    data snapshot <- "trials.layers.json"
+    let rows <- project_rows(snapshot)
+    let inputs <- fit_inputs(rows)
+    infer sample
+    seed 7
+
+experiment inspect_rows
+    program project_rows
+    data snapshot <- "trials.layers.json"
+    infer sample
+    seed 7
+
+experiment reading_time
+    program R.fit_reading_time
+    data snapshot <- "trials.layers.json"
+    sweep include_tenure in [false, true]
+    let rows <- project_rows(snapshot)
+    let inputs <- fit_inputs(rows)
+    let ready = inputs.ready
+    let tenure <- predictor(inputs.tenure, include_tenure)
+    let y = inputs.y
+    infer nuts(warmup=20, draws=20, chains=2)
+    seed 7

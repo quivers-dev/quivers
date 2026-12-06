@@ -4,6 +4,18 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.78.0] - 2026-12-06
+
+### Added
+
+- **Finite-arrow products and feedback.** Compose local finite arrows with tensor `@`, shared-input `fan`, `.dagger`, and `.trace(A)`. Products retain the order and identity of their finite factors. Composition and trace use the active rule's join.
+- **Checked Layers alignments.** Resolve an alignment in a pinned snapshot and project token indices to presentation regions or back. A valid index can have zero, one, or many matches. Queries check the snapshot and tokenization identities.
+- **Pinned reading-time example.** A QVR experiment and Python's `DatasetSchema` use the same checked projection to fit regressions with and without a Minimalist Grammar predictor.
+
+### Fixed
+
+- **Scalar bounds in emitted Pyro.** Minimum and maximum with a literal bound preserve the table's precision and the gradient at equality.
+
 ## [0.77.0] - 2026-12-05
 
 ### Added

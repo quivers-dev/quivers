@@ -125,9 +125,47 @@ export program adjusted(
 ```
 
 Assigning or reusing an oriented value preserves its endpoints. Local
-composition supports the `real` and `product_fuzzy` algebra rules. See
+finite arrows use the `real` or `product_fuzzy` rule. See
 [finite weighted morphisms](../../semantics/morphisms.md#local-finite-arrows)
 and the [product-fuzzy example](../../tutorials/qvr/07-categorical.md#composing-drawn-tables).
+
+### Product endpoints and feedback
+
+For `f : A -> B` and `g : C -> D`, `f @ g` has domain `A * C` and
+codomain `B * D`. Use `fan(f, g, ...)` with arrows that share a domain.
+The result keeps that domain and takes its codomain factors in argument
+order. Factors retain their object identities. The table uses flat row and column indices
+in that order. An endpoint with multiple factors needs a known size for
+each factor when the program is checked.
+
+The postfix `.dagger` transposes the table and exchanges its endpoints.
+For `k : A * X -> A * Y`, `k.trace(A)` pairs the leading `A` axes
+and reduces their diagonal with the active rule's join. Dagger and trace
+require an algebra-level composition rule. The default is `product_fuzzy`.
+
+<!-- compile: qiec -->
+```qvr
+composition real [level=algebra]
+
+object State : FinSet 2
+object Left : FinSet 3
+object Right : FinSet 4
+object Out : Real 1
+
+export program paired_readout() : State -> Out
+    let left : State <- sample Normal(loc=0.0, scale=1.0) [iid_over=State, over=Left]
+    let right : State <- sample Normal(loc=0.0, scale=1.0) [iid_over=State, over=Right]
+    let pair = left @ right
+    let feedback = (pair >> pair.dagger).trace(State)
+    let channels = fan(left, right)
+    let readout = feedback >> channels
+    let first = readout[0, 0]
+    return first
+```
+
+The trace leaves an arrow from `State` to `State`. Its composite with
+`channels` has domain `State` and codomain `Left * Right`. Both
+`feedback` and `channels` reuse the tables bound by `left` and `right`.
 
 ## Data inputs {#host-data}
 

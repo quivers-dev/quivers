@@ -236,6 +236,7 @@ class Compiler(
             PackedBooleanInterpretationBinding, ...
         ] = ()
         self._qiec_generated_declarations: tuple[GeneratedDeclaration, ...] = ()
+        self._qiec_local_arrow_programs: tuple[str, ...] | None = None
         self._deferred_statements: tuple[Statement, ...] = ()
         # The QIEC projection is lowered on first use, after the
         # statements' own checks when `compile` drives it, so a source
@@ -461,7 +462,18 @@ class Compiler(
             self._closed_interpretations = checked.closed_interpretations
             self._packed_interpretations = checked.packed_interpretations
             self._qiec_generated_declarations = checked.generated_declarations
+            self._qiec_local_arrow_programs = checked.local_arrow_programs
         return self._qiec_module
+
+    def _has_checked_arrow_operations(self, program: str) -> bool:
+        if self._qiec_local_arrow_programs is None and self._qiec_source is not None:
+            if self._qiec_module is None:
+                self.qiec_module
+            else:
+                # A caller reused the checked core without its source companions.
+                checked = self._lower_qiec_with_companions(self._qiec_source)
+                self._qiec_local_arrow_programs = checked.local_arrow_programs
+        return program in (self._qiec_local_arrow_programs or ())
 
     @property
     def qiec_generated_declarations(self) -> tuple[GeneratedDeclaration, ...]:
@@ -1172,6 +1184,7 @@ class Compiler(
         self._closed_interpretations = ()
         self._packed_interpretations = ()
         self._qiec_generated_declarations = ()
+        self._qiec_local_arrow_programs = None
         if self._qiec_source is not None:
             self._qiec_source = resolved
             self._module = non_qiec_projection(self._read_structures(resolved))
@@ -1230,6 +1243,7 @@ class Compiler(
         self._closed_interpretations = closed_interpretations
         self._packed_interpretations = packed_interpretations
         self._qiec_generated_declarations = ()
+        self._qiec_local_arrow_programs = None
         return True
 
     def _attach_host_data_types(self, module: QiecModule) -> None:

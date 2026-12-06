@@ -221,6 +221,7 @@ class DocumentState:
         self._experiments: tuple[_ExperimentScope, ...] = ()
         self._experiment_types: dict[tuple[int, int], str] = {}
         self._experiment_references: dict[int, tuple[tuple[int, str], ...]] = {}
+        self._member_spans: dict[int, list[tuple[int, int]]] = {}
 
     def update(self, *, source: str, version: int) -> None:
         """Re-parse + re-elaborate after a text change."""
@@ -237,10 +238,12 @@ class DocumentState:
         self._experiments = ()
         self._experiment_types = {}
         self._experiment_references = {}
+        self._member_spans = {}
         try:
             tree = parse_tree(source, file_path=self.uri)
             names = file_names(tree, file_path=self.uri)
-            tree.set_view(local_name_view(names))
+            name_view = local_name_view(names)
+            tree.set_view(name_view)
             module = walk_tree(tree, names, file_path=self.uri)
         except ParseError as e:
             line, col = _extract_position(str(e))
@@ -256,6 +259,17 @@ class DocumentState:
             self._base_diagnostics = list(self.diagnostics)
             return
         self.module = module
+        resolved_members = {use.start: use.members for use in name_view.uses}
+        for occurrence in names.occurrences:
+            member_count = resolved_members.get(occurrence.start, 0)
+            if (occurrence.parent_kind, occurrence.field) == ("let_postfix", "member"):
+                member_count = len(occurrence.segments)
+            if member_count:
+                suffix = ".".join(occurrence.segments[-member_count:])
+                end = occurrence.column + occurrence.end - occurrence.start
+                self._member_spans.setdefault(occurrence.line - 1, []).append(
+                    (end - len(suffix.encode("utf-8")), end)
+                )
         if module.experiments:
             self._experiments = _experiment_scopes(tree, module.experiments)
             references: dict[int, list[tuple[int, str]]] = {}
@@ -914,8 +928,16 @@ class DocumentState:
                     return qualified
         return None
 
+    def is_member_at(self, line: int, col: int) -> bool:
+        """Return whether this position selects a value's member."""
+        spans = self._member_spans.get(line)
+        if not spans:
+            return False
+        byte_col = len(self.source.splitlines()[line][:col].encode("utf-8"))
+        return any(start <= byte_col < end for start, end in spans)
+
     def name_at_position(self, line: int, col: int) -> str | None:
-        """Return the identifier covering ``(line, col)`` in the source."""
+        """Return the identifier naming a declaration or local at the position."""
         lines = self.source.splitlines()
         if line >= len(lines):
             return None
@@ -929,7 +951,7 @@ class DocumentState:
         j = col
         while j < len(text) and _is_ident_char(text[j]):
             j += 1
-        if j <= i:
+        if j <= i or self.is_member_at(line, i):
             return None
         return text[i:j] or None
 

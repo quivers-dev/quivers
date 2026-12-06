@@ -340,6 +340,38 @@ def test_local_arrow_composition_uses_complete_operator_tokens() -> None:
     ] == [("->", Operator), (">>", Operator), ("<<", Operator)]
 
 
+def test_local_tensor_and_postfix_roles_do_not_reserve_member_names() -> None:
+    source = """program arrows : A -> B
+    let trace = 2.0
+    let dagger = (f@g).dagger.trace(A)
+    let result = fan(f, g)
+    return result
+"""
+    spellings = {"@", "trace", "dagger", "fan"}
+    assert [
+        (span.text, span.token) for span in tokenize(source) if span.text in spellings
+    ] == [
+        ("trace", "variable"),
+        ("dagger", "variable"),
+        ("@", "operator"),
+        ("dagger", "variable"),
+        ("trace", "function"),
+        ("fan", "function"),
+    ]
+    assert [
+        (text, token)
+        for _, token, text in QvrLexer().get_tokens_unprocessed(source)
+        if text in spellings
+    ] == [
+        ("trace", Name.Variable),
+        ("dagger", Name.Variable),
+        ("@", Operator),
+        ("dagger", Name.Attribute),
+        ("trace", Name.Function),
+        ("fan", Name.Function),
+    ]
+
+
 def test_experiment_let_and_callee_use_ordinary_highlighting() -> None:
     source = """define prepare(raw : Real) : Real !{} =
     return raw

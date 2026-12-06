@@ -446,6 +446,7 @@ def test_real_textual_app_highlights_local_arrow_operators() -> None:
     source = """program composed : A -> C
     let forward = a >> b
     let reverse = b << a
+    let joined = (a @ b).trace(A).dagger
     return forward
 """
 
@@ -455,9 +456,16 @@ def test_real_textual_app_highlights_local_arrow_operators() -> None:
             editor = app.query_one("#input", TextArea)  # type: ignore[attr-defined]
             editor.text = source
             await pilot.pause()
-            for row, symbol in ((1, ">>"), (2, "<<")):
+            for row, symbol, role in (
+                (1, ">>", "operator"),
+                (2, "<<", "operator"),
+                (3, "@", "operator"),
+                (3, "trace", "function.method"),
+                (3, "dagger", "property"),
+            ):
                 column = source.splitlines()[row].index(symbol)
-                assert (column, column + 2, "operator") in editor._highlights[row]  # noqa: SLF001
+                assert (column, column + len(symbol), role) in editor._highlights[row]  # noqa: SLF001
+                assert editor._theme.get_highlight(role) is not None  # noqa: SLF001
 
     asyncio.run(exercise())
 

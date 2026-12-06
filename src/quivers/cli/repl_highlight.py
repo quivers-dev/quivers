@@ -412,7 +412,7 @@ def _classify(
     }:
         return "decorator"
     token = _node_kind_to_pygments_token(kind, text, parent_kind, field_name)
-    if kind == "identifier" and token is Name.Variable:
+    if kind == "identifier" and token is Name.Variable and parent_kind == "ERROR":
         # When a tree-sitter parse error puts a known keyword in the
         # identifier bucket, the literal text still tells us what the
         # user wrote. Context wins first because QIEC permits

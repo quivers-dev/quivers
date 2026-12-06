@@ -80,6 +80,19 @@ WITHOUT_EXAMPLES: dict[str, dict[str, str]] = {
         _SIGNATURE, _LAMBEK, "Associative", "Lambek", "Product"
     )
     | _reasons(_META, _LAMBEK, "product_clause"),
+    "std.layers": _reasons(
+        "a checked alignment requires a pinned Layers file. {spec} runs it in a locked experiment",
+        "tests/experiments/test_layers_token_alignment.py",
+        "AlignmentProblem",
+        "TokenAlignment",
+        "TokenSpace",
+        "alignment_source",
+        "alignment_target",
+        "alignment_uri",
+        "region_matches",
+        "token_alignment",
+        "token_matches",
+    ),
     "std.semiring": _reasons(
         _INSTANCE,
         "",

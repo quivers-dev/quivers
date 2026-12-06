@@ -295,6 +295,22 @@ def _contextual_token_parts(
                 (Punctuation, dot),
                 (Name.Function, operation),
             )
+    if (parent_kind, field_name) == ("let_postfix", "member"):
+        parts: list[tuple[_TokenType, str]] = []
+        qualifiers, dot, member = text.rpartition(".")
+        if dot:
+            for qualifier in qualifiers.split("."):
+                parts.extend(((Name.Attribute, qualifier), (Punctuation, dot)))
+        next_node = node.next_sibling
+        while next_node is not None and next_node.is_extra:
+            next_node = next_node.next_sibling
+        kind = (
+            Name.Function
+            if next_node is not None and next_node.type == "("
+            else Name.Attribute
+        )
+        parts.append((kind, member))
+        return tuple(parts)
     if parent_kind in {"qiec_index_name", "qiec_type_name"} and _mapped_carrier_index(
         node
     ):
