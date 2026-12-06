@@ -1,0 +1,84 @@
+===========================
+Finite arrows in expressions
+===========================
+
+program arrows : A -> B
+    let first = f >> g @ h
+    let second = f @ g << h
+    let reversed = (f @ g).dagger.trace(A)
+    let closed = (f >> g).trace(A).dagger
+    let named = f.dagger.trace(A)
+    let joined = fan(f, g.dagger)
+    return joined
+
+---
+
+(source_file
+  (program_decl
+    name: (identifier)
+    domain: (object_atom
+      (identifier))
+    codomain: (object_atom
+      (identifier))
+    steps: (let_step
+      name: (identifier)
+      value: (arrow_compose_expr
+        left: (let_var
+          (identifier))
+        right: (arrow_compose_expr
+          left: (let_var
+            (identifier))
+          right: (let_var
+            (identifier)))))
+    steps: (let_step
+      name: (identifier)
+      value: (arrow_compose_expr
+        left: (arrow_compose_expr
+          left: (let_var
+            (identifier))
+          right: (let_var
+            (identifier)))
+        right: (let_var
+          (identifier))))
+    steps: (let_step
+      name: (identifier)
+      value: (let_postfix
+        receiver: (let_paren
+          (arrow_compose_expr
+            left: (let_var
+              (identifier))
+            right: (let_var
+              (identifier))))
+        member: (identifier)
+        args: (let_var
+          (identifier))))
+    steps: (let_step
+      name: (identifier)
+      value: (let_postfix
+        receiver: (let_postfix
+          receiver: (let_paren
+            (arrow_compose_expr
+              left: (let_var
+                (identifier))
+              right: (let_var
+                (identifier))))
+          member: (identifier)
+          args: (let_var
+            (identifier)))
+        member: (identifier)))
+    steps: (let_step
+      name: (identifier)
+      value: (let_call
+        func: (identifier)
+        args: (let_var
+          (identifier))))
+    steps: (let_step
+      name: (identifier)
+      value: (let_call
+        func: (identifier)
+        args: (let_var
+          (identifier))
+        args: (let_var
+          (identifier))))
+    (return_step
+      return: (identifier))))
