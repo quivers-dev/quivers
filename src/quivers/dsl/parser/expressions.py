@@ -46,6 +46,7 @@ from quivers.dsl.ast_nodes import (
     LetExprLiteral,
     LetExprMethodCall,
     LetExprNode,
+    LetExprProjection,
     LetExprString,
     LetExprTuple,
     LetExprUnaryOp,
@@ -770,6 +771,7 @@ _BINARY_OPERATORS = frozenset(
         ">=",
         ">>",
         "<<",
+        "@",
         "&&",
         "||",
         "++",
@@ -785,6 +787,43 @@ The QIEC parser module registers them when it is imported. They are kept
 out of this module because they read QIEC type syntax, whose walkers read
 expressions in turn.
 """
+
+
+def _walk_let_arguments(
+    t: _Tree, vid: str
+) -> tuple[tuple[LetExprNode, ...], tuple[str, ...]]:
+    args: list[LetExprNode] = []
+    names: list[str] = []
+    for argument in t.fields(vid, "args"):
+        if t.kind(argument) == "let_named_argument":
+            names.append(t.text(_required_field(t, argument, "name")))
+            args.append(_walk_let_arith(t, _required_field(t, argument, "value")))
+        else:
+            names.append("")
+            args.append(_walk_let_arith(t, argument))
+    return tuple(args), tuple(names) if any(names) else ()
+
+
+def _walk_let_members(
+    receiver: LetExprNode,
+    members: tuple[str, ...],
+    args: tuple[LetExprNode, ...] | None,
+    names: tuple[str, ...],
+    line: int,
+    col: int,
+) -> LetExprNode:
+    if names:
+        raise ParseError(
+            f"`.{members[-1]}(...)` at line {line}, col {col}: "
+            "a method call takes positional arguments"
+        )
+    for label in members if args is None else members[:-1]:
+        receiver = LetExprProjection(record=receiver, label=label, line=line, col=col)
+    if args is None:
+        return receiver
+    return LetExprMethodCall(
+        receiver=receiver, method=members[-1], args=args, line=line, col=col
+    )
 
 
 def _walk_let_arith(t: _Tree, vid: str) -> LetExprNode:
@@ -872,51 +911,28 @@ def _walk_let_arith(t: _Tree, vid: str) -> LetExprNode:
             col=col,
         )
     if k == "let_call":
-        func_vid = t.field(vid, "func")
-        if func_vid is None:
-            raise ParseError(f"let_call missing func at {vid}")
-        args = []
-        names = []
-        for argument in t.fields(vid, "args"):
-            if t.kind(argument) == "let_named_argument":
-                name = t.field(argument, "name")
-                value = t.field(argument, "value")
-                if name is None or value is None:
-                    raise ParseError(
-                        f"let_named_argument missing required field at {argument}"
-                    )
-                names.append(t.text(name))
-                args.append(_walk_let_arith(t, value))
-            else:
-                names.append("")
-                args.append(_walk_let_arith(t, argument))
+        func_vid = _required_field(t, vid, "func")
+        args, names = _walk_let_arguments(t, vid)
         reference, members = split_member_path(t, func_vid)
         if members:
-            receiver: LetExprNode = LetExprVar(name=reference, line=line, col=col)
-            if len(members) > 1:
-                raise ParseError(
-                    f"`{reference}.{'.'.join(members)}(...)` at line {line}, col "
-                    f"{col}: a value's method is one name after the value"
-                )
-            if any(names):
-                raise ParseError(
-                    f"`{reference}.{members[0]}(...)` at line {line}, col {col}: "
-                    "a method call takes positional arguments"
-                )
-            return LetExprMethodCall(
-                receiver=receiver,
-                method=members[0],
-                args=tuple(args),
-                line=line,
-                col=col,
+            return _walk_let_members(
+                LetExprVar(name=reference, line=line, col=col),
+                members,
+                args,
+                names,
+                line,
+                col,
             )
         return LetExprCall(
-            func=reference,
-            args=tuple(args),
-            arg_names=tuple(names) if any(names) else (),
-            line=line,
-            col=col,
+            func=reference, args=args, arg_names=names, line=line, col=col
         )
+    if k == "let_postfix":
+        receiver = _walk_let_arith(t, _required_field(t, vid, "receiver"))
+        members = tuple(t.text(_required_field(t, vid, "member")).split("."))
+        if t.text(vid).rstrip().endswith(")"):
+            args, names = _walk_let_arguments(t, vid)
+            return _walk_let_members(receiver, members, args, names, line, col)
+        return _walk_let_members(receiver, members, None, (), line, col)
     if k == "let_index":
         array_vid = t.field(vid, "array")
         if array_vid is None:

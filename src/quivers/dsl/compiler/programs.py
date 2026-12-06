@@ -136,6 +136,7 @@ from quivers.dsl.ast_nodes import (
     LetFactorCase,
     LetExprLiteral,
     LetExprMethodCall,
+    LetExprProjection,
     LetExprNode,
     LetExprString,
     LetExprTuple,
@@ -807,7 +808,10 @@ def _calls_a_computation(
 
 
 def _uses_checked_tensors(
-    decl: ProgramDecl, *, has_finite_arrow_type: Callable[[], bool]
+    decl: ProgramDecl,
+    *,
+    has_finite_arrow_type: Callable[[], bool],
+    has_checked_arrow_operations: Callable[[], bool],
 ) -> bool:
     """Whether a program uses finite axes or finite arrow values.
 
@@ -820,6 +824,8 @@ def _uses_checked_tensors(
         The program.
     has_finite_arrow_type : callable
         Whether ``Mor`` names the built-in finite arrow type here.
+    has_checked_arrow_operations : callable
+        Whether an overloaded spelling checked as a local arrow operation.
 
     Returns
     -------
@@ -847,7 +853,14 @@ def _uses_checked_tensors(
         node = stack.pop()
         if isinstance(node, LetExprTabulation | LetExprReduction):
             return True
-        if isinstance(node, LetExprBinOp) and node.op in (">>", "<<"):
+        if isinstance(node, LetExprBinOp) and node.op in (">>", "<<", "@"):
+            return True
+        if (
+            (isinstance(node, LetExprCall) and node.func == "fan")
+            or (isinstance(node, LetExprMethodCall) and node.method == "trace")
+            or (isinstance(node, LetExprVar) and node.name.endswith(".dagger"))
+            or (isinstance(node, LetExprProjection) and node.label == "dagger")
+        ) and has_checked_arrow_operations():
             return True
         if (
             isinstance(node, QiecAnnotatedValue)
@@ -4473,7 +4486,11 @@ class _ProgramsMixin:
             any(_marginal_draw(step) is not None for step in decl.draws)
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
             or _uses_checked_tensors(
-                decl, has_finite_arrow_type=self._has_finite_arrow_type
+                decl,
+                has_finite_arrow_type=self._has_finite_arrow_type,
+                has_checked_arrow_operations=lambda: self._has_checked_arrow_operations(
+                    decl.name
+                ),
             )
         ):
             # Named calls and marginal draws execute their checked computation.
@@ -6303,6 +6320,11 @@ class _ProgramsMixin:
         """Whether the built-in short name is free of an authored QIEC family."""
         module = self.qiec_module
         return module is None or all(family.name != "Mor" for family in module.families)
+
+    @abstractmethod
+    def _has_checked_arrow_operations(self, program: str) -> bool:
+        """Read the checked meaning of a program's overloaded arrow spellings."""
+        ...
 
     def _bind_checked_program(
         self,

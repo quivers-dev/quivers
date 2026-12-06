@@ -25,7 +25,8 @@ import didactic.api as dx
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from math import prod
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NoReturn, cast
 
@@ -66,6 +67,7 @@ from quivers.dsl.ast_nodes import (
     LetExprLiteral,
     LetExprMethodCall,
     LetExprNode,
+    LetExprProjection,
     LetExprString,
     LetExprTuple,
     LetExprUnaryOp,
@@ -524,6 +526,8 @@ class ObjectInfo(QiecModel):
         The width of a ``Real N`` object, whose values are real vectors.
     finite
         Whether the object is a finite set.
+    arrow_factors
+        Ordered nominal factors when this object is an explicit finite product.
     """
 
     extent: int | IndexTerm | None = dx.field(
@@ -533,6 +537,9 @@ class ObjectInfo(QiecModel):
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
     finite: bool = False
+    arrow_factors: tuple[PlateAxis, ...] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
 
 _CALL_LABEL_ROLES: frozenset[ParameterRole] = frozenset(
@@ -730,16 +737,39 @@ class _Scope(QiecModel):
 
 
 @dataclass(frozen=True)
+class _ArrowEndpoint:
+    """A flat axis with the ordered factors that give its nominal identity."""
+
+    factors: tuple[PlateAxis, ...]
+    size: IndexTerm
+    label: str | None = field(default=None, compare=False)
+
+    @property
+    def name(self) -> str:
+        return self.label or " * ".join(factor.name for factor in self.factors)
+
+
+@dataclass(frozen=True)
 class _FiniteArrow:
     """An oriented table over two nominal finite objects."""
 
-    domain: PlateAxis
-    codomain: PlateAxis
+    domain: _ArrowEndpoint
+    codomain: _ArrowEndpoint
 
     @property
     def tensor(self) -> TypeExpr:
         """The positional row-by-column representation used by QIEC."""
         return tensor_type(REAL, (self.domain.size, self.codomain.size))
+
+
+@dataclass(frozen=True)
+class _ArrowOperation:
+    """A checked local arrow operation and its operand and result orientations."""
+
+    kind: Literal["compose", "tensor", "fan", "dagger", "trace"]
+    operands: tuple[tuple[LetExprNode, _FiniteArrow], ...]
+    arrow: _FiniteArrow
+    feedback: PlateAxis | None = None
 
 
 def _scanned_names(steps: tuple[ProgramStep, ...]) -> frozenset[str]:
@@ -1217,6 +1247,8 @@ def _unknown_call(
     expr: LetExprNode,
     macros: Mapping[str, object],
     families: Mapping[str, DistributionFamily] = FAMILIES,
+    *,
+    known: Callable[[LetExprCall], bool] | None = None,
 ) -> str | None:
     """Name the first call to something the pure layer does not define.
 
@@ -1242,12 +1274,15 @@ def _unknown_call(
             and node.func not in macros
             and node.func not in _CHART_BUILTINS
             and node.func != "site"
+            and (known is None or not known(node))
         ):
             return node.func
     return None
 
 
-def _chart_construct(expr: LetExprNode) -> str | None:
+def _chart_construct(
+    expr: LetExprNode, *, checked: Callable[[LetExprMethodCall], bool]
+) -> str | None:
     """Name a chart construct inside a let expression, if any.
 
     Parameters
@@ -1262,7 +1297,11 @@ def _chart_construct(expr: LetExprNode) -> str | None:
         or ``None``.
     """
     for node in walk_let_expr(expr):
-        if isinstance(node, LetExprMethodCall) and node.method != "goal_weight":
+        if (
+            isinstance(node, LetExprMethodCall)
+            and node.method != "goal_weight"
+            and not checked(node)
+        ):
             return f"the method call `.{node.method}(...)`"
         if (
             isinstance(node, LetExprCall)
@@ -2449,7 +2488,7 @@ def _unify_free_shapes(
         if isinstance(node, LetExprVar):
             return {node.name} if node.name in free else set()
         if isinstance(node, LetExprBinOp):
-            if node.op in (">>", "<<"):
+            if node.op in (">>", "<<", "@"):
                 return set()
             return bare(node.left) | bare(node.right)
         if isinstance(node, LetExprUnaryOp):
@@ -2491,7 +2530,7 @@ def _unify_free_shapes(
             return 0 if split is None else len(split[1])
         if isinstance(node, LetExprUnaryOp):
             return rank(node.operand)
-        if isinstance(node, LetExprBinOp) and node.op in (">>", "<<"):
+        if isinstance(node, LetExprBinOp) and node.op in (">>", "<<", "@"):
             return 2
         if isinstance(node, LetExprCall) and tensor_query(node):
             return 0
@@ -2537,6 +2576,8 @@ def _unify_free_shapes(
         if isinstance(node, LetExprUnaryOp):
             return batch(node.operand)
         if isinstance(node, LetExprBinOp):
+            if node.op == "@":
+                return None
             if node.op in (">>", "<<"):
                 left = node.left if node.op == ">>" else node.right
                 plates = batch(left)
@@ -3946,13 +3987,17 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         local = self._bind_step(scope, name, sampled, Perform(request=request), step)
         plate = distribution.plate
         if len(plate.batch) == len(plate.event) == 1:
-            arrow = _FiniteArrow(plate.batch[0], plate.event[0])
-            if sampled == arrow.tensor and all(
+            row, column = plate.batch[0], plate.event[0]
+            if all(
                 axis.name in self._program_objects
                 and self._program_objects[axis.name].finite
-                for axis in (arrow.domain, arrow.codomain)
+                for axis in (row, column)
             ):
-                state.arrows[name] = (local, arrow)
+                arrow = _FiniteArrow(
+                    self._arrow_endpoint(row), self._arrow_endpoint(column)
+                )
+                if sampled == arrow.tensor:
+                    state.arrows[name] = (local, arrow)
 
     def _elaborate_program_draw(
         self: _Elaborator, step: SampleStep, scope: _Scope, state: _ProgramState
@@ -4901,13 +4946,26 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 scope, step.name, value.result_type, Return(value=value), step
             )
             return
-        value = self._let_value(step.value, scope, state, step)
-        type_ = self._value_type(value, scope.context(), step.value)
-        arrow = self._arrow_orientation(step.value, scope.context())
+        authored = step.value
+        value = self._let_value(authored, scope, state, step)
+        context = scope.context()
+        type_ = self._value_type(value, context, authored)
+        expression = authored
+        while isinstance(expression, QiecAnnotatedValue):
+            expression = expression.value
+        operation = self._arrow_operation(expression, context)
+        arrow = (
+            operation.arrow
+            if operation is not None and expression is authored
+            else self._arrow_orientation(authored, context)
+        )
         local = self._bind_step(scope, step.name, type_, Return(value=value), step)
         if arrow is not None:
             state.arrows[step.name] = (local, arrow)
-        self._record_batch(step.name, step.value, scope, state)
+        if operation is not None and operation.kind != "compose":
+            state.batch_shapes[step.name] = (operation.arrow.domain.size,)
+        else:
+            self._record_batch(step.name, authored, scope, state)
 
     def _parse_call(
         self: _Elaborator, expr: LetExprNode, node: object
@@ -6743,7 +6801,19 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The lowered value.
         """
         expr = self._hoist_function_calls(expr, scope, state, node)
-        chart = _chart_construct(expr)
+        context = scope.context()
+        has_local_trace = False
+
+        def checked_trace(call: LetExprMethodCall) -> bool:
+            nonlocal has_local_trace
+            accepted = (
+                call.method == "trace"
+                and self._arrow_orientation(call.receiver, context) is not None
+            )
+            has_local_trace |= accepted
+            return accepted
+
+        chart = _chart_construct(expr, checked=checked_trace)
         if chart is not None:
             self._fail(
                 node,
@@ -6767,7 +6837,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 "execution and has no checked QIEC lowering",
                 code="qiec-builtin:host-only",
             )
-        unknown = _unknown_call(expr, self._lambda_macros, self.distribution_families)
+        unknown = _unknown_call(
+            expr,
+            self._lambda_macros,
+            self.distribution_families,
+            known=lambda call: self._intrinsic_fan(call, context),
+        )
         if unknown is not None:
             self._fail(
                 node,
@@ -6776,12 +6851,28 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 "name has no elaboration",
                 code=GAP_CODE,
             )
+        # A checked trace's argument is an object name, not a host datum.
+        scanned = expr
+        if has_local_trace:
+            scanned = map_let_expr(
+                expr,
+                lambda term: (
+                    term.with_(args=())
+                    if isinstance(term, LetExprMethodCall) and checked_trace(term)
+                    else term
+                ),
+            )
+        free_names = _free_let_names(scanned)
         free = frozenset(
             name
-            for name in _free_let_names(expr)
+            for name in free_names
             if scope.lookup(name) is None
             and name not in self._lambda_macros
             and not self._names_a_constant(name)
+            and not (
+                name.endswith(".dagger")
+                and self._arrow_orientation(LetExprVar(name=name), context) is not None
+            )
         )
         fixed, reduced, tensor_inputs, _ = _unify_free_shapes(
             expr,
@@ -6791,7 +6882,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             ),
             lambda name: self._batch_of(name, state),
         )
-        for name in _free_let_names(expr):
+        for name in free_names:
             if name not in free or scope.lookup(name) is not None:
                 continue
             inferred = state.input_shapes.get(name)
@@ -6862,7 +6953,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         if written.indices or len(written.static_arguments) != 2:
             self._fail(written, "Mor takes a domain and a codomain", code="qiec-arrow")
-        endpoints: list[PlateAxis] = []
+        endpoints: list[_ArrowEndpoint] = []
         for argument in written.static_arguments:
             if not isinstance(argument, QiecTypeName):
                 self._fail(
@@ -6877,8 +6968,45 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     f"finite arrow endpoint {argument.name!r} is not a FinSet object",
                     code="qiec-arrow",
                 )
-            endpoints.append(self._axis(argument.name, argument))
+            endpoints.append(self._arrow_endpoint(self._axis(argument.name, argument)))
         return _FiniteArrow(endpoints[0], endpoints[1])
+
+    def _arrow_endpoint(self: _Elaborator, axis: PlateAxis) -> _ArrowEndpoint:
+        info = self._program_objects[axis.name]
+        return _ArrowEndpoint(info.arrow_factors or (axis,), axis.size, axis.name)
+
+    def _product_arrow_endpoint(
+        self: _Elaborator, factors: tuple[PlateAxis, ...], node: object
+    ) -> _ArrowEndpoint:
+        if len(factors) == 1:
+            (axis,) = factors
+            return _ArrowEndpoint(factors, axis.size, axis.name)
+        extents = tuple(_fixed_extent(factor.size) for factor in factors)
+        if any(extent is None for extent in extents):
+            self._fail(
+                node,
+                "a product of local finite arrow endpoints needs fixed factor extents",
+                code="qiec-arrow",
+            )
+        return _ArrowEndpoint(factors, _extent(prod(cast(tuple[int, ...], extents))))
+
+    def _intrinsic_fan(
+        self: _Elaborator, call: LetExprCall, context: CheckContext
+    ) -> bool:
+        """A user-defined, imported, or local callable takes precedence over fan."""
+        return (
+            call.func == "fan"
+            and self._program_state is not None
+            and context.local_type(call.func) is None
+            and call.func not in PURE_BUILTINS
+            and call.func not in self.distribution_families
+            and call.func not in self._lambda_macros
+            and call.func not in self.computation_signatures
+            and call.func not in self._program_declarations
+            and call.func not in self._program_morphisms
+            and call.func not in self._program_lets
+            and self._value_name_candidates(call.func) == ((), None)
+        )
 
     def _arrow_orientation(
         self: _Elaborator, expression: LetExprNode, context: CheckContext
@@ -6907,37 +7035,156 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 None,
             ):
                 return binding[1]
-        if isinstance(expression, LetExprBinOp) and expression.op in (">>", "<<"):
-            left, right = self._arrow_operands(expression, context)
-            return _FiniteArrow(left.domain, right.codomain)
+        operation = self._arrow_operation(expression, context)
+        return None if operation is None else operation.arrow
+
+    def _arrow_operation(
+        self: _Elaborator, expression: LetExprNode, context: CheckContext
+    ) -> _ArrowOperation | None:
+        """Check a local arrow operator while leaving other name uses in scope."""
+
+        def oriented(operand: LetExprNode, operator: str) -> _FiniteArrow:
+            arrow = self._arrow_orientation(operand, context)
+            if arrow is None:
+                self._fail(
+                    operand,
+                    f"finite arrow {operator} needs oriented operands. Annotate the table as (value : Mor[Domain, Codomain])",
+                    code="qiec-arrow",
+                )
+            return arrow
+
+        if isinstance(expression, LetExprBinOp) and expression.op in (">>", "<<", "@"):
+            if self._program_state is None:
+                self._fail(
+                    expression,
+                    "local finite arrows compose inside a program",
+                    code="qiec-arrow",
+                )
+            operator = "tensor product" if expression.op == "@" else "composition"
+            left = oriented(expression.left, operator)
+            right = oriented(expression.right, operator)
+            operands = ((expression.left, left), (expression.right, right))
+            if expression.op == "@":
+                return _ArrowOperation(
+                    "tensor",
+                    operands,
+                    _FiniteArrow(
+                        self._product_arrow_endpoint(
+                            left.domain.factors + right.domain.factors, expression
+                        ),
+                        self._product_arrow_endpoint(
+                            left.codomain.factors + right.codomain.factors, expression
+                        ),
+                    ),
+                )
+            first, second = (left, right) if expression.op == ">>" else (right, left)
+            if first.codomain != second.domain:
+                self._fail(
+                    expression,
+                    f"cannot compose a finite arrow into {first.codomain.name!r} with one from {second.domain.name!r}",
+                    code="qiec-arrow",
+                )
+            return _ArrowOperation(
+                "compose", operands, _FiniteArrow(first.domain, second.codomain)
+            )
+
+        if self._program_state is None:
+            return None
+        if isinstance(expression, LetExprCall) and self._intrinsic_fan(
+            expression, context
+        ):
+            if expression.arg_names:
+                self._fail(
+                    expression,
+                    "finite arrow fan takes positional operands",
+                    code="qiec-arrow",
+                )
+            if not expression.args:
+                self._fail(
+                    expression,
+                    "finite arrow fan needs at least one operand",
+                    code="qiec-arrow",
+                )
+            operands = tuple((arg, oriented(arg, "fan")) for arg in expression.args)
+            domain = operands[0][1].domain
+            for arg, arrow in operands[1:]:
+                if arrow.domain != domain:
+                    self._fail(
+                        arg,
+                        f"finite arrow fan needs one domain, got {domain.name!r} and {arrow.domain.name!r}",
+                        code="qiec-arrow",
+                    )
+            if len(operands) == 1:
+                return _ArrowOperation("fan", operands, operands[0][1])
+            codomain = self._product_arrow_endpoint(
+                tuple(
+                    factor for _, arrow in operands for factor in arrow.codomain.factors
+                ),
+                expression,
+            )
+            return _ArrowOperation("fan", operands, _FiniteArrow(domain, codomain))
+
+        receiver = None
+        if isinstance(expression, LetExprProjection) and expression.label == "dagger":
+            receiver = expression.record
+        elif (
+            isinstance(expression, LetExprVar)
+            and expression.name.endswith(".dagger")
+            and context.local_type(expression.name) is None
+        ):
+            receiver = expression.with_(name=expression.name.removesuffix(".dagger"))
+        if receiver is not None:
+            arrow = self._arrow_orientation(receiver, context)
+            if arrow is not None:
+                return _ArrowOperation(
+                    "dagger",
+                    ((receiver, arrow),),
+                    _FiniteArrow(arrow.codomain, arrow.domain),
+                )
+
+        if isinstance(expression, LetExprMethodCall) and expression.method == "trace":
+            arrow = self._arrow_orientation(expression.receiver, context)
+            if arrow is None:
+                return None
+            argument = expression.args[0] if len(expression.args) == 1 else None
+            if not isinstance(argument, LetExprVar):
+                self._fail(
+                    expression,
+                    "finite arrow trace takes one finite object name",
+                    code="qiec-arrow",
+                )
+            info = self._program_objects.get(argument.name)
+            if info is None or not info.finite or info.extent is None:
+                self._fail(
+                    argument,
+                    f"trace object {argument.name!r} is not a finite object",
+                    code="qiec-arrow",
+                )
+            feedback = self._axis(argument.name, argument)
+            domain, codomain = arrow.domain.factors, arrow.codomain.factors
+            if (
+                len(domain) < 2
+                or len(codomain) < 2
+                or domain[0] != feedback
+                or codomain[0] != feedback
+            ):
+                self._fail(
+                    expression,
+                    f"finite arrow trace requires {feedback.name!r} as the first factor of both product endpoints, got {arrow.domain.name!r} and {arrow.codomain.name!r}",
+                    code="qiec-arrow",
+                )
+            result = _FiniteArrow(
+                self._product_arrow_endpoint(domain[1:], expression),
+                self._product_arrow_endpoint(codomain[1:], expression),
+            )
+            return _ArrowOperation(
+                "trace", ((expression.receiver, arrow),), result, feedback
+            )
         return None
 
-    def _arrow_operands(
-        self: _Elaborator, expression: LetExprBinOp, context: CheckContext
-    ) -> tuple[_FiniteArrow, _FiniteArrow]:
-        """Read the operands in composition order and check the shared object."""
-        first, second = (
-            (expression.left, expression.right)
-            if expression.op == ">>"
-            else (expression.right, expression.left)
-        )
-        left = self._arrow_orientation(first, context)
-        right = self._arrow_orientation(second, context)
-        if left is None or right is None:
-            self._fail(
-                first if left is None else second,
-                "finite arrow composition needs oriented operands. Annotate the table as (value : Mor[Domain, Codomain])",
-                code="qiec-arrow",
-            )
-        if left.codomain != right.domain:
-            self._fail(
-                expression,
-                f"cannot compose a finite arrow into {left.codomain.name!r} with one from {right.domain.name!r}",
-                code="qiec-arrow",
-            )
-        return left, right
-
-    def _arrow_uses_noisy_or(self: _Elaborator, expression: LetExprBinOp) -> bool:
+    def _arrow_uses_noisy_or(
+        self: _Elaborator, expression: LetExprNode, operation: _ArrowOperation
+    ) -> bool:
         """Choose the supported denotation from the active composition rule."""
         state = self._program_state
         assert state is not None
@@ -6954,6 +7201,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             return True
         if active.registry_name in {"real", "product_fuzzy"} and not active.body:
             return active.registry_name == "product_fuzzy"
+        if operation.kind in ("dagger", "trace") and (
+            active.registry_name == "material_impl"
+            or (active.body and active.level != "algebra")
+        ):
+            self._fail(
+                expression,
+                f"finite arrow {operation.kind} requires an algebra-level composition rule, got {active.name!r}",
+                code="qiec-arrow",
+            )
         self._fail(
             expression,
             f"finite arrow composition has no checked lowering for composition rule {active.name!r}",
@@ -13247,19 +13503,32 @@ def _object_expr_info(
             return ObjectInfo(extent=width, real_width=width)
         return ObjectInfo(extent=extents[0])
     if isinstance(expr, ObjectProduct):
-        factors = [_object_expr_info(item, table) for item in _factors(expr)]
+        factors = _factors(expr)
+        infos = tuple(_object_expr_info(item, table) for item in factors)
         if any(
             item is None or item.extent is None or _fixed_extent(item.extent) is None
-            for item in factors
+            for item in infos
         ):
             return None
         total = 1
         finite = True
-        for item in factors:
+        nominal: list[PlateAxis] = []
+        typed = True
+        for factor, item in zip(factors, infos, strict=True):
             assert item is not None and item.extent is not None
             total *= cast(int, _fixed_extent(item.extent))
             finite = finite and item.finite
-        return ObjectInfo(extent=total, finite=finite)
+            if item.arrow_factors is not None:
+                nominal.extend(item.arrow_factors)
+            elif isinstance(factor, TypeName) and factor.name in table:
+                nominal.append(PlateAxis(name=factor.name, size=_extent(item.extent)))
+            else:
+                typed = False
+        return ObjectInfo(
+            extent=total,
+            finite=finite,
+            arrow_factors=tuple(nominal) if typed and finite else None,
+        )
     return None
 
 

@@ -147,6 +147,7 @@ from quivers.qiec.structures import StructureDecl
 from quivers.dsl.program_elaboration import (
     LATENT_WEIGHT_HEADS,
     ObjectInfo,
+    _ArrowOperation,
     _extent,
     _fixed_extent,
     _object_expr_info,
@@ -402,6 +403,8 @@ class CheckedQvrQiec(QiecModel):
         Each verified invocation of a closed interpretation's packed form.
     generated_declarations : tuple of GeneratedDeclaration
         Source declarations and their provenance from the checked meta expansion.
+    local_arrow_programs : tuple of str
+        Programs whose local arrow operations require a checked runtime.
     """
 
     module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -414,6 +417,7 @@ class CheckedQvrQiec(QiecModel):
     generated_declarations: tuple[GeneratedDeclaration, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    local_arrow_programs: tuple[str, ...] = ()
 
 
 def has_qiec_surface(module: surface.Module) -> bool:
@@ -753,6 +757,7 @@ class QvrQiecLowerer:
             module=module,
             closed_interpretations=closed,
             packed_interpretations=packed,
+            local_arrow_programs=tuple(sorted(elaborator.local_arrow_programs)),
         )
 
     def lower(self, checked: CheckedQvrQiec, /) -> QiecModule:
@@ -2070,6 +2075,7 @@ class _Elaborator(
             else {}
         )
         self.entries: list[ProgramEntry] = []
+        self.local_arrow_programs: set[str] = set()
         self.closed_interpretations: list[ClosedInterpretationBinding] = []
         self.packed_interpretations: list[PackedBooleanInterpretationBinding] = []
         self._lambda_macros: dict[str, surface.LetExprLambda] = {}
@@ -4485,10 +4491,6 @@ class _Elaborator(
                 name = "not"
             return self._primitive(name, (operand,), authored, path, shape)
         if isinstance(authored, surface.LetExprBinOp):
-            if authored.op in (">>", "<<"):
-                return self._lower_arrow_compose(
-                    authored, scope, context, static_bindings, path
-                )
             left = self._lower_value(
                 authored.left, scope, context, static_bindings, (*path, "left")
             )
@@ -6597,50 +6599,160 @@ class _Elaborator(
             )
         return self._finite_contraction(authored, arguments, left, right, context, path)
 
-    def _lower_arrow_compose(
+    def _lower_arrow_operation(
         self,
-        authored: surface.LetExprBinOp,
+        authored: surface.LetExprNode,
+        operation: _ArrowOperation,
         scope: Telescope,
         context: CheckContext,
         static_bindings: Mapping[str, StaticArgument] | None,
         path: tuple[str | int, ...],
     ) -> Value:
-        """Compose two checked positional tables over their shared finite object."""
-        if self._program_state is None:
-            self._fail(
-                authored,
-                "local finite arrows compose inside a program",
-                code="qiec-arrow",
+        """Apply a checked operation to already evaluated rank-two tables."""
+        assert self._program_state is not None
+        self.local_arrow_programs.add(self._program_state.declaration.name)
+        noisy_or = self._arrow_uses_noisy_or(authored, operation)
+        operands: list[tuple[Value, tuple[IndexTerm, IndexTerm]]] = []
+        for position, (operand, arrow) in enumerate(operation.operands):
+            side = (
+                ("left", "right")[position] if operation.kind == "compose" else position
             )
-        first, second = self._arrow_operands(authored, context)
-        # Read operands in authored order, then pass them to the contraction
-        # in composition order. Binding the operands preserves reuse.
-        natural = (
-            self._lower_value(
-                authored.left, scope, context, static_bindings, (*path, "left")
-            ),
-            self._lower_value(
-                authored.right, scope, context, static_bindings, (*path, "right")
-            ),
-        )
-        arguments = natural if authored.op == ">>" else natural[::-1]
-        for value, arrow in zip(arguments, (first, second), strict=True):
-            actual = self._value_type(value, context, authored)
+            value = self._lower_value(
+                operand, scope, context, static_bindings, (*path, side)
+            )
+            actual = self._value_type(value, context, operand)
             if actual != arrow.tensor:
                 self._fail(
-                    authored,
+                    operand,
                     f"finite arrow has type {self._render(actual)}; its endpoints require {self._render(arrow.tensor)}",
                     code="qiec-arrow",
                 )
-        return self._finite_contraction(
-            authored,
-            arguments,
-            (first.domain.size, first.codomain.size),
-            (second.domain.size, second.codomain.size),
-            context,
-            path,
-            noisy_or=self._arrow_uses_noisy_or(authored),
+            operands.append((value, (arrow.domain.size, arrow.codomain.size)))
+        if operation.kind == "compose":
+            assert isinstance(authored, surface.LetExprBinOp)
+            (first, left), (second, right) = (
+                operands if authored.op == ">>" else operands[::-1]
+            )
+            return self._finite_contraction(
+                authored, (first, second), left, right, context, path, noisy_or=noisy_or
+            )
+        if operation.kind == "fan" and len(operands) == 1:
+            return operands[0][0]
+
+        bindings: list[LetBinding] = []
+        tables = tuple(
+            self._bound_operand(
+                "arrow_table", value, tensor_type(REAL, dimensions), context, bindings
+            )
+            for value, dimensions in operands
         )
+        rows, columns = operation.arrow.domain.size, operation.arrow.codomain.size
+        row = self._shared_local("arrow_row", INT, context)
+        column = self._shared_local("arrow_column", INT, context)
+        i, j = Var(local=row), Var(local=column)
+
+        def entry(position: int, source: Value, target: Value) -> Value:
+            table = tables[position]
+            width = operands[position][1][1]
+            line = Gather(
+                value=table, index=source, result_type=tensor_type(REAL, (width,))
+            )
+            return Gather(value=line, index=target, result_type=REAL)
+
+        if operation.kind == "dagger":
+            body = entry(0, j, i)
+        elif operation.kind == "trace":
+            assert operation.feedback is not None
+            row_count, column_count = _fixed_extent(rows), _fixed_extent(columns)
+            assert row_count is not None and column_count is not None
+            diagonal = self._shared_local("arrow_diagonal", INT, context)
+            feedback = Var(local=diagonal)
+
+            def offset(index: Value, width: int, side: str) -> Value:
+                start = self._primitive(
+                    "mul_int",
+                    (feedback, self._int(width)),
+                    authored,
+                    (*path, side, "offset"),
+                )
+                return self._primitive(
+                    "add_int", (start, index), authored, (*path, side, "index")
+                )
+
+            body = self._finite_join(
+                entry(
+                    0, offset(i, row_count, "row"), offset(j, column_count, "column")
+                ),
+                diagonal,
+                operation.feedback.size,
+                authored,
+                path,
+                noisy_or=noisy_or,
+            )
+        else:
+            row_extents = tuple(dimensions[0] for _, dimensions in operands)
+            column_extents = tuple(dimensions[1] for _, dimensions in operands)
+            inputs = (
+                (i,) * len(operands)
+                if operation.kind == "fan"
+                else self._arrow_digits(i, row_extents, authored, (*path, "rows"))
+            )
+            outputs = self._arrow_digits(
+                j, column_extents, authored, (*path, "columns")
+            )
+            entries = tuple(
+                entry(k, a, b)
+                for k, (a, b) in enumerate(zip(inputs, outputs, strict=True))
+            )
+            body = entries[0]
+            for position, item in enumerate(entries[1:], 1):
+                body = self._primitive(
+                    "mul_real", (body, item), authored, (*path, "product", position)
+                )
+        return self._let(
+            bindings,
+            Comprehension(
+                binder=row,
+                extent=rows,
+                body=Comprehension(
+                    binder=column,
+                    extent=columns,
+                    body=body,
+                    result_type=tensor_type(REAL, (columns,)),
+                ),
+                result_type=operation.arrow.tensor,
+            ),
+            context,
+            authored,
+        )
+
+    def _arrow_digits(
+        self,
+        index: Value,
+        extents: tuple[IndexTerm, ...],
+        authored: object,
+        path: tuple[str | int, ...],
+    ) -> tuple[Value, ...]:
+        """Split a row-major product index into the indices of its operands."""
+        digits: list[Value] = []
+        for position in reversed(range(1, len(extents))):
+            extent = _fixed_extent(extents[position])
+            assert extent is not None
+            # A zero factor makes the result empty. A nonzero divisor keeps
+            # the generated expression defined on backends that stage it.
+            divisor = self._int(max(1, extent))
+            digits.append(
+                self._primitive(
+                    "mod_int",
+                    (index, divisor),
+                    authored,
+                    (*path, position, "remainder"),
+                )
+            )
+            index = self._primitive(
+                "div_int", (index, divisor), authored, (*path, position, "quotient")
+            )
+        return (index, *reversed(digits))
 
     def _finite_contraction(
         self,
@@ -6713,39 +6825,9 @@ class _Elaborator(
             authored,
             (*path, "product"),
         )
-        if noisy_or:
-            from quivers.core._util import EPS
-
-            # The same clamp and log-complement calculation as
-            # ProductFuzzyAlgebra.compose. Keep every composition's sum in
-            # its own comprehension so that brackets are preserved.
-            lower = LiteralValue(value=0.0, type=REAL)
-            upper = LiteralValue(value=1.0 - EPS, type=REAL)
-            product = self._primitive(
-                "max_real", (product, lower), authored, (*path, "lower")
-            )
-            product = self._primitive(
-                "min_real", (product, upper), authored, (*path, "upper")
-            )
-            product = self._primitive(
-                "neg_real", (product,), authored, (*path, "negative")
-            )
-            product = self._primitive(
-                "log1p", (product,), authored, (*path, "complement")
-            )
-        body: Value = Reduction(
-            operator="sum",
-            value=Comprehension(
-                binder=inner,
-                extent=left[-1],
-                body=product,
-                result_type=tensor_type(REAL, (left[-1],)),
-            ),
-            result_type=REAL,
+        body = self._finite_join(
+            product, inner, left[-1], authored, path, noisy_or=noisy_or
         )
-        if noisy_or:
-            body = self._primitive("expm1", (body,), authored, (*path, "join"))
-            body = self._primitive("neg_real", (body,), authored, (*path, "result"))
         trailing: tuple[IndexTerm, ...] = ()
         if column is not None:
             trailing = (right[1],)
@@ -6763,6 +6845,48 @@ class _Elaborator(
                 result_type=tensor_type(REAL, (*leading[axis:], *trailing)),
             )
         return self._let(bindings, body, context, authored)
+
+    def _finite_join(
+        self,
+        entry: Value,
+        binder: Local,
+        extent: IndexTerm,
+        authored: object,
+        path: tuple[str | int, ...],
+        *,
+        noisy_or: bool,
+    ) -> Value:
+        """Join one finite axis with the numerical convention of its rule."""
+        if noisy_or:
+            from quivers.core._util import EPS
+
+            # The same clamp and log-complement calculation as
+            # ProductFuzzyAlgebra.compose. Keep every composition's sum in
+            # its own comprehension so that brackets are preserved.
+            lower = LiteralValue(value=0.0, type=REAL)
+            upper = LiteralValue(value=1.0 - EPS, type=REAL)
+            entry = self._primitive(
+                "max_real", (entry, lower), authored, (*path, "lower")
+            )
+            entry = self._primitive(
+                "min_real", (entry, upper), authored, (*path, "upper")
+            )
+            entry = self._primitive("neg_real", (entry,), authored, (*path, "negative"))
+            entry = self._primitive("log1p", (entry,), authored, (*path, "complement"))
+        body: Value = Reduction(
+            operator="sum",
+            value=Comprehension(
+                binder=binder,
+                extent=extent,
+                body=entry,
+                result_type=tensor_type(REAL, (extent,)),
+            ),
+            result_type=REAL,
+        )
+        if noisy_or:
+            body = self._primitive("expm1", (body,), authored, (*path, "join"))
+            body = self._primitive("neg_real", (body,), authored, (*path, "result"))
+        return body
 
     def _lower_norm(
         self,

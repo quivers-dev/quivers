@@ -32,6 +32,7 @@ type LetBinaryOperator = Literal[
     ">=",
     ">>",
     "<<",
+    "@",
     "&&",
     "||",
     "++",

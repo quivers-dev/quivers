@@ -815,10 +815,11 @@ They are separate productions with separate typing rules.
 ### Pure expressions
 
 QIEC values and the `let` and `score` steps of programs share one expression grammar. From loosest to
-tightest, the operators are `||`, `&&`, comparison, `>> <<`, `+ -`, `* / %`, and the unary `-` and
-`not`. Binary operators of equal precedence associate to the left. Inside a program, `>>` and
-`<<` compose [local finite arrows](morphisms.md#local-finite-arrows). A comparison with a negative
-literal needs parentheses, `x < (-1)`, because `<-` is the binding arrow.
+tightest, the precedence levels are `||`, `&&`, comparisons, `>>` and `<<`, `@`,
+`+`/`-`/`++`, `*`/`/`/`%`/`\`, unary `-` and `not`, and postfix
+operations such as `.dagger` and `.trace(A)`. Binary operators of equal precedence associate
+to the left. See [local finite arrows](morphisms.md#local-finite-arrows). A comparison with
+a negative literal needs parentheses, `x < (-1)`, because `<-` is the binding arrow.
 
 In a QIEC value each operator resolves by the type of its operands to one primitive of the closed
 registry, and both operands must have the same type: `+` is integer or real addition or string

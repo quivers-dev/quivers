@@ -140,6 +140,22 @@ boundary convention. In either case the elaborator carries the grouping of
 the source expression into the checked contraction. See the
 [program reference](../reference/qvr/probabilistic-programs.md#local-finite-arrow-composition).
 
+A product endpoint carries its ordered finite factors. For
+$f : A \to B$ and $g : C \to D$, the tensor `f @ g` has entries
+$(f \otimes g)((a,c),(b,d)) = f(a,b) \otimes g(c,d)$ under the active
+rule. For $f : A \to B$ and $g : A \to D$, `fan(f, g)` has entries
+$f(a,b) \otimes g(a,d)$ at $(a,(b,d))$. The operands must have the same
+ordered domain factors, compared by object identity. Each side of an arrow
+table is laid out in row-major order over its factors.
+
+The dagger of $f$ has entry $f(a,b)$ at $(b,a)$ and swaps its endpoints.
+For $k : A \times X \to A \times Y$, the entry of `k.trace(A)` at
+$(x,y)$ is $\bigoplus_{a \in A} k((a,x),(a,y))$. The checker matches
+the leading factor on each side by identity and removes those factors.
+Both postfix operations require the algebra level. Product-fuzzy
+evaluation preserves grouping inside tensor products and compositions.
+See [composition rules](composition-rules.md) for the equations each rule supports.
+
 ## 2. Finite stochastic morphisms
 
 A declaration with the default role, a finite codomain, and no family initializer,
