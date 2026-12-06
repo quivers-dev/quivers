@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from runpy import run_path
 
 import didactic.api as dx
 import pytest
@@ -208,3 +209,10 @@ def test_projection_identity_and_required_references(tmp_path):
             row_key=_KEY,
             arguments={**_ARGUMENTS, "claimed_uri": unrelated_uri},
         )
+
+
+def test_reading_time_guide_uses_the_locked_projection():
+    pytest.importorskip("lairs")
+    guide = Path(__file__).resolve().parents[2] / "docs" / "guides"
+    check = run_path(str(guide / "source" / "layers_reading_time" / "check.py"))
+    check["check_inputs"]()

@@ -121,6 +121,7 @@ tests = ["tests/cli/test_migration_hash_invariance.py"]
 reads = [
     "docs/examples/qiec/*",
     "docs/examples/source/*",
+    "docs/guides/source/*",
     "docs/tutorials/qvr/source/*",
     "grammars/qvr/vcs/*",
     "regression.qvr",

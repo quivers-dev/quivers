@@ -3,7 +3,7 @@ object Observation : FinSet 2
 export program fit_reading_time(tenure : Real[Fin 2], ready : Bool) : Observation -> Observation
     let intercept <- sample Normal(loc=0.0, scale=1.0)
     let slope <- sample Normal(loc=0.0, scale=1.0)
-    let mean = for o : Fin 2. intercept + slope * tenure[o]
+    let mean = intercept + slope * tenure
     # An invalid projection has zero likelihood.
     score aligned = log(select(ready, 1.0, 0.0))
     observe y : Observation <- Normal(loc=mean, scale=0.5)
