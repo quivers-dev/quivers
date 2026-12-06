@@ -50,9 +50,11 @@ const PREC = {
   let_and: 2,
   let_compare: 3,
   let_compose: 4,
-  let_add: 5,
-  let_mul: 6,
-  let_unary: 7,
+  let_tensor: 5,
+  let_add: 6,
+  let_mul: 7,
+  let_unary: 8,
+  let_postfix: 9,
 };
 
 module.exports = grammar({
@@ -3998,6 +4000,7 @@ module.exports = grammar({
       $.let_paren,
       $.let_tuple,
       $.let_call,
+      $.let_postfix,
       $.let_index,
       $.let_list,
       $.let_factor,
@@ -4159,6 +4162,15 @@ module.exports = grammar({
       $._let_call_args,
     )),
 
+    // Dots within a name are resolved as qualifications or member accesses.
+    // This rule handles a dot after an already parsed expression.
+    let_postfix: $ => prec.left(PREC.let_postfix, seq(
+      field('receiver', $._let_atom),
+      '.',
+      field('member', $.identifier),
+      optional($._let_call_args),
+    )),
+
     let_named_argument: $ => seq(
       field('name', $.identifier),
       '=',
@@ -4170,11 +4182,18 @@ module.exports = grammar({
       field('operand', $._let_atom),
     )),
 
-    arrow_compose_expr: $ => prec.left(PREC.let_compose, seq(
-      field('left', $._let_arith),
-      field('op', choice('>>', '<<')),
-      field('right', $._let_arith),
-    )),
+    arrow_compose_expr: $ => choice(
+      prec.left(PREC.let_compose, seq(
+        field('left', $._let_arith),
+        field('op', choice('>>', '<<')),
+        field('right', $._let_arith),
+      )),
+      prec.left(PREC.let_tensor, seq(
+        field('left', $._let_arith),
+        field('op', '@'),
+        field('right', $._let_arith),
+      )),
+    ),
 
     let_binop: $ => choice(
       prec.left(PREC.let_or, seq(

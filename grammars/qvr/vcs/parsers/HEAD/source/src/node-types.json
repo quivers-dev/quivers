@@ -70,6 +70,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -214,6 +218,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -269,6 +277,10 @@
           },
           {
             "type": ">>",
+            "named": false
+          },
+          {
+            "type": "@",
             "named": false
           }
         ]
@@ -327,6 +339,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -1085,6 +1101,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -2051,6 +2071,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -2297,6 +2321,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -2415,6 +2443,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -2530,6 +2562,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -3175,6 +3211,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -3696,6 +3736,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -4451,6 +4495,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -4582,6 +4630,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -4733,6 +4785,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -4871,6 +4927,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -4976,6 +5036,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -5124,6 +5188,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -5634,6 +5702,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -7514,6 +7586,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -7682,6 +7758,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -7796,6 +7876,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -7924,6 +8008,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -8068,6 +8156,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -8261,6 +8353,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -8445,6 +8541,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -8607,6 +8707,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -8722,6 +8826,10 @@
         },
         {
           "type": "let_paren",
+          "named": true
+        },
+        {
+          "type": "let_postfix",
           "named": true
         },
         {
@@ -8861,6 +8969,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -8969,6 +9081,10 @@
           "named": true
         },
         {
+          "type": "let_postfix",
+          "named": true
+        },
+        {
           "type": "let_record",
           "named": true
         },
@@ -9013,6 +9129,226 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "let_postfix",
+    "named": true,
+    "fields": {
+      "args": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "arrow_compose_expr",
+            "named": true
+          },
+          {
+            "type": "let_binop",
+            "named": true
+          },
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_call",
+            "named": true
+          },
+          {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_named_argument",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_reduction",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_tabulation",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
+          }
+        ]
+      },
+      "member": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "receiver": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_call",
+            "named": true
+          },
+          {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_reduction",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_tabulation",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -9073,6 +9409,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -9204,6 +9544,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -9319,6 +9663,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -9447,6 +9795,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -9583,6 +9935,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -9688,6 +10044,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -9802,6 +10162,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -10035,6 +10399,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -10346,6 +10714,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -13980,6 +14352,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -14308,6 +14684,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -14496,6 +14876,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -14667,6 +15051,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -15060,6 +15448,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -15227,6 +15619,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -15666,6 +16062,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -16099,6 +16499,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -17252,6 +17656,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -17474,6 +17882,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -17573,6 +17985,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -17712,6 +18128,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -18570,6 +18990,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -19638,6 +20062,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -20029,6 +20457,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -20477,6 +20909,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -21542,6 +21978,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -21757,6 +22197,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -22460,6 +22904,10 @@
             "named": true
           },
           {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
             "type": "let_record",
             "named": true
           },
@@ -22559,6 +23007,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {
@@ -22677,6 +23129,10 @@
           },
           {
             "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
             "named": true
           },
           {

@@ -67,6 +67,7 @@ from quivers.cli.migrations import v0_72_0_to_v0_73_0 as _hop_release
 from quivers.cli.migrations import _v0_74_0_to_v0_75_0 as _hop_74_75
 from quivers.cli.migrations import v0_75_0_to_v0_76_0 as _hop_75_76
 from quivers.cli.migrations import v0_76_0_to_v0_77_0 as _hop_76_77
+from quivers.cli.migrations import v0_77_0_to_v0_78_0 as _hop_77_78
 from quivers.cli.migrations._common import MigrationError
 from quivers._grammar_manifest import SCHEMA_COMMITS, revisions_are_identical
 from quivers.cli.migrations._vcs import (
@@ -250,9 +251,7 @@ MIGRATORS: dict[tuple[str, str], _Migrator] = {
     ("v0.74.0", "v0.75.0"): _hop_74_75.migrate,
     (_hop_75_76.SOURCE_REVISION, _hop_75_76.TARGET_REVISION): _hop_75_76.migrate,
     (_hop_76_77.SOURCE_REVISION, _hop_76_77.TARGET_REVISION): _hop_76_77.migrate,
-    (_hop_76_77.TARGET_REVISION, "HEAD"): _identity.migrator(
-        _hop_76_77.TARGET_REVISION, "HEAD", resolve_commit=commit_id
-    ),
+    (_hop_77_78.SOURCE_REVISION, _hop_77_78.TARGET_REVISION): _hop_77_78.migrate,
 }
 """The one-hop migrator registered for each adjacent pair of `CHAIN`,
 a ``bytes -> bytes`` rewrite of ``.qvr`` source."""
@@ -310,7 +309,9 @@ COVERAGE: dict[tuple[str, str], frozenset[str]] = {
     (_hop_76_77.SOURCE_REVISION, _hop_76_77.TARGET_REVISION): (
         _hop_76_77.SOURCE_RULE_COVERAGE
     ),
-    (_hop_76_77.TARGET_REVISION, "HEAD"): _identity.SOURCE_RULE_COVERAGE,
+    (_hop_77_78.SOURCE_REVISION, _hop_77_78.TARGET_REVISION): (
+        _hop_77_78.SOURCE_RULE_COVERAGE
+    ),
 }
 """The source-side grammar rules each hop's converters cover, keyed by
 adjacent pair of `CHAIN`. `vcs_coverage_report` checks these against
@@ -356,8 +357,8 @@ _SEMANTIC_PAIRS = frozenset({("v0.62.0", "v0.64.2")})
 """Option-vocabulary migrations with byte-identical grammar assets."""
 
 _OPEN_PAIRS = (
-    frozenset({(_hop_76_77.SOURCE_REVISION, _hop_76_77.TARGET_REVISION)})
-    if _hop_76_77.TARGET_REVISION == "HEAD"
+    frozenset({(_hop_77_78.SOURCE_REVISION, _hop_77_78.TARGET_REVISION)})
+    if _hop_77_78.TARGET_REVISION == "HEAD"
     else frozenset()
 )
 """The release hop's edge while it targets the working grammar, which may

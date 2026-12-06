@@ -734,7 +734,9 @@ def _enable_qvr_highlighting(text_area: TextArea) -> bool:
         if theme is not None:
             syntax_styles = {
                 "attribute": Style.parse(STYLE_TABLE["decorator"]),
+                "function.method": Style.parse(STYLE_TABLE["function"]),
                 "label": Style.parse(STYLE_TABLE["function"]),
+                "property": Style.parse(STYLE_TABLE["variable"]),
                 "variable.parameter": Style.parse(STYLE_TABLE["type"]),
                 **theme.syntax_styles,
             }
