@@ -857,7 +857,11 @@ def _uses_checked_tensors(
             return True
         if (
             (isinstance(node, LetExprCall) and node.func == "fan")
-            or (isinstance(node, LetExprMethodCall) and node.method == "trace")
+            or (
+                isinstance(node, LetExprMethodCall)
+                and node.method == "trace"
+                and node.args
+            )
             or (isinstance(node, LetExprVar) and node.name.endswith(".dagger"))
             or (isinstance(node, LetExprProjection) and node.label == "dagger")
         ) and has_checked_arrow_operations():

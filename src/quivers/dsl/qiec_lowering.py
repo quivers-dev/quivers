@@ -6860,9 +6860,8 @@ class _Elaborator(
         if noisy_or:
             from quivers.core._util import EPS
 
-            # The same clamp and log-complement calculation as
-            # ProductFuzzyAlgebra.compose. Keep every composition's sum in
-            # its own comprehension so that brackets are preserved.
+            # Match ProductFuzzy's clamp and log-complement calculation,
+            # keeping every join's sum in its own comprehension.
             lower = LiteralValue(value=0.0, type=REAL)
             upper = LiteralValue(value=1.0 - EPS, type=REAL)
             entry = self._primitive(

@@ -203,8 +203,11 @@ def test_binary_builtins_render_pointwise_and_keep_integers(
         parse(TEMPLATE.format(expression=expression)), target=target
     ).decode()
     out = next(line for line in source.splitlines() if line.strip().startswith("out ="))
-    builtin = case.split("-")[0]
-    assert _ELEMENTWISE[target][builtin] in out
+    builtin, operand = case.split("-", 1)
+    if target == "pyro" and builtin in {"min", "max"} and operand != "vector":
+        assert "torch.clamp(" in out
+    else:
+        assert _ELEMENTWISE[target][builtin] in out
     assert not any(reduction in out for reduction in _REDUCTIONS[target])
     value = _evaluate(target, expression, mu)
     array = (

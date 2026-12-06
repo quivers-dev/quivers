@@ -6808,6 +6808,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             nonlocal has_local_trace
             accepted = (
                 call.method == "trace"
+                and bool(call.args)
                 and self._arrow_orientation(call.receiver, context) is not None
             )
             has_local_trace |= accepted
@@ -7142,7 +7143,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     _FiniteArrow(arrow.codomain, arrow.domain),
                 )
 
-        if isinstance(expression, LetExprMethodCall) and expression.method == "trace":
+        if (
+            isinstance(expression, LetExprMethodCall)
+            and expression.method == "trace"
+            and expression.args
+        ):
             arrow = self._arrow_orientation(expression.receiver, context)
             if arrow is None:
                 return None

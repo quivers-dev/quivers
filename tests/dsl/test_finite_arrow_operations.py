@@ -10,6 +10,7 @@ import pytest
 import torch
 import torch.distributions as distributions
 
+from quivers.continuous.programs import MonadicProgram
 from quivers.core._util import EPS
 from quivers.core.algebras import PRODUCT_FUZZY, REAL
 from quivers.dsl import loads, lower_qvr_to_qiec, parse
@@ -328,3 +329,21 @@ export program view(table : Mor[AA, AA]) : A -> Out
     torch.testing.assert_close(
         torch.as_tensor(result.value, dtype=table.dtype), expected
     )
+
+
+def test_tensor_trace_without_an_object_keeps_its_native_meaning() -> None:
+    source = """\
+composition real [level=algebra]
+object A : FinSet 2
+object Out : Real 1
+export program scalar : A -> Out
+    let f : A <- sample Normal(loc=0.0, scale=1.0) [over=A, iid_over=A]
+    let total = f.trace()
+    return total
+"""
+    morphism = loads(source).morphism
+    assert isinstance(morphism, MonadicProgram)
+    value = morphism.rsample(
+        torch.zeros(1, 1), observations={"f": torch.tensor([[1.0, 2.0], [3.0, 4.0]])}
+    )
+    torch.testing.assert_close(value, torch.tensor(5.0))

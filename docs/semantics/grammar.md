@@ -815,9 +815,9 @@ They are separate productions with separate typing rules.
 ### Pure expressions
 
 QIEC values and the `let` and `score` steps of programs share one expression grammar. From loosest to
-tightest, the precedence levels are `||`, `&&`, comparisons, `>>` and `<<`, `@`,
-`+`/`-`/`++`, `*`/`/`/`%`/`\`, unary `-` and `not`, and postfix
-operations such as `.dagger` and `.trace(A)`. Binary operators of equal precedence associate
+tightest, the precedence levels are `||`, `&&`, comparisons, arrow composition (`>>`, `<<`),
+tensor (`@`), additive operators (`+`, `-`, `++`), multiplicative operators (`*`, `/`, `%`, `\`),
+unary `-` and `not`, and postfix operations such as `.dagger` and `.trace(A)`. Binary operators of equal precedence associate
 to the left. See [local finite arrows](morphisms.md#local-finite-arrows). A comparison with
 a negative literal needs parentheses, `x < (-1)`, because `<-` is the binding arrow.
 
