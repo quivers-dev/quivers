@@ -924,7 +924,7 @@ def _emit_let_expr(e: LetExprNode) -> str:
         base = _emit_let_receiver(e.array, context="indexed access")
         return f"{base}[" + ", ".join(_emit_let_expr(i) for i in e.indices) + "]"
     if isinstance(e, LetExprMethodCall):
-        base = _emit_let_receiver(e.receiver, context="method call")
+        base = _emit_let_atom(e.receiver)
         args = ", ".join(_emit_let_expr(a) for a in e.args)
         return f"{base}.{e.method}({args})"
     if isinstance(e, LetExprLambda):
@@ -937,7 +937,7 @@ def _emit_let_expr(e: LetExprNode) -> str:
             return "{" + fields + "}"
         return "{" + f"{_emit_let_atom(e.base)} with {fields}" + "}"
     if isinstance(e, LetExprProjection):
-        return f"{_emit_let_projection_receiver(e.record)}.{e.label}"
+        return f"{_emit_let_atom(e.record)}.{e.label}"
     if isinstance(e, LetExprInjection):
         if e.payload is None:
             return f"<{e.label}>"
@@ -963,33 +963,6 @@ def _emit_let_expr(e: LetExprNode) -> str:
             f"{_emit_let_expr(e.body)}"
         )
     raise EmitError(f"emit: unknown LetExprNode kind {type(e).__name__!r}")
-
-
-def _emit_let_projection_receiver(e: LetExprNode) -> str:
-    """Emit the record a field read reads from.
-
-    Parameters
-    ----------
-    e : LetExprNode
-        A variable, or a field read of one.
-
-    Returns
-    -------
-    str
-        The receiver's dotted spelling.
-
-    Raises
-    ------
-    EmitError
-        If the receiver is neither, since ``x.l`` reads only a name.
-    """
-    if isinstance(e, LetExprVar):
-        return e.name
-    if isinstance(e, LetExprProjection):
-        return f"{_emit_let_projection_receiver(e.record)}.{e.label}"
-    raise EmitError(
-        f"emit: a field read requires a variable receiver, got {type(e).__name__!r}"
-    )
 
 
 def _emit_injection_payload(e: LetExprNode) -> str:
@@ -1051,13 +1024,14 @@ _OPERATOR_PRECEDENCE: dict[str, int] = {
     ">=": 3,
     ">>": 4,
     "<<": 4,
-    "+": 5,
-    "-": 5,
-    "++": 5,
-    "*": 6,
-    "/": 6,
-    "%": 6,
-    "\\": 6,
+    "@": 5,
+    "+": 6,
+    "-": 6,
+    "++": 6,
+    "*": 7,
+    "/": 7,
+    "%": 7,
+    "\\": 7,
 }
 
 

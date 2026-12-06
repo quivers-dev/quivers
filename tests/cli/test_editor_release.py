@@ -97,6 +97,34 @@ def test_editors_highlight_local_arrow_composition() -> None:
     }
 
 
+def test_editors_highlight_local_tensor_and_postfix_calls() -> None:
+    import tree_sitter
+
+    from quivers.dsl.pygments_lexer import _load_parser
+
+    source = b"""program arrows : A -> B
+    let reversed = (f @ g).trace(A).dagger
+    let paired = fan(f, g)
+    return paired
+"""
+    repository = _repository()
+    operators = [entry["match"] for entry in repository["keyword-operator"]["patterns"]]
+    assert any(re.fullmatch(pattern, "@") for pattern in operators)
+    builtins = repository["builtin-function"]["match"]
+    assert re.findall(builtins, source.decode()) == ["trace", "dagger", "fan"]
+
+    parser, language, _ = _load_parser()
+    tree = parser.parse(source)
+    assert not tree.root_node.has_error
+    highlights = (ZED / "languages/qvr/highlights.scm").read_text()
+    query = tree_sitter.Query(language, highlights)
+    captures = tree_sitter.QueryCursor(query).captures(tree.root_node)
+    assert b"@" in {node.text for node in captures["operator"]}
+    assert b"trace" in {node.text for node in captures["function.method"]}
+    assert b"dagger" in {node.text for node in captures["property"]}
+    assert b"fan" in {node.text for node in captures["function.builtin"]}
+
+
 def test_textmate_effect_law_keyword_is_contextual() -> None:
     declaration = re.compile(_repository()["effect-law-declaration"]["match"])
     law = declaration.match("effect_law read_after_write [instance=cell]")

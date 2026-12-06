@@ -21,6 +21,7 @@ from quivers.cli.migrations import (
 )
 from quivers.cli.migrations import v0_72_0_to_v0_73_0 as release
 from quivers.cli.migrations import v0_76_0_to_v0_77_0 as arrow_release
+from quivers.cli.migrations import v0_77_0_to_v0_78_0 as tensor_release
 from quivers.cli.migrations._common import SchemaView, parse_validated_source
 from quivers.cli.migrations._features import (
     Cut,
@@ -374,6 +375,30 @@ def test_local_arrow_composition_requires_the_new_grammar() -> None:
     with pytest.raises(MigrationError, match="v0.76.0"):
         parse_at(arrow_release.SOURCE_REVISION, source)
     parse_at(arrow_release.TARGET_REVISION, source)
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [probe for feature in tensor_release.FEATURES for probe in feature.probes],
+    ids=lambda probe: probe.name,
+)
+def test_local_tensor_hop_preserves_released_parse_trees(probe: IdentityProbe) -> None:
+    before = parse_at(tensor_release.SOURCE_REVISION, probe.source)
+    after = parse_at(tensor_release.TARGET_REVISION, probe.source)
+    assert tree_signature(before, probe.renamed_kinds) == tree_signature(after)
+    assert tensor_release.migrate(probe.source) == probe.source
+
+
+@pytest.mark.parametrize("expression", ("f @ g", "(f >> g).trace(A).dagger"))
+def test_local_tensor_and_compound_postfix_require_the_new_grammar(
+    expression: str,
+) -> None:
+    source = (
+        f"program pair : A -> C\n    let result = {expression}\n    return result\n"
+    )
+    with pytest.raises(MigrationError, match=r"v0\.77\.0"):
+        parse_at(tensor_release.SOURCE_REVISION, source.encode())
+    parse_at(tensor_release.TARGET_REVISION, source.encode())
 
 
 # ---------------------------------------------------------------------------

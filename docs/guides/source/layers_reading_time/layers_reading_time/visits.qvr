@@ -1,0 +1,76 @@
+import std.data
+open std.data
+
+export family Tree : Type
+    constructor Leaf : Int * Int * Bool -> Tree
+    constructor Unary : Tree -> Tree
+    constructor Binary : Tree * Tree -> Tree
+
+record Visit {position : Int, slot : Int, depth : Int}
+record Word {parent : Visit, leaf : Visit}
+record Summary {first : Visit, visits : List[Visit], words : List[Word], root_is_word : Bool}
+export record WordTenure {position : Int, tenure : Int}
+
+define before(a : Visit, b : Visit) : Bool !{} =
+    let slot_earlier = a.slot < b.slot || (a.slot == b.slot && a.depth < b.depth)
+    return a.position < b.position || (a.position == b.position && slot_earlier)
+
+define at_depth(visit : Visit, depth : Int) : Visit !{} =
+    return {position = visit.position, slot = visit.slot, depth = depth}
+
+define word_children(child : Summary, parent : Visit) : List[Word] !{} =
+    if child.root_is_word then
+        return Cons({parent = parent, leaf = child.first}, child.words)
+    else
+        return child.words
+
+define summarize(tree : Tree, depth : Int) : Summary !{} =
+    case tree
+        Leaf(position, slot, word) =>
+            let first = {position = position, slot = slot, depth = depth}
+            return {first = first, visits = Cons(first, Nil), words = Nil, root_is_word = word}
+        Unary(branch) =>
+            let child <- summarize(branch, depth + 1)
+            let first <- at_depth(child.first, depth)
+            let words <- word_children(child, first)
+            return {first = first, visits = Cons(first, child.visits), words = words, root_is_word = false}
+        Binary(left, right) =>
+            let a <- summarize(left, depth + 1)
+            let b <- summarize(right, depth + 1)
+            let first <- earlier_at(a.first, b.first, depth)
+            let a_words <- word_children(a, first)
+            let b_words <- word_children(b, first)
+            let words <- append(a_words, b_words)
+            let visits <- append(a.visits, b.visits)
+            return {first = first, visits = Cons(first, visits), words = words, root_is_word = false}
+
+define earlier_at(a : Visit, b : Visit, depth : Int) : Visit !{} =
+    let left <- before(a, b)
+    if left then
+        at_depth(a, depth)
+    else
+        at_depth(b, depth)
+
+define count_between(visits : List[Visit], parent : Visit, leaf : Visit) : Int !{} =
+    case visits
+        Nil =>
+            return 0
+        Cons(visit, remaining) =>
+            let after_parent <- before(parent, visit)
+            let after_leaf <- before(leaf, visit)
+            let count <- count_between(remaining, parent, leaf)
+            return count + select(after_parent && not after_leaf, 1, 0)
+
+define measure(words : List[Word], visits : List[Visit]) : List[WordTenure] !{} =
+    case words
+        Nil =>
+            return Nil
+        Cons(word, rest) =>
+            let tenure <- count_between(visits, word.parent, word.leaf)
+            let others <- measure(rest, visits)
+            return Cons({position = word.leaf.position, tenure = tenure}, others)
+
+export define tenure(tree : Tree) : List[WordTenure] !{} =
+    let summary <- summarize(tree, 0)
+    let words <- word_children(summary, summary.first)
+    measure(words, summary.visits)

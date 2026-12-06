@@ -34,7 +34,8 @@ export family FieldsByName : Type
     constructor FieldEntry : String * Value * FieldsByName * FieldsByName -> FieldsByName
 
 #! The exact file digest, lexicon tree hash, optional source revision, and
-#! validated records keyed by AT-URI.
+#! validated records keyed by AT-URI. Read the original tree with `records`
+#! or look up one record with `record_at`.
 #! example "an in-memory snapshot for a test":
 #!     expect digest(snapshot=BoundSnapshot("pin", "schema", D.None, FieldsEmpty)) == "pin"
 export family Snapshot : Type
@@ -69,6 +70,8 @@ export define revision(snapshot : Snapshot) : D.Option[String] !{} =
 #!     expect records(snapshot=BoundSnapshot("pin", "schema", D.None, FieldsEmpty)) == FieldsEmpty
 export define records(snapshot : Snapshot) : FieldsByName !{} =
     case snapshot
+        BoundSnapshot(_, _, _, FieldEntry("$quivers.checked-alignments", Fields(_), FieldsEmpty, original)) =>
+            return original
         BoundSnapshot(_, _, _, value) =>
             return value
 
@@ -110,6 +113,181 @@ export define at(value : Value, index : Int) : D.Option[Value] !{} =
             element_at(elements, index)
         _ =>
             return D.None
+
+#! The identity and size of a tokenization in a pinned snapshot.
+#! `record_id` is the segmentation AT-URI and `tokenization` is its local UUID.
+export record TokenSpace {snapshot : String, record_id : String, tokenization : String, expression : String, size : Int}
+
+#! The source and target spaces named by a Layers token alignment, with the
+#! checked matches in both directions. Open it with `token_alignment`.
+export family TokenAlignment : Type
+    constructor ResolvedTokenAlignment : String * TokenSpace * TokenSpace * FieldsByName * FieldsByName -> TokenAlignment
+
+#! Failures in opening an alignment or projecting a coordinate. Each starts
+#! with the requested alignment AT-URI. `UnresolvedAlignmentEndpoint` gives
+#! the endpoint's record AT-URI, object ID, and knowledge reference when
+#! available. `WrongTokenSpace` gives the expected space followed by the
+#! space passed by the caller. `InvalidTokenIndex` gives the space and index.
+export family AlignmentProblem : Type
+    constructor MissingAlignment : String -> AlignmentProblem
+    constructor UncheckedAlignment : String -> AlignmentProblem
+    constructor MissingAlignmentEndpoints : String -> AlignmentProblem
+    constructor UnresolvedAlignmentEndpoint : String * D.Option[String] * D.Option[String] * D.Option[String * String] -> AlignmentProblem
+    constructor InvalidAlignment : String * String -> AlignmentProblem
+    constructor WrongTokenSpace : String * TokenSpace * TokenSpace -> AlignmentProblem
+    constructor InvalidTokenIndex : String * TokenSpace * Int -> AlignmentProblem
+
+#! Open a checked token alignment by its original record AT-URI. The pinned
+#! reader resolves endpoints and validates link positions in their named
+#! tokenizations. Each endpoint must name its segmentation AT-URI and local
+#! UUID. A bare local UUID yields `UnresolvedAlignmentEndpoint`.
+export define token_alignment(snapshot : Snapshot, uri : String) : D.Result[AlignmentProblem, TokenAlignment] !{} =
+    case snapshot
+        BoundSnapshot(pin, _, _, FieldEntry("$quivers.checked-alignments", Fields(index), FieldsEmpty, _)) =>
+            let entry <- lookup(index, uri)
+            case entry
+                D.Some(value) =>
+                    open_alignment(pin, uri, value)
+                D.None =>
+                    let original <- record_at(snapshot, uri)
+                    case original
+                        D.None =>
+                            return D.Err(MissingAlignment(uri))
+                        D.Some(_) =>
+                            return D.Err(InvalidAlignment(uri, "expected a Layers alignment record"))
+        BoundSnapshot(_, _, _, _) =>
+            return D.Err(UncheckedAlignment(uri))
+
+#! The AT-URI that identifies the original alignment record.
+export define alignment_uri(link : TokenAlignment) : String !{} =
+    case link
+        ResolvedTokenAlignment(uri, _, _, _, _) =>
+            return uri
+
+#! The tokenization at the source endpoint of an alignment.
+export define alignment_source(link : TokenAlignment) : TokenSpace !{} =
+    case link
+        ResolvedTokenAlignment(_, source, _, _, _) =>
+            return source
+
+#! The tokenization at the target endpoint of an alignment.
+export define alignment_target(link : TokenAlignment) : TokenSpace !{} =
+    case link
+        ResolvedTokenAlignment(_, _, target, _, _) =>
+            return target
+
+#! Project one source position to its distinct target positions, in the
+#! order they first appear in the Layers links. The source space must match
+#! the alignment, including the snapshot digest and tokenization identity.
+export define token_matches(link : TokenAlignment, space : TokenSpace, index : Int) : D.Result[AlignmentProblem, D.List[Int]] !{} =
+    case link
+        ResolvedTokenAlignment(uri, source, _, forward, _) =>
+            checked_matches(uri, source, space, forward, index)
+
+#! Project one target region to its distinct source positions. A region
+#! with zero matches returns `Ok(Nil)`. The caller decides how to handle
+#! several matches.
+export define region_matches(link : TokenAlignment, space : TokenSpace, index : Int) : D.Result[AlignmentProblem, D.List[Int]] !{} =
+    case link
+        ResolvedTokenAlignment(uri, _, target, _, backward) =>
+            checked_matches(uri, target, space, backward, index)
+
+# This reads the private attachment produced by the Layers data reader.
+# Its reserved root cannot occur among validated record AT-URIs.
+define open_alignment(pin : String, uri : String, value : Value) : D.Result[AlignmentProblem, TokenAlignment] !{} =
+    case value
+        Null =>
+            return D.Err(MissingAlignmentEndpoints(uri))
+        Text(problem) =>
+            return D.Err(InvalidAlignment(uri, problem))
+        Array(parts) =>
+            unresolved_alignment(uri, parts)
+        Fields(parts) =>
+            let source <- alignment_space(pin, parts, "source")
+            let target <- alignment_space(pin, parts, "target")
+            let forward <- lookup(parts, "forward")
+            let backward <- lookup(parts, "backward")
+            case (source, target, forward, backward)
+                (D.Some(a), D.Some(b), D.Some(Fields(f)), D.Some(Fields(r))) =>
+                    return D.Ok(ResolvedTokenAlignment(uri, a, b, f, r))
+                _ =>
+                    return D.Err(InvalidAlignment(uri, "invalid checked alignment attachment"))
+        _ =>
+            return D.Err(InvalidAlignment(uri, "invalid checked alignment attachment"))
+
+define alignment_space(pin : String, parts : FieldsByName, key : String) : D.Option[TokenSpace] !{} =
+    let value <- lookup(parts, key)
+    case value
+        D.Some(Array(space)) =>
+            let record_id <- element_at(space, 0)
+            let tokenization <- element_at(space, 1)
+            let expression <- element_at(space, 2)
+            let size <- element_at(space, 3)
+            case (record_id, tokenization, expression, size)
+                (D.Some(Text(r)), D.Some(Text(t)), D.Some(Text(e)), D.Some(Integer(n))) =>
+                    return D.Some({snapshot = pin, record_id = r, tokenization = t, expression = e, size = n})
+                _ =>
+                    return D.None
+        _ =>
+            return D.None
+
+define unresolved_alignment(uri : String, parts : Elements) : D.Result[AlignmentProblem, TokenAlignment] !{} =
+    let record_id <- array_text(parts, 0)
+    let object_id <- array_text(parts, 1)
+    let knowledge <- element_at(parts, 2)
+    case knowledge
+        D.Some(Array(ref)) =>
+            let source <- array_text(ref, 0)
+            let identifier <- array_text(ref, 1)
+            case (source, identifier)
+                (D.Some(s), D.Some(i)) =>
+                    return D.Err(UnresolvedAlignmentEndpoint(uri, record_id, object_id, D.Some((s, i))))
+                _ =>
+                    return D.Err(InvalidAlignment(uri, "invalid checked alignment attachment"))
+        _ =>
+            return D.Err(UnresolvedAlignmentEndpoint(uri, record_id, object_id, D.None))
+
+define array_text(parts : Elements, index : Int) : D.Option[String] !{} =
+    let part <- element_at(parts, index)
+    case part
+        D.Some(Text(value)) =>
+            return D.Some(value)
+        _ =>
+            return D.None
+
+define checked_matches(uri : String, expected : TokenSpace, actual : TokenSpace, relation : FieldsByName, index : Int) : D.Result[AlignmentProblem, D.List[Int]] !{} =
+    let empty : D.List[Int] = D.Nil
+    if actual.snapshot != expected.snapshot || actual.record_id != expected.record_id || actual.tokenization != expected.tokenization then
+        return D.Err(WrongTokenSpace(uri, expected, actual))
+    else
+        if index < 0 || index >= expected.size then
+            return D.Err(InvalidTokenIndex(uri, expected, index))
+        else
+            let key <- D.show_int(index)
+            let matches <- lookup(relation, key)
+            case matches
+                D.None =>
+                    return D.Ok(empty)
+                D.Some(Array(elements)) =>
+                    match_indices(uri, elements, empty)
+                _ =>
+                    return D.Err(InvalidAlignment(uri, "invalid checked match indices"))
+
+define match_indices(uri : String, elements : Elements, tail : D.List[Int]) : D.Result[AlignmentProblem, D.List[Int]] !{} =
+    case elements
+        ElementsEmpty =>
+            return D.Ok(tail)
+        ElementsOne(Integer(index)) =>
+            return D.Ok(D.Cons(index, tail))
+        ElementsOne(_) =>
+            return D.Err(InvalidAlignment(uri, "invalid checked match index"))
+        ElementsSplit(_, left, right) =>
+            let suffix <- match_indices(uri, right, tail)
+            case suffix
+                D.Ok(indices) =>
+                    match_indices(uri, left, indices)
+                D.Err(problem) =>
+                    return D.Err(problem)
 
 define lookup(entries : FieldsByName, key : String) : D.Option[Value] !{} =
     case entries

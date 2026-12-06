@@ -119,6 +119,38 @@ where it provides the data for a `DatasetSchema`. Both callers run the same
 checked computation and use its record and alignment selections.
 [Layers snapshots in Python](../../guides/analysis-data-and-formulas.md#layers-snapshots-quiversdata)
 
+On a pinned snapshot, `std.layers.token_alignment` resolves a token
+alignment by its AT-URI. `alignment_source` and `alignment_target` give
+the checked tokenization spaces. `token_matches` maps a source index to
+target indices, and `region_matches` maps a target index to source indices.
+Both return distinct indices in the order they first occur in the alignment.
+An unaligned index returns an empty list. An unresolved endpoint, a
+mismatched space, or an invalid index is an error value. The snapshot
+and tokenization identities must match even when their extents agree.
+
+<!-- compile: qiec -->
+```qvr
+import std.data as D
+import std.layers as L
+
+define parser_tokens(
+    corpus : L.Snapshot,
+    alignment : String,
+    presentation : L.TokenSpace,
+    region : Int,
+) : D.Result[L.AlignmentProblem, D.List[Int]] !{} =
+    let linked <- L.token_alignment(corpus, alignment)
+    case linked
+        D.Err(problem) =>
+            return D.Err(problem)
+        D.Ok(link) =>
+            L.region_matches(link, presentation, region)
+```
+
+In the [reading-time example](../../guides/analysis-data-and-formulas.md#check-a-reading-time-projection),
+the projection requires one parser token for each selected presentation
+region and computes Tenure at that token.
+
 ## Let bindings
 
 An experiment's `let` bindings can read its `data`, `fix`, and `sweep` inputs and

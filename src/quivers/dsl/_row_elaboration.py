@@ -2613,6 +2613,11 @@ class _RowElaboration:
             is embedded into it.
         """
         static_bindings = self._with_instance(static_bindings)
+        arrow = self._arrow_operation(authored, context)
+        if arrow is not None:
+            return self._lower_arrow_operation(
+                authored, arrow, scope, context, static_bindings, path
+            )
         lowered = self._lower_row_value(
             authored, scope, context, static_bindings, path, expected
         )

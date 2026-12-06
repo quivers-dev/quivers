@@ -304,6 +304,8 @@ NODE_PATTERNS = """\
 (expr_ident (identifier) @variable)
 (let_var    (identifier) @variable)
 (let_call   func: (identifier) @function.builtin)
+(let_postfix member: (identifier) @property)
+(let_postfix member: (identifier) @function.method "(")
 (let_named_argument name: (identifier) @variable.parameter)
 (let_bool)  @boolean
 (let_unit)  @constant.builtin

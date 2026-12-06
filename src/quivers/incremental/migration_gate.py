@@ -38,6 +38,7 @@ from quivers.qiec.content_hash import ContentHashError, module_hashes
 CORPUS_ROOTS: tuple[str, ...] = (
     "docs/examples/source",
     "docs/examples/qiec",
+    "docs/guides/source",
     "docs/tutorials/qvr/source",
     "tests/benchmarks/models",
     "tests/transpile/fixtures",

@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from decimal import Decimal
 import json
 from math import isfinite
 from typing import TYPE_CHECKING, cast
 
+from quivers.experiments._layers_views import (
+    LayersSnapshotError,
+    TokenCoordinate,
+    TokenizationView,
+    UnresolvedLayersReference,
+)
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.module import QiecModule
 from quivers.qiec.names import module_qualified
@@ -25,6 +32,7 @@ if TYPE_CHECKING:
 
 _LAYERS = "std.layers"
 _DATA = "std.data"
+_ALIGNMENT_ATTACHMENT = "$quivers.checked-alignments"
 _NUMBERS = NumberDomain()
 
 
@@ -157,6 +165,51 @@ type _WireValue = (
 )
 
 
+def _space_value(view: TokenizationView) -> list[_WireValue]:
+    space = view.space
+    return [space.record, space.tokenization, view.expression, len(view.source.tokens)]
+
+
+def _match_values(
+    relation: Mapping[int, tuple[TokenCoordinate, ...]],
+) -> dict[str, _WireValue]:
+    return {
+        str(position): [match.index for match in matches]
+        for position, matches in relation.items()
+        if matches
+    }
+
+
+def _alignment_values(snapshot: LayersSnapshot) -> dict[str, _WireValue]:
+    from lairs.records import alignment
+
+    index: dict[str, _WireValue] = {}
+    for uri, record in snapshot.records.items():
+        if not isinstance(record, alignment.Alignment):
+            continue
+        try:
+            link = snapshot.token_alignment(uri)
+        except LayersSnapshotError as error:
+            index[uri] = str(error)
+            continue
+        if link is None:
+            index[uri] = None
+        elif isinstance(link, UnresolvedLayersReference):
+            index[uri] = [
+                link.record,
+                link.object_id,
+                list(link.knowledge_base) if link.knowledge_base else None,
+            ]
+        else:
+            index[uri] = {
+                "source": _space_value(link.source),
+                "target": _space_value(link.target),
+                "forward": _match_values(link._forward),
+                "backward": _match_values(link._backward),
+            }
+    return index
+
+
 def decode_layers(data: bytes, digest: str, module: QiecModule) -> RuntimeConstructor:
     """Validate the pinned bytes with Lairs before exposing the original records."""
     from quivers.experiments.layers import LayersSnapshot
@@ -178,6 +231,20 @@ def checked_snapshot_value(
         if snapshot.revision is None
         else values.build(_DATA, "Some", values.option, snapshot.revision)
     )
+    fields = values.entries(records)
+    # A precompiled module can still contain the released raw-only accessor.
+    # For current modules, the validated AT-URI keys leave this root reserved.
+    family_name = module_qualified(_LAYERS, "TokenAlignment")
+    if any(family.name == family_name for family in module.families):
+        fields = values.build(
+            _LAYERS,
+            "FieldEntry",
+            values.fields,
+            _ALIGNMENT_ATTACHMENT,
+            values.convert(_alignment_values(snapshot)),
+            values.build(_LAYERS, "FieldsEmpty", values.fields),
+            fields,
+        )
     return values.build(
         _LAYERS,
         "BoundSnapshot",
@@ -185,5 +252,5 @@ def checked_snapshot_value(
         snapshot.digest,
         snapshot.schema,
         revision,
-        values.entries(records),
+        fields,
     )

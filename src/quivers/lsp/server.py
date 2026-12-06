@@ -1847,8 +1847,9 @@ def _find_references(
                 source_text[idx + len(name)].isalnum()
                 or source_text[idx + len(name)] == "_"
             )
-            # An option key or a binding's label names nothing in scope.
-            is_label = _byte_offset(doc.source, lineno, idx) in labels
+            is_label = _byte_offset(
+                doc.source, lineno, idx
+            ) in labels or doc.is_member_at(lineno, idx)
             resolved = (
                 doc.find_decl(name, line=lineno, col=idx)
                 if left_ok and right_ok and not is_label

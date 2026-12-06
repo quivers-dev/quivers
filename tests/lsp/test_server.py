@@ -766,6 +766,52 @@ export fitted
     assert _doc(source=formatted).diagnostics == []
 
 
+def test_local_arrow_operations_format_and_keep_member_names_out_of_renames() -> None:
+    from quivers.lsp.server import _find_references
+
+    source = """composition real [level=algebra]
+object Feedback : FinSet 2
+object A : FinSet 2
+object B : FinSet 3
+object Input : FinSet 1
+object Value : Real 1
+
+program arrows(loop : Mor[Feedback, Feedback], edge : Mor[A, B]) : Input -> Value
+    let dagger = 1.0
+    let trace = 2.0
+    let reversed = (loop@edge).trace(Feedback).dagger
+    let forward = reversed.dagger
+    let joined = fan(forward, edge)
+    let result = dagger + trace
+    return result
+
+export arrows
+"""
+    doc = _doc(source=source)
+    assert doc.diagnostics == []
+    edits = _format_document(doc)
+    assert edits is not None
+    formatted = edits[0].new_text
+    assert "(loop @ edge).trace(Feedback).dagger" in formatted
+    assert _doc(source=formatted).diagnostics == []
+
+    for name in ("dagger", "trace"):
+        line, begin = _find(source, f"let {name}")
+        locations = _find_references(doc, name, line=line, col=begin + 4)
+        assert [location.range.start.line for location in locations] == [
+            line,
+            _find(source, "dagger + trace")[0],
+        ]
+        line, begin = _find(source, f".{name}")
+        assert doc.name_at_position(line, begin + 2) is None
+
+    line, begin = _find(source, "object Feedback")
+    feedback_refs = _find_references(doc, "Feedback", line=line, col=begin + 7)
+    assert _find(source, ".trace(Feedback)")[0] in {
+        location.range.start.line for location in feedback_refs
+    }
+
+
 def test_a_malformed_scan_option_is_a_located_diagnostic() -> None:
     doc = _doc(source="define s = scan(c, outputs=every)\n")
     (diagnostic,) = doc.diagnostics

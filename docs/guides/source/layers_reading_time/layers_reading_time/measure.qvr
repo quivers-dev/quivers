@@ -1,0 +1,72 @@
+import std.data
+open std.data
+import layers_reading_time.study as Study
+import layers_reading_time.visits as V
+
+define as_tree(item : Study.MG.Item) : Option[V.Tree] !{} =
+    case item
+        Study.MG.word(position) =>
+            return Some(V.Leaf(position, 4, true))
+        Study.MG.silent(position, slot) =>
+            return Some(V.Leaf(position, slot, false))
+        Study.MG.unary(body) =>
+            let child <- as_tree(body)
+            case child
+                Some(value) =>
+                    return Some(V.Unary(value))
+                None =>
+                    return None
+        Study.MG.branch(left, right) =>
+            let a <- as_tree(left)
+            let b <- as_tree(right)
+            case a
+                Some(l) =>
+                    case b
+                        Some(r) =>
+                            return Some(V.Binary(l, r))
+                        None =>
+                            return None
+                None =>
+                    return None
+        _ =>
+            return None
+
+export define from_answer(item : Study.MG.Item) : Option[List[V.WordTenure]] !{} =
+    case item
+        Study.MG.answer(_, _, proof) =>
+            let candidate <- as_tree(proof)
+            case candidate
+                Some(tree) =>
+                    let measured <- V.tenure(tree)
+                    return Some(measured)
+                None =>
+                    return None
+        _ =>
+            return None
+
+define position_axioms(i : Int, stop : Int) : Study.MG.WeightedItems !{} =
+    let boundary = Study.MG.boundary(i, Study.MG.coordinate(i))
+    let slots = Study.MG.slots(i, i, Study.MG.silent(i, 0), Study.MG.silent(i, 1), Study.MG.silent(i, 2), Study.MG.silent(i, 3))
+    if i == stop then
+        let query = Study.MG.query_span(0, stop)
+        return Study.MG.weighted_cons(boundary, true, Study.MG.weighted_cons(slots, true, Study.MG.weighted_cons(query, true, Study.MG.weighted_nil)))
+    else
+        let rest <- position_axioms(i + 1, stop)
+        let spoken = Study.MG.at(i, i + 1, Study.MG.word(i))
+        return Study.MG.weighted_cons(spoken, true, Study.MG.weighted_cons(boundary, true, Study.MG.weighted_cons(slots, true, rest)))
+
+export define read_tenure(words : String[Fin 14]) : Option[List[V.WordTenure]] !{} =
+    let facts <- position_axioms(0, 14)
+    let rows <- Study.MG.goals(words, facts)
+    case rows
+        Study.MG.weighted_cons(goal, positive, tail) =>
+            case tail
+                Study.MG.weighted_nil =>
+                    if positive then
+                        from_answer(goal)
+                    else
+                        return None
+                _ =>
+                    return None
+        _ =>
+            return None

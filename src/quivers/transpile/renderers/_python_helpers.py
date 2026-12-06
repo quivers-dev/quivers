@@ -880,6 +880,27 @@ def render_let_expr_python(
         )
         return u
     if isinstance(expr, LetExprCall):
+        if (
+            ctx.target == "pyro"
+            and expr.func in {"min", "max"}
+            and len(expr.args) == 2
+            and isinstance(expr.args[1], LetExprLiteral)
+        ):
+            # A scalar clamp compares in the operand's dtype and gives it
+            # the full gradient at equality, as checked min and max do.
+            # Constructing the bound as a separate tensor would round it
+            # through the default dtype before the comparison.
+            value = render_let_expr_python(ctx, expr.args[0])
+            bound = render_let_expr_python(ctx, expr.args[1])
+            tensor = call(
+                ctx, attribute(ctx, ("torch", "as_tensor")), positional=(value,)
+            )
+            return call(
+                ctx,
+                attribute(ctx, ("torch", "clamp")),
+                positional=(tensor,),
+                keyword=(("max" if expr.func == "min" else "min", bound),),
+            )
         if expr.func == "real" and len(expr.args) == 1 and ctx.target == "edward2":
             return call(
                 ctx,

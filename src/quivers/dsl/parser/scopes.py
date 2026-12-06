@@ -219,6 +219,7 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("constructor_kwarg", "key"),
         ("named_draw_arg", "parameter"),
         ("let_named_argument", "name"),
+        ("let_postfix", "member"),
         # A reduction's operator names the reduction, not anything in scope.
         ("let_reduction", "operator"),
         ("return_label_entry", "label"),
