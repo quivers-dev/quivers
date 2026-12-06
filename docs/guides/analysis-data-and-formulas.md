@@ -139,6 +139,30 @@ A QVR `Option` column can represent a missing value independently of an
 observed zero. `projected.provenance` identifies the snapshot, the checked
 computation and its inputs, and the row schema. [Layers projection API](../api/data/schema.md#layers-projections)
 
+### Check a reading-time projection
+
+The [reading-time example](../examples/source/layers_reading_time/layers_reading_time.qvr)
+uses a pinned snapshot with two synthetic responses. Its projection
+aligns the presented region to a parser token, parses the canonical
+sentence, and computes Tenure from the Minimalist Grammar derivation.
+The subject and object relatives give Tenure values of 1 and 8 at
+*followed*. The measured times are 385 and 412 milliseconds.
+
+Both the QVR fit and the [Python check](../examples/source/layers_reading_time/check.py)
+call `project_rows`. The Python check passes the projected rows through
+`DatasetSchema` and compares the encoded Tenure and response tensors with
+those prepared by the locked QVR experiment. The check then fits the
+regression with and without Tenure. Run these commands from the repository
+root to compare the posterior draws.
+
+```sh
+qvr experiment run docs/examples/source/layers_reading_time/layers_reading_time.qvr:reading_time --locked --json > reading-time-fit.json
+python docs/examples/source/layers_reading_time/check.py --compare reading-time-fit.json
+```
+
+Pass `--inspect-only` to check the inputs and token coordinates without
+running the fits.
+
 ## Formulas: `quivers.formulas`
 
 For penalized `s(x, bs='ps')` bases, see

@@ -1,0 +1,276 @@
+import std.semiring
+
+index Selector = Right | Left
+
+object Token : FinSet 256
+
+deduction signature MinimalistChart
+    atoms span, at, boundary, slots, expr, node, query_span, answer
+    atoms Sel, Right, Left, Cat, Pos, Neg, End, Case, Wh, S
+    atoms Store, Vacant, Chain, NoMover, NewMover
+    atoms adjacent, merging, ordered_merge, union_wh, insert_mover
+    atoms mover_start, movable, checking, ready, deferred
+    atoms branch, unary, word_form
+    constructor word : Int -> Item
+    constructor silent : Int * Int -> Item
+    constructor coordinate : Int -> Item
+
+    # Each expression carries one Store(case slot, wh slot). The expression
+    # has a head span. The Chain in a nonempty slot has its own boundaries.
+    rule scan : span(I,J,F), at(I,J,P) |- expr(I,J,F,Store(Vacant,Vacant),P)
+    rule finish : expr(I,J,Cat(S,End),Store(Vacant,Vacant),P) |- node(I,J,Cat(S,End),P)
+
+    # The query selects a completed sentence at the requested boundaries.
+    rule complete_parse : query_span(I,J), node(I,J,Cat(S,End),P) |- answer(I,J,P)
+
+    # Merge of two adjacent heads. The order of the children is their base
+    # order, so selection on the left and on the right stay distinct here.
+    rule merge_right : expr(I,K,Sel(Right,C,F),M,H), expr(K,J,Cat(C,End),N,A) |- adjacent(I,J,F,M,N,branch(H,A))
+    rule merge_left : expr(K,J,Sel(Left,C,F),M,H), expr(I,K,Cat(C,End),N,A) |- adjacent(I,J,F,M,N,branch(A,H))
+    rule merge_adjacent : adjacent(I,J,F,M,N,P) |- merging(I,J,F,M,N,NoMover,P)
+
+    # Convert a movable argument's endpoints to coordinates once. NewMover
+    # records the chain and the next licensee, which names its store slot.
+    rule locate_start : expr(A,B,Cat(C,Neg(F,T)),M,P), boundary(A,X) |- mover_start(B,C,F,T,M,P,X)
+    rule locate_stop : mover_start(B,C,F,T,M,P,X), boundary(B,Y) |- movable(C,M,NewMover(F,Chain(X,Y,Neg(F,T))),P)
+
+    rule merge_mover[d : Selector] : expr(I,J,Sel(d,C,F),M,H), movable(C,N,X,A) |- ordered_merge(I,J,F,M,N,X,d,H,A)
+    rules merge_mover[d in Selector]
+    rule order_mover_right : ordered_merge(I,J,F,M,N,X,Right,H,A) |- merging(I,J,F,M,N,X,branch(H,A))
+    rule order_mover_left : ordered_merge(I,J,F,M,N,X,Left,H,A) |- merging(I,J,F,M,N,X,branch(A,H))
+
+    # Disjoint union of inherited movers, one feature slot at a time.
+    # Each existing chain must have sole use of its slot.
+    rule union_case_left : merging(I, J, Rest, Store(Cs, WL), Store(Vacant, WR), Mover, Proof) |- union_wh(I, J, Rest, Cs, WL, WR, Mover, Proof)
+    rule union_case_right : merging(I, J, Rest, Store(Vacant, WL), Store(Chain(A, B, Features), WR), Mover, Proof) |- union_wh(I, J, Rest, Chain(A, B, Features), WL, WR, Mover, Proof)
+    rule union_wh_left : union_wh(I, J, Rest, Cs, WhSlot, Vacant, Mover, Proof) |- insert_mover(I, J, Rest, Store(Cs, WhSlot), Mover, Proof)
+    rule union_wh_right : union_wh(I, J, Rest, Cs, Vacant, Chain(A, B, Features), Mover, Proof) |- insert_mover(I, J, Rest, Store(Cs, Chain(A, B, Features)), Mover, Proof)
+
+    # Merge and intermediate Move use the same insertion rules.
+    rule insert_none : insert_mover(I, J, Rest, Movers, NoMover, Proof) |- expr(I, J, Rest, Movers, Proof)
+    rule insert_case : insert_mover(I,J,F,Store(Vacant,W),NewMover(Case,X),P) |- expr(I,J,F,Store(X,W),P)
+    rule insert_wh : insert_mover(I,J,F,Store(C,Vacant),NewMover(Wh,X),P) |- expr(I,J,F,Store(C,X),P)
+
+    # Both slots feed the same feature check. Only a matching chain can
+    # reach ready, which adds one unary node for the Move step.
+    rule take_case : expr(I,J,Pos(Case,R),Store(X,W),P) |- checking(I,J,R,Case,X,Store(Vacant,W),P)
+    rule take_wh : expr(I,J,Pos(Wh,R),Store(C,X),P) |- checking(I,J,R,Wh,X,Store(C,Vacant),P)
+    rule check_mover : checking(I,J,R,F,Chain(A,B,Neg(F,T)),M,P) |- ready(I,J,R,A,B,T,M,unary(P))
+    rule move_final : ready(I,J,R,A,B,End,M,P), boundary(K,A), boundary(I,B) |- expr(K,J,R,M,P)
+    rule defer_mover : ready(I,J,R,A,B,Neg(F,T),M,P) |- deferred(I,J,R,M,F,Chain(A,B,Neg(F,T)),P)
+    rule move_intermediate : deferred(I,J,R,M,F,X,P) |- insert_mover(I,J,R,M,NewMover(F,X),P)
+
+deduction MG[Weight = std.semiring.Boolean] : Token -> Token [start=answer, depth=32]
+    extends MinimalistChart
+    atoms NP, BareN, NRel, DP, Subj
+    atoms PPn, PPv, PPr, PredMain, PredRel, VMain, VRel, TMain, TRel
+    atoms NameLast, Possessor, PossessorDP, Possessed, Adv
+    atoms head_features, main_c, main_t, main_v, rel_c, rel_t, rel_v, poss_d
+
+    # Use the first boundary to seed the feature sequences once per chart.
+    rule features_main_c : boundary(0,X) |- head_features(main_c,Sel(Right,TMain,Cat(S,End)))
+    rule features_main_t : boundary(0,X) |- head_features(main_t,Sel(Right,VMain,Pos(Case,Cat(TMain,End))))
+    rule features_main_v : boundary(0,X) |- head_features(main_v,Sel(Right,PredMain,Sel(Left,Subj,Cat(VMain,End))))
+    rule features_rel_c : boundary(0,X) |- head_features(rel_c,Sel(Right,TRel,Pos(Wh,Sel(Left,NP,Cat(NRel,End)))))
+    rule features_rel_t : boundary(0,X) |- head_features(rel_t,Sel(Right,VRel,Pos(Case,Cat(TRel,End))))
+    rule features_rel_v : boundary(0,X) |- head_features(rel_v,Sel(Right,PredRel,Sel(Left,Subj,Cat(VRel,End))))
+    rule features_poss_d : boundary(0,X) |- head_features(poss_d,Sel(Right,Possessed,Sel(Left,PossessorDP,Cat(DP,End))))
+
+    rule null_c_main : slots(I,I,C,T,V,D), head_features(main_c,F) |- expr(I,I,F,Store(Vacant,Vacant),C)
+    rule null_t_main : slots(I,I,C,T,V,D), head_features(main_t,F) |- expr(I,I,F,Store(Vacant,Vacant),T)
+    rule null_v_main : slots(I,I,C,T,V,D), head_features(main_v,F) |- expr(I,I,F,Store(Vacant,Vacant),V)
+    rule null_c_rel : slots(I,I,C,T,V,D), head_features(rel_c,F) |- expr(I,I,F,Store(Vacant,Vacant),C)
+    rule null_t_rel : slots(I,I,C,T,V,D), head_features(rel_t,F) |- expr(I,I,F,Store(Vacant,Vacant),T)
+    rule null_v_rel : slots(I,I,C,T,V,D), head_features(rel_v,F) |- expr(I,I,F,Store(Vacant,Vacant),V)
+    rule null_d_possessive : slots(I,I,C,T,V,D), head_features(poss_d,F) |- expr(I,I,F,Store(Vacant,Vacant),D)
+
+    # These finite category sets expand to ordinary lexical entries.
+    categories NounFeatures = Cat(BareN, End), Cat(NP, End), Sel(Right, PPn, Cat(NP, End))
+    categories DeterminerFeatures = Sel(Right, NP, Cat(DP, End)), Sel(Right, NP, Cat(Subj, Neg(Case, End))), Sel(Right, NRel, Cat(DP, End)), Sel(Right, NRel, Cat(Subj, Neg(Case, End)))
+
+    lexicon
+        "a" : ∀ F in DeterminerFeatures. F = word_form
+        "about" : Sel(Right, DP, Cat(PPv, End)) = word_form
+        "accounting" : Cat(DP, End) = word_form
+        "across" : Sel(Right, DP, Cat(PPv, End)) = word_form
+        "addressed" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "admired" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "agency" : ∀ F in NounFeatures. F = word_form
+        "an" : ∀ F in DeterminerFeatures. F = word_form
+        "annual" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "approached" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "attacked" : Sel(Right, DP, Sel(Right, PPv, Cat(PredMain, End))) = word_form
+        "attorneys" : ∀ F in NounFeatures. F = word_form
+        "audience" : ∀ F in NounFeatures. F = word_form
+        "bars" : ∀ F in NounFeatures. F = word_form
+        "basic" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "beach" : ∀ F in NounFeatures. F = word_form
+        "big" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "blocked" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "boss" : ∀ F in NounFeatures. F = word_form
+        "bothered" : Sel(Right, DP, Sel(Right, PPv, Cat(PredMain, End))) = word_form
+        "box" : ∀ F in NounFeatures. F = word_form
+        "bus" : ∀ F in NounFeatures. F = word_form
+        "bus" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "cage" : ∀ F in NounFeatures. F = word_form
+        "called" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "cameraman" : ∀ F in NounFeatures. F = word_form
+        "chairman" : ∀ F in NounFeatures. F = word_form
+        "changed" : Sel(Right, DP, Cat(PredMain, End)) = word_form
+        "charged" : Sel(Right, DP, Cat(PredMain, End)) = word_form
+        "chef" : ∀ F in NounFeatures. F = word_form
+        "chickens" : ∀ F in NounFeatures. F = word_form
+        "children" : ∀ F in NounFeatures. F = word_form
+        "class" : ∀ F in NounFeatures. F = word_form
+        "climbed" : Sel(Right, DP, Cat(PredMain, End)) = word_form
+        "coach" : ∀ F in NounFeatures. F = word_form
+        "considered" : Sel(Right, DP, Cat(PredMain, End)) = word_form
+        "coop" : ∀ F in NounFeatures. F = word_form
+        "counter" : ∀ F in NounFeatures. F = word_form
+        "couple" : ∀ F in NounFeatures. F = word_form
+        "created" : Sel(Right, DP, Cat(PredMain, End)) = word_form
+        "crew" : ∀ F in NounFeatures. F = word_form
+        "critical" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "customers" : ∀ F in NounFeatures. F = word_form
+        "dancer" : ∀ F in NounFeatures. F = word_form
+        "defeated" : Sel(Right, DP, Cat(PredMain, End)) = word_form
+        "defense" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "delayed" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "directly" : Cat(Adv, End) = word_form
+        "disliked" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "distracted" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "driver" : ∀ F in NounFeatures. F = word_form
+        "economists" : ∀ F in NounFeatures. F = word_form
+        "employees" : ∀ F in NounFeatures. F = word_form
+        "entertained" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "facts" : ∀ F in NounFeatures. F = word_form
+        "farmer" : ∀ F in NounFeatures. F = word_form
+        "father" : ∀ F in NounFeatures. F = word_form
+        "field" : ∀ F in NounFeatures. F = word_form
+        "fields" : ∀ F in NounFeatures. F = word_form
+        "fireman" : ∀ F in NounFeatures. F = word_form
+        "firemen" : ∀ F in NounFeatures. F = word_form
+        "flour" : ∀ F in NounFeatures. F = word_form
+        "followed" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "for" : Sel(Right, DP, Cat(PPn, End)) = word_form
+        "for" : Sel(Right, DP, Cat(PPv, End)) = word_form
+        "from" : Sel(Right, DP, Cat(PPn, End)) = word_form
+        "girl" : ∀ F in NounFeatures. F = word_form
+        "good" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "greatest" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "ground" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "helped" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "high-powered" : Sel(Right, BareN, Cat(DP, End)) = word_form
+        "him" : Cat(DP, End) = word_form
+        "hired" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "his" : ∀ F in DeterminerFeatures. F = word_form
+        "horse's" : Cat(Possessor, End) = word_form
+        "hoses" : ∀ F in NounFeatures. F = word_form
+        "hotel" : ∀ F in NounFeatures. F = word_form
+        "house" : ∀ F in NounFeatures. F = word_form
+        "hurried" : Sel(Right, PPv, Cat(PredMain, End)) = word_form
+        "ignored" : Sel(Right, DP, Cat(PredMain, End)) = word_form
+        "in" : Sel(Right, DP, Cat(PPv, End)) = word_form
+        "inconvenient" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "industry" : ∀ F in NounFeatures. F = word_form
+        "introduced" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "investigator" : ∀ F in NounFeatures. F = word_form
+        "jockey" : ∀ F in NounFeatures. F = word_form
+        "judge" : ∀ F in NounFeatures. F = word_form
+        "kids" : ∀ F in NounFeatures. F = word_form
+        "legs" : ∀ F in NounFeatures. F = word_form
+        "lifted" : Sel(Right, DP, Cat(PredMain, End)) = word_form
+        "location" : ∀ F in NounFeatures. F = word_form
+        "long" : Sel(Right, BareN, Cat(DP, End)) = word_form
+        "long" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "loved" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "manager" : ∀ F in NounFeatures. F = word_form
+        "mathematician" : ∀ F in NounFeatures. F = word_form
+        "monkeys" : ∀ F in NounFeatures. F = word_form
+        "movie" : ∀ F in NounFeatures. F = word_form
+        "movie" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "ms." : Sel(Right, NameLast, Cat(DP, End)) = word_form
+        "ms." : Sel(Right, NameLast, Sel(Right, PPn, Cat(DP, End))) = word_form
+        "natives" : ∀ F in NounFeatures. F = word_form
+        "neighbor" : ∀ F in NounFeatures. F = word_form
+        "noticed" : Sel(Right, DP, Cat(PredMain, End)) = word_form
+        "noticed" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "observed" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "of" : Sel(Right, DP, Cat(PPn, End)) = word_form
+        "old" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "on" : Sel(Right, DP, Cat(PPr, End)) = word_form
+        "on" : Sel(Right, DP, Cat(PPv, End)) = word_form
+        "onto" : Sel(Right, DP, Cat(PPv, End)) = word_form
+        "open" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "organizers" : ∀ F in NounFeatures. F = word_form
+        "parents" : ∀ F in NounFeatures. F = word_form
+        "part" : ∀ F in NounFeatures. F = word_form
+        "path" : ∀ F in NounFeatures. F = word_form
+        "phoned" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "piled" : Sel(Right, DP, Sel(Right, PPv, Cat(PredMain, End))) = word_form
+        "pilot" : ∀ F in NounFeatures. F = word_form
+        "poured" : Sel(Right, DP, Sel(Right, PPv, Cat(PredMain, End))) = word_form
+        "predicted" : Sel(Right, DP, Cat(PredMain, End)) = word_form
+        "principles" : ∀ F in NounFeatures. F = word_form
+        "prize" : ∀ F in NounFeatures. F = word_form
+        "problem" : ∀ F in NounFeatures. F = word_form
+        "proposed" : Sel(Right, DP, Cat(PredMain, End)) = word_form
+        "purchased" : Sel(Right, DP, Cat(PredMain, End)) = word_form
+        "quad" : ∀ F in NounFeatures. F = word_form
+        "rancher" : ∀ F in NounFeatures. F = word_form
+        "reading" : ∀ F in NounFeatures. F = word_form
+        "remained" : Sel(Right, PPv, Sel(Right, PPv, Cat(PredMain, End))) = word_form
+        "remembered" : Sel(Right, DP, Cat(PredMain, End)) = word_form
+        "residents" : ∀ F in NounFeatures. F = word_form
+        "rested" : Sel(Right, PPr, Cat(PredRel, End)) = word_form
+        "reynolds" : Cat(NameLast, End) = word_form
+        "rival" : ∀ F in NounFeatures. F = word_form
+        "rock" : ∀ F in NounFeatures. F = word_form
+        "rows" : ∀ F in NounFeatures. F = word_form
+        "rubbed" : Sel(Right, DP, Cat(PredMain, End)) = word_form
+        "runway" : ∀ F in NounFeatures. F = word_form
+        "screwed" : Sel(Right, Adv, Sel(Right, PPv, Cat(PredMain, End))) = word_form
+        "seeds" : ∀ F in NounFeatures. F = word_form
+        "skimmed" : Sel(Right, DP, Cat(PredMain, End)) = word_form
+        "skin" : ∀ F in NounFeatures. F = word_form
+        "skin" : Cat(Possessed, End) = word_form
+        "soldiers" : ∀ F in NounFeatures. F = word_form
+        "solution" : ∀ F in NounFeatures. F = word_form
+        "some" : ∀ F in DeterminerFeatures. F = word_form
+        "speaker" : ∀ F in NounFeatures. F = word_form
+        "star" : ∀ F in NounFeatures. F = word_form
+        "story" : ∀ F in NounFeatures. F = word_form
+        "student" : ∀ F in NounFeatures. F = word_form
+        "table" : ∀ F in NounFeatures. F = word_form
+        "table" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "teacher" : ∀ F in NounFeatures. F = word_form
+        "that" : Cat(DP, Neg(Wh, End)) = word_form
+        "that" : Cat(Subj, Neg(Case, Neg(Wh, End))) = word_form
+        "the" : ∀ F in DeterminerFeatures. F = word_form
+        "the" : Sel(Right, Possessor, Cat(PossessorDP, End)) = word_form
+        "their" : ∀ F in DeterminerFeatures. F = word_form
+        "time" : ∀ F in NounFeatures. F = word_form
+        "to" : Sel(Right, DP, Cat(PPn, End)) = word_form
+        "to" : Sel(Right, DP, Cat(PPv, End)) = word_form
+        "top" : ∀ F in NounFeatures. F = word_form
+        "trainer" : ∀ F in NounFeatures. F = word_form
+        "trip" : ∀ F in NounFeatures. F = word_form
+        "very" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "veteran" : ∀ F in NounFeatures. F = word_form
+        "victorian" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "visited" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "visitor" : ∀ F in NounFeatures. F = word_form
+        "walked" : Sel(Right, PPv, Cat(PredMain, End)) = word_form
+        "watched" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "week" : ∀ F in NounFeatures. F = word_form
+        "wellknown" : Sel(Right, NP, Cat(NP, End)) = word_form
+        "who" : Cat(DP, Neg(Wh, End)) = word_form
+        "who" : Cat(Subj, Neg(Case, Neg(Wh, End))) = word_form
+        "with" : Sel(Right, DP, Cat(PPv, End)) = word_form
+        "witnesses" : ∀ F in NounFeatures. F = word_form
+        "woke" : Sel(Right, DP, Cat(PredRel, End)) = word_form
+        "wondered" : Sel(Right, PPv, Cat(PredMain, End)) = word_form
+        "year" : ∀ F in NounFeatures. F = word_form
+        "zookeepers" : ∀ F in NounFeatures. F = word_form
+
+export MG

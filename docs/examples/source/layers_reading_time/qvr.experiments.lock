@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "inputs": [
+    {
+      "module": "layers_reading_time.qvr",
+      "experiment": "inspect_inputs",
+      "role": "data",
+      "name": "snapshot",
+      "path": "trials.layers.json",
+      "reader": ".layers.json",
+      "pin": {
+        "algorithm": "blake3",
+        "digest": "7cf623568c1b77906388f9996226b11b7ec075b817bea98d6863723ba1fad6d7"
+      }
+    },
+    {
+      "module": "layers_reading_time.qvr",
+      "experiment": "inspect_rows",
+      "role": "data",
+      "name": "snapshot",
+      "path": "trials.layers.json",
+      "reader": ".layers.json",
+      "pin": {
+        "algorithm": "blake3",
+        "digest": "7cf623568c1b77906388f9996226b11b7ec075b817bea98d6863723ba1fad6d7"
+      }
+    },
+    {
+      "module": "layers_reading_time.qvr",
+      "experiment": "reading_time",
+      "role": "data",
+      "name": "snapshot",
+      "path": "trials.layers.json",
+      "reader": ".layers.json",
+      "pin": {
+        "algorithm": "blake3",
+        "digest": "7cf623568c1b77906388f9996226b11b7ec075b817bea98d6863723ba1fad6d7"
+      }
+    }
+  ]
+}
