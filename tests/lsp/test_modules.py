@@ -194,3 +194,20 @@ def test_a_document_with_imports_reports_private_and_cyclic_imports(
     cyclic = _doc(workspace, loop / "a.qvr")
     assert [item.code for item in cyclic.diagnostics] == ["module-cycle"]
     assert "loop.a -> loop.b -> loop.a" in cyclic.diagnostics[0].message
+
+
+def test_literate_navigation_maps_code_offsets_to_markdown(tmp_path):
+    from quivers.lsp.workspace import Workspace
+
+    source = tmp_path / "shared.qvr.md"
+    text = "# 📚\n\n    ```qvr\n    export define twice(x : Int) : Int !{} =\n        return x + x\n    ```\n"
+    source.write_bytes(text.encode())
+    user = tmp_path / "user.qvr"
+    authored = "import shared as S\nexport define use(x : Int) : Int !{} =\n    let n <- S.twice(x)\n    return n\n"
+    user.write_text(authored)
+    workspace = Workspace((tmp_path,))
+    workspace.open(source, text)
+    span = workspace.definition(user, authored.encode().index(b"twice"))
+    assert span is not None
+    assert text.encode()[span.start : span.end] == b"twice"
+    assert span.start == text.encode().index(b"twice")

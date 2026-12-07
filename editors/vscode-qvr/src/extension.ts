@@ -34,9 +34,9 @@ let deactivating = false;
  */
 export function resolveServerCommand(): string {
   const document = vscode.window.activeTextEditor?.document;
-  const uri = document?.languageId === "qvr" && document.uri.scheme === "file"
-    ? document.uri
-    : undefined;
+  const uri = document?.uri.scheme === "file" && (
+    document.languageId === "qvr" || /\.(?:qvr\.md|qmd)$/.test(document.uri.fsPath)
+  ) ? document.uri : undefined;
   const folder = uri ? vscode.workspace.getWorkspaceFolder(uri) : undefined;
   const folders = vscode.workspace.workspaceFolders ?? [];
   const workspaceRoot = folder?.uri.fsPath ?? folders[0]?.uri.fsPath ?? "";
@@ -107,7 +107,11 @@ async function startClient(): Promise<void> {
     transport: TransportKind.stdio,
   };
   const clientOptions: LanguageClientOptions = {
-    documentSelector: [{ language: "qvr" }],
+    documentSelector: [
+      { language: "qvr" },
+      { scheme: "file", pattern: "**/*.qvr.md" },
+      { scheme: "file", pattern: "**/*.qmd" },
+    ],
     synchronize: {
       configurationSection: "qvr",
     },

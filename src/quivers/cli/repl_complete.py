@@ -43,6 +43,8 @@ from quivers.transpile import available_targets
 from quivers._observation import EVENT_OPTIONS
 from quivers._family_schemas import _family_signature
 
+_PATH_COMMAND_PREFIXES = (":load ", ":evidence ")
+
 
 class Completion(dx.Model):
     """One immutable completion candidate.
@@ -88,7 +90,7 @@ def _completion_prefix(code: str, cursor: int) -> str:
     """Retain command arguments that participate in shared completion."""
     text = code[:cursor]
     line = text.rsplit("\n", 1)[-1].lstrip()
-    if line.startswith((":load ", ":transpile ")):
+    if line.startswith((*_PATH_COMMAND_PREFIXES, ":transpile ")):
         return line
     start = len(text)
     while start > 0 and (text[start - 1].isalnum() or text[start - 1] in "_:./~-"):
@@ -302,8 +304,10 @@ def _keyword_completions(prefix: str) -> list[Completion]:
 
 
 def _path_completions(prefix: str) -> list[Completion]:
-    """File-path completions for :load."""
-    head = ":load " if prefix.startswith(":load ") else ""
+    """Complete file paths after a command or in a bare path."""
+    head = next(
+        (head for head in _PATH_COMMAND_PREFIXES if prefix.startswith(head)), ""
+    )
     typed = prefix[len(head) :]
     if not head and "/" not in typed and not typed.endswith(".qvr"):
         return []

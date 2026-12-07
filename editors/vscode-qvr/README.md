@@ -25,13 +25,13 @@ pip install 'quivers[lsp]'
 qvr-lsp --help
 ```
 
-Then install `vscode-qvr-0.8.2.vsix` from the corresponding Quivers GitHub
+Then install `vscode-qvr-0.8.3.vsix` from the corresponding Quivers GitHub
 release:
 
 ```sh
-code --install-extension vscode-qvr-0.8.2.vsix
+code --install-extension vscode-qvr-0.8.3.vsix
 # or
-cursor --install-extension vscode-qvr-0.8.2.vsix
+cursor --install-extension vscode-qvr-0.8.3.vsix
 ```
 
 To package the extension from a checkout:
@@ -40,7 +40,7 @@ To package the extension from a checkout:
 cd editors/vscode-qvr
 npm ci
 npm run package
-code --install-extension vscode-qvr-0.8.2.vsix
+code --install-extension vscode-qvr-0.8.3.vsix
 ```
 
 ## Language features
@@ -57,6 +57,11 @@ TextMate supplies highlighting while the server starts. The LSP then adds:
 The server uses the same checked module as `qvr check`, `qvr run`, the REPL,
 and the transpilers. An editor diagnostic is thus not a separate approximation
 of the language's type-and-effect rules.
+
+In a workspace containing `.qvr.md` or `.qmd` files, the extension attaches
+`qvr-lsp` to those documents. Hover on a `{qvr-result}` fence to see the stored
+projection and immutable run digest. Missing, stale, and corrupt evidence
+appears at the fence in the editor and the Problems panel.
 
 ## Settings
 

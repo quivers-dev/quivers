@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import didactic.api as dx
 
+from quivers._family_schemas import _family_signature
 from quivers.analysis.chain_shape import ChainShape
 from quivers.analysis.plate_graph import build_plate_graph
 from quivers.analysis.plate_render import (
@@ -58,7 +59,6 @@ from quivers.cli.repl_browse import (
     _children_for_space,
     _program_parameter_groups,
 )
-from quivers._family_schemas import _family_signature
 from quivers.core.objects import FinSet
 from quivers.dsl import (
     CompileError,
@@ -68,33 +68,33 @@ from quivers.dsl import (
 )
 from quivers.dsl.ast_nodes import (
     ExportDecl,
-    ImportDecl,
     ExprCompose,
     ExprIdent,
     ExprTensorProduct,
+    ImportDecl,
     LetStep,
     MarginalizeStep,
     Module,
     ObjectDecl,
     ObjectExpr,
     ObserveStep,
-    ProgramStep,
     ProgramParam,
+    ProgramStep,
     SampleStep,
     Statement,
     TypeFromExpr,
     TypeName,
 )
 from quivers.dsl.ast_nodes.qiec import (
+    QiecBinder,
     QiecComputationDecl,
+    QiecEffectDecl,
+    QiecHandlerDecl,
     QiecInterpretationDecl,
     QiecRelationScoreDecl,
     QiecStringGraphScoreDecl,
-    QiecEffectDecl,
-    QiecHandlerDecl,
-    QiecBinder,
-    QiecValueParameter,
     QiecTypeName,
+    QiecValueParameter,
 )
 from quivers.dsl.constraints import Violation, check_constraints
 from quivers.dsl.emit import (
@@ -104,6 +104,7 @@ from quivers.dsl.emit import (
     draw_call_to_source,
     module_to_source,
 )
+from quivers.dsl.modules import ModuleError, SourceSpan, interpret_file
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_tooling import (
     QiecBinding,
@@ -141,7 +142,6 @@ from quivers.qiec.entries import json_value
 from quivers.qiec.module import inferred_computation_type, validate_module
 from quivers.qiec.names import split_module
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
-from quivers.dsl.modules import ModuleError, SourceSpan, interpret_file
 
 if TYPE_CHECKING:
     from quivers.dsl.meta.phase import GeneratedDeclaration
@@ -2629,7 +2629,39 @@ def _cmd_quit(s: ReplSession, arg: str) -> ReplResponse:
     return _resp("__quit__")
 
 
+def _cmd_evidence(session: ReplSession, arg: str) -> ReplResponse:
+    """Inspect saved publication evidence through the CLI and TUI REPLs."""
+    from quivers._document_evidence import display
+    from quivers.literate.publication import verify_document
+
+    path = Path(arg).expanduser() if arg else session.loaded_path
+    if path is None:
+        return _err("give :evidence a document path")
+    try:
+        values, problems = verify_document(path)
+    except (OSError, ValueError) as error:
+        return _err(str(error), code="evidence-document")
+    return _resp(
+        "\n".join(
+            f"{anchor}: {display(value, 6)} [{value.evidence}] {value.run.record}"
+            for anchor, value in values.items()
+        )
+        or ("No result requests." if not problems else ""),
+        (
+            Diagnostic(
+                message=str(error),
+                code=error.code,
+                line=error.line,
+                col=error.column,
+                severity="error",
+            )
+            for error in problems
+        ),
+    )
+
+
 _META_COMMANDS = {
+    "evidence": _cmd_evidence,
     "load": _cmd_load,
     "l": _cmd_load,
     "reload": _cmd_reload,
@@ -2672,6 +2704,7 @@ _META_COMMANDS = {
 
 
 _HELP_SUMMARIES = {
+    "evidence [FILE]": "verify and show stored publication results",
     "load FILE": "parse + compile a .qvr file into the session",
     "reload": "re-run :load on the last file, diffing the env",
     "type EXPR": "print the type of a value-level expression (GHCi-style)",
@@ -2693,6 +2726,7 @@ _HELP_SUMMARIES = {
 
 
 _HELP: dict[str, str] = {
+    "evidence": "Verify pinned results in FILE or the loaded document and show their run identities.",
     "load": "Parse and compile <FILE>; the environment is rebound to the new module.",
     "reload": "Re-parse the most recently loaded file and show which names changed.",
     "type": "Resolve <EXPR> as a value-level expression and print its type "

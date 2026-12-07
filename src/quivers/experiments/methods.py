@@ -26,7 +26,7 @@ from quivers.qiec.numbers import NumberDomain
 type OptionValue = int | float | bool | None
 """The value of one method option; None for an absent optional bound."""
 
-type MethodKind = Literal["run", "fit"]
+type MethodKind = Literal["run", "fit", "learn"]
 """What a method produces: a run of the entry or a fit of a program."""
 
 
@@ -330,6 +330,15 @@ register_method(
                 seed=seed,
             )
         ),
+    )
+)
+
+
+register_method(
+    ExperimentMethod(
+        name="learn",
+        kind="learn",
+        description="execute a checked finite edit/proof learning plan",
     )
 )
 

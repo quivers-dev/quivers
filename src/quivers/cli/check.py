@@ -43,7 +43,6 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers.cli._targets import interpret_target, parse_target
-from quivers.dsl.deduction_conservativity import extension_notes
 from quivers.dsl import (
     CompileError,
     ParseError,
@@ -53,10 +52,11 @@ from quivers.dsl import (
 from quivers.dsl._hole_elaboration import surface_holes
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes.holes import QiecTypeHole
-from quivers.dsl.modules import FlatProgram, ModuleError
-from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.compiler._validate import validate_family_arg_shapes
 from quivers.dsl.constraints import check_constraints
+from quivers.dsl.deduction_conservativity import extension_notes
+from quivers.dsl.modules import FlatProgram, ModuleError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_tooling import (
     analyze_module,
     qiec_module_name,
@@ -299,6 +299,39 @@ def check_file(
         Every diagnostic the file produces, empty when it checks
         cleanly.
     """
+    evidence_diagnostics: list[CheckDiagnostic] = []
+    document = Path(path)
+    if document.suffix == ".qmd" or (
+        document.name.endswith(".qvr.md") and document.is_file()
+    ):
+        from quivers.literate.publication import verify_document
+
+        try:
+            _, problems = verify_document(document, roots=roots)
+        except OSError as error:
+            return [
+                CheckDiagnostic(
+                    file=str(path),
+                    line=0,
+                    col=0,
+                    severity="error",
+                    code="io",
+                    message=str(error),
+                )
+            ]
+        evidence_diagnostics.extend(
+            CheckDiagnostic(
+                file=str(path),
+                line=error.line,
+                col=error.column,
+                severity="error",
+                code=error.code,
+                message=str(error),
+            )
+            for error in problems
+        )
+        if document.suffix == ".qmd":
+            return evidence_diagnostics
     program = parse_target(str(path))
     diags: list[CheckDiagnostic] = []
     try:
@@ -451,6 +484,28 @@ def check_file(
         )
 
     if analysis.qiec_module is not None:
+        for experiment in module.experiments:
+            if (
+                experiment.infer.method != "learn"
+                or experiment.links
+                or experiment.handlers
+            ):
+                continue
+            from quivers.learning.qvr import validate_learning_entry
+
+            try:
+                validate_learning_entry(analysis.qiec_module, experiment.program)
+            except ValueError as error:
+                diags.append(
+                    CheckDiagnostic(
+                        file=str(path),
+                        line=experiment.infer.line,
+                        col=experiment.infer.col,
+                        severity="error",
+                        code="experiment-learning",
+                        message=str(error),
+                    )
+                )
         diags.extend(hole_notes(analysis.qiec_module, module, str(path)))
     diags.extend(_generic_hole_notes(flat, path, diags))
     if analysis.compile_error is None:
@@ -484,7 +539,10 @@ def check_file(
             for diagnostic in target_diagnostics(analysis.qiec_module, module, target)
         )
 
-    return [_located(flat, diagnostic) for diagnostic in diags]
+    return [
+        *(_located(flat, diagnostic) for diagnostic in diags),
+        *evidence_diagnostics,
+    ]
 
 
 def main(

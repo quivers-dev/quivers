@@ -82,3 +82,14 @@ test("deactivation cannot restart a client queued by settings", async () => {
   assert.equal(ext.clients.length, 1);
   assert.ok(ext.clients[0].stops >= 1);
 });
+
+test("the language client attaches to literate and Quarto files", async () => {
+  const ext = extension();
+  await ext.activate({ subscriptions: [] });
+  const selectors = ext.clients[0].options.documentSelector;
+  const publicationPatterns = Array.from(
+    selectors.filter((selector) => selector.scheme === "file"),
+    (selector) => selector.pattern
+  );
+  assert.deepEqual(publicationPatterns, ["**/*.qvr.md", "**/*.qmd"]);
+});

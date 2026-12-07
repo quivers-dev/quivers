@@ -212,6 +212,7 @@ in full or with the short form in the second column.
 | `:transpile TARGET` |  | Emit the loaded module for `stan`, `numpyro`, `pyro`, `pymc`, `edward2`, `turing`, `gen`, `church`, `webppl`, `bugs`, or `jags` |
 | `:runtime [PROVIDER\|FILE.json]` |  | Show the current runtime, attach a registered provider, or load an explicit provider configuration |
 | `:run [NAME [JSON ...] [--data NAME=JSON] [--site NAME=JSON] [--static NAME=TERM] [--fuel STEPS] [--seed N]]` |  | Execute an entry point (a `define` computation or a `program`) with checked arguments, or list the entry points when no name is given |
+| `:evidence [FILE]` |  | Verify and show stored results from publication fences |
 | `:detach` |  | Detach every runtime provider from the session |
 | `:info NAME` | `:i` | Show NAME's declaration verbatim from the source, plus its location and doc comment. Pass `--python` for the didactic AST `repr()` instead |
 | `:doc NAME` |  | Render only the doc comment(s) for NAME |
@@ -391,6 +392,13 @@ The command validates value arguments and the result against the specialized
 types, creates fresh runtime attachments for the invocation, and records a
 stable execution [trace](inference-foundations.md#trace-and-sample-sites). Failures retain `qiec-run-*` diagnostic codes in both
 the plain and TUI frontends.
+
+#### `:evidence [FILE]`
+
+Verify the pinned results in a `.qmd` or `.qvr.md` document and show each value,
+its evidence kind, and its run digest. Without a path the command uses the
+loaded document. The REPL, TUI, and kernel read stored evidence. See
+[Pinned results in Quarto](../reference/qvr/literate-modules.md#pinned-results-in-quarto).
 
 #### `:detach`
 
@@ -1045,6 +1053,10 @@ production that read it. Both operations also recognize a
 [scope path](#scope-paths) such as `lda::theta`, even in a comment. Hover
 shows the binding step and its kind. Go-to-definition opens the site's
 name in that step.
+
+In `.qmd` and `.qvr.md` files the server reports missing, stale, and corrupt
+evidence at the `{qvr-result}` fence. Hovering the fence shows the verified
+projection and its run digest.
 
 The server also handles `workspace/didChangeConfiguration`. Either
 `{"qvr": {"transpileTarget": "stan"}}` or

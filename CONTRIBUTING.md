@@ -277,6 +277,19 @@ package re-exports its modules' public names, public signatures name
 only public types, and every public name renders in the API reference.
 `tests/test_public_api.py` and `tools/check_api_reference.py` enforce it.
 
+### Record types
+
+Use `dx.Model` for AST nodes and for validated value records in Quivers,
+including public options, checked plans, and tool diagnostics. Define
+cross-field checks with `@dx.model_validator()` and update immutable values
+with `with_`. When a record contributes to a persisted identity, project it
+to the existing wire schema before hashing it.
+
+Use standard-library dataclasses for records in code that must run without
+Didactic. The standalone publication verifier is one such boundary. Its
+request, run-reference, and projection types travel with an exported Quarto
+document and share the same wire schema with the in-process tools.
+
 ### Opaque didactic fields
 
 didactic's `Model.__eq__` and `Model.__hash__` read only a model's

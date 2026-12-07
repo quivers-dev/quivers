@@ -163,24 +163,30 @@ qvr experiment run coins/model.qvr:posterior --locked
 ```
 
 ```text
-experiment posterior 062b615d2188…
-point 1680ce65c1d0…: computed
-    p: mean 0.6563 sd 0.1191
+experiment posterior 814d95038cdb…
+point 131cdde64d04…: computed
+    run 0318507a1952…
+    p: mean 0.65 sd 0.1148
 ```
 
-The first line is the experiment's hash and the second the hash of its one point, both
-shortened here; an experiment with a `sweep` clause has one point for each value. The posterior
-mean of the bias lies within Monte Carlo error of the exact mean that the test
+The output shows the experiment hash, the point hash, and the immutable run ID, each
+shortened here. An experiment with a `sweep` clause has one point for each combination
+of sweep values. Use `--json` to get the full run ID under `run.record` when pinning a
+[result in a document](../reference/qvr/literate-modules.md#pinned-results-in-quarto).
+
+The posterior mean of the bias lies within Monte Carlo error of the exact mean that the test
 checked, $9/14 \approx 0.643$, and its standard deviation lies near the exact one,
 $\sqrt{9 \cdot 5 / (14^2 \cdot 15)} \approx 0.124$. `coins/model.qvr:posterior` names the
 module file and, after the colon, the experiment.
 
 Run the same command again to read the stored record from `.qvr/cache`.
+The stored result has the same run ID.
 
 ```text
-experiment posterior 062b615d2188…
-point 1680ce65c1d0…: stored
-    p: mean 0.6563 sd 0.1191
+experiment posterior 814d95038cdb…
+point 131cdde64d04…: stored
+    run 0318507a1952…
+    p: mean 0.65 sd 0.1148
 ```
 
 Quivers checks the data digest even when it reads a cached result. After changing

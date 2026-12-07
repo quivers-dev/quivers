@@ -1,0 +1,153 @@
+import std.semiring
+import std.learning as learn
+
+object ObservedLetter : {a, b}
+object CanonicalLetter : {a, b}
+object Token : FinSet 2
+object Result : Real 1
+
+relation channel [algebra=markov, states=2]
+    input ObservedLetter
+    output CanonicalLetter
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0, 0), weight=keep]
+    arc 0 -> 1 [labels=(0, 0), weight=rewrite]
+    arc 0 -> 1 [labels=(0, 1), weight=substitute]
+    final 1 [weight=one]
+
+deduction Meaning[W = std.semiring.LogProb] : Token -> Token [start=S]
+    atoms span, A1, A2, A3, A4, A5, B1, B2, B3, B4, B5, S, word
+    rule a1 : span(I, J, A1, word) |- span(I, J, S, word)
+    rule a2 : span(I, J, A2, word) |- span(I, J, S, word)
+    rule a3 : span(I, J, A3, word) |- span(I, J, S, word)
+    rule a4 : span(I, J, A4, word) |- span(I, J, S, word)
+    rule a5 : span(I, J, A5, word) |- span(I, J, S, word)
+    rule b1 : span(I, J, B1, word) |- span(I, J, S, word)
+    rule b2 : span(I, J, B2, word) |- span(I, J, S, word)
+    rule b3 : span(I, J, B3, word) |- span(I, J, S, word)
+    rule b4 : span(I, J, B4, word) |- span(I, J, S, word)
+    rule b5 : span(I, J, B5, word) |- span(I, J, S, word)
+    lexicon
+        "a" : A1 = word
+        "a" : A2 = word
+        "a" : A3 = word
+        "a" : A4 = word
+        "a" : A5 = word
+        "b" : B1 = word
+        "b" : B2 = word
+        "b" : B3 = word
+        "b" : B4 = word
+        "b" : B5 = word
+
+interpret truth : Meaning -> Bool
+    axiom span = lexical
+    rule a1 = accept
+    rule a2 = accept
+    rule a3 = accept
+    rule a4 = accept
+    rule a5 = reject
+    rule b1 = accept
+    rule b2 = reject
+    rule b3 = reject
+    rule b4 = reject
+    rule b5 = reject
+
+define lexical(word : String) : Bool !{} =
+    return false
+
+define accept(child : Bool) : Bool !{} =
+    return true
+
+define reject(child : Bool) : Bool !{} =
+    return false
+
+define truth_mass(rows : Meaning.BooleanOutcomes) : Real !{} =
+    case rows motive => Real
+        Meaning.boolean_outcome_end =>
+            return 0.0
+        Meaning.boolean_outcome_entry(key, weight, tail) =>
+            if key then
+                return exp(weight)
+            else
+                truth_mass(tail)
+
+export program meaning_probability : Token -> Result
+    let rows = parse_normalized_packed_boolean_outcomes(Meaning, sentence, truth)
+    let mass <- truth_mass(rows)
+    score observed = log(mass)
+    return mass
+
+export define channel_a() : Real * Real !{} =
+    let weights = [1.0, 0.5, 0.25, 0.25]
+    let log_a <- channel.conditional_log_prob(channel.tape0("a"), channel.tape1("a"), weights, 32, 64)
+    let log_b <- channel.conditional_log_prob(channel.tape0("a"), channel.tape1("b"), weights, 32, 64)
+    return (exp(weight_value(log_a)), exp(weight_value(log_b)))
+
+experiment channel_baseline
+    program channel_a
+    infer sample
+    seed 19
+define mix(channel_probs : Real * Real, q_a : Real, q_b : Real) : Real !{} =
+    let (p_a, p_b) = channel_probs
+    return p_a * q_a + p_b * q_b
+
+export program marginal_true : Token -> Result
+    let channel_probs <- channel_a()
+    let readings_a = parse_normalized_packed_boolean_outcomes(Meaning, first, truth)
+    let readings_b = parse_normalized_packed_boolean_outcomes(Meaning, second, truth)
+    let q_a <- truth_mass(readings_a)
+    let q_b <- truth_mass(readings_b)
+    let probability <- mix(channel_probs, q_a, q_b)
+    return probability
+
+experiment parser_baseline
+    program marginal_true
+    data first <- "candidate-a.json"
+    data second <- "candidate-b.json"
+    infer sample
+    seed 19
+
+export program proof_rows : Token -> Result
+    let proofs = parse_proofs(Meaning, sentence, 64)
+    return proofs
+
+define training(objective : String, steps : Int, rate : Real, initial : String, reference : String) : learn.TrainingPlan !{} =
+    return {channel = "channel", proofs = "proof_rows", interpretation = "truth", observed = "a", free_edit = "keep", objective = objective, target = true, rejected = false, edit_cost = 0.25, keep_mass = 0.5, steps = steps, rate = rate, beta = 0.1, group_size = 8, epochs = 2, clip = 0.2, initial = initial, reference = reference}
+
+export define initial() : learn.TrainingPlan !{} =
+    let plan <- training("evaluate", 0, 0.03, "", "")
+    return plan
+
+export define sft() : learn.TrainingPlan !{} =
+    let plan <- training("mean_nll", 5, 0.03, "", "")
+    return plan
+
+export define dpo(parent : String) : learn.TrainingPlan !{} =
+    let plan <- training("dpo", 5, 0.02, parent, parent)
+    return plan
+
+export define grpo(parent : String) : learn.TrainingPlan !{} =
+    let plan <- training("grpo", 10, 0.01, parent, "")
+    return plan
+
+experiment initial_queries
+    program initial
+    infer learn
+    seed 17
+
+experiment fit_meanings
+    program sft
+    infer learn
+    seed 17
+
+experiment fit_preferences
+    program dpo
+    data parent <- "sft.snapshot.json"
+    infer learn
+    seed 18
+
+experiment fit_rewards
+    program grpo
+    data parent <- "dpo.snapshot.json"
+    infer learn
+    seed 19

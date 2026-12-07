@@ -1,6 +1,6 @@
 name = "QVR"
 grammar = "qvr"
-path_suffixes = ["qvr"]
+path_suffixes = ["qvr", "qvr.md"]
 line_comments = ["# "]
 autoclose_before = ";:.,=}])>"
 brackets = [

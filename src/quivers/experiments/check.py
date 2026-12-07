@@ -29,9 +29,9 @@ from typing import Literal, cast
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
+from quivers.experiments._lockfile import resolve_pin, update_command
 from quivers.experiments.data import check_pin, file_digest, render_pin
 from quivers.experiments.errors import ExperimentError
-from quivers.experiments._lockfile import resolve_pin, update_command
 from quivers.experiments.plan import ExperimentPlan, declared_experiments
 from quivers.experiments.runner import PointRun
 from quivers.qiec.serialization import JsonValue
@@ -39,7 +39,11 @@ from quivers.qiec.serialization import JsonValue
 REFERENCE_FORMAT = "qvr-experiment-reference/v1"
 """The format of a reference file."""
 
-_STATISTICS: dict[str, tuple[str, ...]] = {"fit": ("mean", "sd"), "run": ("value",)}
+_STATISTICS: dict[str, tuple[str, ...]] = {
+    "fit": ("mean", "sd"),
+    "run": ("value",),
+    "learn": ("value",),
+}
 
 type Statistic = Literal["mean", "sd", "value"]
 """A compared statistic."""
@@ -155,6 +159,8 @@ def _results(record: JsonValue) -> dict[str, JsonValue]:
                 for site, item in summary.items()
             }
         }
+    if outputs.get("kind") == "learn":
+        return {"value": _object(outputs.get("metrics"), "learning metrics")}
     result = _object(outputs.get("result"), "a run's result")
     return {"value": result.get("value")}
 
@@ -450,6 +456,24 @@ def check_experiment(plan: ExperimentPlan, runs: Sequence[PointRun]) -> CheckRep
                         theirs["sd"],
                         theirs["sd"],
                         tolerances["sd"],
+                    )
+                )
+        elif plan.kind == "learn":
+            metrics = _object(ours["value"], "learning metrics")
+            expected = _object(match.get("value"), "reference learning metrics")
+            if metrics.keys() != expected.keys():
+                raise ExperimentError(
+                    "experiment-reference", "learning metric names differ"
+                )
+            for name in sorted(metrics):
+                comparisons.extend(
+                    _compare_values(
+                        name,
+                        "value",
+                        metrics[name],
+                        expected[name],
+                        1.0,
+                        tolerances["value"],
                     )
                 )
         else:

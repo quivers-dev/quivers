@@ -1,0 +1,16 @@
+---
+title: "Learning a noisy semantic parser"
+---
+
+The parser observes `a`. The channel can keep the letter, rewrite it as `a`, or substitute `b`. The grammar assigns several typed proofs to each candidate, and its interpretation maps each proof to a Boolean meaning.
+
+The native QVR marginal assigns probability [true]{.qvr-value ref=baseline} to the true meaning. The finite oracle evaluates that probability as [true]{.qvr-value ref=initial-probability}.
+
+| Stage | Probability of true | Expected reward |
+| --- | ---: | ---: |
+| Initial | [probability]{.qvr-value ref=initial-probability} | [reward]{.qvr-value ref=initial-reward} |
+| Meaning labels | [probability]{.qvr-value ref=meanings-probability} | [reward]{.qvr-value ref=meanings-reward} |
+| Preferences | [probability]{.qvr-value ref=preferences-probability} | [reward]{.qvr-value ref=preferences-reward} |
+| Sampled edit and proof rewards | [probability]{.qvr-value ref=rewards-probability} | [reward]{.qvr-value ref=rewards-reward} |
+
+The evaluation enumerates the finite support at each snapshot. The reward update uses sampled actions and retains their behavior-policy scores. An action receives one unit for a true meaning and pays one quarter for a non-free edit.

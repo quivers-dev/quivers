@@ -33,8 +33,8 @@ could stand for it.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Literal, cast
 
@@ -45,6 +45,7 @@ from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.incremental.engine import engine_identity
 from quivers.incremental.identity import statements_digest
 from quivers.incremental.store import ArtifactStore
+from quivers.inference import PriorMode
 from quivers.modeling._artifact_codec import ArtifactFactory, _Codec
 from quivers.modeling.artifact import load_fit, save_fit
 from quivers.modeling.model import (
@@ -54,9 +55,8 @@ from quivers.modeling.model import (
     Model,
     ModelFit,
 )
-from quivers.modeling.source import ProgramSource
-from quivers.inference import PriorMode
 from quivers.modeling.refit import SnapshotPolicy
+from quivers.modeling.source import ProgramSource
 from quivers.qiec.content_hash import (
     CoreJson,
     ModuleContent,
@@ -64,8 +64,8 @@ from quivers.qiec.content_hash import (
     tagged_digest,
 )
 from quivers.qiec.entries import (
-    _computation_runtime,
     HostValue,
+    _computation_runtime,
     aligned_arguments,
     aligned_data,
     invoke_entry,
@@ -74,7 +74,6 @@ from quivers.qiec.execution import RuntimeConfiguration
 from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.serialization import JsonValue
-
 
 type FitKind = Literal["fit", "run"]
 """What a key addresses: a [`Model.fit`][quivers.modeling.model.Model.fit]
@@ -216,6 +215,7 @@ class FitCacheEvent(dx.Model):
     kind: FitKind
     key: str
     hit: bool
+    artifact: str | None = None
 
 
 class CachedRun(ValueModel):
@@ -392,6 +392,7 @@ class FitCache:
         num_prior_samples: int = 100,
         prior_seed: int = 1,
         snapshot_policy: SnapshotPolicy = "clone",
+        lineage: tuple[str, ...] = (),
     ) -> FitKey:
         """The key of a `Model.fit` call.
 
@@ -479,6 +480,8 @@ class FitCache:
                 snapshot_policy,
             ],
         )
+        if lineage:
+            configuration = tagged_digest("fit-lineage", [configuration, list(lineage)])
         return FitKey(
             kind="fit",
             entry=entry.hash,
@@ -511,6 +514,9 @@ class FitCache:
         num_prior_samples: int = 100,
         prior_seed: int = 1,
         snapshot_policy: SnapshotPolicy = "clone",
+        lineage: tuple[str, ...] = (),
+        refresh: bool = False,
+        retain: bool = False,
     ) -> ModelFit:
         """Fit a model, reusing a stored fit with the same key.
 
@@ -563,16 +569,22 @@ class FitCache:
             num_prior_samples=num_prior_samples,
             prior_seed=prior_seed,
             snapshot_policy=snapshot_policy,
+            lineage=lineage,
         ).digest()
-        stored = self.store.get("fit", key)
+        stored = None if refresh else self.store.get("fit", key)
         if stored is not None:
-            self.log.append(FitCacheEvent(kind="fit", key=key, hit=True))
-            path = self.store.payload_path("fit", key)
-            if path is None:
-                raise FitCacheError(f"stored fit {key} disappeared while being read")
-            loaded = load_fit(path, factories=self.factories)
+            staging = self.store.staging_path("fit")
+            try:
+                staging.write_bytes(stored)
+                loaded = load_fit(staging, factories=self.factories)
+            finally:
+                staging.unlink(missing_ok=True)
             if not isinstance(loaded, ModelFit):
                 raise FitCacheError(f"stored fit {key} is not a source fit")
+            artifact = self._retain_fit(stored, model.entry) if retain else None
+            self.log.append(
+                FitCacheEvent(kind="fit", key=key, hit=True, artifact=artifact)
+            )
             return loaded
         result = model.bind(data, parameters=parameters, input=input, seed=seed).infer(
             method,
@@ -589,11 +601,23 @@ class FitCache:
         staging = self.store.staging_path("fit")
         try:
             save_fit(result, staging, factories=self.factories)
-            self.store.put("fit", key, staging.read_bytes(), label=f"fit {model.entry}")
+            payload = staging.read_bytes()
+            artifact = self._retain_fit(payload, model.entry) if retain else None
+            self.store.put("fit", key, payload, label=f"fit {model.entry}")
         finally:
             staging.unlink(missing_ok=True)
-        self.log.append(FitCacheEvent(kind="fit", key=key, hit=False))
+        self.log.append(
+            FitCacheEvent(kind="fit", key=key, hit=False, artifact=artifact)
+        )
         return result
+
+    def _retain_fit(self, payload: bytes, entry: str) -> str:
+        identity = content_digest(payload)
+        if self.store.get("fit-result", identity) is None:
+            self.store.put(
+                "fit-result", identity, payload, label=f"retained fit {entry}"
+            )
+        return identity
 
     def run_key(
         self,

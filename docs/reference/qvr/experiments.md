@@ -315,3 +315,51 @@ To attach a new reference, add `reference "PATH"` and run `qvr experiment lock`.
 An experiment of a [literate module](literate-modules.md) can be woven into its prose with an
 `{experiment}` directive, which records the experiment's hash beside its result, so a woven
 number is refused once the experiment it came from changes.
+
+### Pinned results
+
+A `{qvr-result}` fence selects one observable of one immutable run. A
+request gives the experiment, all zero-based sweep coordinates (or `[]`
+for a singleton), the `run.record` digest from `qvr experiment run --json`,
+and a selector. Give the module path relative to the document when the
+experiment lives in another file. In a `.qvr.md` module, an omitted path
+selects the document’s own experiment.
+
+~~~markdown
+```{qvr-result} response-interval
+{"module":"model.qvr","experiment":"fit","point":[],"run":"RUN_DIGEST","select":"quantile.rate.95","require":"estimate","digits":6}
+```
+~~~
+
+Native selectors start at `result.value` or `result.log_joint`. Append
+field names or zero-based coordinates for structured values. A fit offers
+`summary.SITE.STATISTIC` and `quantile.SITE.PERCENTILE`, with event coordinates
+after the statistic or percentile where needed. A learning run offers
+`metrics.NAME`, `exact.NAME` when the provider has an exact result, and
+`losses.INDEX`. A second line in the request fence is an optional frozen
+display. The verifier compares it with the selected value and formatter.
+
+Use `qvr weave --verify DOCUMENT` to check the current plan, input pins,
+record and display. Use `qvr weave --export-evidence DOCUMENT` to copy the
+nominated records into the document's `evidence/` directory for publishing.
+`qvr weave --stage MANIFEST DOCUMENT` verifies that export and stages the
+manifest. `--recompute-projection` regenerates the manifest from the same
+pinned records. `qvr experiment run --refresh-fit` performs fresh
+inference or training, reuses compatible preparation, and records a new
+attempt. Existing document requests still select their original runs.
+
+### Finite learning
+
+A pure QVR computation returning `std.learning.TrainingPlan` can be the
+target of `infer learn`. The equivalent Python entry points are
+`quivers.learning.TrainingSpec`, `check_plan`, and `run_plan`. They share the
+checked support, parameter layout, and execution semantics. The finite
+provider supports meaning-label likelihoods, direct preferences over
+marginal meanings, and group-relative updates over sampled joint actions.
+
+Use `qvr experiment run` to start training or continue an exact
+`--resume CHECKPOINT`. The digest refers to the optimizer state, parameters,
+RNG, and retained update evidence. `--stop-after STEPS` limits the cumulative
+number of updates and leaves partial checkpoints outside the completed
+point cache. Verification and export use stored evidence. The repository’s
+`demos/noisy-parser` directory contains the QVR module and Quarto publication.

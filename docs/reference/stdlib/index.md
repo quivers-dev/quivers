@@ -12,6 +12,7 @@ Every module loader resolves `std` from the standard library bundled with Quiver
 | [`std.grammar.ccg.semantics`](grammar/ccg/semantics.qvr.md) | In this extension of [combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar), each chart item carries a meaning. |
 | [`std.grammar.lambek`](grammar/lambek.qvr.md) | Chart rules for the associative [Lambek calculus](https://ncatlab.org/nlab/show/Lambek+calculus) L under the categorial interface of std.grammar.ccg. |
 | [`std.layers`](layers.qvr.md) | Records in a portable Layers snapshot. An experiment binds a pinned `.layers.json` file as `Snapshot` after validating its records. |
+| [`std.learning`](learning.qvr.md) | A checked plan for the finite edit/proof learning provider. |
 | [`std.semiring`](semiring.qvr.md) | Semiring theories and the instances used to evaluate deductions. |
 | [`std.syntax.lambda`](syntax/lambda.qvr.md) | The simply typed lambda calculus with products and a [monad](https://en.wikipedia.org/wiki/Monad_(functional_programming)). |
 | [`std.syntax.typed_lambda`](syntax/typed_lambda.qvr.md) | In this intrinsically typed representation of the simply typed lambda calculus, `Term(g, t)` records both a typing context `g` and a type `t`. A `Bound(g, t)` value identifies a binder of that type in the context. `Empty` denotes the empty context, and `Extend(t, g)` adds a binder of type `t` in the innermost position. |

@@ -16,14 +16,14 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import time
+from pathlib import Path
 
 import didactic.api as dx
 
-from quivers._atomic import atomic_output
+from quivers._atomic import atomic_output, exclusive_file_lock
 from quivers.qiec.content_hash import content_digest
 
 CACHE_FORMAT = "v1"
@@ -389,17 +389,20 @@ class ArtifactStore:
             and never silently replaced.
         """
         payload_path, metadata_path = self._paths(namespace, key)
-        if not metadata_path.exists() or not payload_path.exists():
+        if not self.root.exists():
             return None
-        entry = self._read_entry(metadata_path)
-        payload = payload_path.read_bytes()
-        if content_digest(payload) != entry.digest:
-            raise StoreError(
-                f"cache entry {namespace}/{key} does not match its recorded "
-                "digest; remove it with `qvr cache clear`"
-            )
-        os.utime(payload_path)
-        return payload
+        with exclusive_file_lock(self.root / "entries.lock"):
+            if not metadata_path.exists() or not payload_path.exists():
+                return None
+            entry = self._read_entry(metadata_path)
+            payload = payload_path.read_bytes()
+            if content_digest(payload) != entry.digest:
+                raise StoreError(
+                    f"cache entry {namespace}/{key} does not match its recorded "
+                    "digest; remove it with `qvr cache clear`"
+                )
+            os.utime(payload_path)
+            return payload
 
     def payload_path(self, namespace: str, key: str) -> Path | None:
         """The verified payload file of an entry, marked used.
@@ -492,23 +495,25 @@ class ArtifactStore:
             accessed=now,
             label=label,
         )
-        with atomic_output(payload_path) as staging:
-            staging.write_bytes(payload)
-        with atomic_output(metadata_path) as staging:
-            staging.write_text(
-                json.dumps(
-                    {
-                        "namespace": namespace,
-                        "key": key,
-                        "size": entry.size,
-                        "digest": entry.digest,
-                        "created": entry.created,
-                        "label": label,
-                    },
-                    sort_keys=True,
-                ),
-                encoding="utf-8",
-            )
+        self.root.mkdir(parents=True, exist_ok=True)
+        with exclusive_file_lock(self.root / "entries.lock"):
+            with atomic_output(payload_path) as staging:
+                staging.write_bytes(payload)
+            with atomic_output(metadata_path) as staging:
+                staging.write_text(
+                    json.dumps(
+                        {
+                            "namespace": namespace,
+                            "key": key,
+                            "size": entry.size,
+                            "digest": entry.digest,
+                            "created": entry.created,
+                            "label": label,
+                        },
+                        sort_keys=True,
+                    ),
+                    encoding="utf-8",
+                )
         self.prune(max_bytes=limit, keep=(namespace, key))
         return entry
 
@@ -534,6 +539,10 @@ class ArtifactStore:
             raise StoreError(f"invalid cache namespace {namespace!r}")
         if not self._entries_root.exists():
             return ()
+        with exclusive_file_lock(self.root / "entries.lock"):
+            return self._entries(namespace)
+
+    def _entries(self, namespace: str | None = None) -> tuple[StoreEntry, ...]:
         pattern = f"{namespace or '*'}/*/*.json"
         found = [self._read_entry(path) for path in self._entries_root.glob(pattern)]
         return tuple(sorted(found, key=lambda entry: (-entry.accessed, entry.key)))
@@ -559,6 +568,13 @@ class ArtifactStore:
             If the address is malformed.
         """
         payload_path, metadata_path = self._paths(namespace, key)
+        if not self.root.exists():
+            return False
+        with exclusive_file_lock(self.root / "entries.lock"):
+            return self._remove(payload_path, metadata_path)
+
+    @staticmethod
+    def _remove(payload_path: Path, metadata_path: Path) -> bool:
         existed = metadata_path.exists()
         metadata_path.unlink(missing_ok=True)
         payload_path.unlink(missing_ok=True)
@@ -582,13 +598,20 @@ class ArtifactStore:
         StoreError
             If the namespace is malformed.
         """
-        removed = len(self.entries(namespace))
-        target = (
-            self._entries_root if namespace is None else self._entries_root / namespace
-        )
-        if target.exists():
-            shutil.rmtree(target)
-        return removed
+        if namespace is not None and _NAMESPACE.fullmatch(namespace) is None:
+            raise StoreError(f"invalid cache namespace {namespace!r}")
+        if not self._entries_root.exists():
+            return 0
+        with exclusive_file_lock(self.root / "entries.lock"):
+            removed = len(self._entries(namespace))
+            target = (
+                self._entries_root
+                if namespace is None
+                else self._entries_root / namespace
+            )
+            if target.exists():
+                shutil.rmtree(target)
+            return removed
 
     def prune(
         self,
@@ -621,29 +644,32 @@ class ArtifactStore:
         StoreError
             If an entry's metadata is corrupt.
         """
-        limit = self.max_bytes if max_bytes is None else max_bytes
-        entries = list(self.entries())
-        evicted: list[StoreEntry] = []
-        now = time.time()
-        if older_than is not None:
-            for entry in list(entries):
-                if (
-                    now - entry.accessed > older_than
-                    and (entry.namespace, entry.key) != keep
-                ):
-                    self.remove(entry.namespace, entry.key)
-                    evicted.append(entry)
-                    entries.remove(entry)
-        total = sum(entry.size for entry in entries)
-        for entry in sorted(entries, key=lambda item: (item.accessed, item.key)):
-            if total <= limit:
-                break
-            if (entry.namespace, entry.key) == keep:
-                continue
-            self.remove(entry.namespace, entry.key)
-            evicted.append(entry)
-            total -= entry.size
-        return tuple(evicted)
+        if not self._entries_root.exists():
+            return ()
+        with exclusive_file_lock(self.root / "entries.lock"):
+            limit = self.max_bytes if max_bytes is None else max_bytes
+            entries = list(self._entries())
+            evicted: list[StoreEntry] = []
+            now = time.time()
+            if older_than is not None:
+                for entry in list(entries):
+                    if (
+                        now - entry.accessed > older_than
+                        and (entry.namespace, entry.key) != keep
+                    ):
+                        self._remove(*self._paths(entry.namespace, entry.key))
+                        evicted.append(entry)
+                        entries.remove(entry)
+            total = sum(entry.size for entry in entries)
+            for entry in sorted(entries, key=lambda item: (item.accessed, item.key)):
+                if total <= limit:
+                    break
+                if (entry.namespace, entry.key) == keep:
+                    continue
+                self._remove(*self._paths(entry.namespace, entry.key))
+                evicted.append(entry)
+                total -= entry.size
+            return tuple(evicted)
 
     def usage(self) -> StoreUsage:
         """How much the store holds.

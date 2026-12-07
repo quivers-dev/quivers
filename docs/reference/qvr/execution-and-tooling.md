@@ -224,6 +224,7 @@ commands that run entry points are:
 | `:run` | list entry points |
 | `:run NAME JSON ...` | invoke a computation |
 | `:run NAME --data x=JSON --site z=JSON` | invoke a program |
+| `:evidence FILE` | verify and show pinned publication results |
 | `:runtime` | show the active provider configuration |
 | `:runtime core` | select a registered provider |
 | `:runtime FILE.json` | load a provider configuration |

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 from quivers.cli._targets import parse_target, search_roots
@@ -22,9 +23,9 @@ from quivers.dsl.compiler import CompileError
 from quivers.dsl.modules import FileSystemLoader, ModuleError, parse_module_path
 from quivers.dsl.parser import ParseError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.experiments._lockfile import write_lock
 from quivers.experiments.check import check_experiment, write_reference
 from quivers.experiments.errors import ExperimentError
-from quivers.experiments._lockfile import write_lock
 from quivers.experiments.plan import (
     ExperimentPlan,
     declared_experiments,
@@ -32,7 +33,7 @@ from quivers.experiments.plan import (
     plan_experiment,
 )
 from quivers.experiments.provenance import write_crate
-from quivers.experiments.runner import PointRun, run_experiment
+from quivers.experiments.runner import PointRun, run_experiment, stored_records
 from quivers.incremental.fits import FitCacheError
 from quivers.incremental.store import StoreError
 from quivers.literate.weave import render_result
@@ -89,13 +90,20 @@ def _report_point(run: PointRun, json_output: bool) -> None:
     state = "stored" if run.hit else "computed"
     label = f" [{run.point.label}]" if run.point.label else ""
     sys.stdout.write(f"point {run.point.hash}{label}: {state}\n")
+    sys.stdout.write(f"    run {run.ref.record}\n")
     for line in render_result((run,)):
         sys.stdout.write(f"    {line}\n")
 
 
 def _run(args: argparse.Namespace) -> int:
     plan = _plan(args)
-    runs = run_experiment(plan, rerun=bool(args.rerun))
+    runs = run_experiment(
+        plan,
+        rerun=bool(args.rerun),
+        refresh_fit=bool(getattr(args, "refresh_fit", False)),
+        resume=getattr(args, "resume", None),
+        stop_after=getattr(args, "stop_after", None),
+    )
     json_output = bool(args.json)
     if json_output:
         sys.stdout.write(
@@ -109,6 +117,7 @@ def _run(args: argparse.Namespace) -> int:
                             "hash": run.point.hash,
                             "stored": run.hit,
                             "record": run.record,
+                            "run": asdict(run.ref),
                         }
                         for run in runs
                     ],
@@ -160,9 +169,23 @@ def _hash(args: argparse.Namespace) -> int:
     return 0
 
 
+def _results_for_report(plan: ExperimentPlan) -> tuple[PointRun, ...]:
+    if plan.kind != "learn":
+        return run_experiment(plan)
+    results = tuple(run for run in stored_records(plan) if run is not None)
+    if len(results) != len(plan.points):
+        raise ExperimentError(
+            "evidence-missing",
+            "learning evidence is missing; use qvr experiment run",
+            file=plan.file,
+            line=plan.line,
+        )
+    return results
+
+
 def _check(args: argparse.Namespace) -> int:
     plan = _plan(args)
-    runs = run_experiment(plan)
+    runs = _results_for_report(plan)
     if args.write_reference:
         pin = write_reference(plan, runs, args.write_reference)
         declaration = next(
@@ -207,7 +230,7 @@ def _check(args: argparse.Namespace) -> int:
 
 def _export(args: argparse.Namespace) -> int:
     plan = _plan(args)
-    runs = run_experiment(plan)
+    runs = _results_for_report(plan)
     metadata = write_crate(
         [run.record for run in runs], file=plan.file, directory=args.to
     )

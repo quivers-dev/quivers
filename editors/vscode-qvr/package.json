@@ -2,7 +2,7 @@
   "name": "vscode-qvr",
   "displayName": "QVR Language Support",
   "description": "Syntax highlighting and LSP support for the Quivers QVR probabilistic programming language",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "publisher": "quivers",
   "repository": {
     "type": "git",
@@ -16,7 +16,10 @@
   ],
   "main": "./out/extension.js",
   "activationEvents": [
-    "onLanguage:qvr"
+    "onLanguage:qvr",
+    "onLanguage:quarto",
+    "workspaceContains:**/*.qvr.md",
+    "workspaceContains:**/*.qmd"
   ],
   "contributes": {
     "languages": [
