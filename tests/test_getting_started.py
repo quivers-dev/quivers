@@ -26,7 +26,7 @@ from quivers.dsl.literate.blocks import scan_blocks
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _PAGE = _REPO_ROOT / "docs" / "getting-started" / "quickstart.md"
 _FENCE = re.compile(r"^```([a-z]*)\n(.*?)^```", re.M | re.S)
-_SUMMARY = re.compile(r"^    p: mean (\d\.\d{4}) sd (\d\.\d{4})$", re.M)
+_SUMMARY = re.compile(r"^    p: mean (\S+) sd (\S+)$", re.M)
 _SHORT_HASH = re.compile(r"[0-9a-f]{12}…")
 
 _EXACT_MEAN = 9 / 14
