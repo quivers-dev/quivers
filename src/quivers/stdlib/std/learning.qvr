@@ -1,0 +1,4 @@
+# A checked plan for the finite edit/proof learning provider.
+#! Settings returned by a pure computation selected by `infer learn`.
+#! The finite provider resolves the checked channel, proof program and interpretation.
+export record TrainingPlan {channel : String, proofs : String, interpretation : String, observed : String, free_edit : String, objective : String, target : Bool, rejected : Bool, edit_cost : Real, keep_mass : Real, steps : Int, rate : Real, beta : Real, group_size : Int, epochs : Int, clip : Real, initial : String, reference : String}

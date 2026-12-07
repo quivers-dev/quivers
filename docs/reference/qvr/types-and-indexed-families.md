@@ -465,6 +465,12 @@ of fixed shape `map`, `fold`, `length`, and `logsumexp_over`.
 | `cholesky(a)` | the lower Cholesky factor of each symmetric positive-definite matrix in the last two axes of a real tensor |
 | `layer_norm(v)`, `rms_norm(v)` | normalize each row along the last axis, with an optional real `eps` |
 
+The Torch evaluator uses a dense matrix product for compatible floating-point
+operands of `matmul`, including batched left operands. The result keeps the
+run's dtype and device, and gradients pass through both operands. Fused
+floating-point arithmetic can round differently from scalar sums of products.
+Exact rational evaluation and empty contractions use the scalar rules.
+
 `traverse` is computation syntax, not a pure value. The collection forms and their restrictions
 are specified in [Finite collection expressions](collection-expressions.qvr.md), and every primitive is
 listed in the

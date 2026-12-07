@@ -11,13 +11,11 @@ import subprocess
 import sys
 import tempfile
 import warnings
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 
 import panproto
 
-from quivers.cli.migrations._assets import candidate_vcs_roots, is_packaged_vcs_path
+from quivers._atomic import exclusive_file_lock
 from quivers._grammar_manifest import (
     GRAMMAR_ASSETS,
     REVISION_SNAPSHOTS,
@@ -26,13 +24,8 @@ from quivers._grammar_manifest import (
     snapshot_for,
     verify_snapshot,
 )
+from quivers.cli.migrations._assets import candidate_vcs_roots, is_packaged_vcs_path
 from quivers.dsl._grammar_build import _validate_native_manifest
-
-if sys.platform == "win32":
-    import msvcrt
-else:
-    import fcntl
-
 
 _LIB_KEEPALIVE: dict[str, ctypes.CDLL] = {}
 _REGISTRIES: dict[str, object] = {}
@@ -186,31 +179,6 @@ def _compile_command(
     ]
 
 
-@contextmanager
-def _build_lock(cache_dir: Path) -> Iterator[None]:
-    """Serialize cross-process builds of one content-addressed parser."""
-    lock_path = cache_dir / "build.lock"
-    with lock_path.open("a+b") as stream:
-        if sys.platform == "win32":
-            stream.seek(0, os.SEEK_END)
-            if stream.tell() == 0:
-                stream.write(b"\0")
-                stream.flush()
-            stream.seek(0)
-            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
-            try:
-                yield
-            finally:
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
-
-
 def _compile_parser(snapshot_dir: Path, revision: str) -> Path:
     src_dir = snapshot_dir / "source" / "src"
     compiler = _compiler_for_platform()
@@ -237,7 +205,7 @@ def _compile_parser(snapshot_dir: Path, revision: str) -> Path:
     scanner = src_dir / "scanner.c"
     if scanner.is_file():
         sources.append(scanner)
-    with _build_lock(cache_dir):
+    with exclusive_file_lock(cache_dir / "build.lock"):
         if output.is_file():
             return output
         build_dir = Path(tempfile.mkdtemp(prefix="build-", dir=cache_dir))

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from quivers._document_evidence import EvidenceError, display, requests
 from quivers.cli.repl_session import Diagnostic
 from quivers.dsl import Compiler, ParseError
 from quivers.dsl.ast_nodes import (
@@ -37,8 +38,6 @@ from quivers.dsl.ast_nodes.program_steps import (
     SampleStep,
 )
 from quivers.dsl.ast_nodes.qiec import (
-    QiecPatternBind,
-    QiecPatternBinding,
     QiecBindComputation,
     QiecBinder,
     QiecCaseComputation,
@@ -56,11 +55,14 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecIndexMapDecl,
     QiecInterpretationDecl,
     QiecLocalBinding,
+    QiecPatternBind,
+    QiecPatternBinding,
     QiecSequenceComputation,
     QiecTypeName,
     QiecValueParameter,
 )
 from quivers.dsl.constraints import check_constraints
+from quivers.dsl.literate.tangle import is_literate_path, tangle
 from quivers.dsl.modules import ModuleError, SourceMap, interpret, interpret_source
 from quivers.dsl.parser import (
     ParseTree,
@@ -70,18 +72,19 @@ from quivers.dsl.parser import (
     top_level_statements,
     walk_tree,
 )
-from quivers.lsp._experiments import analyze_experiment_bindings
-from quivers.lsp.holes import hole_diagnostics
-from quivers.lsp.workspace import Workspace, file_of_uri
 from quivers.dsl.qiec_tooling import (
     QiecBinding,
-    pattern_bound_names,
     analyze_module,
+    pattern_bound_names,
     qiec_binding_candidates,
     qiec_binding_map,
     qiec_module_name,
     target_diagnostics,
 )
+from quivers.literate.publication import verify_document
+from quivers.lsp._experiments import analyze_experiment_bindings
+from quivers.lsp.holes import hole_diagnostics
+from quivers.lsp.workspace import Workspace, file_of_uri
 from quivers.qiec import QiecModule
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.module import validate_module
@@ -198,6 +201,9 @@ class DocumentState:
         workspace: Workspace | None = None,
     ) -> None:
         self.uri = uri
+        file = file_of_uri(uri)
+        self.is_publication = file is not None and file.suffix == ".qmd"
+        self.is_literate = file is not None and is_literate_path(file)
         self.target = target
         #: The module roots and open buffers a document with imports
         #: resolves them through; its own directory is the root without one.
@@ -222,6 +228,7 @@ class DocumentState:
         self._experiment_types: dict[tuple[int, int], str] = {}
         self._experiment_references: dict[int, tuple[tuple[int, str], ...]] = {}
         self._member_spans: dict[int, list[tuple[int, int]]] = {}
+        self.result_hovers: dict[int, str] = {}
 
     def update(self, *, source: str, version: int) -> None:
         """Re-parse + re-elaborate after a text change."""
@@ -239,8 +246,20 @@ class DocumentState:
         self._experiment_types = {}
         self._experiment_references = {}
         self._member_spans = {}
+        self.result_hovers = {}
+        file = file_of_uri(self.uri)
+        if (
+            file is not None
+            and (self.is_publication or self.is_literate)
+            and "{qvr-result}" in source
+        ):
+            self._inspect_results(file)
+        if self.is_publication:
+            self._base_diagnostics = list(self.diagnostics)
+            return
+        code = tangle(source) if self.is_literate else source
         try:
-            tree = parse_tree(source, file_path=self.uri)
+            tree = parse_tree(code, file_path=self.uri)
             names = file_names(tree, file_path=self.uri)
             name_view = local_name_view(names)
             tree.set_view(name_view)
@@ -336,6 +355,34 @@ class DocumentState:
             self.diagnostics = [self._located(item) for item in self.diagnostics]
         self._base_diagnostics = list(self.diagnostics)
         self.retarget(self.target)
+
+    def _inspect_results(self, file: Path) -> None:
+        values, problems = verify_document(file, source=self.source)
+        for error in problems:
+            self.diagnostics.append(
+                Diagnostic(
+                    message=str(error),
+                    code=error.code,
+                    line=error.line,
+                    col=error.column,
+                    severity="error",
+                )
+            )
+            self.result_hovers[error.line - 1] = f"{error.code}: {error}"
+        try:
+            for request in requests(self.source):
+                projection = values.get(request.anchor)
+                if projection is not None:
+                    hover = (
+                        f"`{display(projection, request.digits)}` · "
+                        f"{projection.schema.family} · {projection.evidence}\n\n"
+                        f"Run `{projection.run.record}`"
+                    )
+                    self.result_hovers[request.line - 1] = hover
+                    self.result_hovers[request.line] = hover
+        except EvidenceError:
+            # The verifier has already reported the malformed request.
+            pass
 
     def _located(self, diagnostic: Diagnostic) -> Diagnostic:
         """Place a diagnostic of an imported module at the first import.
@@ -671,8 +718,8 @@ class DocumentState:
 
         if isinstance(owner, ProgramDecl):
             from quivers.dsl.program_templates import (
-                static_program_parameters,
                 runtime_program_parameters,
+                static_program_parameters,
             )
 
             runtime_parameters = runtime_program_parameters(owner)

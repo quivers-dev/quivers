@@ -65,6 +65,22 @@ def add_experiment_parser(
                 help="Compute every point even when its record is stored.",
             )
             action.add_argument(
+                "--resume",
+                metavar="CHECKPOINT",
+                help="Resume a learning plan from this immutable checkpoint.",
+            )
+            action.add_argument(
+                "--stop-after",
+                type=int,
+                metavar="STEPS",
+                help="Checkpoint after this many cumulative learning updates.",
+            )
+            action.add_argument(
+                "--refresh-fit",
+                action="store_true",
+                help="Fit again while reusing checked preparation and retaining prior runs.",
+            )
+            action.add_argument(
                 "--export",
                 default=None,
                 metavar="DIR",
@@ -97,10 +113,34 @@ def add_weave_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
         help="Weave experiment results into .qvr.md documents, or check them.",
     )
     weave.add_argument("documents", nargs="+", help="Literate .qvr.md modules.")
-    weave.add_argument(
+    mode = weave.add_mutually_exclusive_group()
+    mode.add_argument(
         "--check",
         action="store_true",
-        help="Write nothing; refuse broken prose references and stale results.",
+        help="Check legacy weaving and verify typed result requests.",
+    )
+    mode.add_argument(
+        "--verify",
+        action="store_true",
+        help="Verify stored evidence without executing an experiment.",
+    )
+    mode.add_argument(
+        "--export-evidence",
+        action="store_true",
+        help="Verify and export pinned results to the document's evidence directory.",
+    )
+    mode.add_argument(
+        "--stage",
+        metavar="MANIFEST",
+        help="Regenerate a verified Quarto manifest from exported evidence.",
+    )
+    weave.add_argument(
+        "--json", action="store_true", help="Print verification diagnostics as JSON."
+    )
+    weave.add_argument(
+        "--recompute-projection",
+        action="store_true",
+        help="Replace the staged manifest even when its contents agree.",
     )
     weave.add_argument(
         "--rerun",

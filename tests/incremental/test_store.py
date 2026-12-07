@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -146,3 +147,17 @@ def test_the_cache_directory_defaults_to_the_project_and_can_be_overridden(
     assert default_cache_directory(tmp_path) == tmp_path.resolve() / ".qvr" / "cache"
     monkeypatch.setenv(CACHE_DIRECTORY_VARIABLE, str(tmp_path / "elsewhere"))
     assert default_cache_directory(tmp_path) == (tmp_path / "elsewhere").resolve()
+
+
+def test_refreshing_a_pointer_never_exposes_a_mixed_record(tmp_path: Path) -> None:
+    store = ArtifactStore(tmp_path)
+    address = key("point")
+    store.put("experiment", address, b"first")
+    choices = (b"first", b"second", b"third")
+
+    def replace(index: int) -> None:
+        store.put("experiment", address, choices[index % len(choices)])
+        assert store.get("experiment", address) in choices
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(replace, range(32)))

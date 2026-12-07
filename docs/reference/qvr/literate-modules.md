@@ -109,6 +109,25 @@ qvr weave doc.qvr.md            # write every directive's result
 qvr weave --check doc.qvr.md    # refuse stale results and broken references
 ```
 
+## Pinned results in Quarto
+
+A `{qvr-result}` fence selects an observable from one immutable run. It names
+the experiment, the sweep point, the run digest, and the selector. See the
+[experiment reference](experiments.md#pinned-results) for the
+request fields, available selectors, and how to refresh a fit.
+
+Run `qvr weave --verify report.qmd` to inspect the selection before publishing.
+`qvr weave --export-evidence report.qmd` copies the nominated evidence next to
+the report. A Quarto pre-render hook can verify the export and stage its values
+with standard-library Python. The renderer reads those values, and a missing,
+stale, or corrupt export stops the render at the affected fence. The QVR
+installation and training runtime can be absent from the render environment.
+
+Use `qvr check report.qmd` or `:evidence report.qmd` in the REPL, TUI, or QVR
+kernel to inspect saved results. The language server locates evidence errors
+in the document and shows the stored projection on hover. To create new
+inference or training evidence, run the experiment explicitly.
+
 ## Documents in the documentation
 
 The documentation's Markdown pages are checked the same way: each page compiles as the modules it

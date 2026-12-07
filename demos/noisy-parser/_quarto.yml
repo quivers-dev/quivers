@@ -1,0 +1,10 @@
+project:
+  type: default
+  render: [report.qmd]
+  pre-render: python3 verify.py report.qmd --stage _generated/evidence.json
+
+format: html
+filters:
+  - results.lua
+execute:
+  enabled: false

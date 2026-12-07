@@ -11,6 +11,7 @@ compares a run against stored reference results within pinned tolerances.
 
 from __future__ import annotations
 
+from quivers._document_evidence import RunRef
 from quivers.experiments.check import (
     REFERENCE_FORMAT,
     CheckReport,
@@ -37,10 +38,11 @@ from quivers.experiments.layers import (
     TokenAlignment,
     TokenAxis,
     TokenCoordinate,
-    TokenSpace,
     TokenizationView,
+    TokenSpace,
     UnresolvedLayersReference,
 )
+from quivers.experiments.layers_export import write_derived_layers
 from quivers.experiments.methods import (
     ExperimentMethod,
     FitBuilder,
@@ -79,6 +81,7 @@ from quivers.experiments.provenance import (
     prov_document,
     write_crate,
 )
+from quivers.experiments.records import read_run
 from quivers.experiments.runner import (
     RECORD_FORMAT,
     RECORD_NAMESPACE,
@@ -88,9 +91,10 @@ from quivers.experiments.runner import (
     run_experiment,
     stored_records,
 )
-from quivers.experiments.layers_export import write_derived_layers
 
 __all__ = [
+    "RunRef",
+    "read_run",
     "COMPUTATIONAL_WORKFLOW_PROFILE",
     "CRATE_PROFILES",
     "CheckReport",

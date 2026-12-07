@@ -19,10 +19,11 @@ from urllib.parse import unquote, urlparse
 
 import didactic.api as dx
 
+from quivers.dsl.literate.tangle import code_blocks, is_literate_path, tangle
 from quivers.dsl.modules import (
+    MODULE_SUFFIXES,
     ChainLoader,
     FileSystemLoader,
-    MODULE_SUFFIX,
     ModuleError,
     ModuleGraph,
     ModuleSource,
@@ -31,7 +32,6 @@ from quivers.dsl.modules import (
     StandardLibraryLoader,
     Symbol,
     load_graph,
-    parse_module_path,
 )
 from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
 from quivers.dsl.modules.identity import ParameterModule
@@ -58,18 +58,16 @@ class _OverlayLoader:
     """Serve open buffers below the roots ahead of the files on disk."""
 
     def __init__(self, roots: tuple[Path, ...], overlay: dict[str, str]) -> None:
-        self.roots = roots
+        self.files = FileSystemLoader(roots)
         self.overlay = overlay
 
     def _path_of(self, file: Path) -> tuple[str, ...] | None:
-        for root in self.roots:
-            if file.is_relative_to(root):
-                relative = file.relative_to(root).with_suffix("")
-                try:
-                    return parse_module_path(".".join(relative.parts))
-                except ValueError:
-                    return None
-        return None
+        if not file.name.endswith(MODULE_SUFFIXES):
+            return None
+        try:
+            return self.files.module_path_of(file)
+        except ValueError:
+            return None
 
     def find(self, path: tuple[str, ...]) -> tuple[ModuleSource, ...]:
         found: list[ModuleSource] = []
@@ -79,7 +77,7 @@ class _OverlayLoader:
                     ModuleSource(
                         identity=SourceModule(path=path),
                         label=file,
-                        text=text,
+                        text=tangle(text) if is_literate_path(file) else text,
                         file=file,
                     )
                 )
@@ -205,10 +203,11 @@ class Workspace:
         resolved = file.resolve()
         roots = self.roots_for(resolved)
         files = FileSystemLoader(roots)
+        text = self.text_of(resolved)
         root = ModuleSource(
             identity=SourceModule(path=files.root_path_of(resolved)),
             label=str(resolved),
-            text=self.text_of(resolved),
+            text=tangle(text) if is_literate_path(resolved) else text,
             file=str(resolved),
         )
         loader = ChainLoader(
@@ -227,12 +226,37 @@ class Workspace:
         found = {
             file.resolve()
             for root in self.roots
-            for file in root.rglob("*" + MODULE_SUFFIX)
+            for suffix in MODULE_SUFFIXES
+            for file in root.rglob("*" + suffix)
         }
-        found |= {Path(file) for file in self.overlay}
+        found |= {Path(file) for file in self.overlay if file.endswith(MODULE_SUFFIXES)}
         return tuple(sorted(found))
 
     # -- navigation -------------------------------------------------------
+
+    def core_offset(self, file: Path, offset: int) -> int:
+        """Translate a document offset to its checked module, or -1 on prose."""
+        if not is_literate_path(file):
+            return offset
+        text = self.text_of(file)
+        line, column = line_column(text, offset)
+        indentation = _code_indentation(text, line)
+        if indentation is None or column < indentation:
+            return -1
+        return byte_offset(tangle(text), line, column - indentation)
+
+    def source_span(self, span: SpanLocation) -> SpanLocation:
+        """Translate a checked module range to its Markdown source."""
+        if not is_literate_path(span.file):
+            return span
+        text = self.text_of(Path(span.file))
+        code = tangle(text)
+        offsets = []
+        for offset in (span.start, span.end):
+            line, column = line_column(code, offset)
+            indentation = _code_indentation(text, line) or 0
+            offsets.append(byte_offset(text, line, column + indentation))
+        return span.with_(start=offsets[0], end=offsets[1])
 
     @staticmethod
     def file_resolutions(graph: ModuleGraph) -> tuple[Resolution, ...]:
@@ -354,10 +378,11 @@ class Workspace:
             If a module does not parse.
         """
         graph = self.graph_for(file)
-        resolution = self.resolution_at(graph, offset)
+        resolution = self.resolution_at(graph, self.core_offset(file, offset))
         if resolution is None or resolution.symbol is None:
             return None
-        return self.declaration_of(graph, resolution.symbol)
+        span = self.declaration_of(graph, resolution.symbol)
+        return self.source_span(span) if span is not None else None
 
     def symbol_at(self, file: Path, offset: int) -> Symbol | None:
         """The module-level name at a position.
@@ -381,7 +406,9 @@ class Workspace:
         ParseError
             If a module does not parse.
         """
-        resolution = self.resolution_at(self.graph_for(file), offset)
+        resolution = self.resolution_at(
+            self.graph_for(file), self.core_offset(file, offset)
+        )
         return None if resolution is None else resolution.symbol
 
     def references(self, symbol: Symbol) -> tuple[SpanLocation, ...]:
@@ -409,11 +436,27 @@ class Workspace:
                 continue
             for resolution in self.file_resolutions(graph):
                 if resolution.symbol is not None and _same(resolution.symbol, symbol):
-                    found.add((str(file), resolution.name_start, resolution.name_end))
+                    span = self.source_span(
+                        SpanLocation(
+                            file=str(file),
+                            start=resolution.name_start,
+                            end=resolution.name_end,
+                        )
+                    )
+                    found.add((span.file, span.start, span.end))
         return tuple(
             SpanLocation(file=file, start=start, end=end)
             for file, start, end in sorted(found)
         )
+
+
+def _code_indentation(text: str, line: int) -> int | None:
+    for block in code_blocks(text):
+        first = block.first_body_line - 1
+        if first <= line < first + block.body.count("\n"):
+            raw = text.split("\n")[line]
+            return len(block.indent) if raw.startswith(block.indent) else 0
+    return None
 
 
 def _nested_declaration(graph: ModuleGraph, symbol: Symbol) -> SpanLocation | None:

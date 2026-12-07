@@ -93,6 +93,10 @@ WITHOUT_EXAMPLES: dict[str, dict[str, str]] = {
         "token_alignment",
         "token_matches",
     ),
+    "std.learning": {
+        "TrainingPlan": "the checked carrier is used by the locked learning experiments in "
+        "demos/noisy-parser/noisy_parser.qvr",
+    },
     "std.semiring": _reasons(
         _INSTANCE,
         "",

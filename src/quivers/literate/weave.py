@@ -29,15 +29,22 @@ from quivers.dsl.literate.directives import (
 from quivers.dsl.literate.prose import prose_references
 from quivers.dsl.literate.tangle import is_literate_path, module_stem
 from quivers.dsl.modules import interpret, load_file_graph
+from quivers.experiments.data import read_pinned_bytes
 from quivers.experiments.errors import ExperimentError
 from quivers.experiments.plan import ExperimentPlan, plan_experiment
-from quivers.experiments.runner import PointRun, run_experiment
-from quivers.incremental.store import ArtifactStore
+from quivers.experiments.runner import PointRun, run_experiment, stored_records
+from quivers.incremental.store import ArtifactStore, StoreError
 from quivers.literate.references import check_references, declared_names
 from quivers.qiec.serialization import JsonValue
 
 type ProblemCode = Literal[
-    "prose-reference", "woven-stale", "woven-missing", "woven-experiment"
+    "prose-reference",
+    "woven-stale",
+    "woven-missing",
+    "woven-experiment",
+    "evidence-corrupt",
+    "evidence-display",
+    "evidence-missing",
 ]
 """What a document problem is about."""
 
@@ -125,6 +132,17 @@ def render_result(runs: tuple[PointRun, ...]) -> tuple[str, ...]:
                     f"sd {_format(item.get('sd'))}"
                 )
             continue
+        if outputs.get("kind") == "learn":
+            metrics = outputs.get("metrics")
+            if not isinstance(metrics, dict):
+                raise ExperimentError(
+                    "experiment-record", "a learning record has no metrics"
+                )
+            lines.extend(
+                f"{prefix}{name}: {_format(value)}"
+                for name, value in sorted(metrics.items())
+            )
+            continue
         result = outputs.get("result")
         if not isinstance(result, dict):
             raise ExperimentError("experiment-record", "a run record has no result")
@@ -202,7 +220,20 @@ def weave_document(
     computed = 0
     for directive in experiment_directives(text):
         plan = plan_experiment(path, directive.experiment, roots=roots)
-        runs = run_experiment(plan, store=store, rerun=rerun)
+        if plan.kind == "learn":
+            runs = tuple(
+                run for run in stored_records(plan, store=store) if run is not None
+            )
+            if len(runs) != len(plan.points):
+                raise ExperimentError(
+                    "evidence-missing",
+                    "learning evidence is missing; use qvr experiment run",
+                    file=str(path),
+                    line=directive.line,
+                    column=directive.column,
+                )
+        else:
+            runs = run_experiment(plan, store=store, rerun=rerun)
         computed += sum(1 for run in runs if not run.hit)
         bodies[directive.line] = woven_body(_fields(plan), render_result(runs))
         woven.append(directive.experiment)
@@ -212,7 +243,10 @@ def weave_document(
 
 
 def check_document(
-    path: str | Path, *, roots: tuple[str | Path, ...] | None = None
+    path: str | Path,
+    *,
+    roots: tuple[str | Path, ...] | None = None,
+    verify_content: bool = False,
 ) -> tuple[DocumentProblem, ...]:
     """Check a literate document's prose references and woven results.
 
@@ -298,6 +332,37 @@ def check_document(
                     f"{plan.hash}; run qvr weave {file}",
                 )
             )
+        elif verify_content:
+            code: ProblemCode = "evidence-corrupt"
+            try:
+                for item in plan.data:
+                    read_pinned_bytes(
+                        Path(item.path),
+                        item.pin,
+                        origin=plan.file,
+                        line=item.line,
+                        column=item.column,
+                    )
+                runs = tuple(run for run in stored_records(plan) if run is not None)
+                if len(runs) != len(plan.points):
+                    code = "evidence-missing"
+                    raise ValueError(
+                        "cached evidence for this legacy directive is missing"
+                    )
+                expected = woven_body(_fields(plan), render_result(runs))
+                if directive.body != expected:
+                    code = "evidence-display"
+                    raise ValueError("woven body differs from the stored evidence")
+            except (ExperimentError, StoreError, OSError, ValueError) as error:
+                problems.append(
+                    DocumentProblem(
+                        file=file,
+                        line=directive.line,
+                        column=directive.column,
+                        code=code,
+                        message=str(error),
+                    )
+                )
     return tuple(sorted(problems, key=lambda item: (item.line, item.column)))
 
 

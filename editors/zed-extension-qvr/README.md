@@ -57,6 +57,10 @@ In Zed's Extensions view, choose **Install Dev Extension** and select
 extension after changing its manifest or packaged queries. `.qvr`
 files then use the tree-sitter grammar declared by the extension.
 
+`.qmd` files use the **QVR Publication** language, which attaches `qvr-lsp`.
+Hover on a `{qvr-result}` fence to inspect the stored projection and run
+digest. The server reports missing, stale, or corrupt evidence at the fence.
+
 ## Install (when published)
 
 Once this extension is submitted to the public Zed extension registry,
@@ -70,9 +74,8 @@ editors/zed-extension-qvr/
 ├── extension.toml                     extension manifest
 ├── Cargo.toml / Cargo.lock            Rust adapter dependencies
 ├── src/lib.rs                         language-server launch adapter
-├── languages/qvr/
-│   ├── config.toml                    Zed language config (file types, comments)
-│   └── highlights.scm                 tree-sitter highlight queries
+├── languages/qvr/                     QVR language config and highlight queries
+├── languages/qvr-publication/         Quarto file association
 └── README.md
 ```
 

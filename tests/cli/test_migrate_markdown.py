@@ -11,9 +11,7 @@ import pytest
 from quivers.cli import migrate as migrate_cli
 from quivers.cli._markdown_migration import migrate_markdown, scan_blocks
 from quivers.cli.migrations import MigrationError, compose_migration
-
 from tests.test_doc_blocks import _collect_qvr_blocks, _iter_md_files
-
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RELEASED = (
@@ -192,3 +190,19 @@ def test_cli_migrates_markdown_and_reports_fragments(
     assert migrate_cli.main(_args(tmp_path)) == 0
     assert guide.read_text() == text.replace(RELEASED, MIGRATED)
     assert literate.read_text() == f"```qvr\n{MIGRATED}```\n"
+
+
+def test_migration_preserves_the_bytes_of_a_pinned_result_request() -> None:
+    directive = (
+        "\n📚\n```{qvr-result} result\n"
+        '{"experiment":"value","point":[],"run":"'
+        + "a"
+        * 64
+        + '","select":"result.value"}\n'
+        "4\n```\n"
+    )
+    code = "```qvr\nobject Axis : FinSet 2\n```\n"
+    assert (
+        _migrate(code + directive, literate=True).text
+        == code.replace("Axis", "Index") + directive
+    )

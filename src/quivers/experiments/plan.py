@@ -63,19 +63,19 @@ from quivers.dsl.modules import (
     module_display,
 )
 from quivers.dsl.parser import parse
+from quivers.experiments._lockfile import resolve_pin, write_lock
+from quivers.experiments._preparation import (
+    PlannedPreparation,
+    check_experiment_bindings,
+)
 from quivers.experiments.data import checked_data_reader, data_reader_key
 from quivers.experiments.errors import ExperimentError
-from quivers.experiments._lockfile import resolve_pin, write_lock
 from quivers.experiments.methods import (
     ExperimentMethod,
     MethodKind,
     OptionValue,
     experiment_method,
     experiment_methods,
-)
-from quivers.experiments._preparation import (
-    PlannedPreparation,
-    check_experiment_bindings,
 )
 from quivers.incremental.fits import program_source_digest
 from quivers.modeling.model import Model
@@ -908,6 +908,19 @@ def plan_experiment(
         )
     options = _options(method, experiment, file)
     point: EntryPoint = entry_point(module, entry_name)
+    if method.kind == "learn":
+        from quivers.learning.qvr import validate_learning_entry
+
+        try:
+            validate_learning_entry(module, entry_name)
+        except ValueError as error:
+            raise ExperimentError(
+                "experiment-learning",
+                str(error),
+                file=file,
+                line=experiment.infer.line,
+                column=experiment.infer.col,
+            ) from error
     model: Model | None = None
     if method.kind == "fit":
         if point.kind != "program":
@@ -1005,6 +1018,19 @@ def plan_experiment(
                 "entry" if point.kind == "program" else "computation", entry_name
             )
             .hash
+        )
+    if method.kind == "learn":
+        from quivers.learning.plan import PROVIDER
+
+        # A plan can choose declared query providers by name. Include the
+        # checked source closure even when the builder contains only strings.
+        entry_hash = tagged_digest(
+            "experiment-learning-entry",
+            [
+                entry_hash,
+                PROVIDER,
+                program_source_digest(ProgramSource.of_graph(graph, links)),
+            ],
         )
     run_entry_hash = (
         tagged_digest(

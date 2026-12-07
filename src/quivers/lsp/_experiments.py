@@ -20,7 +20,24 @@ def analyze_experiment_bindings(
     for experiment in syntax.experiments:
         # The experiment can select a different module graph from the
         # document's graph. The experiment planner checks the linked graph.
-        if (not experiment.bindings and not experiment.data) or experiment.links:
+        if experiment.links:
+            continue
+        if experiment.infer.method == "learn" and not experiment.handlers:
+            from quivers.learning.qvr import validate_learning_entry
+
+            try:
+                validate_learning_entry(module, experiment.program)
+            except ValueError as error:
+                diagnostics.append(
+                    Diagnostic(
+                        message=str(error),
+                        code="experiment-learning",
+                        line=experiment.infer.line,
+                        col=experiment.infer.col,
+                        severity="error",
+                    )
+                )
+        if not experiment.bindings and not experiment.data:
             continue
         try:
             checked, stages = check_experiment_bindings(

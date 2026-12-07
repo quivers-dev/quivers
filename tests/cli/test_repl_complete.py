@@ -169,11 +169,22 @@ def test_load_command_completes_its_path_argument(tmp_path, monkeypatch) -> None
     )
 
 
+def test_evidence_command_completes_its_path_argument(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "report.qmd").touch()
+    (tmp_path / "results.qvr.md").touch()
+    matches = all_completions(ReplSession(), ":evidence re")
+    assert {match.text for match in matches} == {
+        ":evidence report.qmd",
+        ":evidence results.qvr.md",
+    }
+
+
 def test_all_interactive_frontends_retain_command_arguments() -> None:
     from quivers.cli.repl_complete import _completion_prefix
     from quivers.cli.repl_tui import _word_prefix
     from quivers.kernel.quivers_kernel import _prefix_at
 
-    for source in (":load ./mod", ":transpile sta"):
+    for source in (":load ./mod", ":transpile sta", ":evidence ./rep"):
         for prefix in (_completion_prefix, _word_prefix, _prefix_at):
             assert prefix(source, len(source)) == source

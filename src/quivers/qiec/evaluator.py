@@ -3,6 +3,7 @@
 The evaluator is deliberately an interpreter, not an optimized execution
 engine.  It gives ``Return``, ``Bind``, ``Perform``, and ``Handle`` one
 operational meaning against which lowerings and backend runtimes can be tested.
+Dense sums of products may use a Torch contraction with the same checked axes.
 Core terms remain serializable: host values and executable handler clauses live
 only in :class:`RuntimeAttachments` and are addressed by stable QIEC IDs.
 
@@ -39,6 +40,7 @@ from quivers.qiec._pure_application import (
     _product_application,
     _record_layouts,
 )
+from quivers.qiec._tensor_contraction import dense_contraction
 from quivers.qiec.effects import (
     EMPTY_ROW,
     EffectRequest,
@@ -3353,6 +3355,14 @@ class Evaluator:
                 return dpp_log_prob(features, membership)
             except ValueError as error:
                 raise EvaluationError(f"dpp_log_prob failed: {error}") from error
+        if (
+            isinstance(value, Reduction | Comprehension)
+            and not self.numbers.is_exact
+            and not self._holes_live
+        ):
+            contracted = dense_contraction(value, environment)
+            if contracted is not None:
+                return contracted
         if isinstance(value, Reduction):
             return _reduce(
                 value.operator,

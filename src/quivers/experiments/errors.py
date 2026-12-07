@@ -16,10 +16,14 @@ type ExperimentErrorCode = Literal[
     "experiment-handler",
     "experiment-binding",
     "experiment-link",
+    "experiment-learning",
     "experiment-reference",
     "experiment-check",
     "experiment-record",
     "qiec-hole",
+    "evidence-missing",
+    "evidence-stale",
+    "evidence-corrupt",
 ]
 """What an experiment refusal is about."""
 

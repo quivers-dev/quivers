@@ -27,28 +27,44 @@ import math
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from hashlib import sha256
+from os.path import relpath
 from pathlib import Path
 from typing import cast
+from uuid import uuid4
 
 import didactic.api as dx
 import torch
 
 from quivers import __version__
+from quivers._document_evidence import RunRef, literate_code_digest
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.diagnostics.convergence import summary
+from quivers.experiments._lockfile import update_command
+from quivers.experiments._preparation import PreparationRun, prepare_values
 from quivers.experiments.data import checked_data_reader, read_pinned, read_pinned_bytes
 from quivers.experiments.errors import ExperimentError
-from quivers.experiments._lockfile import update_command
 from quivers.experiments.methods import experiment_method
 from quivers.experiments.plan import ExperimentPlan, ExperimentPoint, PlannedData
-from quivers.experiments._preparation import PreparationRun, prepare_values
+from quivers.experiments.records import retain_run
 from quivers.incremental.engine import engine_identity
 from quivers.incremental.fits import ExternalValue, FitCache
 from quivers.incremental.store import ArtifactStore
+from quivers.inference import MCMCResult
 from quivers.modeling.model import ModelFit
-from quivers.qiec.content_hash import tagged_digest
+from quivers.qiec.content_hash import content_digest, tagged_digest
 from quivers.qiec.entries import HostValue, entry_point, json_value
 from quivers.qiec.serialization import JsonValue
+from quivers.qiec.types import (
+    BOOL,
+    INT,
+    REAL,
+    STRING,
+    RecordType,
+    TypeApplication,
+    TypeExpr,
+    product_type,
+)
 
 RECORD_FORMAT = "qvr-experiment-record/v1"
 """The format of an experiment record."""
@@ -71,6 +87,11 @@ class PointRun(ValueModel):
     record : JsonValue
         The record as mutable JSON data, compared by identity.
     """
+
+    @property
+    def ref(self) -> RunRef:
+        """The immutable publication reference for this attempt."""
+        return RunRef.of(self.record)
 
     point: ExperimentPoint
     key: str
@@ -202,6 +223,44 @@ def _host_values(
     return values
 
 
+def _carrier(type_: TypeExpr) -> JsonValue:
+    for scalar, name in (
+        (BOOL, "Bool"),
+        (INT, "Int"),
+        (REAL, "Real"),
+        (STRING, "String"),
+    ):
+        if scalar == type_:
+            return {"family": name}
+    if isinstance(type_, RecordType) and type_.row.tail is None:
+        return {
+            "family": "Record",
+            "fields": {field.label: _carrier(field.type) for field in type_.row.fields},
+        }
+    if isinstance(type_, TypeApplication) and type_.constructor.name.startswith(
+        "Product"
+    ):
+        if type_.constructor == product_type(*type_.arguments).constructor:
+            return {
+                "family": "Product",
+                "fields": [_carrier(item) for item in type_.arguments],
+            }
+    return {"family": "QIEC"}
+
+
+def _result_carrier(plan: ExperimentPlan) -> JsonValue:
+    if plan.entry_kind == "program":
+        entry = next(item for item in plan.module.entries if item.name == plan.entry)
+        computation = next(
+            item for item in plan.module.computations if item.id == entry.computation
+        )
+    else:
+        computation = next(
+            item for item in plan.module.computations if item.name == plan.entry
+        )
+    return _carrier(computation.type.result)
+
+
 def _run_outputs(
     plan: ExperimentPlan,
     given: Mapping[str, HostValue],
@@ -231,13 +290,21 @@ def _run_outputs(
         seed=plan.seed,
         numbers=settings.numbers,
     )
-    return {"kind": "run", "run_key": cached.key, "result": _finite(cached.payload)}
+    return {
+        "kind": "run",
+        "run_key": cached.key,
+        "result": _finite(cached.payload),
+        "schema": _result_carrier(plan),
+    }
 
 
 def _fit_outputs(
     plan: ExperimentPlan,
     given: Mapping[str, HostValue],
     cache: FitCache,
+    *,
+    lineage: tuple[str, ...],
+    refresh: bool,
 ) -> JsonValue:
     method = experiment_method(plan.method)
     if method is None or method.build_fit is None or plan.model is None:
@@ -256,7 +323,15 @@ def _fit_outputs(
             for name, value in given.items()
         },
     )
-    fit = cache.fit(plan.model, data, method=fit_method, seed=plan.seed)
+    fit = cache.fit(
+        plan.model,
+        data,
+        method=fit_method,
+        seed=plan.seed,
+        lineage=lineage,
+        refresh=refresh,
+        retain=True,
+    )
     if not isinstance(fit, ModelFit):
         raise ExperimentError(
             "experiment-method", f"{plan.method} did not return a posterior fit"
@@ -267,8 +342,41 @@ def _fit_outputs(
         seed=plan.seed,
     )
     summaries = summary(draws)
+    posterior = fit.posterior
+    diagnostics: JsonValue = {}
+    if isinstance(posterior, MCMCResult):
+        diagnostics = {
+            "log_densities": _tensor_json(posterior.log_densities),
+            "acceptance_rates": _tensor_json(posterior.acceptance_rates),
+            "divergence_counts": _tensor_json(posterior.divergence_counts),
+            "sample_stats": {
+                name: _tensor_json(value)
+                for name, value in posterior.sample_stats.items()
+            },
+            "component_acceptance": {
+                name: _tensor_json(value)
+                for name, value in posterior.component_acceptance.items()
+            },
+            "num_warmup": posterior.num_warmup,
+            "num_samples": posterior.num_samples,
+            "stopped_by": list(posterior.stopped_by),
+        }
     return {
         "kind": "fit",
+        "fit_artifact": cache.log[-1].artifact,
+        "draw_schema": {
+            name: {
+                "dtype": str(value.dtype),
+                "shape": list(value.shape),
+                "axes": [
+                    "chain",
+                    "draw",
+                    *[f"event_{i}" for i in range(value.ndim - 2)],
+                ],
+            }
+            for name, value in draws.items()
+        },
+        "diagnostics": diagnostics,
         "draws": {site: _tensor_json(tensor) for site, tensor in draws.items()},
         "summary": {
             site: {
@@ -283,6 +391,40 @@ def _fit_outputs(
     }
 
 
+def _portable_inputs(plan: ExperimentPlan) -> dict[str, JsonValue]:
+    """Pin local source and data bytes with a codec available to offline readers."""
+    module = Path(plan.file).resolve()
+    stdlib = Path(__file__).resolve().parents[1] / "stdlib"
+    pins = {}
+    for source in plan.sources:
+        path = Path(source.path).resolve()
+        if path.is_relative_to(stdlib):
+            continue
+        payload = path.read_bytes()
+        if content_digest(payload) != source.digest:
+            raise ExperimentError(
+                "evidence-stale",
+                f"checked source {path} changed during planning",
+                file=plan.file,
+                line=plan.line,
+            )
+        pins[relpath(path, module.parent)] = (
+            {"codec": "qvr-literate-code/v1", "digest": literate_code_digest(payload)}
+            if path.name.endswith(".qvr.md")
+            else sha256(payload).hexdigest()
+        )
+    for item in plan.data:
+        _, payload = read_pinned_bytes(
+            Path(item.path),
+            item.pin,
+            origin=plan.file,
+            line=item.line,
+            column=item.column,
+        )
+        pins[relpath(item.path, module.parent)] = sha256(payload).hexdigest()
+    return pins
+
+
 def _record(
     plan: ExperimentPlan,
     point: ExperimentPoint,
@@ -292,10 +434,12 @@ def _record(
     ended: datetime,
     log: list[str],
     preparation: list[PreparationRun],
+    portable_inputs: dict[str, JsonValue],
 ) -> JsonValue:
     base = Path(plan.file).resolve().parent
     return {
         "format": RECORD_FORMAT,
+        "attempt": uuid4().hex,
         "experiment": plan.name,
         "module": plan.root,
         "file": Path(plan.file).name,
@@ -312,6 +456,7 @@ def _record(
             "entry": plan.entry,
             "entry_kind": plan.entry_kind,
             "entry_hash": plan.entry_hash,
+            "portable_files": portable_inputs,
             "data": [
                 {
                     "name": item.name,
@@ -419,6 +564,9 @@ def run_experiment(
     store: ArtifactStore | None = None,
     engine: str | None = None,
     rerun: bool = False,
+    refresh_fit: bool = False,
+    resume: str | None = None,
+    stop_after: int | None = None,
 ) -> tuple[PointRun, ...]:
     """Run every point of an experiment, reusing stored records.
 
@@ -432,7 +580,13 @@ def run_experiment(
         The engine identity; `engine_identity` when None.
     rerun : bool
         Compute every point even when its record is stored, and replace the
-        record.
+        record, still allowing reuse of the full fit.
+    refresh_fit : bool
+        Bypass the point and fit cache, reusing compatible preparation.
+    resume : str | None
+        A checkpoint digest for a single learning point.
+    stop_after : int | None
+        Cumulative update budget for a partial learning run.
 
     Returns
     -------
@@ -452,11 +606,23 @@ def run_experiment(
     """
     artifacts = _store(store, plan)
     identity = engine_identity() if engine is None else engine
+    if (resume is not None or stop_after is not None) and plan.kind != "learn":
+        raise ExperimentError(
+            "experiment-method", "resume and stop-after require infer learn"
+        )
+    if resume is not None and len(plan.points) != 1:
+        raise ExperimentError(
+            "experiment-method", "resume requires a single learning point"
+        )
+    if refresh_fit and plan.kind == "run":
+        raise ExperimentError(
+            "experiment-method", "fit refresh requires a fit or learning experiment"
+        )
     data = read_data(plan)
     provenance = {
         item.name: tagged_digest(
             "experiment-data-input",
-            [item.reader, item.pin.algorithm, item.pin.digest],
+            [item.reader_identity or item.reader, item.pin.algorithm, item.pin.digest],
         )
         for item in plan.data
         if item.pin is not None
@@ -476,14 +642,21 @@ def run_experiment(
         )
     cache = FitCache(artifacts, engine=identity)
     runs: list[PointRun] = []
+    portable_inputs = None
     for point in plan.points:
         key = record_key(point.hash, identity)
-        stored = None if rerun else artifacts.get(RECORD_NAMESPACE, key)
+        stored = (
+            None
+            if rerun or refresh_fit or resume is not None or stop_after is not None
+            else artifacts.get(RECORD_NAMESPACE, key)
+        )
         if stored is not None:
-            runs.append(
-                PointRun(point=point, key=key, hit=True, record=json.loads(stored))
-            )
+            record = json.loads(stored)
+            retain_run(artifacts, record)
+            runs.append(PointRun(point=point, key=key, hit=True, record=record))
             continue
+        if portable_inputs is None:
+            portable_inputs = _portable_inputs(plan)
         given = _host_values(plan, point, data)
         started = datetime.now(UTC)
         clock = time.perf_counter()
@@ -504,13 +677,48 @@ def run_experiment(
             given = {
                 name: value for name, value in prepared.items() if name in target_names
             }
-        outputs = (
-            _run_outputs(plan, given, cache)
-            if plan.kind == "run"
-            else _fit_outputs(plan, given, cache)
+        lineage = (
+            *(provenance[name] for name in sorted(checked_inputs)),
+            *(run.key for run in preparation),
         )
+        learning_log: list[str] = []
+        if plan.kind == "learn":
+            from quivers.learning import run_plan
+            from quivers.learning.qvr import check_qvr_plan
+
+            checked = check_qvr_plan(plan, given, artifacts, identity)
+            try:
+                outputs, hit = run_plan(
+                    checked,
+                    artifacts,
+                    engine=identity,
+                    refresh=refresh_fit,
+                    resume=resume,
+                    stop_after=stop_after,
+                    lineage=(
+                        *(
+                            provenance[name]
+                            for name in sorted(set(provenance) - checked_inputs)
+                        ),
+                        *lineage,
+                    ),
+                )
+            except ValueError as error:
+                raise ExperimentError(
+                    "experiment-learning", str(error), file=plan.file, line=plan.line
+                ) from error
+            learning_log.append(
+                f"learn {outputs['key']}: {'reused' if hit else 'computed'}"
+            )
+        elif plan.kind == "fit":
+            outputs = _fit_outputs(
+                plan, given, cache, lineage=lineage, refresh=refresh_fit
+            )
+        else:
+            outputs = _run_outputs(plan, given, cache)
         ended = datetime.now(UTC)
         log = [
+            *learning_log,
             *(
                 f"let {run.key}: {'reused' if run.reused else 'computed'}"
                 for run in preparation
@@ -522,14 +730,24 @@ def run_experiment(
         ]
         log.append(f"{plan.method} took {time.perf_counter() - clock:.3f} s")
         record = _record(
-            plan, point, identity, outputs, started, ended, log, preparation
+            plan,
+            point,
+            identity,
+            outputs,
+            started,
+            ended,
+            log,
+            preparation,
+            portable_inputs,
         )
-        artifacts.put(
-            RECORD_NAMESPACE,
-            key,
-            json.dumps(record, sort_keys=True, allow_nan=False).encode("utf-8"),
-            label=f"experiment {plan.name} {point.label}".rstrip(),
-        )
+        retain_run(artifacts, record)
+        if plan.kind != "learn" or outputs["complete"]:
+            artifacts.put(
+                RECORD_NAMESPACE,
+                key,
+                json.dumps(record, sort_keys=True, allow_nan=False).encode("utf-8"),
+                label=f"experiment {plan.name} {point.label}".rstrip(),
+            )
         runs.append(PointRun(point=point, key=key, hit=False, record=record))
     return tuple(runs)
 

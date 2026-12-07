@@ -23,18 +23,18 @@ TUI exactly.
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from collections.abc import Generator, Iterator
+from pathlib import Path
 from typing import Any, cast
 
 import didactic.api as dx
+from lsprotocol import types as lsp
 from pygls.lsp.server import LanguageServer
 from pygls.protocol.language_server import LanguageServerProtocol, lsp_method
-from lsprotocol import types as lsp
 
 from quivers import __version__
-from quivers.analysis.scope import ScopedRef, resolve_scoped_path, top_level_bindings
 from quivers._family_schemas import _family_signature
+from quivers.analysis.scope import ScopedRef, resolve_scoped_path, top_level_bindings
 from quivers.cli.repl_complete import all_completions
 from quivers.cli.repl_highlight import (
     SEMANTIC_TOKEN_MODIFIERS,
@@ -66,22 +66,22 @@ from quivers.dsl.ast_nodes.program_steps import MODEL_BIND_OPERATIONS, CallStep
 from quivers.dsl.ast_nodes.qiec import (
     QiecBinder,
     QiecComputationDecl,
-    QiecInterpretationDecl,
-    QiecRelationComposeDecl,
-    QiecRelationDecl,
-    QiecRelationScoreDecl,
-    QiecRelationTransformDecl,
-    QiecStringGraphDecl,
-    QiecStringGraphScoreDecl,
     QiecEffectDecl,
     QiecEffectInstanceDecl,
     QiecFamilyDecl,
     QiecHandlerDecl,
     QiecHandlerReturnClause,
     QiecIndexDecl,
-    QiecIndexMapDecl,
     QiecIndexMapClause,
+    QiecIndexMapDecl,
+    QiecInterpretationDecl,
     QiecLocalBinding,
+    QiecRelationComposeDecl,
+    QiecRelationDecl,
+    QiecRelationScoreDecl,
+    QiecRelationTransformDecl,
+    QiecStringGraphDecl,
+    QiecStringGraphScoreDecl,
     QiecTypeName,
     QiecValueParameter,
 )
@@ -91,6 +91,10 @@ from quivers.dsl.emit import (
     _emit_qiec_type,
     module_to_source,
 )
+from quivers.dsl.literate.tangle import code_blocks
+from quivers.dsl.modules import ModuleError, Symbol, module_display
+from quivers.dsl.parser import ParseError
+from quivers.dsl.parser.core import file_names, parse_tree
 from quivers.dsl.qiec_tooling import (
     QiecBinding,
     call_site_at,
@@ -104,10 +108,6 @@ from quivers.dsl.qiec_tooling import (
     qiec_local_bindings,
     qualified_operation_signature,
 )
-from quivers.qiec.effects import render_row
-from quivers.qiec.entries import entry_points, render_entry
-from quivers.qiec.module import inferred_computation_type
-from quivers.lsp.notation import NotationTarget, notation_definition, notation_hover
 from quivers.lsp.document import DocumentState, decl_names
 from quivers.lsp.holes import (
     fill_candidates,
@@ -116,6 +116,7 @@ from quivers.lsp.holes import (
     hole_span,
     render_goal,
 )
+from quivers.lsp.notation import NotationTarget, notation_definition, notation_hover
 from quivers.lsp.workspace import (
     SpanLocation,
     Workspace,
@@ -123,9 +124,9 @@ from quivers.lsp.workspace import (
     file_of_uri,
     line_column,
 )
-from quivers.dsl.modules import ModuleError, Symbol, module_display
-from quivers.dsl.parser import ParseError
-from quivers.dsl.parser.core import file_names, parse_tree
+from quivers.qiec.effects import render_row
+from quivers.qiec.entries import entry_points, render_entry
+from quivers.qiec.module import inferred_computation_type
 
 SERVER_NAME = "qvr-lsp"
 """The server name reported to clients and attached to diagnostics."""
@@ -201,7 +202,7 @@ def build_server(*, target: str | None = None) -> LanguageServer:
     def sync_workspace(ls: LanguageServer, doc: DocumentState) -> None:
         workspace.set_roots(_workspace_roots(ls))
         file = file_of_uri(doc.uri)
-        if file is not None:
+        if file is not None and file.suffix != ".qmd":
             workspace.open(file, doc.source)
 
     # ----- lifecycle ----------------------------------------------------
@@ -243,8 +244,11 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         doc = docs.get(params.text_document.uri)
         if doc is None:
             return
-        if params.text is not None:
-            doc.update(source=params.text, version=doc.version)
+        if params.text is not None or doc.result_hovers or "{qvr-result}" in doc.source:
+            doc.update(
+                source=params.text if params.text is not None else doc.source,
+                version=doc.version,
+            )
         _publish(ls, doc)
 
     @server.feature(lsp.TEXT_DOCUMENT_DID_CLOSE)
@@ -291,10 +295,24 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         _ls: LanguageServer, params: lsp.SemanticTokensParams
     ) -> lsp.SemanticTokens:
         doc = docs.get(params.text_document.uri)
-        if doc is None:
+        if doc is None or doc.is_publication:
             return lsp.SemanticTokens(data=[])
+        source = doc.source
+        if doc.is_literate:
+            lines = {
+                line
+                for block in code_blocks(source)
+                for line in range(
+                    block.first_body_line,
+                    block.first_body_line + block.body.count("\n"),
+                )
+            }
+            source = "\n".join(
+                line if number in lines else ""
+                for number, line in enumerate(source.split("\n"), 1)
+            )
         env_kinds = _env_kinds_for(doc)
-        data = to_semantic_token_data(doc.source, env_kinds=env_kinds)
+        data = to_semantic_token_data(source, env_kinds=env_kinds)
         return lsp.SemanticTokens(data=data)
 
     # ----- hover --------------------------------------------------------
@@ -305,6 +323,13 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         if doc is None:
             return None
         position = _python_position(doc.source, params.position)
+        result = doc.result_hovers.get(position.line)
+        if result is not None:
+            return lsp.Hover(
+                contents=lsp.MarkupContent(kind=lsp.MarkupKind.Markdown, value=result)
+            )
+        if doc.is_publication:
+            return None
         quotation = notation_hover(
             doc.flat_module or doc.module,
             doc.source,
@@ -575,7 +600,7 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         _ls: LanguageServer, params: lsp.CompletionParams
     ) -> lsp.CompletionList:
         doc = docs.get(params.text_document.uri)
-        if doc is None:
+        if doc is None or doc.is_publication:
             return lsp.CompletionList(is_incomplete=False, items=[])
         position = _python_position(doc.source, params.position)
         session = ReplSession()
@@ -615,7 +640,9 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         _ls: LanguageServer, params: lsp.DocumentFormattingParams
     ) -> list[lsp.TextEdit] | None:
         doc = docs.get(params.text_document.uri)
-        return _format_document(doc) if doc is not None else None
+        if doc is None or doc.is_literate or doc.is_publication:
+            return None
+        return _format_document(doc)
 
     # The pygls feature decorator registers each handler with the
     # server, but the resulting name is never referenced from this
@@ -791,7 +818,7 @@ def module_language_hover(
     offset = byte_offset(doc.source, position.line, position.character)
     try:
         graph = workspace.graph_for(file)
-        resolution = workspace.resolution_at(graph, offset)
+        resolution = workspace.resolution_at(graph, workspace.core_offset(file, offset))
         if resolution is None or resolution.symbol is None:
             return None
         span = workspace.declaration_of(graph, resolution.symbol)
@@ -802,6 +829,7 @@ def module_language_hover(
     kinds = ", ".join(symbol.kinds) or "name"
     lines = [f"**{kinds}** `{qualified}`"]
     if span is not None:
+        span = workspace.source_span(span)
         text = workspace.text_of(Path(span.file)).encode("utf-8")
         start = text.rfind(b"\n", 0, span.start) + 1
         end = text.find(b"\n", span.start)

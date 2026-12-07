@@ -4,6 +4,18 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.79.0] - 2026-12-07
+
+### Added
+
+- **Verified literate results.** Pin a run, sweep point, and observable in a `{qvr-result}` fence. Inspect stored evidence from the CLI, REPL, TUI, or language server, and export it for Quarto to verify and render without the training runtime.
+- **Finite structured learning.** QVR and Python use the same checked plan for learning from meaning labels, preferences over marginalized meanings, and rewards over sampled edit and proof actions. Runs retain behavior-policy scores and resumable checkpoints.
+- **Reusable experiment fits.** Retain full inference and training products so a new projection can reuse them. An explicit fit refresh creates a new run while earlier pinned results remain addressable.
+
+### Fixed
+
+- **Dense matrix multiplication.** The reference evaluator uses a Torch contraction for matching floating-point finite-axis operations and retains scalar evaluation for exact arithmetic and unsupported cases.
+
 ## [0.78.0] - 2026-12-06
 
 ### Added

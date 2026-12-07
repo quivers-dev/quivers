@@ -43,23 +43,8 @@ from typing import Literal
 
 import didactic.api as dx
 
-FENCE = re.compile(
-    r"^(?P<indent>[ \t]*)```(?:qvr|R)(?P<example> example)?\n(?P<body>.*?)^(?P=indent)```",
-    re.M | re.S,
-)
-"""A fenced QVR block: its indentation, whether it is an example, and its body."""
-
-MARKER = re.compile(
-    r"<!--\s*compile:\s*"
-    r"(?:(false|standalone|cumulative|qiec|qiec-cumulative)"
-    r"|file\s+(?P<path>[A-Za-z0-9_][A-Za-z0-9_./-]*\.qvr)"
-    r'|refused\s+"(?P<refusal>[^"]+)")'
-    r"(?:\s*,\s*because\s+(?P<reason>.*?))?\s*-->"
-)
-"""The compile-mode marker on the line before a fence: a mode, ``file`` and
-the package path of the file the block is, or ``refused`` and the text its
-diagnostic contains, with the reason a ``false`` marker gives after
-``because``."""
+from quivers._document_evidence import QVR_FENCE as FENCE
+from quivers._document_evidence import QVR_MARKER as MARKER
 
 INCLUDE = re.compile(r'--8<-- "(docs/examples/[a-zA-Z0-9_/-]+\.qvr)"')
 """A block whose whole body includes a corpus file."""
