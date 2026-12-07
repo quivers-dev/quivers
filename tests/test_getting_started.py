@@ -170,9 +170,11 @@ def _shortened(output: str) -> str:
 
 
 def test_the_page_shortens_every_hash_it_shows() -> None:
-    for marker in (
-        "qvr experiment run coins/model.qvr:posterior --locked\n```\n",
-        "Run the same command again to read the stored record from `.qvr/cache`.",
-    ):
-        block = _following(marker)
-        assert len(_SHORT_HASH.findall(block)) == 2, block
+    computed = _following(
+        "qvr experiment run coins/model.qvr:posterior --locked\n```\n"
+    )
+    stored = _following(
+        "Run the same command again to read the stored record from `.qvr/cache`."
+    )
+    assert len(_SHORT_HASH.findall(computed)) == 3, computed
+    assert _SHORT_HASH.findall(stored) == _SHORT_HASH.findall(computed)
