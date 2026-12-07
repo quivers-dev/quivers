@@ -8,6 +8,14 @@ For transpilation, test the emitted syntax and evaluate the emitted and source
 at the same points. The [architecture overview](../getting-started/architecture.md)
 identifies the packages responsible for each stage.
 
+## Record types
+
+Quivers uses `dx.Model` for checked and serializable records, including
+learning plans and editor diagnostics. The standalone publication verifier
+uses standard-library dataclasses for its portable evidence protocol. The
+[contributor guide](https://github.com/quivers-dev/quivers/blob/main/CONTRIBUTING.md#record-types)
+describes validation and wire compatibility at this boundary.
+
 ## Development Environment Setup
 
 ### Prerequisites

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
-
 from quivers._document_evidence import canonical, decode, digest
 from quivers.core.algebras import MARKOV
 from quivers.incremental.engine import engine_identity
@@ -13,6 +11,7 @@ from quivers.learning.plan import (
     CheckedPlan,
     Edit,
     Proof,
+    ProofRows,
     Support,
     TrainingSpec,
 )
@@ -64,7 +63,11 @@ def _query(module, spec):
         raise ValueError("observation does not inhabit the relation input tape")
     label = input_symbols.index(spec.observed)
     edits = tuple(
-        Edit(i, relation.weight_names[slot], output_symbols[labels[1]])
+        Edit(
+            occurrence=i,
+            slot=relation.weight_names[slot],
+            word=output_symbols[labels[1]],
+        )
         for i, (_, _, labels, slot) in enumerate(relation.arcs)
         if labels[0] == label
     )
@@ -105,7 +108,7 @@ def _query(module, spec):
             content.value_hash("learning-channel", channel),
             content.hashes.declaration("entry", spec.proofs).hash,
             content.hashes.declaration("computation", spec.interpretation).hash,
-            [asdict(edit) for edit in edits],
+            [edit.model_dump() for edit in edits],
         ],
     )
     return edits, dependencies
@@ -148,7 +151,7 @@ def _proofs(module, spec, word):
         identity = digest(
             "qvr-learning-proof/v1", [word, _proof_key(proof), len(proofs)]
         )
-        proofs.append(Proof(identity, meaning))
+        proofs.append(Proof(identity=identity, meaning=meaning))
     if (
         not isinstance(row, RuntimeConstructor)
         or row.constructor != constructors[entry]
@@ -174,27 +177,31 @@ def check_plan(
     cached = store.get("learning-preparation", key) if store is not None else None
     if cached is None:
         proofs = tuple(
-            (word, _proofs(module, spec, word))
+            ProofRows(word=word, proofs=_proofs(module, spec, word))
             for word in dict.fromkeys(edit.word for edit in edits)
         )
         if store is not None:
             store.put(
                 "learning-preparation",
                 key,
-                canonical(
-                    [[word, [asdict(proof) for proof in rows]] for word, rows in proofs]
-                ),
+                canonical([rows.to_data() for rows in proofs]),
                 label="checked edit and proof support",
             )
     else:
         proofs = tuple(
-            (word, tuple(Proof(**proof) for proof in rows))
+            ProofRows(
+                word=word, proofs=tuple(Proof.model_validate(proof) for proof in rows)
+            )
             for word, rows in decode(cached)
         )
-    meanings = {proof.meaning for _, rows in proofs for proof in rows}
+    meanings = {proof.meaning for rows in proofs for proof in rows.proofs}
     required = (
         {spec.target, spec.rejected} if spec.objective == "dpo" else {spec.target}
     )
     if spec.objective in ("mean_nll", "dpo") and not required <= meanings:
         raise ValueError("the feedback names a meaning with zero support")
-    return CheckedPlan(spec, Support(dependencies, edits, proofs), seed)
+    return CheckedPlan(
+        spec=spec,
+        support=Support(dependencies=dependencies, edits=edits, proofs=proofs),
+        seed=seed,
+    )

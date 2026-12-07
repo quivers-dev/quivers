@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import didactic.api as dx
+
 from quivers.experiments.errors import ExperimentError
 from quivers.learning.plan import TrainingSpec
 from quivers.learning.structured import check_plan
@@ -64,7 +66,7 @@ def check_qvr_plan(plan, given, store, engine):
         ).to_data()["value"]
         spec = TrainingSpec(**built)
         return check_plan(plan.module, spec, seed=plan.seed, store=store, engine=engine)
-    except (ValueError, TypeError, KeyError) as error:
+    except (dx.ValidationError, ValueError, TypeError, KeyError) as error:
         raise ExperimentError(
             "experiment-learning", str(error), file=plan.file, line=plan.line
         ) from error

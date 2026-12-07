@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass
 from math import isfinite
 from typing import Literal
+
+import didactic.api as dx
 
 from quivers._document_evidence import digest
 
@@ -14,8 +15,7 @@ Objective = Literal["evaluate", "mean_nll", "dpo", "grpo"]
 _ID = re.compile(r"[0-9a-f]{64}")
 
 
-@dataclass(frozen=True, slots=True)
-class TrainingSpec:
+class TrainingSpec(dx.Model):
     """Serializable options shared by the Python and QVR constructors."""
 
     channel: str
@@ -37,23 +37,18 @@ class TrainingSpec:
     initial: str = ""
     reference: str = ""
 
-    def __post_init__(self):
-        if type(self.target) is not bool or type(self.rejected) is not bool:
-            raise ValueError("meaning labels must be Boolean")
+    @dx.model_validator()
+    def _validate_spec(self) -> None:
+        """Check numerical domains and requirements shared by both frontends."""
         for name in ("channel", "proofs", "interpretation", "observed", "free_edit"):
-            value = getattr(self, name)
-            if not isinstance(value, str) or not value:
+            if not getattr(self, name):
                 raise ValueError(f"{name} must be a nonempty string")
-        if self.objective not in ("evaluate", "mean_nll", "dpo", "grpo"):
-            raise ValueError("expected evaluate, mean_nll, dpo or grpo")
         for name in ("steps", "group_size", "epochs"):
-            if type(getattr(self, name)) is not int or getattr(self, name) < 0:
+            if getattr(self, name) < 0:
                 raise ValueError(f"{name} must be a nonnegative integer")
         for name in ("rate", "beta", "clip", "keep_mass", "edit_cost"):
-            value = getattr(self, name)
-            if type(value) not in (int, float) or not isfinite(value):
+            if not isfinite(getattr(self, name)):
                 raise ValueError(f"{name} must be finite")
-            object.__setattr__(self, name, float(value))
         if not 0 < self.keep_mass < 1 or self.edit_cost < 0:
             raise ValueError(
                 "keep_mass must be in (0, 1) and edit_cost must be nonnegative"
@@ -72,7 +67,7 @@ class TrainingSpec:
             raise ValueError("only evaluate has zero update steps")
         for name in ("initial", "reference"):
             value = getattr(self, name)
-            if not isinstance(value, str) or (value and not _ID.fullmatch(value)):
+            if value and not _ID.fullmatch(value):
                 raise ValueError(
                     f"{name} must be an exact snapshot digest or empty for the base state"
                 )
@@ -80,32 +75,44 @@ class TrainingSpec:
             raise ValueError("only DPO accepts a reference snapshot")
 
 
-@dataclass(frozen=True, slots=True)
-class Edit:
+class Edit(dx.Model):
     occurrence: int
     slot: str
     word: str
 
 
-@dataclass(frozen=True, slots=True)
-class Proof:
+class Proof(dx.Model):
     identity: str
     meaning: bool
 
 
-@dataclass(frozen=True, slots=True)
-class Support:
+class ProofRows(dx.Model):
+    word: str
+    proofs: tuple[Proof, ...]
+
+    def to_data(self) -> list:
+        """Encode the word and its proofs in the existing preparation format."""
+        return [self.word, [proof.model_dump() for proof in self.proofs]]
+
+
+class Support(dx.Model):
     dependencies: str
     edits: tuple[Edit, ...]
-    proofs: tuple[tuple[str, tuple[Proof, ...]], ...]
+    proofs: tuple[ProofRows, ...]
 
     @property
     def id(self):
-        return digest("qvr-learning-support/v1", asdict(self))
+        return digest(
+            "qvr-learning-support/v1",
+            {
+                "dependencies": self.dependencies,
+                "edits": [edit.model_dump() for edit in self.edits],
+                "proofs": [rows.to_data() for rows in self.proofs],
+            },
+        )
 
 
-@dataclass(frozen=True, slots=True)
-class CheckedPlan:
+class CheckedPlan(dx.Model):
     """A checked finite parameter layout, objective, and root seed."""
 
     spec: TrainingSpec
@@ -119,7 +126,7 @@ class CheckedPlan:
     def to_data(self):
         return {
             "provider": PROVIDER,
-            "spec": asdict(self.spec),
+            "spec": self.spec.model_dump(),
             "support": self.support.id,
             "seed": self.seed,
         }

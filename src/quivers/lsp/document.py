@@ -10,9 +10,10 @@ documentSymbol, completion) read from a coherent snapshot.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
+
+import didactic.api as dx
 
 from quivers._document_evidence import EvidenceError, display, requests
 from quivers.cli.repl_session import Diagnostic
@@ -109,22 +110,30 @@ type QiecLocalDecl = (
 """A source binder whose identity is lexical rather than module-level."""
 
 
-@dataclass(frozen=True)
-class _ExperimentScope:
+class _ExperimentBinding(dx.Model):
+    """A binding and the source extent of its clause."""
+
+    start: int
+    end: int
+    binder: QiecLocalBinding
+
+
+class _ExperimentScope(dx.Model):
     """An experiment's source extent and the lexical extents of its clauses."""
 
     start: int
     end: int
     inputs: tuple[QiecLocalBinding, ...]
-    bindings: tuple[tuple[int, int, QiecLocalBinding], ...]
+    bindings: tuple[_ExperimentBinding, ...]
 
     def visible(self, offset: int, line: int, col: int) -> tuple[QiecLocalBinding, ...]:
         earlier: list[QiecLocalBinding] = []
-        for start, end, binder in self.bindings:
-            if start <= offset < end:
+        for binding in self.bindings:
+            binder = binding.binder
+            if binding.start <= offset < binding.end:
                 current = (binder,) if _position_covers_name(binder, line, col) else ()
                 return (*self.inputs, *earlier, *current)
-            if start > offset:
+            if binding.start > offset:
                 break
             earlier.append(binder)
         return tuple(
@@ -162,14 +171,19 @@ def _experiment_scopes(
             line, col = tree.line_col(name)
             inputs.append(QiecLocalBinding(name=tree.text(name), line=line, col=col))
         lets = (clause for clause in clauses if tree.kind(clause) == "experiment_let")
+        bindings = []
+        for clause, binding in zip(lets, experiment.bindings, strict=True):
+            start, end = span(clause)
+            bindings.append(
+                _ExperimentBinding(start=start, end=end, binder=binding.binder)
+            )
+        start, end = span(vertex)
         scopes.append(
             _ExperimentScope(
-                *span(vertex),
-                tuple(inputs),
-                tuple(
-                    (*span(clause), binding.binder)
-                    for clause, binding in zip(lets, experiment.bindings, strict=True)
-                ),
+                start=start,
+                end=end,
+                inputs=tuple(inputs),
+                bindings=tuple(bindings),
             )
         )
     return tuple(scopes)

@@ -34,14 +34,19 @@ def _put(store, namespace, payload):
 
 class _Policy:
     def __init__(self, plan):
-        self.plan = plan
+        self.spec = spec = plan.spec
         support = plan.support
-        self.free = [edit.slot == plan.spec.free_edit for edit in support.edits]
-        self.words = {word: i for i, (word, _) in enumerate(support.proofs)}
+        self.edits = support.edits
+        groups = support.proofs
+        word_indices = {group.word: i for i, group in enumerate(groups)}
+        proof_rows = tuple(group.proofs for group in groups)
+        self.edit_groups = tuple(word_indices[edit.word] for edit in self.edits)
+        self.proof_counts = tuple(map(len, proof_rows))
+        self.free = [edit.slot == spec.free_edit for edit in self.edits]
         self.actions = [
             (i, j, proof)
-            for i, edit in enumerate(support.edits)
-            for j, proof in enumerate(support.proofs[self.words[edit.word]][1])
+            for i, group in enumerate(self.edit_groups)
+            for j, proof in enumerate(proof_rows[group])
         ]
         self.meanings = torch.tensor(
             [proof.meaning for _, _, proof in self.actions], device="cpu"
@@ -51,13 +56,11 @@ class _Policy:
             dtype=torch.float64,
             device="cpu",
         )
-        self.rewards = (self.meanings == plan.spec.target).to(
+        self.rewards = (self.meanings == spec.target).to(
             torch.float64
-        ) - plan.spec.edit_cost * self.costs
+        ) - spec.edit_cost * self.costs
         masses = [
-            plan.spec.keep_mass
-            if free
-            else (1 - plan.spec.keep_mass) / (len(self.free) - 1)
+            spec.keep_mass if free else (1 - spec.keep_mass) / (len(self.free) - 1)
             for free in self.free
         ]
         self.parameters = [
@@ -65,8 +68,8 @@ class _Policy:
             .log()
             .requires_grad_(),
             *(
-                torch.zeros(len(rows), dtype=torch.float64, requires_grad=True)
-                for _, rows in support.proofs
+                torch.zeros(count, dtype=torch.float64, requires_grad=True)
+                for count in self.proof_counts
             ),
         ]
 
@@ -74,10 +77,7 @@ class _Policy:
         edits = self.parameters[0].log_softmax(0)
         proofs = [parameter.log_softmax(0) for parameter in self.parameters[1:]]
         return torch.stack(
-            [
-                edits[i] + proofs[self.words[self.plan.support.edits[i].word]][j]
-                for i, j, _ in self.actions
-            ]
+            [edits[i] + proofs[self.edit_groups[i]][j] for i, j, _ in self.actions]
         )
 
     def meaning(self, joint, meaning):
@@ -92,14 +92,13 @@ class _Policy:
             }
 
     def initial_exact(self):
-        spec = self.plan.spec
+        spec = self.spec
         keep = Fraction(str(spec.keep_mass))
         edit_cost = Fraction(str(spec.edit_cost))
         outcomes = []
         for i, _, proof in self.actions:
-            edit = self.plan.support.edits[i]
             mass = keep if self.free[i] else (1 - keep) / (len(self.free) - 1)
-            probability = mass / len(self.plan.support.proofs[self.words[edit.word]][1])
+            probability = mass / self.proof_counts[self.edit_groups[i]]
             outcomes.append((probability, proof.meaning, int(not self.free[i])))
         return {
             "probability_true": str(sum(p for p, meaning, _ in outcomes if meaning)),
@@ -145,7 +144,7 @@ def _update(optimizer, loss):
 
 
 def _reward_group(policy, optimizer, rng, step):
-    spec = policy.plan.spec
+    spec = policy.spec
     behavior = policy.joint().detach()
     chosen = torch.multinomial(
         behavior.exp(), spec.group_size, replacement=True, generator=rng
@@ -165,7 +164,7 @@ def _reward_group(policy, optimizer, rng, step):
     samples = []
     for occurrence, action in enumerate(chosen.tolist()):
         edit_index, _, proof = policy.actions[action]
-        edit = policy.plan.support.edits[edit_index]
+        edit = policy.edits[edit_index]
         samples.append(
             {
                 "occurrence": occurrence,

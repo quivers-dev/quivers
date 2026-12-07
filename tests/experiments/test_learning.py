@@ -3,14 +3,16 @@
 import json
 import math
 import shutil
-from dataclasses import replace
 from pathlib import Path
 
+import didactic.api as dx
 import pytest
 
+from quivers._document_evidence import digest
 from quivers.experiments import lock_experiment, plan_experiment, run_experiment
 from quivers.incremental.store import ArtifactStore
 from quivers.learning import TrainingSpec, check_plan, run_plan
+from quivers.learning.plan import Edit, Proof, ProofRows, Support
 
 DEMO = Path(__file__).resolve().parents[2] / "demos" / "noisy-parser"
 SPEC = TrainingSpec(
@@ -31,6 +33,28 @@ SPEC = TrainingSpec(
     epochs=2,
     clip=0.2,
 )
+
+
+def test_learning_models_keep_the_support_wire_format():
+    support = Support(
+        dependencies="source",
+        edits=(Edit(occurrence=0, slot="keep", word="a"),),
+        proofs=(ProofRows(word="a", proofs=(Proof(identity="proof", meaning=True),)),),
+    )
+    assert support.id == digest(
+        "qvr-learning-support/v1",
+        {
+            "dependencies": "source",
+            "edits": [{"occurrence": 0, "slot": "keep", "word": "a"}],
+            "proofs": [["a", [{"identity": "proof", "meaning": True}]]],
+        },
+    )
+    changed = SPEC.with_(rate=1)
+    assert type(changed.rate) is float and changed.rate == 1.0
+    with pytest.raises(dx.ValidationError, match="rate must be finite"):
+        SPEC.with_(rate=float("nan"))
+    with pytest.raises(dx.ValidationError, match="expected int, got bool"):
+        SPEC.with_(steps=True)
 
 
 def test_learning_parity_oracle_and_resume(tmp_path):
@@ -61,8 +85,7 @@ def test_learning_parity_oracle_and_resume(tmp_path):
         return plan_experiment(upstream, experiment, locked=True)
 
     plan = next_plan("fit_preferences", "sft.snapshot.json", expected["snapshot"])
-    dpo = replace(
-        SPEC,
+    dpo = SPEC.with_(
         objective="dpo",
         rate=0.02,
         initial=expected["snapshot"],
@@ -77,9 +100,7 @@ def test_learning_parity_oracle_and_resume(tmp_path):
     assert actual["losses"][0] == pytest.approx(math.log(2))
 
     plan = next_plan("fit_rewards", "dpo.snapshot.json", actual["snapshot"])
-    grpo = replace(
-        SPEC, objective="grpo", steps=10, rate=0.01, initial=actual["snapshot"]
-    )
+    grpo = SPEC.with_(objective="grpo", steps=10, rate=0.01, initial=actual["snapshot"])
     checked = check_plan(plan.module, grpo, seed=19, store=store, engine=identity)
     python, _ = run_plan(checked, store, engine=identity)
     (partial,) = run_experiment(plan, store=store, engine=identity, stop_after=3)
@@ -100,7 +121,7 @@ def test_learning_parity_oracle_and_resume(tmp_path):
     )
     with pytest.raises(ValueError, match="does not match"):
         run_plan(
-            check_plan(plan.module, replace(grpo, epochs=1), seed=19),
+            check_plan(plan.module, grpo.with_(epochs=1), seed=19),
             store,
             engine=identity,
             resume=checkpoint,
