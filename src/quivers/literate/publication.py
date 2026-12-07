@@ -226,3 +226,6 @@ def export_evidence(
         )
     for key, payload in exports.items():
         write_atomic(root / "evidence" / f"{key}.json", payload)
+
+
+__all__ = ["export_evidence", "verify_document"]

@@ -10,6 +10,8 @@ import didactic.api as dx
 
 from quivers._document_evidence import digest
 
+__all__ = ["CheckedPlan", "TrainingSpec"]
+
 PROVIDER = "qvr-finite-edit-proof/cpu-f64/v1"
 Objective = Literal["evaluate", "mean_nll", "dpo", "grpo"]
 _ID = re.compile(r"[0-9a-f]{64}")

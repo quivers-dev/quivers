@@ -13,6 +13,8 @@ when those results are stale.
 
 ::: quivers.literate.Projection
 
+::: quivers.literate.EvidenceError
+
 ::: quivers.literate.publication.verify_document
 
 ::: quivers.literate.publication.export_evidence

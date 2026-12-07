@@ -179,13 +179,16 @@ class DocumentRequest:
 
 
 class EvidenceError(ValueError):
-    def __init__(self, line, column, code, message):
+    """A located failure to parse or verify a document result request."""
+
+    def __init__(self, line: int, column: int, code: str, message: str) -> None:
         super().__init__(message)
         self.line = line
         self.column = column
         self.code = code
 
-    def render(self, file):
+    def render(self, file: str | Path) -> str:
+        """Format the diagnostic with its document path and source location."""
         return f"{file}:{self.line}:{self.column}: error[{self.code}]: {self}"
 
 

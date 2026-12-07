@@ -11,7 +11,12 @@ documentation gate, the modules every Markdown document contains
 
 from __future__ import annotations
 
-from quivers._document_evidence import DocumentRequest, OutputSchema, Projection
+from quivers._document_evidence import (
+    DocumentRequest,
+    EvidenceError,
+    OutputSchema,
+    Projection,
+)
 from quivers.literate.documents import (
     DocumentError,
     DocumentUnit,
@@ -38,6 +43,7 @@ from quivers.literate.weave import (
 
 __all__ = [
     "DocumentRequest",
+    "EvidenceError",
     "OutputSchema",
     "Projection",
     "export_evidence",

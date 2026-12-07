@@ -24,6 +24,8 @@ from quivers.qiec.module import QiecModule
 from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.types import BOOL
 
+__all__ = ["check_plan"]
+
 
 def _query(module, spec):
     channel = next(
