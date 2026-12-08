@@ -465,6 +465,11 @@ of fixed shape `map`, `fold`, `length`, and `logsumexp_over`.
 | `cholesky(a)` | the lower Cholesky factor of each symmetric positive-definite matrix in the last two axes of a real tensor |
 | `layer_norm(v)`, `rms_norm(v)` | normalize each row along the last axis, with an optional real `eps` |
 
+For a bound dense floating-point matrix, the Torch evaluator can reduce
+all rows in one operation. In `logsumexp`, a row containing only
+negative infinities returns negative infinity and contributes zero gradient.
+For `min` and `max`, the first entry among ties receives the gradient.
+
 The Torch evaluator uses a dense matrix product for compatible floating-point
 operands of `matmul`, including batched left operands. The result keeps the
 run's dtype and device, and gradients pass through both operands. Fused

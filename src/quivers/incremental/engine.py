@@ -35,7 +35,7 @@ def engine_identity() -> str:
         {
             "quivers": __version__,
             "qiec_abi": QIEC_ABI,
-            "qiec_evaluator": "finite-torch-contraction/v1",
+            "qiec_evaluator": "finite-torch-row-reduction/v2",
             "content_hash": CONTENT_HASH_FORMAT,
             "torch": torch.__version__,
             "python": f"{platform.python_implementation()} {platform.python_version()}",

@@ -7,7 +7,7 @@ from functools import lru_cache
 
 import torch
 
-from quivers.core.exact import RationalTensor
+from quivers.qiec._tensor_operands import dense_floating_tensor
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.numbers import static_shape
 from quivers.qiec.terms import (
@@ -124,33 +124,6 @@ def _operands(
     return (left_local, left_shape), (right_local, right_shape)
 
 
-def _dense_tensor(value: object, shape: tuple[int, ...]) -> torch.Tensor | None:
-    """Select a floating-point dense tensor of the required shape.
-
-    Parameters
-    ----------
-    value : object
-        The value bound to an operand variable.
-    shape : tuple[int, ...]
-        The concrete extents of the checked operand type.
-
-    Returns
-    -------
-    torch.Tensor or None
-        The tensor if it can participate in the native contraction.
-    """
-    if (
-        isinstance(value, torch.Tensor)
-        and not isinstance(value, RationalTensor)
-        and not value.is_nested
-        and value.layout == torch.strided
-        and value.is_floating_point()
-        and tuple(value.shape) == shape
-    ):
-        return value
-    return None
-
-
 def dense_contraction(
     term: Reduction | Comprehension,
     environment: Mapping[Local, object],
@@ -173,8 +146,8 @@ def dense_contraction(
     if operands is None:
         return None
     (left_local, left_shape), (right_local, right_shape) = operands
-    left = _dense_tensor(environment.get(left_local), left_shape)
-    right = _dense_tensor(environment.get(right_local), right_shape)
+    left = dense_floating_tensor(environment.get(left_local), left_shape)
+    right = dense_floating_tensor(environment.get(right_local), right_shape)
     if (
         left is None
         or right is None

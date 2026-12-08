@@ -4,6 +4,12 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.79.1] - 2026-12-08
+
+### Fixed
+
+- **Dense matrix reductions.** The Torch evaluator reduces the last axis of a bound dense real matrix in one operation. Gradients pass through the reduction with zero contribution from all-negative-infinity `logsumexp` rows and first-entry tie breaking for `min` and `max`.
+
 ## [0.79.0] - 2026-12-07
 
 ### Added
