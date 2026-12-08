@@ -41,6 +41,7 @@ from quivers.qiec._pure_application import (
     _record_layouts,
 )
 from quivers.qiec._tensor_contraction import dense_contraction
+from quivers.qiec._tensor_operands import dense_row_reduction_operand
 from quivers.qiec.effects import (
     EMPTY_ROW,
     EffectRequest,
@@ -2564,7 +2565,13 @@ def _table(
     return coordinates[0] if head.rows == 1 else coordinates
 
 
-def _reduce(operator: str, value: torch.Tensor, domain: NumberDomain) -> torch.Tensor:
+def _reduce(
+    operator: str,
+    value: torch.Tensor,
+    domain: NumberDomain,
+    *,
+    dim: int | None = None,
+) -> torch.Tensor:
     """Summarize a tensor or interpret a structured score matrix.
 
     Parameters
@@ -2575,11 +2582,14 @@ def _reduce(operator: str, value: torch.Tensor, domain: NumberDomain) -> torch.T
         The tensor.
     domain : NumberDomain
         The run's numbers, which hold the mean of integers.
+    dim : int or None, optional
+        The axis to reduce. By default a scalar reduction flattens the
+        tensor first.
 
     Returns
     -------
     torch.Tensor
-        The number. An empty sum is zero, an empty product one, and an
+        The reduction. An empty sum is zero, an empty product one, and an
         empty log-sum-exp negative infinity, each with zero gradient. A
         maximum or minimum selects the first of tied entries, which
         receives the whole gradient.
@@ -2595,22 +2605,24 @@ def _reduce(operator: str, value: torch.Tensor, domain: NumberDomain) -> torch.T
             return projective_tree_partition(value)
         except ValueError as error:
             raise EvaluationError(str(error)) from error
-    flat = value.reshape(-1)
+    if dim is None:
+        value = value.reshape(-1)
+        dim = 0
     if operator == "sum":
-        return flat.sum()
+        return value.sum(dim)
     if operator == "prod":
-        return flat.prod()
+        return value.prod(dim)
     if operator == "logsumexp":
-        return LOG_PROB.join(flat, 0)
-    if int(flat.shape[0]) == 0:
+        return LOG_PROB.join(value, dim)
+    if int(value.shape[dim]) == 0:
         raise EvaluationError(f"{operator} of an empty tensor")
     if operator == "mean":
-        real = flat if flat.is_floating_point() else domain.real_of(flat)
-        return real.mean()
+        real = value if value.is_floating_point() else domain.real_of(value)
+        return real.mean(dim)
     if operator == "max":
-        return flat.max(dim=0).values
+        return value.max(dim).values
     if operator == "min":
-        return flat.min(dim=0).values
+        return value.min(dim).values
     raise EvaluationError(f"unknown reduction {operator!r}")
 
 
@@ -3363,6 +3375,14 @@ class Evaluator:
             contracted = dense_contraction(value, environment)
             if contracted is not None:
                 return contracted
+            if isinstance(value, Comprehension):
+                row_reduction = dense_row_reduction_operand(value, environment)
+                if row_reduction is not None:
+                    operator, matrix = row_reduction
+                    try:
+                        return _reduce(operator, matrix, self.numbers, dim=-1)
+                    except NotImplementedError:
+                        pass
         if isinstance(value, Reduction):
             return _reduce(
                 value.operator,
