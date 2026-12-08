@@ -1000,8 +1000,8 @@ MUTATIONS: tuple[Mutation, ...] = (
         target="quivers.qiec.evaluator:_reduce",
         rewrites=(
             Rewrite(
-                old="        return flat.sum()\n",
-                new="        return torch.tensor(float(flat.sum()), dtype=flat.dtype)\n",
+                old="        return value.sum(dim)\n",
+                new="        return torch.tensor(float(value.sum(dim)), dtype=value.dtype)\n",
             ),
         ),
         rejected_by=("evaluator/gradient/structures",),
