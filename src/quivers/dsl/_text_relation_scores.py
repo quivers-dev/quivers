@@ -54,6 +54,7 @@ from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.rows import RowContainment
 from quivers.qiec.terms import (
     Bind,
+    Call,
     Computation,
     DistributionValue,
     FieldProjection,
@@ -497,6 +498,76 @@ def _user_result(
     )
 
 
+def _slots_helper(
+    elaborator: _Elaborator,
+    name: str,
+    relation: TextRelation,
+    families: tuple[TypeExpr, ...],
+) -> tuple[ComputationSignature, NamedComputation]:
+    """Declare the computation that reads a relation's slots from its weights.
+
+    Every query of a relation with indexed or constant weights calls it,
+    so the slot record, one field per entry and per constant, is written
+    once per relation.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    name : str
+        The relation.
+    relation : TextRelation
+        The relation and its weights layout.
+    families : tuple of TypeExpr
+        The observation family of each tape.
+
+    Returns
+    -------
+    tuple
+        The computation's signature and its checked body.
+    """
+    source = elaborator.source
+    declaration = relation.declaration
+    adapter = _adapter(elaborator, name, relation.spec, relation.alphabets, "weight")
+    slot_weights = query_types(adapter, families)[0][len(families)]
+    user_weights = _user_records(relation, adapter, families)[0]
+    computation_name = member_name(name, "__slots")
+    path = ("text_relation_queries", name, "__slots")
+    if computation_name in elaborator.computation_signatures:
+        elaborator._fail(
+            declaration,
+            f"duplicate computation {computation_name!r}",
+            code="qiec-relation-declaration",
+        )
+    signature = ComputationSignature(
+        id=ComputationId.derive(source.module_name, "computation", computation_name),
+        name=computation_name,
+        telescope=(),
+        parameters=(user_weights,),
+        result=slot_weights,
+        effects=EMPTY_ROW,
+    )
+    elaborator.registry.register_computation(signature)
+    elaborator.computation_signatures[computation_name] = signature
+    carrier = carrier_type(relation.spec)
+
+    def constant(value: float, label: str) -> Value:
+        literal = LiteralValue(value=value, type=REAL)
+        if carrier == REAL:
+            return literal
+        return elaborator._primitive(
+            "as_weight", (literal,), declaration, (*path, "constant", label)
+        )
+
+    weights = Local(name="weights", type=user_weights)
+    body = Return(
+        value=_slot_record(relation, Var(local=weights), slot_weights, constant)
+    )
+    return signature, elaborator._checked_computation(
+        signature, (weights,), body, declaration, path
+    )
+
+
 def _uniform_seed(
     elaborator: _Elaborator,
     declaration: object,
@@ -562,6 +633,7 @@ def _query(
     adapter: TextRelationQuery,
     families: tuple[TypeExpr, ...],
     relation: TextRelation,
+    slots_helper: ComputationSignature | None = None,
 ) -> NamedComputation:
     """Declare and check one generated computation.
 
@@ -579,6 +651,9 @@ def _query(
         The observation family of each tape.
     relation : TextRelation
         The relation's weights layout.
+    slots_helper : ComputationSignature or None
+        The computation that reads the slot record from the user's weights,
+        for a relation whose slots are not its fields.
 
     Returns
     -------
@@ -677,20 +752,9 @@ def _query(
         arguments.append(Var(local=seed[0]))
     slots: Local | None = None
     if layout is not None:
-        slots = Local(name="slots", type=user_weights)
-        carrier = carrier_type(relation.spec)
-
-        def constant(value: float, label: str) -> Value:
-            literal = LiteralValue(value=value, type=REAL)
-            if carrier == REAL:
-                return literal
-            return elaborator._primitive(
-                "as_weight", (literal,), declaration, (*path, "constant", label)
-            )
-
-        arguments[len(families)] = _slot_record(
-            layout, Var(local=slots), inputs[len(families)], constant
-        )
+        assert slots_helper is not None
+        slots = Local(name="slots", type=inputs[len(families)])
+        arguments[len(families)] = Var(local=slots)
     signature = ComputationSignature(
         id=ComputationId.derive(source.module_name, "computation", computation_name),
         name=computation_name,
@@ -730,13 +794,22 @@ def _query(
             ),
         )
     if slots is not None:
+        assert slots_helper is not None
         body = Bind(
             binder=slots,
-            first=Return(
-                value=RecordRestriction(
-                    record=Var(local=parameters[len(families)]),
-                    result_type=user_weights,
-                )
+            first=Call(
+                callee=slots_helper.id,
+                name=slots_helper.name,
+                static_arguments=(),
+                arguments=(
+                    RecordRestriction(
+                        record=Var(local=parameters[len(families)]),
+                        result_type=user_weights,
+                    ),
+                ),
+                result_type=slots_helper.result,
+                effects=EMPTY_ROW,
+                origin=elaborator._origin(declaration, (*path, "slots"), "call"),
             ),
             then=body,
         )
@@ -790,10 +863,16 @@ def declare_text_relation_queries(
             for index in range(len(alphabets))
         )
         layout = relation_layout(spec)
+        helper = None
+        if not relation.flat:
+            helper, body = _slots_helper(elaborator, name, relation, families)
+            bodies.append(body)
         for index in range(len(alphabets)):
             adapter = _adapter(elaborator, name, spec, alphabets, "text", index)
             bodies.append(
-                _query(elaborator, name, declaration, adapter, families, relation)
+                _query(
+                    elaborator, name, declaration, adapter, families, relation, helper
+                )
             )
         for operation in TEXT_RELATION_QUERIES:
             if operation == "log_prob" and layout.input_tapes == len(layout.tapes):
@@ -804,6 +883,8 @@ def declare_text_relation_queries(
                 continue
             adapter = _adapter(elaborator, name, spec, alphabets, operation)
             bodies.append(
-                _query(elaborator, name, declaration, adapter, families, relation)
+                _query(
+                    elaborator, name, declaration, adapter, families, relation, helper
+                )
             )
     return tuple(bodies)

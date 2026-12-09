@@ -27,7 +27,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Literal, cast
 
@@ -54,7 +54,7 @@ from quivers.dsl.ast_nodes.experiments import (
     ExperimentHandler,
     ExperimentLink,
 )
-from quivers.dsl.ast_nodes.qiec import QiecBinder
+from quivers.dsl.ast_nodes.qiec import QiecBinder, QiecRelationDecl
 from quivers.dsl.literate.tangle import module_stem, read_module_text
 from quivers.dsl.modules import (
     FlatProgram,
@@ -784,6 +784,50 @@ def _planned_data(
     )
 
 
+def _require_relation_pins(file: str, statements: Sequence[object]) -> None:
+    """Refuse a table-backed relation whose file carries no content pin.
+
+    Parameters
+    ----------
+    file : str
+        The module's file.
+    statements : Sequence[object]
+        The module's statements.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-data-pin``, giving the pin to write.
+    """
+    from quivers.dsl._relation_tables import table_path
+    from quivers.experiments.data import file_digest, render_pin
+
+    for statement in statements:
+        if not isinstance(statement, QiecRelationDecl) or statement.source is None:
+            continue
+        if statement.pin is not None:
+            continue
+        path = table_path(statement, file)
+        try:
+            digest = file_digest(path.read_bytes())
+        except OSError as error:
+            raise ExperimentError(
+                "experiment-data-read",
+                f"cannot read {statement.source}: {error.strerror or error}",
+                file=file,
+                line=statement.line,
+                column=statement.col,
+            ) from error
+        raise ExperimentError(
+            "experiment-data-pin",
+            f"relation {statement.name!r} reads {statement.source}, which is not "
+            f"pinned; write {render_pin(digest)} after the path",
+            file=file,
+            line=statement.line,
+            column=statement.col,
+        )
+
+
 def plan_experiment(
     path: str | Path,
     name: str | None = None,
@@ -994,6 +1038,8 @@ def plan_experiment(
     )
     if locked and experiment.reference is not None:
         resolve_pin(file, experiment.name, experiment.reference, locked=True)
+    if locked:
+        _require_relation_pins(file, statements)
     if model is not None:
         content = ModuleContent(model.checked_module)
         entry_hash = tagged_digest(
