@@ -15,11 +15,29 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from quivers.dsl.meta import persisting_meta_library
 from quivers.incremental.engine import engine_identity
 from quivers.incremental.store import ArtifactStore, StoreError
+
+
+_CURRENT: ContextVar[tuple[ArtifactStore, str] | None] = ContextVar(
+    "project_cache", default=None
+)
+
+
+def current_store() -> tuple[ArtifactStore, str] | None:
+    """The store and engine identity of the command being run.
+
+    Returns
+    -------
+    tuple[ArtifactStore, str] or None
+        The project's store and the engine identity, or ``None`` outside
+        a project.
+    """
+    return _CURRENT.get()
 
 
 def _paths(args: argparse.Namespace) -> Iterator[Path]:
@@ -55,8 +73,13 @@ def project_cache(args: argparse.Namespace) -> Iterator[ArtifactStore | None]:
     except StoreError:
         yield None
         return
-    with persisting_meta_library(store, engine=engine_identity()):
-        yield store
+    engine = engine_identity()
+    token = _CURRENT.set((store, engine))
+    try:
+        with persisting_meta_library(store, engine=engine):
+            yield store
+    finally:
+        _CURRENT.reset(token)
 
 
-__all__ = ["project_cache"]
+__all__ = ["current_store", "project_cache"]

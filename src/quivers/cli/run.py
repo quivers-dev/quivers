@@ -14,7 +14,20 @@ from pathlib import Path
 import sys
 from typing import cast
 
-from quivers.cli._targets import interpret_target, parse_target, search_roots
+from quivers.cli._module_cache import (
+    CheckedTarget,
+    checked_files,
+    module_key,
+    read_checked,
+    write_checked,
+)
+from quivers.cli._project_cache import current_store
+from quivers.cli._targets import (
+    ProgramTarget,
+    interpret_target,
+    parse_target,
+    search_roots,
+)
 from quivers.dsl import Compiler, ParseError
 from quivers.dsl.modules import ModuleError, module_display
 from quivers.dsl.modules.sites import (
@@ -227,6 +240,49 @@ def _program_sites(
     return table, resolved
 
 
+def _checked(
+    target: ProgramTarget, path: Path, roots: tuple[Path, ...] | None
+) -> CheckedTarget | None:
+    """The checked module a run of a target uses, from the project cache when kept.
+
+    Parameters
+    ----------
+    target : ProgramTarget
+        The parsed file or module argument.
+    path : Path
+        The argument as a path.
+    roots : tuple[Path, ...] or None
+        The ``--root`` directories.
+
+    Returns
+    -------
+    CheckedTarget or None
+        The checked module, its root's display path, and its site ties;
+        ``None`` when the module has no checked entry points.
+    """
+    current = current_store()
+    key = (
+        module_key(path, roots, current[1], "run")
+        if current is not None and target.is_file
+        else None
+    )
+    if current is not None and key is not None:
+        kept = read_checked(current[0], key)
+        if kept is not None:
+            return kept
+    flat = interpret_target(target, roots)
+    compiler = Compiler(flat.module, module_name=path.stem, file_path=str(path))
+    module = compiler.qiec_module
+    if module is None:
+        return None
+    checked = CheckedTarget(
+        module=module, root=module_display(flat.root), ties=site_ties(flat.module)
+    )
+    if current is not None and key is not None:
+        write_checked(current[0], key, checked, checked_files(flat, path), path)
+    return checked
+
+
 def main(args: object) -> int:
     """Execute parsed argparse ``run`` arguments.
 
@@ -254,9 +310,8 @@ def main(args: object) -> int:
         computation = target.entry
     name = str(computation) if computation is not None else ""
     try:
-        flat = interpret_target(target, search_roots(getattr(args, "root", None)))
-        compiler = Compiler(flat.module, module_name=path.stem, file_path=str(path))
-        module = compiler.qiec_module
+        checked = _checked(target, path, search_roots(getattr(args, "root", None)))
+        module = checked.module if checked is not None else None
         if module is None:
             raise ExecutionFailure(
                 ExecutionDiagnostic(
@@ -321,8 +376,8 @@ def main(args: object) -> int:
         table, site_json = _program_sites(
             module,
             name,
-            module_display(flat.root),
-            site_ties(flat.module),
+            checked.root,
+            checked.ties,
             list(getattr(args, "site", ()) or ()),
             getattr(args, "replay", None),
         )

@@ -103,6 +103,7 @@ from quivers.qiec.holes import holes_in
 from quivers.qiec.module import (
     NamedComputation,
     QiecModule,
+    declaration_registry,
     reached_handlers,
     validate_module,
 )
@@ -2312,6 +2313,30 @@ _REGISTRIES: weakref.WeakKeyDictionary[QiecModule, KernelRegistry] = (
     weakref.WeakKeyDictionary()
 )
 """The validated registry of each module a run has been given."""
+
+
+def trust_validated(module: QiecModule) -> KernelRegistry:
+    """Resolve the registry of a module that was validated when it was stored.
+
+    A checked module read back from the project cache was validated
+    before it was written, and the store checks its bytes; a run of it
+    resolves its declarations without checking every body again.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module.
+
+    Returns
+    -------
+    KernelRegistry
+        Its registry.
+    """
+    registry = _REGISTRIES.get(module)
+    if registry is None:
+        registry = declaration_registry(module)
+        _REGISTRIES[module] = registry
+    return registry
 
 
 def _registry_of(module: QiecModule) -> KernelRegistry:
