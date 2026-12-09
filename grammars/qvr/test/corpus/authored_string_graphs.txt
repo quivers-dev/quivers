@@ -40,3 +40,27 @@ define full : Real = tree_partition(chain)
     (qiec_type_name (identifier))
     (string_graph_score_operation)
     (identifier)))
+
+========================
+String graph words written with symbol names
+========================
+
+string_graph spelled
+    variable said : Sounds [observed=(a, "ʃ", 2)]
+    factor hear(said)
+
+---
+
+(source_file
+  (string_graph_decl
+    (identifier)
+    (string_graph_variable
+      (identifier)
+      (identifier)
+      (string_graph_observation
+        (identifier)
+        (string)
+        (integer)))
+    (string_graph_factor
+      (identifier)
+      (identifier))))

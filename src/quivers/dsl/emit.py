@@ -1759,7 +1759,12 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         for variable in stmt.variables:
             observed = ""
             if variable.observed is not None:
-                word = ", ".join(map(str, variable.observed))
+                # a name is written quoted, which reads as the same symbol
+                # whether or not the name is an identifier
+                word = ", ".join(
+                    str(symbol) if isinstance(symbol, int) else _quote(symbol)
+                    for symbol in variable.observed
+                )
                 observed = f" [observed=({word})]"
             lines.append(
                 f"{pad}variable {variable.name} : {variable.alphabet}{observed}"

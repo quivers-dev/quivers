@@ -373,7 +373,8 @@ def _walk_qiec_statement(t: _Tree, vid: str):
                     observed=None
                     if observed is None
                     else tuple(
-                        int(t.text(word)) for word in t.fields(observed, "symbols")
+                        _observed_symbol(t, word)
+                        for word in t.fields(observed, "symbols")
                     ),
                 )
             )
@@ -812,6 +813,29 @@ def _walk_relation_term(t: _Tree, vid: str) -> QiecRelationTerm:
 
 
 _RELATION_LABEL_KINDS = frozenset({"integer", "identifier", "string"})
+
+
+def _observed_symbol(t: _Tree, vid: str) -> int | str:
+    """Read one symbol of a string graph variable's fixed word.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse.
+    vid : str
+        The symbol's vertex.
+
+    Returns
+    -------
+    int or str
+        The symbol's index, or its name.
+    """
+    kind = t.kind(vid)
+    if kind == "integer":
+        return int(t.text(vid))
+    if kind == "string":
+        return _relation_string(t, vid)
+    return t.text(vid)
 
 
 def _walk_relation_state(t: _Tree, vid: str) -> QiecRelationStateRef:

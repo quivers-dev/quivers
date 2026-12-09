@@ -10477,8 +10477,21 @@
                       "type": "FIELD",
                       "name": "symbols",
                       "content": {
-                        "type": "SYMBOL",
-                        "name": "integer"
+                        "type": "CHOICE",
+                        "members": [
+                          {
+                            "type": "SYMBOL",
+                            "name": "integer"
+                          },
+                          {
+                            "type": "SYMBOL",
+                            "name": "identifier"
+                          },
+                          {
+                            "type": "SYMBOL",
+                            "name": "string"
+                          }
+                        ]
                       }
                     },
                     {
@@ -10494,8 +10507,21 @@
                             "type": "FIELD",
                             "name": "symbols",
                             "content": {
-                              "type": "SYMBOL",
-                              "name": "integer"
+                              "type": "CHOICE",
+                              "members": [
+                                {
+                                  "type": "SYMBOL",
+                                  "name": "integer"
+                                },
+                                {
+                                  "type": "SYMBOL",
+                                  "name": "identifier"
+                                },
+                                {
+                                  "type": "SYMBOL",
+                                  "name": "string"
+                                }
+                              ]
                             }
                           }
                         ]
@@ -10557,8 +10583,21 @@
                         "type": "FIELD",
                         "name": "symbols",
                         "content": {
-                          "type": "SYMBOL",
-                          "name": "integer"
+                          "type": "CHOICE",
+                          "members": [
+                            {
+                              "type": "SYMBOL",
+                              "name": "integer"
+                            },
+                            {
+                              "type": "SYMBOL",
+                              "name": "identifier"
+                            },
+                            {
+                              "type": "SYMBOL",
+                              "name": "string"
+                            }
+                          ]
                         }
                       },
                       {
@@ -10609,8 +10648,21 @@
                   "type": "FIELD",
                   "name": "symbols",
                   "content": {
-                    "type": "SYMBOL",
-                    "name": "integer"
+                    "type": "CHOICE",
+                    "members": [
+                      {
+                        "type": "SYMBOL",
+                        "name": "integer"
+                      },
+                      {
+                        "type": "SYMBOL",
+                        "name": "identifier"
+                      },
+                      {
+                        "type": "SYMBOL",
+                        "name": "string"
+                      }
+                    ]
                   }
                 },
                 {
@@ -10630,8 +10682,21 @@
                         "type": "FIELD",
                         "name": "symbols",
                         "content": {
-                          "type": "SYMBOL",
-                          "name": "integer"
+                          "type": "CHOICE",
+                          "members": [
+                            {
+                              "type": "SYMBOL",
+                              "name": "integer"
+                            },
+                            {
+                              "type": "SYMBOL",
+                              "name": "identifier"
+                            },
+                            {
+                              "type": "SYMBOL",
+                              "name": "string"
+                            }
+                          ]
                         }
                       }
                     ]

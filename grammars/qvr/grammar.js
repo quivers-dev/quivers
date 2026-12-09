@@ -958,7 +958,13 @@ module.exports = grammar({
       $._newline,
     ),
 
-    string_graph_observation: $ => parenthesizedList($, field('symbols', $.integer)),
+    /* A fixed word's symbols, each an index into the variable's alphabet
+     * or, for an enumerated alphabet, a symbol name: ``(0, 1)``, ``(a, b)``,
+     * or ``("ʃ", a)``. */
+    string_graph_observation: $ => parenthesizedList(
+      $,
+      field('symbols', choice($.integer, $.identifier, $.string)),
+    ),
 
     string_graph_factor: $ => seq(
       'factor', field('relation', $.identifier),
