@@ -284,11 +284,24 @@ class MappingLoader:
         Each dotted module path mapped to its source text.
     label : str
         The prefix of the label each module's diagnostics name.
+    labels : Mapping[str, str] or None
+        A module's own label by dotted path, in place of the prefixed one:
+        the file a module was read from, which its relative table paths
+        are read against.
     """
 
-    def __init__(self, modules: Mapping[str, str], *, label: str = "<module>") -> None:
+    def __init__(
+        self,
+        modules: Mapping[str, str],
+        *,
+        label: str = "<module>",
+        labels: Mapping[str, str] | None = None,
+    ) -> None:
         self.modules = {parse_module_path(path): text for path, text in modules.items()}
         self.label = label
+        self.labels = {
+            parse_module_path(path): item for path, item in (labels or {}).items()
+        }
 
     def find(self, path: tuple[str, ...]) -> tuple[ModuleSource, ...]:
         """The held source of a module path.
@@ -310,7 +323,7 @@ class MappingLoader:
         return (
             ModuleSource(
                 identity=SourceModule(path=path),
-                label=f"{self.label} {dotted}",
+                label=self.labels.get(path, f"{self.label} {dotted}"),
                 text=text,
             ),
         )

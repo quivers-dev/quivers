@@ -544,3 +544,91 @@ def test_an_imported_module_reads_its_table_beside_its_own_file(tmp_path, capsys
     error = capsys.readouterr().err
     assert "tables.qvr:3:7" in error
     assert "relation 'tokens'" in error
+
+
+_FIT = """import std.strings as S
+IMPORTS
+object Item : FinSet 1
+object Out : Real 1
+
+TABLE
+export define score(text : String) : Real !{} =
+    let lim <- S.limits()
+    SCORE
+
+export program draw(text : String, y : Real) : Item -> Out
+    let w <- score(text)
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    let mu = b * w
+    observe y <- Normal(loc=mu, scale=1.0)
+    return b
+
+experiment fitted
+    program draw
+    fix text = "p"
+    fix y = 0.5
+    infer svi(steps = 2)
+    seed 1
+"""
+
+_OWN_TABLE = """object Phones : {p, a, t}
+
+relation tokens [algebra=markov] from "vocab.tsv"
+    output Phones
+    entries [words=(piece), weight=p]
+"""
+
+
+@pytest.mark.parametrize("layout", ["plain", "literate", "imported"])
+def test_a_fit_experiment_reads_relative_tables_from_any_directory(
+    tmp_path, monkeypatch, capsys, layout
+):
+    # the fit compiles the program from its source: each table is still
+    # read beside the module that declares it, whatever the working
+    # directory, and a decoy of the same name beside the root is not read
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".qvr").mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    _write(elsewhere, "vocab.tsv", "not a table\n")
+    if layout == "imported":
+        for directory in ("lex", "doc", "app"):
+            (project / directory).mkdir()
+        _write(project / "lex", "vocab.tsv", "piece\tp\np\t0.25\n")
+        _write(project / "lex", "tables.qvr", _TABLES)
+        _write(project / "doc", "words.tsv", "piece\tp\np\t0.5\n")
+        _write(project / "doc", "notes.qvr.md", _LITERATE)
+        _write(project / "app", "vocab.tsv", "not a table\n")
+        _write(project / "app", "words.tsv", "not a table\n")
+        source = (
+            _FIT.replace("IMPORTS", "import lex.tables as L\nimport doc.notes as N\n")
+            .replace("TABLE\n", "")
+            .replace(
+                "    SCORE",
+                "    let a <- L.tokens.weight(L.tokens.tape0(text), {}, lim)\n"
+                "    let b <- N.words.weight(N.words.tape0(text), {}, lim)\n"
+                "    return a + b",
+            )
+        )
+        module = _write(project / "app", "model.qvr", source)
+        extra = ["--root", str(project)]
+    else:
+        _write(project, "vocab.tsv", "piece\tp\np\t0.25\n")
+        source = (
+            _FIT.replace("IMPORTS", "")
+            .replace("TABLE", _OWN_TABLE)
+            .replace("    SCORE", "    tokens.weight(tokens.tape0(text), {}, lim)")
+        )
+        if layout == "literate":
+            module = _write(
+                project, "model.qvr.md", "# Model\n\n```qvr\n" + source + "```\n"
+            )
+        else:
+            module = _write(project, "model.qvr", source)
+        extra = []
+    monkeypatch.chdir(elsewhere)
+    capsys.readouterr()
+    assert main(["experiment", "run", f"{module}:fitted", *extra]) == 0
+    out = capsys.readouterr().out
+    assert "computed" in out and "b: mean" in out

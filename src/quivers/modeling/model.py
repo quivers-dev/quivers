@@ -416,7 +416,16 @@ class Model:
         if entry not in names:
             raise ValueError(f"unknown program {entry!r}; choose from {names}")
         self.entry = entry
-        artifacts = _lower_qvr_with_companions(self.syntax, families=families)
+        # the module keeps the name of input with no file, so its identities
+        # do not depend on where the file is; the file only anchors the
+        # relative paths of the root's table-backed relations
+        self._file_path = self.source.root_file or "<source>"
+        artifacts = _lower_qvr_with_companions(
+            self.syntax,
+            module_name="source",
+            file_path=self._file_path,
+            families=families,
+        )
         checked = artifacts.module
         if self.flat.laws:
             check_signature_laws(self.flat, checked)
@@ -648,7 +657,12 @@ class Model:
             )
         with torch.random.fork_rng(devices=[]):
             torch.random.default_generator.manual_seed(seed)
-            compiler = Compiler(self.syntax, families=self.families)
+            compiler = Compiler(
+                self.syntax,
+                module_name="source",
+                file_path=getattr(self, "_file_path", "<source>"),
+                families=self.families,
+            )
             if self.families is self._checked_families:
                 compiler._reuse_checked_source(*self._checked_source)
             compiler.bind_data({**values, **arguments})
