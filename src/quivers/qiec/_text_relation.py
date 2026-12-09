@@ -99,6 +99,12 @@ _BATCHED = frozenset(
 )
 """The members a batched request may carry."""
 
+
+def _item_prefix(index: int, batched: bool, name: str) -> str:
+    """The prefix naming an item in a refusal of a batch; empty for a single call."""
+    return f"item {index} of a batched query of {name!r}: " if batched else ""
+
+
 _ENCODED: TypeExpr = LOG_WEIGHT
 """A result type that is not a record: the single path encodes records first order."""
 
@@ -1547,6 +1553,51 @@ class _Query:
     def evaluate(self, argument: object, result_type: TypeExpr) -> object:
         """Evaluate the selected query at the checked runtime arguments.
 
+        A path-sum member (`weight`, `log_prob`, `expected_counts`,
+        `entropy`) is evaluated as a batch of one, so a single call takes
+        the batch kernels (ArcWeight's direct evaluation of fully observed
+        words, cached plans for free tapes) and its path sums are one
+        autograd node; the `batch` switch set to False, or any other member,
+        takes the single-query path.
+
+        Parameters
+        ----------
+        argument : object
+            The observations, weights record, limits, and a sampling draw.
+        result_type : TypeExpr
+            The checked result type.
+
+        Returns
+        -------
+        object
+            The query's value.
+        """
+        adapter = self.adapter
+        options = current_options()
+        if (
+            options.enabled
+            and options.batch is not False
+            and adapter.operation in _BATCHED
+            and adapter.operation != "expected_arc_counts"
+        ):
+            assert isinstance(argument, tuple)
+            arity = len(adapter.words)
+            (answer,) = self._answers(
+                (tuple(argument[:arity]),),
+                argument[arity],
+                argument[arity + 1],
+                batched=False,
+            )
+            if adapter.operation == "expected_counts":
+                return self.counts_record(
+                    answer, not isinstance(result_type, RecordType)
+                )
+            return answer
+        return self._evaluate_single(argument, result_type)
+
+    def _evaluate_single(self, argument: object, result_type: TypeExpr) -> object:
+        """Evaluate the selected query on the single-query path.
+
         Parameters
         ----------
         argument : object
@@ -1688,14 +1739,17 @@ class _Query:
         observation: object,
         record: object,
         limits: object,
+        batched: bool = True,
     ) -> torch.Tensor:
         """One item of a batch through the single-query path, as a tensor."""
         assert isinstance(observation, tuple)
         try:
-            value = self.evaluate((*observation, record, limits), _ENCODED)
+            value = self._evaluate_single((*observation, record, limits), _ENCODED)
         except (ValueError, ArithmeticError, RelationLimitError) as error:
+            if not batched:
+                raise
             raise type(error)(
-                f"item {index} of a batched query of {self.name!r}: {error}"
+                f"{_item_prefix(index, batched, self.name)}{error}"
             ) from error
         if self.adapter.operation != "expected_counts":
             assert isinstance(value, torch.Tensor)
@@ -1733,48 +1787,7 @@ class _Query:
         operation = self.adapter.operation
         if operation not in _BATCHED:
             raise ValueError(f"{self.name}.{operation} has no batched form")
-        arity = len(self.adapter.words)
-        words: list[tuple[tuple[int, ...] | None, ...]] = []
-        for index, observation in enumerate(observations):
-            assert isinstance(observation, tuple) and len(observation) == arity
-            try:
-                words.append(
-                    tuple(
-                        self.decode(tape, value)
-                        for tape, value in enumerate(observation)
-                    )
-                )
-            except ValueError as error:
-                raise ValueError(
-                    f"item {index} of a batched query of {self.name!r}: {error}"
-                ) from error
-        values = self.fields(record)
-        states, work, closure = self.limits(limits)
-        options = current_options()
-        tracked = torch.is_grad_enabled() and any(v.requires_grad for v in values)
-        singly = (
-            not options.enabled
-            or options.batch is False
-            or operation == "expected_arc_counts"
-            or (tracked and operation in ("entropy", "expected_counts"))
-        )
-        if singly:
-            answers = [
-                self._single_item(index, observation, record, limits)
-                for index, observation in enumerate(observations)
-            ]
-        else:
-            answers = self._batched(
-                words,
-                observations,
-                values,
-                record,
-                limits,
-                states,
-                work,
-                closure,
-                options,
-            )
+        answers = self._answers(observations, record, limits)
         if not answers:
             stacked = torch.zeros(
                 (0, len(self.adapter.fields))
@@ -1791,6 +1804,60 @@ class _Query:
             not isinstance(result_type, RecordType),
         )
 
+    def _answers(
+        self,
+        observations: tuple[object, ...],
+        record: object,
+        limits: object,
+        batched: bool = True,
+    ) -> list[torch.Tensor]:
+        """The answers of a batch, one tensor per item (counts in field order)."""
+        operation = self.adapter.operation
+        arity = len(self.adapter.words)
+        words: list[tuple[tuple[int, ...] | None, ...]] = []
+        for index, observation in enumerate(observations):
+            assert isinstance(observation, tuple) and len(observation) == arity
+            try:
+                words.append(
+                    tuple(
+                        self.decode(tape, value)
+                        for tape, value in enumerate(observation)
+                    )
+                )
+            except ValueError as error:
+                raise ValueError(
+                    f"{_item_prefix(index, batched, self.name)}{error}"
+                ) from error
+        values = self.fields(record)
+        states, work, closure = self.limits(limits)
+        options = current_options()
+        tracked = torch.is_grad_enabled() and any(v.requires_grad for v in values)
+        singly = (
+            not options.enabled
+            or options.batch is False
+            or operation == "expected_arc_counts"
+            or (tracked and operation in ("entropy", "expected_counts"))
+        )
+        if singly:
+            answers = [
+                self._single_item(index, observation, record, limits, batched)
+                for index, observation in enumerate(observations)
+            ]
+        else:
+            answers = self._batched(
+                words,
+                observations,
+                values,
+                record,
+                limits,
+                states,
+                work,
+                closure,
+                options,
+                batched,
+            )
+        return answers
+
     def _batched(
         self,
         words: list[tuple[tuple[int, ...] | None, ...]],
@@ -1802,6 +1869,7 @@ class _Query:
         work: int,
         closure: int,
         options: EngineOptions,
+        batched: bool = True,
     ) -> list[torch.Tensor]:
         """The answers of a batch on the batch kernels, one per item."""
         operation = self.adapter.operation
@@ -1822,7 +1890,7 @@ class _Query:
                 machine = self.machine(states, work)
             except ValueError, RelationLimitError:
                 return [
-                    self._single_item(index, observation, record, limits)
+                    self._single_item(index, observation, record, limits, batched)
                     for index, observation in enumerate(observations)
                 ]
             kernel = self.machine_kernel(states, work)
@@ -1897,7 +1965,9 @@ class _Query:
             return [
                 answer
                 if answer is not None
-                else self._single_item(index, observations[index], record, limits)
+                else self._single_item(
+                    index, observations[index], record, limits, batched
+                )
                 for index, answer in enumerate(answers)
             ]
 
@@ -1922,7 +1992,7 @@ class _Query:
                     continue
                 if not bool(torch.isfinite(denominator)):
                     raise ValueError(
-                        f"item {index} of a batched query of {self.name!r}: the input "
+                        f"{_item_prefix(index, batched, self.name)}the input "
                         f"observation of {self.name!r} has no accepting path of "
                         "positive weight, so it has no conditional law"
                     )
@@ -1931,8 +2001,10 @@ class _Query:
                         _conditional_log_ratio(numerator, denominator, LOG_PROB)
                     )
                 except (ValueError, ArithmeticError) as error:
+                    if not batched:
+                        raise
                     raise type(error)(
-                        f"item {index} of a batched query of {self.name!r}: {error}"
+                        f"{_item_prefix(index, batched, self.name)}{error}"
                     ) from error
             return fill(answers)
         if operation == "entropy":
@@ -1944,7 +2016,7 @@ class _Query:
                     continue
                 if not bool(torch.isfinite(total)):
                     raise ValueError(
-                        f"item {index} of a batched query of {self.name!r}: the "
+                        f"{_item_prefix(index, batched, self.name)}the "
                         f"observation of {self.name!r} has no accepting path of "
                         "positive weight, so it has no path law"
                     )
@@ -1966,7 +2038,7 @@ class _Query:
                     continue
                 if not bool(torch.isfinite(total)):
                     raise ValueError(
-                        f"item {index} of a batched query of {self.name!r}: the "
+                        f"{_item_prefix(index, batched, self.name)}the "
                         f"observation of {self.name!r} has no accepting path of "
                         "positive weight, so it has no path law"
                     )
