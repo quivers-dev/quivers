@@ -278,7 +278,21 @@ def _strings(items: tuple[str, ...]) -> str:
     return "[" + ", ".join(_string(item) for item in items) + "]"
 
 
-def _render_data(table: str, datum: LockedData) -> list[str]:
+def data_pin_lines(table: str, datum: LockedData) -> list[str]:
+    """A data pin as the lines of a TOML array-of-tables entry.
+
+    Parameters
+    ----------
+    table : str
+        The array's table name, such as ``data`` or ``package.data``.
+    datum : LockedData
+        The pin.
+
+    Returns
+    -------
+    list[str]
+        The lines, starting with a blank line and the table header.
+    """
     lines = [
         "",
         f"[[{table}]]",
@@ -331,7 +345,7 @@ def render_lockfile(lock: Lockfile) -> str:
             ]
         )
     for datum in sorted(lock.data, key=lambda item: item.name):
-        lines.extend(_render_data("data", datum))
+        lines.extend(data_pin_lines("data", datum))
     for package in sorted(lock.packages, key=lambda item: item.name):
         lines.extend(
             [
@@ -360,7 +374,7 @@ def render_lockfile(lock: Lockfile) -> str:
                 ]
             )
         for datum in sorted(package.data, key=lambda item: item.name):
-            lines.extend(_render_data("package.data", datum))
+            lines.extend(data_pin_lines("package.data", datum))
     return "\n".join(lines) + "\n"
 
 
@@ -392,7 +406,26 @@ def _tables(
     return tables
 
 
-def _locked_data(table: dict[str, TomlValue], where: str) -> LockedData:
+def read_data_pin(table: dict[str, TomlValue], where: str) -> LockedData:
+    """Read one data pin from its TOML table.
+
+    Parameters
+    ----------
+    table : dict[str, TomlValue]
+        The table `data_pin_lines` wrote.
+    where : str
+        The file diagnostics name.
+
+    Returns
+    -------
+    LockedData
+        The pin.
+
+    Raises
+    ------
+    LockfileError
+        If the table is not a data pin.
+    """
     name = _field(table, "name", f"{where}: data")
     here = f"{where}: data {name}"
     source = _field(table, "source", here)
@@ -502,7 +535,7 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
                 dependencies=_names(table, "dependencies", here),
                 modules=modules,
                 data=tuple(
-                    _locked_data(datum, here) for datum in _tables(table, "data", here)
+                    read_data_pin(datum, here) for datum in _tables(table, "data", here)
                 ),
             )
         )
@@ -512,7 +545,7 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
         indexes=indexes,
         packages=tuple(packages),
         data=tuple(
-            _locked_data(datum, where) for datum in _tables(document, "data", where)
+            read_data_pin(datum, where) for datum in _tables(document, "data", where)
         ),
     )
 

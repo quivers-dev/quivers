@@ -416,9 +416,19 @@ class Workspace:
                         f"{pinned.commit[:12]}, but the index {pinned.location} now "
                         f"lists it at {entry.commit[:12]}",
                     )
+                if entry.data != pinned.data:
+                    raise PackageError(
+                        "package-lock-stale",
+                        f"qvr.lock pins the data of {pinned.name} "
+                        f"{pinned.version.render()} as {_data_summary(pinned.data)}, "
+                        f"but the index {pinned.location} now publishes "
+                        f"{_data_summary(entry.data)}",
+                    )
                 package = self.sources.git(entry.url, entry.commit, source="index")
                 package = package.with_(
-                    location=pinned.location, published=entry.modules
+                    location=pinned.location,
+                    published=entry.modules,
+                    published_data=entry.data,
                 )
             if package.version != pinned.version:
                 raise PackageError(
@@ -834,11 +844,18 @@ class Workspace:
         for package in resolution.packages:
             built = self.pinned_modules(package, resolution)
             pins = tuple(module.pin() for module in built)
+            data = _pin_package_data(package)
             if package.source == "index":
                 _compare_pins(
                     package,
                     package.published,
                     pins,
+                    f"index {package.location} publishes",
+                )
+                _compare_data_pins(
+                    package,
+                    package.published_data,
+                    data,
                     f"index {package.location} publishes",
                 )
             packages.append(
@@ -851,7 +868,7 @@ class Workspace:
                     revision=package.revision,
                     dependencies=resolution.dependencies_of(package.name),
                     modules=pins,
-                    data=_pin_package_data(package),
+                    data=data,
                 )
             )
         data = _pin_package_data(resolution.root)
@@ -1050,6 +1067,98 @@ def _compare_pins(
             "package-pin-mismatch",
             f"{package.describe()} provides {', '.join(extra)}, which {authority} "
             "no hash for",
+        )
+
+
+def _data_summary(pins: tuple[LockedData, ...]) -> str:
+    """Data pins in one phrase, for diagnostics.
+
+    Parameters
+    ----------
+    pins : tuple[LockedData, ...]
+        The pins.
+
+    Returns
+    -------
+    str
+        Each pin's name and the start of its digest, or ``no data``.
+    """
+    if not pins:
+        return "no data"
+    return ", ".join(
+        f"{pin.name} at {pin.blake3[:12]}"
+        for pin in sorted(pins, key=lambda item: item.name)
+    )
+
+
+def _pin_text(pin: LockedData) -> str:
+    """One data pin, for diagnostics.
+
+    Parameters
+    ----------
+    pin : LockedData
+        The pin.
+
+    Returns
+    -------
+    str
+        Its location and digest, and for a Layers collection its URI,
+        revision, and record count.
+    """
+    text = f"{pin.source} {pin.location} at {pin.blake3[:16]}"
+    if pin.source == "layers":
+        text += f" ({pin.uri} at {pin.revision[:12]}, {pin.records} records)"
+    return text
+
+
+def _compare_data_pins(
+    package: Package,
+    expected: tuple[LockedData, ...],
+    actual: tuple[LockedData, ...],
+    authority: str,
+) -> None:
+    """Refuse data pins that differ from the ones an authority records.
+
+    Parameters
+    ----------
+    package : Package
+        The package the pins belong to.
+    expected : tuple[LockedData, ...]
+        The pins the authority records.
+    actual : tuple[LockedData, ...]
+        The pins of the package's source.
+    authority : str
+        Who records ``expected``, as the start of a clause (``index main
+        publishes``).
+
+    Raises
+    ------
+    PackageError
+        ``package-data-mismatch`` if a name is missing on either side or a
+        pin differs.
+    """
+    by_name = {pin.name: pin for pin in actual}
+    for pin in expected:
+        found = by_name.get(pin.name)
+        if found is None:
+            raise PackageError(
+                "package-data-mismatch",
+                f"{authority} data {pin.name} of {package.describe()}, which the "
+                "package no longer declares",
+            )
+        if found != pin:
+            raise PackageError(
+                "package-data-mismatch",
+                f"{authority} data {pin.name} of {package.describe()} as "
+                f"{_pin_text(pin)}, but its source pins {_pin_text(found)}: the "
+                "data changed under a published version",
+            )
+    extra = sorted(set(by_name) - {pin.name for pin in expected})
+    if extra:
+        raise PackageError(
+            "package-data-mismatch",
+            f"{package.describe()} declares data {', '.join(extra)}, which "
+            f"{authority} no pin for",
         )
 
 

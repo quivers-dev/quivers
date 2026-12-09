@@ -40,6 +40,11 @@
             "items": { "type": "ref", "ref": "#module" },
             "description": "The content hashes of the modules it provides, which every build checks."
           },
+          "data": {
+            "type": "array",
+            "items": { "type": "ref", "ref": "#data" },
+            "description": "The pins of the data its manifest declares, which every build checks."
+          },
           "createdAt": { "type": "string", "format": "datetime" }
         }
       }
@@ -63,6 +68,48 @@
         "path": { "type": "string", "maxLength": 1024 },
         "core": { "type": "string", "maxLength": 128 },
         "interface": { "type": "string", "maxLength": 128 }
+      }
+    },
+    "data": {
+      "type": "object",
+      "required": ["name", "source", "location", "blake3"],
+      "properties": {
+        "name": { "type": "string", "maxLength": 256 },
+        "source": {
+          "type": "string",
+          "knownValues": ["file", "layers"],
+          "description": "How the data is read: a file in the package, or a Layers collection from a Lairs dataset directory."
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "The file or dataset directory, relative to the package's directory."
+        },
+        "blake3": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "The BLAKE3 digest of the content: a file's bytes, or the collection's portable snapshot."
+        },
+        "uri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "For a Layers collection, the collection record's AT-URI."
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "For a Layers collection, the Lairs repository commit the records were read at."
+        },
+        "schema": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "For a Layers collection, the hash of the lexicon tree the records were validated against."
+        },
+        "records": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "For a Layers collection, the number of records in the snapshot."
+        }
       }
     }
   }

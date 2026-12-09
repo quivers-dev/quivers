@@ -82,6 +82,10 @@ and the lexicon tree that validated them. Reading a Layers collection needs `qui
 content, or the collection's portable snapshot, which `LayersSnapshot.from_bytes` opens and an
 experiment's `.layers.json` reader decodes.
 
+A published version carries its data pins in its [index entry](#package-indexes). They travel with
+the version but never constrain a dependent: two packages may pin different contents of the same
+collection, since data is keyed by content, not by name.
+
 ### Versions and compatibility
 
 Two versions are *compatible* when they share a compatibility line, the components up to the
@@ -222,14 +226,22 @@ logic = "1.0.0"
 path = "worlds.boolean"
 core = "1f9e..."
 interface = "51c0..."
+
+[[data]]
+name = "norms"
+source = "file"
+location = "data/norms.csv"
+blake3 = "7c2e..."
 ```
 
 `qvr publish INDEX --git URL --rev REV` reads the package at a commit of its repository (so what is
-published is what dependents fetch), checks and pins its exposed modules, compares its interface
-with the newest version the index lists and refuses a version that understates the change, refuses
-a version already listed, and commits the entry in `INDEX`, a working tree of the index; pushing
-it is left to the publisher. A published package depends only on packages of its own index. A
-build refuses an indexed version whose modules do not hash to what its entry publishes.
+published is what dependents fetch), checks and pins its exposed modules and its
+[data](#data-dependencies), compares its interface with the newest version the index lists and
+refuses a version that understates the change, refuses a version already listed, and commits the
+entry in `INDEX`, a working tree of the index; pushing it is left to the publisher. A published
+package depends only on packages of its own index. `qvr lock` refuses an indexed version whose
+modules do not hash to what its entry publishes, or whose data does not pin to what its entry
+publishes (`package-data-mismatch`).
 
 ### Indexes on atproto
 
@@ -243,11 +255,11 @@ main = "at://did:plc:abc123"
 
 Each published version is a record of the collection `dev.quivers.package.version` in that
 repository, keyed `<name>:<version>`, carrying what a git index file carries: the source
-repository and commit, the dependencies with their minimum versions, and the module hashes.
-Resolution lists the collection. The lockfile records, as the index's commit, a digest of the
-listing (every record key with its CID). Published records are never rewritten. A locked build
-refuses a record that no longer names the commit the lockfile pins, and every build checks module
-hashes as it does for a git index.
+repository and commit, the dependencies with their minimum versions, the module hashes, and the
+data pins. Resolution lists the collection. The lockfile records, as the index's commit, a digest
+of the listing (every record key with its CID). Published records are never rewritten. A locked
+build refuses a record that no longer names the commit or the data pins the lockfile records, and
+every build checks module hashes and data as it does for a git index.
 
 `qvr publish at://<did-or-handle> --git URL --rev REV` makes the same checks as publishing to a git
 index and creates the record in the signed-in account's repository. It signs in with the app

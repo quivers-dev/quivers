@@ -764,7 +764,9 @@ class Resolver:
                         f"{package.name} {package.version.render()}"
                     )
                 package = package.with_(
-                    location=origin.location, published=entry.modules
+                    location=origin.location,
+                    published=entry.modules,
+                    published_data=entry.data,
                 )
             packages[name] = package
         edges: dict[str, set[str]] = {root.name: set()}

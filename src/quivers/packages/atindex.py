@@ -19,6 +19,7 @@ content hashes of its modules::
       "commit": "3f0c...e1",
       "dependencies": [{"name": "logic", "minimum": "1.0.0"}],
       "modules": [{"path": "worlds.boolean", "core": "9a1f...", "interface": "51c0..."}],
+      "data": [{"name": "norms", "source": "file", "location": "data/norms.csv", "blake3": "7c2e..."}],
       "createdAt": "2026-12-09T14:00:00Z"
     }
 
@@ -62,7 +63,7 @@ from quivers.packages.index import (
     PackageIndex,
     PackageIndexError,
 )
-from quivers.packages.lockfile import LockedModule
+from quivers.packages.lockfile import LockedData, LockedModule
 from quivers.packages.versions import Version, VersionError, parse_requirement
 
 _TRANSPORT_MODULES = frozenset({"httpx", "lairs"})
@@ -182,8 +183,86 @@ def entry_record(entry: IndexEntry, *, created: datetime | None = None) -> JsonO
             {"path": module.path, "core": module.core, "interface": module.interface}
             for module in sorted(entry.modules, key=lambda item: item.path)
         ],
+        "data": [
+            _data_record(datum)
+            for datum in sorted(entry.data, key=lambda item: item.name)
+        ],
         "createdAt": moment.isoformat().replace("+00:00", "Z"),
     }
+
+
+def _data_record(datum: LockedData) -> JsonObject:
+    """A data pin as a record value.
+
+    Parameters
+    ----------
+    datum : LockedData
+        The pin.
+
+    Returns
+    -------
+    JsonObject
+        The object `_data_pin` reads back; the Layers fields appear only
+        for a Layers collection.
+    """
+    record: JsonObject = {
+        "name": datum.name,
+        "source": datum.source,
+        "location": datum.location,
+        "blake3": datum.blake3,
+    }
+    if datum.source == "layers":
+        record.update(
+            uri=datum.uri,
+            revision=datum.revision,
+            schema=datum.schema,
+            records=datum.records,
+        )
+    return record
+
+
+def _data_pin(item: Mapping[str, JsonValue], where: str) -> LockedData:
+    """Read one data pin of a version record.
+
+    Parameters
+    ----------
+    item : Mapping[str, JsonValue]
+        The object `_data_record` wrote.
+    where : str
+        The record diagnostics name.
+
+    Returns
+    -------
+    LockedData
+        The pin.
+
+    Raises
+    ------
+    PackageIndexError
+        If the object is not a data pin.
+    """
+    name = _text(item, "name", where)
+    here = f"{where}: data {name}"
+    source = _text(item, "source", here)
+    location = _text(item, "location", here)
+    blake3 = _text(item, "blake3", here)
+    if source == "file":
+        return LockedData(name=name, source=source, location=location, blake3=blake3)
+    if source != "layers":
+        raise PackageIndexError(f"{here}: source {source!r} is not a data source kind")
+    records = item.get("records")
+    if not isinstance(records, int) or isinstance(records, bool) or records < 0:
+        raise PackageIndexError(f"{here}: records must be a count")
+    return LockedData(
+        name=name,
+        source=source,
+        location=location,
+        blake3=blake3,
+        uri=_text(item, "uri", here),
+        revision=_text(item, "revision", here),
+        schema=_text(item, "schema", here),
+        records=records,
+    )
 
 
 def _text(table: Mapping[str, JsonValue], key: str, where: str) -> str:
@@ -250,6 +329,7 @@ def parse_record(value: JsonValue, *, where: str) -> IndexEntry:
         )
         for item in _objects(value, "modules", where)
     )
+    data = tuple(_data_pin(item, where) for item in _objects(value, "data", where))
     return IndexEntry(
         name=_text(value, "name", where),
         version=version,
@@ -257,6 +337,7 @@ def parse_record(value: JsonValue, *, where: str) -> IndexEntry:
         commit=_text(value, "commit", where),
         dependencies=tuple(sorted(dependencies, key=lambda item: item.name)),
         modules=tuple(sorted(modules, key=lambda item: item.path)),
+        data=tuple(sorted(data, key=lambda item: item.name)),
     )
 
 

@@ -22,7 +22,7 @@ from quivers.dsl.modules.loader import (
     STANDARD_LIBRARY_ROOT,
 )
 from quivers.packages.git import GitCache
-from quivers.packages.lockfile import LockedModule, SourceKind
+from quivers.packages.lockfile import LockedData, LockedModule, SourceKind
 from quivers.packages.manifest import (
     MANIFEST_NAME,
     Manifest,
@@ -58,6 +58,8 @@ class Package(dx.Model):
     published : tuple[LockedModule, ...]
         For an indexed version, the module hashes its index entry
         publishes.
+    published_data : tuple[LockedData, ...]
+        For an indexed version, the data pins its index entry publishes.
     """
 
     manifest: Manifest
@@ -68,6 +70,7 @@ class Package(dx.Model):
     revision: str = ""
     implicit: bool = False
     published: tuple[LockedModule, ...] = ()
+    published_data: tuple[LockedData, ...] = ()
 
     @property
     def name(self) -> str:

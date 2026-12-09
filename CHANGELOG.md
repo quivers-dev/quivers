@@ -9,6 +9,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 ### Added
 
 - **Package indexes on atproto.** An index can be a publisher's atproto repository, named `at://<did-or-handle>` in `[indexes]`. `qvr publish at://...` writes each version as a `dev.quivers.package.version` record keyed `<name>:<version>`, and resolution lists those records. Git indexes work as before. Needs the `layers` extra.
+- **Published data pins.** A git index entry and an atproto version record carry the pins of the version's `[data]` table, which `qvr publish` computes at the published commit. `qvr lock` refuses a dependency whose data does not pin to what its index publishes, and a locked build refuses an index that publishes other pins than the lockfile records.
 
 ### Fixed
 
