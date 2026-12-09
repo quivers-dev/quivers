@@ -279,3 +279,45 @@ def test_closure_derivatives_agree_across_solvers(seed):
         derivatives.append(gradient)
     for gradient in derivatives[1:]:
         torch.testing.assert_close(gradient, derivatives[0], rtol=1e-7, atol=1e-10)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_arc_traversals_carry_derivatives_that_match_central_differences(seed):
+    from quivers.core.relations.engine.options import EngineOptions
+    from quivers.core.relations.engine.queries import ObservationQuery
+
+    generated = case(seed, max_tapes=2, max_states=3)
+    expected, _ = dense_summary(
+        generated.relation, generated.observed, generated.values
+    )
+    if expected == 0:
+        pytest.skip("no accepting path")
+    machine = prepared(generated)
+    query = ObservationQuery(
+        machine.leaf,
+        machine.tables,
+        tuple(
+            machine.topology.tapes[t].alphabet.cardinality
+            for t in range(len(generated.observed))
+        ),
+        generated.observed,
+        None,
+        None,
+        None,
+        EngineOptions(),
+    )
+    arcs = len(generated.relation.arcs)
+    theta = machine.log_slots.clone().requires_grad_(True)
+    counts = query.arc_traversals(theta, arcs, create_graph=True)
+    assert counts.requires_grad
+    weights = torch.linspace(0.5, 1.5, arcs, dtype=torch.float64)
+    (gradient,) = torch.autograd.grad((counts * weights).sum(), theta)
+    step = 1e-6
+    for slot in range(len(theta)):
+        shift = torch.zeros_like(theta)
+        shift[slot] = step
+        upper = (query.arc_traversals(machine.log_slots + shift, arcs) * weights).sum()
+        lower = (query.arc_traversals(machine.log_slots - shift, arcs) * weights).sum()
+        assert float(gradient[slot]) == pytest.approx(
+            float((upper - lower) / (2 * step)), rel=1e-5, abs=1e-7
+        ), generated.source()

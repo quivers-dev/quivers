@@ -1268,7 +1268,9 @@ class _Query:
                         "of positive weight, so it has no path law"
                     )
             if operation == "expected_arc_counts":
-                return query.arc_traversals(log_slots, len(machine.topology.arcs))
+                return query.arc_traversals(
+                    log_slots, len(machine.topology.arcs), tracked
+                )
             if operation == "entropy":
                 return query.entropy(log_slots, tracked)
             assert operation == "expected_counts"

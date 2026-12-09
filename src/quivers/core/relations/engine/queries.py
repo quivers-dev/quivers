@@ -198,7 +198,9 @@ class ObservationQuery:
         used = torch.where(uses != 0, uses * log_slots, torch.zeros_like(uses))
         return total - used.sum()
 
-    def arc_traversals(self, log_slots: torch.Tensor, arcs: int) -> torch.Tensor:
+    def arc_traversals(
+        self, log_slots: torch.Tensor, arcs: int, create_graph: bool = False
+    ) -> torch.Tensor:
         """Expected traversals of every arc of the machine's source relation.
 
         Parameters
@@ -207,6 +209,8 @@ class ObservationQuery:
             The log slot weights.
         arcs : int
             The number of source arcs.
+        create_graph : bool
+            Whether the counts carry derivatives.
 
         Returns
         -------
@@ -214,7 +218,7 @@ class ObservationQuery:
             One expected count per source arc, in source order.
         """
         evaluator = self.evaluator
-        counts, _, _ = evaluator.expected_traversals(log_slots, False)
+        counts, _, _ = evaluator.expected_traversals(log_slots, create_graph)
         origin = torch.as_tensor(evaluator.arc_origin.copy())
         keep = origin >= 0
         return counts.new_zeros(arcs).index_add(0, origin[keep], counts[keep])
