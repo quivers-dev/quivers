@@ -34,12 +34,14 @@ from quivers.core.relations import (
 from quivers.core.relations._cyclic import _components
 from quivers.core.relations.engine import leaf_arrays
 from quivers.core.relations.engine.options import (
+    recipe_backend,
     EngineOptions,
     current_options,
     engine_options,
 )
 from quivers.core.relations.engine.backend import Leaf, Operation, Recipe
 from quivers.core.relations.engine.batch import BatchItem, ObservedKernel, batch_totals
+from quivers.core.relations.engine.constants import optimize_constant_leaf
 from quivers.core.relations.engine.evaluate import REAL as REAL_SEMIRING
 from quivers.core.relations.engine.interchange import LeafTables, MachineArrays
 from quivers.core.relations.engine.lazy import lazy_supported
@@ -175,6 +177,9 @@ def _solve_settings(record: object) -> Iterator[None]:
         yield
 
 
+_RELATIONAL = frozenset({"weight", "log_prob", "expected_counts"})
+"""The members whose answer is a function of the weighted relation alone."""
+
 _BATCHED = frozenset(
     {"weight", "log_prob", "expected_counts", "expected_arc_counts", "entropy"}
 )
@@ -292,18 +297,33 @@ class _RecipeLeaves:
         Per leaf, its side tables and the field index of each local slot.
     recipe : Recipe
         The relation over the leaves.
+    constants : tuple of float
+        The values, in the relation's carrier, of the slots that follow the
+        fields: the weights of the optimized constant leaves.
     """
 
     leaves: tuple[MachineArrays, ...]
     tables: tuple[tuple[LeafTables, np.ndarray], ...]
     recipe: Recipe
+    constants: tuple[float, ...] = ()
 
 
-def recipe_leaves(relation: object, owners: tuple[ParameterId, ...]) -> _RecipeLeaves:
+def recipe_leaves(
+    relation: object,
+    owners: tuple[ParameterId, ...],
+    constant_leaves: bool = False,
+    determinize: bool = False,
+) -> _RecipeLeaves:
     """Express an authored relation as an engine recipe over primitive leaves.
 
     Shared cascade steps become separate occurrences. Each leaf slot maps
-    to the weights field of its parameter identity.
+    to the weights field of its parameter identity. With `constant_leaves`,
+    a primitive whose every slot is a constant is replaced by a machine
+    with the same weighted relation
+    ([`optimize_constant_leaf`][quivers.core.relations.engine.optimize_constant_leaf]),
+    whose slots follow the fields and are valued by the result's
+    `constants`; such a recipe answers path sums and their derivatives with
+    respect to the fields, not the path law.
 
     Parameters
     ----------
@@ -311,18 +331,40 @@ def recipe_leaves(relation: object, owners: tuple[ParameterId, ...]) -> _RecipeL
         A primitive specification or a derived recipe.
     owners : tuple of ParameterId
         The parameter identity of each weights field, in field order.
+    constant_leaves : bool
+        Whether constant primitives are optimized.
+    determinize : bool
+        Whether an acyclic constant primitive is also determinized and
+        minimized (through ArcWeight), rather than only trimmed.
 
     Returns
     -------
     _RecipeLeaves
-        The leaves, their slot maps, and the recipe.
+        The leaves, their slot maps, the recipe, and the values of the
+        optimized leaves' slots.
     """
     field_of = {owner: index for index, owner in enumerate(owners)}
     leaves: list[MachineArrays] = []
     tables: list[tuple[LeafTables, np.ndarray]] = []
+    extra: list[float] = []
 
     def primitive(spec: RationalRelationSpec) -> Recipe:
         machine, table = leaf_arrays(spec.topology)
+        if constant_leaves and spec.constants and None not in spec.constants:
+            logprob = relation_layout(spec).algebra is LOG_PROB
+            values = np.array(spec.constants, dtype=np.float64)
+            with np.errstate(divide="ignore"):
+                logs = values if logprob else np.log(values)
+            machine, table, slot_logs = optimize_constant_leaf(
+                machine, table, logs, determinize
+            )
+            first = len(owners) + len(extra)
+            extra.extend((slot_logs if logprob else np.exp(slot_logs)).tolist())
+            leaves.append(machine)
+            tables.append(
+                (table, np.arange(first, first + len(slot_logs), dtype=np.int64))
+            )
+            return Leaf(len(leaves) - 1, spec.input_tapes)
         mapping = np.array(
             [field_of[identity] for identity in spec.weight_parameters],
             dtype=np.int64,
@@ -379,7 +421,7 @@ def recipe_leaves(relation: object, owners: tuple[ParameterId, ...]) -> _RecipeL
         raise TypeError("a text relation query requires an authored relation")
 
     recipe = walk(relation)
-    return _RecipeLeaves(tuple(leaves), tuple(tables), recipe)
+    return _RecipeLeaves(tuple(leaves), tuple(tables), recipe, tuple(extra))
 
 
 def weight_fields(
@@ -1527,6 +1569,47 @@ class _Query:
             return None
         return leaves
 
+    def recipe_in(self, options: EngineOptions) -> _RecipeLeaves | None:
+        """The recipe this query evaluates under the engine switches, or None.
+
+        A query whose answer is a function of the weighted relation (a path
+        sum, a conditional, expected counts of the fields) reads the recipe
+        with its constant leaves optimized when the `constants` switch is
+        on; a query of the path law reads the authored recipe.
+
+        Parameters
+        ----------
+        options : EngineOptions
+            The engine switches.
+
+        Returns
+        -------
+        _RecipeLeaves or None
+            The recipe, or None where `recipe` is None.
+        """
+        if (
+            self.recipe is None
+            or not options.constants
+            or self.adapter.operation not in _RELATIONAL
+        ):
+            return self.recipe
+        return self._optimized(recipe_backend(options) == "arcweight")
+
+    @lru_cache(maxsize=2)  # noqa: B019
+    def _optimized(self, determinize: bool) -> _RecipeLeaves:
+        """The recipe with its constant leaves optimized."""
+        return recipe_leaves(
+            self.adapter.relation, self.adapter.owners, True, determinize
+        )
+
+    @staticmethod
+    @lru_cache(maxsize=64)
+    def _extra(recipe: _RecipeLeaves) -> tuple[torch.Tensor, ...]:
+        """The values of a recipe's slots after the fields, as tensors."""
+        return tuple(
+            torch.tensor(value, dtype=torch.float64) for value in recipe.constants
+        )
+
     @lru_cache(maxsize=1024)  # noqa: B019
     def recipe_query(
         self,
@@ -1552,14 +1635,14 @@ class _Query:
         RecipeQuery
             The compiled observation, cached across calls.
         """
-        recipe = self.recipe
+        recipe = self.recipe_in(options)
         assert recipe is not None
         with _limits_except_size(self.name):
             return RecipeQuery(
                 recipe.leaves,
                 recipe.tables,
                 recipe.recipe,
-                len(self.adapter.fields),
+                len(self.adapter.fields) + len(recipe.constants),
                 words,
                 states,
                 work,
@@ -1591,6 +1674,9 @@ class _Query:
         operation = self.adapter.operation
         algebra = self.layout.algebra
         tracked = torch.is_grad_enabled() and any(v.requires_grad for v in values)
+        recipe = self.recipe_in(options)
+        assert recipe is not None
+        values = (*values, *self._extra(recipe))
         stacked = torch.stack(values) if values else torch.zeros(0, dtype=torch.float64)
         log_slots = stacked if algebra is LOG_PROB else _markov_log_weights(stacked)
         query = self.recipe_query(words, states, work, closure, options)
@@ -1632,7 +1718,7 @@ class _Query:
                         f"the observation of {self.name!r} has no accepting path "
                         "of positive weight, so it has no path law"
                     )
-                counts = _uses(total, theta, tracked)
+                counts = _uses(total, theta, tracked)[: len(self.adapter.fields)]
             return self.counts_record(counts, not isinstance(result_type, RecordType))
 
     def _engine(
@@ -1886,14 +1972,32 @@ class _Query:
             path = _Path(drawn.initial_state, drawn.arc_ids, drawn.final_state)
         return self.path_record(machine, walks, path, values, result_type)
 
-    @cached_property
-    def recipe_kernel(self) -> ObservedKernel | None:
-        """ArcWeight's direct evaluation of fully observed words of the recipe."""
-        recipe = self.recipe
+    def recipe_kernel(self, options: EngineOptions) -> ObservedKernel | None:
+        """ArcWeight's direct evaluation of fully observed words of the recipe.
+
+        Parameters
+        ----------
+        options : EngineOptions
+            The engine switches, which choose the recipe (`recipe_in`).
+
+        Returns
+        -------
+        ObservedKernel or None
+            The kernel, or None for a query with no recipe.
+        """
+        recipe = self.recipe_in(options)
         if recipe is None:
             return None
+        return self._recipe_kernel(recipe)
+
+    @lru_cache(maxsize=4)  # noqa: B019
+    def _recipe_kernel(self, recipe: _RecipeLeaves) -> ObservedKernel:
+        """The observed kernel of one recipe, built once."""
         return ObservedKernel(
-            recipe.leaves, recipe.tables, recipe.recipe, len(self.adapter.fields)
+            recipe.leaves,
+            recipe.tables,
+            recipe.recipe,
+            len(self.adapter.fields) + len(recipe.constants),
         )
 
     @lru_cache(maxsize=8)  # noqa: B019
@@ -2055,10 +2159,14 @@ class _Query:
         operation = self.adapter.operation
         algebra = self.layout.algebra
         lazy = options.compile.lazy and self.recipe is not None
-        stacked = torch.stack(values) if values else torch.zeros(0, dtype=torch.float64)
         machine: _Machine | None = None
         if lazy:
-            kernel = self.recipe_kernel
+            recipe = self.recipe_in(options)
+            assert recipe is not None
+            values = (*values, *self._extra(recipe))
+        stacked = torch.stack(values) if values else torch.zeros(0, dtype=torch.float64)
+        if lazy:
+            kernel = self.recipe_kernel(options)
 
             def slots_of(theta: torch.Tensor) -> torch.Tensor:
                 return theta
@@ -2228,10 +2336,11 @@ class _Query:
                 (gradient,) = torch.autograd.grad(
                     total, theta, retain_graph=True, allow_unused=True
                 )
+                fields = len(self.adapter.fields)
                 answers.append(
-                    torch.zeros_like(theta.detach())
+                    torch.zeros_like(theta.detach()[:fields])
                     if gradient is None
-                    else gradient.detach()
+                    else gradient.detach()[:fields]
                 )
         return fill(answers)
 

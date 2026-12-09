@@ -34,19 +34,28 @@ from dataclasses import dataclass
 
 import numpy as np
 import torch
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from quivers.core.relations.engine import _faults
+from quivers.core.relations.engine.arcweight_backend import (
+    _machine,
+    arcweight_module,
+    translate_recipe,
+)
 from quivers.core.relations.engine.backend import Leaf, Limits, Recipe
 from quivers.core.relations.engine.evaluate import REAL
 from quivers.core.relations.engine.fused import eager_gradient
 from quivers.core.relations.engine.interchange import LeafTables, MachineArrays
 from quivers.core.relations.engine.lattice import wavefront
+from quivers.core.relations.engine.lazy import compile_recipe, recipe_shape
 from quivers.core.relations.engine.options import (
     EngineOptions,
     arcweight_closure,
     current_options,
 )
 from quivers.core.relations.engine.queries import ObservationQuery, RecipeQuery
+from quivers.core.relations.queries import RelationLimitError
 
 type Kernel = Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]]
 
@@ -128,12 +137,7 @@ class ObservedKernel:
         self._bounds: dict[tuple[int, int], tuple[int, int, int] | None] = {}
         parts = []
         for leaf, (table, mapping) in zip(leaves, tables, strict=True):
-            parts.append(mapping[table.arc_slot])
-            parts.append(
-                np.where(
-                    table.final_slot >= 0, mapping[np.maximum(table.final_slot, 0)], -1
-                )
-            )
+            parts.extend(table.global_slots(mapping))
             assert len(parts[-2]) == leaf.num_arcs and len(parts[-1]) == leaf.num_states
         self.parameters = np.concatenate(parts).astype(np.int64)
 
@@ -145,12 +149,6 @@ class ObservedKernel:
         return self._bounds[key]
 
     def _measure(self, states: int, work: int) -> tuple[int, int, int] | None:
-        from scipy.sparse import coo_matrix
-        from scipy.sparse.csgraph import connected_components
-
-        from quivers.core.relations.queries import RelationLimitError
-        from quivers.core.relations.engine.lazy import compile_recipe
-
         if isinstance(self.recipe, Leaf) and len(self.leaves) == 1:
             machine = self.leaves[0]
             visited, examined = machine.num_states, machine.num_arcs
@@ -185,8 +183,6 @@ class ObservedKernel:
         return visited, examined, largest
 
     def _tapes(self) -> int:
-        from quivers.core.relations.engine.lazy import recipe_shape
-
         return recipe_shape(self.recipe, self.leaves).tapes
 
     def admits(
@@ -227,8 +223,6 @@ class ObservedKernel:
         bool
             Whether the item is served by this kernel.
         """
-        from quivers.core.relations.engine.arcweight_backend import arcweight_module
-
         if (
             options.kernel == "torch"
             or options.backend == "numpy"
@@ -259,12 +253,6 @@ class ObservedKernel:
         settings = arcweight_closure(current_options())
         evaluator = self._evaluators.get((semiring, settings))
         if evaluator is None:
-            from quivers.core.relations.engine.arcweight_backend import (
-                _machine,
-                arcweight_module,
-                translate_recipe,
-            )
-
             aw = arcweight_module()
             assert aw is not None
             inputs = [_machine(aw, leaf, "log") for leaf in self.leaves]
@@ -285,8 +273,6 @@ class ObservedKernel:
 
     def usable(self, options: EngineOptions, slots: torch.Tensor) -> bool:
         """Whether ArcWeight may evaluate for this kernel under the switches."""
-        from quivers.core.relations.engine.arcweight_backend import arcweight_module
-
         return not (
             options.kernel == "torch"
             or options.backend == "numpy"
@@ -306,12 +292,6 @@ class ObservedKernel:
         per distinct observation (missing plans in one parallel call) and
         kept, with its evaluator per semiring, in a bounded cache.
         """
-        from quivers.core.relations.engine.arcweight_backend import (
-            _machine,
-            arcweight_module,
-            translate_recipe,
-        )
-
         aw = arcweight_module()
         assert aw is not None
         settings = arcweight_closure(current_options())
@@ -347,8 +327,6 @@ class ObservedKernel:
         semiring: str,
     ) -> tuple[np.ndarray, np.ndarray] | None:
         """Values and slot gradients of fully observed items, or None on any refusal."""
-        from quivers.core.relations.engine.arcweight_backend import arcweight_module
-
         aw = arcweight_module()
         assert aw is not None
         weights = _aw_weights(slots.detach().numpy(), self.parameters, semiring)
@@ -480,8 +458,6 @@ def _kernel(
             )
             jobs.append((i, evaluator, parameters))
         if jobs:
-            from quivers.core.relations.engine.arcweight_backend import arcweight_module
-
             aw = arcweight_module()
             assert aw is not None
             array = inputs.detach().numpy()
@@ -523,8 +499,6 @@ def _kernel(
             and observed is not None
             and observed.usable(options_of(items[plain[0]]), inputs)
         ):
-            from quivers.core.relations.engine.arcweight_backend import arcweight_module
-
             aw = arcweight_module()
             assert aw is not None
             weights = _aw_weights(

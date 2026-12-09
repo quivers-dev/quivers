@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 
+from quivers.core.relations.engine.arcweight_backend import arcweight_module
 from quivers.core.relations.engine.backend import CompileOptions
 from quivers.core.relations.engine.evaluate import ClosureOptions
 
@@ -57,6 +58,12 @@ class EngineOptions:
         (`quivers.core.relations.engine.batch`): None or True, by the
         batch kernels; False, one item at a time through the single-query
         path.
+    constants : bool
+        Whether a leaf of a recipe whose every weight is a constant is
+        replaced, in the path sums of the recipe and their derivatives, by
+        its trimmed machine, determinized and minimized when it is acyclic
+        and the recipe backend is ArcWeight
+        (`quivers.core.relations.engine.constants`).
     """
 
     enabled: bool = True
@@ -68,6 +75,7 @@ class EngineOptions:
     fused: bool | None = None
     kernel: str | None = None
     batch: bool | None = None
+    constants: bool = True
 
 
 _CURRENT: ContextVar[EngineOptions] = ContextVar(
@@ -84,6 +92,33 @@ def current_options() -> EngineOptions:
         The innermost options set by `engine_options`, or the defaults.
     """
     return _CURRENT.get()
+
+
+def recipe_backend(options: EngineOptions) -> str:
+    """The structural backend that compiles a recipe plan under the options.
+
+    Parameters
+    ----------
+    options : EngineOptions
+        The engine switches.
+
+    Returns
+    -------
+    str
+        ``"arcweight"`` or ``"numpy"``: the backend named by the options,
+        and for ``"auto"``, ArcWeight when the package is installed.
+
+    Raises
+    ------
+    ValueError
+        If the options name an unknown backend.
+    """
+    backend = options.backend
+    if backend == "auto":
+        return "arcweight" if arcweight_module() is not None else "numpy"
+    if backend not in ("arcweight", "numpy"):
+        raise ValueError(f"unknown structural backend {backend!r}")
+    return backend
 
 
 @contextmanager
@@ -110,7 +145,7 @@ def engine_options(
         _CURRENT.reset(token)
 
 
-__all__ = ["EngineOptions", "current_options", "engine_options"]
+__all__ = ["EngineOptions", "current_options", "engine_options", "recipe_backend"]
 
 
 def arcweight_closure(options: EngineOptions) -> tuple[tuple[str, float | int], ...]:

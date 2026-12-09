@@ -16,6 +16,11 @@ from functools import cached_property, lru_cache
 import numpy as np
 import torch
 
+from quivers.core.algebras import DivergentClosureError
+from quivers.core.relations.engine.arcweight_backend import (
+    ArcWeightBackend,
+    arcweight_module,
+)
 from quivers.core.relations.engine.backend import Leaf, Limits, Observation, Recipe
 from quivers.core.relations.engine.evaluate import LOG, REAL, PlanEvaluator
 from quivers.core.relations.engine.fused import first_order, use_fused
@@ -30,6 +35,7 @@ from quivers.core.relations.engine.options import (
     EngineOptions,
     arcweight_closure,
     current_options,
+    recipe_backend,
 )
 from quivers.core.relations.engine.reference import NumpyBackend
 
@@ -127,10 +133,6 @@ class ObservationQuery:
         """The compiled plan of the observation."""
         backend = _BACKEND
         if self.options.backend == "arcweight":
-            from quivers.core.relations.engine.arcweight_backend import (
-                ArcWeightBackend,
-            )
-
             backend = ArcWeightBackend()
         elif self.options.backend not in ("numpy", "auto"):
             raise ValueError(f"unknown structural backend {self.options.backend!r}")
@@ -315,18 +317,7 @@ class RecipeQuery(ObservationQuery):
     @cached_property
     def evaluator(self) -> PlanEvaluator:
         """The compiled plan of the observation."""
-        backend = self.options.backend
-        if backend == "auto":
-            from quivers.core.relations.engine.arcweight_backend import (
-                arcweight_module,
-            )
-
-            backend = "arcweight" if arcweight_module() is not None else "numpy"
-        if backend == "arcweight":
-            from quivers.core.relations.engine.arcweight_backend import (
-                ArcWeightBackend,
-            )
-
+        if recipe_backend(self.options) == "arcweight":
             plan = ArcWeightBackend().compile_recipe(
                 self.leaves,
                 self.recipe,
@@ -334,7 +325,7 @@ class RecipeQuery(ObservationQuery):
                 self.limits,
                 self.options.compile,
             )
-        elif backend == "numpy":
+        else:
             plan = compile_recipe(
                 self.leaves,
                 self.recipe,
@@ -342,8 +333,6 @@ class RecipeQuery(ObservationQuery):
                 self.limits,
                 self.options.compile,
             )
-        else:
-            raise ValueError(f"unknown structural backend {self.options.backend!r}")
         occurrences = plan.metadata["occurrences"]
         assert isinstance(occurrences, tuple)
         tables = tuple(self.recipe_tables[index] for index in occurrences)
@@ -403,11 +392,6 @@ class RecipeQuery(ObservationQuery):
         size = self.slot_count
 
         def eager(inputs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-            from quivers.core.algebras import DivergentClosureError
-            from quivers.core.relations.engine.arcweight_backend import (
-                arcweight_module,
-            )
-
             aw = arcweight_module()
             assert aw is not None
             values = inputs.detach().numpy()
@@ -459,10 +443,7 @@ class RecipeQuery(ObservationQuery):
         evaluator = plan.evaluator(semiring=semiring, **dict(settings))  # type: ignore[attr-defined]
         parts = []
         for leaf, (table, mapping) in zip(self.leaves, self.recipe_tables, strict=True):
-            arcs = mapping[table.arc_slot]
-            finals = np.where(
-                table.final_slot >= 0, mapping[np.maximum(table.final_slot, 0)], -1
-            )
+            arcs, finals = table.global_slots(mapping)
             assert len(arcs) == leaf.num_arcs and len(finals) == leaf.num_states
             parts.extend((arcs, finals))
         parameters = np.concatenate(parts).astype(np.int64)

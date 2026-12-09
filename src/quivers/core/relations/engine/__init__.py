@@ -36,6 +36,7 @@ from quivers.core.relations.engine.backend import (
     Word,
 )
 from quivers.core.relations.engine.batch import BatchItem, ObservedKernel, batch_totals
+from quivers.core.relations.engine.constants import optimize_constant_leaf
 from quivers.core.relations.engine.evaluate import (
     LOG,
     REAL,
@@ -59,6 +60,7 @@ from quivers.core.relations.engine.options import (
     EngineOptions,
     current_options,
     engine_options,
+    recipe_backend,
 )
 from quivers.core.relations.engine.queries import ObservationQuery, RecipeQuery
 from quivers.core.relations.engine.reference import NumpyBackend
@@ -97,5 +99,7 @@ __all__ = [
     "engine_options",
     "from_array_label",
     "leaf_arrays",
+    "optimize_constant_leaf",
+    "recipe_backend",
     "to_array_label",
 ]
