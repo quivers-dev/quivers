@@ -306,3 +306,63 @@ class Registry:
             bare_clone(self.index_work, self.index_bare)
         self.index_url = self.index_location()
         return self.index_url
+
+
+DATA_FIXTURE = (
+    Path(__file__).parents[1]
+    / "experiments"
+    / "fixtures"
+    / "reading-times.layers-records.json"
+)
+"""Layers records of a reading-time corpus, as a Lairs repository saves them."""
+
+DATA_CORPUS = "at://did:web:example.org/pub.layers.corpus.corpus/reading-demo"
+"""The corpus record of `DATA_FIXTURE`."""
+
+DATA_NORMS = "word,rt\nthe,312\ncat,401\n"
+"""The content of the ``data/norms.csv`` file `data_app` ships."""
+
+
+def data_manifest(data: str, dependencies: str = "") -> str:
+    """The manifest of package ``app`` with a ``[data]`` table.
+
+    Parameters
+    ----------
+    data : str
+        The body of the ``[data]`` table.
+    dependencies : str
+        The body of the ``[dependencies]`` table.
+
+    Returns
+    -------
+    str
+        The manifest text.
+    """
+    return package_manifest("app", "0.1.0", dependencies, extra=f"[data]\n{data}")
+
+
+def data_app(tmp_path: Path, data: str, dependencies: str = "") -> Path:
+    """Write package ``app`` with a ``[data]`` table and a ``data/norms.csv`` file.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        The directory the package is written under, as ``app``.
+    data : str
+        The body of the ``[data]`` table.
+    dependencies : str
+        The body of the ``[dependencies]`` table.
+
+    Returns
+    -------
+    Path
+        The package's directory.
+    """
+    root = write_package(
+        tmp_path / "app",
+        data_manifest(data, dependencies),
+        {"app.lib": LIBRARY.format(value=0.0)},
+    )
+    (root / "data").mkdir(exist_ok=True)
+    (root / "data" / "norms.csv").write_text(DATA_NORMS, encoding="utf-8")
+    return root

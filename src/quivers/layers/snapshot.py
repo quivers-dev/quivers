@@ -1,4 +1,11 @@
-"""Read validated Layers snapshots with the optional Lairs dependency."""
+"""Read validated Layers snapshots with the optional Lairs dependency.
+
+A `LayersSnapshot` is the portable form of Layers records a program reads:
+the original record JSON keyed by AT-URI, the Lairs revision it was read at,
+and the hash of the lexicon tree that validated it, all fixed by one BLAKE3
+digest. Experiments bind snapshots as data (`quivers.experiments`), and
+packages pin them as data dependencies (`quivers.packages.data`).
+"""
 
 from __future__ import annotations
 
@@ -7,6 +14,7 @@ import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cache
 from importlib.resources import files
 from pathlib import Path
 from types import MappingProxyType
@@ -14,8 +22,7 @@ from typing import TYPE_CHECKING
 
 import didactic.api as dx
 
-from quivers.experiments.data import file_digest
-from quivers.experiments._layers_views import (
+from quivers.layers._views import (
     LayersSnapshotError,
     TokenAlignment,
     TokenAxis,
@@ -24,14 +31,54 @@ from quivers.experiments._layers_views import (
     TokenSpace,
     UnresolvedLayersReference,
 )
+from quivers.qiec.content_hash import content_digest
 from quivers.qiec.serialization import JsonValue
 
 
 if TYPE_CHECKING:
+    from lairs._aturi import is_valid_rkey
+    from lairs.atproto._car import record_cid
+    from lairs.atproto.pds import RecordEnvelope, decode
+    from lairs.data.snapshot import read_pin, read_pin_records, verify_pin
+    from lairs.records import alignment, judgment, segmentation
     from lairs.records._generated.defs import ObjectRef as _ObjectRef
     from lairs.records._generated.judgment import RegionResponse as _RegionResponse
+    from lairs.store.repository import Repository
+    from lairs.records import _generated as _record_modules
+
+    _LAIRS_UNAVAILABLE = None
 else:
-    _ObjectRef = _RegionResponse = dx.Model
+    try:
+        from lairs._aturi import is_valid_rkey
+        from lairs.atproto._car import record_cid
+        from lairs.atproto.pds import RecordEnvelope, decode
+        from lairs.data.snapshot import read_pin, read_pin_records, verify_pin
+        from lairs.records import alignment, judgment, segmentation
+        from lairs.records._generated.defs import ObjectRef as _ObjectRef
+        from lairs.records._generated.judgment import RegionResponse as _RegionResponse
+        from lairs.store.repository import Repository
+        from lairs.records import _generated as _record_modules
+    except ModuleNotFoundError as error:
+        if error.name != "lairs":
+            raise
+        _LAIRS_UNAVAILABLE: ModuleNotFoundError | None = error
+        _ObjectRef = _RegionResponse = dx.Model
+    else:
+        _LAIRS_UNAVAILABLE = None
+
+
+def _require_lairs() -> None:
+    """Refuse to read Layers records without the optional Lairs dependency.
+
+    Raises
+    ------
+    LayersSnapshotError
+        If Lairs is not installed.
+    """
+    if _LAIRS_UNAVAILABLE is not None:
+        raise LayersSnapshotError(
+            "install quivers[layers] to read a Layers snapshot"
+        ) from _LAIRS_UNAVAILABLE
 
 
 __all__ = [
@@ -50,13 +97,23 @@ _FORMAT = "quivers-layers-snapshot/v1"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
-def _schema_digest() -> str:
-    try:
-        manifest = files("lairs").joinpath("lexicons", "MANIFEST.toml")
-    except ModuleNotFoundError as error:
-        raise LayersSnapshotError(
-            "install quivers[layers] to read a Layers snapshot"
-        ) from error
+def schema_digest() -> str:
+    """The lexicon tree hash of the installed Lairs.
+
+    Returns
+    -------
+    str
+        The 64-character hexadecimal tree hash Lairs records for its
+        bundled Layers lexicons.
+
+    Raises
+    ------
+    LayersSnapshotError
+        If Lairs is not installed, or its lexicon manifest has no valid
+        tree hash.
+    """
+    _require_lairs()
+    manifest = files("lairs").joinpath("lexicons", "MANIFEST.toml")
     provenance = tomllib.loads(manifest.read_text(encoding="utf-8"))["provenance"]
     digest = provenance["lexicon_tree_hash"]
     if not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
@@ -73,11 +130,84 @@ def _unique_fields(entries: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]
     return fields
 
 
-def _record(uri: str, value: JsonValue) -> dx.Model:
-    from lairs._aturi import is_valid_rkey
-    from lairs.atproto.pds import RecordEnvelope, decode
-    from lairs.tui.registry import RECORD_MODELS
+_RECORD_COLLECTION = re.compile(
+    r"pub\.layers\.([a-z][A-Za-z0-9]*)\.([a-z][A-Za-z0-9]*)"
+)
 
+
+@cache
+def record_model(collection: str) -> type[dx.Model] | None:
+    """The generated Lairs model of a Layers record collection.
+
+    A collection is a record type when the lexicon Lairs vendors for it
+    declares its main definition a ``record``. Lairs generates one module
+    per lexicon namespace and names each record's model after the
+    lexicon's last segment, so ``pub.layers.segmentation.segmentation`` is
+    ``Segmentation`` in the ``segmentation`` module.
+
+    Parameters
+    ----------
+    collection : str
+        The collection NSID.
+
+    Returns
+    -------
+    type[dx.Model] | None
+        The model, or ``None`` when the NSID names no Layers record
+        lexicon.
+
+    Raises
+    ------
+    LayersSnapshotError
+        If Lairs is not installed, or a record lexicon it vendors has no
+        generated model.
+    """
+    _require_lairs()
+    match = _RECORD_COLLECTION.fullmatch(collection)
+    if match is None:
+        return None
+    namespace, name = match.groups()
+    lexicon = files("lairs").joinpath(
+        "lexicons", "pub", "layers", namespace, f"{name}.json"
+    )
+    if not lexicon.is_file():
+        return None
+    document = json.loads(lexicon.read_text(encoding="utf-8"))
+    main = document.get("defs", {}).get("main", {})
+    if not isinstance(main, dict) or main.get("type") != "record":
+        return None
+    model = getattr(
+        getattr(_record_modules, namespace, None), name[0].upper() + name[1:], None
+    )
+    if not isinstance(model, type) or not issubclass(model, dx.Model):
+        raise LayersSnapshotError(
+            f"the installed Lairs has a {collection} lexicon but no generated model"
+        )
+    return model
+
+
+def decode_record(uri: str, value: JsonValue) -> dx.Model:
+    """Validate one Layers record against its collection's lexicon.
+
+    Parameters
+    ----------
+    uri : str
+        The record's AT-URI, in DID form.
+    value : JsonValue
+        The record's JSON value.
+
+    Returns
+    -------
+    dx.Model
+        The generated Lairs model of the record.
+
+    Raises
+    ------
+    LayersSnapshotError
+        If the AT-URI is malformed, names a collection with no Layers
+        lexicon, or the value does not validate against it.
+    """
+    _require_lairs()
     parts = uri.removeprefix("at://").split("/")
     if (
         not uri.startswith("at://")
@@ -87,7 +217,7 @@ def _record(uri: str, value: JsonValue) -> dx.Model:
     ):
         raise LayersSnapshotError(f"invalid record AT-URI {uri!r}")
     collection = parts[1]
-    model = RECORD_MODELS.get(collection)
+    model = record_model(collection)
     if model is None:
         raise LayersSnapshotError(f"{uri}: no Layers lexicon for {collection!r}")
     if not isinstance(value, dict) or value.get("$type", collection) != collection:
@@ -108,6 +238,30 @@ def _unresolved_reference(endpoint: _ObjectRef) -> UnresolvedLayersReference:
         if knowledge is not None
         else None,
     )
+
+
+def pinned_corpus(path: Path) -> str | None:
+    """The corpus a Lairs dataset directory's pin names.
+
+    Parameters
+    ----------
+    path : Path
+        The dataset directory.
+
+    Returns
+    -------
+    str | None
+        The AT-URI of the corpus its ``lairs-pin.json`` pins, or ``None``
+        when the directory has no pin.
+
+    Raises
+    ------
+    LayersSnapshotError
+        If Lairs is not installed.
+    """
+    _require_lairs()
+    pin = read_pin(path)
+    return None if pin is None else pin.corpus_uri
 
 
 @dataclass(frozen=True)
@@ -134,7 +288,7 @@ class LayersSnapshot:
         payload = json.dumps(
             {
                 "format": _FORMAT,
-                "schema": _schema_digest(),
+                "schema": schema_digest(),
                 "revision": revision,
                 "records": dict(records),
             },
@@ -143,18 +297,14 @@ class LayersSnapshot:
             sort_keys=True,
             separators=(",", ":"),
         ).encode("utf-8")
-        return cls.from_bytes(payload, digest=file_digest(payload))
+        return cls.from_bytes(payload, digest=content_digest(payload))
 
     @classmethod
     def from_repository(
         cls, path: Path, *, revision: str | None = None
     ) -> LayersSnapshot:
         """Read an immutable Lairs commit, or use and verify the dataset pin."""
-        _schema_digest()
-        from lairs.atproto._car import record_cid
-        from lairs.data.snapshot import read_pin, read_pin_records, verify_pin
-        from lairs.store.repository import Repository
-
+        schema_digest()
         if revision is not None:
             repository = Repository.open(path)
             if revision != repository.resolve(revision):
@@ -191,7 +341,7 @@ class LayersSnapshot:
     @classmethod
     def from_bytes(cls, payload: bytes, *, digest: str) -> LayersSnapshot:
         """Verify a portable snapshot's byte pin and validate each record."""
-        if digest != file_digest(payload):
+        if digest != content_digest(payload):
             raise LayersSnapshotError(
                 "portable Layers snapshot does not match its content pin"
             )
@@ -212,7 +362,7 @@ class LayersSnapshot:
             raise LayersSnapshotError(
                 "invalid portable Layers snapshot format or records"
             )
-        schema = _schema_digest()
+        schema = schema_digest()
         if body["schema"] != schema:
             raise LayersSnapshotError(
                 f"snapshot lexicon tree {body['schema']!r} differs from installed tree {schema}"
@@ -222,7 +372,7 @@ class LayersSnapshot:
             not isinstance(revision, str) or not _DIGEST.fullmatch(revision)
         ):
             raise LayersSnapshotError("invalid Layers snapshot revision")
-        records = {uri: _record(uri, raw) for uri, raw in body["records"].items()}
+        records = {uri: decode_record(uri, raw) for uri, raw in body["records"].items()}
         return cls(schema, revision, digest, MappingProxyType(records), payload)
 
     def to_bytes(self) -> bytes:
@@ -233,8 +383,6 @@ class LayersSnapshot:
         self, record: str, tokenization: str
     ) -> TokenizationView | UnresolvedLayersReference:
         """Resolve a tokenization by segmentation AT-URI and local UUID."""
-        from lairs.records import segmentation
-
         source = self.records.get(record)
         if source is None:
             return UnresolvedLayersReference(record, tokenization)
@@ -263,8 +411,6 @@ class LayersSnapshot:
 
         A local UUID is resolved in the segmentation explicitly passed as context.
         """
-        from lairs.records import alignment
-
         source = self.records.get(record)
         if source is None:
             return UnresolvedLayersReference(record)
@@ -312,8 +458,6 @@ class LayersSnapshot:
         | UnresolvedLayersReference
     ):
         """Select responses in an explicitly chosen presentation tokenization."""
-        from lairs.records import judgment
-
         space = coordinate.space
         if space.snapshot != self.digest:
             raise LayersSnapshotError("coordinate belongs to a different snapshot")

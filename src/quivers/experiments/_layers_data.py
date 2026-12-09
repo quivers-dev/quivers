@@ -6,14 +6,15 @@ from collections.abc import Mapping
 from decimal import Decimal
 import json
 from math import isfinite
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
-from quivers.experiments._layers_views import (
+from quivers.layers._views import (
     LayersSnapshotError,
     TokenCoordinate,
     TokenizationView,
     UnresolvedLayersReference,
 )
+from quivers.layers.snapshot import LayersSnapshot, schema_digest
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.module import QiecModule
 from quivers.qiec.names import module_qualified
@@ -25,9 +26,6 @@ from quivers.qiec.types import (
     STRING,
     TypeApplication,
 )
-
-if TYPE_CHECKING:
-    from quivers.experiments.layers import LayersSnapshot
 
 
 _LAYERS = "std.layers"
@@ -51,9 +49,7 @@ def layers_type(module: QiecModule) -> TypeApplication:
 
 def layers_schema() -> str:
     """The installed Layers lexicon tree advertised by the portable reader."""
-    from quivers.experiments.layers import _schema_digest
-
-    return _schema_digest()
+    return schema_digest()
 
 
 class _SnapshotValues:
@@ -212,8 +208,6 @@ def _alignment_values(snapshot: LayersSnapshot) -> dict[str, _WireValue]:
 
 def decode_layers(data: bytes, digest: str, module: QiecModule) -> RuntimeConstructor:
     """Validate the pinned bytes with Lairs before exposing the original records."""
-    from quivers.experiments.layers import LayersSnapshot
-
     return checked_snapshot_value(
         LayersSnapshot.from_bytes(data, digest=digest), module
     )

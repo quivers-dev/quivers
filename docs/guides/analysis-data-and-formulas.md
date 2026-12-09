@@ -115,7 +115,7 @@ the same mappings as the dataframe workflow to bind data to the model.
 from pathlib import Path
 
 from quivers.data import project_layers
-from quivers.experiments.layers import LayersSnapshot
+from quivers.layers import LayersSnapshot
 
 snapshot = LayersSnapshot.from_repository(Path("corpus"))
 projected = project_layers(

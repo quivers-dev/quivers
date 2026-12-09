@@ -8,12 +8,12 @@ pin, or a manifest whose ``[data]`` table moved away from the lockfile.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 
 from quivers.experiments.data import PIN_ALGORITHM, file_digest
+from quivers.layers import snapshot
 from quivers.packages.data import PIN_ALGORITHM as PACKAGE_PIN_ALGORITHM
 from quivers.packages.lockfile import (
     LockedData,
@@ -32,43 +32,27 @@ from quivers.packages.manifest import (
 )
 from quivers.packages.versions import Version
 from quivers.packages.workspace import PackageError, Workspace
-from tests.packages._support import LIBRARY, package_manifest, write_package
-
-_LAYERS = (
-    Path(__file__).parents[1]
-    / "experiments"
-    / "fixtures"
-    / "reading-times.layers-records.json"
+from tests.packages._support import (
+    DATA_CORPUS,
+    DATA_NORMS,
+    LIBRARY,
+    data_app,
+    data_manifest,
+    package_manifest,
+    write_package,
 )
-_CORPUS = "at://did:web:example.org/pub.layers.corpus.corpus/reading-demo"
+
 _COMMIT = "0" * 64
-_NORMS = "word,rt\nthe,312\ncat,401\n"
-
-
-def _manifest(data: str, dependencies: str = "") -> str:
-    return package_manifest("app", "0.1.0", dependencies, extra=f"[data]\n{data}")
-
-
-def _app(tmp_path: Path, data: str, dependencies: str = "") -> Path:
-    root = write_package(
-        tmp_path / "app",
-        _manifest(data, dependencies),
-        {"app.lib": LIBRARY.format(value=0.0)},
-    )
-    (root / "data").mkdir(exist_ok=True)
-    (root / "data" / "norms.csv").write_text(_NORMS, encoding="utf-8")
-    return root
-
 
 # -- the manifest ---------------------------------------------------------------
 
 
 def test_the_data_table_reads_files_and_layers_collections() -> None:
     manifest = parse_manifest(
-        _manifest(
+        data_manifest(
             'norms = { path = "data/norms.csv" }\n'
-            f'corpus = {{ layers = "{_CORPUS}", path = "data/corpus" }}\n'
-            f'fixed = {{ layers = "{_CORPUS}", path = "./data/corpus", '
+            f'corpus = {{ layers = "{DATA_CORPUS}", path = "data/corpus" }}\n'
+            f'fixed = {{ layers = "{DATA_CORPUS}", path = "./data/corpus", '
             f'revision = "{_COMMIT}" }}\n'
         )
     )
@@ -78,7 +62,9 @@ def test_the_data_table_reads_files_and_layers_collections() -> None:
     assert norms.source == FileData(path="data/norms.csv")
     fixed = manifest.datum("fixed")
     assert fixed is not None
-    assert fixed.source == LayersData(uri=_CORPUS, path="data/corpus", revision=_COMMIT)
+    assert fixed.source == LayersData(
+        uri=DATA_CORPUS, path="data/corpus", revision=_COMMIT
+    )
     assert manifest.datum("absent") is None
 
 
@@ -97,16 +83,16 @@ def test_the_data_table_reads_files_and_layers_collections() -> None:
             ),
             "is not a record AT-URI in DID form",
         ),
-        (f'corpus = {{ layers = "{_CORPUS}" }}\n', "must give path"),
+        (f'corpus = {{ layers = "{DATA_CORPUS}" }}\n', "must give path"),
         (
-            f'corpus = {{ layers = "{_CORPUS}", path = "c", revision = "HEAD" }}\n',
+            f'corpus = {{ layers = "{DATA_CORPUS}", path = "c", revision = "HEAD" }}\n',
             "must be a full Lairs commit ID",
         ),
     ],
 )
 def test_a_malformed_data_entry_is_refused(data: str, message: str) -> None:
     with pytest.raises(ManifestError, match=message):
-        parse_manifest(_manifest(data))
+        parse_manifest(data_manifest(data))
 
 
 # -- the lockfile ---------------------------------------------------------------
@@ -118,7 +104,7 @@ def _layers_pin(name: str = "corpus") -> LockedData:
         source="layers",
         location="data/corpus",
         blake3="a" * 64,
-        uri=_CORPUS,
+        uri=DATA_CORPUS,
         revision=_COMMIT,
         schema="b" * 64,
         records=10,
@@ -173,20 +159,20 @@ def test_files_share_the_digest_experiments_pin() -> None:
 
 
 def test_a_data_file_is_locked_built_and_read(tmp_path: Path) -> None:
-    root = _app(tmp_path, 'norms = { path = "data/norms.csv" }\n')
+    root = data_app(tmp_path, 'norms = { path = "data/norms.csv" }\n')
     locked = Workspace(root).lock()
     pin = locked.datum("norms")
     assert pin is not None
-    assert pin.blake3 == file_digest(_NORMS.encode())
+    assert pin.blake3 == file_digest(DATA_NORMS.encode())
     assert read_lockfile(root) == locked
     Workspace(root).build()
-    assert Workspace(root).data("norms") == _NORMS.encode()
+    assert Workspace(root).data("norms") == DATA_NORMS.encode()
 
 
 def test_a_data_file_changed_under_its_pin_is_refused(tmp_path: Path) -> None:
-    root = _app(tmp_path, 'norms = { path = "data/norms.csv" }\n')
+    root = data_app(tmp_path, 'norms = { path = "data/norms.csv" }\n')
     Workspace(root).lock()
-    (root / "data" / "norms.csv").write_text(_NORMS + "sat,388\n", encoding="utf-8")
+    (root / "data" / "norms.csv").write_text(DATA_NORMS + "sat,388\n", encoding="utf-8")
     with pytest.raises(PackageError, match=r"package-data-mismatch.*data norms"):
         Workspace(root).build()
     with pytest.raises(PackageError, match="package-data-mismatch"):
@@ -196,7 +182,7 @@ def test_a_data_file_changed_under_its_pin_is_refused(tmp_path: Path) -> None:
 
 
 def test_a_missing_data_file_is_refused_at_lock(tmp_path: Path) -> None:
-    root = _app(tmp_path, 'norms = { path = "data/absent.csv" }\n')
+    root = data_app(tmp_path, 'norms = { path = "data/absent.csv" }\n')
     with pytest.raises(PackageError, match="package-data-unreadable.*cannot read"):
         Workspace(root).lock()
 
@@ -204,11 +190,11 @@ def test_a_missing_data_file_is_refused_at_lock(tmp_path: Path) -> None:
 def test_a_data_table_that_moved_away_from_its_lockfile_is_refused(
     tmp_path: Path,
 ) -> None:
-    root = _app(tmp_path, 'norms = { path = "data/norms.csv" }\n')
+    root = data_app(tmp_path, 'norms = { path = "data/norms.csv" }\n')
     Workspace(root).lock()
-    (root / "data" / "other.csv").write_text(_NORMS, encoding="utf-8")
+    (root / "data" / "other.csv").write_text(DATA_NORMS, encoding="utf-8")
     (root / "qvr.toml").write_text(
-        _manifest(
+        data_manifest(
             'norms = { path = "data/other.csv" }\nextra = { path = "data/norms.csv" }\n'
         )
     )
@@ -231,7 +217,7 @@ def test_a_dependency_ships_its_data_pinned_in_the_lockfile(tmp_path: Path) -> N
         {"lexicon.lib": LIBRARY.format(value=1.0)},
     )
     (lexicon / "words.json").write_text('["the", "cat"]', encoding="utf-8")
-    root = _app(
+    root = data_app(
         tmp_path,
         'norms = { path = "data/norms.csv" }\n',
         'lexicon = { path = "../lexicon" }\n',
@@ -249,127 +235,24 @@ def test_a_dependency_ships_its_data_pinned_in_the_lockfile(tmp_path: Path) -> N
 # -- Layers collections ---------------------------------------------------------
 
 
-def _layers_repository(directory: Path) -> str:
-    from lairs.store.repository import Repository
-
-    repository = Repository.init(directory)
-    repository.save_many_raw(json.loads(_LAYERS.read_text()).items())
-    return repository.commit("Record reading-time fixture")
-
-
-def test_a_layers_collection_is_locked_at_a_revision_and_read(
-    tmp_path: Path,
-) -> None:
-    pytest.importorskip("lairs")
-    from quivers.experiments.layers import LayersSnapshot
-
-    root = _app(tmp_path, "")
-    revision = _layers_repository(root / "data" / "corpus")
-    (root / "qvr.toml").write_text(
-        _manifest(
-            f'corpus = {{ layers = "{_CORPUS}", path = "data/corpus", '
-            f'revision = "{revision}" }}\n'
-        )
-    )
-    locked = Workspace(root).lock()
-    pin = locked.datum("corpus")
-    assert pin is not None
-    expected = LayersSnapshot.from_repository(
-        root / "data" / "corpus", revision=revision
-    )
-    assert pin.blake3 == expected.digest
-    assert (pin.uri, pin.revision, pin.schema) == (_CORPUS, revision, expected.schema)
-    assert pin.records == len(expected.records) == 10
-    Workspace(root).build()
-    content = Workspace(root).data("corpus")
-    assert content == expected.to_bytes()
-    snapshot = LayersSnapshot.from_bytes(content, digest=pin.blake3)
-    assert _CORPUS in snapshot.records
-
-
-def test_a_layers_pin_that_disagrees_with_the_snapshot_is_refused(
-    tmp_path: Path,
-) -> None:
-    pytest.importorskip("lairs")
-    root = _app(tmp_path, "")
-    revision = _layers_repository(root / "data" / "corpus")
-    (root / "qvr.toml").write_text(
-        _manifest(
-            f'corpus = {{ layers = "{_CORPUS}", path = "data/corpus", '
-            f'revision = "{revision}" }}\n'
-        )
-    )
-    locked = Workspace(root).lock()
-    pin = locked.datum("corpus")
-    assert pin is not None
-    tampered = locked.with_(data=(pin.with_(blake3="f" * 64, records=9),))
-    (root / "qvr.lock").write_text(render_lockfile(tampered), encoding="utf-8")
-    with pytest.raises(
-        PackageError, match=r"package-data-mismatch.*holds 10 records, not 9"
-    ):
-        Workspace(root).build()
-
-
-def test_a_layers_revision_change_makes_the_lockfile_stale(tmp_path: Path) -> None:
-    pytest.importorskip("lairs")
-    root = _app(tmp_path, "")
-    revision = _layers_repository(root / "data" / "corpus")
-
-    def spec(commit: str) -> str:
-        return (
-            f'corpus = {{ layers = "{_CORPUS}", path = "data/corpus", '
-            f'revision = "{commit}" }}\n'
-        )
-
-    (root / "qvr.toml").write_text(_manifest(spec(revision)))
-    Workspace(root).lock()
-    (root / "qvr.toml").write_text(_manifest(spec("1" * 64)))
-    with pytest.raises(PackageError, match="package-lock-stale.*names revision"):
-        Workspace(root).build()
-
-
-def test_a_layers_collection_the_snapshot_lacks_is_refused(tmp_path: Path) -> None:
-    pytest.importorskip("lairs")
-    root = _app(tmp_path, "")
-    revision = _layers_repository(root / "data" / "corpus")
-    other = _CORPUS.replace("reading-demo", "elsewhere")
-    (root / "qvr.toml").write_text(
-        _manifest(
-            f'corpus = {{ layers = "{other}", path = "data/corpus", '
-            f'revision = "{revision}" }}\n'
-        )
-    )
-    with pytest.raises(PackageError, match=f"has no record {other}"):
-        Workspace(root).lock()
-
-
-def test_a_dataset_pin_of_another_collection_is_refused(tmp_path: Path) -> None:
-    pytest.importorskip("lairs")
-    from lairs.data.snapshot import PIN_FILE, DatasetPin
-
-    root = _app(tmp_path, "")
-    _layers_repository(root / "data" / "corpus")
-    pin = DatasetPin(
-        corpus_uri=_CORPUS.replace("reading-demo", "elsewhere"),
-        endpoint="https://pds.example.org",
-        complete=True,
-        created_at="2026-01-01T00:00:00Z",
-    )
-    (root / "data" / "corpus" / PIN_FILE).write_text(
-        pin.model_dump_json(), encoding="utf-8"
-    )
-    (root / "qvr.toml").write_text(
-        _manifest(f'corpus = {{ layers = "{_CORPUS}", path = "data/corpus" }}\n')
-    )
-    with pytest.raises(PackageError, match="pins the dataset of"):
-        Workspace(root).lock()
-
-
 def test_a_layers_entry_without_a_dataset_directory_is_refused(
     tmp_path: Path,
 ) -> None:
-    root = _app(
-        tmp_path, f'corpus = {{ layers = "{_CORPUS}", path = "data/corpus" }}\n'
+    root = data_app(
+        tmp_path, f'corpus = {{ layers = "{DATA_CORPUS}", path = "data/corpus" }}\n'
     )
     with pytest.raises(PackageError, match="is not a Lairs dataset directory"):
+        Workspace(root).lock()
+
+
+def test_a_layers_entry_without_lairs_installed_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    absent = ModuleNotFoundError("No module named 'lairs'", name="lairs")
+    monkeypatch.setattr(snapshot, "_LAIRS_UNAVAILABLE", absent)
+    root = data_app(
+        tmp_path, f'corpus = {{ layers = "{DATA_CORPUS}", path = "data/corpus" }}\n'
+    )
+    (root / "data" / "corpus").mkdir()
+    with pytest.raises(PackageError, match=r"install quivers\[layers\]"):
         Workspace(root).lock()

@@ -24,14 +24,13 @@ Reading a Layers collection needs the optional Lairs dependency
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
+from quivers.layers import LayersSnapshot, LayersSnapshotError
+from quivers.layers.snapshot import pinned_corpus
 from quivers.packages.lockfile import LockedData
 from quivers.packages.manifest import DataSpec, FileData, LayersData
 from quivers.qiec.content_hash import content_digest as file_digest
-
-if TYPE_CHECKING:
-    from quivers.experiments.layers import LayersSnapshot
 
 type DataErrorCode = Literal[
     "package-data-unreadable",
@@ -76,8 +75,6 @@ def _read_file(name: str, path: Path) -> bytes:
 
 
 def _snapshot(name: str, source: LayersData, directory: Path) -> LayersSnapshot:
-    from quivers.experiments.layers import LayersSnapshot, LayersSnapshotError
-
     path = directory / source.path
     if not path.is_dir():
         raise DataError(
@@ -90,24 +87,17 @@ def _snapshot(name: str, source: LayersData, directory: Path) -> LayersSnapshot:
         if source.revision:
             snapshot = LayersSnapshot.from_repository(path, revision=source.revision)
         else:
-            from lairs.data.snapshot import read_pin
-
-            pin = read_pin(path)
-            if pin is not None and pin.corpus_uri != source.uri:
+            corpus = pinned_corpus(path)
+            if corpus is not None and corpus != source.uri:
                 raise DataError(
                     "package-data-unreadable",
-                    f"data {name}: {path} pins the dataset of {pin.corpus_uri}, "
+                    f"data {name}: {path} pins the dataset of {corpus}, "
                     f"not {source.uri}",
                 )
 
             snapshot = LayersSnapshot.from_repository(path)
     except DataError:
         raise
-    except ModuleNotFoundError as error:
-        raise DataError(
-            "package-data-unreadable",
-            f"data {name}: install quivers[layers] to read a Layers collection",
-        ) from error
     except (LayersSnapshotError, OSError, RuntimeError, ValueError) as error:
         raise DataError("package-data-unreadable", f"data {name}: {error}") from error
 

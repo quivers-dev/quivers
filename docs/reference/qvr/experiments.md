@@ -77,7 +77,7 @@ numbers; a file with one column is that column's list. A program parameter of a 
 
 ### Layers snapshots
 
-Install `quivers[layers]` to bind a [portable Layers snapshot](../../api/experiments/layers.md).
+Install `quivers[layers]` to bind a [portable Layers snapshot](../../api/layers.md).
 A `data` clause with the `.layers.json` suffix binds a `std.layers.Snapshot`. The
 reader checks the file against its content pin and validates its records with Lairs.
 The installed Layers lexicon tree must match the hash in the snapshot.

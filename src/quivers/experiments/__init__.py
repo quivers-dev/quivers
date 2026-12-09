@@ -32,7 +32,7 @@ from quivers.experiments.data import (
     render_pin,
 )
 from quivers.experiments.errors import ExperimentError, ExperimentErrorCode
-from quivers.experiments.layers import (
+from quivers.layers import (
     LayersSnapshot,
     LayersSnapshotError,
     TokenAlignment,
