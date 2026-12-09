@@ -14,6 +14,7 @@ import didactic.api as dx
 from collections.abc import Mapping
 from functools import lru_cache
 from typing import get_args
+import weakref
 
 from quivers.qiec.checking import (
     ComputationSignature,
@@ -646,8 +647,25 @@ def reached_handlers(module: QiecModule, root: ComputationId) -> frozenset[Handl
     frozenset[HandlerId]
         The identity of every handler installed along the way.
     """
-    _, handlers = _execution_reachability(module, root)
-    return frozenset(handlers)
+    remembered = _REACHED_HANDLERS.get(module)
+    if remembered is None:
+        remembered = _REACHED_HANDLERS.setdefault(module, {})
+    found = remembered.get(root)
+    if found is None:
+        _, handlers = _execution_reachability(module, root)
+        found = frozenset(handlers)
+        remembered[root] = found
+    return found
+
+
+_REACHED_HANDLERS: weakref.WeakKeyDictionary[
+    QiecModule, dict[ComputationId, frozenset[HandlerId]]
+] = weakref.WeakKeyDictionary()
+"""The handlers each computation of each module seen may install.
+
+A module is an immutable value, so the walk of one root never changes; a
+changed module is a different key and is walked afresh.
+"""
 
 
 def _execution_reachability(

@@ -279,16 +279,40 @@ def _iterate(
     entry: torch.Tensor, matrix: torch.Tensor, tolerance: float, iterations: int
 ) -> torch.Tensor:
     solution = entry
+    residual = float("inf")
     for _ in range(iterations):
         following = entry + torch.bmm(solution.unsqueeze(1), matrix).squeeze(1)
         change = (following - solution).abs().amax()
         solution = following
-        if float(change) <= tolerance * float(solution.abs().amax().clamp_min(_TINY)):
+        scale = float(solution.abs().amax().clamp_min(_TINY))
+        if float(change) <= tolerance * scale:
             return solution
-    raise DivergentClosureError(
+        residual = float(change) / scale
+    raise DivergentClosureError(_unconverged(tolerance, iterations, residual))
+
+
+def _unconverged(tolerance: float, iterations: int, residual: float) -> str:
+    """The refusal of an iterative closure that stopped short, with its residual.
+
+    Parameters
+    ----------
+    tolerance : float
+        The relative change the solve had to reach.
+    iterations : int
+        The sweeps it was allowed.
+    residual : float
+        The relative change of its last sweep.
+
+    Returns
+    -------
+    str
+        The message.
+    """
+    return (
         f"the iterative closure did not reach its tolerance {tolerance} within "
-        f"{iterations} iterations; the spectral radius may be at least one "
-        "(the limits 'iterations' and 'tolerance' bound this solve)"
+        f"{iterations} iterations (last relative change {residual:.3g}); the spectral "
+        "radius may be at least one (the limits 'iterations' and 'tolerance' bound this "
+        "solve)"
     )
 
 
@@ -380,19 +404,18 @@ def _sparse_iterate(
     iterations: int,
 ) -> torch.Tensor:
     solution = entry
+    residual = float("inf")
     for _ in range(iterations):
         following = entry.index_add(
             0, targets, solution.index_select(0, sources) * weights
         )
         change = float((following - solution).abs().amax())
         solution = following
-        if change <= tolerance * float(solution.abs().amax().clamp_min(_TINY)):
+        scale = float(solution.abs().amax().clamp_min(_TINY))
+        if change <= tolerance * scale:
             return solution
-    raise DivergentClosureError(
-        f"the iterative closure did not reach its tolerance {tolerance} within "
-        f"{iterations} iterations; the spectral radius may be at least one "
-        "(the limits 'iterations' and 'tolerance' bound this solve)"
-    )
+        residual = change / scale
+    raise DivergentClosureError(_unconverged(tolerance, iterations, residual))
 
 
 def sparse_star_apply(

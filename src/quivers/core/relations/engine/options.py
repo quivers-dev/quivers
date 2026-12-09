@@ -114,9 +114,11 @@ __all__ = ["EngineOptions", "current_options", "engine_options"]
 def arcweight_closure(options: EngineOptions) -> tuple[tuple[str, float | int], ...]:
     """The closure settings ArcWeight's evaluators take under the switches.
 
-    Empty when the call left the closure at the engine's defaults, so
-    ArcWeight keeps its own; otherwise the call's exact-solve order,
-    iteration bound and tolerance, which also key every cached ArcWeight
+    Always the call's exact-solve order, iteration bound and tolerance, so
+    ArcWeight solves a cyclic component to the same bound as the PyTorch
+    evaluator (by default 1e-13 relative change within 100,000 sweeps,
+    stricter than ArcWeight's own 1e-12 and 10,000, at no measured cost on
+    the lexicon normalizer); the settings also key every cached ArcWeight
     evaluator.
 
     Parameters
@@ -129,12 +131,10 @@ def arcweight_closure(options: EngineOptions) -> tuple[tuple[str, float | int], 
     tuple of pairs
         Keyword arguments for ArcWeight's evaluators, as sorted pairs.
     """
-    closure, default = options.closure, ClosureOptions()
+    closure = options.closure
     settings = (
-        ("exact_threshold", closure.exact_order, default.exact_order),
-        ("max_iterations", closure.iterations, default.iterations),
-        ("tolerance", closure.tolerance, default.tolerance),
+        ("exact_threshold", closure.exact_order),
+        ("max_iterations", closure.iterations),
+        ("tolerance", closure.tolerance),
     )
-    if all(value == fallback for _, value, fallback in settings):
-        return ()
-    return tuple((name, value) for name, value, _ in settings)
+    return settings

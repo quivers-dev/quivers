@@ -186,6 +186,8 @@ def test_too_few_iterations_are_refused_naming_the_limits(query, settings):
             _mass(query, _limits(tolerance=1e-14, iterations=5))
     message = str(caught.value)
     assert "iterations" in message
+    # both evaluators report how far the last sweep was from the tolerance
+    assert "last relative change" in message
 
 
 @pytest.mark.parametrize(
@@ -207,8 +209,15 @@ def test_settings_leave_the_engine_options_unchanged_after_the_call(query):
     assert current_options() == before
 
 
-def test_arcweight_receives_only_settings_that_differ_from_the_defaults():
-    assert arcweight_closure(current_options()) == ()
+def test_arcweight_receives_the_pytorch_closure_settings():
+    # with no settings ArcWeight solves to the PyTorch evaluator's bound
+    assert dict(arcweight_closure(current_options())) == {
+        "exact_threshold": ClosureOptions().exact_order,
+        "max_iterations": ClosureOptions().iterations,
+        "tolerance": ClosureOptions().tolerance,
+    }
+    assert ClosureOptions().tolerance == 1e-13
+    assert ClosureOptions().iterations == 100_000
     with engine_options(closure=ClosureOptions(tolerance=1e-6)):
         settings = dict(arcweight_closure(current_options()))
     assert settings == {

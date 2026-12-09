@@ -3479,7 +3479,7 @@ def infer_computation(
     # immutable term, registry, and context, and is remembered
     observed = HOLE_OBSERVER.get() is not None
     memo = None if observed else _INFERRED.get(registry)
-    key = (computation, context)
+    key = _memo_key(computation, context)
     if memo is not None:
         remembered = memo.get(key)
         if remembered is not None:
@@ -3512,6 +3512,27 @@ successes are kept: a failing check is repeated and raises again.
 
 _INFERRED_LIMIT = 4096
 """The most checks remembered per registry; the oldest goes first."""
+
+
+def _memo_key(
+    computation: Computation, context: CheckContext
+) -> tuple[Computation, CheckContext]:
+    """The key a check is remembered under: the term and its whole context.
+
+    Parameters
+    ----------
+    computation : Computation
+        The term checked.
+    context : CheckContext
+        The bindings and evidence it was checked in; the same term checks
+        differently, or not at all, in another context.
+
+    Returns
+    -------
+    tuple[Computation, CheckContext]
+        The key.
+    """
+    return (computation, context)
 
 
 def _infer_computation(

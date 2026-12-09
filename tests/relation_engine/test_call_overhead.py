@@ -25,7 +25,7 @@ from quivers.qiec.checking import (
 from quivers.qiec.entries import entry_points, invoke_entry
 from quivers.qiec.execution import _registry_of
 from quivers.qiec.goals import hole_goals
-from quivers.qiec.module import QiecModule
+from quivers.qiec.module import _REACHED_HANDLERS, QiecModule, reached_handlers
 
 _EDIT = """\
 object Sigma : {a, b}
@@ -67,6 +67,7 @@ def _module(stop: str = "-0.1") -> QiecModule:
 
 def _forget() -> None:
     checking._INFERRED.clear()
+    _REACHED_HANDLERS.clear()
     entries._ENTRY_TABLES.clear()
     entries._RUNTIMES.clear()
 
@@ -191,3 +192,50 @@ def test_the_check_memo_is_bounded(monkeypatch):
             context = context.extend(parameter)
         infer_computation(computation.body, registry, context)
     assert len(checking._INFERRED[registry]) == 2
+
+
+def _context_of(computation) -> CheckContext:
+    context = CheckContext()
+    for parameter in computation.parameters:
+        context = context.extend(parameter)
+    return context
+
+
+def test_the_check_memo_is_keyed_by_the_context():
+    module = _module()
+    registry = _registry_of(module)
+    computation = next(c for c in module.computations if c.name == "mass")
+    _forget()
+    checked = infer_computation(computation.body, registry, _context_of(computation))
+    assert checking._INFERRED.get(registry)
+    # the remembered check of the body in its own context must not answer
+    # for the same body in a context missing its parameters
+    with pytest.raises(KernelError):
+        infer_computation(computation.body, registry, CheckContext())
+    assert (
+        infer_computation(computation.body, registry, _context_of(computation))
+        == checked
+    )
+
+
+def test_a_memo_key_without_the_context_is_caught(monkeypatch):
+    # fault injected: the memo forgets the context; the test above fails
+    monkeypatch.setattr(checking, "_memo_key", lambda computation, context: computation)
+    with pytest.raises(pytest.fail.Exception):
+        test_the_check_memo_is_keyed_by_the_context()
+
+
+def test_reached_handlers_are_remembered_per_module_and_root():
+    from quivers.qiec.module import _execution_reachability
+
+    module = _module()
+    _REACHED_HANDLERS.clear()
+    for computation in module.computations:
+        found = reached_handlers(module, computation.id)
+        assert found == frozenset(_execution_reachability(module, computation.id)[1])
+        assert reached_handlers(module, computation.id) is found
+    assert set(_REACHED_HANDLERS[module]) == {c.id for c in module.computations}
+    changed = _module("-0.7")
+    assert changed not in _REACHED_HANDLERS
+    reached_handlers(changed, changed.computations[-1].id)
+    assert set(_REACHED_HANDLERS[changed]) == {changed.computations[-1].id}
