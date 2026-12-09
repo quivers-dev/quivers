@@ -170,7 +170,15 @@ def _specification(
     identities = tuple(
         _slot_identity(module_name, expanded.slots.get(name), name) for name in slots
     )
-    return RationalRelationSpec.of(topology, algebra, identities)
+    # a constant is held by the specification itself, so it is not a field
+    # of the weights record any query takes
+    constants = tuple(
+        float(slot.constant)
+        if (slot := expanded.slots.get(name)) is not None and slot.constant is not None
+        else None
+        for name in slots
+    )
+    return RationalRelationSpec.of(topology, algebra, identities, constants)
 
 
 def _slot_identity(module_name: str, slot: WeightSlot | None, name: str) -> ParameterId:

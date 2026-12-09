@@ -382,16 +382,22 @@ def recipe_leaves(relation: object, owners: tuple[ParameterId, ...]) -> _RecipeL
     return _RecipeLeaves(tuple(leaves), tuple(tables), recipe)
 
 
-def weight_fields(relation: object) -> tuple[tuple[str, ParameterId], ...]:
+def weight_fields(
+    relation: object, *, constants: bool = False
+) -> tuple[tuple[str, ParameterId], ...]:
     """Return the weights record of an authored relation.
 
     A derived relation has the weights of every primitive it reaches.
     A name used by several primitives denotes one identity and one field.
+    A constant slot is held by its specification and is not a field.
 
     Parameters
     ----------
     relation : object
         A primitive specification or a derived recipe.
+    constants : bool
+        Whether to include the constant slots too, which is the slot
+        layout the evaluator binds.
 
     Returns
     -------
@@ -404,6 +410,7 @@ def weight_fields(relation: object) -> tuple[tuple[str, ParameterId], ...]:
         If one name denotes two identities.
     """
     owners: dict[str, ParameterId] = {}
+    fixed = slot_constants(relation)
     for step in as_cascade(relation).steps:
         if step.primitive is None:
             continue
@@ -412,7 +419,42 @@ def weight_fields(relation: object) -> tuple[tuple[str, ParameterId], ...]:
         ):
             if owners.setdefault(name, identity) != identity:
                 raise ValueError(f"weight {name!r} names two weight identities")
+    if not constants:
+        for name in fixed:
+            del owners[name]
     return tuple(sorted(owners.items()))
+
+
+def slot_constants(relation: object) -> dict[str, float]:
+    """Return the constant slots of an authored relation and their values.
+
+    Parameters
+    ----------
+    relation : object
+        A primitive specification or a derived recipe.
+
+    Returns
+    -------
+    dict
+        Each constant slot's name and its value in the relation's carrier
+        (a probability for Markov, a log probability for LogProb).
+
+    Raises
+    ------
+    ValueError
+        If one name is a constant in one primitive and live or another
+        constant in another.
+    """
+    values: dict[str, float | None] = {}
+    for step in as_cascade(relation).steps:
+        if step.primitive is None:
+            continue
+        for name, value in zip(
+            step.primitive.weight_names, step.primitive.slot_constants, strict=True
+        ):
+            if values.setdefault(name, value) != value:
+                raise ValueError(f"weight {name!r} is constant in one relation only")
+    return {name: value for name, value in values.items() if value is not None}
 
 
 def carrier_type(relation: object) -> TypeExpr:
@@ -1134,7 +1176,23 @@ class _Query:
     """
 
     def __init__(self, adapter: TextRelationQuery, name: str) -> None:
+        constants = slot_constants(adapter.relation)
+        # the record the caller passes and the counts it reads back hold
+        # the live fields only; the evaluator binds every slot, so its
+        # descriptor also lists the constants, valued from the specification
+        self.public_fields = adapter.fields
+        if constants:
+            every = weight_fields(adapter.relation, constants=True)
+            adapter = adapter.with_(
+                fields=tuple(label for label, _ in every),
+                owners=tuple(owner for _, owner in every),
+            )
         self.adapter = adapter
+        self.constants = {
+            label: torch.tensor(constants[label], dtype=torch.float64)
+            for label in adapter.fields
+            if label in constants
+        }
         self.name = name
         self.symbols = tuple(
             {symbol: index for index, symbol in enumerate(alphabet)}
@@ -1246,9 +1304,13 @@ class _Query:
         ValueError
             If a field is outside the relation's algebra.
         """
-        fields = _read_record(record, self.adapter.fields)
+        fields = _read_record(record, self.public_fields)
         values: list[torch.Tensor] = []
         for label in self.adapter.fields:
+            constant = self.constants.get(label)
+            if constant is not None:
+                values.append(constant)
+                continue
             value = fields[label]
             assert isinstance(value, torch.Tensor)
             if isinstance(value, RationalTensor):
@@ -1423,9 +1485,31 @@ class _Query:
         object
             The counts record or its encoding.
         """
-        return _build_record(
-            dict(zip(self.adapter.fields, counts.unbind(), strict=True)), encoded
-        )
+        return _build_record(self._live(counts, 0), encoded)
+
+    def _live(self, counts: torch.Tensor, axis: int) -> dict[str, torch.Tensor]:
+        """Each live field's counts, from counts over every slot.
+
+        Parameters
+        ----------
+        counts : torch.Tensor
+            Counts with one entry per slot (field order, constants
+            included) along ``axis``.
+        axis : int
+            The slot axis.
+
+        Returns
+        -------
+        dict
+            The counts of each live field by label.
+        """
+        return {
+            label: value
+            for label, value in zip(
+                self.adapter.fields, counts.unbind(axis), strict=True
+            )
+            if label not in self.constants
+        }
 
     @cached_property
     def recipe(self) -> _RecipeLeaves | None:
@@ -1844,9 +1928,15 @@ class _Query:
         if self.adapter.operation != "expected_counts":
             assert isinstance(value, torch.Tensor)
             return value
-        fields = self.adapter.fields
-        entries = _read_record(value, tuple(sorted(fields)))
-        return torch.stack([torch.as_tensor(entries[label]) for label in fields])
+        entries = _read_record(value, self.public_fields)
+        zero = torch.zeros((), dtype=torch.float64)
+        # a constant has no count field; its entry is never read back
+        return torch.stack(
+            [
+                zero if label in self.constants else torch.as_tensor(entries[label])
+                for label in self.adapter.fields
+            ]
+        )
 
     def evaluate_batch(self, argument: object, result_type: TypeExpr) -> object:
         """Evaluate one query over a batch of observations as one engine call.
@@ -1891,8 +1981,7 @@ class _Query:
         if operation != "expected_counts":
             return stacked
         return _build_record(
-            dict(zip(self.adapter.fields, stacked.unbind(1), strict=True)),
-            not isinstance(result_type, RecordType),
+            self._live(stacked, 1), not isinstance(result_type, RecordType)
         )
 
     def _answers(
@@ -2327,5 +2416,6 @@ __all__ = [
     "text_relation_batch_handler",
     "text_relation_handler",
     "validate_text_relation",
+    "slot_constants",
     "weight_fields",
 ]

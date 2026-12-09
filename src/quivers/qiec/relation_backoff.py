@@ -108,8 +108,13 @@ class FixedBackoffRelationRequest(QiecModel):
                 names.append(name)
             arcs.append(FailureArc(source, target, slots[identity]))
         if len(identities) != len(original.weight_parameters):
+            added = len(identities) - len(original.weight_parameters)
             original = original.with_(
-                weight_names=tuple(names), weight_parameters=tuple(identities)
+                weight_names=tuple(names),
+                weight_parameters=tuple(identities),
+                constants=(*original.constants, *(None,) * added)
+                if original.constants
+                else (),
             )
         return original, tuple(arcs)
 
