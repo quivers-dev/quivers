@@ -909,4 +909,4 @@ def _provenance(
     return offsets, is_final.astype(np.int64), index.astype(np.int64)
 
 
-__all__ = ["compile_recipe", "lazy_supported", "recipe_shape"]
+__all__: list[str] = []

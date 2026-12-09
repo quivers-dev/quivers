@@ -87,12 +87,14 @@ def current_options() -> EngineOptions:
 
 
 @contextmanager
-def engine_options(**changes: object) -> Iterator[EngineOptions]:
+def engine_options(
+    **changes: bool | str | ClosureOptions | CompileOptions | None,
+) -> Iterator[EngineOptions]:
     """Change engine switches within a block.
 
     Parameters
     ----------
-    **changes : object
+    **changes : bool or str or ClosureOptions or CompileOptions or None
         Fields of `EngineOptions` to replace.
 
     Yields

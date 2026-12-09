@@ -509,4 +509,4 @@ def _keep_leaves(
     return new_offsets, kinds[mask], indices[mask]
 
 
-__all__ = ["ArcWeightBackend", "arcweight_module"]
+__all__ = ["ArcWeightBackend"]

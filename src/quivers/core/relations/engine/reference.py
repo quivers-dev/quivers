@@ -343,4 +343,4 @@ class NumpyBackend:
         )
 
 
-__all__ = ["NumpyBackend", "components_in_order"]
+__all__ = ["NumpyBackend"]

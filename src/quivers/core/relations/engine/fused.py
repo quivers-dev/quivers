@@ -139,4 +139,4 @@ def first_order(
     return _FirstOrder.apply(function, kernel, inputs)
 
 
-__all__ = ["eager_gradient", "first_order", "use_fused"]
+__all__: list[str] = []

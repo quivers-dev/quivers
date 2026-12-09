@@ -935,10 +935,4 @@ __all__ = [
     "ClosureOptions",
     "PlanEvaluator",
     "Semiring",
-    "dense_star_apply",
-    "iterative_star_apply",
-    "kleene_star",
-    "sparse_star_apply",
-    "safe_logsumexp",
-    "scatter_logsumexp",
 ]

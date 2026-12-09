@@ -18,7 +18,10 @@ import numpy as np
 from quivers.core.relations.engine.interchange import IntArray, MachineArrays
 
 type Word = tuple[int, ...]
+"""A word on one tape, as symbol indices of the tape's alphabet."""
+
 type Observation = tuple[Word | None, ...]
+"""One word per tape of a relation, or None for a tape left unobserved."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +72,7 @@ class Operation:
 
 
 type Recipe = Leaf | Operation
+"""A relation built from leaf machines by a tree of operations."""
 
 
 @dataclass(frozen=True, slots=True)
