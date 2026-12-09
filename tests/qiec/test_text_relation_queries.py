@@ -13,6 +13,7 @@ below the pinned tolerance.
 from __future__ import annotations
 
 from collections import Counter
+from fractions import Fraction
 from functools import cache
 from math import log
 
@@ -27,6 +28,7 @@ from tests.oracles.relation_paths import (
     Oracle,
     Relation,
     Word,
+    exact_total,
     from_authored,
     summarize,
 )
@@ -520,3 +522,20 @@ def test_derivatives_of_queries_match_the_enumeration(algebra, name, observed):
             a = torch.zeros(()) if a is None else a
             b = torch.zeros(()) if b is None else b
             assert float(a) == pytest.approx(float(b), rel=1e-6, abs=1e-9)
+
+
+def test_an_insertion_loop_matches_the_geometric_series_exactly():
+    # with the input empty and the output unobserved, every path inserts k
+    # symbols, so the path sum is one * stop / (1 - 2 * ins)
+    _, relations = _module("markov")
+    values = {
+        name: Fraction(value).limit_denominator(10**6)
+        for name, value in _VALUES.items()
+    }
+    closed = values["one"] * values["stop"] / (1 - 2 * values["ins"])
+    paths = Oracle().observe(relations["edit"], [(), None], [0, 8])
+    truncated = exact_total(paths, values)
+    assert 0 < closed - truncated < Fraction(1, 10**15)
+    assert float(_run("markov", "edit", "weight", ("", None))) == pytest.approx(
+        float(closed), rel=1e-12
+    )
