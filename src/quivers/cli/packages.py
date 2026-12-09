@@ -95,6 +95,19 @@ def lock_main(args: argparse.Namespace) -> int:
             + (f" at {package.commit[:12]}" if package.commit else "")
             + f"), {modules} module{'s' if modules != 1 else ''}"
         )
+    for owner, pins in (
+        (locked.root, locked.data),
+        *((package.name, package.data) for package in locked.packages),
+    ):
+        for datum in pins:
+            what = (
+                f"{datum.uri}, {datum.records} records"
+                if datum.source == "layers"
+                else datum.location
+            )
+            print(
+                f"locked data {owner}.{datum.name} ({what}) blake3:{datum.blake3[:12]}"
+            )
     print(f"wrote {workspace.root / 'qvr.lock'}")
     return 0
 

@@ -16,8 +16,11 @@ build its manifest resolves to. It provides:
   hashes;
 * `Workspace.build`, which resolves against the lockfile (offline once the
   pinned commits are cached), refuses a lockfile the manifest has moved
-  away from, refuses any module whose hashes differ from their pins, and
-  checks every module of the root package.
+  away from, refuses any module whose hashes differ from their pins, refuses
+  any data dependency whose content differs from its pin, and checks every
+  module of the root package;
+* `Workspace.data`, which reads the bytes of one of the root package's data
+  dependencies, verified against the lockfile.
 """
 
 from __future__ import annotations
@@ -48,8 +51,16 @@ from quivers.dsl.modules import (
 )
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import check_module_language, check_signature_laws
+from quivers.packages.data import (
+    DataError,
+    check_data,
+    pin_data,
+    read_data,
+    stale_data,
+)
 from quivers.packages.git import GitCache
 from quivers.packages.lockfile import (
+    LockedData,
     LockedModule,
     LockedPackage,
     Lockfile,
@@ -83,6 +94,8 @@ type PackageErrorCode = Literal[
     "package-pin-mismatch",
     "package-lock-stale",
     "package-module-missing",
+    "package-data-unreadable",
+    "package-data-mismatch",
 ]
 """The codes a package diagnostic carries."""
 
@@ -831,14 +844,17 @@ class Workspace:
                     revision=package.revision,
                     dependencies=resolution.dependencies_of(package.name),
                     modules=pins,
+                    data=_pin_package_data(package),
                 )
             )
+        data = _pin_package_data(resolution.root)
         self.build_package(resolution.root, resolution)
         return Lockfile(
             root=resolution.root.name,
             dependencies=resolution.dependencies_of(resolution.root.name),
             indexes=resolution.indexes,
             packages=tuple(packages),
+            data=data,
         )
 
     def build(self) -> tuple[Lockfile, tuple[BuiltModule, ...]]:
@@ -877,7 +893,53 @@ class Workspace:
             _compare_pins(
                 package, pinned.modules, tuple(m.pin() for m in built), "qvr.lock pins"
             )
+            _check_package_data(package, pinned.data)
+        _check_package_data(resolution.root, locked.data)
         return locked, self.build_package(resolution.root, resolution)
+
+    def data(self, name: str) -> bytes:
+        """Read one of the root package's data dependencies.
+
+        Parameters
+        ----------
+        name : str
+            The name the root manifest's ``[data]`` table gives it.
+
+        Returns
+        -------
+        bytes
+            The content the lockfile pins, verified: a file's bytes, or a
+            Layers collection's portable snapshot, which
+            ``LayersSnapshot.from_bytes(content, digest=pin.blake3)`` opens.
+
+        Raises
+        ------
+        PackageError
+            If the manifest declares no such data
+            (``package-data-unreadable``), the package has no lockfile or
+            the lockfile does not pin it (``package-lock-stale``), or its
+            content cannot be read or differs from its pin
+            (``package-data-unreadable``, ``package-data-mismatch``).
+        """
+        root = self.sources.root_package()
+        spec = root.manifest.datum(name)
+        if spec is None:
+            raise PackageError(
+                "package-data-unreadable",
+                f"package {root.name} declares no data {name!r} in its [data] table",
+            )
+        locked = read_lockfile(self.root)
+        pin = locked.datum(name) if locked is not None else None
+        if pin is None or stale_data((spec,), (pin,), root.name):
+            raise PackageError(
+                "package-lock-stale",
+                f"qvr.lock does not pin data {name} as qvr.toml declares it; run "
+                "`qvr lock` first",
+            )
+        try:
+            return read_data(pin, spec, Path(root.directory), root.name)
+        except DataError as error:
+            raise PackageError(error.code, error.message) from error
 
     def _check_against(self, locked: Lockfile, resolution: Resolution) -> None:
         stale: list[str] = []
@@ -887,6 +949,9 @@ class Workspace:
             )
         if locked.dependencies != resolution.dependencies_of(resolution.root.name):
             stale.append("the root package's dependencies changed")
+        stale.extend(
+            stale_data(resolution.root.manifest.data, locked.data, resolution.root.name)
+        )
         names = {package.name for package in resolution.packages}
         for package in locked.packages:
             if package.name not in names:
@@ -916,6 +981,8 @@ class Workspace:
                     f"lockfile has {pinned.name} {pinned.version.render()}"
                     + (f" at {pinned.commit[:12]}" if pinned.commit else "")
                 )
+                continue
+            stale.extend(stale_data(package.manifest.data, pinned.data, package.name))
         if stale:
             raise PackageError(
                 "package-lock-stale",
@@ -923,6 +990,26 @@ class Workspace:
                 + "; ".join(stale)
                 + "; run `qvr lock` to resolve again",
             )
+
+
+def _pin_package_data(package: Package) -> tuple[LockedData, ...]:
+    try:
+        return tuple(
+            pin_data(spec, Path(package.directory)) for spec in package.manifest.data
+        )
+    except DataError as error:
+        raise PackageError(
+            error.code, f"{package.describe()}: {error.message}"
+        ) from error
+
+
+def _check_package_data(package: Package, pins: tuple[LockedData, ...]) -> None:
+    by_name = {pin.name: pin for pin in pins}
+    for spec in package.manifest.data:
+        try:
+            check_data(by_name[spec.name], spec, Path(package.directory), package.name)
+        except DataError as error:
+            raise PackageError(error.code, error.message) from error
 
 
 def _compare_pins(

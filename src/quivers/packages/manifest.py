@@ -22,6 +22,10 @@ A package is a directory with a ``qvr.toml`` manifest::
     [indexes]
     main = "https://example.org/qvr-index.git"
 
+    [data]
+    norms = { path = "data/norms.csv" }
+    ewt = { layers = "at://did:plc:abc/pub.layers.corpus.corpus/ewt", path = "data/ewt" }
+
 The package's name is the first segment of every module path it provides,
 so the modules of two packages never share a path. ``modules`` lists the
 modules other packages may import; the package's other modules are private
@@ -31,6 +35,13 @@ to it. ``holes`` lists the package's holes (declared in its modules with
 directory (``path``), a git repository (``git``, at ``rev``: a commit, a tag,
 or a branch), or a package index (``version``, the minimum version the
 package was built against, looked up in one of ``indexes``).
+
+``data`` lists the data the package ships beside its code. An entry with
+only ``path`` is a file inside the package. An entry with ``layers`` is a
+Layers collection: the record's AT-URI, in DID form, and ``path``, a local
+Lairs dataset directory holding it (``lairs pull``), read at its complete
+dataset pin or at the full commit ``revision`` names. ``qvr lock`` pins
+each entry's content by its BLAKE3 digest.
 """
 
 from __future__ import annotations
@@ -53,6 +64,12 @@ LOCKFILE_NAME = "qvr.lock"
 """The lockfile's file name, beside the manifest."""
 
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
+_RECORD_URI = re.compile(
+    r"at://did:[a-z]+:[A-Za-z0-9._:%-]+"
+    r"/[a-zA-Z][a-zA-Z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9-]*){2,}"
+    r"/[A-Za-z0-9._:~-]{1,512}"
+)
+_COMMIT = re.compile(r"[0-9a-f]{64}")
 
 type TomlValue = str | int | float | bool | list[TomlValue] | dict[str, TomlValue]
 """A value of a parsed TOML document."""
@@ -177,6 +194,60 @@ class IndexSpec(dx.Model):
     url: str
 
 
+class DataSource(dx.TaggedUnion, discriminator="kind"):
+    """Where a package's data comes from."""
+
+
+class FileData(DataSource):
+    """A data file shipped inside the package.
+
+    Attributes
+    ----------
+    path : str
+        The file, relative to the package's directory, in POSIX spelling.
+    """
+
+    path: str
+    kind: Literal["file"] = "file"
+
+
+class LayersData(DataSource):
+    """A Layers collection, read from a local Lairs dataset directory.
+
+    Attributes
+    ----------
+    uri : str
+        The AT-URI of the collection's record (a corpus, for a pulled
+        dataset), in DID form.
+    path : str
+        The Lairs dataset directory, relative to the package's directory, in
+        POSIX spelling.
+    revision : str
+        A full Lairs repository commit to read; the directory's complete
+        dataset pin when empty.
+    """
+
+    uri: str
+    path: str
+    revision: str = ""
+    kind: Literal["layers"] = "layers"
+
+
+class DataSpec(dx.Model):
+    """One data dependency of a package.
+
+    Attributes
+    ----------
+    name : str
+        The name the package refers to the data by.
+    source : DataSource
+        Where it comes from.
+    """
+
+    name: str
+    source: DataSource
+
+
 class Manifest(dx.Model):
     """A parsed ``qvr.toml``.
 
@@ -199,6 +270,8 @@ class Manifest(dx.Model):
         The dependencies, by name.
     indexes : tuple[IndexSpec, ...]
         The indexes, by name.
+    data : tuple[DataSpec, ...]
+        The data dependencies, by name.
     """
 
     name: str
@@ -209,6 +282,26 @@ class Manifest(dx.Model):
     links: tuple[LinkSpec, ...] = ()
     dependencies: tuple[Dependency, ...] = ()
     indexes: tuple[IndexSpec, ...] = ()
+    data: tuple[DataSpec, ...] = ()
+
+    def datum(self, name: str) -> DataSpec | None:
+        """The data dependency of a name.
+
+        Parameters
+        ----------
+        name : str
+            The data's name.
+
+        Returns
+        -------
+        DataSpec | None
+            The data dependency, or ``None`` when the manifest declares none
+            of that name.
+        """
+        for datum in self.data:
+            if datum.name == name:
+                return datum
+        return None
 
     def dependency(self, name: str) -> Dependency | None:
         """The dependency on a package.
@@ -344,6 +437,49 @@ def _dependency(name: str, value: TomlValue, where: str) -> Dependency:
     return Dependency(name=name, source=IndexSource(index=index, minimum=minimum))
 
 
+def _inside(path: str, where: str) -> str:
+    if not path or Path(path).is_absolute() or ".." in Path(path).parts:
+        raise ManifestError(f"{where}: {path!r} must be a path inside the package")
+    return Path(path).as_posix()
+
+
+def _data(name: str, value: TomlValue, where: str) -> DataSpec:
+    here = f"{where}: data.{name}"
+    if not _NAME.fullmatch(name):
+        raise ManifestError(
+            f"{here}: a data name is a lowercase identifier (letters, digits, "
+            "underscores)"
+        )
+    if not isinstance(value, dict):
+        raise ManifestError(
+            f"{here} must be a table naming a file or a Layers collection, e.g. "
+            '{ path = "data/norms.csv" }'
+        )
+    if "layers" not in value:
+        _refuse_unknown(value, ("path",), here)
+        path = _inside(_string(value, "path", here), f"{here}.path")
+        return DataSpec(name=name, source=FileData(path=path))
+    _refuse_unknown(value, ("layers", "path", "revision"), here)
+    uri = _string(value, "layers", here)
+    if not _RECORD_URI.fullmatch(uri):
+        raise ManifestError(
+            f"{here}.layers: {uri!r} is not a record AT-URI in DID form "
+            "(at://did:.../<collection>/<rkey>)"
+        )
+    if "path" not in value:
+        raise ManifestError(
+            f"{here} must give path, the Lairs dataset directory holding "
+            f"{uri} (lairs pull writes one)"
+        )
+    path = _inside(_string(value, "path", here), f"{here}.path")
+    revision = _string(value, "revision", here) if "revision" in value else ""
+    if revision and not _COMMIT.fullmatch(revision):
+        raise ManifestError(
+            f"{here}.revision must be a full Lairs commit ID (64 hexadecimal digits)"
+        )
+    return DataSpec(name=name, source=LayersData(uri=uri, path=path, revision=revision))
+
+
 def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
     """Read a manifest from its text.
 
@@ -371,7 +507,9 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
     except tomllib.TOMLDecodeError as error:
         raise ManifestError(f"{where}: {error}") from error
     _refuse_unknown(
-        document, ("package", "holes", "links", "dependencies", "indexes"), where
+        document,
+        ("package", "holes", "links", "dependencies", "indexes", "data"),
+        where,
     )
     package = _table(document, "package", where)
     if not package:
@@ -467,6 +605,10 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
                     f"{origin.index!r}, which [indexes] does not declare"
                 )
         dependencies.append(dependency)
+    data = tuple(
+        _data(data_name, value, where)
+        for data_name, value in sorted(_table(document, "data", where).items())
+    )
     return Manifest(
         name=name,
         version=version,
@@ -476,6 +618,7 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
         links=tuple(links),
         dependencies=tuple(dependencies),
         indexes=tuple(indexes),
+        data=data,
     )
 
 
@@ -531,13 +674,17 @@ def find_package_root(start: Path) -> Path | None:
 
 
 __all__ = [
+    "DataSource",
+    "DataSpec",
     "Dependency",
     "DependencySource",
+    "FileData",
     "GitSource",
     "HoleSpec",
     "IndexSource",
     "IndexSpec",
     "LOCKFILE_NAME",
+    "LayersData",
     "LinkSpec",
     "MANIFEST_NAME",
     "Manifest",
