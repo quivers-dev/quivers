@@ -1025,6 +1025,8 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
     assert commit_id("v0.79.0") == commit_id("v0.78.0")
     assert ("v0.77.0", "v0.78.0") not in IDENTITY_PAIRS
     assert ("v0.78.0", "v0.79.0") in IDENTITY_PAIRS
-    assert ("v0.79.0", "HEAD") in IDENTITY_PAIRS
+    # the working grammar extends v0.79.0 (relation declarations), so the
+    # edge to HEAD is the open release hop, which keeps this source intact
+    assert ("v0.79.0", "HEAD") not in IDENTITY_PAIRS
     assert compose_migration("v0.78.0", "HEAD")(source) == source
     assert compose_migration("v0.79.0", "HEAD")(source) == source
