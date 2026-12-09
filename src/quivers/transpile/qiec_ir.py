@@ -3134,6 +3134,7 @@ type QiecFeature = Literal[
     "deduction-outcomes",
     "deduction-linear-goal",
     "text-relation-query",
+    "string-graph-query",
     "deduction-rule-guard",
     "rule-log-weight",
     "bounded-index",
@@ -4146,7 +4147,8 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
         _OUTCOME_SEMANTICS
         | fo.DeductionLinearGoal
         | fo.DeductionBooleanChart
-        | fo.TextRelationQuery,
+        | fo.TextRelationQuery
+        | fo.StringGraphQuery,
         (
             *computed_weights,
             *_guarded_deduction_bodies(module),
@@ -4219,6 +4221,11 @@ def outcome_capability_diagnostics(
             "has no checked runtime for sparse text relations",
         ),
         (
+            _outcome_dependents(module, fo.StringGraphQuery),
+            "string-graph-query",
+            "has no checked runtime for string graph queries",
+        ),
+        (
             _outcome_dependents(module, fo.DeductionBooleanChart),
             "deduction-outcomes",
             "has no checked runtime for indexed Boolean charts",
@@ -4259,7 +4266,12 @@ def outcome_capability_diagnostics(
         roots = (
             affected
             if feature
-            in ("resumption-interval", "text-relation-query", "symbolic-traverse")
+            in (
+                "resumption-interval",
+                "text-relation-query",
+                "string-graph-query",
+                "symbolic-traverse",
+            )
             and not entries
             else entries & affected
         )

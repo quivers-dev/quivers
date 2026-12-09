@@ -18,6 +18,10 @@ import didactic.api as dx
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.dsl._relation_specs import text_relation_members, text_relations
+from quivers.dsl._string_graph_members import (
+    generating_string_graphs,
+    string_graph_members,
+)
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec._text_relation import relation_layout
 from quivers.dsl.ast_nodes import LetExprLambda, Module, ProgramDecl, Statement
@@ -543,6 +547,7 @@ def qiec_bindings(
         generating = text_relations(module, "source", "<source>", read_tables=False)
     except QiecDiagnosticError:
         generating = {}
+    graphs = generating_string_graphs(module.statements)
     for statement, provenance in declarations:
         if isinstance(statement, QiecIndexDecl):
             out.append(
@@ -685,6 +690,17 @@ def qiec_bindings(
                     provenance=provenance,
                 )
             )
+            if statement.name in graphs:
+                out.extend(
+                    QiecBinding(
+                        name=member_name(statement.name, *name.split(".")),
+                        kind=kind,
+                        declaration=statement,
+                        owner=statement,
+                        provenance=provenance,
+                    )
+                    for name, kind in string_graph_members(graphs[statement.name])
+                )
         elif isinstance(
             statement,
             QiecComputationDecl

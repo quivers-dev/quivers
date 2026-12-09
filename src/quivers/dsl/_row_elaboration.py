@@ -847,7 +847,8 @@ class _RowElaboration:
         The declaration each lowered or lowering record name came from.
     _record_defaults : dict[str, RecordValue]
         The record of field defaults of each lowered record declaration
-        that gives any, over the declaration's binders.
+        that gives any, over the declaration's binders, and of each
+        generated record that gives any.
     """
 
     record_types: dict[str, tuple[Telescope, RecordType]]
@@ -1256,7 +1257,8 @@ class _RowElaboration:
 
         A ``record`` declaration's defaults apply wherever its type is
         expected, at any instance of its binders, since a declaration names
-        a type rather than introducing one.
+        a type rather than introducing one. A generated record, such as the
+        observations of a string graph, gives its defaults the same way.
 
         Parameters
         ----------
@@ -1276,12 +1278,14 @@ class _RowElaboration:
         QiecDiagnosticError
             If declarations naming the type give different defaults.
         """
-        found: list[tuple[RecordValue, str]] = []
         for name, declaration in self._record_declarations.items():
-            if not any(field.default is not None for field in declaration.type.fields):
-                continue
-            declared = self._record_named(name)
-            if declared is None or name not in self._record_defaults:
+            # lowering a declaration records its defaults
+            if any(field.default is not None for field in declaration.type.fields):
+                self._record_named(name)
+        found: list[tuple[RecordValue, str]] = []
+        for name in self._record_defaults:
+            declared = self.record_types.get(name)
+            if declared is None:
                 continue
             telescope, record = declared
             solved: dict[str, StaticArgument] = {}
@@ -2729,8 +2733,18 @@ class _RowElaboration:
                 declared, binders, solved
             ):
                 continue
+            # a parameter of a closed record type that mentions no binder is
+            # known before the binders are solved, so a record value written
+            # there is completed with the defaults of its type
+            ground = (
+                declared
+                if isinstance(declared, RecordType)
+                and declared.row.closed
+                and _solved_type(declared, binders, {})
+                else None
+            )
             value = self._lower_value(
-                argument, scope, context, static_bindings, (*path, position)
+                argument, scope, context, static_bindings, (*path, position), ground
             )
             actual = self._value_type(value, context, argument)
             if not match_static(declared, actual, binders, solved):
