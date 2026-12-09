@@ -11,15 +11,18 @@ record fields through any construction of the recipe.
 
 from __future__ import annotations
 
+import struct
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import cached_property, lru_cache
+from hashlib import blake2b
 from math import inf, isfinite
 
 import torch
 
 from quivers.core.algebras import LOG_PROB, MARKOV, Semiring
+from quivers.core.exact import RationalTensor
 from quivers.core.relations import (
     ProductiveEpsilonCycleError,
     RelationLimitError,
@@ -56,6 +59,7 @@ from quivers.qiec.types import (
     INT,
     REAL,
     STRING,
+    UNIT,
     RecordType,
     RowField,
     TypeApplication,
@@ -294,6 +298,90 @@ def query_types(
     return inputs, results[adapter.operation]
 
 
+def first_order_type(type_: TypeExpr) -> TypeExpr:
+    """Return the first-order encoding of a query type.
+
+    The first-order translation of a module encodes a record as the tuple
+    of its fields in label order: no field is `Unit`, one field is the
+    field itself.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A query's argument or result type.
+
+    Returns
+    -------
+    TypeExpr
+        The type with every record encoded.
+    """
+    if isinstance(type_, RecordType):
+        fields = tuple(first_order_type(field.type) for field in type_.row.fields)
+        if not fields:
+            return UNIT
+        return fields[0] if len(fields) == 1 else product_type(*fields)
+    if isinstance(type_, TypeApplication) and type_.arguments:
+        return type_.with_(
+            arguments=tuple(
+                first_order_type(argument)  # type: ignore[arg-type]
+                if isinstance(argument, RecordType | TypeApplication)
+                else argument
+                for argument in type_.arguments
+            )
+        )
+    return type_
+
+
+def _read_record(value: object, labels: tuple[str, ...]) -> dict[str, object]:
+    """Read a record value, or its first-order encoding, by label.
+
+    Parameters
+    ----------
+    value : object
+        A runtime record, or the tuple, single field, or unit value that
+        encodes it.
+    labels : tuple of str
+        The record's labels in canonical order.
+
+    Returns
+    -------
+    dict
+        Each field's value by label.
+    """
+    if isinstance(value, RuntimeRecord):
+        return {label: value.field(label) for label in labels}
+    if len(labels) == 1:
+        return {labels[0]: value}
+    if not labels:
+        return {}
+    assert isinstance(value, tuple) and len(value) == len(labels)
+    return dict(zip(labels, value, strict=True))
+
+
+def _build_record(entries: dict[str, object], encoded: bool) -> object:
+    """Build a record value, or its first-order encoding.
+
+    Parameters
+    ----------
+    entries : dict
+        Each field's value by label.
+    encoded : bool
+        Whether the module encodes records first order.
+
+    Returns
+    -------
+    object
+        The runtime record or its encoding.
+    """
+    labels = tuple(sorted(entries))
+    values = tuple(entries[label] for label in labels)
+    if not encoded:
+        return RuntimeRecord(labels=labels, values=values)
+    if len(values) == 1:
+        return values[0]
+    return values
+
+
 def validate_text_relation(
     definition: HandlerDef, adapter: TextRelationQuery, registry: KernelRegistry
 ) -> None:
@@ -347,6 +435,10 @@ def validate_text_relation(
             )
         words.append(TypeApplication(constructor=family.type_constructor))
     inputs, result = query_types(adapter, tuple(words))
+    if definition.effect != COMPUTE.with_(arguments=(product_type(*inputs), result)):
+        # a first-order module encodes every record of the contract
+        inputs = tuple(first_order_type(item) for item in inputs)
+        result = first_order_type(result)
     argument = product_type(*inputs)
     if (
         definition.implementation != "foreign"
@@ -869,11 +961,16 @@ class _Query:
         ValueError
             If a field is outside the relation's algebra.
         """
-        assert isinstance(record, RuntimeRecord)
+        fields = _read_record(record, self.adapter.fields)
         values: list[torch.Tensor] = []
         for label in self.adapter.fields:
-            value = record.field(label)
+            value = fields[label]
             assert isinstance(value, torch.Tensor)
+            if isinstance(value, RationalTensor):
+                raise ValueError(
+                    f"a query of {self.name!r} computes in floating point, which "
+                    "exact numbers refuse: run it with float64 numbers"
+                )
             value = value.to(dtype=torch.float64)
             number = float(value.detach())
             if self.layout.algebra is MARKOV and not (isfinite(number) and number >= 0):
@@ -910,10 +1007,10 @@ class _Query:
         ValueError
             If a limit is negative.
         """
-        assert isinstance(record, RuntimeRecord)
+        fields = _read_record(record, ("closure", "states", "work"))
         result = []
         for label in _LIMIT_FIELDS:
-            limit = host_index(record.field(label), f"limit {label!r}")
+            limit = host_index(fields[label], f"limit {label!r}")
             if limit < 0:
                 raise ValueError(f"limit {label!r} must be nonnegative, got {limit}")
             result.append(limit)
@@ -954,7 +1051,7 @@ class _Query:
         path: _Path,
         values: tuple[torch.Tensor, ...],
         result_type: TypeExpr,
-    ) -> RuntimeRecord:
+    ) -> object:
         """Assemble the weight, counts, and words of one path.
 
         Parameters
@@ -972,8 +1069,8 @@ class _Query:
 
         Returns
         -------
-        RuntimeRecord
-            The path record.
+        object
+            The path record, or its first-order encoding.
         """
         topology = machine.topology
         slots = (
@@ -984,19 +1081,33 @@ class _Query:
         index = torch.tensor(slots, dtype=torch.long)
         live = machine.slots(values).index_select(0, index)
         weight = live.sum() if machine.algebra is LOG_PROB else live.prod()
-        tracked = torch.is_grad_enabled() and any(v.requires_grad for v in values)
         with torch.enable_grad():
             theta = _theta(values, machine.algebra)
             used = machine.log_slots_at(theta).index_select(0, index).sum()
-            counts = _uses(used, theta, tracked)
-        assert isinstance(result_type, RecordType)
+            # each slot is a monomial in the fields, so a path's uses are
+            # integers, and constant in the weights
+            counts = _uses(used, theta, False).round()
+        encoded = not isinstance(result_type, RecordType)
+        labels = tuple(
+            sorted(
+                (
+                    "weight",
+                    "counts",
+                    *(f"tape{k}" for k in range(len(self.adapter.words))),
+                )
+            )
+        )
         words: list[RuntimeConstructor] = []
         for tape, (_, split_id, _) in enumerate(self.adapter.words):
             names = self.adapter.alphabets[tape]
             symbols = (topology.arcs[arc].labels[tape] for arc in path.arcs)
             text = " ".join(names[symbol] for symbol in symbols if symbol is not None)
-            word_type = result_type.row.lookup(f"tape{tape}")
-            assert word_type is not None
+            if isinstance(result_type, RecordType):
+                word_type = result_type.row.lookup(f"tape{tape}")
+            else:
+                assert isinstance(result_type, TypeApplication)
+                word_type = result_type.arguments[labels.index(f"tape{tape}")]
+            assert isinstance(word_type, TypeApplication)
             words.append(
                 RuntimeConstructor(
                     constructor=split_id,
@@ -1007,28 +1118,29 @@ class _Query:
             )
         entries = {
             "weight": weight,
-            "counts": self.counts_record(counts),
+            "counts": self.counts_record(counts, encoded),
             **{f"tape{tape}": word for tape, word in enumerate(words)},
         }
-        labels = tuple(sorted(entries))
-        return RuntimeRecord(
-            labels=labels, values=tuple(entries[label] for label in labels)
-        )
+        return _build_record(entries, encoded)
 
-    def counts_record(self, counts: torch.Tensor) -> RuntimeRecord:
+    def counts_record(self, counts: torch.Tensor, encoded: bool) -> object:
         """Wrap one count per weights field as a record.
 
         Parameters
         ----------
         counts : torch.Tensor
             The counts in field order.
+        encoded : bool
+            Whether the module encodes records first order.
 
         Returns
         -------
-        RuntimeRecord
-            The counts record.
+        object
+            The counts record or its encoding.
         """
-        return RuntimeRecord(labels=self.adapter.fields, values=tuple(counts.unbind()))
+        return _build_record(
+            dict(zip(self.adapter.fields, counts.unbind(), strict=True)), encoded
+        )
 
     def evaluate(self, argument: object, result_type: TypeExpr) -> object:
         """Evaluate the selected query at the checked runtime arguments.
@@ -1092,7 +1204,7 @@ class _Query:
                         "of positive weight, so it has no path law"
                     )
                 counts = _uses(total, theta, tracked)
-            return self.counts_record(counts)
+            return self.counts_record(counts, not isinstance(result_type, RecordType))
         log_slots = machine.log_slots(values).detach()
         if operation == "best":
             with _limits(self.name):
@@ -1100,7 +1212,12 @@ class _Query:
         else:
             seed = argument[arity + 2]
             assert isinstance(seed, torch.Tensor)
-            generator = torch.Generator().manual_seed(int(float(seed) * 2**53) % 2**63)
+            # the generator keeps only some bits of its seed, so every bit of
+            # the drawn uniform is mixed into the seed
+            digest = blake2b(struct.pack("<d", float(seed)), digest_size=8).digest()
+            generator = torch.Generator().manual_seed(
+                int.from_bytes(digest, "little") >> 1
+            )
             with _limits(self.name):
                 drawn = walks._draw(
                     log_slots,
@@ -1170,6 +1287,9 @@ def text_relation_handler(
             )
         if result == STRING:
             return isinstance(value, str)
+        if isinstance(result, TypeApplication) and result.arguments:
+            # a first-order encoding of a counts or path record
+            return isinstance(value, tuple) and len(value) == len(result.arguments)
         return (
             isinstance(value, torch.Tensor)
             and value.shape == ()

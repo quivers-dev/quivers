@@ -162,11 +162,13 @@ that resumes once. For instance, a Markov relation with four weight
 identities uses `Compute[Real[Fin 4], Real]` for its path sum. The QVR
 program passes the weight tensor when it performs the operation.
 
-QVR relations over enumerated character alphabets generate checked
-computations with a portable `TextRelationQuery` handler. The handler
-records the alphabet order and topology. At each call it reads the words,
-weights, and search limits. An experiment can pass text read from pinned
-data. See the [handler API][quivers.qiec.foreign.TextRelationQuery] and
+QVR relations over enumerated character alphabets, primitive or derived,
+generate checked computations with a portable `TextRelationQuery`
+handler. The handler records the authored relation or recipe, the symbols
+of each tape in label order, and the original identity of each field of
+the weights record. At each call it reads the observations, the weights
+record, and the limits record. An experiment can pass text read from
+pinned data. See the [handler API][quivers.qiec.foreign.TextRelationQuery] and
 the [QVR interface](../../reference/qvr/generated-computations.md#relation-queries-over-text).
 
 ::: quivers.qiec.relations.RelationTapeWord
