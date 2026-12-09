@@ -10,6 +10,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Added
 
+- **String graph queries.** A string graph whose variables have enumerated alphabets generates `weight`, `expected_counts`, `best`, `sample`, and `entropy` over one record of observations, `G.Observations`, in which an omitted variable is unobserved, and for each variable `v` a word family `G.v.Word` with `G.v.word`, `G.v.split`, `G.v.any`, `G.v.text`, and the conditional `G.v.log_prob`. Each connected component evaluates as the relation that joins its factors on their shared variables, so the queries are exact on forests; a query of a graph with a cycle is refused where it is called, naming the factor that closes it. A transpile target refuses an entry that reaches one with `qiec:capability:string-graph-query:ENTRY`.
+- **Fixed words by symbol name.** A string graph variable's `[observed=(...)]` word may name the symbols of an enumerated alphabet, bare or quoted, as well as give their indices.
 - **Relation engine in Python.** `quivers.core.relations.engine` exports the structural backends (`NumpyBackend`, `ArcWeightBackend`), the interchange schema with its label and weight conversions, compiled observation and recipe queries, the batched entry point `batch_totals`, and the engine switches (`EngineOptions`, `engine_options`), documented on the relation engine reference page.
 
 ## [0.79.3] - 2026-12-09

@@ -610,7 +610,10 @@ relation edit [algebra=markov, states=2]
 ```
 
 A variable without an observation ranges over the words on its tape.
-The expression `[observed=()]` fixes the empty word. When different
+The expression `[observed=()]` fixes the empty word. Each symbol of a
+fixed word is an index into the variable's alphabet or, for an
+enumerated alphabet, a symbol name, written bare or quoted:
+`[observed=(a, "ʃ")]`. When different
 factors name the same relation, they share its weights and still
 contribute at separate graph positions.
 
@@ -619,6 +622,104 @@ contribute at separate graph positions.
 and sparse work limits. Include a word if you also want its separate score. An authored score fixes the named graph's variables,
 observations, factor order, and relation topology. The runtime binds concrete parameter values
 and verifies the forest precondition before running the tree query.
+
+## String graph queries over text
+
+When every variable of a string graph has an enumerated alphabet, the
+graph generates queries whose observations are one record over its
+variables. The graph below is a message with a prior and two
+transcriptions of it through one channel:
+
+<!-- compile: qiec -->
+```qvr
+import std.strings as S
+
+object Sigma : {a, b}
+
+relation prior [algebra=markov, states=1]
+    input Sigma
+    initial 0 [weight=one]
+    arc 0 -> 0 [labels=(0), weight=pa]
+    arc 0 -> 0 [labels=(1), weight=pb]
+    final 0 [weight=stop]
+
+relation channel [algebra=markov, states=1]
+    input Sigma
+    output Sigma
+    initial 0 [weight=one]
+    arc 0 -> 0 [labels=(0, 0), weight=keep]
+    arc 0 -> 0 [labels=(1, 1), weight=keep]
+    arc 0 -> 0 [labels=(0, 1), weight=change]
+    arc 0 -> 0 [labels=(1, 0), weight=change]
+    final 0 [weight=one]
+
+string_graph recording
+    variable message : Sigma
+    variable first : Sigma
+    variable second : Sigma
+    factor prior(message)
+    factor channel(message, first)
+    factor channel(message, second)
+
+define weights() : recording.Weights !{} =
+    return {one = 1.0, pa = 0.3, pb = 0.2, stop = 0.5, keep = 0.8, change = 0.1}
+
+export define evidence(t1 : String, t2 : String) : Real !{} =
+    let w <- weights()
+    let limits <- S.limits()
+    recording.weight({first = recording.first.word(t1), second = recording.second.word(t2)}, w, limits)
+
+export define posterior(m : String, t1 : String) : LogWeight !{} =
+    let w <- weights()
+    let limits <- S.limits()
+    recording.message.log_prob({message = recording.message.word(m), first = recording.first.word(t1)}, w, limits)
+
+export define heard(t1 : String) : String !{random} =
+    let w <- weights()
+    let limits <- S.limits()
+    let path <- recording.sample({first = recording.first.word(t1)}, w, limits)
+    recording.message.text(path.words.message)
+```
+
+For each variable `v`, the family `G.v.Word` holds its observations,
+with the constructors `G.v.word(text)`, `G.v.split(text)`, and `G.v.any`,
+which read text as `R.tapeK`, `R.tapeK_split`, and `R.anyK` do for a
+relation, and `G.v.text(word)` renders a word. The graph generates five
+records. `G.Observations` has one field per variable without a fixed
+word, each of type `G.v.Word` with the default `G.v.any`, so a variable
+the record omits is unobserved. `G.Words` has a field per variable.
+`G.Weights` and `G.Counts` have the fields of every factor relation,
+with a shared name once, as for a derived relation, and `G.Path` holds a
+path's `weight`, its `counts`, and its `words`. Every query takes the
+observations, a weights record, and the limits:
+
+| Query | Result | Value |
+| --- | --- | --- |
+| `G.weight(obs, w, lim)` | `Real` or `LogWeight` | the sum, over every assignment of words to the unobserved variables, of the product of the factors' weights |
+| `G.v.log_prob(obs, w, lim)` | `LogWeight` | the log of that weight divided by the weight with `v` unobserved: the conditional law of `v`'s word given the other observations |
+| `G.expected_counts(obs, w, lim)` | `G.Counts` | the expected number of uses of each weight under the posterior |
+| `G.best(obs, w, lim)` | `G.Path` | a joint path of maximum weight, with a word for every variable |
+| `G.sample(obs, w, lim)` | `G.Path !{random}` | a joint path drawn from the posterior; its word of a variable is a draw from that variable's posterior marginal |
+| `G.entropy(obs, w, lim)` | `Real` | the entropy of the posterior over joint paths, in nats |
+
+The queries are exact on forests. Each connected component of the graph
+is a derived relation over its variables: its factors join in source
+order, each on the one variable it shares with the factors before it,
+keeping that variable's tape. The components are independent given the
+observations, so their weights multiply and their counts and entropies
+add, and each component is evaluated as the relation queries above
+evaluate a derived relation, under the same limits. A factor that shares
+two variables with the factors before it closes a cycle, which no join
+on one tape expresses: the graph still declares its variables and
+factors, and each query of it is refused where it is called, naming the
+factor. A variable in no factor contributes weight one to every word, so
+the graph has no finite weight unless that variable has a word, and a
+query refuses an observation that leaves it unobserved.
+
+Each query elaborates to a checked computation that installs a foreign
+`Compute` handler, attached wherever checked code runs. A transpile
+target refuses an entry that reaches a query with
+`qiec:capability:string-graph-query:ENTRY`.
 
 ## Authored sparse relation transformations
 
