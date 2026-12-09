@@ -1,0 +1,85 @@
+import std.strings as S
+
+object Sigma : {a, "á", i, "í", b, k, "#"}
+object Vowels : {a, "á", i, "í"}
+object Consonants : {b, k}
+object Low : {a, i}
+object High : {"á", "í"}
+object QualityA : {a, "á"}
+object QualityI : {i, "í"}
+
+relation perceive [algebra=markov]
+    input Sigma
+    output Sigma
+    state q
+    initial q [weight=1.0]
+    for x in Sigma when x in Vowels
+        arc q -> q [labels=(x, x), weight=copy_vowel]
+        arc q -> q [labels=(x, eps), weight=delete_vowel]
+    for x in Sigma when x in Consonants
+        arc q -> q [labels=(x, x), weight=copy_consonant]
+        arc q -> q [labels=(x, eps), weight=delete_consonant]
+    arc q -> q [labels=("#", "#"), weight=copy_boundary]
+    arc q -> q [labels=("#", eps), weight=delete_boundary]
+    for x in Sigma, y in Sigma when x in Vowels && y in Vowels && x != y && ((x in QualityA && y in QualityA) || (x in QualityI && y in QualityI))
+        arc q -> q [labels=(x, y), weight=substitute_tone]
+    for x in Sigma, y in Sigma when x in Vowels && y in Vowels && x != y && ((x in Low && y in Low) || (x in High && y in High))
+        arc q -> q [labels=(x, y), weight=substitute_quality]
+    for x in Sigma, y in Sigma when (x in Low && y in High && ((x in QualityA && y in QualityI) || (x in QualityI && y in QualityA))) || (x in High && y in Low && ((x in QualityA && y in QualityI) || (x in QualityI && y in QualityA)))
+        arc q -> q [labels=(x, y), weight=substitute_both]
+    for x in Sigma, y in Sigma when x in Consonants && y in Consonants && x != y
+        arc q -> q [labels=(x, y), weight=substitute_consonant]
+    for y in Sigma
+        arc q -> q [labels=(eps, y), weight=insert]
+    final q [weight=stop]
+
+relation pieces [algebra=markov] from "data/vocabulary.tsv"
+    output Sigma
+    entries [words=(piece), weight=count, normalize=true, reading=text]
+
+relation go [algebra=markov]
+    output Sigma
+    state q
+    initial q [weight=1.0]
+    final q [weight=more]
+
+relation halt [algebra=markov]
+    output Sigma
+    state q
+    initial q [weight=1.0]
+    final q [weight=done]
+
+relation step = concatenate(go, pieces)
+relation steps = closure(step)
+relation prefer = concatenate(steps, halt)
+relation channel = join(perceive, prefer, 1, 0, keep_shared=true)
+
+export define mass(text : String) : Real !{} =
+    let lim <- S.limits()
+    prefer.weight(prefer.tape0(text), {more = 0.8, done = 0.2}, lim)
+
+define theta() : {copy_vowel : Real, delete_vowel : Real, copy_consonant : Real, delete_consonant : Real, copy_boundary : Real, delete_boundary : Real, substitute_tone : Real, substitute_quality : Real, substitute_both : Real, substitute_consonant : Real, insert : Real, stop : Real, more : Real, done : Real} !{} =
+    let keep = 1.0 - 0.07
+    return {copy_vowel = keep * 0.7, delete_vowel = keep * 0.05, substitute_tone = keep * 0.15, substitute_quality = keep * 0.07, substitute_both = keep * 0.03, copy_consonant = keep * 0.9, delete_consonant = keep * 0.04, substitute_consonant = keep * 0.06, copy_boundary = keep * 0.95, delete_boundary = keep * 0.05, insert = 0.01, stop = keep, more = 0.8, done = 0.2}
+
+export define total(m : String) : Real !{} =
+    let lim <- S.limits()
+    let w <- theta()
+    perceive.weight(perceive.tape0(m), perceive.any1, w, lim)
+
+export define normalizer(m : String) : Real !{} =
+    let lim <- S.limits()
+    let w <- theta()
+    channel.weight(channel.tape0(m), channel.any1, w, lim)
+
+export define adjusted(m : String, h : String) : Real !{} =
+    let lim <- S.limits()
+    let w <- theta()
+    let l <- channel.log_prob(channel.tape0(m), channel.tape1(h), w, lim)
+    return weight_value(l)
+
+export define tone_errors(m : String, h : String) : Real !{} =
+    let lim <- S.limits()
+    let w <- theta()
+    let c <- perceive.expected_counts(perceive.tape0(m), perceive.tape1(h), w, lim)
+    return c.substitute_tone
