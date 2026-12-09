@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from io import BytesIO
 import json
-from pathlib import Path
 import pickle
 from collections.abc import Mapping
 from typing import cast
@@ -17,6 +16,7 @@ from quivers.dsl.ast_nodes.experiments import ExperimentBinding, ExperimentDecl
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import QvrQiecSource, _Elaborator
 from quivers.dsl.row_inference import InferenceError, _Inference
+from quivers.experiments._dependencies import content_path
 from quivers.experiments.data import checked_data_reader
 from quivers.experiments.errors import ExperimentError
 from quivers.incremental.fits import FitCacheError, value_digest
@@ -267,9 +267,8 @@ def check_experiment_bindings(
         )
     parameters = {parameter.name: parameter.type for parameter in target.parameters}
     source_types = {}
-    base = Path(file).resolve().parent
     for item in experiment.data:
-        reader = checked_data_reader((base / item.path).resolve())
+        reader = checked_data_reader(content_path(file, item))
         if reader is None:
             continue
         try:

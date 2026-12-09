@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from quivers.experiments._layers_data import decode_layers, layers_schema, layers_type
+from quivers.layers import SNAPSHOT_SUFFIX
 from quivers.qiec.content_hash import tagged_digest
 from quivers.qiec.entries import HostValue
 from quivers.qiec.module import QiecModule
@@ -29,7 +30,7 @@ class CheckedDataReader:
 
 
 CHECKED_READERS = {
-    ".layers.json": CheckedDataReader(
+    SNAPSHOT_SUFFIX: CheckedDataReader(
         version="layers-snapshot/v2",
         type=layers_type,
         schema=layers_schema,

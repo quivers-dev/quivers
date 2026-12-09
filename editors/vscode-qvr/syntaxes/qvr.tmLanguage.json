@@ -1010,6 +1010,14 @@
           }
         },
         {
+          "match": "(?<=<-)\\s+(dependency)\\b(?=\\s+\")",
+          "captures": {
+            "1": {
+              "name": "keyword.other.experiment.qvr"
+            }
+          }
+        },
+        {
           "match": "@blake3:[0-9a-f]+",
           "name": "constant.other.hash.qvr"
         }

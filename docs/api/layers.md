@@ -29,6 +29,11 @@ model rows from the same snapshot in Python and in a QVR experiment.
 
 ::: quivers.layers.LayersSnapshotError
 
+A file whose name ends in `SNAPSHOT_SUFFIX` holds portable snapshot bytes. Its suffix selects the
+experiment reader, and a package's Layers data dependency is read under that suffix.
+
+::: quivers.layers.SNAPSHOT_SUFFIX
+
 ## Tokenizations and alignments
 
 Resolve a tokenization with its segmentation AT-URI and tokenization UUID.

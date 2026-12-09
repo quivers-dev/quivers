@@ -211,22 +211,63 @@ def read_pinned(
     digest, data = read_pinned_bytes(
         path, pin, origin=origin, line=line, column=column, remedy=remedy
     )
-    reader = _READERS.get(data_reader_key(path))
-    if reader is None:
+    return digest, decode_data(
+        data,
+        data_reader_key(path),
+        shown=str(path),
+        origin=origin,
+        line=line,
+        column=column,
+    )
+
+
+def decode_data(
+    data: bytes, reader: str, *, shown: str, origin: str, line: int, column: int
+) -> JsonValue:
+    """Decode data content with the JSON-shaped reader of a suffix.
+
+    Parameters
+    ----------
+    data : bytes
+        The content.
+    reader : str
+        The suffix whose registered reader decodes it.
+    shown : str
+        The data's source as the refusal names it.
+    origin : str
+        The experiment's file, for the refusal's location.
+    line : int
+        The clause's line.
+    column : int
+        The clause's column.
+
+    Returns
+    -------
+    JsonValue
+        The decoded value.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-data-read`` if no reader is registered for
+        the suffix or the content does not decode.
+    """
+    decode = _READERS.get(reader)
+    if decode is None:
         raise ExperimentError(
             "experiment-data-read",
-            f"no data reader for {path.name}; readers exist for "
+            f"no data reader for {shown}; readers exist for "
             + ", ".join(sorted(_READERS)),
             file=origin,
             line=line,
             column=column,
         )
     try:
-        return digest, reader(data)
+        return decode(data)
     except (ValueError, UnicodeDecodeError) as error:
         raise ExperimentError(
             "experiment-data-read",
-            f"data file {path} does not read: {error}",
+            f"data {shown} does not read: {error}",
             file=origin,
             line=line,
             column=column,
@@ -327,6 +368,7 @@ __all__ = [
     "DataReader",
     "PIN_ALGORITHM",
     "check_pin",
+    "decode_data",
     "file_digest",
     "read_pinned",
     "register_reader",

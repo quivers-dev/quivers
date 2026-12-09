@@ -18,6 +18,7 @@ from quivers.dsl.qiec_tooling import qiec_module_name
 from quivers.experiments._data_sources import CHECKED_READERS
 from quivers.experiments._layers_data import checked_snapshot_value, layers_type
 from quivers.layers import (
+    SNAPSHOT_SUFFIX,
     LayersSnapshot,
     LayersSnapshotError,
     TokenAlignment,
@@ -450,7 +451,7 @@ def project_layers(
         "layers-projection/v1",
         [
             engine_identity(),
-            CHECKED_READERS[".layers.json"].identity(),
+            CHECKED_READERS[SNAPSHOT_SUFFIX].identity(),
             snapshot.digest,
             snapshot.schema,
             snapshot.revision,

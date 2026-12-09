@@ -59,6 +59,7 @@
   "decoder"
   "deduction"
   "define"
+  "dependency"
   "depth"
   "deriving"
   "dim"

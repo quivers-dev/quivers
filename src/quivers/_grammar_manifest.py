@@ -186,11 +186,17 @@ GRAMMAR_ASSETS: dict[str, GrammarAsset] = {
         parser_c_sha256="11ab7e66fbc718df6f989473d097511fdc4920daeeab03f55bebc69e7e1c171f",
         compiled_inputs_sha256="09805f5bead1a3c6871f1985d85d8d7a31fe58ddf6d87e80a9293fae9465c340",
     ),
+    "v0.84.0": GrammarAsset(
+        grammar_json_sha256="8e19ed08cef35bcd13285ff6718a1f0b359f8ef42a5b8f87f6c6aae9e30ec4f9",
+        node_types_sha256="023f626ab2421428b5177d65c6fd56ff9c21ec04fbec4ce57776135ede076e54",
+        parser_c_sha256="3bb984eee9222f30abfb235c817accb5921e649b7b7a9b66e20c4aea4245706c",
+        compiled_inputs_sha256="3f66c2bde623e644c8c928d0dc073353e78c07270f8d5039e1fe265e0dc67b41",
+    ),
     "HEAD": GrammarAsset(
-        grammar_json_sha256="5e4b872718285ac899d6aea2e0729d33caa4b3cfc4169eb6c621b678532752af",
-        node_types_sha256="952e9ff26ffbcabe20e334bba9d7266aece57882c770e9a82f90a56472ccef7f",
-        parser_c_sha256="11ab7e66fbc718df6f989473d097511fdc4920daeeab03f55bebc69e7e1c171f",
-        compiled_inputs_sha256="09805f5bead1a3c6871f1985d85d8d7a31fe58ddf6d87e80a9293fae9465c340",
+        grammar_json_sha256="8e19ed08cef35bcd13285ff6718a1f0b359f8ef42a5b8f87f6c6aae9e30ec4f9",
+        node_types_sha256="023f626ab2421428b5177d65c6fd56ff9c21ec04fbec4ce57776135ede076e54",
+        parser_c_sha256="3bb984eee9222f30abfb235c817accb5921e649b7b7a9b66e20c4aea4245706c",
+        compiled_inputs_sha256="3f66c2bde623e644c8c928d0dc073353e78c07270f8d5039e1fe265e0dc67b41",
     ),
 }
 
@@ -236,6 +242,7 @@ REVISION_SNAPSHOTS: dict[str, str] = {
     "v0.81.0": "v0.78.0",
     "v0.82.0": "v0.78.0",
     "v0.83.0": "v0.78.0",
+    "v0.84.0": "v0.84.0",
     "HEAD": "HEAD",
 }
 
@@ -281,6 +288,7 @@ SCHEMA_COMMITS: dict[str, str] = {
     "v0.81.0": "5850b5dcc5c5ea8ac2f9ab72275968bf2c97649c8ad13d921ae3d65d5134a8d3",
     "v0.82.0": "5850b5dcc5c5ea8ac2f9ab72275968bf2c97649c8ad13d921ae3d65d5134a8d3",
     "v0.83.0": "5850b5dcc5c5ea8ac2f9ab72275968bf2c97649c8ad13d921ae3d65d5134a8d3",
+    "v0.84.0": "5850b5dcc5c5ea8ac2f9ab72275968bf2c97649c8ad13d921ae3d65d5134a8d3",
     "HEAD": "5850b5dcc5c5ea8ac2f9ab72275968bf2c97649c8ad13d921ae3d65d5134a8d3",
 }
 

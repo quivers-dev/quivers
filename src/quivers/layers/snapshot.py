@@ -82,6 +82,7 @@ def _require_lairs() -> None:
 
 
 __all__ = [
+    "SNAPSHOT_SUFFIX",
     "LayersSnapshot",
     "LayersSnapshotError",
     "TokenAlignment",
@@ -92,6 +93,9 @@ __all__ = [
     "UnresolvedLayersReference",
 ]
 
+
+SNAPSHOT_SUFFIX = ".layers.json"
+"""The suffix of a file holding a portable snapshot, which selects its reader."""
 
 _FORMAT = "quivers-layers-snapshot/v1"
 _DIGEST = re.compile(r"[0-9a-f]{64}")

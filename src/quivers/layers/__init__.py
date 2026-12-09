@@ -10,6 +10,7 @@ neither.
 from __future__ import annotations
 
 from quivers.layers.snapshot import (
+    SNAPSHOT_SUFFIX,
     LayersSnapshot,
     LayersSnapshotError,
     TokenAlignment,
@@ -21,6 +22,7 @@ from quivers.layers.snapshot import (
 )
 
 __all__ = [
+    "SNAPSHOT_SUFFIX",
     "LayersSnapshot",
     "LayersSnapshotError",
     "TokenAlignment",

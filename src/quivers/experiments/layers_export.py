@@ -10,6 +10,7 @@ from tempfile import NamedTemporaryFile
 
 from quivers.experiments.data import PIN_ALGORITHM, checked_data_reader, file_digest
 from quivers.layers import (
+    SNAPSHOT_SUFFIX,
     LayersSnapshot,
     LayersSnapshotError,
     TokenAlignment,
@@ -35,7 +36,7 @@ def _source_pin(snapshot: LayersSnapshot, record: JsonValue) -> dict[str, JsonVa
         raise LayersSnapshotError("expected a completed QVR experiment run record")
     inputs = record.get("inputs")
     data = inputs.get("data") if isinstance(inputs, dict) else None
-    reader = checked_data_reader(Path("source.layers.json"))
+    reader = checked_data_reader(Path(f"source{SNAPSHOT_SUFFIX}"))
     assert reader is not None
     identity = reader.identity()
     if not isinstance(data, list) or not any(

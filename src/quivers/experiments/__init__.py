@@ -26,6 +26,7 @@ from quivers.experiments.data import (
     PIN_ALGORITHM,
     DataReader,
     check_pin,
+    decode_data,
     file_digest,
     read_pinned,
     register_reader,
@@ -68,6 +69,7 @@ from quivers.experiments.plan import (
     lock_experiment,
     plan_experiment,
     point_hash,
+    read_planned_bytes,
     swhid,
 )
 from quivers.experiments.provenance import (
@@ -143,6 +145,7 @@ __all__ = [
     "SourceFile",
     "WRAPPER_MEMBER",
     "check_pin",
+    "decode_data",
     "declared_experiments",
     "experiment_hash",
     "experiment_method",
@@ -151,6 +154,7 @@ __all__ = [
     "lock_experiment",
     "plan_experiment",
     "point_hash",
+    "read_planned_bytes",
     "read_data",
     "read_pinned",
     "record_key",
