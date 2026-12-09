@@ -21,15 +21,16 @@ final cell.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from functools import cached_property
 from math import inf
 
+import didactic.api as dx
 import numpy as np
 import torch
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.evaluate import (
     LOG,
@@ -37,7 +38,12 @@ from quivers.core.relations.engine.evaluate import (
     safe_logsumexp,
     scatter_logsumexp,
 )
-from quivers.core.relations.engine.interchange import EPSILON_LABEL, MachineArrays
+from quivers.core.relations.engine.interchange import (
+    EPSILON_LABEL,
+    IntArray,
+    MachineArrays,
+    array_field_extras,
+)
 from quivers.core.relations.queries import (
     ProductiveEpsilonCycleError,
     RelationLimitError,
@@ -46,8 +52,7 @@ from quivers.core.relations.queries import (
 _MAX_TABLE = 1 << 22
 
 
-@dataclass(frozen=True, eq=False)
-class LatticeMachine:
+class LatticeMachine(ValueModel):
     """The arcs of a leaf machine classified by the observed tapes they consume.
 
     Parameters
@@ -64,9 +69,9 @@ class LatticeMachine:
         The number of symbols of each observed tape.
     """
 
-    leaf: MachineArrays
-    arc_slot: np.ndarray
-    final_slot: np.ndarray
+    leaf: MachineArrays = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    arc_slot: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    final_slot: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
     observed: tuple[int, ...]
     alphabets: tuple[int, ...]
 
@@ -364,7 +369,13 @@ def lattice_machine(
     """
     if len(observed) > 2:
         return None
-    machine = LatticeMachine(leaf, arc_slot, final_slot, observed, alphabets)
+    machine = LatticeMachine(
+        leaf=leaf,
+        arc_slot=arc_slot,
+        final_slot=final_slot,
+        observed=observed,
+        alphabets=alphabets,
+    )
     if machine.table_size() > _MAX_TABLE:
         return None
     return machine

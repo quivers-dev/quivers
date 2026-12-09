@@ -21,10 +21,10 @@ occurrence; a plan arc's weight is the product of its sources' weights.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
+import didactic.api as dx
 import numpy as np
 
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.backend import (
     CompileOptions,
@@ -72,21 +72,44 @@ class _Budget:
             raise RelationLimitError("fixed-word path plan exceeds max_work")
 
 
-@dataclass(frozen=True, slots=True)
-class _Arcs:
-    """Arcs of a frontier: owner index, target, labels ``(T, n)``, sources ``(n, K)``."""
+class _Arcs(ValueModel):
+    """Arcs of a frontier, scratch arrays of one expansion step.
 
-    owner: IntArray
-    target: IntArray
-    labels: IntArray
-    sources: IntArray
+    Parameters
+    ----------
+    owner : numpy.ndarray
+        The frontier index of each arc's source.
+    target : numpy.ndarray
+        The target state of each arc.
+    labels : numpy.ndarray
+        Shape ``(T, n)``: the label of each arc on each tape.
+    sources : numpy.ndarray
+        Shape ``(n, K)``: the provenance codes of each arc.
+    """
+
+    owner: IntArray = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    target: IntArray = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    labels: IntArray = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    sources: IntArray = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
 
     def take(self, index: IntArray) -> _Arcs:
+        """The arcs at some positions.
+
+        Parameters
+        ----------
+        index : numpy.ndarray
+            The positions kept.
+
+        Returns
+        -------
+        _Arcs
+            The kept arcs, in the order of `index`.
+        """
         return _Arcs(
-            self.owner[index],
-            self.target[index],
-            self.labels[:, index],
-            self.sources[index],
+            owner=self.owner[index],
+            target=self.target[index],
+            labels=self.labels[:, index],
+            sources=self.sources[index],
         )
 
 
@@ -171,23 +194,25 @@ class _Node:
         spans = spans.reshape(len(states), 2)
         index, owner = _ranges(spans[:, 0], spans[:, 1])
         taken = flat.take(index)
-        return _Arcs(owner, taken.target, taken.labels, taken.sources)
+        return _Arcs(
+            owner=owner, target=taken.target, labels=taken.labels, sources=taken.sources
+        )
 
     def _flatten(self) -> _Arcs:
         if self._flat is None:
             parts = self._store
             width = max([self.width, *(part.sources.shape[1] for part in parts)])
             self._flat = _Arcs(
-                np.concatenate([part.owner for part in parts])
+                owner=np.concatenate([part.owner for part in parts])
                 if parts
                 else np.zeros(0, dtype=np.int64),
-                np.concatenate([part.target for part in parts])
+                target=np.concatenate([part.target for part in parts])
                 if parts
                 else np.zeros(0, dtype=np.int64),
-                np.concatenate([part.labels for part in parts], axis=1)
+                labels=np.concatenate([part.labels for part in parts], axis=1)
                 if parts
                 else np.zeros((self.tapes, 0), dtype=np.int64),
-                _stack([part.sources for part in parts], width),
+                sources=_stack([part.sources for part in parts], width),
             )
             self._store = [self._flat]
         return self._flat
@@ -221,10 +246,10 @@ class _LeafNode(_Node):
         flat, owner = _ranges(machine.arc_offsets[states], self.degree[states])
         self.budget.add_work(len(flat))
         return _Arcs(
-            owner,
-            machine.arc_targets[flat],
-            machine.arc_labels[:, flat],
-            (self.arc_base + flat)[:, None],
+            owner=owner,
+            target=machine.arc_targets[flat],
+            labels=machine.arc_labels[:, flat],
+            sources=(self.arc_base + flat)[:, None],
         )
 
     def _final(self, states: IntArray) -> tuple[np.ndarray, IntArray]:
@@ -245,7 +270,12 @@ class _MapNode(_Node):
 
     def expand(self, states: IntArray) -> _Arcs:
         arcs = self.child.expand(states)
-        return _Arcs(arcs.owner, arcs.target, arcs.labels[self.order], arcs.sources)
+        return _Arcs(
+            owner=arcs.owner,
+            target=arcs.target,
+            labels=arcs.labels[self.order],
+            sources=arcs.sources,
+        )
 
     def _final(self, states: IntArray) -> tuple[np.ndarray, IntArray]:
         return self.child.final(states)
@@ -301,7 +331,12 @@ class _ObserveNode(_Node):
         arcs = arcs.take(np.flatnonzero(keep))
         advanced = advanced[keep]
         keys = arcs.target * self.cells + (advanced * self.radix[:-1]).sum(axis=1)
-        return _Arcs(arcs.owner, self.interner(keys), arcs.labels, arcs.sources)
+        return _Arcs(
+            owner=arcs.owner,
+            target=self.interner(keys),
+            labels=arcs.labels,
+            sources=arcs.sources,
+        )
 
     def _final(self, states: IntArray) -> tuple[np.ndarray, IntArray]:
         child, offsets = self._split(states)
@@ -426,10 +461,10 @@ class _ProductNode(_Node):
         target_r = np.concatenate(targets_r)
         keys = (target_l << 32) | (target_r << 2) | np.concatenate(flags)
         return _Arcs(
-            np.concatenate(owners),
-            self.interner(keys),
-            np.concatenate(labels, axis=1),
-            _stack(sources, self.width),
+            owner=np.concatenate(owners),
+            target=self.interner(keys),
+            labels=np.concatenate(labels, axis=1),
+            sources=_stack(sources, self.width),
         )
 
     def _final(self, states: IntArray) -> tuple[np.ndarray, IntArray]:
@@ -477,10 +512,10 @@ class _UnionNode(_Node):
             labels.append(arcs.labels)
             sources.append(arcs.sources)
         return _Arcs(
-            np.concatenate(owners),
-            self.interner(np.concatenate(targets)),
-            np.concatenate(labels, axis=1),
-            _stack(sources, self.width),
+            owner=np.concatenate(owners),
+            target=self.interner(np.concatenate(targets)),
+            labels=np.concatenate(labels, axis=1),
+            sources=_stack(sources, self.width),
         )
 
     def _final(self, states: IntArray) -> tuple[np.ndarray, IntArray]:
@@ -550,10 +585,10 @@ class _ChainNode(_Node):
                 target = 0 if self.closure else 2 << 40
                 jump(mine[ends], target, factors[ends])
         return _Arcs(
-            np.concatenate(owners),
-            self.interner(np.concatenate(targets)),
-            np.concatenate(labels, axis=1),
-            _stack(sources, self.width),
+            owner=np.concatenate(owners),
+            target=self.interner(np.concatenate(targets)),
+            labels=np.concatenate(labels, axis=1),
+            sources=_stack(sources, self.width),
         )
 
     def _final(self, states: IntArray) -> tuple[np.ndarray, IntArray]:
@@ -571,9 +606,16 @@ class _ChainNode(_Node):
         return mask, sources
 
 
-@dataclass(frozen=True, slots=True)
-class _Shape:
-    """The tape count and input tape count of a recipe node."""
+class _Shape(ValueModel):
+    """The tape count and input tape count of a recipe node.
+
+    Parameters
+    ----------
+    tapes : int
+        The number of tapes.
+    inputs : int
+        The number of leading input tapes.
+    """
 
     tapes: int
     inputs: int
@@ -610,27 +652,28 @@ def recipe_shape(recipe: Recipe, leaves: tuple[MachineArrays, ...]) -> _Shape:
         Tape and input tape counts.
     """
     if isinstance(recipe, Leaf):
-        return _Shape(leaves[recipe.index].num_tapes, recipe.inputs)
+        return _Shape(tapes=leaves[recipe.index].num_tapes, inputs=recipe.inputs)
     shapes = [recipe_shape(operand, leaves) for operand in recipe.operands]
     first = shapes[0]
     match recipe.name:
         case "compose":
-            return _Shape(2, 1)
+            return _Shape(tapes=2, inputs=1)
         case "join" | "intersect":
             l_tape, r_tape = recipe.tapes if recipe.name == "join" else (0, 0)
             keep = recipe.keep_shared or recipe.name == "intersect"
             layout = _join_layout(shapes[0], shapes[1], l_tape, r_tape, keep)
             inputs = sum(tape < shapes[side].inputs for side, tape in layout)
-            return _Shape(len(layout), inputs)
+            return _Shape(tapes=len(layout), inputs=inputs)
         case "invert":
-            return _Shape(first.tapes, first.tapes - first.inputs)
+            return _Shape(tapes=first.tapes, inputs=first.tapes - first.inputs)
         case "project":
             return _Shape(
-                len(recipe.tapes), sum(tape < first.inputs for tape in recipe.tapes)
+                tapes=len(recipe.tapes),
+                inputs=sum(tape < first.inputs for tape in recipe.tapes),
             )
         case "condition":
             kept = [t for t in range(first.tapes) if t != recipe.tapes[0]]
-            return _Shape(len(kept), sum(t < first.inputs for t in kept))
+            return _Shape(tapes=len(kept), inputs=sum(t < first.inputs for t in kept))
         case _:
             return first
 
@@ -819,7 +862,12 @@ def compile_recipe(
     while len(frontier):
         arcs = root.expand(frontier)
         arc_parts.append(
-            _Arcs(frontier[arcs.owner], arcs.target, arcs.labels, arcs.sources)
+            _Arcs(
+                owner=frontier[arcs.owner],
+                target=arcs.target,
+                labels=arcs.labels,
+                sources=arcs.sources,
+            )
         )
         sources_of.append(arcs.sources)
         top = int(arcs.target.max(initial=-1)) + 1

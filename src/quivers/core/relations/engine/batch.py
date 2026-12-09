@@ -30,13 +30,14 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 
+import didactic.api as dx
 import numpy as np
 import torch
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.arcweight_backend import (
     _machine,
@@ -357,8 +358,7 @@ class ObservedKernel:
         return values, rows
 
 
-@dataclass(frozen=True, slots=True)
-class BatchItem:
+class BatchItem(ValueModel):
     """One item of a batch: its compiled observation, or its fully observed words.
 
     Parameters
@@ -372,7 +372,7 @@ class BatchItem:
         Whether the observed kernel serves the item.
     """
 
-    query: ObservationQuery | None
+    query: ObservationQuery | None = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     words: tuple[tuple[int, ...], ...]
     observed: bool = False
 

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from math import log
 
+import didactic.api as dx
 import torch
 
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.core.objects import FinSet, StringSet
 from quivers.core.relations import Arc, Boundary, RelationTopology
 from quivers.core.relations.engine import LeafTables, MachineArrays, leaf_arrays
@@ -15,14 +17,13 @@ from tests.oracles.relation_paths import Relation, Word
 from tests.oracles.relation_random import Case
 
 
-@dataclass(frozen=True)
-class Prepared:
+class Prepared(ValueModel):
     """A generated machine as a topology, a leaf, and log slot weights."""
 
-    topology: RelationTopology
-    leaf: MachineArrays
-    tables: LeafTables
-    log_slots: torch.Tensor
+    topology: RelationTopology = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    leaf: MachineArrays = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tables: LeafTables = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    log_slots: torch.Tensor = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     arc_order: tuple[int, ...]
 
     def lattice(self, observed: tuple[Word | None, ...]) -> LatticeMachine | None:
@@ -77,7 +78,11 @@ def prepared(generated: Case) -> Prepared:
         [log(generated.values[name]) for name in names], dtype=torch.float64
     )
     return Prepared(
-        topology, leaf, tables, log_slots, tuple(range(len(generated.relation.arcs)))
+        topology=topology,
+        leaf=leaf,
+        tables=tables,
+        log_slots=log_slots,
+        arc_order=tuple(range(len(generated.relation.arcs))),
     )
 
 

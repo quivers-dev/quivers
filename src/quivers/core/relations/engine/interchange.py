@@ -42,7 +42,7 @@ type IntArray = npt.NDArray[np.int64]
 type FloatArray = npt.NDArray[np.float64]
 
 
-def _frozen(array: npt.ArrayLike, dtype: type[np.generic]) -> np.ndarray:
+def frozen_array(array: npt.ArrayLike, dtype: type[np.generic]) -> np.ndarray:
     """A read-only, contiguous array of one element type holding given values.
 
     Parameters
@@ -93,7 +93,7 @@ def array_field_extras(
     Mapping
         The field extras.
     """
-    return opaque_by_value(partial(_frozen, dtype=dtype))
+    return opaque_by_value(partial(frozen_array, dtype=dtype))
 
 
 class MachineArrays(ValueModel):
@@ -148,7 +148,7 @@ class MachineArrays(ValueModel):
         if self.arc_labels.ndim == 1:
             self._store_opaque(
                 "arc_labels",
-                _frozen(self.arc_labels.reshape(self.num_tapes, -1), np.int64),
+                frozen_array(self.arc_labels.reshape(self.num_tapes, -1), np.int64),
             )
         self.validate()
 

@@ -16,14 +16,16 @@ import struct
 from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import cached_property, lru_cache
 from hashlib import blake2b
 from math import inf, isfinite
 
+import didactic.api as dx
 import numpy as np
 import torch
 
+from quivers._values import OPAQUE_BY_VALUE, ValueModel, opaque_by_value
 from quivers.core.algebras import LOG_PROB, MARKOV, Semiring
 from quivers.core.exact import RationalTensor
 from quivers.core.relations import (
@@ -43,7 +45,11 @@ from quivers.core.relations.engine.backend import Leaf, Operation, Recipe
 from quivers.core.relations.engine.batch import BatchItem, ObservedKernel, batch_totals
 from quivers.core.relations.engine.constants import optimize_constant_leaf
 from quivers.core.relations.engine.evaluate import REAL as REAL_SEMIRING
-from quivers.core.relations.engine.interchange import LeafTables, MachineArrays
+from quivers.core.relations.engine.interchange import (
+    LeafTables,
+    MachineArrays,
+    frozen_array,
+)
 from quivers.core.relations.engine.lazy import lazy_supported
 from quivers.core.relations.engine.queries import ObservationQuery, RecipeQuery
 from quivers.core.relations.paths import (
@@ -285,8 +291,25 @@ def as_cascade(relation: object) -> RelationCascadeSpec:
     )
 
 
-@dataclass(frozen=True, slots=True, eq=False)
-class _RecipeLeaves:
+def _frozen_tables(
+    tables: tuple[tuple[LeafTables, np.ndarray], ...],
+) -> tuple[tuple[LeafTables, np.ndarray], ...]:
+    """Hold each leaf's slot mapping as a read-only int64 array.
+
+    Parameters
+    ----------
+    tables : tuple
+        Per leaf, its side tables and the field index of each local slot.
+
+    Returns
+    -------
+    tuple
+        The same pairs, each mapping read-only.
+    """
+    return tuple((table, frozen_array(mapping, np.int64)) for table, mapping in tables)
+
+
+class _RecipeLeaves(ValueModel):
     """A derived relation as a recipe over its primitives, slots being its fields.
 
     Parameters
@@ -302,9 +325,11 @@ class _RecipeLeaves:
         fields: the weights of the optimized constant leaves.
     """
 
-    leaves: tuple[MachineArrays, ...]
-    tables: tuple[tuple[LeafTables, np.ndarray], ...]
-    recipe: Recipe
+    leaves: tuple[MachineArrays, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tables: tuple[tuple[LeafTables, np.ndarray], ...] = dx.field(
+        opaque=True, extras=opaque_by_value(_frozen_tables)
+    )
+    recipe: Recipe = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     constants: tuple[float, ...] = ()
 
 
@@ -421,7 +446,12 @@ def recipe_leaves(
         raise TypeError("a text relation query requires an authored relation")
 
     recipe = walk(relation)
-    return _RecipeLeaves(tuple(leaves), tuple(tables), recipe, tuple(extra))
+    return _RecipeLeaves(
+        leaves=tuple(leaves),
+        tables=tuple(tables),
+        recipe=recipe,
+        constants=tuple(float(value) for value in extra),
+    )
 
 
 def weight_fields(
@@ -824,8 +854,7 @@ def _limits_except_size(relation: str) -> Iterator[None]:
         ) from error
 
 
-@dataclass(frozen=True, slots=True)
-class _Path:
+class _Path(ValueModel):
     """An accepting path of the result topology.
 
     Parameters
@@ -1201,7 +1230,11 @@ def _best(walks: _PathWalks, log_slots: list[float]) -> _Path:
     while True:
         arc_id, target, _ = options[state][choice[state]]
         if arc_id is None:
-            return _Path(walks._original[first], tuple(path), walks._original[state])
+            return _Path(
+                initial=walks._original[first],
+                arcs=tuple(path),
+                final=walks._original[state],
+            )
         path.append(arc_id)
         state = target
 
@@ -1969,7 +2002,11 @@ class _Query:
                     work if walks._cyclic else None,
                 )
             assert drawn is not None
-            path = _Path(drawn.initial_state, drawn.arc_ids, drawn.final_state)
+            path = _Path(
+                initial=drawn.initial_state,
+                arcs=drawn.arc_ids,
+                final=drawn.final_state,
+            )
         return self.path_record(machine, walks, path, values, result_type)
 
     def recipe_kernel(self, options: EngineOptions) -> ObservedKernel | None:
@@ -2192,7 +2229,7 @@ class _Query:
             assert kernel is not None
             if kernel.admits(observation, states, work, closure, options, slots):
                 observed = tuple(w for w in observation if w is not None)
-                return BatchItem(None, observed, True)
+                return BatchItem(query=None, words=observed, observed=True)
             try:
                 if lazy:
                     query = self.recipe_query(
@@ -2203,7 +2240,7 @@ class _Query:
                     query = machine.observation(observation, closure, options)
             except ValueError, ArithmeticError, RelationLimitError:
                 return None
-            return BatchItem(query, query.words)
+            return BatchItem(query=query, words=query.words)
 
         def single(observation: tuple[tuple[int, ...] | None, ...], semiring: str):
             def evaluate(inputs: torch.Tensor) -> torch.Tensor:
