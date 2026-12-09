@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import lru_cache
 
 import torch
 
 from quivers._positions import depends_on_position
 from quivers.core.exact import RationalTensor
-from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.numbers import static_shape
 from quivers.qiec.terms import (
     Comprehension,
     Gather,
+    LiteralValue,
     Local,
+    PrimitiveApplication,
     Reduction,
     ReductionOperator,
+    Value,
     Var,
 )
 from quivers.qiec.types import INT, REAL
@@ -48,51 +52,242 @@ def dense_floating_tensor(value: object, shape: tuple[int, ...]) -> torch.Tensor
     return None
 
 
-def dense_row_reduction_operand(
-    term: Comprehension, environment: Mapping[Local, object]
-) -> tuple[ReductionOperator, torch.Tensor] | None:
-    """Find the runtime operand of a last-axis matrix reduction.
+def _tabulation(term: Comprehension) -> tuple[list[Comprehension], Value]:
+    """Unpack nested comprehensions.
+
+    Parameters
+    ----------
+    term : Comprehension
+        The outermost comprehension.
+
+    Returns
+    -------
+    tuple of (list of Comprehension, Value)
+        The axes in order and the innermost body.
+    """
+    axes = [term]
+    body = term.body
+    while isinstance(body, Comprehension):
+        axes.append(body)
+        body = body.body
+    return axes, body
+
+
+def _gather_chain(value: Value) -> tuple[Value, tuple[Value, ...]]:
+    """Unpack successive gathers.
+
+    Parameters
+    ----------
+    value : Value
+        The term being inspected.
+
+    Returns
+    -------
+    tuple of (Value, tuple of Value)
+        The source and the indices in source-axis order.
+    """
+    indices = []
+    while isinstance(value, Gather):
+        indices.append(value.index)
+        value = value.value
+    return value, tuple(reversed(indices))
+
+
+_ARITHMETIC = frozenset(
+    {
+        "add_real",
+        "sub_real",
+        "mul_real",
+        "div_real",
+        "neg_real",
+        "min_real",
+        "max_real",
+        "exp",
+        "log",
+        "sqrt",
+        "abs_real",
+    }
+)
+
+
+def _bound_arithmetic(value: Value, binders: set[Local]) -> bool:
+    """Check whether a real expression can be evaluated outside a loop.
+
+    Parameters
+    ----------
+    value : Value
+        The candidate expression.
+    binders : set of Local
+        Locals bound by the comprehension.
+
+    Returns
+    -------
+    bool
+        Whether the expression uses only bound inputs and known arithmetic.
+    """
+    if isinstance(value, Var):
+        return value.local not in binders
+    if isinstance(value, LiteralValue):
+        return True
+    return (
+        isinstance(value, PrimitiveApplication)
+        and value.name in _ARITHMETIC
+        and all(_bound_arithmetic(argument, binders) for argument in value.arguments)
+    )
+
+
+@lru_cache(maxsize=256)
+def dense_axis_reduction(
+    term: Comprehension,
+) -> tuple[ReductionOperator, Value, tuple[int, ...]] | None:
+    """Find a bound dense operand of a checked last-axis reduction.
 
     Parameters
     ----------
     term : Comprehension
         The checked term considered for an axis reduction.
+    Returns
+    -------
+    tuple of (ReductionOperator, Value, tuple[int, ...]) or None
+        The operator, bound real expression and full expected shape.
+    """
+    axes, body = _tabulation(term)
+    if not isinstance(body, Reduction) or body.operator == "projective_tree_partition":
+        return None
+    row = body.value
+    if not isinstance(row, Gather):
+        return None
+    split = tensor_shape(row.result_type)
+    source, indices = _gather_chain(row)
+    binders = tuple(axis.binder for axis in axes)
+    if (
+        split is None
+        or split[0] != REAL
+        or len(split[1]) != 1
+        or indices != tuple(Var(local=binder) for binder in binders)
+        or not _bound_arithmetic(source, set(binders))
+    ):
+        return None
+    source_type = tensor_type(REAL, (*(axis.extent for axis in axes), *split[1]))
+    # An authored prefix has the same term pattern but a smaller extent.
+    if isinstance(source, Var):
+        if source.local.type != source_type:
+            return None
+    elif (
+        not isinstance(source, PrimitiveApplication)
+        or source.result_type != source_type
+    ):
+        return None
+    shape = static_shape(source_type)
+    if shape is None or 0 in shape:
+        return None
+    return body.operator, source, shape
+
+
+@lru_cache(maxsize=256)
+def _pointwise_operands(
+    term: Comprehension,
+) -> tuple[Local, tuple[int, ...], tuple[int, ...], tuple[Local | int, ...]] | None:
+    """Recognize pointwise selection from a checked dense tensor.
+
+    Parameters
+    ----------
+    term : Comprehension
+        The checked tabulation of selected values.
+
+    Returns
+    -------
+    tuple or None
+        The source, its shape, the index shape, and the selectors. An
+        integer selector names its corresponding comprehension axis.
+    """
+    axes, body = _tabulation(term)
+    source, indices = _gather_chain(body)
+    if not isinstance(source, Var) or len(indices) < 2:
+        return None
+    split = tensor_shape(source.local.type)
+    shape = static_shape(source.local.type)
+    dimensions = tuple(axis.extent for axis in axes)
+    positions = static_shape(tensor_type(INT, dimensions))
+    if (
+        split is None
+        or split[0] != REAL
+        or shape is None
+        or positions is None
+        or 0 in (*shape, *positions)
+        or len(indices) > len(shape)
+    ):
+        return None
+    binders = tuple(Var(local=axis.binder) for axis in axes)
+    selectors: list[Local | int] = []
+    for width, index in zip(shape, indices, strict=False):
+        if index in binders:
+            axis = binders.index(index)
+            if positions[axis] != width:
+                return None
+            selectors.append(axis)
+            continue
+        argument, subscripts = _gather_chain(index)
+        if (
+            not isinstance(argument, Var)
+            or subscripts != binders
+            or tensor_shape(argument.local.type) != (INT, dimensions)
+        ):
+            return None
+        selectors.append(argument.local)
+    return source.local, shape, positions, tuple(selectors)
+
+
+def dense_pointwise_gather(
+    term: Comprehension, environment: Mapping[Local, object]
+) -> torch.Tensor | None:
+    """Select entries with one dense indexing operation when possible.
+
+    Parameters
+    ----------
+    term : Comprehension
+        The checked pointwise selection.
     environment : Mapping[Local, object]
         Bindings of the checked locals.
 
     Returns
     -------
-    tuple of (ReductionOperator, torch.Tensor) or None
-        The operator and its dense real matrix if the checked tabulation
-        reads the entire leading axis in order and both axes are nonempty.
+    torch.Tensor or None
+        The selected values, or None to preserve scalar bounds diagnostics.
     """
-    body = term.body
-    if not isinstance(body, Reduction) or body.operator == "projective_tree_partition":
+    operands = _pointwise_operands(term)
+    if operands is None:
         return None
-    row = body.value
-    if (
-        not isinstance(row, Gather)
-        or not isinstance(row.index, Var)
-        or row.index.local != term.binder
-        or not isinstance(row.value, Var)
-    ):
+    source, shape, positions, selectors = operands
+    tensor = dense_floating_tensor(environment.get(source), shape)
+    if tensor is None:
         return None
-    local = row.value.local
-    split = tensor_shape(local.type)
-    if (
-        split is None
-        or split[0] != REAL
-        or len(split[1]) != 2
-        or split[1][0] != term.extent
-    ):
+    indices = []
+    for width, selector in zip(shape, selectors, strict=False):
+        if isinstance(selector, int):
+            extent = positions[selector]
+            broadcast = [1] * len(positions)
+            broadcast[selector] = extent
+            grid = torch.arange(extent, device=tensor.device).reshape(broadcast)
+            indices.append(grid.expand(positions))
+            continue
+        index = environment.get(selector)
+        if (
+            not isinstance(index, torch.Tensor)
+            or index.is_nested
+            or index.layout != torch.strided
+            or index.dtype != torch.int64
+            or index.device != tensor.device
+            or tuple(index.shape) != positions
+            or depends_on_position(index)
+            or not bool(((0 <= index) & (index < width)).all())
+        ):
+            return None
+        indices.append(index)
+    try:
+        return tensor[tuple(indices)]
+    except NotImplementedError:
         return None
-    shape = static_shape(local.type)
-    if shape is None or 0 in shape:
-        return None
-    matrix = dense_floating_tensor(environment.get(local), shape)
-    if matrix is None:
-        return None
-    return body.operator, matrix
 
 
 def dense_row_gather_operands(
