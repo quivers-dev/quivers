@@ -123,6 +123,22 @@ define three_zeros() : Real[Fin 3] !{} =
     zeros()
 ```
 
+An operand's type determines an extent through the shape of a tensor anywhere in it, a record
+field's included: a `Real[Fin 3]` argument fixes `s` to `3` for a parameter `copy : Real[Fin s]` or
+`r : {copy : Real[Fin s]}`, and two operands that fix one binder to different extents are refused.
+
+<!-- compile: qiec -->
+```qvr
+record Weights {copy : Real[Fin 3]}
+
+define copies[s : Nat](r : {copy : Real[Fin s]}) : Real[Fin s] !{} =
+    return r.copy
+
+define read_copies(w : Weights) : Real[Fin 3] !{} =
+    let c <- copies({copy = w.copy})
+    return c
+```
+
 Effect requests also use their operands and expected result. Handler applications also use the
 type of the effect instance. Write the static arguments when the checker cannot infer them.
 
