@@ -633,6 +633,13 @@ class _PatternElaboration:
             type, a field does not check, or a static argument cannot be
             inferred.
         """
+        # a generated constructor whose declared property refuses it (the
+        # text reading of an alphabet that is not uniquely decodable)
+        # names the property where it is applied
+        for candidate in candidates:
+            refusal = self.refused_constructors.get(candidate.id)
+            if refusal is not None:
+                self._fail(authored, refusal, code="qiec-relation-word")
         # Inside a branch, types are read under the index equations the
         # branch established, as the checker reads them.
         givens = given_equations(context.givens)

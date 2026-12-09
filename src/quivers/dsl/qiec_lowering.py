@@ -2043,6 +2043,9 @@ class _Elaborator(
         self.index_sorts: dict[str, UserIndexSort] = {}
         self.families: dict[str, FamilyDecl] = {}
         self.constructors: dict[str, ConstructorDecl] = {}
+        # generated constructors refused where they are applied, with the
+        # declared property that refuses them
+        self.refused_constructors: dict[ConstructorId, str] = {}
         # Each family's lowered constructors with their written names, and
         # the families whose constructors are being lowered.
         self._family_constructors: dict[

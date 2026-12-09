@@ -35,6 +35,7 @@ from quivers.core.relations.paths import (
     _markov_log_weights,
 )
 from quivers.qiec._relation_operations import _RelationInterface
+from quivers.qiec._symbol_codes import decode
 from quivers.qiec.builtins import COMPUTE, COMPUTE_APPLY, compute_handler
 from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
 from quivers.qiec.kinds import NAT
@@ -933,21 +934,15 @@ class _Query:
                         f"{alphabet!r}: {piece!r}"
                     )
             return tuple(table[piece] for piece in pieces)
-        symbols: list[int] = []
-        position = 0
-        while position < len(text):
-            for length in self.lengths[tape]:
-                piece = text[position : position + length]
-                if len(piece) == length and piece in table:
-                    symbols.append(table[piece])
-                    position += length
-                    break
-            else:
-                raise ValueError(
-                    f"tape {tape} of {self.name!r} has a symbol outside "
-                    f"{alphabet!r}: {text[position]!r} at position {position}"
-                )
-        return tuple(symbols)
+        # a parse, not the longest symbol first: over a uniquely decodable
+        # alphabet such as {a, ab, bb}, "abb" is "a bb"
+        symbols = decode(text, table)
+        if isinstance(symbols, int):
+            raise ValueError(
+                f"tape {tape} of {self.name!r} has a symbol outside "
+                f"{alphabet!r}: {text[symbols]!r} at position {symbols}"
+            )
+        return symbols
 
     def fields(self, record: object) -> tuple[torch.Tensor, ...]:
         """Read and check the weights record.

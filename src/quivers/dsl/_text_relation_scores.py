@@ -21,6 +21,7 @@ from quivers.dsl._relation_specs import (
     text_relations,
 )
 from quivers.dsl.program_elaboration import RANDOM_INSTANCE
+from quivers.qiec._symbol_codes import ambiguous_spelling, render_spelling
 from quivers.qiec._text_relation import (
     LIMITS_TYPE,
     carrier_type,
@@ -180,6 +181,16 @@ def declare_text_relation_words(elaborator: _Elaborator) -> None:
             )
             elaborator.families[family_name] = family
             elaborator.registry.register_family(family)
+            collision = ambiguous_spelling(alphabets[index])
+            if collision is not None:
+                first, second = collision
+                alphabet = relation_layout(spec).tapes[index].alphabet.name
+                elaborator.refused_constructors[constructors[0].id] = (
+                    f"{constructor_names[0]} reads text over {alphabet!r}, whose "
+                    f"symbols are not uniquely decodable: {''.join(first)!r} reads "
+                    f"as {render_spelling(first)} and as {render_spelling(second)}; "
+                    f"write the word's symbols with {constructor_names[1]}"
+                )
             for constructor in constructors:
                 elaborator.constructors[constructor.name] = constructor
                 elaborator.registry.register_constructor(constructor)

@@ -609,16 +609,16 @@ def expand_relation(
     for item in declaration.body:
         if isinstance(item, QiecRelationStates):
             builder.declare_states(item)
+    if declaration.n_states is None and not builder.state_names:
+        raise RelationExpansionError(
+            f"relation {declaration.name!r} declares no states; declare them "
+            "with `state NAME` or number them with states=N in its header"
+        )
     for item in declaration.body:
         if not isinstance(item, QiecRelationStates):
             builder.item(item, {}, {})
     n_states = declaration.n_states
     if n_states is None:
-        if not builder.state_names:
-            raise RelationExpansionError(
-                f"relation {declaration.name!r} declares no states; declare them "
-                "with `state NAME` or number them with states=N in its header"
-            )
         n_states = len(builder.state_names)
         names = tuple(builder.state_names)
     else:
