@@ -66,6 +66,7 @@ from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
 from quivers.qiec.kinds import NAT
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.contracts import ParameterId
+from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.effects import EMPTY_ROW, HandlerDef, ResumptionGrade
 from quivers.qiec.evaluator import (
     ClauseContext,
@@ -694,6 +695,70 @@ def first_order_type(type_: TypeExpr) -> TypeExpr:
     return type_
 
 
+def decode_word(
+    value: object,
+    words: tuple[ConstructorId, ConstructorId, ConstructorId],
+    table: dict[str, int],
+    place: str,
+    owner: str,
+    alphabet: str,
+) -> tuple[int, ...] | None:
+    """Read one observation as symbol indices.
+
+    Parameters
+    ----------
+    value : object
+        The runtime observation.
+    words : tuple of ConstructorId
+        The text, split, and unobserved constructors of its family.
+    table : dict
+        Each symbol name's index.
+    place : str
+        What the observation is of, as a refusal names it.
+    owner : str
+        The tape or variable and its declaration, as a refusal names them.
+    alphabet : str
+        The alphabet's name.
+
+    Returns
+    -------
+    tuple of int or None
+        The symbols, or None for an unobserved word.
+
+    Raises
+    ------
+    TypeError
+        If the value is not an observation of this family.
+    ValueError
+        If the text holds a symbol outside the alphabet.
+    """
+    text_id, split_id, any_id = words
+    if not isinstance(value, RuntimeConstructor) or value.constructor not in words:
+        raise TypeError(f"received a value that is not an observation of {place}")
+    if value.constructor == any_id:
+        return None
+    (text,) = value.fields
+    assert isinstance(text, str)
+    if value.constructor == split_id:
+        pieces = text.split()
+        for piece in pieces:
+            if piece not in table:
+                raise ValueError(
+                    f"{owner} has a symbol outside {alphabet!r}: {piece!r}"
+                )
+        return tuple(table[piece] for piece in pieces)
+    assert value.constructor == text_id
+    # a parse, not the longest symbol first: over a uniquely decodable
+    # alphabet such as {a, ab, bb}, "abb" is "a bb"
+    symbols = decode(text, table)
+    if isinstance(symbols, int):
+        raise ValueError(
+            f"{owner} has a symbol outside {alphabet!r}: {text[symbols]!r} "
+            f"at position {symbols}"
+        )
+    return symbols
+
+
 def _read_record(value: object, labels: tuple[str, ...]) -> dict[str, object]:
     """Read a record value, or its first-order encoding, by label.
 
@@ -744,6 +809,62 @@ def _build_record(entries: dict[str, object], encoded: bool) -> object:
     return values
 
 
+def word_family(
+    words: tuple[ConstructorId, ConstructorId, ConstructorId], registry: KernelRegistry
+) -> TypeApplication:
+    """Return the nominal observation family of a tape or variable.
+
+    Parameters
+    ----------
+    words : tuple of ConstructorId
+        The text, split, and unobserved constructors.
+    registry : KernelRegistry
+        The module's resolved declarations.
+
+    Returns
+    -------
+    TypeApplication
+        The family's type.
+
+    Raises
+    ------
+    KernelError
+        If the constructors are not exactly a closed family of two text
+        readings and one unobserved word.
+    """
+    text, split, unobserved = words
+    constructors = [registry.constructors.get(item) for item in (text, split)]
+    absent = registry.constructors.get(unobserved)
+    family = (
+        None
+        if constructors[0] is None
+        else registry.families.get(constructors[0].family)
+    )
+    if (
+        family is None
+        or absent is None
+        or not family.closed
+        or set(family.constructors) != {text, split, unobserved}
+        or family.parameters
+        or family.indices
+        or any(
+            constructor is None
+            or constructor.family != family.id
+            or constructor.telescope
+            or constructor.result_indices
+            or tuple(field.type for field in constructor.fields) != (STRING,)
+            for constructor in constructors
+        )
+        or absent.family != family.id
+        or absent.fields
+        or absent.telescope
+    ):
+        raise KernelError(
+            "a word of a tape or variable requires a nominal observation family"
+        )
+    return TypeApplication(constructor=family.type_constructor)
+
+
 def validate_text_relation(
     definition: HandlerDef, adapter: TextRelationQuery, registry: KernelRegistry
 ) -> None:
@@ -764,39 +885,8 @@ def validate_text_relation(
         The declared handler does not preserve its nominal tape and Compute
         types.
     """
-    words: list[TypeExpr] = []
-    for text, split, unobserved in adapter.words:
-        constructors = [registry.constructors.get(item) for item in (text, split)]
-        absent = registry.constructors.get(unobserved)
-        family = (
-            None
-            if constructors[0] is None
-            else registry.families.get(constructors[0].family)
-        )
-        if (
-            family is None
-            or absent is None
-            or not family.closed
-            or set(family.constructors) != {text, split, unobserved}
-            or family.parameters
-            or family.indices
-            or any(
-                constructor is None
-                or constructor.family != family.id
-                or constructor.telescope
-                or constructor.result_indices
-                or tuple(field.type for field in constructor.fields) != (STRING,)
-                for constructor in constructors
-            )
-            or absent.family != family.id
-            or absent.fields
-            or absent.telescope
-        ):
-            raise KernelError(
-                "a text relation tape requires a nominal observation family"
-            )
-        words.append(TypeApplication(constructor=family.type_constructor))
-    inputs, result = query_types(adapter, tuple(words))
+    words = tuple(word_family(item, registry) for item in adapter.words)
+    inputs, result = query_types(adapter, words)
     if definition.effect != COMPUTE.with_(arguments=(product_type(*inputs), result)):
         # a first-order module encodes every record of the contract
         inputs = tuple(first_order_type(item) for item in inputs)
@@ -1361,39 +1451,14 @@ class _Query:
         ValueError
             If the text holds a symbol outside the tape's alphabet.
         """
-        text_id, split_id, any_id = self.adapter.words[tape]
-        if not isinstance(value, RuntimeConstructor) or value.constructor not in (
-            text_id,
-            split_id,
-            any_id,
-        ):
-            raise TypeError(
-                f"received a value that is not an observation of tape {tape}"
-            )
-        if value.constructor == any_id:
-            return None
-        (text,) = value.fields
-        assert isinstance(text, str)
-        table = self.symbols[tape]
-        alphabet = self.layout.tapes[tape].alphabet.name
-        if value.constructor == split_id:
-            pieces = text.split()
-            for piece in pieces:
-                if piece not in table:
-                    raise ValueError(
-                        f"tape {tape} of {self.name!r} has a symbol outside "
-                        f"{alphabet!r}: {piece!r}"
-                    )
-            return tuple(table[piece] for piece in pieces)
-        # a parse, not the longest symbol first: over a uniquely decodable
-        # alphabet such as {a, ab, bb}, "abb" is "a bb"
-        symbols = decode(text, table)
-        if isinstance(symbols, int):
-            raise ValueError(
-                f"tape {tape} of {self.name!r} has a symbol outside "
-                f"{alphabet!r}: {text[symbols]!r} at position {symbols}"
-            )
-        return symbols
+        return decode_word(
+            value,
+            self.adapter.words[tape],
+            self.symbols[tape],
+            f"tape {tape}",
+            f"tape {tape} of {self.name!r}",
+            self.layout.tapes[tape].alphabet.name,
+        )
 
     def fields(self, record: object) -> tuple[torch.Tensor, ...]:
         """Read and check the weights record.
@@ -2592,6 +2657,7 @@ __all__ = [
     "LIMIT_SOLVE_DEFAULTS",
     "as_cascade",
     "carrier_type",
+    "decode_word",
     "query_types",
     "record_types",
     "relation_layout",
@@ -2600,4 +2666,5 @@ __all__ = [
     "validate_text_relation",
     "slot_constants",
     "weight_fields",
+    "word_family",
 ]

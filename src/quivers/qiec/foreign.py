@@ -1191,6 +1191,158 @@ class TextRelationQuery(QiecModel):
             raise ValueError("a rendering names one tape and a query names none")
 
 
+class StringGraphQuery(QiecModel):
+    """A query over the observations of a source-declared string graph.
+
+    Each connected component of the graph is one derived relation whose
+    tapes are the component's variables, joined factor by factor on the
+    one variable each factor shares with the factors before it. A
+    variable in no factor belongs to no component. The graph's
+    observations are one record over its variables, its weights the
+    union of its components' weights, and its answer combines the
+    components' answers: the components are independent, so weights
+    multiply, and counts and entropies add.
+
+    Parameters
+    ----------
+    variables : tuple[str, ...]
+        The variables, in declaration order.
+    alphabet_names : tuple[str, ...]
+        The name of each variable's alphabet.
+    alphabets : tuple[tuple[str, ...], ...]
+        The symbol names of each variable's alphabet, in arc label order.
+    words : tuple[tuple[ConstructorId, ConstructorId, ConstructorId], ...]
+        The text, split, and unobserved constructors of each variable's
+        family.
+    word_types : tuple[TypeApplication, ...]
+        The observation type of each variable.
+    observed : tuple[tuple[int, ...] | None, ...]
+        The word a declaration fixes for each variable, or None.
+    components : tuple[TextRelationQuery, ...]
+        The weight query of each component's relation; its words are the
+        constructors of the variables on its tapes.
+    placement : tuple[tuple[int, int] | None, ...]
+        The component and tape of each variable, or None for a variable in
+        no factor.
+    fields : tuple[str, ...]
+        The labels of the weights record, in canonical order.
+    owners : tuple[ParameterId, ...]
+        The original weight identity of each field.
+    operation : str
+        The query evaluated by the handler.
+    variable : int or None
+        The variable a log probability or rendering reads; None otherwise.
+    tag : str
+        The serialization discriminator.
+    """
+
+    variables: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    alphabet_names: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    alphabets: tuple[tuple[str, ...], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    words: tuple[tuple[ConstructorId, ConstructorId, ConstructorId], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    word_types: tuple[TypeApplication, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    observed: tuple[tuple[int, ...] | None, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    components: tuple[TextRelationQuery, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    placement: tuple[tuple[int, int] | None, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    fields: tuple[str, ...] = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
+    owners: tuple[ParameterId, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    operation: Literal[
+        "weight", "log_prob", "expected_counts", "best", "sample", "entropy", "text"
+    ]
+    variable: int | None = None
+    tag: Literal["string-graph-query"] = "string-graph-query"
+
+    @dx.model_validator()
+    def _validate_query(self) -> None:
+        """Check that the components cover the variables and the weights.
+
+        Raises
+        ------
+        ValueError
+            A variable, component, placement, or field is inconsistent.
+        """
+        count = len(self.variables)
+        if (
+            len(set(self.variables)) != count
+            or len(self.alphabet_names) != count
+            or len(self.alphabets) != count
+            or any(len(set(item)) != len(item) for item in self.alphabets)
+            or len(self.words) != count
+            or len(self.word_types) != count
+            or len(self.observed) != count
+            or len(self.placement) != count
+            or len({word for item in self.words for word in item}) != 3 * count
+        ):
+            raise ValueError(
+                "expected distinct variables, each with one alphabet, word family, "
+                "and placement"
+            )
+        if any(
+            word is not None
+            and any(
+                type(symbol) is not int or not 0 <= symbol < len(alphabet)
+                for symbol in word
+            )
+            for word, alphabet in zip(self.observed, self.alphabets, strict=True)
+        ):
+            raise ValueError("a fixed word has a symbol outside its alphabet")
+        if not self.components:
+            raise ValueError("a string graph query requires a component")
+        placed: dict[tuple[int, int], int] = {}
+        for index, place in enumerate(self.placement):
+            if place is None:
+                continue
+            component, tape = place
+            if not 0 <= component < len(self.components) or not 0 <= tape < len(
+                self.components[component].words
+            ):
+                raise ValueError(f"variable {self.variables[index]!r} has no tape")
+            reader = self.components[component]
+            if (
+                reader.words[tape] != self.words[index]
+                or reader.alphabets[tape] != self.alphabets[index]
+            ):
+                raise ValueError(
+                    f"tape {tape} of component {component} does not read "
+                    f"variable {self.variables[index]!r}"
+                )
+            placed[place] = index
+        if len(placed) != sum(len(item.words) for item in self.components):
+            raise ValueError("every component tape reads one variable")
+        owners: dict[str, ParameterId] = {}
+        for component in self.components:
+            if component.operation != "weight":
+                raise ValueError("a component is described by its weight query")
+            for label, owner in zip(component.fields, component.owners, strict=True):
+                if owners.setdefault(label, owner) != owner:
+                    raise ValueError(f"weight {label!r} names two weight identities")
+        if tuple(sorted(owners)) != self.fields or tuple(
+            owners[label] for label in self.fields
+        ) != (self.owners):
+            raise ValueError("the weights record is the union of the components'")
+        reads = self.operation in ("log_prob", "text")
+        if reads != (self.variable is not None) or (
+            self.variable is not None and not 0 <= self.variable < count
+        ):
+            raise ValueError(
+                "a log probability or rendering names one variable and a query none"
+            )
+
+
 type ForeignSemantics = (
     SemiringSum
     | SemiringProduct
@@ -1204,6 +1356,7 @@ type ForeignSemantics = (
     | DeductionOutcomeGrouping
     | DeductionOutcomeLaw
     | TextRelationQuery
+    | StringGraphQuery
 )
 """What a foreign handler computes."""
 
@@ -1232,4 +1385,5 @@ __all__ = [
     "SemiringProduct",
     "SemiringSum",
     "Settlement",
+    "StringGraphQuery",
 ]

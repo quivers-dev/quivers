@@ -67,6 +67,7 @@ from quivers.qiec.canonical import (
 )
 from quivers.qiec.contracts import ContractNotMet, FailurePolicy
 from quivers.qiec.effects import HandlerDef, ResumptionGrade
+from quivers.qiec._string_graph_queries import string_graph_handler
 from quivers.qiec._boolean_chart import boolean_chart_handler
 from quivers.qiec._boolean_deduction_outcomes import deduction_boolean_outcomes_handler
 from quivers.qiec._text_relation import text_relation_handler
@@ -82,6 +83,7 @@ from quivers.qiec.relation_capped_path_law import CappedRelationPathLaw
 from quivers.qiec.relation_path_law import RelationPathLaw
 from quivers.qiec.structured_sampleables import FiniteSampleable
 from quivers.qiec.foreign import (
+    StringGraphQuery,
     DeductionLinearGoal,
     DeductionBooleanChart,
     TextRelationQuery,
@@ -766,6 +768,8 @@ class CoreRuntimeProvider(QiecModel):
             )
         if isinstance(semantics, TextRelationQuery):
             return text_relation_handler(definition, semantics)
+        if isinstance(semantics, StringGraphQuery):
+            return string_graph_handler(definition, semantics)
         if isinstance(semantics, DeductionBooleanChart):
             return boolean_chart_handler(
                 definition,

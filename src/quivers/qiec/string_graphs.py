@@ -17,7 +17,9 @@ from quivers.core.relations.queries import _validate_limits
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import LOG_WEIGHT
 from quivers.qiec.contracts import ParameterId
-from quivers.qiec.relation_cascades import RelationCascadeSpec
+from quivers.core.relations.calculus import _JoinLayout
+from quivers.qiec._relation_operations import _RelationInterface
+from quivers.qiec.relation_cascades import RelationCascadeSpec, RelationCascadeStep
 from quivers.qiec.relations import (
     RationalRelationSpec,
     RelationWeightBindings,
@@ -162,6 +164,140 @@ class StringFactorGraphSpec(QiecModel):
             if common_algebra is not None and spec.algebra != common_algebra:
                 raise TypeError("string graph factors require one shared algebra")
             common_algebra = spec.algebra
+
+    def components(
+        self,
+    ) -> tuple[tuple[RationalRelationSpec | RelationCascadeSpec, tuple[str, ...]], ...]:
+        """Return each connected component as one relation over its variables.
+
+        Factors join in source order: each further factor of a component
+        joins, keeping the shared tape, on the one variable it shares with
+        the factors before it, so every variable of the component is one
+        tape of the result. A component of one factor is that factor's
+        relation. Variables in no factor belong to no component.
+
+        Returns
+        -------
+        tuple of pairs
+            Each component's relation and the variable on each of its tapes,
+            in the order of the components' first factors.
+
+        Raises
+        ------
+        ValueError
+            If a factor shares more than one variable with the factors of
+            its component before it: the graph has a cycle, which no join
+            on one tape expresses.
+        """
+        relations = dict(self.relations)
+        pending = list(range(len(self.factors)))
+        components: list[
+            tuple[RationalRelationSpec | RelationCascadeSpec, tuple[str, ...]]
+        ] = []
+        while pending:
+            first = pending.pop(0)
+            name, scope = self.factors[first]
+            if not any(set(scope) & set(self.factors[index][1]) for index in pending):
+                components.append((relations[name], scope))
+                continue
+            steps: list[RelationCascadeStep] = []
+            layouts: list[_RelationInterface] = []
+            included: dict[str, int] = {}
+
+            def include(relation: str) -> int:
+                """Add a factor's relation to the steps once.
+
+                Parameters
+                ----------
+                relation : str
+                    The relation's name.
+
+                Returns
+                -------
+                int
+                    The index of its result step.
+                """
+                if relation in included:
+                    return included[relation]
+                spec = relations[relation]
+                cascade = (
+                    RelationCascadeSpec(
+                        steps=(RelationCascadeStep(name=relation, primitive=spec),)
+                    )
+                    if isinstance(spec, RationalRelationSpec)
+                    else spec
+                )
+                positions: list[int] = []
+                for step in cascade.steps:
+                    moved = step.with_(
+                        operands=tuple(positions[item] for item in step.operands)
+                    )
+                    known = next(
+                        (
+                            index
+                            for index, item in enumerate(steps)
+                            if item.name == moved.name
+                        ),
+                        None,
+                    )
+                    if known is not None:
+                        if steps[known] != moved:
+                            raise ValueError(
+                                f"relation {moved.name!r} has two definitions"
+                            )
+                        positions.append(known)
+                        continue
+                    layouts.append(moved._interface(layouts))
+                    steps.append(moved)
+                    positions.append(len(steps) - 1)
+                included[relation] = positions[-1]
+                return positions[-1]
+
+            current = include(name)
+            variables = list(scope)
+            while True:
+                joining = next(
+                    (
+                        index
+                        for index in pending
+                        if set(self.factors[index][1]) & set(variables)
+                    ),
+                    None,
+                )
+                if joining is None:
+                    break
+                pending.remove(joining)
+                relation, factor_scope = self.factors[joining]
+                shared = [item for item in factor_scope if item in variables]
+                if len(shared) > 1:
+                    raise ValueError(
+                        f"factor {joining} ({relation}) shares "
+                        f"{', '.join(map(repr, shared))} with the factors before "
+                        "it, so the graph has a cycle; exact inference over "
+                        "joined relations requires a forest"
+                    )
+                (variable,) = shared
+                operand = include(relation)
+                left, right = variables.index(variable), factor_scope.index(variable)
+                join = RelationCascadeStep(
+                    name=f"factor {joining}",
+                    operation="join",
+                    operands=(current, operand),
+                    positions=(left, right),
+                    keep_shared=True,
+                )
+                layout = _JoinLayout.build(
+                    layouts[current], layouts[operand], left, right, keep_shared=True
+                )
+                layouts.append(join._interface(layouts))
+                steps.append(join)
+                current = len(steps) - 1
+                sources = (variables, factor_scope)
+                variables = [sources[side][tape] for side, tape in layout.visible]
+            components.append(
+                (RelationCascadeSpec(steps=tuple(steps)), tuple(variables))
+            )
+        return tuple(components)
 
     @property
     def algebra(self) -> ClaimSubject:
