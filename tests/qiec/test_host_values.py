@@ -73,6 +73,9 @@ export define pick(v : <left : Int, right : String>) : String !{} =
 
 export define pair(p : Int * String) : String !{} =
     return p[1] + string(p[0])
+
+export define unit_and(u : Unit, n : Int) : Int !{} =
+    return n
 """
 
 RECORDING = {
@@ -106,6 +109,13 @@ def test_families_strings_variants_and_products_read_from_json():
     assert _run("pick", {"left": 3}) == "3"
     assert _run("pick", {"right": "x"}) == "x"
     assert _run("pair", [4, "n"]) == "n4"
+
+
+def test_null_reads_as_unit():
+    assert int(_run("unit_and", None, 3)) == 3
+    with pytest.raises(ExecutionFailure) as error:
+        _run("unit_and", 0, 3)
+    assert "argument $u does not read as Unit: 0 is not null" in str(error.value)
 
 
 @pytest.mark.parametrize(

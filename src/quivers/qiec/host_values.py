@@ -7,6 +7,7 @@ values the reference machine holds:
 
 | Checked type | JSON form | Machine value |
 | --- | --- | --- |
+| ``Unit`` | ``null`` | ``None`` |
 | a tensor of numbers or truth values | nested arrays | left to the number domain |
 | a tensor of any other element (``String[Fin n]``, records, families) | nested arrays of the elements' forms | nested tuples |
 | a record ``{a : A, b : B}`` | an object with exactly those keys | `RuntimeRecord` |
@@ -39,6 +40,7 @@ from quivers.qiec.types import (
     TypeExpr,
     VariantType,
     STRING,
+    UNIT,
     render_static,
 )
 from quivers.qiec.canonical import tensor_shape
@@ -219,6 +221,10 @@ def typed_host_value(
     """
     if isinstance(value, _MACHINE):
         return value
+    if type_ == UNIT:
+        if value is not None:
+            raise HostValueError(path, "Unit", f"{_json(value)} is not null")
+        return None
     expected = render_static(type_)
     kind = number_kind(type_)
     if kind is not None:
