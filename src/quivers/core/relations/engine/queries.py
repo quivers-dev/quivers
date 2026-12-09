@@ -31,6 +31,25 @@ from quivers.core.relations.engine.reference import NumpyBackend
 
 _BACKEND = NumpyBackend()
 
+LATTICE_BUDGET = 1 << 24
+"""The most entries of the largest tensor a wavefront allocates.
+
+The wavefront folds the star of the non-consuming arcs into one matrix per
+combination of observed symbols, a tensor of ``symbols * Q * Q * Q``
+entries before its reduction, and closes the non-consuming arcs by a
+``Q``-pivot elimination over ``Q * Q`` matrices. A machine whose largest
+such tensor exceeds the budget is evaluated by the general plan, whose
+size follows the observation instead (a two-tape observation of a
+276-state machine over seven symbols asked for 1.2 GB in one wavefront
+allocation).
+"""
+
+
+def _lattice_size(states: int, alphabets: tuple[int, ...]) -> int:
+    """The entries of the largest tensor of a wavefront over a machine."""
+    symbols = int(np.prod(alphabets)) if alphabets else 1
+    return max(symbols, 1) * states**3
+
 
 class ObservationQuery:
     """One observation of a machine, compiled for the engine.
@@ -83,7 +102,11 @@ class ObservationQuery:
                 tuple(alphabets[t] for t in observed),
             )
             cells = int(np.prod([len(word) + 1 for word in self.words]))
-            if lattice is not None and self._fits(cells):
+            if (
+                lattice is not None
+                and self._fits(cells)
+                and _lattice_size(leaf.num_states, lattice.alphabets) <= LATTICE_BUDGET
+            ):
                 lattice.check_closure(closure)
                 self.lattice = lattice
         if self.lattice is None:
