@@ -911,12 +911,13 @@ other relation declarations. Forward references are allowed when
 their dependency graph is acyclic.
 
 A relation $R$, primitive or derived, whose result tapes all have
-enumerated alphabets of single-character symbols generates queries over
-observations. For each tape $k$ the nominal family `R.Tapek` has the
+enumerated alphabets generates queries over observations. For each tape $k$ the nominal family `R.Tapek` has the
 constructors `R.tapek(text)`, `R.tapek_split(text)`, and `R.anyk`. With
 $C$ the carrier of the algebra (`Real` for Markov, `LogWeight` for
 LogProb), $W$ the closed record with one field of type $C$ per weight
-name of the primitive relations $R$ reaches, and
+name of the primitive relations $R$ reaches (a tensor of $C$ with one
+`Fin` axis per index for an indexed weight; a numeric constant has no
+field), and
 $L = \{\mathit{states} : \mathtt{Int}, \mathit{work} : \mathtt{Int}, \mathit{closure} : \mathtt{Int}\}$,
 each query $q$ has the type
 

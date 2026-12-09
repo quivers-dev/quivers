@@ -356,13 +356,15 @@ ordinary QIEC provider boundary remains explicit for other hosts.
 
 ## Relation queries over text
 
-When every tape of a relation has an enumerated alphabet of single
-characters, the relation generates queries over text. This holds for a
+When every tape of a relation has an enumerated alphabet, the relation
+generates queries over text. This holds for a
 primitive `relation` and for every relation derived from one by
 `compose`, `join`, `intersect`, `project`, `condition`, `union`,
 `concatenate`, `closure`, `invert`, or `trim`, including recipes over
 other derived relations. The order of the enumeration fixes each
-character's numeric arc label.
+symbol's numeric arc label. A symbol may be several characters long;
+[relation declarations](relation-declarations.qvr.md) describes symbols,
+schemata, indexed weights, and relations read from tables.
 
 <!-- compile: qiec -->
 ```qvr
@@ -408,7 +410,7 @@ constructors are:
 
 | Constructor | Observation |
 | --- | --- |
-| `R.tapeK(text)` | the word spelled by `text`, one symbol per character |
+| `R.tapeK(text)` | the word whose symbol names spell `text`, refused for an alphabet that is not uniquely decodable |
 | `R.tapeK_split(text)` | the word whose symbol names `text` lists, separated by spaces |
 | `R.anyK` | no observation: every word on the tape is summed over |
 
@@ -419,7 +421,7 @@ normalization.
 
 Each relation also generates three records. `R.Weights` has one field
 per weight name, of type `Real` for a Markov relation and `LogWeight`
-for a LogProb relation; a derived relation has the fields of the
+for a LogProb relation, or a tensor of them for an indexed weight; a derived relation has the fields of the
 relations it is built from, with a shared name once. `R.Counts` has the
 same labels at type `Real`. `R.Path` holds a path's `weight`, its
 `counts`, and its word on every tape as `tape0`, `tape1`, and so on.

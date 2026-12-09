@@ -87,6 +87,10 @@ module.exports = grammar({
     [$.qiec_constructor_value, $.let_var],
     [$._theory_term, $.theory_instantiation],
     [$.object_atom, $.object_features],
+    // ``arc q -> s[x] [labels=...]``: a ``[`` after a state name opens
+    // either the state's indices or the entry's option bracket, which the
+    // next token decides
+    [$._relation_state, $.relation_state_ref],
   ],
 
 
@@ -115,7 +119,7 @@ module.exports = grammar({
 
     _composition_params: $ => bracketedList($, '(', field('params', $.identifier), ')'),
 
-    _enum_elements: $ => bracketedList($, '{', field('elements', $.identifier), '}'),
+    _enum_elements: $ => bracketedList($, '{', field('elements', choice($.identifier, $.string)), '}'),
 
     _contraction_inputs: $ => bracketedList($, '(', field('inputs', $.contraction_input), ')'),
 
@@ -672,16 +676,28 @@ module.exports = grammar({
     interpretation_clause_kind: _ => choice('rule', 'axiom'),
 
 
+    /* A primitive relation. ``states=N`` numbers the states 0..N-1;
+     * without it the body declares named states. ``from "PATH"`` reads
+     * the arcs from a table that an ``entries`` or ``arcs`` clause
+     * describes. The optional parts are hidden rules so that every
+     * declaration without them keeps its parse tree. */
     relation_decl: $ => seq(
       optional(field('docs', $.doc_comment_group)),
       'relation',
       field('name', $.identifier),
       '[', 'algebra', '=', field('algebra', $.relation_algebra),
-      ',', 'states', '=', field('states', $.integer), ']',
+      optional($._relation_state_count), ']',
+      optional($._relation_source),
       $._newline,
       $._indent,
       repeat1(choice(field('entries', $._relation_entry), $._newline)),
       $._dedent,
+    ),
+
+    _relation_state_count: $ => seq(',', 'states', '=', field('states', $.integer)),
+
+    _relation_source: $ => seq(
+      'from', field('source', $.string), optional(field('pin', $.content_pin)),
     ),
 
     relation_compose_decl: $ => seq(
@@ -751,7 +767,118 @@ module.exports = grammar({
       $.relation_tape_decl,
       $.relation_boundary_decl,
       $.relation_arc_decl,
+      $.relation_state_decl,
+      $.relation_schema,
+      $.relation_table_decl,
     ),
+
+    /* ``state q, s[x : Sigma, k : 0..3]`` declares named states and
+     * families of states indexed by symbols and integers. */
+    relation_state_decl: $ => seq(
+      'state', commaSep1(field('states', $.relation_state)), $._newline,
+    ),
+
+    relation_state: $ => seq(
+      field('name', $.identifier), optional($._relation_state_binders),
+    ),
+
+    _relation_state_binders: $ => bracketedList($, '[', field('binders', $.relation_state_binder), ']'),
+
+    relation_state_binder: $ => seq(
+      field('name', $.identifier), ':', field('domain', $._relation_domain),
+    ),
+
+    _relation_domain: $ => choice($.identifier, $.relation_range),
+
+    relation_range: $ => seq(field('low', $.integer), '..', field('high', $.integer)),
+
+    /* ``for x in A, y in B when GUARD`` repeats its indented entries for
+     * every binding the guard accepts, the first binder varying slowest. */
+    relation_schema: $ => seq(
+      'for', commaSep1(field('binders', $.relation_schema_binder)),
+      optional(seq('when', field('guard', $._relation_guard))),
+      $._newline,
+      $._indent,
+      repeat1(choice(field('entries', $._relation_schema_entry), $._newline)),
+      $._dedent,
+    ),
+
+    _relation_schema_entry: $ => choice(
+      $.relation_boundary_decl,
+      $.relation_arc_decl,
+      $.relation_schema,
+    ),
+
+    relation_schema_binder: $ => seq(
+      field('name', $.identifier), 'in', field('domain', $._relation_domain),
+    ),
+
+    _relation_guard: $ => choice(
+      $.relation_guard_or,
+      $.relation_guard_and,
+      $.relation_guard_not,
+      $.relation_guard_compare,
+      $.relation_guard_member,
+      $.relation_guard_group,
+    ),
+
+    relation_guard_or: $ => prec.left(1, seq(
+      field('left', $._relation_guard), '||', field('right', $._relation_guard),
+    )),
+
+    relation_guard_and: $ => prec.left(2, seq(
+      field('left', $._relation_guard), '&&', field('right', $._relation_guard),
+    )),
+
+    relation_guard_not: $ => prec(3, seq('not', field('operand', $._relation_guard))),
+
+    relation_guard_compare: $ => seq(
+      field('left', $._relation_term),
+      field('operator', $.relation_compare_operator),
+      field('right', $._relation_term),
+    ),
+
+    relation_compare_operator: _ => choice('==', '!=', '<', '<=', '>', '>='),
+
+    relation_guard_member: $ => seq(
+      field('element', $._relation_term), 'in', field('set', $.identifier),
+    ),
+
+    relation_guard_group: $ => seq('(', field('guard', $._relation_guard), ')'),
+
+    /* A symbol, a schema variable, an integer, or a variable plus or
+     * minus an integer, in a guard or an index. */
+    _relation_term: $ => choice(
+      $.identifier, $.string, $.integer, $.relation_offset,
+    ),
+
+    relation_offset: $ => seq(
+      field('base', $.identifier),
+      field('operator', $.relation_offset_operator),
+      field('offset', $.integer),
+    ),
+
+    relation_offset_operator: _ => choice('+', '-'),
+
+    relation_state_ref: $ => seq(field('name', $.identifier), $._relation_indices),
+
+    _relation_indices: $ => bracketedList($, '[', field('indices', $._relation_term), ']'),
+
+    relation_indexed_weight: $ => seq(field('name', $.identifier), $._relation_indices),
+
+    _relation_state: $ => choice($.integer, $.identifier, $.relation_state_ref),
+
+    _relation_weight: $ => choice($.identifier, $.relation_indexed_weight, $.signed_number),
+
+    /* ``entries [...]`` reads one accepting path per row of the file;
+     * ``arcs [...]`` reads one arc per row. */
+    relation_table_decl: $ => seq(
+      field('form', $.relation_table_form),
+      field('options', $.option_block),
+      $._newline,
+    ),
+
+    relation_table_form: _ => choice('entries', 'arcs'),
 
     relation_tape_decl: $ => seq(
       field('direction', $.relation_tape_direction),
@@ -763,23 +890,23 @@ module.exports = grammar({
 
     relation_boundary_decl: $ => seq(
       field('boundary', $.relation_boundary_kind),
-      field('state', $.integer),
-      '[', 'weight', '=', field('weight', $.identifier), ']',
+      field('state', $._relation_state),
+      '[', 'weight', '=', field('weight', $._relation_weight), ']',
       $._newline,
     ),
 
     relation_boundary_kind: _ => choice('initial', 'final'),
 
     relation_arc_decl: $ => seq(
-      'arc', field('source', $.integer), '->', field('target', $.integer),
+      'arc', field('source', $._relation_state), '->', field('target', $._relation_state),
       '[', 'labels', '=',
       $._relation_labels,
-      ',', 'weight', '=', field('weight', $.identifier),
+      ',', 'weight', '=', field('weight', $._relation_weight),
       ']',
       $._newline,
     ),
 
-    relation_label: $ => choice($.integer, 'eps'),
+    relation_label: $ => choice($.integer, 'eps', $.identifier, $.string),
 
     relation_score_operation: _ => choice(
       'pair_weight', 'conditional_log_prob', 'path_entropy', 'expected_path_cost',
@@ -3780,6 +3907,7 @@ module.exports = grammar({
     /* Numeric option values are signed, mirroring draw arguments. */
     _option_value: $ => choice(
       $.option_list,
+      $.option_tuple,
       $.option_call,
       $.identifier,
       $.signed_number,
@@ -3794,6 +3922,12 @@ module.exports = grammar({
       )))),
       ')',
     )),
+
+    option_tuple: $ => seq(
+      '(',
+      commaSep1(field('item', choice($.identifier, $.string, $.signed_number))),
+      ')',
+    ),
 
     option_list: $ => seq(
       '[',

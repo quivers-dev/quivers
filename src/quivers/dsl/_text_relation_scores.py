@@ -11,19 +11,27 @@ handler around one request.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from quivers.dsl._relation_specs import TEXT_RELATION_QUERIES, text_relations
+from quivers.dsl._relation_expansion import WeightField
+from quivers.dsl._relation_specs import (
+    TEXT_RELATION_QUERIES,
+    TextRelation,
+    text_relations,
+)
 from quivers.dsl.program_elaboration import RANDOM_INSTANCE
+from quivers.qiec._symbol_codes import ambiguous_spelling, render_spelling
 from quivers.qiec._text_relation import (
     LIMITS_TYPE,
+    carrier_type,
     query_types,
     record_types,
     relation_layout,
     weight_fields,
 )
 from quivers.qiec.builtins import COMPUTE_APPLY, COMPUTE_EFFECT
-from quivers.qiec.canonical import sampleable_type, site_type
+from quivers.qiec.canonical import sampleable_type, site_type, tensor_type
 from quivers.qiec.checking import ComputationSignature
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import (
@@ -39,29 +47,39 @@ from quivers.qiec.effects import (
 )
 from quivers.qiec.foreign import TextRelationQuery
 from quivers.qiec.identifiers import ComputationId, ConstructorId, FamilyId, HandlerId
-from quivers.qiec.kinds import DATA_ROW, TypeBinder
+from quivers.qiec.kinds import DATA_ROW, NAT, TypeBinder
 from quivers.qiec.module import NamedComputation, NamedEffectInstance
 from quivers.qiec.names import member_name
 from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.rows import RowContainment
 from quivers.qiec.terms import (
     Bind,
+    Call,
     Computation,
     DistributionValue,
+    FieldProjection,
+    Gather,
     Handle,
     LiteralValue,
     Local,
     Perform,
+    RecordFieldValue,
     RecordRestriction,
+    RecordValue,
+    Return,
     SiteValue,
+    TensorValue,
     TupleValue,
     Value,
     Var,
 )
 from quivers.qiec.types import (
+    INT,
     REAL,
     STRING,
+    IndexLiteral,
     RecordType,
+    RowField,
     TypeApplication,
     TypeExpr,
     TypeRow,
@@ -76,7 +94,7 @@ if TYPE_CHECKING:
 _ROW = "r"
 
 
-def _relations(elaborator: _Elaborator) -> dict[str, tuple]:
+def _relations(elaborator: _Elaborator) -> dict[str, TextRelation]:
     """Read the module's text relations once per elaboration.
 
     Parameters
@@ -87,7 +105,8 @@ def _relations(elaborator: _Elaborator) -> dict[str, tuple]:
     Returns
     -------
     dict
-        Each text relation's declaration, specification, and alphabets.
+        Each text relation with its specification, alphabets, and weights
+        layout.
     """
     cached = getattr(elaborator, "_text_relations", None)
     if cached is None:
@@ -109,7 +128,12 @@ def declare_text_relation_words(elaborator: _Elaborator) -> None:
     if relations:
         # `R.sample` draws its seed on the module's canonical Random instance
         elaborator._program_instance(RANDOM_INSTANCE, "Random")
-    for name, (declaration, spec, alphabets) in relations.items():
+    for name, relation in relations.items():
+        declaration, spec, alphabets = (
+            relation.declaration,
+            relation.spec,
+            relation.alphabets,
+        )
         families: list[TypeExpr] = []
         for index in range(len(alphabets)):
             family_name = member_name(name, f"Tape{index}")
@@ -158,12 +182,22 @@ def declare_text_relation_words(elaborator: _Elaborator) -> None:
             )
             elaborator.families[family_name] = family
             elaborator.registry.register_family(family)
+            collision = ambiguous_spelling(alphabets[index])
+            if collision is not None:
+                first, second = collision
+                alphabet = relation_layout(spec).tapes[index].alphabet.name
+                elaborator.refused_constructors[constructors[0].id] = (
+                    f"{constructor_names[0]} reads text over {alphabet!r}, whose "
+                    f"symbols are not uniquely decodable: {''.join(first)!r} reads "
+                    f"as {render_spelling(first)} and as {render_spelling(second)}; "
+                    f"write the word's symbols with {constructor_names[1]}"
+                )
             for constructor in constructors:
                 elaborator.constructors[constructor.name] = constructor
                 elaborator.registry.register_constructor(constructor)
             families.append(TypeApplication(constructor=family.type_constructor))
         adapter = _adapter(elaborator, name, spec, alphabets, "weight")
-        weights, counts, path = record_types(adapter, tuple(families))
+        weights, counts, path = _user_records(relation, adapter, tuple(families))
         for member, record in (
             ("Weights", weights),
             ("Counts", counts),
@@ -232,6 +266,308 @@ def _adapter(
     )
 
 
+def _field_type(field: WeightField, scalar: TypeExpr) -> TypeExpr:
+    """The record type of one weights field: a scalar or a tensor over its axes."""
+    if not field.axes:
+        return scalar
+    return tensor_type(
+        scalar, tuple(IndexLiteral(value=size, sort=NAT) for size in field.shape)
+    )
+
+
+def _user_records(
+    relation: TextRelation,
+    adapter: TextRelationQuery,
+    families: tuple[TypeExpr, ...],
+) -> tuple[RecordType, RecordType, RecordType]:
+    """Return the weights, counts, and path records a user reads and writes.
+
+    A relation whose slots are its scalar weights has the records of its
+    slots. Otherwise a field holds a scalar or, for an indexed weight, a
+    tensor over the weight's axes, and constants have no field.
+
+    Parameters
+    ----------
+    relation : TextRelation
+        The relation and its weights layout.
+    adapter : TextRelationQuery
+        The descriptor of its slots.
+    families : tuple of TypeExpr
+        The observation family of each tape.
+
+    Returns
+    -------
+    tuple of RecordType
+        The weights, counts, and path records.
+    """
+    slots = record_types(adapter, families)
+    if relation.flat:
+        return slots
+    carrier = carrier_type(relation.spec)
+    names = sorted(relation.fields)
+    weights = RecordType(
+        row=TypeRow(
+            fields=tuple(
+                RowField(label=name, type=_field_type(relation.fields[name], carrier))
+                for name in names
+            )
+        )
+    )
+    counts = RecordType(
+        row=TypeRow(
+            fields=tuple(
+                RowField(label=name, type=_field_type(relation.fields[name], REAL))
+                for name in names
+            )
+        )
+    )
+    path = RecordType(
+        row=TypeRow(
+            fields=(
+                RowField(label="weight", type=carrier),
+                RowField(label="counts", type=counts),
+                *(
+                    RowField(label=f"tape{index}", type=word)
+                    for index, word in enumerate(families)
+                ),
+            )
+        )
+    )
+    return weights, counts, path
+
+
+def _slot_record(
+    relation: TextRelation,
+    weights: Value,
+    slots: TypeExpr,
+    constant: Callable[[float, str], Value],
+) -> Value:
+    """Read the request's slot record from the user's weights record.
+
+    Parameters
+    ----------
+    relation : TextRelation
+        The relation and its weights layout.
+    weights : Value
+        The user's weights record, cut down to its fields.
+    slots : TypeExpr
+        The slot record's type.
+    constant : callable
+        Builds the value of a constant slot from its value and name.
+
+    Returns
+    -------
+    Value
+        One field per slot: the scalar field, the entry of an indexed field,
+        or the constant.
+    """
+    carrier = carrier_type(relation.spec)
+    assert isinstance(slots, RecordType)
+    entries: list[RecordFieldValue] = []
+    for row_field in slots.row.fields:
+        slot = relation.slots[row_field.label]
+        value: Value
+        if slot.constant is not None:
+            value = constant(slot.constant, row_field.label)
+        else:
+            assert slot.field is not None
+            field = relation.fields[slot.field]
+            value = FieldProjection(
+                record=weights,
+                label=slot.field,
+                result_type=_field_type(field, carrier),
+            )
+            for depth, index in enumerate(slot.position):
+                rest = WeightField(slot.field, field.axes[depth + 1 :])
+                value = Gather(
+                    value=value,
+                    index=LiteralValue(value=index, type=INT),
+                    result_type=_field_type(rest, carrier),
+                )
+        entries.append(RecordFieldValue(label=row_field.label, value=value))
+    return RecordValue(fields=tuple(entries), result_type=slots)
+
+
+def _user_counts(relation: TextRelation, counts: Value, result: RecordType) -> Value:
+    """Rebuild the user's counts record from the slots' counts.
+
+    Parameters
+    ----------
+    relation : TextRelation
+        The relation and its weights layout.
+    counts : Value
+        The slots' counts record.
+    result : RecordType
+        The user's counts record type.
+
+    Returns
+    -------
+    Value
+        A scalar per scalar field and a tensor per indexed field, whose
+        entries no arc uses count zero.
+    """
+    by_entry: dict[tuple[str, tuple[int, ...]], str] = {
+        (slot.field, slot.position): name
+        for name, slot in relation.slots.items()
+        if slot.field is not None
+    }
+
+    def entry(name: str, prefix: tuple[int, ...], shape: tuple[int, ...]) -> Value:
+        if not shape:
+            slot = by_entry.get((name, prefix))
+            if slot is None:
+                return LiteralValue(value=0.0, type=REAL)
+            return FieldProjection(record=counts, label=slot, result_type=REAL)
+        return TensorValue(
+            items=tuple(
+                entry(name, (*prefix, index), shape[1:]) for index in range(shape[0])
+            ),
+            result_type=tensor_type(
+                REAL, tuple(IndexLiteral(value=size, sort=NAT) for size in shape)
+            ),
+        )
+
+    return RecordValue(
+        fields=tuple(
+            RecordFieldValue(
+                label=row_field.label,
+                value=entry(
+                    row_field.label, (), relation.fields[row_field.label].shape
+                ),
+            )
+            for row_field in result.row.fields
+        ),
+        result_type=result,
+    )
+
+
+def _user_result(
+    relation: TextRelation,
+    operation: str,
+    answer: Value,
+    result: TypeExpr,
+    user_result: TypeExpr,
+) -> Value:
+    """Convert a request's result over slots into the user's records.
+
+    Parameters
+    ----------
+    relation : TextRelation
+        The relation and its weights layout.
+    operation : str
+        The query: ``expected_counts``, ``best``, or ``sample``.
+    answer : Value
+        The request's result.
+    result : TypeExpr
+        Its type.
+    user_result : TypeExpr
+        The user's result type.
+
+    Returns
+    -------
+    Value
+        The counts record, or the path record with its counts converted.
+    """
+    assert isinstance(user_result, RecordType) and isinstance(result, RecordType)
+    if operation == "expected_counts":
+        return _user_counts(relation, answer, user_result)
+    slot_types = {row_field.label: row_field.type for row_field in result.row.fields}
+    user_types = {
+        row_field.label: row_field.type for row_field in user_result.row.fields
+    }
+    counts = FieldProjection(
+        record=answer, label="counts", result_type=slot_types["counts"]
+    )
+    user_counts = user_types["counts"]
+    assert isinstance(user_counts, RecordType)
+    return RecordValue(
+        fields=tuple(
+            RecordFieldValue(
+                label=label,
+                value=(
+                    _user_counts(relation, counts, user_counts)
+                    if label == "counts"
+                    else FieldProjection(
+                        record=answer, label=label, result_type=slot_types[label]
+                    )
+                ),
+            )
+            for label in user_types
+        ),
+        result_type=user_result,
+    )
+
+
+def _slots_helper(
+    elaborator: _Elaborator,
+    name: str,
+    relation: TextRelation,
+    families: tuple[TypeExpr, ...],
+) -> tuple[ComputationSignature, NamedComputation]:
+    """Declare the computation that reads a relation's slots from its weights.
+
+    Every query of a relation with indexed or constant weights calls it,
+    so the slot record, one field per entry and per constant, is written
+    once per relation.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    name : str
+        The relation.
+    relation : TextRelation
+        The relation and its weights layout.
+    families : tuple of TypeExpr
+        The observation family of each tape.
+
+    Returns
+    -------
+    tuple
+        The computation's signature and its checked body.
+    """
+    source = elaborator.source
+    declaration = relation.declaration
+    adapter = _adapter(elaborator, name, relation.spec, relation.alphabets, "weight")
+    slot_weights = query_types(adapter, families)[0][len(families)]
+    user_weights = _user_records(relation, adapter, families)[0]
+    computation_name = member_name(name, "__slots")
+    path = ("text_relation_queries", name, "__slots")
+    if computation_name in elaborator.computation_signatures:
+        elaborator._fail(
+            declaration,
+            f"duplicate computation {computation_name!r}",
+            code="qiec-relation-declaration",
+        )
+    signature = ComputationSignature(
+        id=ComputationId.derive(source.module_name, "computation", computation_name),
+        name=computation_name,
+        telescope=(),
+        parameters=(user_weights,),
+        result=slot_weights,
+        effects=EMPTY_ROW,
+    )
+    elaborator.registry.register_computation(signature)
+    elaborator.computation_signatures[computation_name] = signature
+    carrier = carrier_type(relation.spec)
+
+    def constant(value: float, label: str) -> Value:
+        literal = LiteralValue(value=value, type=REAL)
+        if carrier == REAL:
+            return literal
+        return elaborator._primitive(
+            "as_weight", (literal,), declaration, (*path, "constant", label)
+        )
+
+    weights = Local(name="weights", type=user_weights)
+    body = Return(
+        value=_slot_record(relation, Var(local=weights), slot_weights, constant)
+    )
+    return signature, elaborator._checked_computation(
+        signature, (weights,), body, declaration, path
+    )
+
+
 def _uniform_seed(
     elaborator: _Elaborator,
     declaration: object,
@@ -296,6 +632,8 @@ def _query(
     declaration: object,
     adapter: TextRelationQuery,
     families: tuple[TypeExpr, ...],
+    relation: TextRelation,
+    slots_helper: ComputationSignature | None = None,
 ) -> NamedComputation:
     """Declare and check one generated computation.
 
@@ -311,6 +649,11 @@ def _query(
         The foreign descriptor of the computation.
     families : tuple of TypeExpr
         The observation family of each tape.
+    relation : TextRelation
+        The relation's weights layout.
+    slots_helper : ComputationSignature or None
+        The computation that reads the slot record from the user's weights,
+        for a relation whose slots are not its fields.
 
     Returns
     -------
@@ -328,6 +671,16 @@ def _query(
             code="qiec-relation-declaration",
         )
     inputs, result = query_types(adapter, families)
+    # the request carries one scalar per weight slot; a relation with
+    # indexed or constant weights reads its slots from the user's record
+    # and rebuilds its counts from the slots' counts
+    layout = None if relation.flat or adapter.tape is not None else relation
+    user_weights, user_counts, user_path = _user_records(relation, adapter, families)
+    user_result = {
+        "expected_counts": user_counts,
+        "best": user_path,
+        "sample": user_path,
+    }.get(operation, result)
     path = ("text_relation_queries", name, member)
     effect = COMPUTE_EFFECT.apply((product_type(*inputs), result))
     instance = NamedEffectInstance(
@@ -368,7 +721,7 @@ def _query(
     if adapter.tape is None:
         # any record with at least the weights fields is accepted and cut
         # down to exactly the weights record before the request
-        weights = inputs[len(families)]
+        weights = inputs[len(families)] if layout is None else user_weights
         assert isinstance(weights, RecordType)
         row = TypeVariable(name=_ROW, kind=DATA_ROW)
         telescope = (TypeBinder(name=_ROW, kind=DATA_ROW),)
@@ -397,12 +750,17 @@ def _query(
         )
         seed = (Local(name="seed", type=REAL), request)
         arguments.append(Var(local=seed[0]))
+    slots: Local | None = None
+    if layout is not None:
+        assert slots_helper is not None
+        slots = Local(name="slots", type=inputs[len(families)])
+        arguments[len(families)] = Var(local=slots)
     signature = ComputationSignature(
         id=ComputationId.derive(source.module_name, "computation", computation_name),
         name=computation_name,
         telescope=telescope,
         parameters=tuple(local.type for local in parameters),
-        result=result,
+        result=user_result,
         effects=effects,
         predicates=predicates,
     )
@@ -424,6 +782,37 @@ def _query(
         handler=handler.id,
         computation=Perform(request=apply),
     )
+    if layout is not None and user_result is not result:
+        answer = Local(name="answer", type=result)
+        body = Bind(
+            binder=answer,
+            first=body,
+            then=Return(
+                value=_user_result(
+                    layout, operation, Var(local=answer), result, user_result
+                )
+            ),
+        )
+    if slots is not None:
+        assert slots_helper is not None
+        body = Bind(
+            binder=slots,
+            first=Call(
+                callee=slots_helper.id,
+                name=slots_helper.name,
+                static_arguments=(),
+                arguments=(
+                    RecordRestriction(
+                        record=Var(local=parameters[len(families)]),
+                        result_type=user_weights,
+                    ),
+                ),
+                result_type=slots_helper.result,
+                effects=EMPTY_ROW,
+                origin=elaborator._origin(declaration, (*path, "slots"), "call"),
+            ),
+            then=body,
+        )
     if seed is not None:
         body = Bind(binder=seed[0], first=Perform(request=seed[1]), then=body)
     return elaborator._checked_computation(
@@ -459,7 +848,12 @@ def declare_text_relation_queries(
     if COMPUTE_EFFECT.ref.id not in elaborator.registry.effects:
         elaborator.registry.register_effect(COMPUTE_EFFECT)
     bodies: list[NamedComputation] = []
-    for name, (declaration, spec, alphabets) in relations.items():
+    for name, relation in relations.items():
+        declaration, spec, alphabets = (
+            relation.declaration,
+            relation.spec,
+            relation.alphabets,
+        )
         families = tuple(
             TypeApplication(
                 constructor=elaborator.families[
@@ -469,9 +863,17 @@ def declare_text_relation_queries(
             for index in range(len(alphabets))
         )
         layout = relation_layout(spec)
+        helper = None
+        if not relation.flat:
+            helper, body = _slots_helper(elaborator, name, relation, families)
+            bodies.append(body)
         for index in range(len(alphabets)):
             adapter = _adapter(elaborator, name, spec, alphabets, "text", index)
-            bodies.append(_query(elaborator, name, declaration, adapter, families))
+            bodies.append(
+                _query(
+                    elaborator, name, declaration, adapter, families, relation, helper
+                )
+            )
         for operation in TEXT_RELATION_QUERIES:
             if operation == "log_prob" and layout.input_tapes == len(layout.tapes):
                 continue
@@ -480,5 +882,9 @@ def declare_text_relation_queries(
             ):
                 continue
             adapter = _adapter(elaborator, name, spec, alphabets, operation)
-            bodies.append(_query(elaborator, name, declaration, adapter, families))
+            bodies.append(
+                _query(
+                    elaborator, name, declaration, adapter, families, relation, helper
+                )
+            )
     return tuple(bodies)

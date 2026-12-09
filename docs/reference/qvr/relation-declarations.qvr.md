@@ -1,0 +1,119 @@
+# Relation declarations
+
+A primitive `relation` lists its tapes, its states, its initial and final weights, and its arcs.
+Its states can be numbered (`states=N` in the header, as in
+[authored relation topologies](generated-computations.md#authored-relation-topologies)) or named,
+its labels can be symbol names, and a schema can write a family of arcs once. A relation can also
+read its arcs from a table. Every form expands, before the relation is checked, into the arcs a
+declaration listing them one by one would give, so every
+[query over text](generated-computations.md#relation-queries-over-text) applies to it unchanged.
+
+## Symbols, states, and schemata
+
+An enumerated object lists symbols, and a symbol that is not a name is quoted: `"tʃ"`, `"á"`. A
+symbol of a relation's alphabet is nonempty and has no whitespace. A label is a symbol name, a
+quoted symbol, an integer (the symbol's position in its alphabet), or `eps`.
+
+`state q, s[x : Sigma]` names states: `q` is one state, and `s` is a family with one state per
+symbol of `Sigma`; an index also ranges over integers, as in `c[k : 0..3]` (the half-open range
+0, 1, 2). States are numbered in declaration order, a family's members with the first index
+varying slowest.
+
+`for x in A, y in B when GUARD` repeats the entries indented under it for every binding of its
+variables that the guard accepts. The first variable varies slowest, an enumerated object's
+symbols come in their declared order, and a range ascends. A guard compares symbols with `==` and
+`!=`, integers also with `<`, `<=`, `>`, and `>=`, tests membership of a symbol in an enumerated
+object with `in`, and combines tests with `not`, `&&`, and `||`. Inside a schema a bare name in a
+label is the schema's variable; a quoted symbol is always a symbol. The arcs of a relation, in
+the order `R.expected_arc_counts` reports, are its arcs in source order with every schema
+unrolled in place.
+
+## Weights
+
+A weight is a name, an indexed name, or a number. A name is a field of `R.Weights`. An indexed
+name `w[x, y]` whose indices are schema variables is one field holding a tensor with one axis per
+index, `Fin n` for an alphabet of `n` symbols (entries in the alphabet's order) or for a range of
+`n` integers; an entry that no arc uses is ignored and its count is zero. A number is a constant
+in the relation's algebra, a probability for Markov and a log weight for LogProb, with no field.
+A weight name has one layout in a module: a scalar, or one list of axes.
+
+```qvr
+import std.strings as S
+
+object Sigma : {a, i, "tʃ"}
+object Vowels : {a, i}
+
+#! A one-state edit channel whose deletions of vowels share one weight.
+relation channel [algebra=markov]
+    input Sigma
+    output Sigma
+    state q
+    initial q [weight=1.0]
+    for x in Sigma
+        arc q -> q [labels=(x, x), weight=copy[x]]
+    for x in Sigma when x in Vowels
+        arc q -> q [labels=(x, eps), weight=drop_vowel]
+    for x in Sigma, y in Sigma when x != y
+        arc q -> q [labels=(x, y), weight=substitute[x, y]]
+    final q [weight=stop]
+
+export define heard(said : String, written : String) : Real !{} =
+    let lim <- S.limits()
+    let w = {copy = [0.6, 0.6, 0.5], drop_vowel = 0.1, substitute = [[0.0, 0.1, 0.1], [0.1, 0.0, 0.1], [0.1, 0.1, 0.0]], stop = 0.5}
+    channel.weight(channel.tape0(said), channel.tape1(written), w, lim)
+
+export define copies(said : String) : Real[Fin 3] !{} =
+    let lim <- S.limits()
+    let w = {copy = [0.6, 0.6, 0.5], drop_vowel = 0.1, substitute = [[0.0, 0.1, 0.1], [0.1, 0.0, 0.1], [0.1, 0.1, 0.0]], stop = 0.5}
+    let counts <- channel.expected_counts(channel.tape0(said), channel.tape1(said), w, lim)
+    return counts.copy
+```
+
+`R.tapeK(text)` reads text as the one sequence of symbol names that spells it. An alphabet in which
+some text spells two sequences (such as `{a, b, ab}`) is not uniquely decodable, and its
+`R.tapeK` is refused where it is applied, naming the two readings; `R.tapeK_split` reads symbol
+names separated by spaces over any alphabet.
+
+```qvr example
+expect heard("atʃ", "atʃ") == 0.6 * 0.5 * 0.5 within 1e-12
+expect heard("atʃ", "itʃ") == 0.1 * 0.5 * 0.5 within 1e-12
+expect copies("atʃ") == [1.0, 0.0, 1.0] within 1e-12
+```
+
+## Relations read from tables
+
+`relation R [algebra=A] from "PATH"` reads a tab-separated (`.tsv`) or comma-separated (`.csv`)
+file with a header row, relative to the module's file. A content pin `@blake3:HEX` after the path
+refuses a file whose content changed, and the content enters the relation's identity whether or
+not it is pinned; `qvr experiment run --locked` refuses an unpinned table. The body names the
+tapes and one clause:
+
+| Clause | Reads |
+| --- | --- |
+| `entries [words=(c0, c1), weight=c, normalize=true, reading=split]` | one accepting path per row: arc `i` carries symbol `i` of each tape's word (`eps` past its end), rows share their longest common prefix, and the row's weight is the final weight of its last state |
+| `arcs [source=c, target=c, labels=(c0, c1), weight=c, initial=s, final=s]` | one arc per row between states named by their cells; an empty label cell is `eps`, a row with an empty target is a final weight of its source, and `initial` and `final` name states of weight one |
+
+`weight=c` reads constants; `weight=name(c)` reads weight names, each a field of `R.Weights`;
+without `weight` every row weighs one. `normalize=true` divides the constants by their sum (or
+subtracts their log-sum-exp for LogProb). `reading=split` (symbols separated by spaces) or
+`reading=text` reads every word column, or `reading=(split, text)` one per tape. A row is refused
+with its number and column when a symbol is outside the alphabet, a number does not read, or it
+repeats an entry; an `arcs` table is refused when a state is unreachable or cannot reach a final
+state.
+
+```qvr
+relation pieces [algebra=markov] from "data/pieces.tsv" @blake3:bffec04cf0231f584c1d301f51a8b9739b93bfb8a30ac930ba61a047eba8757e
+    output Sigma
+    entries [words=(piece), weight=count, normalize=true]
+
+relation phrases = closure(pieces)
+
+export define phrase(text : String) : Real !{} =
+    let lim <- S.limits()
+    phrases.weight(phrases.tape0(text), {}, lim)
+```
+
+```qvr example
+expect phrase("tʃ") == 1.0 / 8.0 within 1e-12
+expect phrase("aiia") == 3.0 / 8.0 * 4.0 / 8.0 within 1e-12
+```

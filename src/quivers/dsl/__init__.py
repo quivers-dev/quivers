@@ -464,6 +464,7 @@ def loads(
     data: dict | None = None,
     modules: Mapping[str, str] | None = None,
     roots: tuple[str | Path, ...] = (),
+    file_path: str | Path | None = None,
 ) -> Program:
     """Compile .qvr source text into a trainable Program.
 
@@ -484,6 +485,10 @@ def loads(
         Module sources by dotted module path, for imports.
     roots : tuple[str | Path, ...]
         Directories imported module paths are relative to.
+    file_path : str, Path, or None
+        The file the source was read from, which the module's relative
+        file references (the table of a table-backed relation) are read
+        against, and which diagnostics name; None for text with no file.
 
     Returns
     -------
@@ -505,7 +510,12 @@ def loads(
         loader=MappingLoader(modules) if modules else None,
         roots=roots,
     )
-    return _compile_flat(flat, module_name="source", file_path="<source>", data=data)
+    return _compile_flat(
+        flat,
+        module_name="source",
+        file_path="<source>" if file_path is None else str(file_path),
+        data=data,
+    )
 
 
 def load(

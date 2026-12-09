@@ -115,6 +115,13 @@ class OptionList(OptionValue):
     kind: Literal["option_list"] = "option_list"
 
 
+class OptionTuple(OptionValue):
+    """A key bound to a parenthesized tuple, such as ``words=(spelling, sound)``."""
+
+    items: tuple[OptionValue, ...] = ()
+    kind: Literal["option_tuple"] = "option_tuple"
+
+
 class OptionCall(OptionValue):
     """A key bound to a function-call value (e.g. ``via=product(a, b)``)."""
 
@@ -147,5 +154,6 @@ __all__ = [
     "OptionName",
     "OptionNumber",
     "OptionString",
+    "OptionTuple",
     "OptionValue",
 ]

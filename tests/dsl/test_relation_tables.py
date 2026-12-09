@@ -1,0 +1,397 @@
+"""Relations whose arcs are read from a table: entries, arcs, weights, and pins.
+
+A table-backed relation expands to the relation a hand-written
+declaration with the same arcs gives: the tests compare the two
+specification for specification and through the generated queries,
+read a vocabulary of a few thousand entries, check every refusal names
+the file, the row, and the value, and run the command line on files.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from pathlib import Path
+
+import pytest
+
+from quivers.cli import main
+from quivers.dsl import loads, parse
+from quivers.dsl._relation_specs import authored_relation_specs
+from quivers.dsl.qiec_tooling import qiec_binding_map
+from quivers.qiec.content_hash import content_digest
+from quivers.qiec.entries import invoke_entry
+
+_OBJECTS = """import std.strings as S
+
+object Phones : {p, a, t, "tʃ"}
+object Letters : {p, a, t, c, h}
+"""
+
+_LIMITS = "{states = 100000, work = 10000000, closure = 0}"
+
+
+def _write(directory: Path, name: str, text: str) -> Path:
+    path = directory / name
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _specs(source: str):
+    return authored_relation_specs(parse(source), "source", "<source>")
+
+
+def test_entries_expand_to_a_hand_written_trie(tmp_path):
+    table = _write(
+        tmp_path,
+        "lexicon.tsv",
+        "phones\tspelling\tlog_prob\n"
+        "p a t\tpat\t-1.0\n"
+        "p a\tpa\t-2.0\n"
+        "tʃ a p\tchap\t-1.5\n",
+    )
+    source = (
+        _OBJECTS + f'\nrelation lexicon [algebra=logprob] from "{table}"\n'
+        "    input Phones\n"
+        "    output Letters\n"
+        "    entries [words=(phones, spelling), weight=log_prob, reading=(split, text)]\n"
+        "\nrelation hand [algebra=logprob, states=8]\n"
+        "    input Phones\n"
+        "    output Letters\n"
+        "    initial 0 [weight=0.0]\n"
+        "    arc 0 -> 1 [labels=(0, 0), weight=0.0]\n"
+        "    arc 1 -> 2 [labels=(1, 1), weight=0.0]\n"
+        "    arc 2 -> 3 [labels=(2, 2), weight=0.0]\n"
+        "    arc 0 -> 4 [labels=(3, 3), weight=0.0]\n"
+        "    arc 4 -> 5 [labels=(1, 4), weight=0.0]\n"
+        "    arc 5 -> 6 [labels=(0, 1), weight=0.0]\n"
+        "    arc 6 -> 7 [labels=(eps, 0), weight=0.0]\n"
+        "    final 3 [weight=-1.0]\n"
+        "    final 2 [weight=-2.0]\n"
+        "    final 7 [weight=-1.5]\n"
+    )
+    specs = _specs(source)
+    lexicon, hand = specs["lexicon"], specs["hand"]
+    for name in ("tapes", "n_states", "arcs", "initial", "final", "weight_names"):
+        assert getattr(lexicon, name) == getattr(hand, name), name
+    assert lexicon.weight_parameters == hand.weight_parameters
+    module = loads(
+        source
+        + "\nexport define both(x : String, y : String) : LogWeight * LogWeight !{} =\n"
+        f"    let a <- lexicon.weight(lexicon.tape0_split(x), lexicon.tape1(y), {{}}, {_LIMITS})\n"
+        f"    let b <- hand.weight(hand.tape0_split(x), hand.tape1(y), {{}}, {_LIMITS})\n"
+        "    return (a, b)\n"
+    ).qiec
+    for words, expected in ((("p a", "pa"), -2.0), (("tʃ a p", "chap"), -1.5)):
+        left, right = invoke_entry(module, "both", words).value
+        assert float(left) == float(right) == expected
+
+
+def test_weight_names_from_a_column_are_fields_of_the_weights_record(tmp_path):
+    table = _write(
+        tmp_path,
+        "vocab.csv",
+        "piece,kind\np a,common\nt,rare\na t,common\n",
+    )
+    module = loads(
+        _OBJECTS + f'\nrelation tokens [algebra=markov] from "{table}"\n'
+        "    output Phones\n"
+        "    entries [words=(piece), weight=name(kind)]\n"
+        "\nexport define score(text : String, common : Real, rare : Real) : Real !{} =\n"
+        f"    tokens.weight(tokens.tape0_split(text), {{common = common, rare = rare}}, {_LIMITS})\n"
+        "\nexport define counts(text : String) : tokens.Counts !{} =\n"
+        f"    tokens.expected_counts(tokens.tape0_split(text), {{common = 0.3, rare = 0.2}}, {_LIMITS})\n"
+    ).qiec
+    assert float(invoke_entry(module, "score", ("a t", 0.3, 0.2)).value) == 0.3
+    assert float(invoke_entry(module, "score", ("t", 0.3, 0.2)).value) == 0.2
+    counts = invoke_entry(module, "counts", ("p a",)).value
+    assert dict(zip(counts.labels, map(float, counts.values))) == {
+        "common": 1.0,
+        "rare": 0.0,
+    }
+
+
+def _vocabulary(count: int, seed: int) -> list[tuple[str, int]]:
+    generator = random.Random(seed)
+    symbols = ("p", "a", "t", "tʃ")
+    seen: dict[str, int] = {}
+    while len(seen) < count:
+        word = " ".join(
+            generator.choice(symbols) for _ in range(generator.randint(1, 8))
+        )
+        seen.setdefault(word, generator.randint(1, 50))
+    return list(seen.items())
+
+
+def _trie_states(words: list[str]) -> int:
+    prefixes = {()}
+    for word in words:
+        pieces = tuple(word.split())
+        prefixes.update(pieces[:end] for end in range(1, len(pieces) + 1))
+    return len(prefixes)
+
+
+def test_a_vocabulary_of_thousands_of_entries_normalizes_its_counts(tmp_path):
+    entries = _vocabulary(3000, seed=5)
+    table = _write(
+        tmp_path,
+        "vocab.tsv",
+        "piece\tcount\n" + "".join(f"{word}\t{count}\n" for word, count in entries),
+    )
+    source = (
+        _OBJECTS + f'\nrelation tokens [algebra=markov] from "{table}"\n'
+        "    output Phones\n"
+        "    entries [words=(piece), weight=count, normalize=true]\n"
+        "\nexport define score(text : String) : Real !{} =\n"
+        f"    tokens.weight(tokens.tape0_split(text), {{}}, {_LIMITS})\n"
+    )
+    spec = _specs(source)["tokens"]
+    assert spec.n_states == _trie_states([word for word, _ in entries])
+    assert len(spec.arcs) == spec.n_states - 1
+    assert len(spec.final) == 3000
+    module = loads(source).qiec
+    total = sum(count for _, count in entries)
+    for word, count in entries[::600]:
+        value = float(invoke_entry(module, "score", (word,)).value)
+        assert value == pytest.approx(count / total, rel=1e-12)
+
+
+def test_a_logprob_table_normalizes_by_log_sum_exp(tmp_path):
+    table = _write(tmp_path, "v.tsv", "piece\tscore\np\t1.0\na\t2.0\n")
+    module = loads(
+        _OBJECTS + f'\nrelation tokens [algebra=logprob] from "{table}"\n'
+        "    output Phones\n"
+        "    entries [words=(piece), weight=score, normalize=true]\n"
+        "\nexport define score(text : String) : LogWeight !{} =\n"
+        f"    tokens.weight(tokens.tape0_split(text), {{}}, {_LIMITS})\n"
+    ).qiec
+    total = math.log(math.exp(1.0) + math.exp(2.0))
+    assert float(invoke_entry(module, "score", ("a",)).value) == pytest.approx(
+        2.0 - total, rel=1e-12
+    )
+
+
+def test_arcs_read_an_explicit_machine_like_its_hand_written_declaration(tmp_path):
+    table = _write(
+        tmp_path,
+        "bigram.csv",
+        "from,to,token,p\nstart,one,p,0.5\none,one,a,0.25\none,,,0.75\nstart,,,0.5\n",
+    )
+    source = (
+        _OBJECTS + f'\nrelation bigram [algebra=markov] from "{table}"\n'
+        "    output Phones\n"
+        "    arcs [source=from, target=to, labels=(token), weight=p, initial=start]\n"
+        "\nrelation hand [algebra=markov, states=2]\n"
+        "    output Phones\n"
+        "    initial 0 [weight=1.0]\n"
+        "    arc 0 -> 1 [labels=(0), weight=0.5]\n"
+        "    arc 1 -> 1 [labels=(1), weight=0.25]\n"
+        "    final 1 [weight=0.75]\n"
+        "    final 0 [weight=0.5]\n"
+    )
+    specs = _specs(source)
+    for name in ("n_states", "arcs", "initial", "final", "weight_names"):
+        assert getattr(specs["bigram"], name) == getattr(specs["hand"], name), name
+    module = loads(
+        source + "\nexport define score(text : String) : Real !{} =\n"
+        f"    bigram.weight(bigram.tape0(text), {{}}, {_LIMITS})\n"
+    ).qiec
+    assert float(invoke_entry(module, "score", ("paa",)).value) == pytest.approx(
+        0.5 * 0.25 * 0.25 * 0.75
+    )
+
+
+def test_a_table_backed_relation_composes_with_closure(tmp_path):
+    table = _write(tmp_path, "v.tsv", "piece\tp\np a\t0.25\nt\t0.5\n")
+    module = loads(
+        _OBJECTS + f'\nrelation tokens [algebra=markov] from "{table}"\n'
+        "    output Phones\n"
+        "    entries [words=(piece), weight=p]\n"
+        "\nrelation sentences = closure(tokens)\n"
+        "\nexport define score(text : String) : Real !{} =\n"
+        f"    sentences.weight(sentences.tape0(text), {{}}, {_LIMITS})\n"
+    ).qiec
+    assert float(invoke_entry(module, "score", ("patpa",)).value) == pytest.approx(
+        0.25 * 0.5 * 0.25
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "clause", "message"),
+    [
+        (
+            "piece\tp\np x\t0.5\n",
+            "entries [words=(piece), weight=p]",
+            "row 2, column 'piece': symbol 'x' is not in 'Phones'",
+        ),
+        (
+            "piece\tp\np a\t0.5\np a\t0.25\n",
+            "entries [words=(piece), weight=p]",
+            "row 3 repeats the entry of row 2",
+        ),
+        (
+            "piece\tp\np a\tlots\n",
+            "entries [words=(piece), weight=p]",
+            "row 2, column 'p': 'lots' is not a number",
+        ),
+        (
+            "piece\tp\np a\t-0.5\n",
+            "entries [words=(piece), weight=p]",
+            "row 2, column 'p': -0.5 is negative",
+        ),
+        (
+            "piece\tp\np a\t0.5\n",
+            "entries [words=(word), weight=p]",
+            "has no column 'word'; its columns are 'piece', 'p'",
+        ),
+        (
+            "piece\tp\np a\t0.5\n",
+            "entries [words=(piece), weight=p, order=1]",
+            "'order' is not one",
+        ),
+        (
+            "piece\tp\np a\t0.5\n",
+            "entries [words=(piece), weight=name(p)]",
+            "row 2, column 'p': '0.5' is not a weight name",
+        ),
+        (
+            "piece\tp\np a\t0.5\n",
+            "entries [words=(piece), weight=name(piece), normalize=true]",
+            "normalize=true divides constant weights",
+        ),
+        (
+            "piece\tp\npax\t0.5\n",
+            "entries [words=(piece), weight=p, reading=text]",
+            "row 2, column 'piece': 'pax' has a symbol outside 'Phones' at position 2",
+        ),
+        (
+            "from\tto\ttoken\tp\ns\tq\tp\t0.5\nq\t\t\t1.0\nr\ts\ta\t0.5\n",
+            "arcs [source=from, target=to, labels=(token), weight=p, initial=s]",
+            "state 'r' (first in row 4) is not reachable from an initial state",
+        ),
+        (
+            "from\tto\ttoken\tp\ns\tq\tp\t0.5\ns\tdead\ta\t0.5\nq\t\t\t1.0\n",
+            "arcs [source=from, target=to, labels=(token), weight=p, initial=s]",
+            "state 'dead' (first in row 3) cannot reach a final state",
+        ),
+    ],
+)
+def test_a_table_that_does_not_read_is_refused_with_its_row(
+    tmp_path, text, clause, message
+):
+    table = _write(tmp_path, "t.tsv", text)
+    with pytest.raises(Exception) as error:
+        _ = loads(
+            _OBJECTS + f'\nrelation r [algebra=markov] from "{table}"\n'
+            "    output Phones\n"
+            f"    {clause}\n"
+        ).qiec
+    assert message in str(error.value)
+    if "row" in message or "column" in message:
+        assert "t.tsv" in str(error.value)
+
+
+def test_a_relative_path_needs_the_module_file_and_a_body_has_one_clause(tmp_path):
+    with pytest.raises(Exception) as error:
+        _ = loads(
+            _OBJECTS + '\nrelation r [algebra=markov] from "t.tsv"\n'
+            "    output Phones\n"
+            "    entries [words=(piece)]\n"
+        ).qiec
+    assert "this module was not read from a file; write an absolute path" in str(
+        error.value
+    )
+    table = _write(tmp_path, "t.tsv", "piece\np\n")
+    with pytest.raises(Exception) as error:
+        _ = loads(
+            _OBJECTS + f'\nrelation r [algebra=markov] from "{table}"\n'
+            "    output Phones\n"
+            "    state q\n"
+            "    entries [words=(piece)]\n"
+        ).qiec
+    assert "so its body has only tapes and one entries or arcs clause" in str(
+        error.value
+    )
+
+
+def test_a_pin_detects_a_changed_file(tmp_path):
+    table = _write(tmp_path, "t.tsv", "piece\tp\np\t0.5\n")
+    digest = content_digest(table.read_bytes())
+    source = (
+        _OBJECTS + f'\nrelation r [algebra=markov] from "{table}" @blake3:{digest}\n'
+        "    output Phones\n"
+        "    entries [words=(piece), weight=p]\n"
+    )
+    before = _specs(source)["r"]
+    assert before.final == ((1, 1),)
+    table.write_text("piece\tp\np\t0.25\n", encoding="utf-8")
+    with pytest.raises(Exception) as error:
+        _specs(source)
+    changed = content_digest(table.read_bytes())
+    assert (
+        f"t.tsv has content hash blake3:{changed}, not the pinned blake3:{digest}"
+        in (str(error.value))
+    )
+    assert f"pin the new content with @blake3:{changed}" in str(error.value)
+    # without a pin the new content is read, and the specification moves
+    unpinned = _specs(source.replace(f" @blake3:{digest}", ""))["r"]
+    assert unpinned != before
+
+
+_PROJECT = """import std.strings as S
+
+object Phones : {p, a, t}
+object Item : FinSet 1
+object Out : Real 1
+
+relation tokens [algebra=markov] from "vocab.tsv"PIN
+    output Phones
+    entries [words=(piece), weight=p]
+
+export define score(text : String) : Real !{} =
+    let lim <- S.limits()
+    tokens.weight(tokens.tape0(text), {}, lim)
+
+export program draw(text : String) : Item -> Out
+    let w <- score(text)
+    return w
+
+experiment scored
+    program draw
+    fix text = "pa"
+    infer sample
+    seed 1
+"""
+
+
+def test_check_run_and_a_locked_experiment_on_files(tmp_path, capsys):
+    (tmp_path / ".qvr").mkdir()
+    table = _write(tmp_path, "vocab.tsv", "piece\tp\np a\t0.25\nt\t0.5\n")
+    module = _write(tmp_path, "model.qvr", _PROJECT.replace("PIN", ""))
+    assert main(["check", str(module)]) == 0
+    assert main(["run", str(module), "score", '"pa"']) == 0
+    assert "score = 0.25" in capsys.readouterr().out
+    # a locked experiment refuses the unpinned table and names the pin to write
+    digest = content_digest(table.read_bytes())
+    assert main(["experiment", "run", f"{module}:scored", "--locked"]) != 0
+    assert f"write @blake3:{digest} after the path" in capsys.readouterr().err
+    _write(tmp_path, "model.qvr", _PROJECT.replace("PIN", f" @blake3:{digest}"))
+    assert main(["check", str(module)]) == 0
+    assert main(["experiment", "run", f"{module}:scored", "--locked"]) == 0
+
+
+def test_tooling_names_the_members_of_a_table_relation_without_its_file():
+    bindings = qiec_binding_map(
+        parse(
+            _OBJECTS + '\nrelation tokens [algebra=markov] from "missing.tsv"\n'
+            "    output Phones\n"
+            "    entries [words=(piece), weight=name(kind)]\n"
+            "\nrelation sentences = closure(tokens)\n"
+        )
+    )
+    for relation in ("tokens", "sentences"):
+        assert bindings[relation].kind == "relation"
+        for member in ("weight", "best", "sample", "expected_counts", "text0"):
+            assert bindings[f"{relation}.{member}"].kind == "computation"
+        assert bindings[f"{relation}.tape0"].kind == "constructor"
+    assert bindings["tokens.expected_arc_counts"].kind == "computation"

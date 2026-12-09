@@ -2069,28 +2069,264 @@ class QiecRelationTape(dx.Model):
     alphabet: str
 
 
-class QiecRelationMark(dx.Model):
-    """One initial or final occurrence of a named weight at a state."""
+class QiecRelationTerm(dx.Model):
+    """A label, an index, or a guard operand of a relation declaration.
 
-    state: int
-    weight: str
+    Parameters
+    ----------
+    form
+        ``"integer"`` for an integer literal, ``"name"`` for a bare name
+        (a schema variable when one is bound, otherwise a symbol),
+        ``"symbol"`` for a quoted symbol, ``"eps"`` for the empty label.
+    name
+        The name or the decoded symbol.
+    value
+        The integer, or the offset added to a name (``k + 1``).
+    """
+
+    form: Literal["integer", "name", "symbol", "eps"]
+    name: str = ""
+    value: int = 0
 
 
-class QiecRelationArc(dx.Model):
-    """One primitive authored arc, with None denoting an epsilon label."""
+class QiecRelationStateRef(dx.Model):
+    """A state of a relation: an integer, a name, or a family member.
 
-    source: int
-    target: int
-    labels: tuple[int | None, ...]
-    weight: str
+    Parameters
+    ----------
+    number
+        The integer state, or None for a named state.
+    name
+        The state or family name.
+    indices
+        The index terms of a family member, in order.
+    """
+
+    number: int | None = None
+    name: str = ""
+    indices: tuple[QiecRelationTerm, ...] = ()
+
+
+class QiecRelationWeight(dx.Model):
+    """The weight of an arc or a boundary mark.
+
+    Parameters
+    ----------
+    name
+        The weight name, or empty for a constant.
+    indices
+        The index terms of an indexed weight, in order.
+    constant
+        The source text of a numeric constant, or None.
+    """
+
+    name: str = ""
+    indices: tuple[QiecRelationTerm, ...] = ()
+    constant: str | None = None
+
+
+class QiecRelationDomain(dx.Model):
+    """What a schema variable or a state index ranges over.
+
+    Parameters
+    ----------
+    object
+        The enumerated object whose symbols are enumerated, or None for a
+        range.
+    low, high
+        The half-open integer range ``low..high`` when ``object`` is None.
+    """
+
+    object: str | None = None
+    low: int = 0
+    high: int = 0
+
+
+class QiecRelationBinder(dx.Model):
+    """A name bound over a domain, in a schema or a state family.
+
+    Parameters
+    ----------
+    name
+        The bound name.
+    domain
+        Its domain.
+    line, col
+        The source position.
+    """
+
+    name: str
+    domain: QiecRelationDomain
+    line: int = 0
+    col: int = 0
+
+
+class QiecRelationGuard(dx.TaggedUnion, discriminator="kind"):
+    """A condition that selects the bindings of a schema."""
+
+
+class QiecRelationGuardAny(QiecRelationGuard):
+    """``left || right``."""
+
+    left: QiecRelationGuard
+    right: QiecRelationGuard
+    kind: Literal["relation_guard_or"] = "relation_guard_or"
+
+
+class QiecRelationGuardAll(QiecRelationGuard):
+    """``left && right``."""
+
+    left: QiecRelationGuard
+    right: QiecRelationGuard
+    kind: Literal["relation_guard_and"] = "relation_guard_and"
+
+
+class QiecRelationGuardNot(QiecRelationGuard):
+    """``not operand``."""
+
+    operand: QiecRelationGuard
+    kind: Literal["relation_guard_not"] = "relation_guard_not"
+
+
+class QiecRelationGuardCompare(QiecRelationGuard):
+    """A comparison of two symbols or two integers.
+
+    Parameters
+    ----------
+    left, right
+        The operands.
+    operator
+        One of ``==``, ``!=``, ``<``, ``<=``, ``>``, ``>=``.
+    line, col
+        The source position.
+    """
+
+    left: QiecRelationTerm
+    right: QiecRelationTerm
+    operator: Literal["==", "!=", "<", "<=", ">", ">="]
+    line: int = 0
+    col: int = 0
+    kind: Literal["relation_guard_compare"] = "relation_guard_compare"
+
+
+class QiecRelationGuardMember(QiecRelationGuard):
+    """``element in Object``: membership of a symbol in an enumerated object by name.
+
+    Parameters
+    ----------
+    element
+        The symbol tested.
+    object
+        The enumerated object.
+    line, col
+        The source position.
+    """
+
+    element: QiecRelationTerm
+    object: str
+    line: int = 0
+    col: int = 0
+    kind: Literal["relation_guard_member"] = "relation_guard_member"
+
+
+class QiecRelationItem(dx.TaggedUnion, discriminator="kind"):
+    """One entry of a relation's body, in source order."""
+
+
+class QiecRelationStates(QiecRelationItem):
+    """``state q, s[x : A]``: named states and state families.
+
+    Parameters
+    ----------
+    names
+        The declared names, in order.
+    binders
+        The index binders of each name, empty for a single state.
+    line, col
+        The source position.
+    """
+
+    names: tuple[str, ...]
+    binders: tuple[tuple[QiecRelationBinder, ...], ...]
+    line: int = 0
+    col: int = 0
+    kind: Literal["relation_states"] = "relation_states"
+
+
+class QiecRelationMark(QiecRelationItem):
+    """One initial or final occurrence of a weight at a state."""
+
+    boundary: Literal["initial", "final"]
+    state: QiecRelationStateRef
+    weight: QiecRelationWeight
+    line: int = 0
+    col: int = 0
+    kind: Literal["relation_mark"] = "relation_mark"
+
+
+class QiecRelationArc(QiecRelationItem):
+    """One arc, with one label per tape."""
+
+    source: QiecRelationStateRef
+    target: QiecRelationStateRef
+    labels: tuple[QiecRelationTerm, ...]
+    weight: QiecRelationWeight
+    line: int = 0
+    col: int = 0
+    kind: Literal["relation_arc"] = "relation_arc"
+
+
+class QiecRelationSchema(QiecRelationItem):
+    """``for x in A, y in B when GUARD``: entries repeated per binding.
+
+    Parameters
+    ----------
+    binders
+        The bound names, the first varying slowest.
+    guard
+        The condition a binding must satisfy, or None.
+    body
+        The repeated entries, in source order.
+    line, col
+        The source position.
+    """
+
+    binders: tuple[QiecRelationBinder, ...]
+    guard: QiecRelationGuard | None = None
+    body: tuple[QiecRelationItem, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["relation_schema"] = "relation_schema"
+
+
+class QiecRelationTable(QiecRelationItem):
+    """``entries [...]`` or ``arcs [...]``: how the rows of the source file read.
+
+    Parameters
+    ----------
+    form
+        ``"entries"`` for one accepting path per row, ``"arcs"`` for one
+        arc per row.
+    options
+        The column and reading options.
+    line, col
+        The source position.
+    """
+
+    form: Literal["entries", "arcs"]
+    options: tuple[OptionEntry, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["relation_table"] = "relation_table"
 
 
 class QiecRelationDecl(Statement):
-    """A finite sparse topology over typed string tapes.
+    """A primitive relation over typed string tapes.
 
-    Tape order includes the input and output boundary. Each record in
-    the arc tuple is a distinct occurrence. Identical weight names
-    denote one original scalar parameter across the module.
+    The body lists states, boundary marks, arcs, and schemata in source
+    order; `quivers.dsl._relation_expansion` expands it into the sparse
+    topology the runtime evaluates. Identical weight names denote one
+    original parameter across the module.
 
     Parameters
     ----------
@@ -2099,13 +2335,16 @@ class QiecRelationDecl(Statement):
     algebra
         The shipped Markov or LogProb scalar algebra.
     n_states
-        The number of finite control states.
+        The number of integer states of a ``states=N`` header, or None when
+        the body names its states.
     tapes
         Ordered direction and finite alphabet names.
-    arcs
-        Ordered source, target, label tuple, and weight-name records.
-    initial, final
-        The state and weight-name boundary records.
+    body
+        The states, marks, arcs, schemata, and table clause, in source order.
+    source
+        The file a table-backed relation reads, relative to the module.
+    pin
+        The content pin written after the file, as ``@blake3:HEX``.
     docs
         The attached documentation comments.
     line, col
@@ -2116,11 +2355,11 @@ class QiecRelationDecl(Statement):
 
     name: str
     algebra: Literal["markov", "logprob"]
-    n_states: int
-    tapes: tuple[QiecRelationTape, ...]
-    arcs: tuple[QiecRelationArc, ...] = ()
-    initial: tuple[QiecRelationMark, ...] = ()
-    final: tuple[QiecRelationMark, ...] = ()
+    n_states: int | None = None
+    tapes: tuple[QiecRelationTape, ...] = ()
+    body: tuple[QiecRelationItem, ...] = ()
+    source: str | None = None
+    pin: str | None = None
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
@@ -2384,10 +2623,25 @@ __all__ = [
     "QiecInterpretationClause",
     "QiecInterpretationDecl",
     "QiecRelationArc",
+    "QiecRelationBinder",
     "QiecRelationComposeDecl",
     "QiecRelationDecl",
+    "QiecRelationDomain",
+    "QiecRelationGuard",
+    "QiecRelationGuardAll",
+    "QiecRelationGuardAny",
+    "QiecRelationGuardCompare",
+    "QiecRelationGuardMember",
+    "QiecRelationGuardNot",
+    "QiecRelationItem",
     "QiecRelationMark",
+    "QiecRelationSchema",
+    "QiecRelationStateRef",
+    "QiecRelationStates",
+    "QiecRelationTable",
     "QiecRelationTape",
+    "QiecRelationTerm",
+    "QiecRelationWeight",
     "QiecRelationTransformDecl",
     "QiecRelationScoreDecl",
     "QiecStringGraphDecl",

@@ -7,6 +7,8 @@ via the `_Tree` view, and emits a fully constructed AST node.
 
 from __future__ import annotations
 
+import re
+
 from quivers.dsl.ast_nodes import (
     EquationDecl,
     ArgumentDecl,
@@ -365,12 +367,19 @@ def _walk_type_decl(t: _Tree, vid: str, line: int, col: int) -> ObjectDecl:
     )
 
 
+def _enum_element(t: _Tree, vid: str) -> str:
+    text = t.text(vid)
+    if t.kind(vid) != "string":
+        return text
+    return re.sub(r"\\(.)", lambda match: match.group(1), text[1:-1])
+
+
 def _walk_type_value(t: _Tree, vid: str) -> TypeInitializer:
     k = t.kind(vid)
     line, col = t.line_col(vid)
     if k == "enum_set_literal":
         return TypeEnumSet(
-            elements=tuple(t.text(e) for e in t.fields(vid, "elements")),
+            elements=tuple(_enum_element(t, e) for e in t.fields(vid, "elements")),
             line=line,
             col=col,
         )
