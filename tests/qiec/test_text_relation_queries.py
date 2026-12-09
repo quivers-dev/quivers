@@ -542,8 +542,7 @@ def test_symbols_outside_the_alphabet_and_small_limits_are_named():
 @pytest.mark.parametrize(
     ("name", "observed"),
     [
-        # the enumeration of a cyclic observation dominates its time
-        pytest.param("edit", ("ab", None), marks=pytest.mark.slow),
+        ("edit", ("ab", None)),
         ("chain", ("a", "ab")),
         ("twice", ("b", "a")),
     ],
@@ -554,7 +553,10 @@ def test_derivatives_of_queries_match_the_enumeration(algebra, name, observed):
         for label, value in _VALUES.items()
     }
     bounds = tuple(9 if text is None else 0 for text in observed)
-    paths = _brute(algebra, name, observed, bounds)
+    # paths with the same uses of every weight have the same weight
+    multiplicity = Counter(
+        counts for counts, _ in _brute(algebra, name, observed, bounds)
+    )
 
     def weight_of(counts):
         return (
@@ -563,7 +565,8 @@ def test_derivatives_of_queries_match_the_enumeration(algebra, name, observed):
             .exp()
         )
 
-    masses = [weight_of(counts) for counts, _ in paths]
+    masses = [weight_of(counts) * times for counts, times in multiplicity.items()]
+    paths = [(counts, ()) for counts in multiplicity]
     total = torch.stack(masses).sum()
     query, _, _ = _handler(algebra, name, "weight")
     used = [leaves[label] for label in query.adapter.fields]
@@ -574,7 +577,10 @@ def test_derivatives_of_queries_match_the_enumeration(algebra, name, observed):
             for (counts, _), mass in zip(paths, masses, strict=True)
         )
         / total,
-        "entropy": -sum(mass / total * (mass / total).log() for mass in masses),
+        "entropy": -sum(
+            mass / total * (mass / times / total).log()
+            for mass, times in zip(masses, multiplicity.values(), strict=True)
+        ),
     }
     for operation, oracle in expected.items():
         value = _run(algebra, name, operation, observed, values=leaves)
