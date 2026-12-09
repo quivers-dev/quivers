@@ -249,8 +249,9 @@ def _list(args: argparse.Namespace) -> int:
 
 def _lock(args: argparse.Namespace) -> int:
     target = parse_target(str(args.target))
-    path = _file(str(args.target), search_roots(args.root))
-    lock = lock_experiment(path, target.entry, update=bool(args.update))
+    roots = search_roots(args.root)
+    path = _file(str(args.target), roots)
+    lock = lock_experiment(path, target.entry, update=bool(args.update), roots=roots)
     sys.stdout.write(f"wrote {lock}\n")
     return 0
 

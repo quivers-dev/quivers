@@ -27,7 +27,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal, cast
 
@@ -63,7 +63,12 @@ from quivers.dsl.modules import (
     module_display,
 )
 from quivers.dsl.parser import parse
-from quivers.experiments._lockfile import resolve_pin, write_lock
+from quivers.experiments._lockfile import (
+    RelationTable,
+    check_relation_pins,
+    resolve_pin,
+    write_lock,
+)
 from quivers.experiments._preparation import (
     PlannedPreparation,
     check_experiment_bindings,
@@ -749,12 +754,43 @@ def _sources(flat: FlatProgram) -> tuple[SourceFile, ...]:
 
 
 def lock_experiment(
-    path: str | Path, name: str | None, *, update: bool = False
+    path: str | Path,
+    name: str | None,
+    *,
+    update: bool = False,
+    roots: tuple[str | Path, ...] | None = None,
 ) -> Path:
-    """Write generated file pins for a single experiment."""
-    return write_lock(
-        path, _select(declared_experiments(path), name, str(path)), update=update
+    """Write generated file pins for a single experiment.
+
+    Parameters
+    ----------
+    path : str | Path
+        The module file declaring the experiment.
+    name : str | None
+        The experiment; the only one the file declares when None.
+    update : bool
+        Whether changed files replace their entries.
+    roots : tuple[str | Path, ...] | None
+        The directories module paths are relative to, as for
+        `plan_experiment`.
+
+    Returns
+    -------
+    Path
+        The lockfile, which records the experiment's data and reference
+        clauses and the table of every table-backed relation its module
+        graph declares.
+    """
+    declared = _select(declared_experiments(path), name, str(path))
+    links = {link.hole: link.module for link in declared.links}
+    packaged = load_package_file(path, links=links) if roots is None else None
+    graph = (
+        packaged
+        if packaged is not None
+        else load_file_graph(path, roots=roots, links=links)
     )
+    relations = relation_tables(str(path), interpret(graph))
+    return write_lock(path, declared, update=update, relations=relations)
 
 
 def _planned_data(
@@ -784,48 +820,66 @@ def _planned_data(
     )
 
 
-def _require_relation_pins(file: str, statements: Sequence[object]) -> None:
-    """Refuse a table-backed relation whose file carries no content pin.
+def relation_tables(file: str, flat: FlatProgram) -> tuple[RelationTable, ...]:
+    """The table-backed relations of a flat program, with their files.
 
     Parameters
     ----------
     file : str
-        The module's file.
-    statements : Sequence[object]
-        The module's statements.
+        The root module's file.
+    flat : FlatProgram
+        The interpreted module graph.
+
+    Returns
+    -------
+    tuple[RelationTable, ...]
+        Each relation that reads a table, in program order, with the
+        module file that declares it and the table's path relative to
+        that file's directory.
 
     Raises
     ------
     ExperimentError
-        With code ``experiment-data-pin``, giving the pin to write.
+        With code ``experiment-data-read`` if a relative table path cannot
+        be anchored because the module was not read from a file.
     """
     from quivers.dsl._relation_tables import table_path
-    from quivers.experiments.data import file_digest, render_pin
+    from quivers.dsl._relation_expansion import RelationExpansionError
 
-    for statement in statements:
+    tables: list[RelationTable] = []
+    for statement in flat.module.statements:
         if not isinstance(statement, QiecRelationDecl) or statement.source is None:
             continue
-        if statement.pin is not None:
-            continue
-        path = table_path(statement, file)
+        location = flat.source_map.locate(statement.line, statement.col)
+        declaring = location.file if location is not None else file
+        line = location.line if location is not None else statement.line
         try:
-            digest = file_digest(path.read_bytes())
-        except OSError as error:
+            table = table_path(statement, file)
+        except RelationExpansionError as error:
             raise ExperimentError(
                 "experiment-data-read",
-                f"cannot read {statement.source}: {error.strerror or error}",
-                file=file,
-                line=statement.line,
+                str(error),
+                file=declaring,
+                line=line,
                 column=statement.col,
             ) from error
-        raise ExperimentError(
-            "experiment-data-pin",
-            f"relation {statement.name!r} reads {statement.source}, which is not "
-            f"pinned; write {render_pin(digest)} after the path",
-            file=file,
-            line=statement.line,
-            column=statement.col,
+        directory = Path(declaring).resolve().parent
+        try:
+            written = table.resolve().relative_to(directory).as_posix()
+        except ValueError:
+            written = table.resolve().as_posix()
+        tables.append(
+            RelationTable(
+                module=str(Path(declaring).resolve()),
+                name=statement.name.rpartition(":")[2],
+                path=written,
+                table=str(table.resolve()),
+                inline=statement.pin is not None,
+                line=line,
+                column=statement.col,
+            )
         )
+    return tuple(tables)
 
 
 def plan_experiment(
@@ -1038,8 +1092,9 @@ def plan_experiment(
     )
     if locked and experiment.reference is not None:
         resolve_pin(file, experiment.name, experiment.reference, locked=True)
-    if locked:
-        _require_relation_pins(file, statements)
+    check_relation_pins(
+        file, experiment.name, relation_tables(file, flat), locked=locked
+    )
     if model is not None:
         content = ModuleContent(model.checked_module)
         entry_hash = tagged_digest(

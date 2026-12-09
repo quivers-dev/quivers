@@ -395,3 +395,143 @@ def test_tooling_names_the_members_of_a_table_relation_without_its_file():
             assert bindings[f"{relation}.{member}"].kind == "computation"
         assert bindings[f"{relation}.tape0"].kind == "constructor"
     assert bindings["tokens.expected_arc_counts"].kind == "computation"
+
+
+def _lock_entries(directory: Path) -> list[dict[str, object]]:
+    import json
+
+    lock = json.loads((directory / "qvr.experiments.lock").read_text(encoding="utf-8"))
+    return [entry for entry in lock["inputs"] if entry["role"] == "relation"]
+
+
+def test_the_lockfile_pins_a_relation_table_for_locked_runs(tmp_path, capsys):
+    (tmp_path / ".qvr").mkdir()
+    table = _write(tmp_path, "vocab.tsv", "piece\tp\np a\t0.25\nt\t0.5\n")
+    module = _write(tmp_path, "model.qvr", _PROJECT.replace("PIN", ""))
+    target = f"{module}:scored"
+    assert main(["experiment", "lock", target]) == 0
+    digest = content_digest(table.read_bytes())
+    assert _lock_entries(tmp_path) == [
+        {
+            "module": "model.qvr",
+            "experiment": "",
+            "role": "relation",
+            "name": "tokens",
+            "path": "vocab.tsv",
+            "reader": "relation.tsv",
+            "pin": {"algorithm": "blake3", "digest": digest},
+        }
+    ]
+    capsys.readouterr()
+    # the lockfile pin stands in for an inline pin under --locked
+    assert main(["experiment", "run", target, "--locked"]) == 0
+    capsys.readouterr()
+    # a changed table is refused with and without --locked, naming the remedy
+    table.write_text("piece\tp\np a\t0.5\nt\t0.5\n", encoding="utf-8")
+    changed = content_digest(table.read_bytes())
+    for flags in (["--locked"], []):
+        assert main(["experiment", "run", target, *flags]) != 0
+        error = capsys.readouterr().err
+        assert f"vocab.tsv has content hash blake3:{changed}, not the" in error
+        assert f"blake3:{digest} that qvr.experiments.lock pins" in error
+        assert f"qvr experiment lock {target} --update" in error
+    # locking again refuses the change until it is accepted with --update
+    assert main(["experiment", "lock", target]) != 0
+    assert "changed since it was locked" in capsys.readouterr().err
+    assert main(["experiment", "lock", target, "--update"]) == 0
+    assert _lock_entries(tmp_path)[0]["pin"] == {
+        "algorithm": "blake3",
+        "digest": changed,
+    }
+    assert main(["experiment", "run", target, "--locked"]) == 0
+
+
+_TABLES = """object Phones : {p, a, t}
+
+export relation tokens [algebra=markov] from "vocab.tsv"
+    output Phones
+    entries [words=(piece), weight=p]
+"""
+
+_LITERATE = """# Notes
+
+A vocabulary beside this document.
+
+```qvr
+object Phones : {p, a, t}
+
+export relation words [algebra=markov] from "words.tsv"
+    output Phones
+    entries [words=(piece), weight=p]
+```
+"""
+
+_IMPORTING = """import std.strings as S
+import lex.tables as L
+import doc.notes as N
+
+object Item : FinSet 1
+object Out : Real 1
+
+export define score(text : String) : Real !{} =
+    let lim <- S.limits()
+    let a <- L.tokens.weight(L.tokens.tape0(text), {}, lim)
+    let b <- N.words.weight(N.words.tape0(text), {}, lim)
+    return a + b
+
+export program draw(text : String) : Item -> Out
+    let w <- score(text)
+    return w
+
+experiment scored
+    program draw
+    fix text = "p"
+    infer sample
+    seed 1
+"""
+
+
+def test_an_imported_module_reads_its_table_beside_its_own_file(tmp_path, capsys):
+    # a package of two directories and a literate module, each reading a
+    # table beside its own file; the root module sits in a third directory
+    # that has a decoy table of the same name, which must not be read
+    (tmp_path / ".qvr").mkdir()
+    for directory in ("lex", "doc", "app"):
+        (tmp_path / directory).mkdir()
+    lexicon = _write(tmp_path / "lex", "vocab.tsv", "piece\tp\np\t0.25\n")
+    _write(tmp_path / "lex", "tables.qvr", _TABLES)
+    words = _write(tmp_path / "doc", "words.tsv", "piece\tp\np\t0.5\n")
+    _write(tmp_path / "doc", "notes.qvr.md", _LITERATE)
+    _write(tmp_path / "app", "vocab.tsv", "piece\tp\np\t0.125\n")
+    _write(tmp_path / "app", "words.tsv", "piece\tp\np\t0.125\n")
+    module = _write(tmp_path / "app", "model.qvr", _IMPORTING)
+    root = ["--root", str(tmp_path)]
+    assert main(["check", str(module), *root]) == 0
+    capsys.readouterr()
+    assert main(["run", str(module), "score", '"p"', *root]) == 0
+    assert "score = 0.75" in capsys.readouterr().out
+    target = f"{module}:scored"
+    assert main(["experiment", "lock", target, *root]) == 0
+    entries = {entry["module"]: entry for entry in _lock_entries(tmp_path)}
+    assert set(entries) == {"lex/tables.qvr", "doc/notes.qvr.md"}
+    assert entries["lex/tables.qvr"]["name"] == "tokens"
+    assert entries["lex/tables.qvr"]["path"] == "vocab.tsv"
+    assert entries["lex/tables.qvr"]["pin"] == {
+        "algorithm": "blake3",
+        "digest": content_digest(lexicon.read_bytes()),
+    }
+    assert entries["doc/notes.qvr.md"]["name"] == "words"
+    assert entries["doc/notes.qvr.md"]["pin"] == {
+        "algorithm": "blake3",
+        "digest": content_digest(words.read_bytes()),
+    }
+    capsys.readouterr()
+    assert main(["experiment", "run", target, "--locked", *root]) == 0
+    # a changed table of the imported module is refused at the relation
+    # in that module's file
+    lexicon.write_text("piece\tp\np\t0.75\n", encoding="utf-8")
+    capsys.readouterr()
+    assert main(["experiment", "run", target, *root]) != 0
+    error = capsys.readouterr().err
+    assert "tables.qvr:3:7" in error
+    assert "relation 'tokens'" in error
