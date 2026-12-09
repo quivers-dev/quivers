@@ -69,12 +69,13 @@ call its own stable structural path.
 ### Data-sized collections
 
 A computation can be generic over the number of items: its leading extent is a static binder
-(`[n : Nat]`), or the extent of an object declared `FinSet _` whose size the data decides, reached
-through such a computation. `traverse` then checks its call once, at a symbolic index `i : Int`,
-and the checked term is one loop (`Traverse` in the core), whatever the data: a module bound to ten
-rows and the same module bound to ten thousand have the same checked computation. The reference
-machine runs the call at each index in order, so the requests of item `i` are made before those of
-item `i + 1`. `fold`, `map`, `logsumexp_over`, and `length` take such an extent too.
+(`[n : Nat]`), or the extent of an object declared `FinSet _` whose size the data decides, in a
+program's body or in a computation it calls. `traverse` then checks its call once, at a symbolic
+index `i : Int`, and the checked term is one loop (`Traverse` in the core), whatever the data: a
+module bound to ten rows and the same module bound to ten thousand have the same checked
+computation, since binding data specializes the checked module by substituting the object's size
+([programs](../../semantics/programs.md)) rather than elaborating it again. `fold`, `map`,
+`logsumexp_over`, and `length` take such an extent too.
 
 <!-- compile: qiec-cumulative -->
 ```qvr
@@ -98,6 +99,49 @@ define four() : Real !{} =
 expect four() == 3/4 within 1e-12
 ```
 
+#### Order of effects
+
+The reference machine runs a traversal's call at index `0`, then `1`, and so on, completing each
+run, its requests and their answers, before starting the next: the requests of item `i` are made
+before those of item `i + 1`, at a literal extent and at a symbolic one alike. A handler that
+records what it is asked sees the items in order:
+
+<!-- compile: qiec-cumulative -->
+```qvr
+effect Writer
+    tell : Int -> Unit
+
+instance writer : Writer
+
+handler digits[A : Type] for Writer : A -> A * Int with (written : Int) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return (x, written)
+    tell(v : Int) resumes 1 =>
+        resume() with (written * 10 + v)
+
+define noted(v : Int) : Int !{writer} =
+    perform writer.tell(v)
+    return v
+
+define in_order[n : Nat](xs : Int[Fin n]) : Int[Fin n] * Int !{} =
+    handle writer with digits[Int[Fin n]](0) in
+        let ys <- traverse(xs, x -> noted(x))
+        return ys
+
+define told() : Int !{} =
+    let result <- in_order[3]([1, 2, 3])
+    return result[1]
+```
+
+```qvr example
+expect told() == 123 exactly
+```
+
+A handler clause that captures the continuation of a request made inside a traversal captures
+the rest of the traversal with it: resuming runs the remaining items, and a clause that resumes
+more than once (`resumes omega`) runs them once per resumption, each run starting from the results
+of the items before the request.
+
 A `fold` over a symbolic extent keeps one accumulator type (its initial value's), and a
 `traverse` over one cannot `resume` a handler clause's continuation, since the number of
 resumptions would depend on the data; each is refused, with `qiec-primitive` and
@@ -107,6 +151,52 @@ target refuses it with the capability `symbolic-traverse`.
 The lambda's callee receives no static arguments. When the callee has a static
 [telescope](types-and-indexed-families.md#kinds-and-binders), wrap the specialized call in a helper
 with none.
+
+## Tensors of records, tuples, and variants
+
+The items of a collection may be records, tuples, or variants: a tensor `R[Fin n]` of a record
+type `R` is indexed (`rs[i].field`), mapped, folded, counted, and traversed like a tensor of
+numbers, at a literal extent or a symbolic one, and a JSON argument reads into it as an array of
+objects ([JSON arguments](execution-and-tooling.md)).
+
+<!-- compile: qiec-cumulative -->
+```qvr
+record Reading {who : String, text : String}
+record Tagged {name : String, size : Int}
+
+define tagged(r : Reading) : Tagged !{} =
+    return {name = r.who, size = 1}
+
+define tag_all[n : Nat](rs : Reading[Fin n]) : Tagged[Fin n] !{} =
+    let ts <- traverse(rs, r -> tagged(r))
+    return ts
+
+define names[n : Nat](rs : Reading[Fin n]) : String !{} =
+    return fold(rs, "", acc -> r -> acc + r.who)
+
+define described(v : <count : Int, label : String>) : String !{} =
+    case v
+        count(k) =>
+            return string(k)
+        label(s) =>
+            return s
+
+define describe_all[n : Nat](vs : (<count : Int, label : String>)[Fin n]) : String[Fin n] !{} =
+    let ss <- traverse(vs, v -> described(v))
+    return ss
+
+define readings() : String * Int * String !{} =
+    let rs = [{who = "a", text = "x"}, {who = "b", text = "y"}]
+    let ts <- tag_all[2](rs)
+    let joined <- names[2](rs)
+    let pairs = [(1, "p"), (2, "q")]
+    let seconds = map(pairs, p -> p[1])
+    return (joined, ts[1].size + length(rs), seconds[0])
+```
+
+```qvr example
+expect readings() == ("ab", 3, "p") exactly
+```
 
 ## Function values
 

@@ -276,3 +276,193 @@ def test_a_fit_of_an_open_program_answers_as_its_literal_form():
         torch.manual_seed(0)
         draws.append(dict(fitted.draws(num_samples=4))["b"])
     assert torch.equal(draws[0], draws[1])
+
+
+_STRUCTURED = """record Ref {who : String, text : String}
+record Tag {name : String, n : Int}
+
+define tag(r : Ref) : Tag !{} =
+    return {name = r.who, n = 1}
+
+export define tagged[n : Nat](rs : Ref[Fin n]) : Tag[Fin n] !{} =
+    let ts <- traverse(rs, r -> tag(r))
+    return ts
+
+export define tagged3(rs : Ref[Fin 3]) : Tag[Fin 3] !{} =
+    let ts <- traverse(rs, r -> tag(r))
+    return ts
+
+export define joined[n : Nat](rs : Ref[Fin n]) : String !{} =
+    return fold(rs, "", acc -> r -> acc + r.who)
+
+export define count[n : Nat](rs : Ref[Fin n]) : Int !{} =
+    return length(rs)
+
+export define whos[n : Nat](rs : Ref[Fin n]) : String[Fin n] !{} =
+    return map(rs, r -> r.who)
+
+export define second(rs : Ref[Fin 3]) : String !{} =
+    return rs[1].text
+
+export define seconds[n : Nat](ps : (Int * String)[Fin n]) : String[Fin n] !{} =
+    return map(ps, p -> p[1])
+
+define side(v : <left : Int, right : String>) : String !{} =
+    case v
+        left(k) =>
+            return string(k)
+        right(s) =>
+            return s
+
+export define sides[n : Nat](vs : (<left : Int, right : String>)[Fin n]) : String[Fin n] !{} =
+    let ss <- traverse(vs, v -> side(v))
+    return ss
+"""
+
+_REFS = [
+    {"who": "a", "text": "x"},
+    {"who": "b", "text": "y"},
+    {"who": "c", "text": "z"},
+]
+
+
+def _structured(name: str, argument: object, static: tuple[str, ...] = ()):
+    from quivers.qiec.entries import json_value
+
+    module = loads(_STRUCTURED).qiec
+    value = json_value(argument)
+    return invoke_entry(module, name, (value,), static_arguments=static).value
+
+
+def _plain(value: object) -> object:
+    labels = getattr(value, "labels", None)
+    if labels is not None:
+        return {label: _plain(item) for label, item in zip(labels, value.values)}
+    if isinstance(value, tuple):
+        return [_plain(item) for item in value]
+    if isinstance(value, torch.Tensor):
+        return value.tolist()
+    return value
+
+
+def test_collections_of_records_tuples_and_variants():
+    tags = [{"name": who, "n": 1} for who in "abc"]
+    assert _plain(_structured("tagged", _REFS, ("n=3",))) == tags
+    assert _plain(_structured("tagged3", _REFS)) == tags
+    assert _structured("joined", _REFS, ("n=3",)) == "abc"
+    assert int(_structured("count", _REFS, ("n=3",))) == 3
+    assert _plain(_structured("whos", _REFS, ("n=3",))) == ["a", "b", "c"]
+    assert _structured("second", _REFS) == "y"
+    assert _plain(_structured("seconds", [[1, "p"], [2, "q"]], ("n=2",))) == [
+        "p",
+        "q",
+    ]
+    variants = [{"left": 3}, {"right": "q"}]
+    assert _plain(_structured("sides", variants, ("n=2",))) == ["3", "q"]
+
+
+_EFFECTS = """effect Writer
+    tell : Int -> Unit
+
+effect Flip
+    flip : Unit -> Int
+
+instance w : Writer
+instance f : Flip
+
+handler digits[A : Type] for Writer : A -> A * Int with (written : Int) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return (x, written)
+    tell(v : Int) resumes 1 =>
+        resume() with (written * 10 + v)
+
+handler both for Flip : Int -> Int [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    flip resumes omega =>
+        let a <- resume(0)
+        let b <- resume(1)
+        return a + b * 1000
+
+define note(v : Int) : Int !{w} =
+    perform w.tell(v)
+    return v
+
+define choose(x : Int) : Int !{f} =
+    let bit <- perform f.flip()
+    return x * bit
+
+define total[n : Nat](ys : Int[Fin n]) : Int !{} =
+    return fold(ys, 0, acc -> y -> acc * 10 + y)
+
+export define order[n : Nat](xs : Int[Fin n]) : Int[Fin n] * Int !{} =
+    handle w with digits[Int[Fin n]](0) in
+        let ys <- traverse(xs, x -> note(x))
+        return ys
+
+export define order3(xs : Int[Fin 3]) : Int[Fin 3] * Int !{} =
+    handle w with digits[Int[Fin 3]](0) in
+        let ys <- traverse(xs, x -> note(x))
+        return ys
+
+export define every[n : Nat](xs : Int[Fin n]) : Int !{} =
+    handle f with both in
+        let ys <- traverse(xs, x -> choose(x))
+        let t <- total(ys)
+        return t
+
+export define every3(xs : Int[Fin 3]) : Int !{} =
+    handle f with both in
+        let ys <- traverse(xs, x -> choose(x))
+        let t <- total[3](ys)
+        return t
+"""
+
+
+def test_a_traversal_makes_its_requests_in_index_order():
+    module = loads(_EFFECTS).qiec
+    xs = torch.tensor([3, 1, 2])
+    symbolic = invoke_entry(module, "order", (xs,), static_arguments=("n=3",)).value
+    literal = invoke_entry(module, "order3", (xs,)).value
+    # the writer sees 3, then 1, then 2
+    assert int(symbolic[1]) == int(literal[1]) == 312
+    assert torch.equal(symbolic[0], literal[0])
+
+
+def test_a_continuation_captured_in_a_traversal_resumes_the_rest_of_it():
+    # every one of the 2^3 runs resumes the remaining items from the
+    # results before its request; the sums are weighted by branch
+    module = loads(_EFFECTS).qiec
+    xs = torch.tensor([1, 2, 4])
+    symbolic = invoke_entry(module, "every", (xs,), static_arguments=("n=3",)).value
+    literal = invoke_entry(module, "every3", (xs,)).value
+    assert int(symbolic) == int(literal)
+    expected = 0
+    for bits in range(8):
+        chosen = [(bits >> k) & 1 for k in (2, 1, 0)]
+        value = 0
+        for x, bit in zip([1, 2, 4], chosen, strict=True):
+            value = value * 10 + x * bit
+        expected += value * 1000 ** sum(chosen)
+    assert int(symbolic) == expected
+
+
+def test_a_symbolic_traversal_does_not_resume_a_continuation():
+    source = """effect Pick
+    pick : Unit -> Real
+
+handler each[n : Nat] for Pick : Real -> Real with (options : Real[Fin n]) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    pick resumes omega =>
+        let answers <- traverse(options, o -> resume(o))
+        return sum(answers)
+"""
+    with pytest.raises(Exception) as error:
+        _ = loads(source).qiec
+    message = str(error.value)
+    assert "qiec-resumption" in message
+    assert (
+        "traverse over a symbolic extent cannot resume a continuation; the number "
+        "of resumptions would depend on the data"
+    ) in message

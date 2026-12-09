@@ -26,6 +26,7 @@ and the type it was read at.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from numbers import Integral, Rational, Real
 
 import torch
 
@@ -99,9 +100,14 @@ def _number(
         if kind == "truth":
             valid = isinstance(item, bool)
         elif kind == "integer":
-            valid = isinstance(item, int) and not isinstance(item, bool)
+            # an exact run gives whole numbers as fractions
+            valid = (
+                isinstance(item, Integral)
+                or isinstance(item, Rational)
+                and item.denominator == 1
+            ) and not isinstance(item, bool)
         else:
-            valid = isinstance(item, int | float) and not isinstance(item, bool)
+            valid = isinstance(item, Real) and not isinstance(item, bool)
         if not valid:
             raise HostValueError(
                 where, expected, f"{_json(item)} is not {_KIND_NAMES[kind]}"

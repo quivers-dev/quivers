@@ -1672,6 +1672,7 @@ type _Frame = (
     | _ClauseFrame
     | _AnswerFrame
     | _PathFrame
+    | _TraverseFrame
 )
 
 _FRAME_CLASSES = (
@@ -1687,6 +1688,7 @@ _FRAME_CLASSES = (
     _ClauseFrame,
     _AnswerFrame,
     _PathFrame,
+    _TraverseFrame,
 )
 
 _FRAME_TYPES = frozenset(_FRAME_CLASSES)
@@ -5583,6 +5585,8 @@ class Evaluator:
             # A pending bind actually reads its own environment for the suffix.
             if isinstance(frame, _BindFrame):
                 self._check_pending_bind_capture(frame)
+            if isinstance(frame, _TraverseFrame):
+                self._check_pending_traversal_capture(frame)
             if (
                 isinstance(frame, _HandlerFrame)
                 and not frame.handler.duplicable_context
@@ -5601,6 +5605,37 @@ class Evaluator:
                             f"parameter {local.name!r} of handler "
                             f"{frame.definition.name!r}"
                         )
+
+    def _check_pending_traversal_capture(self, frame: _TraverseFrame) -> None:
+        """Refuse nonduplicable values a copied traversal still holds.
+
+        Parameters
+        ----------
+        frame
+            The traversal whose run at the current index is suspended at
+            the request: it holds the results of the earlier runs, and runs
+            its body again at every later index in its environment.
+
+        Raises
+        ------
+        NonDuplicableContinuationError
+            If an earlier result, or a binding the body reads, is not
+            duplicable.
+        """
+        for value in frame.results:
+            if not self._duplicable_value(value):
+                raise NonDuplicableContinuationError(
+                    "unrestricted resumption captures a nonduplicable result "
+                    "of a traversal"
+                )
+        for local in self._pending_bind_reads(frame.traversal.body):
+            if local != frame.traversal.binder and not self._duplicable_value(
+                frame.environment.get(local)
+            ):
+                raise NonDuplicableContinuationError(
+                    f"unrestricted resumption captures nonduplicable local "
+                    f"{local.name!r} in a pending traversal"
+                )
 
     def _check_pending_bind_capture(self, frame: _BindFrame) -> None:
         """Refuse nonduplicable locals read by a copied pending computation.
