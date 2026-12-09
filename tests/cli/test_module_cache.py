@@ -166,6 +166,24 @@ def _summary(output: str) -> list[str]:
     return [line for line in output.splitlines() if "mean" in line]
 
 
+def test_a_rerun_of_a_fit_with_a_fixed_observation_reads_its_stored_fit(
+    tmp_path, capsys
+):
+    # the second run finds the fit in the store and reloads it, which replays
+    # the fixed observation `y` through the run's own conditioning
+    (tmp_path / ".qvr").mkdir()
+    (tmp_path / "vocab.tsv").write_text("piece\tp\np a\t0.25\n")
+    module = tmp_path / "fit.qvr"
+    module.write_text(FIT, encoding="utf-8")
+    outputs = []
+    for _ in range(3):
+        capsys.readouterr()
+        assert main(["experiment", "run", f"{module}:fitted", "--rerun"]) == 0
+        outputs.append(capsys.readouterr().out)
+    assert _summary(outputs[0])
+    assert _summary(outputs[0]) == _summary(outputs[1]) == _summary(outputs[2])
+
+
 def test_a_fit_reads_its_checked_modules_from_the_cache(tmp_path, capsys, monkeypatch):
     import quivers.experiments.plan as plan
     import quivers.modeling.model as model

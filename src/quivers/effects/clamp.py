@@ -11,7 +11,6 @@ factory, which returns a `Conditioned` model wrapper.
 
 from __future__ import annotations
 
-from collections import ChainMap
 from collections.abc import Mapping
 from typing import cast
 
@@ -36,7 +35,8 @@ class ClampHandler(EffectHandler):
     missing : MissingValuePolicy
         Whether an unprovided random request is forwarded or refused. ERROR
         also consults the run's declared observations, including computed and
-        scanned values, and refuses a genuinely missing random value.
+        scanned values: a site with one is forwarded to the run, which answers
+        and scores it, and only a genuinely missing random value is refused.
     """
 
     def __init__(
@@ -63,22 +63,17 @@ class ClampHandler(EffectHandler):
             Values at sites the program never samples are ignored.
         """
         kernel = run.kernel
+        # the run answers its own declared observations, under its scoring
+        # policy and its check that each is used; under ERROR they are
+        # forwarded to it rather than refused or answered here
         return (
             Installation(
                 instance=kernel.random,
                 runtime=condition_handler(
-                    cast(
-                        Mapping[object, object],
-                        ChainMap(
-                            {
-                                name: run.slice_value(name, value)
-                                for name, value in self.data.items()
-                            },
-                            run.observations
-                            if self.missing is MissingValuePolicy.ERROR
-                            else {},
-                        ),
-                    ),
+                    {
+                        name: run.slice_value(name, value)
+                        for name, value in self.data.items()
+                    },
                     score_instance=kernel.score.entry.instance,
                     result_validator=run.validator,
                     missing=self.missing,
@@ -86,6 +81,9 @@ class ClampHandler(EffectHandler):
                     answer_type=run.result_type,
                     key=f"clamp-{id(self):x}",
                     at_run=run.select_run,
+                    forwarded=cast(Mapping[object, object], run.observations)
+                    if self.missing is MissingValuePolicy.ERROR
+                    else None,
                 ),
             ),
         )
