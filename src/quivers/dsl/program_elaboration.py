@@ -3478,34 +3478,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         tuple[tuple[str, Local], ...]
             Each reported name with the local holding its value, in step
             order; empty when the program has no ``report`` step.
-
-        Raises
-        ------
-        QiecDiagnosticError
-            If a report names a site or a parameter of the program, which a
-            fit already summarizes or reads, or a name is reported twice.
         """
-        sites = {site.name for site in state.sites}
-        parameters = {name for name, _ in state.parameters}
+        del state
+        # a report that rebinds a site, a parameter, or another report is
+        # refused when it is elaborated as the let it also is
         reported: list[tuple[str, Local]] = []
         for step in declaration.draws:
             if not isinstance(step, ReportStep):
                 continue
-            if step.name in sites or step.name in parameters:
-                self._fail(
-                    step,
-                    f"report {step.name!r} names a "
-                    + ("site" if step.name in sites else "parameter")
-                    + " of the program, which a fit summarizes or reads already",
-                    code="qiec-program",
-                )
-            if any(name == step.name for name, _ in reported):
-                self._fail(
-                    step,
-                    f"report {step.name!r} is reported twice in program "
-                    f"{declaration.name!r}",
-                    code="qiec-program",
-                )
             local = scope.lookup(step.name)
             assert local is not None
             reported.append((step.name, local))

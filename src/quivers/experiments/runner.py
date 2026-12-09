@@ -573,15 +573,16 @@ def _report_draws(
     if not draws:
         raise ExperimentError(
             "experiment-report",
-            f"{plan.program} reports values, but the fit kept no draws to read "
-            "them at",
+            f"{plan.program} reports values, but the fit kept no draws to read them at",
             file=plan.file,
             line=plan.line,
         )
     names = {parameter.name for parameter in entry.parameters}
     data = {name: value for name, value in given.items() if name in names}
     latent = [
-        site.name for site in entry.sites if site.kind == "sample" and site.name in draws
+        site.name
+        for site in entry.sites
+        if site.kind == "sample" and site.name in draws
     ]
     chains, count = next(iter(draws.values())).shape[:2]
     companion = plan.report_entry != plan.entry

@@ -1095,8 +1095,7 @@ def _reports(
         (result,)
         if len(entry.return_names) == 1
         else tuple(
-            cast(TypeExpr, item)
-            for item in cast(TypeApplication, result).arguments
+            cast(TypeExpr, item) for item in cast(TypeApplication, result).arguments
         )
         if entry.return_names
         else ()

@@ -238,8 +238,10 @@ experiment shifted_mean
 
 The upstream `simulated` is a run, and `data y <- experiment simulated` binds the value it
 returned, read at its checked type as a data file's value is read at the parameter's type, so a
-record, a list, an option, and tensors of them bind as they were returned. A value of another type
-than the parameter it fills is refused at the clause. A projection of a run is refused: project
+record, a list, an option, and tensors of them bind as they were returned. An extent the entry
+leaves open, as the axis of a program's `object Row : FinSet _`, is read off the value, as it is
+read off a data file, so a run returning `Real[Fin 48]` fills a parameter `ys : Real[Fin Row]`. A
+value of another type than the parameter it fills is refused at the clause. A projection of a run is refused: project
 a field with a `let` binding instead.
 
 The upstream `fitted` is a fit, whose result is a posterior, so the clause chooses what to read

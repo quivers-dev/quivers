@@ -47,6 +47,16 @@ family Maybe[A : Type] : Type
 record Ref {who : String, weight : Maybe[Real]}
 
 object Obs : FinSet 4
+object Row : FinSet _
+
+export define levels(k : Int) : Real[Fin 3] !{} =
+    let v = k * 1.0
+    return [v, v + 1.0, v + 2.0]
+
+export program by_row(ys : Real[Fin Row]) : Row -> Obs
+    let mu <- sample Normal(loc=0.0, scale=10.0)
+    observe ys : Row <- Normal(loc=mu, scale=0.5)
+    return mu
 
 export define make(k : Int) : Seq[Ref] !{} =
     let w = k * 1.0
@@ -79,6 +89,13 @@ export program regression(scale : Real) : Obs -> Obs
     observe y : Obs <- Normal(loc=mu, scale=0.5)
     return a
 
+export program refs_fit(refs : Seq[Ref], y : Real[Fin Obs]) : Obs -> Obs
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let w <- weigh(refs)
+    let loc = mu + w
+    observe y : Obs <- Normal(loc=loc, scale=0.5)
+    return mu
+
 export define shifted(a : Real) : Real !{} =
     return a + 1.0
 
@@ -110,6 +127,39 @@ experiment weighed_scaled
     sweep k in [2, 3]
     infer sample
     seed 1
+
+experiment fit_made
+    program refs_fit
+    data refs <- experiment made
+    data y <- "y.json" {pin}
+    sweep k in [2, 3]
+    infer svi(steps = 20, draws = 20)
+    seed 5
+
+experiment leveled
+    program levels
+    fix k = 2
+    infer sample
+    seed 1
+
+experiment fit_rows
+    program by_row
+    data ys <- experiment leveled
+    infer svi(steps = 20, draws = 20)
+    seed 5
+
+experiment fit_rows_file
+    program by_row
+    data ys <- "levels.json"
+    infer svi(steps = 20, draws = 20)
+    seed 5
+
+experiment fit_file
+    program refs_fit
+    data refs <- "refs.json"
+    data y <- "y.json" {pin}
+    infer svi(steps = 20, draws = 20)
+    seed 5
 
 experiment fitted
     program regression
@@ -185,6 +235,41 @@ def test_a_run_value_is_read_back_at_its_type_point_by_point(tmp_path: Path) -> 
         }
     again = run_experiment(plan_experiment(path, "weighed"), store=store)
     assert [run.hit for run in again] == [True, True]
+
+
+def test_a_fit_reads_a_run_s_returned_records_as_its_data(tmp_path: Path) -> None:
+    path = _write(tmp_path)
+    # the value make(2) returns, written as a data file reads
+    (tmp_path / "refs.json").write_text(
+        json.dumps([{"who": "a", "weight": 2.0}, {"who": "b", "weight": None}])
+    )
+    store = store_of(tmp_path)
+    runs = run_experiment(plan_experiment(path, "fit_made"), store=store)
+    made = run_experiment(plan_experiment(path, "made"), store=store)
+    assert [at(run.record, "inputs", "upstream", 0, "hash") for run in runs] == [
+        upstream.point.hash for upstream in made
+    ]
+    (from_file,) = run_experiment(plan_experiment(path, "fit_file"), store=store)
+    # the same seed and the same records give the same posterior
+    assert at(runs[0].record, "outputs", "summary") == at(
+        from_file.record, "outputs", "summary"
+    )
+    assert at(runs[1].record, "outputs", "summary") != at(
+        from_file.record, "outputs", "summary"
+    )
+
+
+def test_an_open_extent_is_read_off_the_run_s_value(tmp_path: Path) -> None:
+    path = _write(tmp_path)
+    (tmp_path / "levels.json").write_text(json.dumps([2.0, 3.0, 4.0]))
+    store = store_of(tmp_path)
+    # Real[Fin 3] fills Real[Fin Row], with Row read off the value as a
+    # data file's extent is
+    (run,) = run_experiment(plan_experiment(path, "fit_rows"), store=store)
+    (from_file,) = run_experiment(plan_experiment(path, "fit_rows_file"), store=store)
+    assert at(run.record, "outputs", "summary") == at(
+        from_file.record, "outputs", "summary"
+    )
 
 
 def test_a_sweep_the_entry_takes_is_given_to_it_and_indexes_the_upstream(

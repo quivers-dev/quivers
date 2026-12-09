@@ -14,6 +14,7 @@ import torch
 
 from quivers.dsl.ast_nodes import Module, QiecCallComputation, QiecReturnComputation
 from quivers.dsl.ast_nodes.experiments import ExperimentBinding, ExperimentDecl
+from quivers.dsl._row_elaboration import match_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import QvrQiecSource, _Elaborator
 from quivers.dsl.row_inference import InferenceError, _Inference
@@ -55,6 +56,7 @@ from quivers.qiec.types import (
     STRING,
     FunctionType,
     RecordType,
+    StaticArgument,
     TypeExpr,
     product_type,
     render_static,
@@ -298,6 +300,10 @@ def check_experiment_bindings(
             line=experiment.program_line,
         )
     parameters = {parameter.name: parameter.type for parameter in target.parameters}
+    # an extent the entry leaves open, as a program's ``FinSet _`` object,
+    # is read off the value that fills it, so a source of any one extent fits
+    open_extents = frozenset(binder.name for binder in target.telescope)
+    solved: dict[str, StaticArgument] = {}
     source_types = {}
     base = Path(file).resolve().parent
     for item in experiment.data:
@@ -315,7 +321,9 @@ def check_experiment_bindings(
                 column=item.col,
             ) from error
         expected = parameters.get(item.name)
-        if expected is not None and type_ != expected:
+        if expected is not None and not match_static(
+            expected, type_, open_extents, solved
+        ):
             raise ExperimentError(
                 "experiment-data-read",
                 f"data {item.name} binds {render_static(type_)}, "
@@ -330,7 +338,9 @@ def check_experiment_bindings(
         if type_ is None:
             continue
         expected = parameters.get(upstream.name)
-        if expected is not None and type_ != expected:
+        if expected is not None and not match_static(
+            expected, type_, open_extents, solved
+        ):
             raise ExperimentError(
                 "experiment-upstream",
                 f"data {upstream.name} <- experiment {upstream.experiment} binds "

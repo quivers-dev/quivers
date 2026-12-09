@@ -20,6 +20,7 @@ from quivers.dsl.emit import module_to_source
 from quivers.dsl.parser import parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.experiments import ExperimentError, plan_experiment, run_experiment
+from quivers.experiments.plan import point_hash
 from quivers.literate import weave_document
 from quivers.qiec.serialization import JsonValue
 
@@ -96,9 +97,10 @@ def _flat(record: JsonValue, site: str) -> list[float]:
 def test_reports_are_evaluated_at_each_draw_and_summarized(tmp_path: Path) -> None:
     path = _write(tmp_path)
     plan = plan_experiment(path, "fitted")
+    # report values in label order, then the returned items in order
     assert [item.name for item in plan.reports] == [
-        "total",
         "gap",
+        "total",
         "effect",
         "location",
     ]
@@ -134,15 +136,22 @@ def test_an_unreported_let_return_is_reported_and_a_site_return_is_not(
     assert sorted(at(run.record, "outputs", "summary")) == ["a"]  # type: ignore[arg-type]
 
 
-def test_reports_enter_the_hash_and_an_unreporting_fit_keeps_its_hash(
-    tmp_path: Path,
-) -> None:
-    path = _write(tmp_path)
-    before = plan_experiment(path, "fitted").hash
-    site = plan_experiment(path, "site_fit").hash
-    path.write_text(path.read_text().replace("report gap = a - b", "let gap = a - b"))
-    assert plan_experiment(path, "fitted").hash != before
-    assert plan_experiment(path, "site_fit").hash == site
+def test_reports_enter_the_point_hash_only_when_there_are_any() -> None:
+    inputs = {
+        "kind": "fit",
+        "entry_hash": "entry",
+        "data": (),
+        "values": (),
+        "method": "svi",
+        "options": (),
+        "seed": 3,
+    }
+    plain = point_hash(**inputs)  # type: ignore[arg-type]
+    assert point_hash(**inputs, reports=()) == plain  # type: ignore[arg-type]
+    assert point_hash(**inputs, reports=("gap",)) != plain  # type: ignore[arg-type]
+    assert point_hash(**inputs, reports=("gap",)) != point_hash(  # type: ignore[arg-type]
+        **inputs, reports=("total",)
+    )
 
 
 def test_a_report_is_read_through_an_upstream_projection(tmp_path: Path) -> None:
@@ -168,12 +177,12 @@ def test_a_report_prints_back_as_written() -> None:
         (
             "report gap = a - b",
             "report b = a - b",
-            "report 'b' names a site of the program",
+            "variable 'b' already bound in program",
         ),
         (
             "report gap = a - b",
             "report total = a - b",
-            "report 'total' is reported twice in program 'regression'",
+            "variable 'total' already bound in program",
         ),
     ],
     ids=["site", "twice"],
@@ -190,7 +199,9 @@ def test_a_report_that_does_not_name_a_new_value_is_refused(
 def test_a_return_label_naming_a_site_is_refused(tmp_path: Path) -> None:
     path = _write(
         tmp_path,
-        MODULE.replace("return (effect: a, location: mu)", "return (b: a, location: mu)"),
+        MODULE.replace(
+            "return (effect: a, location: mu)", "return (b: a, location: mu)"
+        ),
     )
     with pytest.raises(ExperimentError) as error:
         plan_experiment(path, "fitted")

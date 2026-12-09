@@ -3567,7 +3567,7 @@ module.exports = grammar({
       optional(field('options', $.option_block)),
       $._newline,
       $._indent,
-      repeat(choice(field('steps', $._program_step), $._newline)),
+      repeat(choice(field('steps', choice($._program_step, $.report_step)), $._newline)),
       $.return_step,
       $._dedent,
     ),
@@ -3688,6 +3688,17 @@ module.exports = grammar({
     // from a chart goal weight or any other tensor expression).
     score_step: $ => seq(
       'score',
+      field('name', $.identifier),
+      '=',
+      field('value', $._let_arith),
+      $._newline,
+    ),
+
+    // Report step: ``report NAME = EXPR``, written only at the top level of
+    // a program body. It binds NAME as a ``let`` step does, and a fit of the
+    // program evaluates and summarizes the value at each retained draw.
+    report_step: $ => seq(
+      'report',
       field('name', $.identifier),
       '=',
       field('value', $._let_arith),

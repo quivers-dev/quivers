@@ -2930,7 +2930,14 @@ def _core_validator(type_: TypeExpr) -> RuntimeValidator | None:
                 return None
             return _tensor_validator(element_validator, shape[1])
         if type_.constructor.name.startswith("Product"):
-            type_nodes = (TypeVariable, TypeApplication, FunctionType, EqualityType)
+            type_nodes = (
+                TypeVariable,
+                TypeApplication,
+                FunctionType,
+                EqualityType,
+                RecordType,
+                VariantType,
+            )
             if not all(isinstance(item, type_nodes) for item in type_.arguments):
                 return None
             validators = tuple(

@@ -76,8 +76,9 @@ refused, since no point of $E$ would be determined.
 The value bound is read from the record of $u_x(p)$:
 
 - when $E$ is a run, the value it returned, read back at its checked type $\tau$; the parameter
-  $x$ fills, when there is one, must have type $\tau$, and a `let` reading $x$ checks against
-  $\tau$;
+  $x$ fills, when there is one, must have type $\tau$ under some assignment of the extents the
+  entry leaves open (each solved once, from the shape of the value), and a `let` reading $x$
+  checks against $\tau$;
 - when $E$ is a fit, the projection $\pi_x$: the posterior mean of a site or of every site
   (a record labelled by site), or $K$ draws of a site or of every site, the draws at positions
   $\lfloor iN/K \rfloor$, $0 \le i < K$, of the $N$ draws in chain order. A fit without a

@@ -25944,8 +25944,17 @@
                 "type": "FIELD",
                 "name": "steps",
                 "content": {
-                  "type": "SYMBOL",
-                  "name": "_program_step"
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "_program_step"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "report_step"
+                    }
+                  ]
                 }
               },
               {
@@ -27456,6 +27465,39 @@
         {
           "type": "STRING",
           "value": "score"
+        },
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "="
+        },
+        {
+          "type": "FIELD",
+          "name": "value",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_let_arith"
+          }
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_newline"
+        }
+      ]
+    },
+    "report_step": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "report"
         },
         {
           "type": "FIELD",
