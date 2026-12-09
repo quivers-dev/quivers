@@ -1843,6 +1843,7 @@ class _Query:
                         observation, states, work, closure, options
                     )
                 else:
+                    assert machine is not None
                     query = machine.observation(observation, closure, options)
             except ValueError, ArithmeticError, RelationLimitError:
                 return None
@@ -1855,6 +1856,7 @@ class _Query:
                         observation, states, work, closure, options
                     )
                 else:
+                    assert machine is not None
                     query = machine.observation(observation, closure, options)
                 if semiring == "log":
                     return query._log_total(inputs)

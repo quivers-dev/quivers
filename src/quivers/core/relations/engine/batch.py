@@ -387,6 +387,12 @@ class BatchItem:
     observed: bool = False
 
 
+def options_of(item: BatchItem) -> EngineOptions:
+    """The engine switches an item was compiled under."""
+    assert item.query is not None
+    return item.query.options
+
+
 def _single(
     query: ObservationQuery, semiring: str
 ) -> Callable[[torch.Tensor], torch.Tensor]:
@@ -504,10 +510,7 @@ def _kernel(
         if (
             plain
             and observed is not None
-            and observed.usable(
-                items[plain[0]].query.options,
-                inputs,  # type: ignore[union-attr]
-            )
+            and observed.usable(options_of(items[plain[0]]), inputs)
         ):
             from quivers.core.relations.engine.arcweight_backend import arcweight_module
 

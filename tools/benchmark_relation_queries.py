@@ -312,7 +312,11 @@ def _case(name: str, length: int, repeats: int) -> dict[str, float]:
             observations.append((word(0, x), word(1, _noisy(random, x))))
         limits = RuntimeRecord(
             labels=("closure", "states", "work"),
-            values=(torch.tensor(64), torch.tensor(100000000), torch.tensor(1000000000)),
+            values=(
+                torch.tensor(64),
+                torch.tensor(100000000),
+                torch.tensor(1000000000),
+            ),
         )
 
         def batch() -> float:
@@ -326,7 +330,9 @@ def _case(name: str, length: int, repeats: int) -> dict[str, float]:
                 "stop": torch.tensor(-0.1, dtype=torch.float64),
             }
             labels = tuple(sorted(fields))
-            record = RuntimeRecord(labels=labels, values=tuple(fields[k] for k in labels))
+            record = RuntimeRecord(
+                labels=labels, values=tuple(fields[k] for k in labels)
+            )
             begin = perf_counter()
             values = query.evaluate_batch(
                 (tuple(observations), record, limits), handler.output_type
