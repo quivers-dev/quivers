@@ -23,6 +23,7 @@ from dataclasses import dataclass
 import numpy as np
 import numpy.typing as npt
 
+from quivers.core.relations.engine import _faults
 from quivers.core.relations.topology import RelationTopology
 
 SCHEMA_VERSION = 1
@@ -209,6 +210,13 @@ def leaf_arrays(topology: RelationTopology) -> tuple[MachineArrays, LeafTables]:
     all_slots = np.concatenate(
         (np.array([mark.weight for mark in initial], dtype=np.int64), slots[order])
     )
+    if "tied_slot" in _faults.ACTIVE:
+        # a tied weight read from the slot after its own
+        shared = np.bincount(all_slots, minlength=len(topology.weight_names)) > 1
+        wrong = shared[all_slots]
+        all_slots = np.where(
+            wrong, (all_slots + 1) % len(topology.weight_names), all_slots
+        )
     counts = np.bincount(sources, minlength=states)
     counts[0] = len(initial)
     offsets = np.concatenate(([0], np.cumsum(counts))).astype(np.int64)

@@ -24,6 +24,7 @@ import numpy as np
 import torch
 
 from quivers.core.algebras import DivergentClosureError
+from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.backend import StructuralPlan
 from quivers.core.relations.engine.interchange import LeafTables
 from quivers.core.relations.queries import (
@@ -269,6 +270,8 @@ class _ImplicitStar(torch.autograd.Function):
         # the adjoint of x = b + x C is y = g + y C^T, then db = y and
         # dC = x^T y
         adjoint = _iterate(grad, matrix.transpose(1, 2), tolerance, iterations)
+        if "no_adjoint" in _faults.ACTIVE:
+            adjoint = grad
         return adjoint, solution.unsqueeze(-1) * adjoint.unsqueeze(-2), None, None
 
 
@@ -702,7 +705,10 @@ class PlanEvaluator:
         """
         weights = self.arc_weights(slots, arc_marks, semiring)
         alpha = slots.new_full((self.size,), semiring.zero)
-        for index, level in enumerate(self.levels):
+        levels = self.levels
+        if "components_out_of_order" in _faults.ACTIVE and len(levels) > 2:
+            levels = (levels[0], *levels[2:], levels[1])
+        for index, level in enumerate(levels):
             incoming = level.incoming
             entry = semiring.scatter(
                 semiring.times(
@@ -753,6 +759,8 @@ class PlanEvaluator:
         self, entry: torch.Tensor, matrix: torch.Tensor, semiring: Semiring
     ) -> torch.Tensor:
         options = self.options
+        if "skip_closure" in _faults.ACTIVE:
+            return entry
         if options.solver == "exact":
             star = kleene_star(matrix, semiring)
             return semiring.sum(semiring.times(entry[:, :, None], star), 1)

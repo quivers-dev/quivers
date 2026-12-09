@@ -30,6 +30,7 @@ import torch
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 
+from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.evaluate import LOG, kleene_star, safe_logsumexp
 from quivers.core.relations.engine.interchange import EPSILON_LABEL, MachineArrays
 from quivers.core.relations.queries import (
@@ -169,7 +170,12 @@ class LatticeMachine:
                 shape
             )
             if not any(pattern):
-                table = kleene_star(table.unsqueeze(0), LOG).squeeze(0)
+                if "skip_closure" in _faults.ACTIVE:
+                    table = torch.where(
+                        torch.eye(size, dtype=torch.bool), 0.0, -inf
+                    ).to(table.dtype)
+                else:
+                    table = kleene_star(table.unsqueeze(0), LOG).squeeze(0)
             result.append(table)
         return tuple(result)
 
@@ -253,8 +259,9 @@ def _grid(
     size = machine.leaf.num_states
     star, right, down, both = tables
     sx, sy = machine.alphabets
-    right = torch.cat((right, right.new_full((1, size, size), -inf)))
-    down = torch.cat((down, down.new_full((1, size, size), -inf)))
+    pad = -inf
+    right = torch.cat((right, right.new_full((1, size, size), pad)))
+    down = torch.cat((down, down.new_full((1, size, size), pad)))
     both = torch.cat((both, both.new_full((sx, 1, size, size), -inf)), dim=1)
     both = torch.cat((both, both.new_full((1, sy + 1, size, size), -inf)))
     both = both.reshape(-1, size, size)
@@ -288,7 +295,7 @@ def _grid(
         vectors = [shifted, previous]
         matrices = [right_cells, down_cells]
         if d >= 2:
-            earlier = diagonals[-2]
+            earlier = diagonals[-1 if "shift_diagonal" in _faults.ACTIVE else -2]
             vectors.append(torch.cat((blank, earlier[:, :-1]), dim=1))
             pair = x_before * (sy + 1) + y_before
             matrices.append(
@@ -300,6 +307,8 @@ def _grid(
         if closed:
             current = _apply(current, star)
         diagonals.append(current)
+    if "padded_readout" in _faults.ACTIVE:
+        lengths = np.broadcast_to(np.array([n, m]), lengths.shape)
     ends = torch.as_tensor(lengths[:, 0] + lengths[:, 1])
     rows = torch.arange(batch)
     stacked_all = torch.stack(diagonals, dim=1)

@@ -256,3 +256,26 @@ def test_wavefront_steps_and_plan_states_grow_linearly():
     states = machine.leaf.num_states
     for length, size in zip((10, 20, 40), sizes, strict=True):
         assert size <= states * (length + 1) ** observed
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_closure_derivatives_agree_across_solvers(seed):
+    generated = case(seed, max_tapes=2, max_states=4)
+    # every tape unobserved makes every arc a closure arc
+    observed = tuple(None for _ in generated.observed)
+    machine = prepared(generated)
+    plan = NumpyBackend().compile_plan(
+        (machine.leaf,), Leaf(0), observed, Limits(None, None)
+    )
+    derivatives = []
+    for options in SOLVERS:
+        evaluator = PlanEvaluator(plan, machine.tables, None, options)
+        theta = machine.log_slots.clone().requires_grad_(True)
+        total = evaluator.forward(theta, LOG)
+        assert total.requires_grad == bool(plan.machine.num_arcs), generated.source()
+        if not total.requires_grad:
+            return
+        (gradient,) = torch.autograd.grad(total, theta)
+        derivatives.append(gradient)
+    for gradient in derivatives[1:]:
+        torch.testing.assert_close(gradient, derivatives[0], rtol=1e-7, atol=1e-10)
