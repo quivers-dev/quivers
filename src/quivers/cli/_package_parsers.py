@@ -60,10 +60,16 @@ def add_package_parsers(
     )
     publishing = sub.add_parser(
         "publish",
-        help="Add a version of a package to a package index (a git repository of "
-        "package metadata), committing the entry in a checkout of it.",
+        help="Add a version of a package to a package index: a git repository of "
+        "package metadata (committing the entry in a checkout of it), or an atproto "
+        "repository (creating a record in it, signed in through "
+        "QVR_ATPROTO_IDENTIFIER and QVR_ATPROTO_APP_PASSWORD or `lairs login`).",
     )
-    publishing.add_argument("index", help="A git working tree of the index.")
+    publishing.add_argument(
+        "index",
+        help="A git working tree of the index, or at://<did-or-handle> for the "
+        "signed-in account's atproto index.",
+    )
     publishing.add_argument(
         "--git", required=True, metavar="URL", help="The package's repository."
     )

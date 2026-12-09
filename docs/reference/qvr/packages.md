@@ -188,6 +188,31 @@ a version already listed, and commits the entry in `INDEX`, a working tree of th
 it is left to the publisher. A published package depends only on packages of its own index. A
 build refuses an indexed version whose modules do not hash to what its entry publishes.
 
+### Indexes on atproto
+
+An index can also be a publisher's atproto repository. A manifest names it by an `at://` URL with
+the publisher's DID or handle:
+
+```toml
+[indexes]
+main = "at://did:plc:abc123"
+```
+
+Each published version is a record of the collection `dev.quivers.package.version` in that
+repository, keyed `<name>:<version>`, carrying what a git index file carries: the source
+repository and commit, the dependencies with their minimum versions, and the module hashes.
+Resolution lists the collection. The lockfile records, as the index's commit, a digest of the
+listing (every record key with its CID). Published records are never rewritten. A locked build
+refuses a record that no longer names the commit the lockfile pins, and every build checks module
+hashes as it does for a git index.
+
+`qvr publish at://<did-or-handle> --git URL --rev REV` makes the same checks as publishing to a git
+index and creates the record in the signed-in account's repository. It signs in with the app
+password in `QVR_ATPROTO_IDENTIFIER` and `QVR_ATPROTO_APP_PASSWORD`, or uses the session `lairs
+login` saved, and refuses a repository the account does not own. Atproto indexes need the `layers`
+extra (`pip install 'quivers[layers]'`). The record schema ships as a lexicon in
+`quivers/packages/lexicons/`.
+
 ## Versions from interface diffs
 
 `qvr bump --against REF` checks the package and the previous version (`REF` is a directory or a

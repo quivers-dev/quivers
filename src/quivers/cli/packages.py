@@ -7,6 +7,7 @@ Surface::
     qvr bump --against v1.2.0     # classify the interface change, check the version
     qvr bump --against v1.2.0 --write
     qvr publish INDEX --git URL --rev v1.3.0
+    qvr publish at://alice.example --git URL --rev v1.3.0
     qvr migrate --dependency worlds@1.0.0..2.0.0 runs/fit.json
 
 Each command works on the package containing the working directory, or the
@@ -25,12 +26,19 @@ from quivers.dsl.modules import ModuleError
 from quivers.dsl.parser import ParseError
 from quivers.packages.bump import BumpError
 from quivers.packages.git import GitCache, GitError
+from quivers.packages.atindex import is_atproto_index
 from quivers.packages.index import PackageIndexError
 from quivers.packages.lenses import LensError
 from quivers.packages.lockfile import LockfileError
 from quivers.packages.manifest import ManifestError, find_package_root
 from quivers.packages.migration import DependencyMigrationError, DependencyMigrator
-from quivers.packages.release import ReleaseError, bump, previous_version, publish
+from quivers.packages.release import (
+    ReleaseError,
+    bump,
+    previous_version,
+    publish,
+    publish_record,
+)
 from quivers.packages.resolve import ResolutionError
 from quivers.packages.versions import Version, VersionError
 from quivers.packages.workspace import PackageError, Workspace
@@ -188,9 +196,8 @@ def publish_main(args: argparse.Namespace) -> int:
     Returns
     -------
     int
-        0 when the entry was committed, 1 on a refusal.
+        0 when the entry was committed (or its record created), 1 on a refusal.
     """
-    index = Path(args.index)
     if args.cache:
         cache = GitCache(Path(args.cache))
     else:
@@ -200,13 +207,21 @@ def publish_main(args: argparse.Namespace) -> int:
             if package is not None
             else GitCache(Path.home() / ".cache" / "quivers" / "packages")
         )
+    target = str(args.index)
     try:
-        entry = publish(index, str(args.git), str(args.rev), cache)
+        if is_atproto_index(target):
+            entry, uri = publish_record(target, str(args.git), str(args.rev), cache)
+            destination = uri
+
+        else:
+            entry = publish(Path(target), str(args.git), str(args.rev), cache)
+            destination = target
+
     except _FAILURES as error:
         return _fail(error)
     print(
         f"published {entry.name} {entry.version.render()} ({entry.url} at "
-        f"{entry.commit[:12]}) to {index}"
+        f"{entry.commit[:12]}) to {destination}"
     )
     return 0
 

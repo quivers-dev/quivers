@@ -7,4 +7,6 @@ their selection.
 
 ::: quivers.packages.index
 
+::: quivers.packages.atindex
+
 ::: quivers.packages.git
