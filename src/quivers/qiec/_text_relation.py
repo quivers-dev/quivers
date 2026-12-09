@@ -12,6 +12,7 @@ record fields through any construction of the recipe.
 from __future__ import annotations
 
 import struct
+from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -1651,6 +1652,45 @@ class _Query:
         return self.path_record(machine, walks, path, values, result_type)
 
 
+_QUERIES: OrderedDict[tuple[TextRelationQuery, str], _Query] = OrderedDict()
+"""Query runtimes by relation and name, so every run of a module shares its plans."""
+
+_QUERY_CACHE_SIZE = 256
+"""The most query runtimes kept; each holds its own bounded plan caches."""
+
+
+def _query_for(adapter: TextRelationQuery, name: str) -> _Query:
+    """The shared query runtime of a relation query, created on first use.
+
+    A handler is attached afresh for every run of a module (each step of a
+    fit, each draw), but the relation, its tapes and its operation are the
+    same, so the runtime and its compiled plans are kept across runs, keyed
+    by the query descriptor's content.
+
+    Parameters
+    ----------
+    adapter : TextRelationQuery
+        The query descriptor.
+    name : str
+        The relation named in diagnostics.
+
+    Returns
+    -------
+    _Query
+        The runtime.
+    """
+    key = (adapter, name)
+    query = _QUERIES.get(key)
+    if query is None:
+        query = _Query(adapter, name)
+        _QUERIES[key] = query
+        if len(_QUERIES) > _QUERY_CACHE_SIZE:
+            _QUERIES.popitem(last=False)
+    else:
+        _QUERIES.move_to_end(key)
+    return query
+
+
 def text_relation_handler(
     definition: HandlerDef, adapter: TextRelationQuery
 ) -> RuntimeHandler:
@@ -1669,7 +1709,7 @@ def text_relation_handler(
         A linear sparse relation query attachment.
     """
     name = definition.name.rsplit(".", 2)[0]
-    query = _Query(adapter, name)
+    query = _query_for(adapter, name)
     result = definition.output_type
     operation = adapter.operation
 
