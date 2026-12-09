@@ -115,6 +115,8 @@ from quivers.qiec.terms import (
     Call,
     CaseBranch,
     Comprehension,
+    Traverse,
+    IndexFold,
     DistributionValue,
     HoleValue,
     Lambda,
@@ -561,6 +563,8 @@ _BINDING_FORMS: dict[type[dx.Model], _BindingForm] = {
     VariantBranch: _BindingForm(binders="binder", scope=("body",)),
     VariantRest: _BindingForm(binders="binder", scope=("body",)),
     LetRec: _BindingForm(binders="bindings", scope=("body",), recursive=True),
+    Traverse: _BindingForm(binders="binder", scope=("body",)),
+    IndexFold: _BindingForm(binders="binders", scope=("body",)),
 }
 """The value-binding structure of the core: which field of each record binds
 locals and over which fields, as the kernel checker scopes them."""

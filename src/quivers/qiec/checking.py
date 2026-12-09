@@ -110,6 +110,8 @@ from quivers.qiec.terms import (
     HoleValue,
     Lambda,
     LetRec,
+    IndexFold,
+    Traverse,
     RecordConcat,
     RecordRestriction,
     RecordValue,
@@ -1973,6 +1975,8 @@ def _computation_static_scopes(computation: Computation) -> tuple[StaticScopeId,
         elif isinstance(term, LetRec):
             pending.append(term.body)
             pending.extend(binding.function.body for binding in term.bindings)
+        elif isinstance(term, Traverse):
+            pending.append(term.body)
         elif not isinstance(term, Apply):
             raise KernelError(f"unknown computation term {term!r}")
     return tuple(scopes)
@@ -3129,6 +3133,29 @@ def infer_value(
             )
         _check_static_variable_scope(expected, context, subject="comprehension type")
         return expected
+    if isinstance(value, IndexFold):
+        if len(value.binders) != 2 or value.binders[1].type != INT:
+            raise KernelError(
+                "an index fold binds an accumulator and an Int index",
+                "qiec-primitive",
+            )
+        registry.validate_type(value.result_type)
+        state = value.binders[0]
+        initial = infer_value(value.initial, registry, context)
+        body = infer_value(
+            value.body, registry, context.extend(state).extend(value.binders[1])
+        )
+        for part, found in (("initial value", initial), ("step", body)):
+            if found != state.type or found != value.result_type:
+                raise KernelError(
+                    f"an index fold's {part} has type {render_static(found)}, and "
+                    f"its accumulator {render_static(state.type)}",
+                    "qiec-primitive",
+                )
+        _check_static_variable_scope(
+            value.result_type, context, subject="index fold type"
+        )
+        return value.result_type
     if isinstance(value, LetValue):
         if not value.bindings:
             raise KernelError("a let binds at least one value", "qiec-primitive")
@@ -3863,7 +3890,64 @@ def _infer_computation(
         return _infer_resume(computation, registry, context)
     if isinstance(computation, Apply | VariantCase | VariantSplit | LetRec):
         return _infer_row_or_function_computation(computation, registry, context)
+    if isinstance(computation, Traverse):
+        return _infer_traverse(computation, registry, context)
     raise KernelError(f"unknown computation term {computation!r}")
+
+
+def _infer_traverse(
+    computation: Traverse,
+    registry: KernelRegistry,
+    context: CheckContext,
+) -> ComputationType:
+    """Check a traversal: its body once, at a symbolic index.
+
+    The body is checked once with the binder an ``Int`` in scope, whatever
+    the extent, so the check does not grow with the extent. The result is
+    the body's result type along a new leading axis of the extent, and
+    the effects are the body's.
+
+    Parameters
+    ----------
+    computation : Traverse
+        The traversal.
+    registry : KernelRegistry
+        Declarations in scope.
+    context : CheckContext
+        Bindings in scope.
+
+    Returns
+    -------
+    ComputationType
+        The tensor of results and the body's effects.
+
+    Raises
+    ------
+    KernelError
+        If the binder is not an ``Int``, the extent is not a nat index
+        term in scope, or the claimed result type is not the body's result
+        along the extent.
+    """
+    if computation.binder.type != INT:
+        raise KernelError("a traversal's binder is an Int index", "qiec-primitive")
+    registry.validate_type(computation.result_type)
+    body = _infer_computation(
+        computation.body, registry, context.extend(computation.binder)
+    )
+    inner = tensor_shape(body.result)
+    expected = (
+        tensor_type(body.result, (computation.extent,))
+        if inner is None
+        else tensor_type(inner[0], (computation.extent, *inner[1]))
+    )
+    if computation.result_type != expected:
+        raise KernelError(
+            f"traversal has type {render_static(expected)}, not the claimed "
+            f"{render_static(computation.result_type)}",
+            "qiec-primitive",
+        )
+    _check_static_variable_scope(expected, context, subject="traversal type")
+    return _checked_computation_type(body.effects, expected, registry, context)
 
 
 def _check_handler_arguments(
@@ -4884,6 +4968,10 @@ def resumption_use(computation: Computation) -> ResumptionUse:
         return NEVER
     if isinstance(computation, LetRec):
         return resumption_use(computation.body)
+    if isinstance(computation, Traverse):
+        # the body runs once per index, any number of times
+        body = resumption_use(computation.body)
+        return body.then(body)
     if isinstance(computation, VariantCase | VariantSplit):
         bodies = (
             [branch.body for branch in computation.branches]

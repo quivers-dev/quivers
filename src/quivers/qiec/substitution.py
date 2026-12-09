@@ -84,6 +84,8 @@ from quivers.qiec.terms import (
     Rowwise,
     CholeskyFactor,
     Comprehension,
+    Traverse,
+    IndexFold,
     LetBinding,
     LetValue,
     Value,
@@ -909,6 +911,17 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
             value=substitute_value(value.value, substitution),
             result_type=substitute_type(value.result_type, substitution),
         )
+    if isinstance(value, IndexFold):
+        return IndexFold(
+            binders=tuple(
+                Local(name=binder.name, type=substitute_type(binder.type, substitution))
+                for binder in value.binders
+            ),
+            extent=substitute_index(value.extent, substitution),
+            initial=substitute_value(value.initial, substitution),
+            body=substitute_value(value.body, substitution),
+            result_type=substitute_type(value.result_type, substitution),
+        )
     if isinstance(value, Comprehension):
         return Comprehension(
             binder=Local(
@@ -1152,6 +1165,7 @@ def substitute_computation(
             | VariantCase
             | VariantSplit
             | LetRec
+            | Traverse
             | Mask,
         )
         and not substitution.types
@@ -1312,6 +1326,13 @@ def substitute_computation(
                 for binding in computation.bindings
             ),
             body=substitute_computation(computation.body, substitution),
+        )
+    if isinstance(computation, Traverse):
+        return Traverse(
+            binder=substitute_local(computation.binder, substitution),
+            extent=substitute_index(computation.extent, substitution),
+            body=substitute_computation(computation.body, substitution),
+            result_type=substitute_type(computation.result_type, substitution),
         )
     raise TypeError(f"unknown computation term {computation!r}")
 

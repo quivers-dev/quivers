@@ -71,6 +71,8 @@ from quivers.qiec.terms import (
     HoleValue,
     Lambda,
     LetRec,
+    IndexFold,
+    Traverse,
     RecordConcat,
     RecordRestriction,
     RecordValue,
@@ -1196,6 +1198,29 @@ class _BindFrame(ContinuationFrame):
 
     binder: Local = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     then: Computation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    environment: Mapping[Local, HeldValue] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+
+class _TraverseFrame(ContinuationFrame):
+    """A continuation frame collecting the runs of a traversal's body.
+
+    Parameters
+    ----------
+    traversal
+        The traversal.
+    extent
+        Its extent.
+    results
+        The results of the runs so far, in index order.
+    environment
+        The bindings in scope for the body, without the index.
+    """
+
+    traversal: Traverse = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    extent: int
+    results: tuple[HeldValue, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     environment: Mapping[Local, HeldValue] = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -3413,6 +3438,18 @@ class Evaluator:
                 value.result_type,
                 self.numbers,
             )
+        if isinstance(value, IndexFold):
+            extent = _extent(PlateAxis(name="fold", size=value.extent))
+            state, index = value.binders
+            current = self._value(value.initial, environment)
+            for position in range(extent):
+                current = self._value(
+                    value.body,
+                    Scope.of(environment)
+                    .bind(state, current)
+                    .bind(index, self.numbers.number("integer", position)),
+                )
+            return current
         if isinstance(value, LetValue):
             scope = Scope.of(environment)
             for binding in value.bindings:
@@ -4351,6 +4388,25 @@ class Evaluator:
                     env = Scope.of(frame.environment).bind(frame.binder, value)
                     current = frame.then
                     continue
+                if isinstance(frame, _TraverseFrame):
+                    results = (*frame.results, value)
+                    env = Scope.of(frame.environment)
+                    if len(results) == frame.extent:
+                        current = _Returned(
+                            value=_stacked(
+                                list(results),
+                                frame.traversal.result_type,
+                                self.numbers,
+                            )
+                        )
+                        continue
+                    stack.append(frame.with_(results=results))
+                    env = env.bind(
+                        frame.traversal.binder,
+                        self.numbers.number("integer", len(results)),
+                    )
+                    current = frame.traversal.body
+                    continue
                 if isinstance(frame, _PathFrame):
                     resumption_path = frame.resumption_path
                     continue
@@ -4462,6 +4518,25 @@ class Evaluator:
                     )
                 )
                 current = current.first
+                continue
+            if isinstance(current, Traverse):
+                # the body runs at each index in order; the frame collects
+                # each run's result and starts the next
+                extent = _extent(PlateAxis(name="traverse", size=current.extent))
+                if extent == 0:
+                    current = _Returned(
+                        value=_stacked([], current.result_type, self.numbers)
+                    )
+                    continue
+                stack.append(
+                    _TraverseFrame(
+                        traversal=current, extent=extent, results=(), environment=env
+                    )
+                )
+                env = Scope.of(env).bind(
+                    current.binder, self.numbers.number("integer", 0)
+                )
+                current = current.body
                 continue
             if isinstance(current, Handle):
                 handler = self._handler_for(current.handler)
@@ -5594,13 +5669,16 @@ class Evaluator:
                 pending.append(
                     (term.then if term.condition.value else term.otherwise, shadowed)
                 )
-            elif isinstance(term, Bind | Comprehension):
+            elif isinstance(term, Bind | Comprehension | Traverse):
                 if isinstance(term, Bind):
                     pending.append((term.first, shadowed))
                     body = term.then
                 else:
                     body = term.body
                 pending.append((body, shadowed | {term.binder}))
+            elif isinstance(term, IndexFold):
+                pending.append((term.initial, shadowed))
+                pending.append((term.body, shadowed.union(term.binders)))
             elif isinstance(term, CaseBranch):
                 pending.append((term.body, shadowed.union(term.fields)))
             elif isinstance(term, LetValue):

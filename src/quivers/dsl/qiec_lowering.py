@@ -177,6 +177,8 @@ from quivers.qiec import (
     Rowwise,
     CholeskyFactor,
     Comprehension,
+    Traverse,
+    IndexFold,
     LetBinding,
     LetValue,
     primitive,
@@ -5037,6 +5039,119 @@ class _Elaborator(
             authored,
         )
 
+    def _lower_symbolic_fold(
+        self,
+        authored: surface.LetExprCall,
+        accumulator: surface.LetExprLambda,
+        item_lambda: surface.LetExprLambda,
+        source: Value,
+        source_expr: surface.LetExprNode,
+        source_type: TypeExpr,
+        extent: IndexTerm,
+        initial_expr: surface.LetExprNode,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+    ) -> Value:
+        """Lower a ``fold`` whose leading extent is an index term.
+
+        The body is lowered once, over an accumulator local of the initial
+        value's type and the source at a fresh ``Int`` index, under an
+        :class:`IndexFold`, so the term does not grow with the extent. The
+        accumulator keeps one type throughout: a body whose value has
+        another type than the initial value is refused.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            The ``fold`` application.
+        accumulator, item_lambda : surface.LetExprLambda
+            The curried lambda ``acc -> item -> body`` and its inner part.
+        source : Value
+            The lowered source.
+        source_expr : surface.LetExprNode
+            The source as written.
+        source_type : TypeExpr
+            Its type.
+        extent : IndexTerm
+            Its leading extent.
+        initial_expr : surface.LetExprNode
+            The initial accumulator.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the application.
+
+        Returns
+        -------
+        Value
+            The fold, after the source's binding when it is not atomic.
+        """
+        bindings: list[LetBinding] = []
+        outer = context
+        if not _atomic(source_expr):
+            shared = self._shared_local("fold_source", source_type, context)
+            bindings.append(LetBinding(binder=shared, value=source))
+            outer = context.extend(shared)
+            source_expr = surface.LetExprVar(
+                name=shared.name, line=authored.line, col=authored.col
+            )
+        initial = self._lower_value(
+            initial_expr, scope, context, static_bindings, (*path, "init")
+        )
+        state_type = self._value_type(initial, context, initial_expr)
+        state = self._shared_local("fold_state", state_type, outer)
+        index = Local(
+            name=self._fresh_collection_index(outer.extend(state), (*path, "fold")),
+            type=INT,
+        )
+        body_context = outer.extend(state).extend(index)
+        item = self._collection_item(
+            source_expr,
+            source_type,
+            surface.LetExprVar(name=index.name, line=authored.line, col=authored.col),
+            Var(local=index),
+            body_context,
+        )
+        body_expr = substitute_let_expr(
+            item_lambda.body,
+            {
+                accumulator.param: surface.LetExprVar(
+                    name=state.name, line=authored.line, col=authored.col
+                ),
+                item_lambda.param: item,
+            },
+        )
+        body = self._lower_value(
+            body_expr, scope, body_context, static_bindings, (*path, "body"), state_type
+        )
+        body_type = self._value_type(body, body_context, body_expr)
+        if body_type != state_type:
+            self._fail(
+                authored,
+                f"fold over a symbolic extent keeps one accumulator type; the "
+                f"initial value is {self._render(state_type)} and a step gives "
+                f"{self._render(body_type)}",
+                code="qiec-primitive",
+            )
+        return self._let(
+            bindings,
+            IndexFold(
+                binders=(state, index),
+                extent=extent,
+                initial=initial,
+                body=body,
+                result_type=state_type,
+            ),
+            context,
+            authored,
+        )
+
     def _lower_collection_value(
         self,
         authored: surface.LetExprCall,
@@ -5094,14 +5209,21 @@ class _Elaborator(
                     code="qiec-primitive",
                 )
             extent = shape[1][0]
-            if not isinstance(extent, IndexLiteral):
-                self._fail(
-                    authored,
-                    "length of a statically polymorphic tensor is an index term, "
-                    "not an Int value; specialize the extent before using length",
-                    code="qiec-primitive",
-                )
-            return LiteralValue(value=int(extent.value), type=INT)
+            if isinstance(extent, IndexLiteral):
+                return LiteralValue(value=int(extent.value), type=INT)
+            # an extent that is an index term counts its own axis: the sum
+            # of one per index, an Int that is the extent once it is known
+            index = Local(
+                name=self._fresh_collection_index(context, (*path, "length")),
+                type=INT,
+            )
+            ones = Comprehension(
+                binder=index,
+                extent=extent,
+                body=LiteralValue(value=1, type=INT),
+                result_type=tensor_type(INT, (extent,)),
+            )
+            return Reduction(operator="sum", value=ones, result_type=INT)
         if authored.func == "fold":
             return self._lower_fold(
                 authored, scope, context, static_bindings, path, expected
@@ -5210,12 +5332,6 @@ class _Elaborator(
                 code="qiec-primitive",
             )
         extent = shape[1][0]
-        if not isinstance(extent, IndexLiteral):
-            self._fail(
-                authored,
-                "fold requires a statically known leading extent",
-                code="qiec-primitive",
-            )
         accumulator = self._collection_lambda(authored, 2, parameters=2)
         if not isinstance(accumulator.body, surface.LetExprLambda):
             self._fail(
@@ -5224,6 +5340,21 @@ class _Elaborator(
                 code="qiec-primitive",
             )
         item_lambda = accumulator.body
+        if not isinstance(extent, IndexLiteral):
+            return self._lower_symbolic_fold(
+                authored,
+                accumulator,
+                item_lambda,
+                source,
+                source_expr,
+                source_type,
+                extent,
+                initial_expr,
+                scope,
+                context,
+                static_bindings,
+                path,
+            )
         count = int(extent.value)
         if count == 0:
             return self._lower_value(
@@ -8594,14 +8725,9 @@ class _Elaborator(
                 code="qiec-primitive",
             )
         extent = shape[1][0]
-        if not isinstance(extent, IndexLiteral):
-            self._fail(
-                authored,
-                "traverse requires a statically known leading extent",
-                code="qiec-primitive",
-            )
-        count = int(extent.value)
-        if count == 0:
+        symbolic = not isinstance(extent, IndexLiteral)
+        count = 0 if symbolic else int(cast(IndexLiteral, extent).value)
+        if not symbolic and count == 0:
             self._fail(
                 authored,
                 "traverse cannot infer the result type of an empty tensor",
@@ -8665,6 +8791,20 @@ class _Elaborator(
             context = context.extend(shared)
             source_expr = surface.LetExprVar(
                 name=shared.name, line=authored.line, col=authored.col
+            )
+        if symbolic:
+            return self._lower_symbolic_traverse(
+                authored,
+                function,
+                source_expr,
+                source_type,
+                extent,
+                shared,
+                source,
+                scope,
+                context,
+                path,
+                static_bindings,
             )
         occupied = {local.name for local in context.locals}
         for position in range(count):
@@ -8744,6 +8884,111 @@ class _Elaborator(
         )
         for local, call in reversed(calls):
             body = Bind(binder=local, first=call, then=body)
+        if shared is not None:
+            body = Bind(binder=shared, first=Return(value=source), then=body)
+        return body
+
+    def _lower_symbolic_traverse(
+        self,
+        authored: surface.QiecCallComputation,
+        function: surface.LetExprLambda,
+        source_expr: surface.LetExprNode,
+        source_type: TypeExpr,
+        extent: IndexTerm,
+        shared: Local | None,
+        source: Value,
+        scope: Telescope,
+        context: CheckContext,
+        path: tuple[str | int, ...],
+        static_bindings: Mapping[str, StaticArgument] | None,
+    ) -> Computation:
+        """Lower a traversal whose leading extent is an index term.
+
+        The lambda's call is lowered once, its item the source at a fresh
+        ``Int`` index, under a :class:`Traverse` over the extent, so the
+        checked term has one call whatever the extent: a computation over
+        ``[n : Nat]`` items or an open finite object is checked once and
+        its size does not depend on the data it is run on. A body that
+        resumes a handler clause's continuation is refused: a symbolic
+        extent cannot say how many times it resumes.
+
+        Parameters
+        ----------
+        authored : surface.QiecCallComputation
+            The traversal, for diagnostics.
+        function : surface.LetExprLambda
+            The lambda applied to each item.
+        source_expr : surface.LetExprNode
+            The source, a variable or literal (a shared binding otherwise).
+        source_type : TypeExpr
+            Its type.
+        extent : IndexTerm
+            Its leading extent.
+        shared : Local or None
+            The binding of a source that is not atomic.
+        source : Value
+            The lowered source, bound to ``shared`` when it is given.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope, ``shared`` included.
+        path : tuple[str | int, ...]
+            Structural path of the traversal.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing static refinement.
+
+        Returns
+        -------
+        Computation
+            The traversal, after the source's binding when it is shared.
+        """
+        index = Local(
+            name=self._fresh_collection_index(context, (*path, "traverse")), type=INT
+        )
+        body_context = context.extend(index)
+        item = self._collection_item(
+            source_expr,
+            source_type,
+            surface.LetExprVar(name=index.name, line=authored.line, col=authored.col),
+            Var(local=index),
+            body_context,
+        )
+        applied = substitute_let_expr(function.body, {function.param: item})
+        assert isinstance(applied, surface.LetExprCall)
+        if applied.func == RESUME:
+            self._fail(
+                applied,
+                "traverse over a symbolic extent cannot resume a continuation; "
+                "the number of resumptions would depend on the data",
+                code="qiec-resumption",
+            )
+        call_surface = surface.QiecCallComputation(
+            callee=applied.func,
+            arguments=applied.args,
+            line=applied.line,
+            col=applied.col,
+        )
+        with self._lambda_definition_scope(function):
+            call = self._lower_computation(
+                call_surface,
+                scope,
+                body_context,
+                (*path, "items", "index"),
+                static_bindings,
+            )
+        try:
+            inferred = infer_computation(call, self.registry, body_context)
+        except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
+            self._fail_kernel(applied, error)
+        inner = tensor_shape(inferred.result)
+        result_type = (
+            tensor_type(inferred.result, (extent,))
+            if inner is None
+            else tensor_type(inner[0], (extent, *inner[1]))
+        )
+        body: Computation = Traverse(
+            binder=index, extent=extent, body=call, result_type=result_type
+        )
         if shared is not None:
             body = Bind(binder=shared, first=Return(value=source), then=body)
         return body

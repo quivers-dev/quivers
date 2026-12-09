@@ -412,6 +412,8 @@ from quivers.qiec.rows import RowCombination, RowContainment
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.terms import (
     Apply,
+    Traverse,
+    IndexFold,
     FieldProjection,
     HoleValue,
     Lambda,
@@ -762,6 +764,8 @@ _NODE_CLASSES = (
     VariantSplit,
     RecursiveBinding,
     LetRec,
+    Traverse,
+    IndexFold,
     # contract records
     Rational,
     Citation,

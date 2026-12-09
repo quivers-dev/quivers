@@ -10,9 +10,9 @@ starting the next.
 | Form | Position | Result | Main restriction |
 | --- | --- | --- | --- |
 | `map(xs, x -> body)` | pure expression | tensor with the leading extent of `xs` | `body` is pure |
-| `traverse(xs, x -> computation(...))` | right side of `<-` | tensor of computation results | leading extent is known statically |
-| `fold(xs, init, acc -> x -> body)` | pure expression | type of `init` | leading extent is known statically |
-| `length(xs)` | pure expression | `Int` | leading extent is a literal |
+| `traverse(xs, x -> computation(...))` | right side of `<-` | tensor of computation results | leading extent is a literal or an index term |
+| `fold(xs, init, acc -> x -> body)` | pure expression | type of `init` | leading extent is a literal or an index term |
+| `length(xs)` | pure expression | `Int` | leading extent is a literal or an index term |
 | `logsumexp_over(xs, x -> score)` | pure expression | `Real` | `score` returns one `Real` per item |
 
 All five operations run along the leading axis. In the function position of `map`, `fold`,
@@ -63,8 +63,46 @@ expect center_all([1.0, 2.0, 3.0], 2.0) == [-1, 0, 1] exactly
 
 The lambda body is one call of a named computation, and the callee's
 [effect row](effects-and-handlers.md#effect-rows) joins the row of the enclosing computation. QIEC
-expands a fixed collection into calls and bindings in source order, which gives each call its own
-stable structural path, so interpreters and transpilers need no separate `traverse` primitive.
+expands a collection of literal extent into calls and bindings in source order, which gives each
+call its own stable structural path.
+
+### Data-sized collections
+
+A computation can be generic over the number of items: its leading extent is a static binder
+(`[n : Nat]`), or the extent of an object declared `FinSet _` whose size the data decides, reached
+through such a computation. `traverse` then checks its call once, at a symbolic index `i : Int`,
+and the checked term is one loop (`Traverse` in the core), whatever the data: a module bound to ten
+rows and the same module bound to ten thousand have the same checked computation. The reference
+machine runs the call at each index in order, so the requests of item `i` are made before those of
+item `i + 1`. `fold`, `map`, `logsumexp_over`, and `length` take such an extent too.
+
+<!-- compile: qiec-cumulative -->
+```qvr
+define clipped(x : Real) : Real !{} =
+    return min(x, 1.0)
+
+define clip_all[n : Nat](xs : Real[Fin n]) : Real[Fin n] !{} =
+    let ys <- traverse(xs, x -> clipped(x))
+    return ys
+
+define clipped_mean[n : Nat](xs : Real[Fin n]) : Real !{} =
+    let ys <- clip_all[n](xs)
+    return fold(ys, 0.0, total -> y -> total + y) / length(ys)
+
+define four() : Real !{} =
+    let mean <- clipped_mean[4]([0.5, 2.0, 1.0, 0.5])
+    return mean
+```
+
+```qvr example
+expect four() == 3/4 within 1e-12
+```
+
+A `fold` over a symbolic extent keeps one accumulator type (its initial value's), and a
+`traverse` over one cannot `resume` a handler clause's continuation, since the number of
+resumptions would depend on the data; each is refused, with `qiec-primitive` and
+`qiec-resumption`. A data-sized traversal or fold runs on the reference machine; a transpile
+target refuses it with the capability `symbolic-traverse`.
 
 The lambda's callee receives no static arguments. When the callee has a static
 [telescope](types-and-indexed-families.md#kinds-and-binders), wrap the specialized call in a helper
@@ -143,8 +181,8 @@ define normalize(log_joint : Real[Fin 3]) : Real[Fin 3] !{} =
 expect normalize([0.0, 0.0, 0.0]) == [1/3, 1/3, 1/3] within 1e-12
 ```
 
-`length(xs)` returns the leading extent as an `Int`. An extent bound by a static binder is an index
-term, not a runtime integer, so it is specialized before `length` or `fold` can use it.
+`length(xs)` returns the leading extent as an `Int`, for a literal extent and for an index term
+alike.
 
 ## Dynamic filtering
 
@@ -164,8 +202,8 @@ define positives(xs : Real[Fin 3]) : Real[Fin 3] !{} =
 ## Diagnostics and target support
 
 Collection errors are ordinary checked diagnostics. A wrong arity, a source that is not a tensor, a
-function argument that is not a function of the item, an effectful function in a pure operation, a
-leading extent known only at run time, or a result of the wrong type fails during `qvr check`. A program that cannot elaborate is reported as
+function argument that is not a function of the item, an effectful function in a pure operation,
+or a result of the wrong type fails during `qvr check`. A program that cannot elaborate is reported as
 `qiec-program-gap` and is never omitted from the checked module without a diagnostic.
 
 The reference machine runs every checked collection form. What each transpile target accepts is
