@@ -566,3 +566,46 @@ def test_multi_character_symbols_are_read_by_a_parse_and_written_back():
     path = _record(invoke_entry(module, "parsed", ("abb",)).value)
     assert path["tape0"].fields == ("a bb",)
     assert float(path["weight"]) == pytest.approx(0.2 * 0.1 * 0.4)
+
+
+_ENGINE_SWITCHES = (
+    {},
+    {"wavefront": False},
+    {"plan_cache": False},
+)
+
+
+@pytest.mark.parametrize("algebra", ["markov", "logprob"])
+@pytest.mark.parametrize(
+    ("observation", "words"),
+    [("pair", ("abtʃ", "ab")), ("input", ("atʃb", ""))],
+)
+def test_a_schema_relation_answers_alike_with_the_engine_on_and_off(
+    algebra, observation, words
+):
+    from quivers.core.relations.engine.options import engine_options
+
+    module = _module(algebra)
+    values = _values(algebra)
+
+    def answers() -> list[torch.Tensor]:
+        found = []
+        for relation in ("schema", "hand"):
+            for query in ("weight", "log_prob", "entropy", "arcs"):
+                entry = f"{relation}_{query}_{observation}"
+                found.append(invoke_entry(module, entry, (*words, *values)).value)
+            counts = _record(
+                invoke_entry(
+                    module, f"{relation}_counts_{observation}", (*words, *values)
+                ).value
+            )
+            found.extend(counts[name] for name in sorted(counts))
+        return found
+
+    with engine_options(enabled=False):
+        expected = answers()
+    for switches in _ENGINE_SWITCHES:
+        with engine_options(**switches):
+            actual = answers()
+        for left, right in zip(actual, expected, strict=True):
+            assert torch.allclose(left, right, rtol=1e-9, atol=1e-12), switches
