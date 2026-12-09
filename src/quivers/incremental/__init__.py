@@ -15,7 +15,7 @@ Every key that depends on the engine includes
 [`engine_identity`][quivers.incremental.engine.engine_identity].
 """
 
-from quivers.incremental.engine import engine_identity
+from quivers.incremental.engine import engine_identity, source_fingerprint
 from quivers.incremental.fits import (
     ArrayLike,
     CachedRun,
@@ -131,6 +131,7 @@ __all__ = [
     "default_cache_directory",
     "default_hops",
     "engine_identity",
+    "source_fingerprint",
     "find_project_root",
     "head_grammar",
     "identify",

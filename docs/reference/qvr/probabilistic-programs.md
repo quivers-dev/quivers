@@ -43,6 +43,7 @@ posterior is computed by an [inference driver](../../guides/inference-foundation
 | `observe y <- FAMILY(...)` | `Score.add(log_prob(FAMILY(...), y))` |
 | `score name = expression` | add the `LogWeight` `expression` |
 | `let x = expression` | pure binding |
+| `report x = expression` | pure binding whose value a fit reports at each draw |
 | `let x <- program template[static](args)` | instantiate a program in the caller and bind its return |
 | `let x <- apply recipe` | apply a static morphism recipe or a morphism parameter |
 | `let x <- computation(args)` | bind the result of an addressed call |
@@ -66,6 +67,12 @@ An `observe` step associates an observation with a checked law and scores that
 value. Its binding identifies the observation in the model’s entry interface.
 A `score` step adds the weight of its expression without introducing an
 observation input.
+
+A `report` step binds its name exactly as `let` does, and is written only at the top level of a
+program body. It declares a derived quantity: a fit of the program in an
+[experiment](experiments.md#reports) evaluates it at each retained draw and summarizes it beside
+the sites. A report that names a site or a parameter of the program, or a name reported twice, is
+refused.
 
 ## Local finite-arrow composition
 

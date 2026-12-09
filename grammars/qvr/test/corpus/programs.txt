@@ -429,3 +429,39 @@ program categorical_logits : A -> K
         (identifier)))
     (return_step
       (identifier))))
+
+==================
+report steps
+==================
+
+program reported (alpha : Real) : A -> B
+    let x <- sample f
+    report doubled = x * alpha
+    return x
+
+---
+
+(source_file
+  (program_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (sample_step
+      (identifier)
+      (identifier)
+      (identifier))
+    (report_step
+      (identifier)
+      (let_binop
+        (let_var
+          (identifier))
+        (let_var
+          (identifier))))
+    (return_step
+      (identifier))))

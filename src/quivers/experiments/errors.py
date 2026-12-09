@@ -20,6 +20,8 @@ type ExperimentErrorCode = Literal[
     "experiment-reference",
     "experiment-check",
     "experiment-record",
+    "experiment-upstream",
+    "experiment-report",
     "qiec-hole",
     "evidence-missing",
     "evidence-stale",

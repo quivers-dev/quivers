@@ -236,6 +236,7 @@ from quivers.dsl.ast_nodes.program_steps import (
     GroupedMarginalizeStep,
     CallStep,
     LetStep,
+    ReportStep,
     MarginalizeStep,
     ObserveStep,
     PlateDrawStep,
@@ -447,6 +448,11 @@ def _emit_experiment(experiment: ExperimentDecl) -> str:
         pin = "" if data.pin is None else " " + data.pin.render()
         lines.append(
             f"{pad}data {data.name} <- {_emit_experiment_string(data.path)}{pin}"
+        )
+    for upstream in experiment.upstreams:
+        select = "" if upstream.select is None else f" [select={upstream.select}]"
+        lines.append(
+            f"{pad}data {upstream.name} <- experiment {upstream.experiment}{select}"
         )
     for fixed in experiment.fixed:
         lines.append(f"{pad}fix {fixed.name} = {_emit_experiment_value(fixed.value)}")
@@ -1522,7 +1528,8 @@ def _emit_program_step(step: ProgramStep, indent: int) -> list[str]:
             lines.extend(_emit_program_step(inner, indent + 1))
         return lines
     if isinstance(step, LetStep):
-        return [f"{_pad(indent)}let {step.name} = {_emit_let_expr(step.value)}"]
+        keyword = "report" if isinstance(step, ReportStep) else "let"
+        return [f"{_pad(indent)}{keyword} {step.name} = {_emit_let_expr(step.value)}"]
     if isinstance(step, CallStep):
         return [
             f"{_pad(indent)}let {step.name} <- {_emit_qiec_inline_computation(step.call)}"

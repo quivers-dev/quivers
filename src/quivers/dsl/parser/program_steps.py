@@ -22,6 +22,7 @@ from quivers.dsl.ast_nodes import (
     ReturnStep,
     SampleStep,
     ScalarParam,
+    ReportStep,
     ScoreStep,
 )
 from quivers.dsl.ast_nodes.program_steps import MODEL_BIND_OPERATIONS, ApplyBinding
@@ -50,6 +51,8 @@ def _walk_program_step(t: _Tree, vid: str) -> ProgramStep:
         return _walk_marginalize_step(t, vid)
     if k == "let_step":
         return _walk_let_step(t, vid)
+    if k == "report_step":
+        return _walk_report_step(t, vid)
     if k == "call_step":
         return _walk_call_step(t, vid)
     if k == "score_step":
@@ -327,6 +330,20 @@ def _walk_let_step(t: _Tree, vid: str) -> LetStep:
     return LetStep(
         name=binder.name,
         value=value,
+        line=line,
+        col=col,
+    )
+
+
+def _walk_report_step(t: _Tree, vid: str) -> ReportStep:
+    line, col = t.line_col(vid)
+    name_vid = t.field(vid, "name")
+    value_vid = t.field(vid, "value")
+    if name_vid is None or value_vid is None:
+        raise ParseError(f"report_step missing name/value at {vid}")
+    return ReportStep(
+        name=t.text(name_vid),
+        value=_walk_let_arith(t, value_vid),
         line=line,
         col=col,
     )
