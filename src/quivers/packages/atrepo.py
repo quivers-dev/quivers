@@ -1,9 +1,10 @@
-"""The repository boundary of atproto package indexes.
+"""The repository boundary of atproto packages and indexes.
 
-An atproto index (`quivers.packages.atindex`) reads and writes records
-through a `RecordRepository`. This module holds what both sides of that
-boundary share: the collection and URL conventions, the record shape a
-repository returns, and the protocol itself. The lairs transport
+`quivers.packages.atindex` reads and writes package, version, and grant
+records through a `RecordRepository`. This module holds what both sides of
+that boundary share: account URLs, the record shape a
+repository returns, and the protocol itself; the record collections and the
+package naming syntax are `quivers.packages.atnames`. The lairs transport
 (`quivers.packages._atproto_transport`) implements the protocol and
 depends on this module, never on `quivers.packages.atindex`, so the index
 can import the transport at module top.
@@ -16,13 +17,8 @@ from typing import Protocol
 
 import didactic.api as dx
 
+from quivers.packages.atnames import SCHEME, is_actor
 from quivers.packages.index import PackageIndexError
-
-COLLECTION = "dev.quivers.package.version"
-"""The record collection (lexicon NSID) of published package versions."""
-
-SCHEME = "at://"
-"""The URL prefix that marks an index as an atproto repository."""
 
 IDENTIFIER_VARIABLE = "QVR_ATPROTO_IDENTIFIER"
 """The environment variable naming the publishing account (handle or DID)."""
@@ -67,7 +63,7 @@ class StoredRecord(dx.Model):
 
 
 class RecordRepository(Protocol):
-    """The record operations an atproto index needs from one repository."""
+    """The record operations atproto packages and indexes need from one repository."""
 
     @property
     def did(self) -> str:
@@ -93,6 +89,12 @@ class RecordRepository(Protocol):
         """Create a record at a key, failing when the key exists."""
         ...
 
+    def put_record(
+        self, collection: str, rkey: str, value: Mapping[str, JsonValue]
+    ) -> StoredRecord:
+        """Create or replace the record at a key."""
+        ...
+
 
 def is_atproto_index(url: str) -> bool:
     """Whether an index URL names an atproto repository.
@@ -111,13 +113,12 @@ def is_atproto_index(url: str) -> bool:
 
 
 def actor_of(url: str) -> str:
-    """The DID or handle an ``at://`` index URL names.
+    """The DID or handle an account's ``at://`` URL names.
 
     Parameters
     ----------
     url : str
-        ``at://<did-or-handle>``, optionally followed by ``/`` and the
-        collection.
+        ``at://<did-or-handle>``: an index's account, or a publisher's.
 
     Returns
     -------
@@ -127,29 +128,25 @@ def actor_of(url: str) -> str:
     Raises
     ------
     PackageIndexError
-        If the URL is not an ``at://`` URL, or names a collection other
-        than `COLLECTION`.
+        If the URL is not an ``at://`` URL naming a DID or a handle alone.
     """
     if not is_atproto_index(url):
-        raise PackageIndexError(f"{url} is not an at:// index")
-    actor, _, rest = url[len(SCHEME) :].partition("/")
-    rest = rest.strip("/")
-    if not actor or (rest and rest != COLLECTION):
+        raise PackageIndexError(f"{url} is not an at:// URL")
+    actor = url[len(SCHEME) :].rstrip("/")
+    if not is_actor(actor):
         raise PackageIndexError(
-            f"{url}: an atproto index is at://<did-or-handle>, optionally followed "
-            f"by /{COLLECTION}"
+            f"{url}: an atproto account is at://<did-or-handle>, naming the account "
+            "alone"
         )
     return actor
 
 
 __all__ = [
-    "COLLECTION",
     "IDENTIFIER_VARIABLE",
     "JsonObject",
     "JsonValue",
     "PASSWORD_VARIABLE",
     "RecordRepository",
-    "SCHEME",
     "StoredRecord",
     "actor_of",
     "is_atproto_index",

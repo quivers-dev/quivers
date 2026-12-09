@@ -60,15 +60,15 @@ def add_package_parsers(
     )
     publishing = sub.add_parser(
         "publish",
-        help="Add a version of a package to a package index: a git repository of "
-        "package metadata (committing the entry in a checkout of it), or an atproto "
-        "repository (creating a record in it, signed in through "
+        help="Publish a version of a package: into a git index (committing the "
+        "entry in a checkout of it), or into the signed-in account's atproto "
+        "repository as a record of its package (signed in through "
         "QVR_ATPROTO_IDENTIFIER and QVR_ATPROTO_APP_PASSWORD or `lairs login`).",
     )
     publishing.add_argument(
         "index",
         help="A git working tree of the index, or at://<did-or-handle> for the "
-        "signed-in account's atproto index.",
+        "signed-in account's atproto repository.",
     )
     publishing.add_argument(
         "--git", required=True, metavar="URL", help="The package's repository."
@@ -85,6 +85,24 @@ def add_package_parsers(
         metavar="DIR",
         help="The git cache to read through (default: .qvr/packages of the "
         "package containing the working directory, else ~/.cache/quivers/packages).",
+    )
+    granting = sub.add_parser(
+        "grant",
+        help="Grant a published package its name in the signed-in account's atproto "
+        "index, replacing any grant of that name.",
+    )
+    granting.add_argument("index", help="The index's account, at://<did-or-handle>.")
+    granting.add_argument(
+        "package",
+        help="The package, @<handle-or-did>/<name>; its publisher must have "
+        "published a version of it.",
+    )
+    granting.add_argument(
+        "--status",
+        default="active",
+        help="The grant's status: active, deprecated (resolution follows it and "
+        "qvr lock reports it), or transferred (the name was repointed at the "
+        "package's new publisher). Default: active.",
     )
 
 

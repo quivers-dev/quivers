@@ -1,66 +1,84 @@
-"""Package indexes as atproto records.
+"""Packages and package indexes as atproto records.
 
-A publisher's atproto repository can serve as a package index. Each
-published version is one record of the collection `COLLECTION` in the
-publisher's repository, under the record key ``<name>:<version>``::
+A package published to atproto lives in its publisher's repository. Its
+identity is the publisher's DID and its name: the record
+``dev.quivers.package.package/<name>`` (`PACKAGE_COLLECTION`) is the
+package, and nobody else can publish under that DID::
 
-    at://did:plc:abc123/dev.quivers.package.version/worlds:1.2.0
+    at://did:plc:abc123/dev.quivers.package.package/worlds
 
-The record carries what a git index entry carries (see
-`quivers.packages.index`): the repository and commit of the version's
-source, its dependencies on other packages of the same index, and the
-content hashes of its modules::
+Each published version is one record of `COLLECTION` in the same
+repository, under the record key ``<name>:<version>``. It carries what a git
+index entry carries (see `quivers.packages.index`): the repository and commit
+of the version's source, the content hashes of its modules, and the pins of
+its data. It names its package by strong reference (AT-URI and CID), and
+each dependency by the depended-on package's AT-URI in DID form, so a
+version resolves from the publisher's repository alone::
 
     {
       "$type": "dev.quivers.package.version",
+      "package": {"uri": "at://did:plc:abc123/dev.quivers.package.package/worlds", "cid": "bafy..."},
       "name": "worlds",
       "version": "1.2.0",
       "git": "https://example.org/worlds.git",
       "commit": "3f0c...e1",
-      "dependencies": [{"name": "logic", "minimum": "1.0.0"}],
+      "dependencies": [{"package": "at://did:plc:def456/dev.quivers.package.package/logic", "name": "logic", "minimum": "1.0.0"}],
       "modules": [{"path": "worlds.boolean", "core": "9a1f...", "interface": "51c0..."}],
       "data": [{"name": "norms", "source": "file", "location": "data/norms.csv", "blake3": "7c2e..."}],
       "createdAt": "2026-12-09T14:00:00Z"
     }
 
-A manifest names such an index by the repository's AT-URI, a DID or a
-handle::
+An index is any account that grants short names to packages: one
+``dev.quivers.index.entry/<name>`` record (`ENTRY_COLLECTION`) per name,
+naming the package's AT-URI and the grant's status. A manifest reaches a
+package through an index, or names it directly by its publisher::
 
     [indexes]
-    main = "at://did:plc:abc123"
+    main = "at://index.example"
 
-Resolution lists the collection; the index's "commit", which the lockfile
-records, is a digest of the listing (every record key with its CID), so a
-lockfile says which records a build was resolved against. A published
-version is never rewritten: publishing creates a record and refuses a key
-that exists, and a locked build checks the record still names the commit
-the lockfile pins.
+    [dependencies]
+    grammar = { version = "1.4.0", index = "main" }
+    worlds = { version = "1.2.0", package = "@alice.example/worlds" }
+
+A grant names a package by its own name, since a package's name is the
+first segment of its module paths. The status says where the grant stands
+(`GRANT_STATUSES`); resolution follows the granted package whatever the
+status, and ``qvr lock`` reports a deprecated or transferred grant. A
+published version is never rewritten: publishing creates a record and refuses
+a key that exists, and a locked build checks that each version record still
+has the CID the lockfile pins.
 
 The transport is lairs' atproto stack, which the ``layers`` extra installs
 (``pip install 'quivers[layers]'``). Without it, git indexes work as
-before and opening an atproto index raises `PackageIndexError`.
+before and reaching an atproto account raises `PackageIndexError`.
 """
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 
-from quivers.packages.atrepo import (
+import didactic.api as dx
+
+from quivers.packages.atnames import (
     COLLECTION,
+    ENTRY_COLLECTION,
+    PACKAGE_COLLECTION,
+    SCHEME,
+    GrantStatus,
+    grant_status,
+    package_uri,
+    split_package_uri,
+)
+from quivers.packages.atrepo import (
     JsonObject,
     JsonValue,
     RecordRepository,
     StoredRecord,
-    actor_of,
-    is_atproto_index,
 )
-from quivers.packages.git import GitCache
 from quivers.packages.index import (
     IndexEntry,
     IndexRequirement,
-    PackageIndex,
     PackageIndexError,
 )
 from quivers.packages.lockfile import LockedData, LockedModule
@@ -107,33 +125,6 @@ else:
     _TRANSPORT_UNAVAILABLE = None
 
 
-def same_index(left: str, right: str, repository: RecordRepository) -> bool:
-    """Whether an index URL names a repository's index.
-
-    Parameters
-    ----------
-    left : str
-        An index URL.
-    right : str
-        The URL the repository was opened from.
-    repository : RecordRepository
-        The repository.
-
-    Returns
-    -------
-    bool
-        Whether ``left`` names the repository by its DID, its handle, or
-        the spelling ``right`` used.
-    """
-    if not is_atproto_index(left):
-        return False
-    actor = actor_of(left)
-    names = {repository.did, actor_of(right)}
-    if repository.handle:
-        names.add(repository.handle)
-    return actor in names
-
-
 def record_key(name: str, version: Version) -> str:
     """The record key of a published version.
 
@@ -153,13 +144,147 @@ def record_key(name: str, version: Version) -> str:
     return f"{name}:{version.render()}"
 
 
-def entry_record(entry: IndexEntry, *, created: datetime | None = None) -> JsonObject:
-    """An index entry as a record value.
+def _now(created: datetime | None) -> str:
+    moment = created if created is not None else datetime.now(UTC)
+    return moment.isoformat().replace("+00:00", "Z")
+
+
+class PublishedPackage(dx.Model):
+    """A package record in its publisher's repository.
+
+    Attributes
+    ----------
+    name : str
+        The package's name.
+    uri : str
+        The record's AT-URI in DID form, the package's identity.
+    cid : str
+        The record's CID.
+    source : str
+        The repository its versions' sources are published from.
+    """
+
+    name: str
+    uri: str
+    cid: str
+    source: str
+
+
+class PublishedVersion(dx.Model):
+    """A version record in its publisher's repository.
+
+    Attributes
+    ----------
+    entry : IndexEntry
+        The version, as an index entry.
+    uri : str
+        The record's AT-URI.
+    cid : str
+        The record's CID, which a lockfile pins.
+    """
+
+    entry: IndexEntry
+    uri: str
+    cid: str
+
+
+class Grant(dx.Model):
+    """An index's grant of a name to a package.
+
+    Attributes
+    ----------
+    name : str
+        The name, the record key of the grant and the package's own name.
+    package : str
+        The package's AT-URI in DID form.
+    status : GrantStatus
+        Where the grant stands: ``active``, ``deprecated`` (resolution
+        follows it, and ``qvr lock`` reports it), or ``transferred`` (the
+        grant was repointed at the package's new publisher).
+    """
+
+    name: str
+    package: str
+    status: GrantStatus = "active"
+
+
+def package_record(
+    name: str, source: str, *, created: datetime | None = None
+) -> JsonObject:
+    """A package as a record value.
+
+    Parameters
+    ----------
+    name : str
+        The package's name.
+    source : str
+        The repository its versions' sources are published from.
+    created : datetime | None
+        The ``createdAt`` time; now when ``None``.
+
+    Returns
+    -------
+    JsonObject
+        The record `parse_package_record` reads back.
+    """
+    return {
+        "$type": PACKAGE_COLLECTION,
+        "name": name,
+        "source": source,
+        "createdAt": _now(created),
+    }
+
+
+def parse_package_record(record: StoredRecord, *, did: str) -> PublishedPackage:
+    """Read a package record.
+
+    Parameters
+    ----------
+    record : StoredRecord
+        The record, as its repository returns it.
+    did : str
+        The DID of the repository holding it.
+
+    Returns
+    -------
+    PublishedPackage
+        The package.
+
+    Raises
+    ------
+    PackageIndexError
+        If the value is not a package record, or names a package other than
+        its record key.
+    """
+    uri = package_uri(did, record.rkey)
+    value = record.value
+    if not isinstance(value, dict):
+        raise PackageIndexError(f"{uri}: a record value must be a JSON object")
+    _check_type(value, PACKAGE_COLLECTION, uri)
+    name = _text(value, "name", uri)
+    if name != record.rkey:
+        raise PackageIndexError(
+            f"{uri} names the package {name}; a package record is keyed by its name"
+        )
+    return PublishedPackage(
+        name=name, uri=uri, cid=record.cid, source=_text(value, "source", uri)
+    )
+
+
+def entry_record(
+    entry: IndexEntry,
+    *,
+    package: PublishedPackage,
+    created: datetime | None = None,
+) -> JsonObject:
+    """A published version as a record value.
 
     Parameters
     ----------
     entry : IndexEntry
-        The entry.
+        The version, with every dependency naming its package's AT-URI.
+    package : PublishedPackage
+        The package record the version belongs to.
     created : datetime | None
         The ``createdAt`` time; now when ``None``.
 
@@ -167,16 +292,37 @@ def entry_record(entry: IndexEntry, *, created: datetime | None = None) -> JsonO
     -------
     JsonObject
         The record `parse_record` reads back.
+
+    Raises
+    ------
+    PackageIndexError
+        If the entry belongs to another package, or a dependency names no
+        package AT-URI.
     """
-    moment = created if created is not None else datetime.now(UTC)
+    if entry.name != package.name:
+        raise PackageIndexError(
+            f"{entry.name} {entry.version.render()} is not a version of {package.uri}"
+        )
+    for requirement in entry.dependencies:
+        if not requirement.package:
+            raise PackageIndexError(
+                f"{entry.name} {entry.version.render()} depends on {requirement.name} "
+                "without its package's AT-URI; a version record names every "
+                "dependency by its publisher's DID"
+            )
     return {
         "$type": COLLECTION,
+        "package": {"uri": package.uri, "cid": package.cid},
         "name": entry.name,
         "version": entry.version.render(),
         "git": entry.url,
         "commit": entry.commit,
         "dependencies": [
-            {"name": requirement.name, "minimum": requirement.minimum.render()}
+            {
+                "package": requirement.package,
+                "name": requirement.name,
+                "minimum": requirement.minimum.render(),
+            }
             for requirement in sorted(entry.dependencies, key=lambda item: item.name)
         ],
         "modules": [
@@ -187,7 +333,7 @@ def entry_record(entry: IndexEntry, *, created: datetime | None = None) -> JsonO
             _data_record(datum)
             for datum in sorted(entry.data, key=lambda item: item.name)
         ],
-        "createdAt": moment.isoformat().replace("+00:00", "Z"),
+        "createdAt": _now(created),
     }
 
 
@@ -285,8 +431,21 @@ def _objects(
     return items
 
 
-def parse_record(value: JsonValue, *, where: str) -> IndexEntry:
-    """Read a record value as an index entry.
+def _check_type(value: Mapping[str, JsonValue], collection: str, where: str) -> None:
+    kind = value.get("$type")
+    if kind is not None and kind != collection:
+        raise PackageIndexError(f"{where}: a {kind} record, not a {collection}")
+
+
+def _package_uri(text: str, where: str) -> tuple[str, str]:
+    try:
+        return split_package_uri(text)
+    except ValueError as error:
+        raise PackageIndexError(f"{where}: {error}") from error
+
+
+def parse_record(value: JsonValue, *, where: str, package: str) -> IndexEntry:
+    """Read a version record as an index entry.
 
     Parameters
     ----------
@@ -294,31 +453,51 @@ def parse_record(value: JsonValue, *, where: str) -> IndexEntry:
         The record's value.
     where : str
         The record diagnostics name.
+    package : str
+        The AT-URI of the package the record belongs to.
 
     Returns
     -------
     IndexEntry
-        The entry.
+        The entry, every dependency naming its package's AT-URI.
 
     Raises
     ------
     PackageIndexError
-        If the value is not a package version record.
+        If the value is not a version record, belongs to another package, or
+        names a dependency by anything but a package AT-URI of the same name.
     """
     if not isinstance(value, dict):
         raise PackageIndexError(f"{where}: a record value must be a JSON object")
-    kind = value.get("$type")
-    if kind is not None and kind != COLLECTION:
-        raise PackageIndexError(f"{where}: a {kind} record, not a {COLLECTION}")
+    _check_type(value, COLLECTION, where)
+    reference = value.get("package")
+    if not isinstance(reference, dict):
+        raise PackageIndexError(
+            f"{where}: package must be a strong reference to the package record"
+        )
+    _text(reference, "cid", f"{where}: package")
+    owner = _text(reference, "uri", f"{where}: package")
+    if owner != package:
+        raise PackageIndexError(f"{where} belongs to {owner}, not to {package}")
+    dependencies: list[IndexRequirement] = []
     try:
         version = Version.parse(_text(value, "version", where))
-        dependencies = tuple(
-            IndexRequirement(
-                name=_text(item, "name", where),
-                minimum=parse_requirement(_text(item, "minimum", where)),
+        for item in _objects(value, "dependencies", where):
+            name = _text(item, "name", where)
+            uri = _text(item, "package", f"{where}: dependency {name}")
+            _did, named = _package_uri(uri, f"{where}: dependency {name}")
+            if named != name:
+                raise PackageIndexError(
+                    f"{where}: dependency {name} names the package {uri}; a "
+                    "package is depended on by its own name"
+                )
+            dependencies.append(
+                IndexRequirement(
+                    name=name,
+                    minimum=parse_requirement(_text(item, "minimum", where)),
+                    package=uri,
+                )
             )
-            for item in _objects(value, "dependencies", where)
-        )
     except VersionError as error:
         raise PackageIndexError(f"{where}: {error}") from error
     modules = tuple(
@@ -341,46 +520,267 @@ def parse_record(value: JsonValue, *, where: str) -> IndexEntry:
     )
 
 
-def listing_digest(records: Mapping[str, str]) -> str:
-    """The digest an atproto index records as its commit.
+def grant_record(grant: Grant, *, created: datetime | None = None) -> JsonObject:
+    """A grant as a record value.
 
     Parameters
     ----------
-    records : Mapping[str, str]
-        Record key to CID.
+    grant : Grant
+        The grant.
+    created : datetime | None
+        The ``createdAt`` time; now when ``None``.
 
     Returns
     -------
-    str
-        The SHA-256 of the sorted ``<rkey> <cid>`` lines, in hex.
+    JsonObject
+        The record `parse_grant` reads back.
     """
-    text = "".join(f"{rkey} {records[rkey]}\n" for rkey in sorted(records))
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return {
+        "$type": ENTRY_COLLECTION,
+        "name": grant.name,
+        "package": grant.package,
+        "status": grant.status,
+        "createdAt": _now(created),
+    }
+
+
+def parse_grant(value: JsonValue, *, where: str) -> Grant:
+    """Read a grant record.
+
+    Parameters
+    ----------
+    value : JsonValue
+        The record's value.
+    where : str
+        The record diagnostics name.
+
+    Returns
+    -------
+    Grant
+        The grant.
+
+    Raises
+    ------
+    PackageIndexError
+        If the value is not a grant, its status is unknown, or it grants a
+        name to a package of another name.
+    """
+    if not isinstance(value, dict):
+        raise PackageIndexError(f"{where}: a record value must be a JSON object")
+    _check_type(value, ENTRY_COLLECTION, where)
+    name = _text(value, "name", where)
+    package = _text(value, "package", where)
+    _did, named = _package_uri(package, where)
+    if named != name:
+        raise PackageIndexError(
+            f"{where} grants {name} to {package}; an index grants a package its own "
+            "name, the first segment of its module paths"
+        )
+    try:
+        status = grant_status(_text(value, "status", where))
+    except ValueError as error:
+        raise PackageIndexError(f"{where}: {error}") from error
+    return Grant(name=name, package=package, status=status)
+
+
+class Publisher:
+    """The packages one atproto repository publishes.
+
+    Parameters
+    ----------
+    repository : RecordRepository
+        The publisher's repository.
+    """
+
+    def __init__(self, repository: RecordRepository) -> None:
+        self.repository = repository
+        self._versions: dict[str, StoredRecord] | None = None
+
+    @classmethod
+    def open(cls, actor: str) -> Publisher:
+        """Reach a publisher by DID or handle.
+
+        Parameters
+        ----------
+        actor : str
+            The publisher's DID or handle.
+
+        Returns
+        -------
+        Publisher
+            The publisher, on the PDS its DID document names.
+        """
+        return cls(connect_repository(f"{SCHEME}{actor}"))
+
+    @property
+    def did(self) -> str:
+        """The publisher's DID.
+
+        Returns
+        -------
+        str
+            The repository's DID.
+        """
+        return self.repository.did
+
+    def _records(self) -> dict[str, StoredRecord]:
+        if self._versions is None:
+            self._versions = {
+                record.rkey: record
+                for record in self.repository.list_records(COLLECTION)
+            }
+        return self._versions
+
+    def package(self, name: str) -> PublishedPackage | None:
+        """The package record of a name.
+
+        Parameters
+        ----------
+        name : str
+            The package's name.
+
+        Returns
+        -------
+        PublishedPackage | None
+            The package, or ``None`` when the publisher has none of that
+            name.
+        """
+        record = self.repository.get_record(PACKAGE_COLLECTION, name)
+        if record is None:
+            return None
+        return parse_package_record(record, did=self.did)
+
+    def versions(self, name: str) -> tuple[Version, ...]:
+        """Every published version of a package.
+
+        Parameters
+        ----------
+        name : str
+            The package's name.
+
+        Returns
+        -------
+        tuple[Version, ...]
+            Its versions, ascending.
+        """
+        found: list[Version] = []
+        for rkey in self._records():
+            package, _, text = rkey.partition(":")
+            if package != name:
+                continue
+            try:
+                found.append(Version.parse(text))
+            except VersionError:
+                continue
+        return tuple(sorted(found, key=Version.key))
+
+    def version(self, name: str, version: Version) -> PublishedVersion:
+        """One published version.
+
+        Parameters
+        ----------
+        name : str
+            The package's name.
+        version : Version
+            The version.
+
+        Returns
+        -------
+        PublishedVersion
+            The version's entry, AT-URI, and CID.
+
+        Raises
+        ------
+        PackageIndexError
+            If the publisher has no such version, or its record disagrees
+            with its key or names another package.
+        """
+        rkey = record_key(name, version)
+        uri = f"{SCHEME}{self.did}/{COLLECTION}/{rkey}"
+        record = self._records().get(rkey)
+        if record is None:
+            raise PackageIndexError(f"{uri} does not exist")
+        entry = parse_record(
+            record.value, where=uri, package=package_uri(self.did, name)
+        )
+        if entry.name != name or entry.version != version:
+            raise PackageIndexError(
+                f"{uri} describes {entry.name} {entry.version.render()}, not "
+                f"{name} {version.render()}"
+            )
+        return PublishedVersion(entry=entry, uri=uri, cid=record.cid)
+
+    def entry(self, name: str, version: Version) -> IndexEntry:
+        """The entry of one published version.
+
+        Parameters
+        ----------
+        name : str
+            The package's name.
+        version : Version
+            The version.
+
+        Returns
+        -------
+        IndexEntry
+            Its entry.
+        """
+        return self.version(name, version).entry
+
+    def publish(self, entry: IndexEntry) -> PublishedVersion:
+        """Publish a version, creating its package record when it has none.
+
+        Parameters
+        ----------
+        entry : IndexEntry
+            The version, every dependency naming its package's AT-URI.
+
+        Returns
+        -------
+        PublishedVersion
+            The created version record.
+
+        Raises
+        ------
+        PackageIndexError
+            If the publisher already has a record at the version's key.
+        """
+        rkey = record_key(entry.name, entry.version)
+        uri = f"{SCHEME}{self.did}/{COLLECTION}/{rkey}"
+        if rkey in self._records() or (
+            self.repository.get_record(COLLECTION, rkey) is not None
+        ):
+            raise PackageIndexError(f"{uri} exists; a published version never changes")
+        package = self.package(entry.name)
+        if package is None:
+            created = self.repository.create_record(
+                PACKAGE_COLLECTION, entry.name, package_record(entry.name, entry.url)
+            )
+            package = parse_package_record(created, did=self.did)
+        record = self.repository.create_record(
+            COLLECTION, rkey, entry_record(entry, package=package)
+        )
+        self._records()[rkey] = record
+        return PublishedVersion(entry=entry, uri=uri, cid=record.cid)
 
 
 class AtprotoIndex:
-    """A package index read from one atproto repository.
+    """A package index: the names one atproto account grants.
 
     Parameters
     ----------
     name : str
-        The index's name in the root manifest.
+        The index's name in the manifest that names it.
     url : str
         Its ``at://`` URL.
     repository : RecordRepository
-        The repository holding its records.
+        The repository holding its grants.
     """
 
     def __init__(self, name: str, url: str, repository: RecordRepository) -> None:
         self.name = name
         self.url = url
         self.repository = repository
-        self._records: dict[str, StoredRecord] = {
-            record.rkey: record for record in repository.list_records(COLLECTION)
-        }
-        self.commit = listing_digest(
-            {rkey: record.cid for rkey, record in self._records.items()}
-        )
 
     @classmethod
     def open(
@@ -410,150 +810,68 @@ class AtprotoIndex:
             name, url, repository if repository is not None else connect_repository(url)
         )
 
-    def _where(self, rkey: str) -> str:
-        return f"index {self.name} ({self.url}): {COLLECTION}/{rkey}"
+    def _where(self, name: str) -> str:
+        return f"index {self.name} ({self.url}): {ENTRY_COLLECTION}/{name}"
 
-    def versions(self, package: str) -> tuple[Version, ...]:
-        """Every published version of a package.
-
-        Parameters
-        ----------
-        package : str
-            The package.
-
-        Returns
-        -------
-        tuple[Version, ...]
-            Its versions, ascending.
-        """
-        found: list[Version] = []
-        for rkey in self._records:
-            name, _, text = rkey.partition(":")
-            if name != package:
-                continue
-            try:
-                found.append(Version.parse(text))
-            except VersionError:
-                continue
-        return tuple(sorted(found, key=Version.key))
-
-    def packages(self) -> tuple[str, ...]:
-        """Every package the index lists.
-
-        Returns
-        -------
-        tuple[str, ...]
-            Their names, sorted.
-        """
-        return tuple(sorted({rkey.partition(":")[0] for rkey in self._records}))
-
-    def entry(self, package: str, version: Version) -> IndexEntry:
-        """The entry of one published version.
+    def grant(self, name: str) -> Grant:
+        """The index's grant of a name.
 
         Parameters
         ----------
-        package : str
-            The package.
-        version : Version
-            The version.
+        name : str
+            The package's name.
 
         Returns
         -------
-        IndexEntry
-            Its entry.
+        Grant
+            The grant.
 
         Raises
         ------
         PackageIndexError
-            If the index does not list that version, or its record
-            disagrees with its key.
+            If the index grants no such name, or its record is malformed.
         """
-        rkey = record_key(package, version)
-        where = self._where(rkey)
-        record = self._records.get(rkey)
+        where = self._where(name)
+        record = self.repository.get_record(ENTRY_COLLECTION, name)
         if record is None:
-            raise PackageIndexError(f"{where} does not exist")
-        entry = parse_record(record.value, where=where)
-        if entry.name != package or entry.version != version:
-            raise PackageIndexError(
-                f"{where} describes {entry.name} {entry.version.render()}, not "
-                f"{package} {version.render()}"
-            )
-        return entry
+            raise PackageIndexError(f"index {self.name} ({self.url}) grants no {name}")
+        grant = parse_grant(record.value, where=where)
+        if grant.name != name:
+            raise PackageIndexError(f"{where} grants {grant.name}, not {name}")
+        return grant
 
-    def create(self, entry: IndexEntry) -> str:
-        """Publish an entry as a new record.
+    def put(self, grant: Grant) -> str:
+        """Write a grant, replacing the index's grant of the same name.
 
         Parameters
         ----------
-        entry : IndexEntry
-            The entry.
+        grant : Grant
+            The grant.
 
         Returns
         -------
         str
-            The record's AT-URI.
-
-        Raises
-        ------
-        PackageIndexError
-            If the index already has a record at the entry's key.
+            The grant record's AT-URI.
         """
-        rkey = record_key(entry.name, entry.version)
-        if rkey in self._records or (
-            self.repository.get_record(COLLECTION, rkey) is not None
-        ):
-            raise PackageIndexError(
-                f"{self._where(rkey)} exists; a published version never changes"
-            )
-        record = self.repository.create_record(COLLECTION, rkey, entry_record(entry))
-        self._records[rkey] = record
-        return f"at://{self.repository.did}/{COLLECTION}/{rkey}"
-
-
-type AnyIndex = PackageIndex | AtprotoIndex
-"""A package index of either kind: a git repository or an atproto repository."""
-
-
-def open_index(name: str, url: str, cache: GitCache, *, commit: str = "") -> AnyIndex:
-    """Open a package index, a git repository or an atproto repository.
-
-    Parameters
-    ----------
-    name : str
-        The index's name.
-    url : str
-        Its URL: ``at://...`` for an atproto index, else a git repository.
-    cache : GitCache
-        The project cache a git index is read through.
-    commit : str
-        For a git index, the commit to read; for an atproto index, the
-        listing digest a lockfile recorded (records are immutable, so the
-        current listing is read and the digest is informational).
-
-    Returns
-    -------
-    AnyIndex
-        The index.
-    """
-    if is_atproto_index(url):
-        return AtprotoIndex.open(name, url)
-    return PackageIndex.open(name, url, cache, commit=commit)
+        self.repository.put_record(ENTRY_COLLECTION, grant.name, grant_record(grant))
+        return f"{SCHEME}{self.repository.did}/{ENTRY_COLLECTION}/{grant.name}"
 
 
 # -- the lairs transport --------------------------------------------------------
 
 
-_TRANSPORT_MESSAGE = "atproto package indexes need lairs: pip install 'quivers[layers]'"
+_TRANSPORT_MESSAGE = (
+    "atproto packages and indexes need lairs: pip install 'quivers[layers]'"
+)
 
 
 def connect_repository(url: str) -> RecordRepository:
-    """Reach the repository an ``at://`` index URL names, for reading.
+    """Reach the repository an account's ``at://`` URL names, for reading.
 
     Parameters
     ----------
     url : str
-        The index URL.
+        ``at://<did-or-handle>``.
 
     Returns
     -------
@@ -571,7 +889,7 @@ def connect_repository(url: str) -> RecordRepository:
 
 
 def connect_owned_repository(url: str) -> RecordRepository:
-    """Reach the repository an index URL names, signed in as its owner.
+    """Reach the repository an account's ``at://`` URL names, signed in as its owner.
 
     The account is the one `IDENTIFIER_VARIABLE` and `PASSWORD_VARIABLE`
     name (an app password), else the session ``lairs login`` saved.
@@ -579,7 +897,7 @@ def connect_owned_repository(url: str) -> RecordRepository:
     Parameters
     ----------
     url : str
-        The index URL.
+        ``at://<did-or-handle>``.
 
     Returns
     -------
@@ -598,14 +916,18 @@ def connect_owned_repository(url: str) -> RecordRepository:
 
 
 __all__ = [
-    "AnyIndex",
     "AtprotoIndex",
+    "Grant",
+    "PublishedPackage",
+    "PublishedVersion",
+    "Publisher",
     "connect_owned_repository",
     "connect_repository",
     "entry_record",
-    "listing_digest",
-    "open_index",
+    "grant_record",
+    "package_record",
+    "parse_grant",
+    "parse_package_record",
     "parse_record",
     "record_key",
-    "same_index",
 ]

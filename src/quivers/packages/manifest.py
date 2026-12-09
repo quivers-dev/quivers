@@ -18,6 +18,7 @@ A package is a directory with a ``qvr.toml`` manifest::
     worlds = { path = "../worlds" }
     lexicon = { git = "https://example.org/lexicon.git", rev = "v2.0.0" }
     grammar = { version = "1.4.0", index = "main" }
+    logic = { version = "1.0.0", package = "@alice.example/logic" }
 
     [indexes]
     main = "https://example.org/qvr-index.git"
@@ -33,8 +34,12 @@ to it. ``holes`` lists the package's holes (declared in its modules with
 ``hole P : S``) and the module that fills each when a dependent links none.
 ``links`` fills holes for builds of this package. A dependency comes from a
 directory (``path``), a git repository (``git``, at ``rev``: a commit, a tag,
-or a branch), or a package index (``version``, the minimum version the
-package was built against, looked up in one of ``indexes``).
+or a branch), a package index (``version``, the minimum version the
+package was built against, looked up in one of ``indexes``), or an atproto
+publisher (``version`` and ``package``, a reference
+``@<handle-or-did>/<name>`` to the package its publisher's repository
+holds; see `quivers.packages.atindex`). An index is a git repository, or an
+atproto account ``at://<handle-or-did>`` that grants names to packages.
 
 ``data`` lists the data the package ships beside its code. An entry with
 only ``path`` is a file inside the package. An entry with ``layers`` is a
@@ -55,6 +60,7 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers.dsl.modules.identity import parse_module_path
+from quivers.packages.atnames import SCHEME, is_actor, parse_package_reference
 from quivers.packages.versions import Version, VersionError, parse_requirement
 
 MANIFEST_NAME = "qvr.toml"
@@ -134,6 +140,24 @@ class IndexSource(DependencySource):
     kind: Literal["index"] = "index"
 
 
+class PackageSource(DependencySource):
+    """A dependency on a package its publisher's atproto repository holds.
+
+    Attributes
+    ----------
+    publisher : str
+        The publisher's DID or handle; ``qvr lock`` resolves a handle to a
+        DID once and records the DID.
+    minimum : Version
+        The version the dependent was built against; any later version on
+        its compatibility line satisfies it.
+    """
+
+    publisher: str
+    minimum: Version
+    kind: Literal["package"] = "package"
+
+
 class Dependency(dx.Model):
     """One dependency of a package.
 
@@ -187,7 +211,8 @@ class IndexSpec(dx.Model):
     name : str
         The name dependencies refer to it by.
     url : str
-        The index's git repository.
+        The index's git repository, or ``at://<handle-or-did>`` for an
+        atproto account that grants names to packages.
     """
 
     name: str
@@ -409,8 +434,9 @@ def _dependency(name: str, value: TomlValue, where: str) -> Dependency:
         )
     if not isinstance(value, dict):
         raise ManifestError(
-            f"{here} must be a table naming a path, a git repository, or an "
-            'indexed version, e.g. {{ version = "1.0.0" }}'
+            f"{here} must be a table naming a path, a git repository, or a "
+            "version from an index or a publisher, e.g. "
+            '{ version = "1.0.0", index = "main" }'
         )
     kinds = [key for key in ("path", "git", "version") if key in value]
     if len(kinds) != 1:
@@ -428,11 +454,29 @@ def _dependency(name: str, value: TomlValue, where: str) -> Dependency:
         url = _string(value, "git", here)
         rev = _string(value, "rev", here) if "rev" in value else ""
         return Dependency(name=name, source=GitSource(url=url, rev=rev))
-    _refuse_unknown(value, ("version", "index"), here)
+    _refuse_unknown(value, ("version", "index", "package"), here)
     try:
         minimum = parse_requirement(_string(value, "version", here))
     except VersionError as error:
         raise ManifestError(f"{here}: {error}") from error
+    if "package" in value:
+        if "index" in value:
+            raise ManifestError(
+                f"{here} gives both index and package: a versioned dependency is "
+                "looked up in an index or named by its publisher, not both"
+            )
+        try:
+            publisher, named = parse_package_reference(_string(value, "package", here))
+        except ValueError as error:
+            raise ManifestError(f"{here}.package: {error}") from error
+        if named != name:
+            raise ManifestError(
+                f"{here}.package names the package {named}; a dependency is named "
+                "by its package's own name, the first segment of its module paths"
+            )
+        return Dependency(
+            name=name, source=PackageSource(publisher=publisher, minimum=minimum)
+        )
     index = _string(value, "index", here) if "index" in value else ""
     return Dependency(name=name, source=IndexSource(index=index, minimum=minimum))
 
@@ -576,6 +620,11 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
             raise ManifestError(
                 f"{where}: indexes.{index} must be the index repository's URL"
             )
+        if value.startswith(SCHEME) and not is_actor(value[len(SCHEME) :].rstrip("/")):
+            raise ManifestError(
+                f"{where}: indexes.{index} = {value!r}: an atproto index is "
+                "at://<handle-or-did>, naming the index's account alone"
+            )
         indexes.append(IndexSpec(name=index, url=value))
     dependencies: list[Dependency] = []
     for dependency_name, value in sorted(
@@ -689,6 +738,7 @@ __all__ = [
     "MANIFEST_NAME",
     "Manifest",
     "ManifestError",
+    "PackageSource",
     "PathSource",
     "TomlValue",
     "find_package_root",

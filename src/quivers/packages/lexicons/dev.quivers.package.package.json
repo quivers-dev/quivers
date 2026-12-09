@@ -1,0 +1,28 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.package.package",
+  "description": "A quivers package, in its publisher's repository. The record key is the package's name; the publisher's DID and the name are the package's identity.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["name", "source", "createdAt"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "The package's name, [a-z_][a-z0-9_]*, the first segment of its module paths."
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "The repository its versions' sources are published from."
+          },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

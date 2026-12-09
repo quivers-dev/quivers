@@ -1,9 +1,9 @@
-"""The lairs transport of atproto package indexes.
+"""The lairs transport of atproto packages and indexes.
 
 `PdsRepository` implements `quivers.packages.atrepo.RecordRepository` over
 lairs' XRPC clients. lairs (and httpx with it) comes with the ``layers``
 extra; `quivers.packages.atindex` imports this module at its top and
-reports the missing extra when an atproto index is opened without it.
+reports the missing extra when an atproto account is reached without it.
 `quivers.packages.atindex` is the public surface.
 """
 
@@ -234,14 +234,51 @@ class PdsRepository:
             raise PackageIndexError(f"{where}: the PDS did not report the record's CID")
         return StoredRecord(rkey=rkey, cid=result.cid, value=dict(value))
 
+    def put_record(
+        self, collection: str, rkey: str, value: Mapping[str, JsonValue]
+    ) -> StoredRecord:
+        """Create or replace the record at a key.
+
+        Parameters
+        ----------
+        collection : str
+            The collection NSID.
+        rkey : str
+            The record key.
+        value : Mapping[str, JsonValue]
+            The record value.
+
+        Returns
+        -------
+        StoredRecord
+            The written record.
+
+        Raises
+        ------
+        PackageIndexError
+            If the PDS refuses the write, or does not report the written
+            record's CID.
+        """
+        writer = WriteClient(self.endpoint, self._did, client=self.client)
+        where = f"at://{self._did}/{collection}/{rkey}"
+        record = {key: _wire(item) for key, item in value.items()}
+        try:
+            result = writer.put_record(collection, rkey, record)
+        except WriteError as error:
+            raise PackageIndexError(f"{where}: {error}") from error
+
+        if not result.cid:
+            raise PackageIndexError(f"{where}: the PDS did not report the record's CID")
+        return StoredRecord(rkey=rkey, cid=result.cid, value=dict(value))
+
 
 def open_repository(url: str) -> PdsRepository:
-    """Reach the repository an ``at://`` index URL names, for reading.
+    """Reach the repository an account's ``at://`` URL names, for reading.
 
     Parameters
     ----------
     url : str
-        The index URL.
+        ``at://<did-or-handle>``.
 
     Returns
     -------
@@ -265,7 +302,7 @@ def open_repository(url: str) -> PdsRepository:
 
 
 def open_owned_repository(url: str) -> PdsRepository:
-    """Reach the repository an index URL names, signed in as its owner.
+    """Reach the repository an account's ``at://`` URL names, signed in as its owner.
 
     The account is the one `IDENTIFIER_VARIABLE` and `PASSWORD_VARIABLE`
     name (an app password), else the session ``lairs login`` saved.
@@ -273,7 +310,7 @@ def open_owned_repository(url: str) -> PdsRepository:
     Parameters
     ----------
     url : str
-        The index URL.
+        ``at://<did-or-handle>``.
 
     Returns
     -------
@@ -302,14 +339,14 @@ def open_owned_repository(url: str) -> PdsRepository:
         session = saved.load()
         if session is None:
             raise PackageIndexError(
-                f"publishing to {url} needs a signed-in account: set "
+                f"writing to {url} needs a signed-in account: set "
                 f"{IDENTIFIER_VARIABLE} and {PASSWORD_VARIABLE} (an app password), "
                 "or run `lairs login`"
             )
     if actor not in (session.did, session.handle):
         raise PackageIndexError(
             f"{url} is not the signed-in account's repository ({session.did}); "
-            "an atproto index is written only by its owner"
+            "an atproto repository is written only by its owner"
         )
     return PdsRepository(
         session.did,

@@ -72,7 +72,9 @@ from quivers.packages.manifest import (
     ManifestError,
     find_package_root,
 )
-from quivers.packages.atindex import open_index
+from quivers.packages.atindex import Publisher
+from quivers.packages.atnames import split_package_uri
+from quivers.packages.index import PackageIndex
 from quivers.packages.resolve import Edge, Resolution, Resolver
 from quivers.dsl.modules.loader import STANDARD_LIBRARY_ROOT
 from quivers.packages.sources import (
@@ -358,9 +360,10 @@ class Workspace:
 
         The manifest is not consulted beyond the root package itself: each
         package is materialized from its pinned source (a directory, a git
-        commit, the index entry at the locked index commit, or the standard
-        library), so the build migrated *from* stays reachable after the
-        manifest has moved on.
+        commit, the index entry at the locked index commit, the atproto
+        version record of the locked CID, or the standard library), so the
+        build migrated *from* stays reachable after the manifest has moved
+        on.
 
         Parameters
         ----------
@@ -376,7 +379,7 @@ class Workspace:
         ------
         PackageError
             If a locked package no longer has the version the lockfile
-            records.
+            records, or a published entry or record changed under its pin.
         GitError
             If a pinned commit cannot be read.
         """
@@ -391,6 +394,8 @@ class Workspace:
                 package = self.sources.git(
                     pinned.location, pinned.commit, revision=pinned.revision
                 )
+            elif pinned.source == "atproto":
+                package = self._locked_record(pinned)
             else:
                 index_record = next(
                     (item for item in locked.indexes if item.url == pinned.location),
@@ -402,7 +407,7 @@ class Workspace:
                         f"qvr.lock pins {pinned.name} from the index {pinned.location}, "
                         "which it records no commit of",
                     )
-                index = open_index(
+                index = PackageIndex.open(
                     index_record.name,
                     index_record.url,
                     self.cache,
@@ -447,6 +452,51 @@ class Workspace:
             packages=tuple(sorted(packages, key=lambda item: item.name)),
             edges=tuple(sorted(edges, key=lambda item: item.package)),
             indexes=locked.indexes,
+            grants=locked.grants,
+            handles=locked.handles,
+        )
+
+    def _locked_record(self, pinned: LockedPackage) -> Package:
+        """A locked atproto package, from the version record its CID pins.
+
+        Parameters
+        ----------
+        pinned : LockedPackage
+            The locked package, whose location is its package's AT-URI.
+
+        Returns
+        -------
+        Package
+            The package at the commit the record names.
+
+        Raises
+        ------
+        PackageError
+            If the version record's CID or commit is not the one the
+            lockfile pins.
+        """
+        did, _name = split_package_uri(pinned.location)
+        published = Publisher.open(did).version(pinned.name, pinned.version)
+        if published.cid != pinned.record:
+            raise PackageError(
+                "package-lock-stale",
+                f"qvr.lock pins {published.uri} as the record {pinned.record}, but "
+                f"it is now {published.cid}: a published version never changes",
+            )
+        entry = published.entry
+        if entry.commit != pinned.commit:
+            raise PackageError(
+                "package-lock-stale",
+                f"qvr.lock pins {pinned.name} {pinned.version.render()} at "
+                f"{pinned.commit[:12]}, but {published.uri} names "
+                f"{entry.commit[:12]}",
+            )
+        package = self.sources.git(entry.url, entry.commit, source="atproto")
+        return package.with_(
+            location=pinned.location,
+            published=entry.modules,
+            published_data=entry.data,
+            record=published.cid,
         )
 
     def loader(self, resolution: Resolution) -> PackageLoader:
@@ -845,19 +895,14 @@ class Workspace:
             built = self.pinned_modules(package, resolution)
             pins = tuple(module.pin() for module in built)
             data = _pin_package_data(package)
-            if package.source == "index":
-                _compare_pins(
-                    package,
-                    package.published,
-                    pins,
-                    f"index {package.location} publishes",
+            if package.source in ("index", "atproto"):
+                authority = (
+                    f"index {package.location} publishes"
+                    if package.source == "index"
+                    else f"{package.location} publishes"
                 )
-                _compare_data_pins(
-                    package,
-                    package.published_data,
-                    data,
-                    f"index {package.location} publishes",
-                )
+                _compare_pins(package, package.published, pins, authority)
+                _compare_data_pins(package, package.published_data, data, authority)
             packages.append(
                 LockedPackage(
                     name=package.name,
@@ -866,6 +911,7 @@ class Workspace:
                     location=package.location,
                     commit=package.commit,
                     revision=package.revision,
+                    record=package.record,
                     dependencies=resolution.dependencies_of(package.name),
                     modules=pins,
                     data=data,
@@ -879,6 +925,8 @@ class Workspace:
             indexes=resolution.indexes,
             packages=tuple(packages),
             data=data,
+            grants=resolution.grants,
+            handles=resolution.handles,
         )
 
     def build(self) -> tuple[Lockfile, tuple[BuiltModule, ...]]:
@@ -976,6 +1024,18 @@ class Workspace:
         stale.extend(
             stale_data(resolution.root.manifest.data, locked.data, resolution.root.name)
         )
+        for grant in resolution.grants:
+            if grant not in locked.grants:
+                stale.append(
+                    f"{grant.index} grants {grant.name} to {grant.package}, which the "
+                    "lockfile does not record"
+                )
+        for handle in resolution.handles:
+            if handle not in locked.handles:
+                stale.append(
+                    f"the handle {handle.handle} resolves to {handle.did}, which the "
+                    "lockfile does not record"
+                )
         names = {package.name for package in resolution.packages}
         for package in locked.packages:
             if package.name not in names:
@@ -990,6 +1050,7 @@ class Workspace:
                 package.source,
                 package.location,
                 package.commit,
+                package.record,
                 resolution.dependencies_of(package.name),
             )
             recorded = (
@@ -997,6 +1058,7 @@ class Workspace:
                 pinned.source,
                 pinned.location,
                 pinned.commit,
+                pinned.record,
                 pinned.dependencies,
             )
             if current != recorded:
