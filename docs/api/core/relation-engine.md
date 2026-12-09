@@ -78,6 +78,28 @@ observations of one relation, given as [`BatchItem`][quivers.core.relations.engi
 values, as one autograd node, and serves fully observed items through one
 [`ObservedKernel`][quivers.core.relations.engine.ObservedKernel] when ArcWeight is installed.
 
+## Constant leaves
+
+A leaf whose every weight is a constant, such as a lexicon read from a table, denotes a fixed
+weighted relation, so any machine with that relation may stand in for it.
+[`optimize_constant_leaf`][quivers.core.relations.engine.optimize_constant_leaf] trims such a
+leaf to the states that are reachable from the start and reach a final state along arcs of
+nonzero weight, and when the trimmed machine is acyclic and the recipe backend
+([`recipe_backend`][quivers.core.relations.engine.recipe_backend]) is ArcWeight, it then
+determinizes and minimizes it in the log
+semiring. Each tuple of tape labels is read as one symbol, so the weighted language over label
+tuples is unchanged, and with it the weighted relation
+([Mohri 1997](https://aclanthology.org/J97-2003/);
+[Mohri 2000](https://doi.org/10.1016/S0304-3975(98)00115-7)). The result is cached by content, so a
+lexicon shared by several queries or runs is optimized once.
+
+The optimized leaf keeps the relation but not the paths: paths with one label sequence become
+one path. A query whose answer depends on the relation alone (`weight`, `log_prob`, and
+`expected_counts`, whose fields belong to the other leaves) reads the optimized leaf, while
+`entropy`, `best`, and `sample`, which depend on the path law, read the authored one. A cyclic
+constant leaf is only trimmed: weighted determinization of a cyclic machine need not
+terminate.
+
 ## Switches
 
 Every optimization of the engine has a switch in
