@@ -11,6 +11,7 @@ import pytest
 
 from quivers.core.relations.engine._faults import FAULTS, injected
 from tests.relation_engine import test_engine_path_sums as regime
+from tests.relation_engine import test_lazy_recipes as recipes
 
 SEEDS = range(80)
 """The pinned seeds each fault is checked against."""
@@ -20,6 +21,7 @@ CHECKS = (
     regime.test_batched_wavefront_matches_single_items_under_permutation_and_padding,
     regime.test_expected_arc_traversals_match_the_dense_oracle,
     regime.test_closure_derivatives_agree_across_solvers,
+    recipes.test_lazy_recipe_plans_match_the_dense_oracle,
 )
 
 
