@@ -221,7 +221,133 @@ def write_checked(
     store.put(NAMESPACE, key, payload, label=f"checked {path.name}")
 
 
+MODEL_NAMESPACE = "checked-model"
+"""The store namespace of the checked modules fits are compiled from."""
+
+
+def model_key(source_json: str, table_files: list[str], engine: str) -> str:
+    """The store key of a fit's checked module.
+
+    Parameters
+    ----------
+    source_json : str
+        The program source (`ProgramSource.to_json`): every module's text
+        and the files they were read from.
+    table_files : list[str]
+        The relation tables the module reads, whose contents enter the key.
+    engine : str
+        The engine identity.
+
+    Returns
+    -------
+    str
+        The key.
+    """
+    return tagged_digest(
+        MODEL_NAMESPACE,
+        {
+            "engine": engine,
+            "source": content_digest(source_json.encode("utf-8")),
+            "tables": [[item, _digest(item)] for item in table_files],
+        },
+    )
+
+
+def table_files(flat: object, root_file: str | None) -> list[str]:
+    """The relation tables a flat program reads, as absolute paths.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted program.
+    root_file : str or None
+        The root module's file, which relative table paths are read
+        against.
+
+    Returns
+    -------
+    list[str]
+        The tables, sorted; a relative path of a root not read from a file
+        is left as written.
+    """
+    from quivers.dsl.ast_nodes.qiec import QiecRelationDecl
+    from quivers.dsl.modules import FlatProgram
+
+    assert isinstance(flat, FlatProgram)
+    found: set[str] = set()
+    for statement in flat.module.statements:
+        source = getattr(statement, "source", None)
+        if isinstance(statement, QiecRelationDecl) and isinstance(source, str):
+            table = Path(source)
+            if not table.is_absolute() and root_file is not None:
+                table = Path(root_file).parent / table
+            found.add(str(table))
+    return sorted(found)
+
+
+def read_payload(store: object, namespace: str, key: str) -> object | None:
+    """A pickled entry of the store, or ``None``; an unreadable one is removed.
+
+    Parameters
+    ----------
+    store : ArtifactStore
+        The project's store.
+    namespace : str
+        The namespace.
+    key : str
+        The key.
+
+    Returns
+    -------
+    object or None
+        The entry's value.
+    """
+    from quivers.incremental.store import ArtifactStore
+
+    assert isinstance(store, ArtifactStore)
+    try:
+        payload = store.get(namespace, key)
+        return None if payload is None else pickle.loads(payload)
+    except Exception:
+        store.remove(namespace, key)
+        return None
+
+
+def write_payload(
+    store: object, namespace: str, key: str, value: object, label: str
+) -> None:
+    """Keep a pickled entry in the store.
+
+    Parameters
+    ----------
+    store : ArtifactStore
+        The project's store.
+    namespace : str
+        The namespace.
+    key : str
+        The key.
+    value : object
+        The value.
+    label : str
+        The entry's label.
+    """
+    from quivers.incremental.store import ArtifactStore
+
+    assert isinstance(store, ArtifactStore)
+    store.put(
+        namespace,
+        key,
+        pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL),
+        label=label,
+    )
+
+
 __all__ = [
+    "MODEL_NAMESPACE",
+    "model_key",
+    "read_payload",
+    "table_files",
+    "write_payload",
     "CheckedTarget",
     "NAMESPACE",
     "checked_files",

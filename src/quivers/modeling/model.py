@@ -12,7 +12,7 @@ from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.continuous import ContinuousSpace, MonadicProgram
 from quivers.dsl import Compiler, CompileError, Module, check_signature_laws
 from quivers.dsl.modules import FlatProgram
-from quivers.dsl.qiec_lowering import _lower_qvr_with_companions
+from quivers.dsl.qiec_lowering import CheckedQvrQiec, _lower_qvr_with_companions
 from quivers.dsl._scoped_interpretations import selected_scoped_interpretations
 from quivers.family_catalog import FamilyCatalog
 from quivers.dsl.ast_nodes import (
@@ -420,12 +420,7 @@ class Model:
         # do not depend on where the file is; the file only anchors the
         # relative paths of the root's table-backed relations
         self._file_path = self.source.root_file or "<source>"
-        artifacts = _lower_qvr_with_companions(
-            self.syntax,
-            module_name="source",
-            file_path=self._file_path,
-            families=families,
-        )
+        artifacts = self._checked_artifacts(families)
         checked = artifacts.module
         if self.flat.laws:
             check_signature_laws(self.flat, checked)
@@ -448,6 +443,60 @@ class Model:
             artifacts.closed_interpretations,
             artifacts.packed_interpretations,
         )
+
+    def _checked_artifacts(self, families: FamilyCatalog | None) -> CheckedQvrQiec:
+        """Check the program, or read it from the project cache when kept.
+
+        Inside a command run in a project, the checked module a fit is
+        compiled from is kept under its program source, the contents of
+        the relation tables it reads, and the engine identity, so a later
+        fit of the same program does not check it again. A program with
+        native families of its own is always checked.
+
+        Parameters
+        ----------
+        families : FamilyCatalog or None
+            Native family definitions.
+
+        Returns
+        -------
+        CheckedQvrQiec
+            The checked module and its companions.
+        """
+        from quivers.cli._module_cache import (
+            MODEL_NAMESPACE,
+            model_key,
+            read_payload,
+            table_files,
+            write_payload,
+        )
+        from quivers.cli._project_cache import current_store
+
+        current = current_store() if families is None else None
+        key = (
+            model_key(
+                self.source.to_json(),
+                table_files(self.flat, self.source.root_file),
+                current[1],
+            )
+            if current is not None
+            else None
+        )
+        if current is not None and key is not None:
+            kept = read_payload(current[0], MODEL_NAMESPACE, key)
+            if isinstance(kept, CheckedQvrQiec):
+                return kept
+        artifacts = _lower_qvr_with_companions(
+            self.syntax,
+            module_name="source",
+            file_path=self._file_path,
+            families=families,
+        )
+        if current is not None and key is not None:
+            write_payload(
+                current[0], MODEL_NAMESPACE, key, artifacts, f"model {self.entry}"
+            )
+        return artifacts
 
     @classmethod
     def from_file(

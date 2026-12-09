@@ -130,3 +130,76 @@ def test_a_corrupt_entry_is_discarded(tmp_path, capsys, checks):
     assert checks == ["check", "check"]
     assert "score = 0.75" in _score(module, capsys)
     assert checks == ["check", "check"]
+
+
+FIT = """import std.strings as S
+
+object Phones : {p, a, t}
+object Item : FinSet 1
+object Out : Real 1
+
+relation tokens [algebra=markov] from "vocab.tsv"
+    output Phones
+    entries [words=(piece), weight=p]
+
+define score(text : String) : Real !{} =
+    let lim <- S.limits()
+    tokens.weight(tokens.tape0(text), {}, lim)
+
+export program draw(text : String, y : Real) : Item -> Out
+    let w <- score(text)
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    let mu = b * w
+    observe y <- Normal(loc=mu, scale=1.0)
+    return b
+
+experiment fitted
+    program draw
+    fix text = "pa"
+    fix y = 0.5
+    infer svi(steps = 3)
+    seed 1
+"""
+
+
+def _summary(output: str) -> list[str]:
+    return [line for line in output.splitlines() if "mean" in line]
+
+
+def test_a_fit_reads_its_checked_modules_from_the_cache(tmp_path, capsys, monkeypatch):
+    import quivers.experiments.plan as plan
+    import quivers.modeling.model as model
+
+    lowered: list[str] = []
+    lower = model._lower_qvr_with_companions
+
+    def counting(*args: object, **kwargs: object) -> object:
+        lowered.append("model")
+        return lower(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(model, "_lower_qvr_with_companions", counting)
+    compiled: list[str] = []
+    compiler = plan.Compiler
+
+    class Counting(compiler):  # type: ignore[misc, valid-type]
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            compiled.append("plan")
+            super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(plan, "Compiler", Counting)
+    (tmp_path / ".qvr").mkdir()
+    (tmp_path / "vocab.tsv").write_text("piece\tp\np a\t0.25\n")
+    module = tmp_path / "fit.qvr"
+    module.write_text(FIT, encoding="utf-8")
+    outputs = []
+    for _ in range(2):
+        capsys.readouterr()
+        assert main(["experiment", "run", f"{module}:fitted"]) == 0
+        outputs.append(capsys.readouterr().out)
+    # the second fit checks neither the planned module nor the fit's
+    assert (lowered, compiled) == (["model"], ["plan"])
+    assert _summary(outputs[0]) == _summary(outputs[1])
+    # a changed table checks both again
+    (tmp_path / "vocab.tsv").write_text("piece\tp\np a\t0.5\n")
+    assert main(["experiment", "run", f"{module}:fitted"]) == 0
+    assert (lowered, compiled) == (["model", "model"], ["plan", "plan"])

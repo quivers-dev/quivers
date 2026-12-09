@@ -882,6 +882,67 @@ def relation_tables(file: str, flat: FlatProgram) -> tuple[RelationTable, ...]:
     return tuple(tables)
 
 
+def _checked_module(
+    flat: FlatProgram,
+    path: Path,
+    roots: tuple[str | Path, ...] | None,
+    name: str | None,
+    module_name: str,
+    file: str,
+) -> QiecModule | None:
+    """The checked module an experiment plans with, kept in the project cache.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted program, with the experiment's wrapper.
+    path : Path
+        The experiment's file.
+    roots : tuple[str | Path, ...] or None
+        The module search roots.
+    name : str or None
+        The experiment selected.
+    module_name : str
+        The module's name.
+    file : str
+        The file, for diagnostics.
+
+    Returns
+    -------
+    QiecModule or None
+        The checked module.
+    """
+    from quivers.cli._module_cache import (
+        CheckedTarget,
+        checked_files,
+        module_key,
+        read_checked,
+        write_checked,
+    )
+    from quivers.cli._project_cache import current_store
+
+    current = current_store()
+    key = (
+        module_key(path, roots, current[1], f"experiment {name or ''}")
+        if current is not None
+        else None
+    )
+    if current is not None and key is not None:
+        kept = read_checked(current[0], key)
+        if kept is not None:
+            return kept.module
+    module = Compiler(flat.module, module_name=module_name, file_path=file).qiec_module
+    if current is not None and key is not None and module is not None:
+        write_checked(
+            current[0],
+            key,
+            CheckedTarget(module=module, root=module_name, ties=None),  # type: ignore[arg-type]
+            checked_files(flat, path),
+            path,
+        )
+    return module
+
+
 def plan_experiment(
     path: str | Path,
     name: str | None = None,
@@ -976,7 +1037,7 @@ def plan_experiment(
         flat = flat.with_(module=flat.module.with_(statements=(*statements, wrapper)))
     module_name = module_stem(path)
     check_module_language(flat, module_name=module_name, file_path=file)
-    module = Compiler(flat.module, module_name=module_name, file_path=file).qiec_module
+    module = _checked_module(flat, Path(path), roots, name, module_name, file)
     if module is None:
         raise ExperimentError(
             "experiment-entry",
