@@ -4,6 +4,18 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.79.3] - 2026-12-09
+
+### Fixed
+
+- **Batched matrix contractions.** The Torch evaluator uses one batched product for checked matrix-pair comprehensions over matching full batch axes.
+
+## [0.79.2] - 2026-12-08
+
+### Fixed
+
+- **Row-wise tensor indexing.** The Torch evaluator can select one column per row from a bound dense real matrix in a single operation. Checked column bounds and gradients are preserved.
+
 ## [0.79.1] - 2026-12-08
 
 ### Fixed

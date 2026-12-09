@@ -470,11 +470,22 @@ all rows in one operation. In `logsumexp`, a row containing only
 negative infinities returns negative infinity and contributes zero gradient.
 For `min` and `max`, the first entry among ties receives the gradient.
 
+For a bound dense floating-point matrix with `N` rows and an integer
+column vector with `N` entries, the Torch evaluator can run
+`for i : Fin N. matrix[i, columns[i]]` as one gather. Column indices are
+checked against the width of the matrix, and gradients pass to the selected
+entries.
+
 The Torch evaluator uses a dense matrix product for compatible floating-point
 operands of `matmul`, including batched left operands. The result keeps the
 run's dtype and device, and gradients pass through both operands. Fused
 floating-point arithmetic can round differently from scalar sums of products.
 Exact rational evaluation and empty contractions use the scalar rules.
+
+For matrices stored in equally shaped batches, write
+`for i : Fin N. matmul(a[i], b[i])` to multiply the matrix pairs. The Torch
+evaluator can perform the checked comprehension as one batched product
+when it covers the full batch axes of both bound tensors.
 
 `traverse` is computation syntax, not a pure value. The collection forms and their restrictions
 are specified in [Finite collection expressions](collection-expressions.qvr.md), and every primitive is
