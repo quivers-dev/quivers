@@ -8,16 +8,26 @@ interfaces and, when the change is breaking, writes the dependency lens
 into the package's ``lenses/`` directory, where `qvr migrate --dependency`
 finds it in the new version's source. `publish` adds a version to an index
 repository, refusing a version that understates its change from the newest
-version the index already lists.
+version the index already lists; `publish_record` does the same for an
+atproto index, writing the version as a record in the publisher's
+repository.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import didactic.api as dx
 
+from quivers.packages.atindex import (
+    AnyIndex,
+    AtprotoIndex,
+    RecordRepository,
+    connect_owned_repository,
+    same_index,
+)
 from quivers.packages.bump import InterfaceDiff, diff_interfaces
 from quivers.packages.git import GitCache, GitError, run_git, same_repository
 from quivers.packages.index import (
@@ -290,6 +300,85 @@ def set_manifest_version(directory: Path, version: Version) -> None:
     read_manifest(directory)
 
 
+def _publishable_entry(
+    url: str,
+    revision: str,
+    cache: GitCache,
+    *,
+    index_url: str,
+    index: AnyIndex | None,
+    same_index: Callable[[str], bool],
+) -> IndexEntry:
+    """Check a package version against an index and build its entry.
+
+    Parameters
+    ----------
+    url : str
+        The package's repository.
+    revision : str
+        The commit, tag, or branch to publish.
+    cache : GitCache
+        The project cache.
+    index_url : str
+        The index's URL, for diagnostics.
+    index : AnyIndex | None
+        The index as it stands; ``None`` when it lists nothing yet.
+    same_index : Callable[[str], bool]
+        Whether a dependency's index URL names this index.
+
+    Returns
+    -------
+    IndexEntry
+        The entry to publish.
+    """
+    commit = cache.resolve(url, revision)
+    directory = cache.checkout(url, commit)
+    manifest = read_manifest(directory)
+    for dependency in manifest.dependencies:
+        source = dependency.source
+        if not isinstance(source, IndexSource):
+            raise ReleaseError(
+                f"{manifest.name} depends on {dependency.name} through "
+                f"{source.kind}; a published package depends only on packages of "
+                "its index, so every dependent can resolve it"
+            )
+        if not same_index(manifest.index_url(source.index)):
+            raise ReleaseError(
+                f"{manifest.name} depends on {dependency.name} from "
+                f"{manifest.index_url(source.index)}, not from this index "
+                f"({index_url})"
+            )
+    current = Workspace(directory, cache=cache)
+    resolution = current.resolve()
+    built = _interface(current, resolution)
+    versions = index.versions(manifest.name) if index is not None else ()
+    if manifest.version in versions:
+        raise ReleaseError(
+            f"the index already lists {manifest.name} {manifest.version.render()}; "
+            "a published version never changes"
+        )
+    earlier = [
+        version for version in versions if version.key() < manifest.version.key()
+    ]
+    if earlier and index is not None:
+        previous = index.entry(manifest.name, earlier[-1])
+        old_directory = cache.checkout(previous.url, previous.commit)
+        old = package_version_interface(old_directory, cache).interface
+        diff_interfaces(old, built.interface).check(manifest.version)
+    return IndexEntry(
+        name=manifest.name,
+        version=manifest.version,
+        url=url,
+        commit=commit,
+        dependencies=tuple(
+            IndexRequirement(name=dependency.name, minimum=dependency.source.minimum)
+            for dependency in manifest.dependencies
+            if isinstance(dependency.source, IndexSource)
+        ),
+        modules=tuple(module.pin() for module in built.modules),
+    )
+
+
 def publish(
     index_checkout: Path,
     url: str,
@@ -331,31 +420,11 @@ def publish(
     GitError
         If a repository cannot be read or the commit cannot be made.
     """
-    commit = cache.resolve(url, revision)
-    directory = cache.checkout(url, commit)
-    manifest = read_manifest(directory)
     index_url = (
         run_git(["config", "--get", "remote.origin.url"], cwd=index_checkout)
         .decode("utf-8")
         .strip()
     )
-    for dependency in manifest.dependencies:
-        source = dependency.source
-        if not isinstance(source, IndexSource):
-            raise ReleaseError(
-                f"{manifest.name} depends on {dependency.name} through "
-                f"{source.kind}; a published package depends only on packages of "
-                "its index, so every dependent can resolve it"
-            )
-        if not same_repository(manifest.index_url(source.index), index_url):
-            raise ReleaseError(
-                f"{manifest.name} depends on {dependency.name} from "
-                f"{manifest.index_url(source.index)}, not from this index "
-                f"({index_url})"
-            )
-    current = Workspace(directory, cache=cache)
-    resolution = current.resolve()
-    built = _interface(current, resolution)
     local = (
         PackageIndex(
             "publishing",
@@ -366,31 +435,13 @@ def publish(
         if _has_commits(index_checkout)
         else None
     )
-    versions = local.versions(manifest.name) if local is not None else ()
-    if manifest.version in versions:
-        raise ReleaseError(
-            f"the index already lists {manifest.name} {manifest.version.render()}; "
-            "a published version never changes"
-        )
-    earlier = [
-        version for version in versions if version.key() < manifest.version.key()
-    ]
-    if earlier and local is not None:
-        previous = local.entry(manifest.name, earlier[-1])
-        old_directory = cache.checkout(previous.url, previous.commit)
-        old = package_version_interface(old_directory, cache).interface
-        diff_interfaces(old, built.interface).check(manifest.version)
-    entry = IndexEntry(
-        name=manifest.name,
-        version=manifest.version,
-        url=url,
-        commit=commit,
-        dependencies=tuple(
-            IndexRequirement(name=dependency.name, minimum=dependency.source.minimum)
-            for dependency in manifest.dependencies
-            if isinstance(dependency.source, IndexSource)
-        ),
-        modules=tuple(module.pin() for module in built.modules),
+    entry = _publishable_entry(
+        url,
+        revision,
+        cache,
+        index_url=index_url,
+        index=local,
+        same_index=lambda other: same_repository(other, index_url),
     )
     target = index_checkout / entry_path(entry.name, entry.version)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -409,6 +460,67 @@ def publish(
         cwd=index_checkout,
     )
     return entry
+
+
+def publish_record(
+    index_url: str,
+    url: str,
+    revision: str,
+    cache: GitCache,
+    *,
+    repository: RecordRepository | None = None,
+) -> tuple[IndexEntry, str]:
+    """Publish a package version as a record in an atproto index.
+
+    The checks are `publish`'s: the version is read from a commit of its
+    repository, its modules are pinned, its interface is compared with the
+    newest version the index lists, and a version already listed is
+    refused. The entry is written as a new record of
+    `quivers.packages.atindex.COLLECTION` in the publisher's repository,
+    keyed ``<name>:<version>``.
+
+    Parameters
+    ----------
+    index_url : str
+        The index, ``at://<did-or-handle>``.
+    url : str
+        The package's repository.
+    revision : str
+        The commit, tag, or branch to publish.
+    cache : GitCache
+        The project cache.
+    repository : RecordRepository | None
+        The repository to write; the signed-in account's
+        (`quivers.packages.atindex.connect_owned_repository`) when ``None``.
+
+    Returns
+    -------
+    tuple[IndexEntry, str]
+        The published entry and its record's AT-URI.
+
+    Raises
+    ------
+    ReleaseError
+        If the package depends on anything but packages of this index, or
+        the version is already published.
+    BumpError
+        If the version understates its change.
+    PackageIndexError
+        If the account cannot write the repository.
+    """
+    target = (
+        repository if repository is not None else connect_owned_repository(index_url)
+    )
+    index = AtprotoIndex.open("publishing", index_url, repository=target)
+    entry = _publishable_entry(
+        url,
+        revision,
+        cache,
+        index_url=index_url,
+        index=index,
+        same_index=lambda other: same_index(other, index_url, target),
+    )
+    return entry, index.create(entry)
 
 
 def _has_commits(checkout: Path) -> bool:
@@ -453,6 +565,7 @@ __all__ = [
     "package_version_interface",
     "previous_version",
     "publish",
+    "publish_record",
     "read_emitted_lens",
     "repository_of",
     "set_manifest_version",

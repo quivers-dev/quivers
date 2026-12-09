@@ -27,7 +27,8 @@ from pathlib import Path
 import didactic.api as dx
 
 from quivers.packages.git import GitCache
-from quivers.packages.index import IndexEntry, PackageIndex
+from quivers.packages.atindex import AnyIndex, open_index
+from quivers.packages.index import IndexEntry
 from quivers.packages.lockfile import LockedIndex, Lockfile
 from quivers.packages.manifest import (
     GitSource,
@@ -395,7 +396,7 @@ class Resolver:
         self.cache: GitCache = sources.cache
         self.locked = locked
         self.standard_library_root = standard_library_root
-        self._indexes: dict[str, PackageIndex] = {}
+        self._indexes: dict[str, AnyIndex] = {}
         self._index_names: dict[str, str] = {}
         self._git_manifests: dict[tuple[str, str], Manifest] = {}
         self._git_commits: dict[tuple[str, str], str] = {}
@@ -403,7 +404,7 @@ class Resolver:
 
     # -- sources --------------------------------------------------------------
 
-    def _index(self, name: str, url: str) -> PackageIndex:
+    def _index(self, name: str, url: str) -> AnyIndex:
         index = self._indexes.get(url)
         if index is not None:
             return index
@@ -412,7 +413,7 @@ class Resolver:
             for locked in self.locked.indexes:
                 if locked.url == url:
                     commit = locked.commit
-        index = PackageIndex.open(name, url, self.cache, commit=commit)
+        index = open_index(name, url, self.cache, commit=commit)
         self._indexes[url] = index
         self._index_names.setdefault(url, name)
         return index

@@ -9,10 +9,15 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 ### Added
 
 - **Data dependencies.** A package's `qvr.toml` can declare a `[data]` table of files and Layers collections (an AT-URI and a local Lairs dataset directory). `qvr lock` pins each by its BLAKE3 digest in `qvr.lock`, `qvr build` refuses data whose content moved under its pin, and `Workspace.data` reads it verified.
+- **Package indexes on atproto.** An index can be a publisher's atproto repository, named `at://<did-or-handle>` in `[indexes]`. `qvr publish at://...` writes each version as a `dev.quivers.package.version` record keyed `<name>:<version>`, and resolution lists those records. Git indexes work as before. Needs the `layers` extra.
 
 ### Changed
 
 - **Layers snapshots.** `LayersSnapshot` and its token views live in the new `quivers.layers` package, which experiments and packages both build on. `quivers.experiments` still exports them; the `quivers.experiments.layers` module is gone.
+
+### Fixed
+
+- **Locked index entries.** A locked build refuses an index entry that no longer names the commit the lockfile pins.
 
 ## [0.79.4] - 2026-12-09
 
