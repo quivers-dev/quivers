@@ -142,6 +142,12 @@ qvr run --holes holed.qvr use 4
 # use = indeterminate, stopped where ?helper is needed : Int
 ```
 
+Inside a project (a directory with `qvr.toml`, `.qvr`, or `.git`, or with `$QVR_CACHE_DIR` set),
+`qvr run FILE` keeps the checked module in the project cache. A later run of the same file reads it
+instead of checking the module graph again, as long as the file, every module it imports, every
+table a relation reads, and the package's manifest and lockfile are unchanged and the same version
+of Quivers runs it; any change checks again.
+
 ### Program data and sites
 
 A program's parameters are given as positional JSON arguments or as named `--data` bindings. Each
