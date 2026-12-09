@@ -25,11 +25,14 @@ engine's switches are set for a block of code with
 
 from quivers.core.relations.engine.arcweight_backend import ArcWeightBackend
 from quivers.core.relations.engine.backend import (
+    CompiledPlan,
+    CompiledPlanEvaluator,
     CompileOptions,
     Leaf,
     Limits,
     Observation,
     Operation,
+    PlanTotals,
     Recipe,
     StructuralBackend,
     StructuralPlan,
@@ -75,6 +78,8 @@ __all__ = [
     "BatchItem",
     "ClosureOptions",
     "CompileOptions",
+    "CompiledPlan",
+    "CompiledPlanEvaluator",
     "EngineOptions",
     "Leaf",
     "LeafTables",
@@ -86,6 +91,7 @@ __all__ = [
     "ObservedKernel",
     "Operation",
     "PlanEvaluator",
+    "PlanTotals",
     "Recipe",
     "RecipeQuery",
     "Semiring",

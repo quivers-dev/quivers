@@ -799,7 +799,7 @@ def compile_recipe(
     -------
     StructuralPlan
         The plan. Its leaves are the leaf occurrences of the recipe;
-        `metadata` holds ``occurrences`` (the leaf machine of each).
+        its `occurrences` are the leaf machine of each.
 
     Raises
     ------
@@ -888,7 +888,7 @@ def compile_recipe(
         component_cyclic=cyclic,
         visited_states=budget.states,
         examined_arcs=budget.work,
-        metadata={"occurrences": tuple(builder.occurrences)},
+        occurrences=tuple(builder.occurrences),
     )
 
 

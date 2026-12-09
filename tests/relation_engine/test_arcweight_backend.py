@@ -36,12 +36,12 @@ def test_arcweight_and_reference_plans_agree(seed):
 
     generated = case(seed)
     machine = prepared(generated)
-    limits = Limits(None, None)
+    limits = Limits(max_states=None, max_work=None)
     reference = NumpyBackend().compile_plan(
-        (machine.leaf,), Leaf(0), generated.observed, limits
+        (machine.leaf,), Leaf(index=0), generated.observed, limits
     )
     candidate = ArcWeightBackend().compile_plan(
-        (machine.leaf,), Leaf(0), generated.observed, limits
+        (machine.leaf,), Leaf(index=0), generated.observed, limits
     )
     assert candidate.machine.num_states == reference.machine.num_states
     assert candidate.machine.num_arcs == reference.machine.num_arcs

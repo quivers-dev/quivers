@@ -156,7 +156,10 @@ class ObservedKernel:
             unobserved = tuple(None for _ in range(self._tapes()))
             try:
                 plan = compile_recipe(
-                    self.leaves, self.recipe, unobserved, Limits(states, work)
+                    self.leaves,
+                    self.recipe,
+                    unobserved,
+                    Limits(max_states=states, max_work=work),
                 )
             except RelationLimitError:
                 return None

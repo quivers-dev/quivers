@@ -364,14 +364,14 @@ def recipe_leaves(
             tables.append(
                 (table, np.arange(first, first + len(slot_logs), dtype=np.int64))
             )
-            return Leaf(len(leaves) - 1, spec.input_tapes)
+            return Leaf(index=len(leaves) - 1, inputs=spec.input_tapes)
         mapping = np.array(
             [field_of[identity] for identity in spec.weight_parameters],
             dtype=np.int64,
         )
         leaves.append(machine)
         tables.append((table, mapping))
-        return Leaf(len(leaves) - 1, spec.input_tapes)
+        return Leaf(index=len(leaves) - 1, inputs=spec.input_tapes)
 
     def operation(
         name: str,
@@ -381,11 +381,11 @@ def recipe_leaves(
         keep_shared: bool = False,
     ) -> Recipe:
         return Operation(
-            name,
-            tuple(walk(operand) for operand in operands),
-            tapes,
-            word,
-            keep_shared,
+            name=name,
+            operands=tuple(walk(operand) for operand in operands),
+            tapes=tapes,
+            word=word,
+            keep_shared=keep_shared,
         )
 
     def step(cascade: RelationCascadeSpec, index: int) -> Recipe:
@@ -394,11 +394,11 @@ def recipe_leaves(
             return walk(item.primitive)
         assert item.operation is not None
         return Operation(
-            item.operation,
-            tuple(step(cascade, operand) for operand in item.operands),
-            item.positions,
-            item.word,
-            item.keep_shared,
+            name=item.operation,
+            operands=tuple(step(cascade, operand) for operand in item.operands),
+            tapes=item.positions,
+            word=item.word,
+            keep_shared=item.keep_shared,
         )
 
     def walk(node: object) -> Recipe:
@@ -2008,7 +2008,7 @@ class _Query:
             max(tables.arc_slot.max(initial=-1), tables.final_slot.max(initial=-1))
         )
         return ObservedKernel(
-            (leaf,), ((tables, np.arange(count + 1)),), Leaf(0), count + 1
+            (leaf,), ((tables, np.arange(count + 1)),), Leaf(index=0), count + 1
         )
 
     def _single_item(

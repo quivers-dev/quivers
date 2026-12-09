@@ -178,7 +178,9 @@ def _leaf(
     )
     # recipe plans read a leaf through its slots only, never its arc origins
     tables = LeafTables(
-        np.full(len(order), -1, dtype=np.int64), slots[: len(order)], final_slot
+        arc_origin=np.full(len(order), -1, dtype=np.int64),
+        arc_slot=slots[: len(order)],
+        final_slot=final_slot,
     )
     return machine, tables, values.astype(np.float64)
 

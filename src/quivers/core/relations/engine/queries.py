@@ -21,7 +21,13 @@ from quivers.core.relations.engine.arcweight_backend import (
     ArcWeightBackend,
     arcweight_module,
 )
-from quivers.core.relations.engine.backend import Leaf, Limits, Observation, Recipe
+from quivers.core.relations.engine.backend import (
+    CompiledPlanEvaluator,
+    Leaf,
+    Limits,
+    Observation,
+    Recipe,
+)
 from quivers.core.relations.engine.evaluate import LOG, REAL, PlanEvaluator
 from quivers.core.relations.engine.fused import first_order, use_fused
 from quivers.core.relations.engine.interchange import LeafTables, MachineArrays
@@ -97,7 +103,7 @@ class ObservationQuery:
         self.leaf = leaf
         self.tables = tables
         self.observation = observation
-        self.limits = Limits(states, work)
+        self.limits = Limits(max_states=states, max_work=work)
         self.closure = closure
         self.options = options
         observed = tuple(t for t, word in enumerate(observation) if word is not None)
@@ -137,7 +143,11 @@ class ObservationQuery:
         elif self.options.backend not in ("numpy", "auto"):
             raise ValueError(f"unknown structural backend {self.options.backend!r}")
         plan = backend.compile_plan(
-            (self.leaf,), Leaf(0), self.observation, self.limits, self.options.compile
+            (self.leaf,),
+            Leaf(index=0),
+            self.observation,
+            self.limits,
+            self.options.compile,
         )
         return PlanEvaluator(plan, self.tables, self.closure, self.options.closure)
 
@@ -307,7 +317,7 @@ class RecipeQuery(ObservationQuery):
         self.recipe = recipe
         self.slot_count = slot_count
         self.observation = observation
-        self.limits = Limits(states, work)
+        self.limits = Limits(max_states=states, max_work=work)
         self.closure = closure
         self.options = options
         self.words = tuple(word for word in observation if word is not None)
@@ -333,8 +343,8 @@ class RecipeQuery(ObservationQuery):
                 self.limits,
                 self.options.compile,
             )
-        occurrences = plan.metadata["occurrences"]
-        assert isinstance(occurrences, tuple)
+        occurrences = plan.occurrences
+        assert occurrences is not None
         tables = tuple(self.recipe_tables[index] for index in occurrences)
         return PlanEvaluator(
             plan, tables, self.closure, self.options.closure, self.slot_count
@@ -368,13 +378,13 @@ class RecipeQuery(ObservationQuery):
             If the switch requires ArcWeight and the rule cannot apply.
         """
         setting = self.options.kernel
-        plan = self.evaluator.plan.metadata.get("arcweight_plan")
+        plan = self.evaluator.plan.arcweight_plan
         usable = (
             plan is not None
             and slots.dtype == torch.float64
             and slots.device.type == "cpu"
         )
-        compiled = self.evaluator.plan.metadata.get("compiled_by") == "arcweight"
+        compiled = self.evaluator.plan.backend == "arcweight"
         if setting == "torch" or not usable:
             # an empty plan (no accepting path) carries no ArcWeight plan;
             # its path sum is zero on either evaluator
@@ -402,7 +412,7 @@ class RecipeQuery(ObservationQuery):
                 weights = np.zeros(len(parameters))
                 weights[valid] = values[chosen]
             try:
-                result = evaluator.evaluate(np.ascontiguousarray(weights))  # type: ignore[attr-defined]
+                result = evaluator.evaluate(np.ascontiguousarray(weights))
             except aw.DivergenceError as error:
                 if "did not converge" in str(error):
                     raise DivergentClosureError(
@@ -437,17 +447,18 @@ class RecipeQuery(ObservationQuery):
     @lru_cache(maxsize=2)  # noqa: B019
     def _arcweight(
         self, semiring: str, settings: tuple[tuple[str, float | int], ...]
-    ) -> tuple[object, np.ndarray]:
+    ) -> tuple[CompiledPlanEvaluator, np.ndarray]:
         """ArcWeight's evaluator of the plan and the global slot of each parameter."""
-        plan = self.evaluator.plan.metadata["arcweight_plan"]
-        evaluator = plan.evaluator(semiring=semiring, **dict(settings))  # type: ignore[attr-defined]
+        plan = self.evaluator.plan.arcweight_plan
+        assert plan is not None
+        evaluator = plan.evaluator(semiring=semiring, **dict(settings))
         parts = []
         for leaf, (table, mapping) in zip(self.leaves, self.recipe_tables, strict=True):
             arcs, finals = table.global_slots(mapping)
             assert len(arcs) == leaf.num_arcs and len(finals) == leaf.num_states
             parts.extend((arcs, finals))
         parameters = np.concatenate(parts).astype(np.int64)
-        if len(parameters) != int(evaluator.num_params):  # type: ignore[attr-defined]
+        if len(parameters) != int(evaluator.num_params):
             raise AssertionError("ArcWeight's parameter layout differs from the leaves")
         return evaluator, parameters
 
