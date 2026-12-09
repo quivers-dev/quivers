@@ -28,6 +28,7 @@ through the single-query path; the tests compare both.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -44,6 +45,9 @@ from quivers.core.relations.engine.options import EngineOptions
 from quivers.core.relations.engine.queries import ObservationQuery, RecipeQuery
 
 type Kernel = Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]]
+
+_PLAN_CACHE = 4096
+"""The most ArcWeight plan evaluators an observed kernel keeps."""
 
 
 def _aw_weights(
@@ -114,6 +118,7 @@ class ObservedKernel:
         self.recipe = recipe
         self.slot_count = slot_count
         self._evaluators: dict[str, object] = {}
+        self._plans: OrderedDict[tuple, object] = OrderedDict()
         self._bounds: dict[tuple[int, int], tuple[int, int, int] | None] = {}
         parts = []
         for leaf, (table, mapping) in zip(leaves, tables, strict=True):
@@ -270,6 +275,62 @@ class ObservedKernel:
             self._evaluators[semiring] = evaluator
         return evaluator
 
+    def usable(self, options: EngineOptions, slots: torch.Tensor) -> bool:
+        """Whether ArcWeight may evaluate for this kernel under the switches."""
+        from quivers.core.relations.engine.arcweight_backend import arcweight_module
+
+        return not (
+            options.kernel == "torch"
+            or options.backend == "numpy"
+            or slots.dtype != torch.float64
+            or slots.device.type != "cpu"
+            or arcweight_module() is None
+        )
+
+    def plan_evaluators(
+        self, observations: Sequence[tuple[tuple[int, ...] | None, ...]], semiring: str
+    ) -> list[object]:
+        """ArcWeight's plan evaluators of observations, compiled once each and cached.
+
+        Used only for items whose single query cannot be refused by a limit
+        (a single machine whose lattice fits the limits), so the plans are
+        compiled under ArcWeight's widest budgets; a plan is compiled once
+        per distinct observation (missing plans in one parallel call) and
+        kept, with its evaluator per semiring, in a bounded cache.
+        """
+        from quivers.core.relations.engine.arcweight_backend import (
+            _machine,
+            arcweight_module,
+            translate_recipe,
+        )
+
+        aw = arcweight_module()
+        assert aw is not None
+        keys = [(observation, semiring) for observation in observations]
+        missing = list(dict.fromkeys(key for key in keys if key not in self._plans))
+        if missing:
+            inputs = [_machine(aw, leaf, "log") for leaf in self.leaves]
+            recipe = translate_recipe(aw, self.leaves, self.recipe)
+            jobs = [
+                (
+                    inputs,
+                    recipe,
+                    [None if w is None else [s + 1 for s in w] for w in observation],
+                )
+                for observation, _ in missing
+            ]
+            # the items fit their limits, so the widest budgets are used
+            compiled = aw.compile_plan_batch(jobs, max_states=1 << 62, max_work=1 << 62)
+            for (observation, semiring_), plan in zip(missing, compiled, strict=True):
+                self._plans[observation, semiring_] = plan.evaluator(semiring=semiring_)
+        found = []
+        for key in keys:
+            self._plans.move_to_end(key)
+            found.append(self._plans[key])
+        while len(self._plans) > _PLAN_CACHE:
+            self._plans.popitem(last=False)
+        return found
+
     def evaluate(
         self,
         words: Sequence[tuple[tuple[int, ...], ...]],
@@ -337,16 +398,35 @@ def _single(
 
 
 def _jacobian(values: torch.Tensor, inputs: torch.Tensor) -> torch.Tensor:
-    """The rows of the Jacobian of a vector of independent item values."""
+    """The rows of the Jacobian of a vector of independent item values.
+
+    One backward pass vectorized over the rows (`is_grads_batched`); a row
+    at a time when the graph has an operation that cannot be vectorized.
+    """
     if not values.requires_grad:
         return torch.zeros(len(values), len(inputs), dtype=inputs.dtype)
-    rows = []
+    try:
+        (rows,) = torch.autograd.grad(
+            values,
+            inputs,
+            torch.eye(len(values), dtype=values.dtype),
+            retain_graph=True,
+            is_grads_batched=True,
+            allow_unused=True,
+        )
+    except RuntimeError:
+        rows = None
+    else:
+        if rows is None:
+            return torch.zeros(len(values), len(inputs), dtype=inputs.dtype)
+        return rows
+    result = []
     for index in range(len(values)):
         (row,) = torch.autograd.grad(
             values[index], inputs, retain_graph=True, allow_unused=True
         )
-        rows.append(torch.zeros_like(inputs) if row is None else row)
-    return torch.stack(rows)
+        result.append(torch.zeros_like(inputs) if row is None else row)
+    return torch.stack(result)
 
 
 def _kernel(
@@ -411,15 +491,68 @@ def _kernel(
                     values[i] = value
                     rows[i] = torch.from_numpy(gradient).to(inputs.dtype)
                     done[i] = True
+        # 2b. single-machine items whose lattice fits their limits (so no
+        # limit can refuse them) on ArcWeight plans cached per observation
+        plain = [
+            i
+            for i, item in enumerate(items)
+            if not done[i]
+            and item.query is not None
+            and not isinstance(item.query, RecipeQuery)
+            and item.query.lattice is not None
+        ]
+        if (
+            plain
+            and observed is not None
+            and observed.usable(
+                items[plain[0]].query.options,
+                inputs,  # type: ignore[union-attr]
+            )
+        ):
+            from quivers.core.relations.engine.arcweight_backend import arcweight_module
+
+            aw = arcweight_module()
+            assert aw is not None
+            weights = _aw_weights(
+                inputs.detach().numpy(), observed.parameters, semiring
+            )
+            try:
+                evaluators = observed.plan_evaluators(
+                    [items[i].query.observation for i in plain],  # type: ignore[union-attr]
+                    semiring,
+                )
+                results = aw.evaluate_batch([(ev, weights) for ev in evaluators])
+            except aw.ArcWeightError:
+                # a refusal (divergence) is decided by the other kernels
+                results = None
+            for i, result in zip(plain, results or (), strict=False):
+                if semiring == "real" and float(result.total) == 0.0:
+                    continue
+                value, gradient = _aw_gradient(
+                    result.gradient,
+                    float(result.total),
+                    float(result.log_total),
+                    observed.parameters,
+                    size,
+                    semiring,
+                )
+                values[i] = value
+                rows[i] = torch.from_numpy(gradient).to(inputs.dtype)
+                done[i] = True
         # 3. single-machine items on one wavefront per lattice
-        groups: dict[int, list[int]] = {}
+        groups: dict[tuple[int, tuple[int, ...]], list[int]] = {}
         for i, item in enumerate(items):
             query = item.query
             if done[i] or semiring != "log" or query is None or query.lattice is None:
                 continue
             if isinstance(query, RecipeQuery):
                 continue
-            groups.setdefault(id(query.lattice), []).append(i)
+            # one lattice serves every observation of the same machine on
+            # the same tapes: it depends on the machine and the tapes only
+            tapes = tuple(
+                t for t, word in enumerate(query.observation) if word is not None
+            )
+            groups.setdefault((id(query.leaf), tapes), []).append(i)
         for members in groups.values():
             lattice = items[members[0]].query.lattice  # type: ignore[union-attr]
             assert lattice is not None
