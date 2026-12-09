@@ -78,6 +78,37 @@ observations of one relation, given as [`BatchItem`][quivers.core.relations.engi
 values, as one autograd node, and serves fully observed items through one
 [`ObservedKernel`][quivers.core.relations.engine.ObservedKernel] when ArcWeight is installed.
 
+## Paths
+
+[`PathRanking`][quivers.core.relations.engine.PathRanking] ranks the accepting paths of a
+compiled plan at fixed weights and returns the best path, the `k` best paths, or the best path
+of each of the `k` best distinct words of the unobserved tapes, each as a
+[`PlanPath`][quivers.core.relations.engine.PlanPath] of plan arcs and a final state. Each slot
+is a product of *units*, the declared weights, raised to integer exponents, and paths are
+ranked by a total order: (i) larger weight, computed exactly from the rational numbers the
+floating-point unit weights denote; (ii) fewer uses of units in all; (iii) earlier words, tape
+by tape, a shorter word first and words of one length in symbol order; (iv) fewer uses unit by
+unit in unit order; and (v) fewer plan arcs, then plan arcs in order. Only the last criterion
+reads the plan, so two plans of one relation, from either backend or from a lazy or a
+materialized composition, rank paths that differ in weight, uses, or words alike.
+
+Every criterion is kept when a common prefix or suffix is added to two paths, so the best
+suffix from each state is a dynamic program over the components from the sinks, with
+Bellman-Ford relaxation inside a cyclic component; a cycle of weight above one leaves no
+best path and is refused. The ranking is a best-first search whose priority is a prefix
+completed by its best suffix, the `n`-shortest-paths algorithm of
+[Mohri and Riley (2002)](https://doi.org/10.21437/ICSLP.2002-401), which expands a state at
+most `k` times. For distinct words, a prefix that reaches a state with the words of an earlier
+one is dropped, since every completion of it ranks after the same completion of the earlier
+one; Mohri and Riley determinize the automaton to the same end.
+
+[`PathSampler`][quivers.core.relations.engine.PathSampler] draws paths in proportion to their
+weights by forward filtering and backward sampling: the evaluator's forward weight of every
+state is computed once, and a draw picks a final state, then each arc into the current state
+in proportion to its source's forward weight times its own, back to the start.
+[`path_slots`][quivers.core.relations.engine.path_slots] and
+[`path_words`][quivers.core.relations.engine.path_words] read a path's slots and words.
+
 ## Constant leaves
 
 A leaf whose every weight is a constant, such as a lexicon read from a table, denotes a fixed

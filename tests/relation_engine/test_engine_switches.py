@@ -11,13 +11,18 @@ from __future__ import annotations
 import pytest
 import torch
 
-from quivers.core.relations.engine import ClosureOptions
+from quivers.core.relations.engine import ClosureOptions, CompileOptions
 from quivers.core.relations.engine.arcweight_backend import arcweight_module
 from quivers.core.relations.engine.options import engine_options
-from tests.qiec.test_text_relation_queries import _CASES, _run
+from tests.qiec.test_text_relation_queries import _CASES, _best, _run
 
 MEMBERS = ("weight", "log_prob", "counts", "arc_counts", "entropy")
-"""The members the engine evaluates; `best` and `sample` keep their own runtime."""
+"""The members whose values the phase 1 evaluator defines.
+
+`best` follows the engine's documented tie rule, so its switches are
+compared with each other and with lazy composition off; `sample` is
+checked against the exact path law.
+"""
 
 SWITCHES = (
     {"wavefront": True},
@@ -75,3 +80,25 @@ def test_every_switch_agrees_with_the_phase_one_evaluator(
             assert actual == expected, switches
             continue
         assert actual == pytest.approx(expected, rel=RELATIVE, abs=1e-12), switches
+
+
+def _best_record(algebra, name, observed) -> tuple[float, list[float], tuple[str, ...]]:
+    weight, counts, texts = _best(algebra, name, observed)
+    return float(weight), counts.tolist(), texts
+
+
+@pytest.mark.parametrize("algebra", ["markov", "logprob"])
+@pytest.mark.parametrize(
+    "name,observed", [(name, observed) for name, observed, _ in _CASES]
+)
+def test_best_is_the_same_path_on_every_switch_and_route(algebra, name, observed):
+    weight, counts, texts = _best_record(algebra, name, observed)
+    routes = (*SWITCHES, {"compile": CompileOptions(lazy=False)})
+    for switches in routes:
+        with engine_options(**switches):
+            other_weight, other_counts, other_texts = _best_record(
+                algebra, name, observed
+            )
+        # the same path: equal counts and words, and its weight to rounding
+        assert (other_counts, other_texts) == (counts, texts), switches
+        assert other_weight == pytest.approx(weight, rel=RELATIVE), switches

@@ -1,20 +1,23 @@
 """Best, ranked, and sampled accepting paths of a compiled plan.
 
 A path of a plan is a sequence of plan arcs from the start state followed
-by a final weight. Its weight is the product of the slot weights its arcs
-and its final weight read; its uses are the units (weight fields) those
-slots count; its words are the labels its arcs write on the tapes that
-are not observed.
+by a final weight. Each slot its arcs and its final weight read is a
+product of units (the weights a caller declares, each a field of its
+weights record) raised to integer exponents; the path's uses are the sums
+of those exponents, its weight is the product of each unit raised to its
+uses, and its words are the labels its arcs write on the tapes that are
+not observed.
 
 Paths are ranked by a total order on these properties, so the result does
 not depend on how the plan was compiled (backend, composition filter,
 lazy or materialized composition) whenever paths differ in what a caller
 can see. A path ranks before another when, in turn,
 
-1. its weight is larger, compared exactly: every slot weight is read as
-   the rational number its float denotes, and a weight is the exact sum
-   (log semiring) or product (real semiring) of those numbers;
-2. it has fewer uses;
+1. its weight is larger, compared exactly: every unit's weight is read
+   as the rational number its float denotes, and a path's weight is the
+   exact product (real semiring) of those numbers raised to their uses,
+   or the exact sum of uses times log weights (log semiring);
+2. it has fewer uses in all;
 3. its words come first, tape by tape in tape order, a shorter word
    before a longer one and words of one length in symbol order;
 4. its uses come first unit by unit, fewer uses of a lower unit first;
@@ -196,21 +199,22 @@ def _merge(left: _Counts, right: _Counts) -> _Counts:
 
 
 class PathRanking:
-    """The accepting paths of a plan at fixed slot weights, ranked.
+    """The accepting paths of a plan at fixed weights, ranked.
 
     Parameters
     ----------
     evaluator : PlanEvaluator
         The plan bound to its slots.
-    slots : Sequence of float
-        The weight of every slot in the semiring's encoding: log weights
+    values : Sequence of float
+        The weight of every unit in the semiring's encoding: log weights
         for the log semiring, values for the real one.
     semiring : Semiring
         The semiring the weights are read in.
     tapes : tuple of int
         The tapes whose words distinguish paths: those not observed.
     units : Sequence of Units or None
-        The units each slot counts; None counts each slot as its own unit.
+        The units each slot is the product of, with their exponents; None
+        makes each slot its own unit, so `values` are the slot weights.
 
     Raises
     ------
@@ -222,7 +226,7 @@ class PathRanking:
     def __init__(
         self,
         evaluator: PlanEvaluator,
-        slots: Sequence[float],
+        values: Sequence[float],
         semiring: Semiring,
         tapes: tuple[int, ...],
         units: Sequence[Units] | None = None,
@@ -232,11 +236,10 @@ class PathRanking:
         plan = evaluator.plan
         machine = plan.machine
         self.start = int(machine.start)
-        exact = [self._value(float(value)) for value in slots]
-        counted = [
-            ((index, 1),) if units is None else units[index]
-            for index in range(len(exact))
-        ]
+        exact = [self._value(float(value)) for value in values]
+        counted: Sequence[Units] = (
+            [((index, 1),) for index in range(len(exact))] if units is None else units
+        )
         labels = machine.arc_labels[list(tapes)] if tapes else None
         arc_slots = _slot_rows(evaluator.arc_slots, evaluator.arc_slot)
         targets = machine.arc_targets.tolist()
@@ -269,7 +272,7 @@ class PathRanking:
         self.suffix = self._suffixes(plan.components, plan.component_cyclic)
 
     def _value(self, value: float) -> Fraction | None:
-        """One slot weight, exactly, or None for a zero weight."""
+        """One unit's weight, exactly, or None for a zero weight."""
         if self.log:
             return _exact(value)
         if value < 0 or not isfinite(value):
@@ -284,7 +287,7 @@ class PathRanking:
         self,
         row: list[int],
         exact: list[Fraction | None],
-        counted: list[Units],
+        counted: Sequence[Units],
     ) -> tuple[Fraction | None, int, _Counts]:
         """The weight and uses of the slots one arc or final weight reads.
 
@@ -293,9 +296,9 @@ class PathRanking:
         row : list of int
             The slots, a slot past the end weighing one and counting none.
         exact : list
-            The exact weight of each slot, None for zero.
-        counted : list
-            The units each slot counts.
+            The exact weight of each unit, None for zero.
+        counted : Sequence
+            The units each slot is the product of, with their exponents.
 
         Returns
         -------
@@ -306,13 +309,15 @@ class PathRanking:
         counts: _Counts = {}
         uses = 0
         for slot in row:
-            if slot >= len(exact):
+            if slot >= len(counted):
                 continue
-            value = exact[slot]
-            if value is None:
-                return None, 0, {}
-            weight = self._times(weight, value)
             for unit, exponent in counted[slot]:
+                value = exact[unit]
+                if value is None:
+                    return None, 0, {}
+                weight = self._times(
+                    weight, value * exponent if self.log else value**exponent
+                )
                 counts[unit] = counts.get(unit, 0) + exponent
                 uses += exponent
         return weight, uses, {unit: n for unit, n in counts.items() if n}

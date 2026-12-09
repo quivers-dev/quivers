@@ -7,6 +7,11 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 ### Added
 
 - **Relation engine in Python.** `quivers.core.relations.engine` exports the structural backends (`NumpyBackend`, `ArcWeightBackend`), the interchange schema with its label and weight conversions, compiled observation and recipe queries, the batched entry point `batch_totals`, and the engine switches (`EngineOptions`, `engine_options`), documented on the relation engine reference page.
+- **Ranked and sampled paths on compiled plans.** `PathRanking` returns the best path, the `k` best paths, or the best path of each of the `k` best distinct words of a compiled plan, under an exact total order on weight, uses, and words; `PathSampler` draws paths in proportion to their weights. A relation's `best` and `sample` queries run on the engine.
+
+### Changed
+
+- **`best` tie rule.** Among paths of maximum weight, `best` chooses by fewest weight uses, then words, then uses weight by weight, so the result is the same for every way a derived relation is built. Weights are compared exactly. `best` is not bounded by the `closure` limit, since it closes no cycle.
 
 ## [0.79.3] - 2026-12-09
 

@@ -44,13 +44,22 @@ from quivers.core.relations.engine.options import (
 from quivers.core.relations.engine.backend import Leaf, Operation, Recipe
 from quivers.core.relations.engine.batch import BatchItem, ObservedKernel, batch_totals
 from quivers.core.relations.engine.constants import optimize_constant_leaf
+from quivers.core.relations.engine.evaluate import LOG as LOG_SEMIRING
 from quivers.core.relations.engine.evaluate import REAL as REAL_SEMIRING
+from quivers.core.relations.engine.evaluate import PlanEvaluator
 from quivers.core.relations.engine.interchange import (
     LeafTables,
     MachineArrays,
     frozen_array,
 )
 from quivers.core.relations.engine.lazy import lazy_supported
+from quivers.core.relations.engine.paths import (
+    PathRanking,
+    PathSampler,
+    Units,
+    path_slots,
+    path_words,
+)
 from quivers.core.relations.engine.queries import ObservationQuery, RecipeQuery
 from quivers.core.relations.paths import (
     _PathWalks,
@@ -922,6 +931,7 @@ class _Machine:
         bound = {index for _, index in self.bindings}
         if bound != set(range(len(adapter.owners))):
             raise ValueError(f"the recipe of {name!r} does not register every weight")
+        self.fields = len(adapter.owners)
         self.states = states
         self.work = work
 
@@ -979,6 +989,37 @@ class _Machine:
         return _markov_log_weights(self.slots(tuple(theta.exp().unbind())))
 
     @cached_property
+    def slot_units(self) -> tuple[Units, ...]:
+        """The fields each slot uses, with their exponents.
+
+        Each slot is a product of fields raised to integer exponents, so
+        its log is linear in the log field values and the exponents are
+        its derivatives, read where every field is one.
+
+        Returns
+        -------
+        tuple
+            One ``(field, exponent)`` tuple per slot, zero exponents left out.
+
+        Raises
+        ------
+        ValueError
+            If a slot is not a product of fields, which a weight that is
+            not one where every field is one shows.
+        """
+        theta = torch.zeros(self.fields, dtype=torch.float64)
+        if bool((self.log_slots_at(theta) != 0).any()):
+            raise ValueError(
+                f"a slot weight of {self.name!r} is not a product of its weights"
+            )
+        exponents = torch.func.jacfwd(self.log_slots_at)(theta)
+        rows = exponents.round().to(torch.int64).tolist()
+        return tuple(
+            tuple((field, exponent) for field, exponent in enumerate(row) if exponent)
+            for row in rows
+        )
+
+    @cached_property
     def arrays(self):
         """The result topology as an engine leaf with its weight-slot tables."""
         return leaf_arrays(self.topology)
@@ -987,7 +1028,7 @@ class _Machine:
     def observation(
         self,
         words: tuple[tuple[int, ...] | None, ...],
-        closure: int,
+        closure: int | None,
         options: EngineOptions,
     ) -> ObservationQuery:
         """Compile one observation for the engine.
@@ -996,8 +1037,9 @@ class _Machine:
         ----------
         words : tuple
             The symbols of each observed tape, or None for an unobserved one.
-        closure : int
-            The productive closure bound; zero requires an acyclic graph.
+        closure : int or None
+            The productive closure bound; zero requires an acyclic graph,
+            None bounds nothing, for a query that closes no cycle.
         options : EngineOptions
             The engine switches the compilation follows.
 
@@ -1129,6 +1171,26 @@ def _uses(total: torch.Tensor, theta: torch.Tensor, tracked: bool) -> torch.Tens
     if gradient is None:
         return torch.zeros_like(theta.detach())
     return gradient if tracked else gradient.detach()
+
+
+def _seeded(seed: torch.Tensor) -> torch.Generator:
+    """A generator seeded by every bit of a drawn uniform.
+
+    The generator keeps only some bits of its seed, so the uniform is
+    mixed into the seed by a digest.
+
+    Parameters
+    ----------
+    seed : torch.Tensor
+        The uniform drawn at the query's site.
+
+    Returns
+    -------
+    torch.Generator
+        A CPU generator.
+    """
+    digest = blake2b(struct.pack("<d", float(seed)), digest_size=8).digest()
+    return torch.Generator().manual_seed(int.from_bytes(digest, "little") >> 1)
 
 
 def _best(walks: _PathWalks, log_slots: list[float]) -> _Path:
@@ -1466,15 +1528,14 @@ class _Query:
         alphabet = self.adapter.alphabets[tape]
         return "".join(alphabet[symbol] for symbol in symbols)
 
-    def path_record(
+    def walk_path(
         self,
         machine: _Machine,
         walks: _PathWalks,
         path: _Path,
         values: tuple[torch.Tensor, ...],
-        result_type: TypeExpr,
-    ) -> object:
-        """Assemble the weight, counts, and words of one path.
+    ) -> tuple[torch.Tensor, torch.Tensor, tuple[tuple[int, ...], ...]]:
+        """The weight, uses, and words of a path of the observation graph.
 
         Parameters
         ----------
@@ -1486,13 +1547,12 @@ class _Query:
             The path.
         values : tuple of torch.Tensor
             The live field values.
-        result_type : TypeExpr
-            The path record type.
 
         Returns
         -------
-        object
-            The path record, or its first-order encoding.
+        tuple
+            The differentiable weight in the relation's algebra, the uses
+            of each field, and the symbols the path writes on every tape.
         """
         topology = machine.topology
         slots = (
@@ -1509,6 +1569,119 @@ class _Query:
             # each slot is a monomial in the fields, so a path's uses are
             # integers, and constant in the weights
             counts = _uses(used, theta, False).round()
+        symbols = tuple(
+            tuple(
+                label
+                for arc in path.arcs
+                if (label := topology.arcs[arc].labels[tape]) is not None
+            )
+            for tape in range(len(self.adapter.words))
+        )
+        return weight, counts, symbols
+
+    def plan_path(
+        self,
+        evaluator: PlanEvaluator,
+        slots: torch.Tensor,
+        log_slots: torch.Tensor,
+        weights: torch.Tensor,
+        units: tuple[Units, ...],
+        words: tuple[tuple[int, ...] | None, ...],
+        generator: torch.Generator | None,
+        work: int,
+    ) -> tuple[torch.Tensor, torch.Tensor, tuple[tuple[int, ...], ...]]:
+        """The best or a sampled path of a compiled plan, with its weight.
+
+        Parameters
+        ----------
+        evaluator : PlanEvaluator
+            The plan bound to its slots.
+        slots : torch.Tensor
+            The live slot weights in the relation's algebra.
+        log_slots : torch.Tensor
+            The log slot weights.
+        weights : torch.Tensor
+            The weight of each field in the relation's algebra, then of
+            each constant of an optimized leaf.
+        units : tuple
+            The fields and constants each slot is the product of, with
+            their exponents.
+        words : tuple
+            The observed symbols per tape, None where unobserved.
+        generator : torch.Generator or None
+            The source of a sampled path; None selects the best path.
+        work : int
+            The most arcs a sampled path may have when the plan is cyclic.
+
+        Returns
+        -------
+        tuple
+            The differentiable weight in the relation's algebra, the uses
+            of each field, and the symbols the path writes on every tape.
+
+        Raises
+        ------
+        ValueError
+            If no accepting path has positive weight, or a cycle of weight
+            above one leaves no path of maximum weight.
+        RelationLimitError
+            If a sampled path exceeds `work` arcs.
+        """
+        algebra = self.layout.algebra
+        if generator is None:
+            free = tuple(tape for tape, word in enumerate(words) if word is None)
+            ranking = PathRanking(
+                evaluator,
+                weights.detach().tolist(),
+                LOG_SEMIRING if algebra is LOG_PROB else REAL_SEMIRING,
+                free,
+                units,
+            )
+            path = ranking.best()
+        else:
+            sampler = PathSampler(evaluator, log_slots)
+            path = sampler.draw(generator, work if evaluator.cyclic else None)
+        used = path_slots(evaluator, path)
+        live = slots.index_select(0, torch.tensor(used, dtype=torch.long))
+        weight = live.sum() if algebra is LOG_PROB else live.prod()
+        fields = len(self.adapter.fields)
+        uses = [0] * fields
+        for slot in used:
+            for unit, exponent in units[slot]:
+                if unit < fields:
+                    uses[unit] += exponent
+        counts = torch.tensor(uses, dtype=slots.dtype)
+        written = path_words(evaluator, path)
+        symbols = tuple(
+            written[tape] if word is None else word for tape, word in enumerate(words)
+        )
+        return weight, counts, symbols
+
+    def path_record(
+        self,
+        weight: torch.Tensor,
+        counts: torch.Tensor,
+        symbols: tuple[tuple[int, ...], ...],
+        result_type: TypeExpr,
+    ) -> object:
+        """Assemble the weight, counts, and words of one path.
+
+        Parameters
+        ----------
+        weight : torch.Tensor
+            The path's weight in the relation's algebra.
+        counts : torch.Tensor
+            The uses of each field.
+        symbols : tuple of tuple of int
+            The symbols the path writes on every tape.
+        result_type : TypeExpr
+            The path record type.
+
+        Returns
+        -------
+        object
+            The path record, or its first-order encoding.
+        """
         encoded = not isinstance(result_type, RecordType)
         labels = tuple(
             sorted(
@@ -1522,8 +1695,7 @@ class _Query:
         words: list[RuntimeConstructor] = []
         for tape, (_, split_id, _) in enumerate(self.adapter.words):
             names = self.adapter.alphabets[tape]
-            symbols = (topology.arcs[arc].labels[tape] for arc in path.arcs)
-            text = " ".join(names[symbol] for symbol in symbols if symbol is not None)
+            text = " ".join(names[symbol] for symbol in symbols[tape])
             if isinstance(result_type, RecordType):
                 word_type = result_type.row.lookup(f"tape{tape}")
             else:
@@ -1649,7 +1821,7 @@ class _Query:
         words: tuple[tuple[int, ...] | None, ...],
         states: int,
         work: int,
-        closure: int,
+        closure: int | None,
         options: EngineOptions,
     ) -> RecipeQuery:
         """Compile one observation of the derived relation, observation first.
@@ -1658,8 +1830,11 @@ class _Query:
         ----------
         words : tuple
             The symbols of each observed tape, or None for an unobserved one.
-        states, work, closure : int
-            The limits.
+        states, work : int
+            The construction limits.
+        closure : int or None
+            The productive closure bound; zero refuses a cycle, None bounds
+            nothing, for a query that closes no cycle.
         options : EngineOptions
             The engine switches.
 
@@ -1691,11 +1866,31 @@ class _Query:
         work: int,
         closure: int,
         result_type: TypeExpr,
+        generator: torch.Generator | None,
     ) -> object:
-        """Evaluate a path-sum query of a derived relation on its lazy plan.
+        """Evaluate a query of a derived relation on its lazy plan.
 
-        The slots of the plan are the weights fields, so the log slots are
-        the log field values and expected counts are their derivatives.
+        The slots of the plan are the weights fields, then the constant
+        weights of optimized leaves, so the log slots are the log field
+        values and expected counts are their derivatives.
+
+        Parameters
+        ----------
+        words : tuple
+            The observed symbols per tape, None where unobserved.
+        values : tuple of torch.Tensor
+            The live field values.
+        states, work, closure : int
+            The limits.
+        result_type : TypeExpr
+            The checked result type.
+        generator : torch.Generator or None
+            The source of randomness of a `sample` query.
+
+        Returns
+        -------
+        object
+            The query's value.
 
         Raises
         ------
@@ -1712,8 +1907,23 @@ class _Query:
         values = (*values, *self._extra(recipe))
         stacked = torch.stack(values) if values else torch.zeros(0, dtype=torch.float64)
         log_slots = stacked if algebra is LOG_PROB else _markov_log_weights(stacked)
-        query = self.recipe_query(words, states, work, closure, options)
+        # the best path closes no cycle, so the closure limit does not bound it
+        bound = None if operation == "best" else closure
+        query = self.recipe_query(words, states, work, bound, options)
         with _limits_except_size(self.name):
+            if operation in ("best", "sample"):
+                units = tuple(((slot, 1),) for slot in range(len(values)))
+                weight, counts, symbols = self.plan_path(
+                    query.evaluator,
+                    stacked,
+                    log_slots,
+                    stacked,
+                    units,
+                    words,
+                    generator,
+                    work,
+                )
+                return self.path_record(weight, counts, symbols, result_type)
             if operation == "weight":
                 if algebra is LOG_PROB:
                     return query.log_total(stacked)
@@ -1762,8 +1972,9 @@ class _Query:
         closure: int,
         options: EngineOptions,
         result_type: TypeExpr,
+        generator: torch.Generator | None,
     ) -> object:
-        """Evaluate a path-sum query with the relation engine.
+        """Evaluate a query with the relation engine.
 
         Parameters
         ----------
@@ -1779,6 +1990,8 @@ class _Query:
             The engine switches.
         result_type : TypeExpr
             The checked result type.
+        generator : torch.Generator or None
+            The source of randomness of a `sample` query.
 
         Returns
         -------
@@ -1788,6 +2001,24 @@ class _Query:
         operation = self.adapter.operation
         tracked = torch.is_grad_enabled() and any(v.requires_grad for v in values)
         with _limits(self.name):
+            if operation in ("best", "sample"):
+                # the best path closes no cycle, so the closure limit does
+                # not bound it
+                bound = None if operation == "best" else closure
+                query = machine.observation(words, bound, options)
+                weight, counts, symbols = self.plan_path(
+                    query.evaluator,
+                    machine.slots(values),
+                    machine.log_slots(values),
+                    torch.stack(values)
+                    if values
+                    else torch.zeros(0, dtype=torch.float64),
+                    machine.slot_units,
+                    words,
+                    generator,
+                    machine.work,
+                )
+                return self.path_record(weight, counts, symbols, result_type)
             query = machine.observation(words, closure, options)
             if operation == "weight":
                 if machine.algebra is LOG_PROB:
@@ -1916,21 +2147,30 @@ class _Query:
         states, work, closure = self.limits(argument[arity + 1])
         operation = adapter.operation
         options = current_options()
+        generator = None
+        if operation == "sample":
+            seed = argument[arity + 2]
+            assert isinstance(seed, torch.Tensor)
+            generator = _seeded(seed)
         if (
             options.enabled
             and options.compile.lazy
-            and operation not in ("best", "sample", "expected_arc_counts")
+            and operation != "expected_arc_counts"
             and self.recipe is not None
         ):
             try:
-                return self._lazy(words, values, states, work, closure, result_type)
+                return self._lazy(
+                    words, values, states, work, closure, result_type, generator
+                )
             except RelationLimitError:
                 # the materialized cascade may fit where the lazy plan does
                 # not; the query is refused only when both exceed the limits
                 pass
         machine = self.machine(states, work)
-        if options.enabled and operation not in ("best", "sample"):
-            return self._engine(machine, words, values, closure, options, result_type)
+        if options.enabled:
+            return self._engine(
+                machine, words, values, closure, options, result_type, generator
+            )
         walks = machine.walks(words, closure)
         if operation == "weight":
             slots = machine.slots(values)
@@ -1986,14 +2226,7 @@ class _Query:
             with _limits(self.name):
                 path = _best(walks, log_slots.tolist())
         else:
-            seed = argument[arity + 2]
-            assert isinstance(seed, torch.Tensor)
-            # the generator keeps only some bits of its seed, so every bit of
-            # the drawn uniform is mixed into the seed
-            digest = blake2b(struct.pack("<d", float(seed)), digest_size=8).digest()
-            generator = torch.Generator().manual_seed(
-                int.from_bytes(digest, "little") >> 1
-            )
+            assert generator is not None
             with _limits(self.name):
                 drawn = walks._draw(
                     log_slots,
@@ -2007,7 +2240,8 @@ class _Query:
                 arcs=drawn.arc_ids,
                 final=drawn.final_state,
             )
-        return self.path_record(machine, walks, path, values, result_type)
+        weight, counts, symbols = self.walk_path(machine, walks, path, values)
+        return self.path_record(weight, counts, symbols, result_type)
 
     def recipe_kernel(self, options: EngineOptions) -> ObservedKernel | None:
         """ArcWeight's direct evaluation of fully observed words of the recipe.

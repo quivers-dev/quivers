@@ -7,7 +7,10 @@ handles the instance with the core provider's `draw` kind, so the run's
 seed drives every draw: the same seed draws the same paths, another seed
 other paths, and an unseeded run continues the reference generator. A
 program calling the same `define` keeps its own handlers, and its draws
-are pinned to the values recorded before the wrapper existed.
+are pinned for each path sampler: the phase 1 sampler, which draws
+forward through the observation graph, and the engine's `PathSampler`,
+which draws backward through the compiled plan. Each run's seed fixes
+its draws under either sampler.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from quivers.cli import main
+from quivers.core.relations.engine.options import engine_options
 from quivers.dsl import loads
 from quivers.qiec import entries
 from quivers.qiec.distributions import seed_reference_rng
@@ -95,9 +99,22 @@ experiment through_program
     seed 7
 """
 
-# the program's draws at seeds 7, 8 and 11, recorded on a93ec23f, before a
-# define could be run directly; the program path must not move
-_PROGRAM_DRAWS = {7: 4.105607259375001, 8: 4.287459726562501, 11: 0.3918659765625001}
+_SAMPLER_DRAWS = {
+    # the program's draws at seeds 7, 8 and 11 under the phase 1 sampler,
+    # recorded before a define could be run directly; the program path
+    # must not move
+    False: {7: 4.105607259375001, 8: 4.287459726562501, 11: 0.3918659765625001},
+    # the same draws under the engine's sampler
+    True: {7: 0.7335847265625002, 8: 0.5716612968750002, 11: 0.8275983890625003},
+}
+"""The pinned draws, keyed by whether the relation engine is on."""
+
+
+@pytest.fixture(params=[False, True], ids=["phase1", "engine"])
+def program_draws(request):
+    """The pinned draws of one sampler, with the engine set to use it."""
+    with engine_options(enabled=request.param):
+        yield _SAMPLER_DRAWS[request.param]
 
 
 @cache
@@ -116,8 +133,8 @@ def _project(tmp_path: Path) -> Path:
     return path
 
 
-def test_a_program_calling_the_define_draws_as_before():
-    for seed, expected in _PROGRAM_DRAWS.items():
+def test_a_program_calling_the_define_draws_as_before(program_draws):
+    for seed, expected in program_draws.items():
         run = invoke_entry(_module(), "drawn", data={"iota": 0.1}, seed=seed)
         assert float(run.value) == expected
 
@@ -128,17 +145,17 @@ def test_the_same_seed_draws_the_same_and_another_seed_differs():
     assert len({_draw(seed) for seed in (7, 8, 11)}) == 3
 
 
-def test_a_direct_run_draws_what_a_program_calling_it_draws():
-    for seed, expected in _PROGRAM_DRAWS.items():
+def test_a_direct_run_draws_what_a_program_calling_it_draws(program_draws):
+    for seed, expected in program_draws.items():
         assert _draw(seed) == expected
 
 
-def test_an_unseeded_run_continues_the_reference_generator():
+def test_an_unseeded_run_continues_the_reference_generator(program_draws):
     seed_reference_rng(7)
-    assert _draw(None) == _PROGRAM_DRAWS[7]
+    assert _draw(None) == program_draws[7]
     following = _draw(None)
     seed_reference_rng(7)
-    assert [_draw(None), _draw(None)] == [_PROGRAM_DRAWS[7], following]
+    assert [_draw(None), _draw(None)] == [program_draws[7], following]
 
 
 def test_the_run_reports_the_define_and_its_runtime():
@@ -164,16 +181,16 @@ def test_only_a_define_drawing_from_random_is_wrapped():
     assert all(point.name != name for point in entries.entry_points(module))
 
 
-def test_an_explicit_core_runtime_keeps_its_handlers_and_draws():
+def test_an_explicit_core_runtime_keeps_its_handlers_and_draws(program_draws):
     runtime = RuntimeConfiguration(
         selections=(RuntimeSelection(provider="core", options={"handlers": {}}),)
     )
     run = invoke_entry(_module(), "draw", (0.1,), runtime=runtime, seed=7)
-    assert float(run.value) == _PROGRAM_DRAWS[7]
+    assert float(run.value) == program_draws[7]
     empty = invoke_entry(
         _module(), "draw", (0.1,), runtime=RuntimeConfiguration(), seed=7
     )
-    assert float(empty.value) == _PROGRAM_DRAWS[7]
+    assert float(empty.value) == program_draws[7]
 
 
 def test_a_runtime_without_a_core_selection_is_left_alone():
@@ -191,7 +208,7 @@ def test_a_draw_without_the_wrapper_is_still_unhandled(monkeypatch):
         invoke_entry(_module(), "draw", (0.1,), seed=7)
 
 
-def test_qvr_run_with_a_seed_draws_reproducibly(tmp_path, capsys):
+def test_qvr_run_with_a_seed_draws_reproducibly(tmp_path, capsys, program_draws):
     path = _project(tmp_path)
 
     def run(seed: str) -> float:
@@ -199,12 +216,14 @@ def test_qvr_run_with_a_seed_draws_reproducibly(tmp_path, capsys):
         return float(json.loads(capsys.readouterr().out)["value"])
 
     first = run("7")
-    assert first == _PROGRAM_DRAWS[7]
+    assert first == program_draws[7]
     assert run("7") == first
-    assert run("8") == _PROGRAM_DRAWS[8]
+    assert run("8") == program_draws[8]
 
 
-def test_experiments_with_infer_sample_draw_reproducibly(tmp_path, capsys):
+def test_experiments_with_infer_sample_draw_reproducibly(
+    tmp_path, capsys, program_draws
+):
     path = _project(tmp_path)
 
     def value(experiment: str) -> float:
@@ -213,7 +232,7 @@ def test_experiments_with_infer_sample_draw_reproducibly(tmp_path, capsys):
         return float(record["outputs"]["result"]["value"])
 
     direct = value("direct")
-    assert direct == _PROGRAM_DRAWS[7]
+    assert direct == program_draws[7]
     assert value("direct_again") == direct
-    assert value("direct_other") == _PROGRAM_DRAWS[8]
+    assert value("direct_other") == program_draws[8]
     assert value("through_program") == direct
