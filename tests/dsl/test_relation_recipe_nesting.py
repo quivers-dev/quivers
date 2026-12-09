@@ -19,7 +19,8 @@ import torch
 from quivers.dsl import loads, parse
 from quivers.dsl._relation_specs import authored_relation_specs
 from quivers.dsl.emit import module_to_source
-from quivers.qiec._text_relation import relation_layout
+from quivers.core.relations.engine.options import engine_options
+from quivers.qiec._text_relation import recipe_leaves, relation_layout, weight_fields
 from quivers.qiec.entries import invoke_entry
 from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord
 from quivers.qiec.relation_cascades import RelationCascadeSpec
@@ -235,8 +236,49 @@ def _flatten(value: object) -> list[object]:
     raise TypeError(f"unexpected query result {value!r}")
 
 
+def _arrays(value: object) -> object:
+    """A leaf machine or side table as comparable plain data."""
+    import numpy as np
+
+    if isinstance(value, np.ndarray):
+        return (value.dtype.str, value.shape, value.tolist())
+    if isinstance(value, tuple | list):
+        return tuple(_arrays(item) for item in value)
+    fields = getattr(value, "__slots__", None) or getattr(
+        value, "__dataclass_fields__", None
+    )
+    if fields:
+        return (
+            type(value).__name__,
+            tuple((name, _arrays(getattr(value, name))) for name in fields),
+        )
+    return value
+
+
 @pytest.mark.parametrize("kind", sorted(_CASES))
-def test_a_nested_recipe_answers_every_query_as_its_named_form(kind):
+def test_a_nested_recipe_reaches_the_engine_as_its_named_form(kind):
+    specs = authored_relation_specs(parse(_BASE + _relations()), "m", "<m>")
+    found = []
+    for name in (f"x_{kind}", f"n_{kind}"):
+        spec = specs[name]
+        owners = tuple(identity for _, identity in weight_fields(spec))
+        found.append(recipe_leaves(spec, owners))
+    nested, named = found
+    # the same recipe tree over the same leaf machines and slot maps, so
+    # the engine compiles the same plans for both forms
+    assert nested.recipe == named.recipe
+    assert _arrays(nested.leaves) == _arrays(named.leaves)
+    assert _arrays(nested.tables) == _arrays(named.tables)
+
+
+@pytest.mark.parametrize("engine", [True, False], ids=["engine", "phase1"])
+@pytest.mark.parametrize("kind", sorted(_CASES))
+def test_a_nested_recipe_answers_every_query_as_its_named_form(kind, engine):
+    with engine_options(enabled=engine):
+        _compare_queries(kind)
+
+
+def _compare_queries(kind: str) -> None:
     module = _module()
     count, outputs = _tapes()[f"x_{kind}"]
     members = ["weight", "expected_counts", "entropy", "best"]
