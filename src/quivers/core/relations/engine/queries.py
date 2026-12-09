@@ -26,7 +26,11 @@ from quivers.core.relations.engine.lattice import (
     wavefront,
 )
 from quivers.core.relations.engine.lazy import compile_recipe
-from quivers.core.relations.engine.options import EngineOptions
+from quivers.core.relations.engine.options import (
+    EngineOptions,
+    arcweight_closure,
+    current_options,
+)
 from quivers.core.relations.engine.reference import NumpyBackend
 
 _BACKEND = NumpyBackend()
@@ -391,7 +395,9 @@ class RecipeQuery(ObservationQuery):
                     "and float64 slots on the CPU"
                 )
             return None
-        evaluator, parameters = self._arcweight(semiring)
+        evaluator, parameters = self._arcweight(
+            semiring, arcweight_closure(current_options())
+        )
         valid = parameters >= 0
         chosen = parameters[valid]
         size = self.slot_count
@@ -412,8 +418,14 @@ class RecipeQuery(ObservationQuery):
                 weights = np.zeros(len(parameters))
                 weights[valid] = values[chosen]
             try:
-                result = evaluator.evaluate(np.ascontiguousarray(weights))
+                result = evaluator.evaluate(np.ascontiguousarray(weights))  # type: ignore[attr-defined]
             except aw.DivergenceError as error:
+                if "did not converge" in str(error):
+                    raise DivergentClosureError(
+                        f"the iterative closure stopped short ({error}); the "
+                        "spectral radius may be at least one (the limits "
+                        "'iterations' and 'tolerance' bound this solve)"
+                    ) from error
                 raise DivergentClosureError(
                     "a cycle of the observation has spectral radius at least one, "
                     "so its path sum diverges"
@@ -439,10 +451,12 @@ class RecipeQuery(ObservationQuery):
         return eager
 
     @lru_cache(maxsize=2)  # noqa: B019
-    def _arcweight(self, semiring: str) -> tuple[object, np.ndarray]:
+    def _arcweight(
+        self, semiring: str, settings: tuple[tuple[str, float | int], ...]
+    ) -> tuple[object, np.ndarray]:
         """ArcWeight's evaluator of the plan and the global slot of each parameter."""
         plan = self.evaluator.plan.metadata["arcweight_plan"]
-        evaluator = plan.evaluator(semiring=semiring)  # type: ignore[attr-defined]
+        evaluator = plan.evaluator(semiring=semiring, **dict(settings))  # type: ignore[attr-defined]
         parts = []
         for leaf, (table, mapping) in zip(self.leaves, self.recipe_tables, strict=True):
             arcs = mapping[table.arc_slot]

@@ -159,7 +159,10 @@ Flags:
   drawing every other site. Repeatable. A site the run never reaches is an
   error.
 - `--seed N`: seed the reference generator a program run draws with, so two
-  runs seeded alike draw alike.
+  runs seeded alike draw alike. A `define` whose effects include the module's
+  `random` instance (one that calls a relation's `sample` member, say) draws
+  from the same generator when run directly, as it would when a program calls
+  it; without `--seed` it continues the generator's current state.
 - `--runtime FILE.json`: select runtime providers and their options through a
   non-executable JSON configuration.
 - `--fuel STEPS`: bound the number of evaluation steps.

@@ -11,6 +11,7 @@ record fields through any construction of the recipe.
 
 from __future__ import annotations
 
+import math
 import struct
 from collections import OrderedDict
 from collections.abc import Iterator
@@ -32,7 +33,11 @@ from quivers.core.relations import (
 )
 from quivers.core.relations._cyclic import _components
 from quivers.core.relations.engine import leaf_arrays
-from quivers.core.relations.engine.options import EngineOptions, current_options
+from quivers.core.relations.engine.options import (
+    EngineOptions,
+    current_options,
+    engine_options,
+)
 from quivers.core.relations.engine.backend import Leaf, Operation, Recipe
 from quivers.core.relations.engine.batch import BatchItem, ObservedKernel, batch_totals
 from quivers.core.relations.engine.evaluate import REAL as REAL_SEMIRING
@@ -93,6 +98,82 @@ LIMITS_TYPE = RecordType(
 """The record of query limits that `std.strings.Limits` names."""
 
 _LIMIT_FIELDS = ("states", "work", "closure")
+_SOLVE_FIELDS = ("iterations", "tolerance")
+"""The optional fields of a limits record, bounding the iterative closure."""
+
+
+def _limit_fields(record: object) -> dict[str, object]:
+    """Read a limits record with or without its iterative-solve fields.
+
+    Parameters
+    ----------
+    record : object
+        A runtime record, or its first-order encoding (a tuple in label
+        order: three fields, or five with ``iterations`` and ``tolerance``).
+
+    Returns
+    -------
+    dict
+        Each present field's value by label.
+    """
+    if isinstance(record, RuntimeRecord):
+        present = set(record.labels)
+        labels = tuple(
+            sorted(
+                label for label in (*_LIMIT_FIELDS, *_SOLVE_FIELDS) if label in present
+            )
+        )
+    elif isinstance(record, tuple) and len(record) == 5:
+        labels = tuple(sorted((*_LIMIT_FIELDS, *_SOLVE_FIELDS)))
+    else:
+        labels = tuple(sorted(_LIMIT_FIELDS))
+    return _read_record(record, labels)
+
+
+@contextmanager
+def _solve_settings(record: object) -> Iterator[None]:
+    """Run a query under the iterative-solve settings its limits record gives.
+
+    A record without ``tolerance`` and ``iterations`` leaves the engine's
+    settings as they are, so a three-field record answers as it always has.
+
+    Parameters
+    ----------
+    record : object
+        The query's limits record.
+
+    Yields
+    ------
+    None
+        Within the block, the closure options carry the record's settings.
+
+    Raises
+    ------
+    ValueError
+        If the tolerance is not positive and finite or the iteration bound
+        is not positive, naming the field.
+    """
+    fields = _limit_fields(record)
+    if not any(label in fields for label in _SOLVE_FIELDS):
+        yield
+        return
+    closure = current_options().closure
+    tolerance, iterations = closure.tolerance, closure.iterations
+    if "tolerance" in fields:
+        tolerance = float(torch.as_tensor(fields["tolerance"]).detach())
+        if not (math.isfinite(tolerance) and tolerance > 0):
+            raise ValueError(
+                f"limit 'tolerance' must be positive and finite, got {tolerance}"
+            )
+    if "iterations" in fields:
+        iterations = host_index(fields["iterations"], "limit 'iterations'")
+        if iterations <= 0:
+            raise ValueError(f"limit 'iterations' must be positive, got {iterations}")
+    with engine_options(
+        closure=replace(closure, tolerance=tolerance, iterations=iterations)
+    ):
+        yield
+
 
 _BATCHED = frozenset(
     {"weight", "log_prob", "expected_counts", "expected_arc_counts", "entropy"}
@@ -1211,7 +1292,7 @@ class _Query:
         ValueError
             If a limit is negative.
         """
-        fields = _read_record(record, ("closure", "states", "work"))
+        fields = _limit_fields(record)
         result = []
         for label in _LIMIT_FIELDS:
             limit = host_index(fields[label], f"limit {label!r}")
@@ -1573,6 +1654,15 @@ class _Query:
             The query's value.
         """
         adapter = self.adapter
+        if adapter.operation != "text":
+            assert isinstance(argument, tuple)
+            with _solve_settings(argument[len(adapter.words) + 1]):
+                return self._evaluate_in_scope(argument, result_type)
+        return self._evaluate_in_scope(argument, result_type)
+
+    def _evaluate_in_scope(self, argument: object, result_type: TypeExpr) -> object:
+        """Evaluate the selected query under the settings already in force."""
+        adapter = self.adapter
         options = current_options()
         if (
             options.enabled
@@ -1787,7 +1877,8 @@ class _Query:
         operation = self.adapter.operation
         if operation not in _BATCHED:
             raise ValueError(f"{self.name}.{operation} has no batched form")
-        answers = self._answers(observations, record, limits)
+        with _solve_settings(limits):
+            answers = self._answers(observations, record, limits)
         if not answers:
             stacked = torch.zeros(
                 (0, len(self.adapter.fields))

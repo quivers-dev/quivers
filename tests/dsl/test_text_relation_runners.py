@@ -5,7 +5,8 @@ is a recipe over a recipe whose three primitives share the weight name `one`. Th
 weights record gives several fields the same constant, so the record's values can be
 one object. Each member is called from a `define` run directly (the path of `qvr run`),
 from a `define` that an experiment runs, from a `program` run by `infer sample`, and from
-a `program` fit by `svi`, and every run reproduces the directly computed values.
+a `program` fit by `svi`, and every run reproduces the directly computed values. A
+`define` that samples runs directly under a seed and by an experiment alike.
 """
 
 from __future__ import annotations
@@ -164,6 +165,12 @@ experiment traversal
     infer sample
     seed 3
 
+experiment drawn_directly
+    program draw
+    fix iota = 0.1
+    infer sample
+    seed 3
+
 experiment profiled
     program profile
     infer sample
@@ -220,6 +227,17 @@ def test_members_in_an_inner_define_under_traverse_reproduce_the_direct_run(
     assert main(["experiment", "run", f"{path}:traversal", "--json"]) == 0
     record = json.loads(capsys.readouterr().out)["points"][0]["record"]
     assert record["outputs"]["result"]["value"] == pytest.approx(direct, rel=1e-12)
+
+
+def test_a_define_that_samples_runs_directly_and_by_an_experiment(tmp_path, capsys):
+    seeded = [
+        float(invoke_entry(_module(), "draw", (0.1,), seed=3).value) for _ in "ab"
+    ]
+    assert seeded[0] == seeded[1]
+    path = _project(tmp_path)
+    assert main(["experiment", "run", f"{path}:drawn_directly", "--json"]) == 0
+    record = json.loads(capsys.readouterr().out)["points"][0]["record"]
+    assert record["outputs"]["result"]["value"] == seeded[0]
 
 
 @pytest.mark.parametrize(

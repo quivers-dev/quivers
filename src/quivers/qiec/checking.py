@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Callable, Generator, Mapping
 from contextvars import ContextVar
 from functools import cached_property
@@ -3500,10 +3501,44 @@ def infer_computation(
         unify, or if a rigid variable escapes the branch that introduced
         it.
     """
+    # a hole observer learns of every hole the check meets, so a check
+    # under one always runs; otherwise the result is a function of the
+    # immutable term, registry, and context, and is remembered
+    observed = HOLE_OBSERVER.get() is not None
+    memo = None if observed else _INFERRED.get(registry)
+    key = (computation, context)
+    if memo is not None:
+        remembered = memo.get(key)
+        if remembered is not None:
+            return remembered
     static_scopes = _computation_static_scopes(computation)
     if len(set(static_scopes)) != len(static_scopes):
         raise KernelError("case branch static scopes must be globally fresh")
-    return _infer_computation(computation, registry, context)
+    inferred = _infer_computation(computation, registry, context)
+    if not observed:
+        if memo is None:
+            memo = _INFERRED.setdefault(registry, {})
+        if len(memo) >= _INFERRED_LIMIT:
+            del memo[next(iter(memo))]
+        memo[key] = inferred
+    return inferred
+
+
+_INFERRED: weakref.WeakKeyDictionary[
+    KernelRegistry, dict[tuple[Computation, CheckContext], ComputationType]
+] = weakref.WeakKeyDictionary()
+"""Successful checks of `infer_computation`, per registry.
+
+Terms, registries, and contexts are immutable values, so a check that
+succeeded once succeeds again with the same type; a run of an entry
+checks its body on every call, and this is what makes the second call
+free. A registry that is collected takes its entries with it, and a
+changed module has a different registry and body, so it misses. Only
+successes are kept: a failing check is repeated and raises again.
+"""
+
+_INFERRED_LIMIT = 4096
+"""The most checks remembered per registry; the oldest goes first."""
 
 
 def _infer_computation(
