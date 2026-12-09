@@ -90,7 +90,9 @@ _ITERATIVE = {"closure": ClosureOptions(exact_order=1), "wavefront": False}
 
 @cache
 def _module() -> QiecModule:
-    return loads(_RELATION + _QUERIES).qiec
+    module = loads(_RELATION + _QUERIES).qiec
+    assert module is not None
+    return module
 
 
 def _mass(entry: str) -> float:
