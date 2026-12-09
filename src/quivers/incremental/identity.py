@@ -35,6 +35,7 @@ from importlib import resources
 import json
 from pathlib import Path
 import re
+from typing import cast
 
 import didactic.api as dx
 
@@ -43,6 +44,15 @@ from quivers.dsl.parser._registry import _Tree
 from quivers.dsl.parser.core import file_names, parse_tree
 from quivers.dsl.parser.scopes import FileNames, Occurrence, top_level_statements
 from quivers.dsl.modules import interpret_source
+from quivers.dsl.modules.graph import ModuleGraph
+from quivers.dsl.modules.identity import (
+    HoleModule,
+    ModuleIdentity,
+    flat_name,
+    module_display,
+)
+from quivers.dsl.modules.interpret import symbol_flat_name
+from quivers.dsl.modules.resolve import Symbol
 from quivers.dsl.qiec_tooling import analyze_module
 from quivers.qiec.content_hash import (
     CoreJson,
@@ -653,6 +663,200 @@ def _statement_components(edges: Mapping[int, tuple[int, ...]]) -> list[list[int
     return components
 
 
+type _StatementNode = tuple[ModuleIdentity, int]
+"""A top-level statement: the module file it is in and its index there."""
+
+
+def _declaring_statement(
+    graph: ModuleGraph,
+    declared: Mapping[tuple[ModuleIdentity, str], _StatementNode],
+    symbol: Symbol,
+) -> _StatementNode:
+    """The statement that declares a module-level name.
+
+    Parameters
+    ----------
+    graph : ModuleGraph
+        The module graph.
+    declared : Mapping[tuple[ModuleIdentity, str], _StatementNode]
+        The statement of each name of each module of the graph.
+    symbol : Symbol
+        The name; a name of a hole is the name the hole's filler gives it.
+
+    Returns
+    -------
+    _StatementNode
+        The declaring statement.
+
+    Raises
+    ------
+    IdentityError
+        If the hole is not filled, its filler does not give the name, or no
+        statement of the graph declares it.
+    """
+    module = symbol.module
+    if isinstance(module, HoleModule):
+        link = graph.links.get(module)
+        if link is None:
+            raise IdentityError(f"hole {module_display(module)} is not filled")
+        item = graph.interface(link.filler).get(symbol.name)
+        if item is None:
+            raise IdentityError(
+                f"{module_display(link.filler)} fills hole {module_display(module)} "
+                f"without {symbol.name!r}"
+            )
+        return _declaring_statement(
+            graph, declared, Symbol(module=item.origin, name=item.origin_name)
+        )
+    found = declared.get((module, symbol.name))
+    if found is None:
+        raise IdentityError(f"no statement declares {flat_name(module, symbol.name)!r}")
+    return found
+
+
+def entry_statements(
+    graph: ModuleGraph, entry: str
+) -> dict[ModuleIdentity, tuple[int, ...]]:
+    """The top-level statements of each module file a program entry reaches.
+
+    The entry's declaration is reached, and so is every statement that
+    declares a name a reached statement refers to, in its own file or
+    through an import, an open, or a filled hole, as the module system
+    resolves the reference. The ``import``, ``open``, ``hole``, and
+    ``link`` statements of every file with a reached statement are reached
+    too, since they decide what its names resolve to. A statement that
+    declares nothing, such as an experiment or a test, is reached only
+    through these rules, so it never is: it reads the program rather than
+    defining it.
+
+    Parameters
+    ----------
+    graph : ModuleGraph
+        The checked module graph.
+    entry : str
+        The entry's flat-program name: a root declaration's own name, or
+        ``module:name`` (see
+        [`symbol_flat_name`][quivers.dsl.modules.interpret.symbol_flat_name]);
+        a member a declaration generates, ``name.member``, is reached
+        through that declaration.
+
+    Returns
+    -------
+    dict[ModuleIdentity, tuple[int, ...]]
+        For each module file with a reached statement, the sorted indices
+        of those statements.
+
+    Raises
+    ------
+    IdentityError
+        If no statement declares the entry, or a reference resolves to a
+        name no statement declares.
+    """
+    declared: dict[tuple[ModuleIdentity, str], _StatementNode] = {}
+    for identity, checked in graph.checked.items():
+        for item in checked.names.declarations:
+            declared.setdefault(
+                (identity, item.name), (checked.source.identity, item.statement)
+            )
+    edges: dict[_StatementNode, set[_StatementNode]] = {}
+    for checked in graph.checked.values():
+        file = checked.source.identity
+        names = graph.loaded[file].names
+        statement_at = {
+            occurrence.start: occurrence.statement
+            for occurrence in (*names.occurrences, *names.nested)
+        }
+        for resolution in checked.resolutions:
+            if resolution.symbol is None or resolution.role in (
+                "declaration",
+                "import",
+            ):
+                continue
+            edges.setdefault((file, statement_at[resolution.start]), set()).add(
+                _declaring_statement(graph, declared, resolution.symbol)
+            )
+    candidates = [
+        (len(flat), node)
+        for (identity, name), node in declared.items()
+        if (flat := symbol_flat_name(Symbol(module=identity, name=name), graph.root))
+        == entry
+        or entry.startswith(f"{flat}.")
+    ]
+    if not candidates:
+        raise IdentityError(f"no statement declares the entry {entry!r}")
+    reached: set[_StatementNode] = set()
+    pending = [max(candidates, key=lambda candidate: candidate[0])[1]]
+    while pending:
+        node = pending.pop()
+        if node in reached:
+            continue
+        reached.add(node)
+        pending.extend(edges.get(node, ()))
+        file = node[0]
+        pending.extend(
+            (file, index) for index in range(graph.loaded[file].names.first_declaration)
+        )
+    statements: dict[ModuleIdentity, list[int]] = {}
+    for file, index in reached:
+        statements.setdefault(file, []).append(index)
+    return {file: tuple(sorted(indices)) for file, indices in statements.items()}
+
+
+def entry_statements_digest(
+    graph: ModuleGraph, entry: str, *, grammar: str | None = None
+) -> str:
+    """The digest of the source statements a program entry reaches.
+
+    Parameters
+    ----------
+    graph : ModuleGraph
+        The checked module graph.
+    entry : str
+        The entry's flat-program name (see `entry_statements`).
+    grammar : str or None
+        The schema commit of the grammar the sources are written in;
+        `head_grammar` when None.
+
+    Returns
+    -------
+    str
+        The digest of the grammar commit and, for each module file with a
+        reached statement, its path with the multiset of the reached
+        statements' alpha-normalized source hashes: invariant under
+        comments, formatting, renaming, and any edit to a statement the
+        entry does not reach, and changed by any other edit to a reached
+        statement, in the root or in an imported module.
+
+    Raises
+    ------
+    IdentityError
+        If the entry or a reference does not resolve (see
+        `entry_statements`).
+    """
+    commit = head_grammar() if grammar is None else grammar
+    modules: list[CoreJson] = []
+    for file, indices in sorted(
+        entry_statements(graph, entry).items(),
+        key=lambda item: module_display(item[0]),
+    ):
+        loaded = graph.loaded[file]
+        hashes = statement_hashes(
+            loaded.source.text.encode("utf-8"), loaded.tree, loaded.names
+        )
+        modules.append(
+            [
+                module_display(file),
+                cast(
+                    CoreJson,
+                    sorted(
+                        [hashes[index].kind, hashes[index].hash] for index in indices
+                    ),
+                ),
+            ]
+        )
+    return tagged_digest("entry-statements", [commit, modules])
+
+
 def check_source(
     source: bytes,
     *,
@@ -827,6 +1031,8 @@ __all__ = [
     "SourceHash",
     "StatementHash",
     "check_source",
+    "entry_statements",
+    "entry_statements_digest",
     "head_grammar",
     "identify",
     "source_hash",

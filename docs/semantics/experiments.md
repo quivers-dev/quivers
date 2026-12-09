@@ -47,7 +47,8 @@ $$
 Here $\mathsf{hash}(e)$ is the entry's [content hash](content-identity.md), and $\mathsf{pin}(x)$
 pairs the data reader key with the file digest. Quivers sorts each set by name before hashing. For a fit,
 $\mathsf{hash}(e)$ also covers the program's interpretation bindings and the digest of its program
-source (the statement digests of the root and of every module it imports, with the hole fillings),
+source (the source hashes of the statements the entry reaches, in the root and in every module it
+imports, with the hole fillings; see [content identity](content-identity.md#what-a-fit-is-keyed-by)),
 which the fitted model is compiled from. The last set has one triple for each upstream data clause
 $x$: its projection $\pi_x$ (empty for a run's value) and the hash of the upstream point $u_x(p)$
 it reads; an experiment without upstream clauses hashes without it, so its hash does not depend on

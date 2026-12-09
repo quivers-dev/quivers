@@ -4,6 +4,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Changed
+
+- **Fit hashes cover what the entry reaches.** A fit's source digest, in its cache key and in an experiment's point hash, covers only the statements its entry reaches, in the root and in imported modules, so removing another program or adding an unrelated declaration keeps a fit's hash. Fit hashes of earlier releases do not match these, so each stored fit is computed again on its next run.
+
 ### Added
 
 - **Relation engine in Python.** `quivers.core.relations.engine` exports the structural backends (`NumpyBackend`, `ArcWeightBackend`), the interchange schema with its label and weight conversions, compiled observation and recipe queries, the batched entry point `batch_totals`, and the engine switches (`EngineOptions`, `engine_options`), documented on the relation engine reference page.

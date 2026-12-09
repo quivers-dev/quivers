@@ -82,7 +82,7 @@ from quivers.experiments.methods import (
     experiment_method,
     experiment_methods,
 )
-from quivers.incremental.fits import program_source_digest
+from quivers.incremental.fits import entry_source_digest, program_source_digest
 from quivers.modeling.model import Model
 from quivers.modeling.source import ProgramSource
 from quivers.packages.workspace import load_package_file
@@ -1689,7 +1689,7 @@ def _plan(
                         model.schema.packed_interpretations,
                     ),
                 ),
-                program_source_digest(model.source),
+                entry_source_digest(model.source, entry_name),
             ],
         )
     else:
