@@ -1,0 +1,251 @@
+"""Time the generated relation queries on the reference machine.
+
+Each case runs in a child process with its own timeout, so the harness
+always finishes and reports a case that did not as ``timeout``. The cases
+follow the targets of the relation engine: a one-state edit transducer
+over eight symbols with insertion loops and closure enabled, `log_prob`
+with and without gradients at several word lengths, the output mass with
+the output tape unobserved, 256 pairs by repeated calls, a transducer
+composed with the closure of a 2,000-entry lexicon trie, and compile time.
+
+Usage::
+
+    python tools/benchmark_relation_queries.py
+    python tools/benchmark_relation_queries.py --timeout 300 --lengths 20 50 100 1000
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from random import Random
+from statistics import median
+from time import perf_counter
+
+_SYMBOLS = "abcdefgh"
+
+
+def _edit_source() -> str:
+    lines = [
+        "object Sigma : {" + ", ".join(_SYMBOLS) + "}",
+        "",
+        "relation edit [algebra=logprob, states=1]",
+        "    input Sigma",
+        "    output Sigma",
+        "    initial 0 [weight=one]",
+    ]
+    for i in range(len(_SYMBOLS)):
+        for j in range(len(_SYMBOLS)):
+            weight = "copy" if i == j else "sub"
+            lines.append(f"    arc 0 -> 0 [labels=({i}, {j}), weight={weight}]")
+        lines.append(f"    arc 0 -> 0 [labels=({i}, eps), weight=del]")
+        lines.append(f"    arc 0 -> 0 [labels=(eps, {i}), weight=ins]")
+    lines.append("    final 0 [weight=stop]")
+    return "\n".join(lines) + "\n"
+
+
+_QUERIES = """
+define values(copy : Real, sub : Real, del : Real, ins : Real) : edit.Weights !{} =
+    return {one = weight(0.0), copy = weight(copy), sub = weight(sub), del = weight(del), ins = weight(ins), stop = weight(-0.1)}
+
+export define conditional(x : String, y : String, copy : Real, sub : Real, del : Real, ins : Real) : LogWeight !{} =
+    let w <- values(copy, sub, del, ins)
+    edit.log_prob(edit.tape0(x), edit.tape1(y), w, {states = 100000000, work = 1000000000, closure = 64})
+
+export define mass(x : String, copy : Real, sub : Real, del : Real, ins : Real) : LogWeight !{} =
+    let w <- values(copy, sub, del, ins)
+    edit.weight(edit.tape0(x), edit.any1, w, {states = 100000000, work = 1000000000, closure = 64})
+"""
+
+
+def _lexicon_source(entries: int, seed: int = 7) -> str:
+    random = Random(seed)
+    words = set()
+    while len(words) < entries:
+        words.add("".join(random.choice(_SYMBOLS) for _ in range(random.randint(3, 7))))
+    children: dict[tuple[int, str], int] = {}
+    finals = set()
+    for word in sorted(words):
+        state = 0
+        for symbol in word:
+            key = (state, symbol)
+            if key not in children:
+                children[key] = len(children) + 1
+            state = children[key]
+        finals.add(state)
+    lines = [
+        f"relation lexicon [algebra=logprob, states={len(children) + 1}]",
+        "    input Sigma",
+        "    output Sigma",
+        "    initial 0 [weight=entry]",
+    ]
+    for (source, symbol), target in children.items():
+        index = _SYMBOLS.index(symbol)
+        lines.append(
+            f"    arc {source} -> {target} [labels=({index}, {index}), weight=spell]"
+        )
+    lines.extend(f"    final {state} [weight=end]" for state in sorted(finals))
+    lines.append("")
+    lines.append("relation tokens = closure(lexicon)")
+    lines.append("relation channel = compose(edit, tokens)")
+    return "\n".join(lines) + "\n"
+
+
+_LEXICON_QUERY = """
+export define normalizer(x : String, copy : Real, sub : Real, del : Real, ins : Real) : LogWeight !{} =
+    let w = {one = weight(0.0), copy = weight(copy), sub = weight(sub), del = weight(del), ins = weight(ins), stop = weight(-0.1), entry = weight(-0.5), spell = weight(-0.2), end = weight(-0.3)}
+    channel.weight(channel.tape0(x), channel.any1, w, {states = 100000000, work = 1000000000, closure = 1000000})
+"""
+
+
+def _word(random: Random, length: int) -> str:
+    return "".join(random.choice(_SYMBOLS) for _ in range(length))
+
+
+def _noisy(random: Random, word: str) -> str:
+    out = []
+    for symbol in word:
+        roll = random.random()
+        if roll < 0.05:
+            continue
+        out.append(random.choice(_SYMBOLS) if roll < 0.1 else symbol)
+        if random.random() < 0.03:
+            out.append(random.choice(_SYMBOLS))
+    return "".join(out)
+
+
+def _weights(gradient: bool):
+    import torch
+
+    values = (-0.3, -4.0, -3.0, -5.0)
+    return tuple(
+        torch.tensor(value, dtype=torch.float64, requires_grad=gradient)
+        for value in values
+    )
+
+
+def _case(name: str, length: int, repeats: int) -> dict[str, float]:
+    import torch
+
+    from quivers.dsl import Compiler, parse
+    from quivers.qiec.entries import invoke_entry
+
+    torch.set_num_threads(1)
+    random = Random(11)
+    start = perf_counter()
+    if name in ("lexicon", "lexicon_compile"):
+        source = _edit_source() + _lexicon_source(2000) + _LEXICON_QUERY
+    else:
+        source = _edit_source() + _QUERIES
+    module = Compiler(parse(source), module_name="benchmark").qiec_module
+    assert module is not None
+    compile_ms = 1000 * (perf_counter() - start)
+    result: dict[str, float] = {"compile_ms": compile_ms}
+
+    def call(entry: str, *words: str, gradient: bool) -> float:
+        weights = _weights(gradient)
+        begin = perf_counter()
+        value = invoke_entry(module, entry, (*words, *weights)).value
+        if gradient:
+            torch.autograd.grad(value, weights)
+        return 1000 * (perf_counter() - begin)
+
+    if name in ("log_prob_gradient", "log_prob"):
+        x = _word(random, length)
+        y = _noisy(random, x)
+        gradient = name == "log_prob_gradient"
+        result["first_ms"] = call("conditional", x, y, gradient=gradient)
+        result["median_ms"] = median(
+            call("conditional", x, y, gradient=gradient) for _ in range(repeats)
+        )
+    elif name == "output_mass":
+        x = _word(random, length)
+        result["first_ms"] = call("mass", x, gradient=True)
+        result["median_ms"] = median(
+            call("mass", x, gradient=True) for _ in range(repeats)
+        )
+    elif name == "pairs":
+        pairs = []
+        for _ in range(256):
+            x = _word(random, length)
+            pairs.append((x, _noisy(random, x)))
+        begin = perf_counter()
+        for x, y in pairs:
+            call("conditional", x, y, gradient=True)
+        result["total_ms"] = 1000 * (perf_counter() - begin)
+    elif name == "lexicon_compile":
+        pass
+    elif name == "lexicon":
+        x = _word(random, length)
+        result["first_ms"] = call("normalizer", x, gradient=True)
+        result["second_ms"] = call("normalizer", x, gradient=True)
+    else:
+        raise ValueError(f"unknown case {name!r}")
+    return result
+
+
+def main() -> None:
+    """Run every case in a child process and print one table row per case."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lengths", type=int, nargs="+", default=(20, 50, 100, 1000))
+    parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--timeout", type=float, default=240.0)
+    parser.add_argument("--case", help=argparse.SUPPRESS)
+    parser.add_argument("--length", type=int, default=50, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.case is not None:
+        print(json.dumps(_case(args.case, args.length, args.repeats)))
+        return
+    plan = [
+        *(("log_prob_gradient", length) for length in args.lengths),
+        *(("log_prob", length) for length in args.lengths),
+        ("output_mass", 50),
+        ("pairs", 50),
+        ("lexicon_compile", 0),
+        ("lexicon", 50),
+    ]
+    print("Case | Length | Compile ms | First ms | Median ms | Other")
+    print("--- | --- | --- | --- | --- | ---")
+    for name, length in plan:
+        command = [
+            sys.executable,
+            __file__,
+            "--case",
+            name,
+            "--length",
+            str(length),
+            "--repeats",
+            str(args.repeats),
+        ]
+        try:
+            completed = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=args.timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            print(f"{name} | {length} | timeout after {args.timeout:.0f} s | | |")
+            continue
+        if completed.returncode != 0:
+            message = completed.stderr.strip().splitlines()[-1:] or ["failed"]
+            print(f"{name} | {length} | error: {message[0][:120]} | | |")
+            continue
+        row = json.loads(completed.stdout.strip().splitlines()[-1])
+        other = ", ".join(
+            f"{key} {value:.1f}"
+            for key, value in row.items()
+            if key not in ("compile_ms", "first_ms", "median_ms")
+        )
+        print(
+            f"{name} | {length} | {row['compile_ms']:.0f} | "
+            f"{row.get('first_ms', float('nan')):.1f} | "
+            f"{row.get('median_ms', float('nan')):.1f} | {other}"
+        )
+
+
+if __name__ == "__main__":
+    main()
