@@ -12,7 +12,7 @@ import pytest
 
 from quivers.core.algebras import MARKOV
 from quivers.dsl import loads
-from quivers.qiec._text_relation import slot_constants, weight_fields
+from quivers.qiec._text_relation_contract import slot_constants, weight_fields
 from quivers.qiec.entries import invoke_entry
 from quivers.qiec.contracts import ParameterId
 from quivers.qiec.relations import RationalRelationSpec

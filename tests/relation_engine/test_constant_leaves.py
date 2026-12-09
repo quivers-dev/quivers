@@ -44,12 +44,8 @@ from quivers.core.relations.engine import (
 from quivers.core.relations.engine.arcweight_backend import arcweight_module
 from quivers.dsl import parse
 from quivers.dsl.compiler import Compiler
-from quivers.qiec._text_relation import (
-    _query_for,
-    recipe_leaves,
-    slot_constants,
-    weight_fields,
-)
+from quivers.qiec._text_relation_contract import slot_constants, weight_fields
+from quivers.qiec._text_relation import _query_for, recipe_leaves
 from quivers.qiec.contracts import ParameterId
 from quivers.qiec.evaluator import RuntimeRecord
 from quivers.qiec.foreign import TextRelationQuery

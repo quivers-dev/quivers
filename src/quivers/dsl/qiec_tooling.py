@@ -19,7 +19,7 @@ from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.dsl._relation_specs import text_relation_members, text_relations
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.qiec._text_relation import relation_layout
+from quivers.qiec._text_relation_contract import relation_layout
 from quivers.dsl.ast_nodes import LetExprLambda, Module, ProgramDecl, Statement
 from quivers.dsl.ast_nodes.program_steps import CallStep, MarginalizeStep
 from quivers.dsl.ast_nodes.qiec import (

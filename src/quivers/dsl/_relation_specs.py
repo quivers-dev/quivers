@@ -527,7 +527,7 @@ def text_relations(
         Each qualifying relation with its specification, the symbol names
         of each tape, and its weights layout, in source order.
     """
-    from quivers.qiec._text_relation import relation_layout
+    from quivers.qiec._text_relation_contract import relation_layout
 
     declarations = relation_declarations(syntax.statements, lifted=False)
     if not declarations:

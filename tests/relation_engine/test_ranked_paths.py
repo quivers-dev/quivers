@@ -372,9 +372,7 @@ def test_ranked_paths_agree_with_the_phase_one_ranking(backend: str) -> None:
     assert compared > 100
 
 
-def _exact_law(
-    generated: Case, names: tuple[str, ...]
-) -> dict[Outcome, Fraction]:
+def _exact_law(generated: Case, names: tuple[str, ...]) -> dict[Outcome, Fraction]:
     """The exact probability of every (uses, words) record of a fully enumerated case."""
     index = {name: slot for slot, name in enumerate(names)}
     law: dict[Outcome, Fraction] = {}

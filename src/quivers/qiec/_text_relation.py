@@ -2,7 +2,8 @@
 
 Every primitive or derived relation whose tapes have enumerated symbol
 alphabets generates checked queries over observations, a weights record,
-and limits. Each query is one foreign `Compute` request served here. The
+and limits, whose contract `quivers.qiec._text_relation_contract` gives.
+Each query is one foreign `Compute` request served here. The
 authored recipe is bound once per state and work limit to placeholder
 weights, and every call evaluates the recipe's slot weights at the live
 record values with `torch.func.functional_call`, so derivatives reach the
@@ -35,12 +36,6 @@ from quivers.core.relations import (
 )
 from quivers.core.relations._cyclic import _components
 from quivers.core.relations.engine import leaf_arrays
-from quivers.core.relations.engine.options import (
-    recipe_backend,
-    EngineOptions,
-    current_options,
-    engine_options,
-)
 from quivers.core.relations.engine.backend import Leaf, Operation, Recipe
 from quivers.core.relations.engine.batch import BatchItem, ObservedKernel, batch_totals
 from quivers.core.relations.engine.constants import optimize_constant_leaf
@@ -53,6 +48,12 @@ from quivers.core.relations.engine.interchange import (
     frozen_array,
 )
 from quivers.core.relations.engine.lazy import lazy_supported
+from quivers.core.relations.engine.options import (
+    EngineOptions,
+    current_options,
+    engine_options,
+    recipe_backend,
+)
 from quivers.core.relations.engine.paths import (
     PathRanking,
     PathSampler,
@@ -62,18 +63,22 @@ from quivers.core.relations.engine.paths import (
 )
 from quivers.core.relations.engine.queries import ObservationQuery, RecipeQuery
 from quivers.core.relations.paths import (
-    _PathWalks,
     _conditional_log_ratio,
     _markov_log_weights,
+    _PathWalks,
 )
 from quivers.qiec._relation_operations import _RelationInterface
 from quivers.qiec._symbol_codes import decode
-from quivers.qiec.builtins import COMPUTE, COMPUTE_APPLY, compute_handler
-from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
-from quivers.qiec.kinds import NAT
-from quivers.qiec.checking import KernelError, KernelRegistry
+from quivers.qiec._text_relation_contract import (
+    as_cascade,
+    relation_layout,
+    slot_constants,
+    weight_fields,
+)
+from quivers.qiec.builtins import compute_handler
+from quivers.qiec.canonical import LOG_WEIGHT
 from quivers.qiec.contracts import ParameterId
-from quivers.qiec.effects import EMPTY_ROW, HandlerDef, ResumptionGrade
+from quivers.qiec.effects import HandlerDef
 from quivers.qiec.evaluator import (
     ClauseContext,
     RuntimeConstructor,
@@ -82,7 +87,7 @@ from quivers.qiec.evaluator import (
 )
 from quivers.qiec.foreign import TextRelationQuery
 from quivers.qiec.numbers import host_index
-from quivers.qiec.relation_cascades import RelationCascadeSpec, RelationCascadeStep
+from quivers.qiec.relation_cascades import RelationCascadeSpec
 from quivers.qiec.relation_composition import ComposedRelationSpec
 from quivers.qiec.relation_transforms import (
     BinaryRelationTransformSpec,
@@ -90,29 +95,11 @@ from quivers.qiec.relation_transforms import (
 )
 from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.types import (
-    INT,
-    REAL,
     STRING,
-    UNIT,
-    IndexLiteral,
     RecordType,
-    RowField,
     TypeApplication,
     TypeExpr,
-    TypeRow,
-    product_type,
 )
-
-LIMITS_TYPE = RecordType(
-    row=TypeRow(
-        fields=(
-            RowField(label="states", type=INT),
-            RowField(label="work", type=INT),
-            RowField(label="closure", type=INT),
-        )
-    )
-)
-"""The record of query limits that `std.strings.Limits` names."""
 
 _LIMIT_FIELDS = ("states", "work", "closure")
 _SOLVE_FIELDS = ("iterations", "tolerance")
@@ -208,96 +195,6 @@ def _item_prefix(index: int, batched: bool, name: str) -> str:
 
 _ENCODED: TypeExpr = LOG_WEIGHT
 """A result type that is not a record: the single path encodes records first order."""
-
-
-def relation_layout(relation: object) -> _RelationInterface:
-    """Return the typed tape layout of an authored relation.
-
-    Parameters
-    ----------
-    relation : object
-        A primitive specification or a derived recipe.
-
-    Returns
-    -------
-    _RelationInterface
-        The result tapes, the input arity, and the scalar algebra.
-
-    Raises
-    ------
-    TypeError
-        If the value is not an authored relation specification.
-    """
-    if isinstance(relation, RationalRelationSpec):
-        return _RelationInterface.of(relation)
-    if isinstance(relation, RelationCascadeSpec):
-        return relation._layout
-    if isinstance(
-        relation,
-        UnaryRelationTransformSpec | BinaryRelationTransformSpec,
-    ):
-        return relation._layout()
-    if isinstance(relation, ComposedRelationSpec):
-        return as_cascade(relation)._layout
-    raise TypeError("a text relation query requires an authored relation")
-
-
-def as_cascade(relation: object) -> RelationCascadeSpec:
-    """Express any authored relation as a cascade whose last step is the result.
-
-    Parameters
-    ----------
-    relation : object
-        A primitive specification or a derived recipe.
-
-    Returns
-    -------
-    RelationCascadeSpec
-        The same relation as one acyclic step table.
-
-    Raises
-    ------
-    TypeError
-        If the value is not an authored relation specification.
-    """
-    if isinstance(relation, RelationCascadeSpec):
-        return relation
-    if isinstance(relation, RationalRelationSpec):
-        return RelationCascadeSpec(
-            steps=(RelationCascadeStep(name="relation", primitive=relation),)
-        )
-    if isinstance(relation, ComposedRelationSpec):
-        operands = (relation.left, relation.right)
-        operation = "compose"
-        extra: dict[str, object] = {}
-    elif isinstance(relation, BinaryRelationTransformSpec):
-        operands = (relation.left, relation.right)
-        operation = relation.operation
-        extra = {
-            "positions": relation.shared_tapes or (),
-            "keep_shared": relation.keep_shared,
-        }
-    elif isinstance(relation, UnaryRelationTransformSpec):
-        operands = (relation.source,)
-        operation = relation.operation
-        extra = {"positions": relation.positions, "word": relation.word}
-    else:
-        raise TypeError("a text relation query requires an authored relation")
-    steps = tuple(
-        RelationCascadeStep(name=f"operand{index}", primitive=operand)
-        for index, operand in enumerate(operands)
-    )
-    return RelationCascadeSpec(
-        steps=(
-            *steps,
-            RelationCascadeStep(
-                name="result",
-                operation=operation,  # type: ignore[arg-type]
-                operands=tuple(range(len(steps))),
-                **extra,  # type: ignore[arg-type]
-            ),
-        )
-    )
 
 
 def _frozen_tables(
@@ -463,212 +360,6 @@ def recipe_leaves(
     )
 
 
-def weight_fields(
-    relation: object, *, constants: bool = False
-) -> tuple[tuple[str, ParameterId], ...]:
-    """Return the weights record of an authored relation.
-
-    A derived relation has the weights of every primitive it reaches.
-    A name used by several primitives denotes one identity and one field.
-    A constant slot is held by its specification and is not a field.
-
-    Parameters
-    ----------
-    relation : object
-        A primitive specification or a derived recipe.
-    constants : bool
-        Whether to include the constant slots too, which is the slot
-        layout the evaluator binds.
-
-    Returns
-    -------
-    tuple of pairs
-        Each field label with its original identity, in label order.
-
-    Raises
-    ------
-    ValueError
-        If one name denotes two identities.
-    """
-    owners: dict[str, ParameterId] = {}
-    fixed = slot_constants(relation)
-    for step in as_cascade(relation).steps:
-        if step.primitive is None:
-            continue
-        for name, identity in zip(
-            step.primitive.weight_names, step.primitive.weight_parameters, strict=True
-        ):
-            if owners.setdefault(name, identity) != identity:
-                raise ValueError(f"weight {name!r} names two weight identities")
-    if not constants:
-        for name in fixed:
-            del owners[name]
-    return tuple(sorted(owners.items()))
-
-
-def slot_constants(relation: object) -> dict[str, float]:
-    """Return the constant slots of an authored relation and their values.
-
-    Parameters
-    ----------
-    relation : object
-        A primitive specification or a derived recipe.
-
-    Returns
-    -------
-    dict
-        Each constant slot's name and its value in the relation's carrier
-        (a probability for Markov, a log probability for LogProb).
-
-    Raises
-    ------
-    ValueError
-        If one name is a constant in one primitive and live or another
-        constant in another.
-    """
-    values: dict[str, float | None] = {}
-    for step in as_cascade(relation).steps:
-        if step.primitive is None:
-            continue
-        for name, value in zip(
-            step.primitive.weight_names, step.primitive.slot_constants, strict=True
-        ):
-            if values.setdefault(name, value) != value:
-                raise ValueError(f"weight {name!r} is constant in one relation only")
-    return {name: value for name, value in values.items() if value is not None}
-
-
-def carrier_type(relation: object) -> TypeExpr:
-    """Return the scalar carrier of an authored relation's weights.
-
-    Parameters
-    ----------
-    relation : object
-        A primitive specification or a derived recipe.
-
-    Returns
-    -------
-    TypeExpr
-        `LogWeight` for LogProb and `Real` for Markov.
-    """
-    return LOG_WEIGHT if relation_layout(relation).algebra is LOG_PROB else REAL
-
-
-def record_types(
-    adapter: TextRelationQuery, words: tuple[TypeExpr, ...]
-) -> tuple[RecordType, RecordType, RecordType]:
-    """Return the weights, counts, and path record types of a relation.
-
-    Parameters
-    ----------
-    adapter : TextRelationQuery
-        The descriptor of the relation.
-    words : tuple[TypeExpr, ...]
-        The nominal observation type of each tape.
-
-    Returns
-    -------
-    tuple of RecordType
-        The weights, counts, and path records.
-    """
-    carrier = carrier_type(adapter.relation)
-    weights = RecordType(
-        row=TypeRow(
-            fields=tuple(RowField(label=name, type=carrier) for name in adapter.fields)
-        )
-    )
-    counts = RecordType(
-        row=TypeRow(
-            fields=tuple(RowField(label=name, type=REAL) for name in adapter.fields)
-        )
-    )
-    path = RecordType(
-        row=TypeRow(
-            fields=(
-                RowField(label="weight", type=carrier),
-                RowField(label="counts", type=counts),
-                *(
-                    RowField(label=f"tape{index}", type=word)
-                    for index, word in enumerate(words)
-                ),
-            )
-        )
-    )
-    return weights, counts, path
-
-
-def query_types(
-    adapter: TextRelationQuery, words: tuple[TypeExpr, ...]
-) -> tuple[tuple[TypeExpr, ...], TypeExpr]:
-    """Return the request's argument types and result type.
-
-    Parameters
-    ----------
-    adapter : TextRelationQuery
-        The descriptor of the relation and operation.
-    words : tuple[TypeExpr, ...]
-        The nominal observation type of each tape.
-
-    Returns
-    -------
-    tuple
-        The argument types in order and the result type.
-    """
-    if adapter.operation == "text":
-        assert adapter.tape is not None
-        return (words[adapter.tape],), STRING
-    weights, counts, path = record_types(adapter, words)
-    inputs = (*words, weights, LIMITS_TYPE)
-    if adapter.operation == "sample":
-        return (*inputs, REAL), path
-    results: dict[str, TypeExpr] = {
-        "weight": carrier_type(adapter.relation),
-        "log_prob": LOG_WEIGHT,
-        "expected_counts": counts,
-        "expected_arc_counts": tensor_type(
-            REAL,
-            (IndexLiteral(value=len(getattr(adapter.relation, "arcs", ())), sort=NAT),),
-        ),
-        "best": path,
-        "entropy": REAL,
-    }
-    return inputs, results[adapter.operation]
-
-
-def first_order_type(type_: TypeExpr) -> TypeExpr:
-    """Return the first-order encoding of a query type.
-
-    The first-order translation of a module encodes a record as the tuple
-    of its fields in label order: no field is `Unit`, one field is the
-    field itself.
-
-    Parameters
-    ----------
-    type_ : TypeExpr
-        A query's argument or result type.
-
-    Returns
-    -------
-    TypeExpr
-        The type with every record encoded.
-    """
-    if isinstance(type_, RecordType):
-        fields = tuple(first_order_type(field.type) for field in type_.row.fields)
-        if not fields:
-            return UNIT
-        return fields[0] if len(fields) == 1 else product_type(*fields)
-    if isinstance(type_, TypeApplication) and type_.arguments:
-        return type_.with_(
-            arguments=tuple(
-                first_order_type(argument)  # type: ignore[arg-type]
-                if isinstance(argument, RecordType | TypeApplication)
-                else argument
-                for argument in type_.arguments
-            )
-        )
-    return type_
-
-
 def _read_record(value: object, labels: tuple[str, ...]) -> dict[str, object]:
     """Read a record value, or its first-order encoding, by label.
 
@@ -717,86 +408,6 @@ def _build_record(entries: dict[str, object], encoded: bool) -> object:
     if len(values) == 1:
         return values[0]
     return values
-
-
-def validate_text_relation(
-    definition: HandlerDef, adapter: TextRelationQuery, registry: KernelRegistry
-) -> None:
-    """Recheck that the portable handler has the exact declared relation contract.
-
-    Parameters
-    ----------
-    definition : HandlerDef
-        The enclosing module's checked handler.
-    adapter : TextRelationQuery
-        The handler's portable relation semantics.
-    registry : KernelRegistry
-        The module's resolved declarations.
-
-    Raises
-    ------
-    KernelError
-        The declared handler does not preserve its nominal tape and Compute
-        types.
-    """
-    words: list[TypeExpr] = []
-    for text, split, unobserved in adapter.words:
-        constructors = [registry.constructors.get(item) for item in (text, split)]
-        absent = registry.constructors.get(unobserved)
-        family = (
-            None
-            if constructors[0] is None
-            else registry.families.get(constructors[0].family)
-        )
-        if (
-            family is None
-            or absent is None
-            or not family.closed
-            or set(family.constructors) != {text, split, unobserved}
-            or family.parameters
-            or family.indices
-            or any(
-                constructor is None
-                or constructor.family != family.id
-                or constructor.telescope
-                or constructor.result_indices
-                or tuple(field.type for field in constructor.fields) != (STRING,)
-                for constructor in constructors
-            )
-            or absent.family != family.id
-            or absent.fields
-            or absent.telescope
-        ):
-            raise KernelError(
-                "a text relation tape requires a nominal observation family"
-            )
-        words.append(TypeApplication(constructor=family.type_constructor))
-    inputs, result = query_types(adapter, tuple(words))
-    if definition.effect != COMPUTE.with_(arguments=(product_type(*inputs), result)):
-        # a first-order module encodes every record of the contract
-        inputs = tuple(first_order_type(item) for item in inputs)
-        result = first_order_type(result)
-    argument = product_type(*inputs)
-    if (
-        definition.implementation != "foreign"
-        or definition.effect != COMPUTE.with_(arguments=(argument, result))
-        or definition.input_type != result
-        or definition.output_type != result
-        or len(definition.clauses) != 1
-        or definition.clauses[0].operation != COMPUTE_APPLY
-        or definition.clauses[0].grade != ResumptionGrade.LINEAR
-        or tuple(local.type for local in definition.clauses[0].parameters)
-        != (argument,)
-        or definition.parameters
-        or definition.telescope
-        or definition.introduced != EMPTY_ROW
-        or not definition.total
-        or definition.forwards_unknown
-        or definition.return_clause is not None
-    ):
-        raise KernelError(
-            "text relation query requires its once-resuming Compute signature"
-        )
 
 
 @contextmanager
@@ -2787,15 +2398,6 @@ def text_relation_batch_handler(
 
 
 __all__ = [
-    "LIMITS_TYPE",
-    "as_cascade",
-    "carrier_type",
-    "query_types",
-    "record_types",
-    "relation_layout",
     "text_relation_batch_handler",
     "text_relation_handler",
-    "validate_text_relation",
-    "slot_constants",
-    "weight_fields",
 ]

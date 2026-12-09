@@ -1,0 +1,106 @@
+"""Importing quivers loads neither numpy nor the relation engine.
+
+A relation query reaches the engine, and with it numpy, only when it runs:
+checking and lowering a module of relation queries read the queries'
+contract alone. One script blocks numpy, imports quivers, and compiles a
+module with a relation query; another, with numpy available, compiles
+the same module and runs the query. PyTorch decides at its own import
+whether numpy is available, so the two cannot share a process.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import textwrap
+
+_PREAMBLE = textwrap.dedent(
+    '''
+    import importlib.abc
+    import sys
+
+
+    class _NoNumpy(importlib.abc.MetaPathFinder):
+        def find_spec(self, name, path=None, target=None):
+            if name == "numpy" or name.startswith("numpy."):
+                raise ModuleNotFoundError(f"No module named {name!r}")
+            return None
+
+
+    if sys.argv[1] == "blocked":
+        sys.meta_path.insert(0, _NoNumpy())
+    import quivers
+    from quivers.dsl import loads
+    from quivers.qiec.entries import invoke_entry
+
+    ENGINE = ("quivers.core.relations.engine", "quivers.qiec._text_relation")
+
+
+    def loaded(roots):
+        return sorted(
+            name
+            for name in sys.modules
+            if any(name == root or name.startswith(root + ".") for root in roots)
+        )
+
+
+    SOURCE = """import std.strings as S
+
+    object Sigma : {a, b}
+
+    relation echo [algebra=markov, states=1]
+        input Sigma
+        output Sigma
+        initial 0 [weight=one]
+        arc 0 -> 0 [labels=(0, 0), weight=copy]
+        arc 0 -> 0 [labels=(1, 1), weight=copy]
+        final 0 [weight=stop]
+
+    export define mass(c : Real) : Real !{} =
+        let w = {one = 1.0, copy = c, stop = 0.25}
+        let lim = {states = 64, work = 1024, closure = 4}
+        echo.weight(echo.tape0("ab"), echo.tape1("ab"), w, lim)
+    """
+    '''
+)
+
+_BLOCKED = _PREAMBLE + textwrap.dedent(
+    """
+    assert loaded(("numpy", *ENGINE)) == [], loaded(("numpy", *ENGINE))
+    module = loads(SOURCE).qiec
+    assert module is not None
+    assert loaded(("numpy", *ENGINE)) == [], loaded(("numpy", *ENGINE))
+    print("compiled")
+    """
+)
+
+_RUN = _PREAMBLE + textwrap.dedent(
+    """
+    assert loaded(ENGINE) == [], loaded(ENGINE)
+    module = loads(SOURCE).qiec
+    assert module is not None
+    assert loaded(ENGINE) == [], loaded(ENGINE)
+    print(float(invoke_entry(module, "mass", (0.5,)).value))
+    print("quivers.core.relations.engine" in sys.modules)
+    """
+)
+
+
+def _script(source: str, mode: str) -> list[str]:
+    done = subprocess.run(
+        [sys.executable, "-W", "ignore", "-c", source, mode],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout.split()
+
+
+def test_importing_and_compiling_relation_queries_needs_no_numpy():
+    assert _script(_BLOCKED, "blocked") == ["compiled"]
+
+
+def test_a_relation_query_loads_the_engine_only_when_it_runs():
+    # the path writes ab on both tapes: one * copy * copy * stop
+    assert _script(_RUN, "available") == ["0.0625", "True"]

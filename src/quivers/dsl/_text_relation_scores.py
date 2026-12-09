@@ -22,7 +22,7 @@ from quivers.dsl._relation_specs import (
 )
 from quivers.dsl.program_elaboration import RANDOM_INSTANCE
 from quivers.qiec._symbol_codes import ambiguous_spelling, render_spelling
-from quivers.qiec._text_relation import (
+from quivers.qiec._text_relation_contract import (
     LIMITS_TYPE,
     carrier_type,
     query_types,

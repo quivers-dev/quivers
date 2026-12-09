@@ -912,7 +912,7 @@ def validate_module(module: QiecModule) -> KernelRegistry:
 
                 validate_linear_goal(handler, handler.foreign, registry, module.module)
             elif isinstance(handler.foreign, TextRelationQuery):
-                from quivers.qiec._text_relation import validate_text_relation
+                from quivers.qiec._text_relation_contract import validate_text_relation
 
                 validate_text_relation(handler, handler.foreign, registry)
             elif isinstance(handler.foreign, DeductionBooleanChart):
