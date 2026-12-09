@@ -54,10 +54,18 @@ def _checked_product(left_shape, right_shape):
             else "Real"
         )
 
-    result_shape = (*left_shape[:-1], *right_shape[1:])
+    batch_shape = right_shape[:-2]
+    expression = "matmul(x, y)"
+    if batch_shape:
+        indices = ", ".join(f"b{axis}" for axis in range(len(batch_shape)))
+        binders = "".join(
+            f"for b{axis} : Fin {extent}. " for axis, extent in enumerate(batch_shape)
+        )
+        expression = f"{binders}matmul(x[{indices}], y[{indices}])"
+    result_shape = (*left_shape[:-1], *right_shape[len(batch_shape) + 1 :])
     return loads(f"""
 export define multiply(x : {tensor_type(left_shape)}, y : {tensor_type(right_shape)}) : {tensor_type(result_shape)} !{{}} =
-    return matmul(x, y)
+    return {expression}
 """)
 
 
@@ -69,6 +77,9 @@ export define multiply(x : {tensor_type(left_shape)}, y : {tensor_type(right_sha
         ((16, 32), (32,)),
         ((16, 32), (32, 32)),
         ((2, 3, 4, 8), (8, 6)),
+        ((3, 4, 8), (3, 8, 6)),
+        ((3, 4, 8), (3, 8, 1)),
+        ((2, 3, 4, 8), (2, 3, 8, 6)),
     ],
 )
 def test_checked_matmul_dispatches_one_dense_kernel_and_preserves_gradients(
@@ -159,3 +170,14 @@ def test_checked_matmul_falls_back_when_the_dense_kernel_is_unavailable(monkeypa
     monkeypatch.setattr(torch, "matmul", unsupported)
     result = program.run("multiply", [[2.0, 1.0], [4.0, 3.0]], [1.0, 2.0]).value
     torch.testing.assert_close(result, torch.tensor([4.0, 10.0], dtype=torch.float64))
+
+
+def test_checked_batched_matmul_preserves_a_batch_prefix():
+    program = loads("""
+export define prefix(x : Real[Fin 3, Fin 2, Fin 4], y : Real[Fin 3, Fin 4, Fin 2]) : Real[Fin 2, Fin 2, Fin 2] !{} =
+    return for i : Fin 2. matmul(x[i], y[i])
+""")
+    rng = torch.Generator().manual_seed(21)
+    x = torch.randn(3, 2, 4, generator=rng, dtype=torch.float64)
+    y = torch.randn(3, 4, 2, generator=rng, dtype=torch.float64)
+    torch.testing.assert_close(program.run("prefix", x, y).value, x[:2] @ y[:2])
