@@ -18,6 +18,7 @@ import torch
 
 from quivers.core.relations.engine.backend import Leaf, Limits, Observation
 from quivers.core.relations.engine.evaluate import LOG, REAL, PlanEvaluator
+from quivers.core.relations.engine.fused import first_order
 from quivers.core.relations.engine.interchange import LeafTables, MachineArrays
 from quivers.core.relations.engine.lattice import (
     LatticeMachine,
@@ -123,6 +124,9 @@ class ObservationQuery:
         torch.Tensor
             The log path sum.
         """
+        return first_order(self._log_total, log_slots, self.options.fused)
+
+    def _log_total(self, log_slots: torch.Tensor) -> torch.Tensor:
         if self.lattice is not None:
             return wavefront(self.lattice, log_slots, (self.words,))[0]
         return self.evaluator.forward(log_slots, LOG)
@@ -140,7 +144,10 @@ class ObservationQuery:
         torch.Tensor
             The path sum.
         """
-        return self.evaluator.forward(slots, REAL)
+        evaluator = self.evaluator
+        return first_order(
+            lambda inputs: evaluator.forward(inputs, REAL), slots, self.options.fused
+        )
 
     def slot_uses(
         self, log_slots: torch.Tensor, create_graph: bool

@@ -38,6 +38,11 @@ class EngineOptions:
     backend : str
         The structural backend: ``"numpy"`` (the reference) or
         ``"arcweight"`` (when the optional package is installed).
+    fused : bool or None
+        Whether a path sum with derivatives is one first-order autograd
+        node (`quivers.core.relations.engine.fused`): None applies the
+        rule of `use_fused`, False forces the plain differentiable
+        evaluation, True forces the fused node.
     """
 
     enabled: bool = True
@@ -46,6 +51,7 @@ class EngineOptions:
     compile: CompileOptions = CompileOptions()
     plan_cache: bool = True
     backend: str = "numpy"
+    fused: bool | None = None
 
 
 _CURRENT: ContextVar[EngineOptions] = ContextVar(
