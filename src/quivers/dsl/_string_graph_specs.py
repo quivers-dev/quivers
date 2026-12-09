@@ -11,12 +11,10 @@ from quivers.dsl._relation_specs import (
     _alphabet,
     _cascade,
     _operands,
+    relation_declarations,
 )
 from quivers.dsl.ast_nodes import (
     Module,
-    QiecRelationComposeDecl,
-    QiecRelationDecl,
-    QiecRelationTransformDecl,
     QiecStringGraphDecl,
 )
 from quivers.dsl.ast_nodes.declarations import ObjectDecl
@@ -38,14 +36,7 @@ def authored_string_graph_specs(
         if isinstance(statement, ObjectDecl)
         for name in statement.names
     }
-    declarations = {
-        statement.name: statement
-        for statement in syntax.statements
-        if isinstance(
-            statement,
-            QiecRelationDecl | QiecRelationComposeDecl | QiecRelationTransformDecl,
-        )
-    }
+    declarations = relation_declarations(syntax.statements)
     operands = {name: _operands(statement) for name, statement in declarations.items()}
     primitive = {
         name: relation

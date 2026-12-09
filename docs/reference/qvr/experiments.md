@@ -69,6 +69,12 @@ Pass `--locked` to `run`, `check`, `hash`, or `export` to require a pin for ever
 Otherwise, Quivers hashes an unpinned file when it needs the digest. If a file has both an
 inline `@blake3:HEX` pin and a lockfile pin, they must agree.
 
+The lockfile also pins the table of every [table-backed relation](relation-declarations.qvr.md#relations-read-from-tables)
+in the experiment's module graph, under the module that declares the relation and the relation's
+name, so the experiments of a project that reach one relation share its pin. A table pinned in
+the lockfile must keep its locked content for every run, with or without `--locked`; under
+`--locked`, a table with neither an inline pin nor a lockfile pin is refused.
+
 A file is read by the reader its suffix selects. A `.json` file is its JSON value. A `.csv` file
 with a header row is one list per column, keyed by the column's header, with numeric cells read as
 numbers; a file with one column is that column's list. A program parameter of a type with

@@ -1885,6 +1885,7 @@ class QiecHandlerInterchangeDecl(Statement):
     name: str
     left: str
     right: str
+    nested: tuple[Statement, ...] = ()
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
@@ -2374,7 +2375,13 @@ class QiecRelationComposeDecl(Statement):
     name
         The resulting relation name.
     left, right
-        The ordered primitive relation operands.
+        The ordered relation operands.
+    nested
+        The recipes written as operands, each lifted to a composition or
+        transformation named ``NAME/k`` (``k`` counting from 1 in the
+        order their recipes close), which the operands name in their place.
+        A name with a slash cannot be written in source, so the lifted
+        relations are reachable only through this declaration.
     docs
         The attached source doc comments.
     line, col
@@ -2386,6 +2393,7 @@ class QiecRelationComposeDecl(Statement):
     name: str
     left: str
     right: str
+    nested: tuple[Statement, ...] = ()
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
@@ -2402,7 +2410,13 @@ class QiecRelationTransformDecl(Statement):
     operation
         The sparse transformation applied to the source operands.
     source, other
-        Named primitive operands in operation order.
+        Named operands in operation order.
+    nested
+        The recipes written as operands, each lifted to a composition or
+        transformation named ``NAME/k`` (``k`` counting from 1 in the
+        order their recipes close), which the operands name in their place.
+        A name with a slash cannot be written in source, so the lifted
+        relations are reachable only through this declaration.
     positions
         Original tape positions for projection, conditioning, equality, or join.
     word
@@ -2435,6 +2449,7 @@ class QiecRelationTransformDecl(Statement):
     positions: tuple[int, ...] = ()
     word: tuple[int, ...] | None = None
     keep_shared: bool = False
+    nested: tuple[Statement, ...] = ()
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0

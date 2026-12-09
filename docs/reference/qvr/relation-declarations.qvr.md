@@ -83,9 +83,12 @@ expect copies("atʃ") == [1.0, 0.0, 1.0] within 1e-12
 ## Relations read from tables
 
 `relation R [algebra=A] from "PATH"` reads a tab-separated (`.tsv`) or comma-separated (`.csv`)
-file with a header row, relative to the module's file. A content pin `@blake3:HEX` after the path
+file with a header row, relative to the file of the module that declares the relation (an
+imported module reads its tables beside its own file). A content pin `@blake3:HEX` after the path
 refuses a file whose content changed, and the content enters the relation's identity whether or
-not it is pinned; `qvr experiment run --locked` refuses an unpinned table. The body names the
+not it is pinned; `qvr experiment lock` records the table's pin in the
+[lockfile](experiments.md#data-and-lockfiles), and `qvr experiment run --locked` refuses a table
+pinned in neither place. The body names the
 tapes and one clause:
 
 | Clause | Reads |
@@ -96,7 +99,10 @@ tapes and one clause:
 `weight=c` reads constants; `weight=name(c)` reads weight names, each a field of `R.Weights`;
 without `weight` every row weighs one. `normalize=true` divides the constants by their sum (or
 subtracts their log-sum-exp for LogProb). `reading=split` (symbols separated by spaces) or
-`reading=text` reads every word column, or `reading=(split, text)` one per tape. A row is refused
+`reading=text` reads every word column, or `reading=(split, text)` one per tape. Words are read
+as space-separated symbols by default, so a column of multi-character tokens over an alphabet of
+single characters (`ba` over `{a, b}`) needs `reading=text`; the refusal of such a cell says so.
+A row is refused
 with its number and column when a symbol is outside the alphabet, a number does not read, or it
 repeats an entry; an `arcs` table is refused when a state is unreachable or cannot reach a final
 state.

@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Mapping
 
 from quivers.dsl._grammar_introspection import DECLARATION_KEYWORDS
 from quivers.dsl.ast_nodes.axes import (
@@ -739,6 +740,47 @@ def _emit_relation_item(item: QiecRelationItem, indent: int) -> list[str]:
     if isinstance(item, QiecRelationTable):
         return [f"{pad}{item.form}{_emit_options(item.options)}"]
     raise EmitError(f"emit: unknown relation entry {type(item).__name__!r}")
+
+
+def _emit_relation_recipe(
+    stmt: QiecRelationComposeDecl | QiecRelationTransformDecl,
+    lifted: Mapping[str, Statement],
+) -> str:
+    """Render a recipe, writing each lifted operand back as its recipe.
+
+    Parameters
+    ----------
+    stmt : QiecRelationComposeDecl | QiecRelationTransformDecl
+        The recipe.
+    lifted : Mapping[str, Statement]
+        The recipes its declaration lifted from nested operands, by name.
+
+    Returns
+    -------
+    str
+        The recipe expression.
+    """
+
+    def operand(name: str) -> str:
+        nested = lifted.get(name)
+        if isinstance(nested, QiecRelationComposeDecl | QiecRelationTransformDecl):
+            return _emit_relation_recipe(nested, lifted)
+        return name
+
+    if isinstance(stmt, QiecRelationComposeDecl):
+        return f"compose({operand(stmt.left)}, {operand(stmt.right)})"
+    arguments = [operand(stmt.source)]
+    if stmt.other is not None:
+        arguments.append(operand(stmt.other))
+    if stmt.operation == "project":
+        arguments.append(f"({', '.join(map(str, stmt.positions))})")
+    else:
+        arguments.extend(map(str, stmt.positions))
+    if stmt.word is not None:
+        arguments.append(f"({', '.join(map(str, stmt.word))})")
+    if stmt.keep_shared:
+        arguments.append("keep_shared=true")
+    return f"{stmt.operation}({', '.join(arguments)})"
 
 
 def _emit_relation_decl(stmt: QiecRelationDecl, indent: int) -> str:
@@ -1699,22 +1741,9 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         return "\n".join(lines)
     if isinstance(stmt, QiecRelationDecl):
         return _emit_relation_decl(stmt, indent)
-    if isinstance(stmt, QiecRelationComposeDecl):
-        text = f"relation {stmt.name} = compose({stmt.left}, {stmt.right})"
-        return _with_docs(stmt.docs, indent, text)
-    if isinstance(stmt, QiecRelationTransformDecl):
-        arguments = [stmt.source]
-        if stmt.other is not None:
-            arguments.append(stmt.other)
-        if stmt.operation == "project":
-            arguments.append(f"({', '.join(map(str, stmt.positions))})")
-        else:
-            arguments.extend(map(str, stmt.positions))
-        if stmt.word is not None:
-            arguments.append(f"({', '.join(map(str, stmt.word))})")
-        if stmt.keep_shared:
-            arguments.append("keep_shared=true")
-        text = f"relation {stmt.name} = {stmt.operation}({', '.join(arguments)})"
+    if isinstance(stmt, QiecRelationComposeDecl | QiecRelationTransformDecl):
+        lifted = {item.name: item for item in stmt.nested}
+        text = f"relation {stmt.name} = {_emit_relation_recipe(stmt, lifted)}"
         return _with_docs(stmt.docs, indent, text)
     if isinstance(stmt, QiecStringGraphDecl):
         lines = _doc_lines(stmt.docs, indent)

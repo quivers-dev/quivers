@@ -297,9 +297,18 @@ def _entries(
                 pieces = cell.split()
                 for piece in pieces:
                     if piece not in tables[tape]:
+                        # a cell that spells symbols without spaces reads
+                        # with reading=text; say so when it would
+                        hint = (
+                            "; the cell spells a word of its symbols, which "
+                            "reading=text reads"
+                            if not isinstance(decode(cell, tables[tape]), int)
+                            else ""
+                        )
                         raise table.error(
                             f"row {number}, column {columns[tape]!r}: symbol "
                             f"{piece!r} is not in {declaration.tapes[tape].alphabet!r}"
+                            f"{hint}"
                         )
                 words.append(tuple(tables[tape][piece] for piece in pieces))
             else:

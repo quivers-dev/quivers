@@ -8172,7 +8172,7 @@
           "name": "left",
           "content": {
             "type": "SYMBOL",
-            "name": "identifier"
+            "name": "_relation_operand"
           }
         },
         {
@@ -8184,7 +8184,7 @@
           "name": "right",
           "content": {
             "type": "SYMBOL",
-            "name": "identifier"
+            "name": "_relation_operand"
           }
         },
         {
@@ -8194,6 +8194,134 @@
         {
           "type": "SYMBOL",
           "name": "_newline"
+        }
+      ]
+    },
+    "_relation_operand": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "identifier"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "invert"
+              },
+              {
+                "type": "STRING",
+                "value": "trim"
+              },
+              {
+                "type": "STRING",
+                "value": "closure"
+              },
+              {
+                "type": "STRING",
+                "value": "project"
+              },
+              {
+                "type": "STRING",
+                "value": "condition"
+              },
+              {
+                "type": "STRING",
+                "value": "auto_intersect"
+              },
+              {
+                "type": "STRING",
+                "value": "union"
+              },
+              {
+                "type": "STRING",
+                "value": "concatenate"
+              },
+              {
+                "type": "STRING",
+                "value": "intersect"
+              },
+              {
+                "type": "STRING",
+                "value": "join"
+              },
+              {
+                "type": "STRING",
+                "value": "compose"
+              }
+            ]
+          },
+          "named": true,
+          "value": "identifier"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "relation_unary_recipe"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "relation_projection_recipe"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "relation_conditioning_recipe"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "relation_auto_intersection_recipe"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "relation_binary_recipe"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "relation_join_recipe"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "relation_compose_recipe"
+        }
+      ]
+    },
+    "relation_compose_recipe": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "compose"
+        },
+        {
+          "type": "STRING",
+          "value": "("
+        },
+        {
+          "type": "FIELD",
+          "name": "left",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_relation_operand"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": ","
+        },
+        {
+          "type": "FIELD",
+          "name": "right",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_relation_operand"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": ")"
         }
       ]
     },
@@ -8291,7 +8419,7 @@
           "name": "source",
           "content": {
             "type": "SYMBOL",
-            "name": "identifier"
+            "name": "_relation_operand"
           }
         },
         {
@@ -8333,7 +8461,7 @@
           "name": "source",
           "content": {
             "type": "SYMBOL",
-            "name": "identifier"
+            "name": "_relation_operand"
           }
         },
         {
@@ -8366,7 +8494,7 @@
           "name": "source",
           "content": {
             "type": "SYMBOL",
-            "name": "identifier"
+            "name": "_relation_operand"
           }
         },
         {
@@ -8647,7 +8775,7 @@
           "name": "source",
           "content": {
             "type": "SYMBOL",
-            "name": "identifier"
+            "name": "_relation_operand"
           }
         },
         {
@@ -8700,7 +8828,7 @@
           "name": "source",
           "content": {
             "type": "SYMBOL",
-            "name": "identifier"
+            "name": "_relation_operand"
           }
         },
         {
@@ -8712,7 +8840,7 @@
           "name": "other",
           "content": {
             "type": "SYMBOL",
-            "name": "identifier"
+            "name": "_relation_operand"
           }
         },
         {
@@ -8754,7 +8882,7 @@
           "name": "source",
           "content": {
             "type": "SYMBOL",
-            "name": "identifier"
+            "name": "_relation_operand"
           }
         },
         {
@@ -8766,7 +8894,7 @@
           "name": "other",
           "content": {
             "type": "SYMBOL",
-            "name": "identifier"
+            "name": "_relation_operand"
           }
         },
         {

@@ -306,56 +306,26 @@ def _walk_qiec_statement(t: _Tree, vid: str):
     if kind == "relation_decl":
         return _walk_relation_decl(t, vid, docs, line, col)
     if kind == "relation_compose_decl":
+        name = _field_text(t, vid, "name")
+        nested: list[QiecRelationComposeDecl | QiecRelationTransformDecl] = []
+        left = _relation_operand(t, _required_field(t, vid, "left"), name, nested)
+        right = _relation_operand(t, _required_field(t, vid, "right"), name, nested)
         return QiecRelationComposeDecl(
-            name=_field_text(t, vid, "name"),
-            left=_field_text(t, vid, "left"),
-            right=_field_text(t, vid, "right"),
+            name=name,
+            left=left,
+            right=right,
+            nested=tuple(nested),
             docs=docs,
             line=line,
             col=col,
         )
     if kind == "relation_transform_decl":
-        recipe = _required_field(t, vid, "recipe")
-        name = {
-            "relation_projection_recipe": "project",
-            "relation_conditioning_recipe": "condition",
-            "relation_auto_intersection_recipe": "auto_intersect",
-            "relation_join_recipe": "join",
-        }.get(t.kind(recipe))
-        operation = _field_text(t, recipe, "operation") if name is None else name
-        word = t.field(recipe, "word")
-        other = t.field(recipe, "other")
-        keep = t.field(recipe, "keep_shared")
-        return QiecRelationTransformDecl(
-            name=_field_text(t, vid, "name"),
-            operation=cast(
-                Literal[
-                    "invert",
-                    "trim",
-                    "closure",
-                    "project",
-                    "condition",
-                    "auto_intersect",
-                    "union",
-                    "concatenate",
-                    "intersect",
-                    "join",
-                ],
-                operation,
-            ),
-            source=_field_text(t, recipe, "source"),
-            other=None if other is None else t.text(other),
-            positions=tuple(
-                int(t.text(item)) for item in t.fields(recipe, "positions")
-            ),
-            word=None
-            if word is None
-            else tuple(int(t.text(item)) for item in t.fields(word, "symbols")),
-            keep_shared=keep is not None and t.text(keep) == "true",
-            docs=docs,
-            line=line,
-            col=col,
+        name = _field_text(t, vid, "name")
+        nested = []
+        recipe = _relation_recipe(
+            t, _required_field(t, vid, "recipe"), name, nested, (line, col)
         )
+        return recipe.with_(name=name, nested=tuple(nested), docs=docs)
     if kind == "score_binding_decl":
         name = _field_text(t, vid, "name")
         result_type = _walk_type(t, _required_field(t, vid, "result"))
@@ -2237,6 +2207,117 @@ def _destructures(t: _Tree, vid: str) -> bool:
     """
     binder = t.field(vid, "binder")
     return binder is not None and t.kind(binder) != "qiec_local_binding"
+
+
+type _RecipeOperation = Literal[
+    "invert",
+    "trim",
+    "closure",
+    "project",
+    "condition",
+    "auto_intersect",
+    "union",
+    "concatenate",
+    "intersect",
+    "join",
+]
+
+_RECIPE_OPERATIONS = {
+    "relation_projection_recipe": "project",
+    "relation_conditioning_recipe": "condition",
+    "relation_auto_intersection_recipe": "auto_intersect",
+    "relation_join_recipe": "join",
+}
+
+
+def _relation_recipe(
+    t: _Tree,
+    recipe: str,
+    owner: str,
+    nested: list[QiecRelationComposeDecl | QiecRelationTransformDecl],
+    position: tuple[int, int],
+) -> QiecRelationComposeDecl | QiecRelationTransformDecl:
+    """Walk one recipe, lifting the recipes among its operands.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    recipe : str
+        The recipe node.
+    owner : str
+        The declared relation the recipe belongs to, which names the
+        lifted recipes ``owner/k``.
+    nested : list
+        Receives each lifted recipe, operands before the recipes that use
+        them.
+    position : tuple[int, int]
+        The line and column the walked declaration records.
+
+    Returns
+    -------
+    QiecRelationComposeDecl | QiecRelationTransformDecl
+        The recipe as a declaration named ``owner``, its operands names.
+    """
+    line, col = position
+    if t.kind(recipe) == "relation_compose_recipe":
+        left = _relation_operand(t, _required_field(t, recipe, "left"), owner, nested)
+        right = _relation_operand(t, _required_field(t, recipe, "right"), owner, nested)
+        return QiecRelationComposeDecl(
+            name=owner, left=left, right=right, line=line, col=col
+        )
+    name = _RECIPE_OPERATIONS.get(t.kind(recipe))
+    operation = _field_text(t, recipe, "operation") if name is None else name
+    word = t.field(recipe, "word")
+    other = t.field(recipe, "other")
+    keep = t.field(recipe, "keep_shared")
+    source = _relation_operand(t, _required_field(t, recipe, "source"), owner, nested)
+    return QiecRelationTransformDecl(
+        name=owner,
+        operation=cast(_RecipeOperation, operation),
+        source=source,
+        other=None if other is None else _relation_operand(t, other, owner, nested),
+        positions=tuple(int(t.text(item)) for item in t.fields(recipe, "positions")),
+        word=None
+        if word is None
+        else tuple(int(t.text(item)) for item in t.fields(word, "symbols")),
+        keep_shared=keep is not None and t.text(keep) == "true",
+        line=line,
+        col=col,
+    )
+
+
+def _relation_operand(
+    t: _Tree,
+    operand: str,
+    owner: str,
+    nested: list[QiecRelationComposeDecl | QiecRelationTransformDecl],
+) -> str:
+    """The name of a recipe operand, lifting a nested recipe.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    operand : str
+        The operand node: an identifier or a recipe.
+    owner : str
+        The declared relation, which names the lifted recipes.
+    nested : list
+        Receives the lifted recipes.
+
+    Returns
+    -------
+    str
+        The identifier's text, or ``owner/k`` for the ``k``-th lifted
+        recipe.
+    """
+    if t.kind(operand) == "identifier":
+        return t.text(operand)
+    lifted = _relation_recipe(t, operand, owner, nested, t.line_col(operand))
+    name = f"{owner}/{len(nested) + 1}"
+    nested.append(lifted.with_(name=name))
+    return name
 
 
 __all__ = []

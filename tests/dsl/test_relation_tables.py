@@ -225,6 +225,12 @@ def test_a_table_backed_relation_composes_with_closure(tmp_path):
             "row 2, column 'piece': symbol 'x' is not in 'Phones'",
         ),
         (
+            "piece\tp\npa\t0.5\n",
+            "entries [words=(piece), weight=p]",
+            "row 2, column 'piece': symbol 'pa' is not in 'Phones'; the cell "
+            "spells a word of its symbols, which reading=text reads",
+        ),
+        (
             "piece\tp\np a\t0.5\np a\t0.25\n",
             "entries [words=(piece), weight=p]",
             "row 3 repeats the entry of row 2",
@@ -287,6 +293,9 @@ def test_a_table_that_does_not_read_is_refused_with_its_row(
             f"    {clause}\n"
         ).qiec
     assert message in str(error.value)
+    if "'x'" in message:
+        # a cell that does not spell a word of the alphabet gets no hint
+        assert "reading=text" not in str(error.value)
     if "row" in message or "column" in message:
         assert "t.tsv" in str(error.value)
 

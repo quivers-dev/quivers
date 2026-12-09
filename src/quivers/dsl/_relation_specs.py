@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 from typing import Literal, cast
@@ -49,6 +49,44 @@ type AuthoredRelationSpec = (
 type _Declaration = (
     QiecRelationDecl | QiecRelationComposeDecl | QiecRelationTransformDecl
 )
+
+
+def _with_lifted(statements: Iterable[object]) -> Iterator[object]:
+    # the recipes a declaration lifts from its operands come before it, so
+    # each name is declared before it is read
+    for statement in statements:
+        if isinstance(statement, QiecRelationComposeDecl | QiecRelationTransformDecl):
+            yield from statement.nested
+        yield statement
+
+
+def relation_declarations(
+    statements: Iterable[object], *, lifted: bool = True
+) -> dict[str, _Declaration]:
+    """The relation declarations of a module by name.
+
+    Parameters
+    ----------
+    statements : Iterable[object]
+        The module's statements.
+    lifted : bool
+        Whether to include the recipes lifted from nested operands
+        (``R/k``), which only their declaration reaches.
+
+    Returns
+    -------
+    dict[str, _Declaration]
+        Every primitive, composition, and transformation, in source order
+        with each declaration's lifted recipes before it.
+    """
+    return {
+        statement.name: statement
+        for statement in (_with_lifted(statements) if lifted else statements)
+        if isinstance(
+            statement,
+            QiecRelationDecl | QiecRelationComposeDecl | QiecRelationTransformDecl,
+        )
+    }
 
 
 def _alphabet(
@@ -314,10 +352,13 @@ def authored_relation_specs(
         )
 
     declarations: dict[str, _Declaration] = {}
+    lifted = set(relation_declarations(syntax.statements)) - set(
+        relation_declarations(syntax.statements, lifted=False)
+    )
     primitive: dict[str, RationalRelationSpec] = {}
     symbols = symbol_alphabets(syntax)
     layouts: dict[str, tuple[str, WeightField]] = {}
-    for declaration in syntax.statements:
+    for declaration in _with_lifted(syntax.statements):
         if isinstance(
             declaration,
             QiecRelationDecl | QiecRelationComposeDecl | QiecRelationTransformDecl,
@@ -397,7 +438,12 @@ def authored_relation_specs(
                 result[name] = _transform_spec(declaration, source, other)
         except (TypeError, ValueError, dx.ValidationError) as error:
             raise diagnostic(declaration, str(error)) from error
-    return {name: result[name] for name in declarations}
+    # a recipe lifted from an operand is reached only through its owner
+    return {
+        name: result[name]
+        for name, declaration in declarations.items()
+        if declaration.name not in lifted
+    }
 
 
 @dataclass(frozen=True)
@@ -475,16 +521,10 @@ def text_relations(
     """
     from quivers.qiec._text_relation import relation_layout
 
-    declarations = {
-        statement.name: statement
-        for statement in syntax.statements
-        if isinstance(
-            statement,
-            QiecRelationDecl | QiecRelationComposeDecl | QiecRelationTransformDecl,
-        )
-    }
+    declarations = relation_declarations(syntax.statements, lifted=False)
     if not declarations:
         return {}
+    reachable = relation_declarations(syntax.statements)
     symbols = symbol_alphabets(syntax)
     expansions: dict[str, ExpandedRelation] = {}
     specs = authored_relation_specs(
@@ -497,7 +537,7 @@ def text_relations(
         if all(alphabet is not None for alphabet in alphabets):
             fields: dict[str, WeightField] = {}
             slots: dict[str, WeightSlot] = {}
-            for primitive in _reached(name, declarations):
+            for primitive in _reached(name, reachable):
                 fields.update(expansions[primitive].fields)
                 slots.update(expansions[primitive].slots)
             result[name] = TextRelation(
