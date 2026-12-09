@@ -13,6 +13,7 @@ from quivers.qiec.numbers import static_shape
 from quivers.qiec.terms import (
     Comprehension,
     Gather,
+    LetValue,
     Local,
     PrimitiveApplication,
     Reduction,
@@ -51,7 +52,7 @@ type _Operand = tuple[Local, tuple[int, ...]]
 def _operands(
     term: Reduction | Comprehension,
 ) -> tuple[_Operand, _Operand] | None:
-    """Recognize exactly the checked row, shared, and optional column axes.
+    """Recognize the checked batch, row, shared, and optional column axes.
 
     Matching the full type extents prevents a contraction over a prefix,
     diagonal, or different axis from becoming a full matrix product.
@@ -67,9 +68,17 @@ def _operands(
         The two source variables and their required shapes if the term matches.
     """
     axes: list[Comprehension] = []
+    aliases: dict[Local, tuple[Local, tuple[Local, ...]]] = {}
     body: Value = term
-    while isinstance(body, Comprehension):
-        axes.append(body)
+    while isinstance(body, Comprehension | LetValue):
+        if isinstance(body, Comprehension):
+            axes.append(body)
+        else:
+            for binding in body.bindings:
+                operand = _indexed_local(binding.value)
+                if operand is None or binding.binder in aliases:
+                    return None
+                aliases[binding.binder] = operand
         body = body.body
     if (
         not isinstance(body, Reduction)
@@ -92,6 +101,16 @@ def _operands(
         return None
     left_local, left_indices = left
     right_local, right_indices = right
+    # Only elide bindings that are checked by the two full-axis operand
+    # matches below. Unused bindings may still raise an evaluation error.
+    if not aliases.keys() <= {left_local, right_local}:
+        return None
+    left_local, left_prefix = aliases.get(left_local, (left_local, ()))
+    right_local, right_prefix = aliases.get(right_local, (right_local, ()))
+    if left_local in aliases or right_local in aliases:
+        return None
+    left_indices = (*left_prefix, *left_indices)
+    right_indices = (*right_prefix, *right_indices)
     left_type = tensor_shape(left_local.type)
     right_type = tensor_shape(right_local.type)
     if (
@@ -100,19 +119,25 @@ def _operands(
         or not left_type[1]
         or right_type is None
         or right_type[0] != REAL
-        or len(right_type[1]) not in (1, 2)
+        or not right_type[1]
     ):
         return None
     left_extents = left_type[1]
     right_extents = right_type[1]
+    batch = max(0, len(right_extents) - 2)
+    if batch and (
+        len(left_extents) != batch + 2 or left_extents[:batch] != right_extents[:batch]
+    ):
+        return None
     lead = len(left_extents) - 1
     binders = tuple(axis.binder for axis in axes)
     if (
-        tuple(axis.extent for axis in axes) != (*left_extents[:-1], *right_extents[1:])
+        tuple(axis.extent for axis in axes)
+        != (*left_extents[:-1], *right_extents[batch + 1 :])
         or shared.extent != left_extents[-1]
-        or shared.extent != right_extents[0]
+        or shared.extent != right_extents[batch]
         or left_indices != (*binders[:lead], shared.binder)
-        or right_indices != (shared.binder, *binders[lead:])
+        or right_indices != (*binders[:batch], shared.binder, *binders[lead:])
     ):
         return None
 

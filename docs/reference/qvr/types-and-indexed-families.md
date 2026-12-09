@@ -482,6 +482,11 @@ run's dtype and device, and gradients pass through both operands. Fused
 floating-point arithmetic can round differently from scalar sums of products.
 Exact rational evaluation and empty contractions use the scalar rules.
 
+For matrices stored in equally shaped batches, write
+`for i : Fin N. matmul(a[i], b[i])` to multiply the matrix pairs. The Torch
+evaluator can perform the checked comprehension as one batched product
+when it covers the full batch axes of both bound tensors.
+
 `traverse` is computation syntax, not a pure value. The collection forms and their restrictions
 are specified in [Finite collection expressions](collection-expressions.qvr.md), and every primitive is
 listed in the
