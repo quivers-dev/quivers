@@ -31,7 +31,12 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 
 from quivers.core.relations.engine import _faults
-from quivers.core.relations.engine.evaluate import LOG, kleene_star, safe_logsumexp
+from quivers.core.relations.engine.evaluate import (
+    LOG,
+    kleene_star,
+    safe_logsumexp,
+    scatter_logsumexp,
+)
 from quivers.core.relations.engine.interchange import EPSILON_LABEL, MachineArrays
 from quivers.core.relations.queries import (
     ProductiveEpsilonCycleError,
@@ -156,8 +161,6 @@ class LatticeMachine:
             ``E*`` of shape ``(Q, Q)``, then one table per consuming
             pattern of shape ``(symbols..., Q, Q)``.
         """
-        from quivers.core.relations.engine.evaluate import scatter_logsumexp
-
         size = self.leaf.num_states
         slots = torch.as_tensor(self.arc_slot.copy())
         result = []
@@ -182,8 +185,10 @@ class LatticeMachine:
     def final(self, log_slots: torch.Tensor) -> torch.Tensor:
         """The log final weight of each machine state."""
         slots = torch.as_tensor(self.final_slot.copy())
-        values = log_slots.index_select(0, slots.clamp_min(0))
-        return torch.where(slots >= 0, values, torch.full_like(values, -inf))
+        # a non-final state reads an appended zero, so a machine with no
+        # slot at all (no final state) needs no slot to read
+        padded = torch.cat((log_slots, log_slots.new_full((1,), -inf)))
+        return padded.index_select(0, torch.where(slots >= 0, slots, len(log_slots)))
 
 
 def _apply(vectors: torch.Tensor, matrices: torch.Tensor) -> torch.Tensor:

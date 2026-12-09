@@ -169,6 +169,25 @@ class LeafTables:
         for name in ("arc_origin", "arc_slot", "final_slot"):
             object.__setattr__(self, name, _frozen(getattr(self, name), np.int64))
 
+    def global_slots(self, mapping: IntArray) -> tuple[IntArray, IntArray]:
+        """The global slot of each arc and each state's final weight.
+
+        Parameters
+        ----------
+        mapping : numpy.ndarray
+            The global slot of each of the leaf's slots.
+
+        Returns
+        -------
+        tuple of numpy.ndarray
+            One global slot per arc, and one per state, ``-1`` for a state
+            that is not final.
+        """
+        finals = np.full(len(self.final_slot), -1, dtype=np.int64)
+        final = self.final_slot >= 0
+        finals[final] = mapping[self.final_slot[final]]
+        return np.asarray(mapping[self.arc_slot], dtype=np.int64), finals
+
 
 def leaf_arrays(topology: RelationTopology) -> tuple[MachineArrays, LeafTables]:
     """Encode a relation topology as a structural leaf and its side tables.

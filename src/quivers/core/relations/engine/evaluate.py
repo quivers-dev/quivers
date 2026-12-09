@@ -914,11 +914,11 @@ def _source_slots(
     slot = np.empty(len(indices), dtype=np.int64)
     for occurrence, (table, mapping) in enumerate(tables):
         mine = leaf == occurrence
-        local = np.where(
-            kinds[mine] == 0,
-            table.arc_slot[np.where(kinds[mine] == 0, indices[mine], 0)],
-            table.final_slot[np.where(kinds[mine] == 1, indices[mine], 0)],
-        )
+        arcs = kinds[mine] == 0
+        sources = indices[mine]
+        local = np.empty(len(sources), dtype=np.int64)
+        local[arcs] = table.arc_slot[sources[arcs]]
+        local[~arcs] = table.final_slot[sources[~arcs]]
         slot[mine] = mapping[local]
     width = int(np.bincount(row, minlength=rows).max(initial=1)) if rows else 1
     position = np.arange(len(row)) - np.searchsorted(row, row)
