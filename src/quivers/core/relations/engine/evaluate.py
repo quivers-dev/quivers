@@ -337,6 +337,104 @@ def iterative_star_apply(
     return solved
 
 
+class _SparseStar(torch.autograd.Function):
+    """``x = b + x C`` over a sparse ``C``, by iteration, with an adjoint backward."""
+
+    @staticmethod
+    def forward(ctx, entry, weights, sources, targets, tolerance, iterations):  # type: ignore[override]
+        solution = _sparse_iterate(
+            entry, weights, sources, targets, tolerance, iterations
+        )
+        ctx.save_for_backward(solution, weights, sources, targets)
+        ctx.settings = (tolerance, iterations)
+        return solution
+
+    @staticmethod
+    def backward(ctx, grad):  # type: ignore[override]
+        solution, weights, sources, targets = ctx.saved_tensors
+        tolerance, iterations = ctx.settings
+        # the adjoint of x = b + x C is y = g + y C^T
+        adjoint = _sparse_iterate(
+            grad, weights, targets, sources, tolerance, iterations
+        )
+        return (
+            adjoint,
+            solution.index_select(0, sources) * adjoint.index_select(0, targets),
+            None,
+            None,
+            None,
+            None,
+        )
+
+
+def _sparse_iterate(
+    entry: torch.Tensor,
+    weights: torch.Tensor,
+    sources: torch.Tensor,
+    targets: torch.Tensor,
+    tolerance: float,
+    iterations: int,
+) -> torch.Tensor:
+    solution = entry
+    for _ in range(iterations):
+        following = entry.index_add(
+            0, targets, solution.index_select(0, sources) * weights
+        )
+        change = float((following - solution).abs().amax())
+        solution = following
+        if change <= tolerance * float(solution.abs().amax().clamp_min(_TINY)):
+            return solution
+    raise DivergentClosureError(
+        f"the iterative closure did not reach its tolerance {tolerance} within "
+        f"{iterations} iterations; the spectral radius may be at least one"
+    )
+
+
+def sparse_star_apply(
+    entry: torch.Tensor,
+    weights: torch.Tensor,
+    sources: torch.Tensor,
+    targets: torch.Tensor,
+    semiring: Semiring,
+    tolerance: float,
+    iterations: int,
+) -> torch.Tensor:
+    """Apply the star of a sparse matrix to a vector, by iteration.
+
+    The derivative is one adjoint solve of the transposed system.
+
+    Parameters
+    ----------
+    entry : torch.Tensor
+        The vector ``b``, one entry per state.
+    weights, sources, targets : torch.Tensor
+        The internal arcs: weight, local source, and local target.
+    semiring : Semiring
+        The semiring of `entry` and `weights`.
+    tolerance : float
+        The relative change at which the iteration stops.
+    iterations : int
+        The most iterations.
+
+    Returns
+    -------
+    torch.Tensor
+        ``b C*``.
+    """
+    if semiring.name == "log":
+        peak = entry.detach().amax()
+        peak = torch.where(torch.isfinite(peak), peak, torch.zeros_like(peak))
+        solved = _SparseStar.apply(
+            (entry - peak).exp(), weights.exp(), sources, targets, tolerance, iterations
+        )
+        return torch.where(
+            solved > 0,
+            solved.clamp_min(_TINY).log() + peak,
+            torch.full_like(solved, -inf),
+        )
+    return _SparseStar.apply(entry, weights, sources, targets, tolerance, iterations)
+
+
 @dataclass(frozen=True, slots=True)
 class ClosureOptions:
     """How a cyclic component is closed; each choice is compared by the tests.
@@ -354,6 +452,9 @@ class ClosureOptions:
         The iteration limit of the iterative solve.
     implicit : bool
         Whether the iterative solve is differentiated by an adjoint solve.
+    exact_order : int
+        The largest component closed by the dense solver; a larger one is
+        solved sparsely by iteration with an adjoint derivative.
     """
 
     solver: str = "exact"
@@ -361,6 +462,7 @@ class ClosureOptions:
     tolerance: float = 1e-13
     iterations: int = 100_000
     implicit: bool = True
+    exact_order: int = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -368,6 +470,32 @@ class _Level:
     acyclic: torch.Tensor
     incoming: torch.Tensor
     cyclic: tuple[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor], ...]
+
+
+def _longest_levels(count: int, sources: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """The longest-path level of each node of a directed acyclic graph, by layers."""
+    level = np.zeros(count, dtype=np.int64)
+    if not len(sources):
+        return level
+    pairs = np.unique(np.stack((sources, targets)), axis=1)
+    indegree = np.bincount(pairs[1], minlength=count)
+    order = np.argsort(pairs[0], kind="stable")
+    ps, pt = pairs[0][order], pairs[1][order]
+    starts = np.searchsorted(ps, np.arange(count + 1))
+    frontier = np.flatnonzero(indegree == 0)
+    depth = 0
+    while len(frontier):
+        level[frontier] = depth
+        lengths = starts[frontier + 1] - starts[frontier]
+        flat = np.repeat(
+            starts[frontier] - np.concatenate(([0], np.cumsum(lengths)[:-1])), lengths
+        ) + np.arange(int(lengths.sum()))
+        following = pt[flat]
+        np.subtract.at(indegree, following, 1)
+        candidates = np.unique(following)
+        frontier = candidates[indegree[candidates] == 0]
+        depth += 1
+    return level
 
 
 class PlanEvaluator:
@@ -438,61 +566,91 @@ class PlanEvaluator:
         count = len(cyclic)
         cs, ct = components[sources], components[targets]
         cross = cs != ct
-        level = np.zeros(count, dtype=np.int64)
-        # components are numbered topologically, so one pass in order of
-        # the source component fixes every level
-        order = np.argsort(cs[cross], kind="stable")
-        for source, target in zip(cs[cross][order], ct[cross][order], strict=True):
-            if level[target] < level[source] + 1:
-                level[target] = level[source] + 1
+        level = _longest_levels(count, cs[cross], ct[cross])
         state_level = level[components]
         arc_level = state_level[targets]
-        levels = []
+        depth = int(level.max()) + 1 if count else 0
         by_level = np.argsort(state_level, kind="stable")
-        bounds = np.searchsorted(state_level[by_level], np.arange(level.max() + 2))
+        bounds = np.searchsorted(state_level[by_level], np.arange(depth + 1))
         arcs_by_level = np.argsort(arc_level, kind="stable")
-        arc_bounds = np.searchsorted(
-            arc_level[arcs_by_level], np.arange(level.max() + 2)
-        )
-        for index in range(int(level.max()) + 1):
+        arc_bounds = np.searchsorted(arc_level[arcs_by_level], np.arange(depth + 1))
+        state_cyclic = cyclic[components]
+        levels = []
+        for index in range(depth):
             states = by_level[bounds[index] : bounds[index + 1]]
             arcs = arcs_by_level[arc_bounds[index] : arc_bounds[index + 1]]
-            inner = cross[arcs] == 0
-            acyclic = states[~cyclic[components[states]]]
-            groups = []
-            members_of: dict[int, np.ndarray] = {}
-            for state in states[cyclic[components[states]]]:
-                members_of.setdefault(int(components[state]), []).append(state)  # type: ignore[arg-type]
-            by_size: dict[int, list[np.ndarray]] = {}
-            for members in members_of.values():
-                by_size.setdefault(len(members), []).append(np.array(members))
-            for size, blocks in by_size.items():
-                stacked = np.stack(blocks)
-                local = np.full(self.size, -1, dtype=np.int64)
-                batch = np.full(self.size, -1, dtype=np.int64)
-                local[stacked.reshape(-1)] = np.tile(np.arange(size), len(blocks))
-                batch[stacked.reshape(-1)] = np.repeat(np.arange(len(blocks)), size)
-                internal = arcs[inner & (batch[sources[arcs]] >= 0)]
-                groups.append(
-                    (
-                        torch.as_tensor(stacked),
-                        torch.as_tensor(internal),
-                        torch.as_tensor(
-                            batch[sources[internal]] * size * size
-                            + local[sources[internal]] * size
-                            + local[targets[internal]]
-                        ),
-                        torch.as_tensor(size),
-                    )
-                )
+            inner = ~cross[arcs]
+            acyclic = states[~state_cyclic[states]]
+            members = states[state_cyclic[states]]
+            groups = self._groups(members, components, arcs[inner], sources, targets)
             levels.append(
                 _Level(
-                    acyclic=torch.as_tensor(acyclic),
-                    incoming=torch.as_tensor(arcs[~inner]),
+                    acyclic=torch.as_tensor(acyclic.copy()),
+                    incoming=torch.as_tensor(arcs[~inner].copy()),
                     cyclic=tuple(groups),
                 )
             )
         return tuple(levels)
+
+    def _groups(
+        self,
+        members: np.ndarray,
+        components: np.ndarray,
+        internal: np.ndarray,
+        sources: np.ndarray,
+        targets: np.ndarray,
+    ) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]]:
+        """Group a level's cyclic components by order, for batched closure."""
+        if not len(members):
+            return []
+        order = np.argsort(components[members], kind="stable")
+        members = members[order]
+        labels, first, sizes = np.unique(
+            components[members], return_index=True, return_counts=True
+        )
+        local = np.full(self.size, -1, dtype=np.int64)
+        local[members] = np.arange(len(members)) - np.repeat(first, sizes)
+        block_of = np.full(self.size, -1, dtype=np.int64)
+        groups = []
+        for size in np.unique(sizes):
+            chosen = np.flatnonzero(sizes == size)
+            stacked = first[chosen][:, None] + np.arange(size)[None, :]
+            stacked = members[stacked]
+            block_of[stacked.reshape(-1)] = np.repeat(np.arange(len(chosen)), size)
+            mine = internal[block_of[sources[internal]] >= 0]
+            batch = block_of[sources[mine]]
+            if size > self.options.exact_order and self.options.per_component:
+                order_arcs = np.argsort(batch, kind="stable")
+                mine, batch = mine[order_arcs], batch[order_arcs]
+                edges = np.searchsorted(batch, np.arange(len(chosen) + 1))
+                for block in range(len(chosen)):
+                    arcs = mine[edges[block] : edges[block + 1]]
+                    groups.append(
+                        (
+                            torch.as_tensor(stacked[block][None, :].copy()),
+                            torch.as_tensor(arcs.copy()),
+                            torch.as_tensor(
+                                np.stack((local[sources[arcs]], local[targets[arcs]]))
+                            ),
+                            torch.as_tensor(-int(size)),
+                        )
+                    )
+            else:
+                groups.append(
+                    (
+                        torch.as_tensor(stacked.copy()),
+                        torch.as_tensor(mine.copy()),
+                        torch.as_tensor(
+                            batch * size * size
+                            + local[sources[mine]] * size
+                            + local[targets[mine]]
+                        ),
+                        torch.as_tensor(int(size)),
+                    )
+                )
+            block_of[stacked.reshape(-1)] = -1
+        del labels
+        return groups
 
     def arc_weights(
         self, slots: torch.Tensor, marks: torch.Tensor | None, semiring: Semiring
@@ -561,6 +719,20 @@ class PlanEvaluator:
             updated = level.acyclic
             values = entry.index_select(0, updated)
             for members, internal, cells, size in level.cyclic:
+                if int(size) < 0:
+                    block = entry.index_select(0, members.reshape(-1))
+                    closed = sparse_star_apply(
+                        block,
+                        weights.index_select(0, internal),
+                        cells[0],
+                        cells[1],
+                        semiring,
+                        self.options.tolerance,
+                        self.options.iterations,
+                    )
+                    updated = torch.cat((updated, members.reshape(-1)))
+                    values = torch.cat((values, closed))
+                    continue
                 count, order = members.shape[0], int(size)
                 matrix = semiring.scatter(
                     weights.index_select(0, internal), cells, count * order * order
@@ -646,6 +818,7 @@ __all__ = [
     "dense_star_apply",
     "iterative_star_apply",
     "kleene_star",
+    "sparse_star_apply",
     "safe_logsumexp",
     "scatter_logsumexp",
 ]

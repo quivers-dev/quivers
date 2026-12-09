@@ -48,6 +48,7 @@ SOLVERS = (
     ClosureOptions(solver="iterative", tolerance=1e-14),
     ClosureOptions(solver="iterative", tolerance=1e-14, implicit=False),
     ClosureOptions(per_component=False),
+    ClosureOptions(exact_order=1, tolerance=1e-14),
 )
 
 
@@ -67,7 +68,8 @@ def test_plan_and_wavefront_path_sums_match_the_dense_oracle(seed):
         (machine.leaf,), Leaf(0), generated.observed, Limits(None, None)
     )
     for options in SOLVERS:
-        tolerance = 1e-8 if options.solver == "iterative" else RELATIVE
+        iterative = options.solver == "iterative" or options.exact_order == 1
+        tolerance = 1e-8 if iterative else RELATIVE
         evaluator = PlanEvaluator(plan, machine.tables, None, options)
         log_total = evaluator.forward(machine.log_slots, LOG)
         real_total = evaluator.forward(machine.log_slots.exp(), REAL)
@@ -224,6 +226,12 @@ def test_plan_and_wavefront_derivatives_pass_gradcheck(seed):
     evaluator = PlanEvaluator(plan, machine.tables, None)
     theta = machine.log_slots.clone().requires_grad_(True)
     assert torch.autograd.gradcheck(lambda t: evaluator.forward(t, LOG), (theta,))
+    sparse = PlanEvaluator(
+        plan, machine.tables, None, ClosureOptions(exact_order=1, tolerance=1e-15)
+    )
+    assert torch.autograd.gradcheck(
+        lambda t: sparse.forward(t, LOG), (theta,), atol=1e-6
+    )
     lattice = machine.lattice(generated.observed)
     if lattice is not None:
         words = tuple(word for word in generated.observed if word is not None)
