@@ -225,3 +225,54 @@ def test_qvr_transpile_names_the_capability(tmp_path, capsys):
     assert "requires the `symbolic-traverse` QIEC capability" in (
         captured.out + captured.err
     )
+
+
+_BODY_TRAVERSAL = """object Row : FinSet ROWS
+object Out : Real 1
+
+define double(x : Real) : Real !{} =
+    return x + x
+
+export program fit(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    let d <- traverse(x, v -> double(v))
+    let mu = b * d
+    observe y : Row <- Normal(loc=mu, scale=1.0)
+    return b
+"""
+
+
+def _rows(count: int) -> dict[str, torch.Tensor]:
+    x = torch.linspace(0.0, 1.0, count, dtype=torch.float64)
+    return {"x": x, "y": 2.0 * x + 0.1}
+
+
+def test_binding_data_specializes_the_checked_program_without_unrolling():
+    # a traversal written in the program body over an open object stays
+    # one loop when data fix the object's size: the checked module is
+    # specialized by substitution, not elaborated again at the size
+    source = _BODY_TRAVERSAL.replace("ROWS", "_")
+    sizes = {}
+    for count in (10, 300):
+        module = loads(source, data=_rows(count)).qiec
+        fit = _computation(module, "fit")
+        assert _nodes(fit.body, Traverse) == 1
+        assert fit.telescope == ()
+        sizes[count] = len(dumps(module))
+    assert abs(sizes[300] - sizes[10]) < 200
+    # the literal size elaborates the traversal item by item
+    literal = loads(_BODY_TRAVERSAL.replace("ROWS", "10")).qiec
+    assert _nodes(_computation(literal, "fit").body, Traverse) == 0
+
+
+def test_a_fit_of_an_open_program_answers_as_its_literal_form():
+    from quivers.modeling import Model, VariationalMethod
+
+    draws = []
+    for rows in ("_", "10"):
+        fitted = Model(_BODY_TRAVERSAL.replace("ROWS", rows)).fit(
+            _rows(10), method=VariationalMethod(num_steps=10, seed=3)
+        )
+        torch.manual_seed(0)
+        draws.append(dict(fitted.draws(num_samples=4))["b"])
+    assert torch.equal(draws[0], draws[1])
