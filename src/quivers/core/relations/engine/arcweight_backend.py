@@ -29,6 +29,10 @@ from quivers.core.relations.engine.reference import _reached, components_in_orde
 from quivers.core.relations.queries import RelationLimitError
 
 
+_UNBOUNDED = 1 << 62
+"""The budget passed to ArcWeight for a limit Quivers leaves unbounded."""
+
+
 def arcweight_module() -> ModuleType | None:
     """The `arcweight` module when it is installed, else None.
 
@@ -305,8 +309,12 @@ class ArcWeightBackend:
                 inputs,
                 translated,
                 observation=words,
-                max_states=limits.max_states,
-                max_work=limits.max_work,
+                # ArcWeight reads a budget of None as its default budget;
+                # Quivers' None is unbounded, so it is passed as the widest
+                max_states=_UNBOUNDED
+                if limits.max_states is None
+                else limits.max_states,
+                max_work=_UNBOUNDED if limits.max_work is None else limits.max_work,
                 filter=options.filter if options.filter != "none" else "sequence",
             )
         except aw.WorkBudgetExceededError as error:
