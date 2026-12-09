@@ -1487,7 +1487,7 @@ class _Query:
         """
         return _build_record(self._live(counts, 0), encoded)
 
-    def _live(self, counts: torch.Tensor, axis: int) -> dict[str, torch.Tensor]:
+    def _live(self, counts: torch.Tensor, axis: int) -> dict[str, object]:
         """Each live field's counts, from counts over every slot.
 
         Parameters
