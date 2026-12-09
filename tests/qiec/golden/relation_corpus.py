@@ -439,6 +439,259 @@ define pruned_belief : {report} !{{}} =
     return _flat(run_named(module, "pruned_belief", runtime=runtime).value)
 
 
+def _cyclic_feature_moments(log_weights):
+    def case() -> list[float]:
+        from quivers.qiec import FixedCyclicRelationFeatureMomentRequest, run_program
+        from tests.qiec.test_cyclic_relation_feature_moments import _bind, _module
+
+        base, _, _, weights = _bind(log_weights)
+        request = FixedCyclicRelationFeatureMomentRequest(
+            request=base, max_closure_size=3
+        )
+        provider = FixedRelationRuntimeProvider(
+            request, weights, handler_name=request.handler_name
+        )
+        return _flat(
+            run_program(
+                _module(request), "features", data={}, sites={}, providers=(provider,)
+            ).value
+        )
+
+    return case
+
+
+def _composed_feature_moments(length, algebra):
+    def case() -> list[float]:
+        from quivers.qiec import run_program
+        from tests.qiec.test_composed_relation_feature_moments import _fixture
+        from tests.qiec.test_relation_feature_moments import _module
+
+        request, weights = _fixture(length, algebra)
+        provider = FixedRelationRuntimeProvider(
+            request, weights, handler_name=request.handler_name
+        )
+        return _flat(
+            run_program(
+                _module(request, extent=6),
+                "features",
+                data={},
+                sites={},
+                providers=(provider,),
+            ).value
+        )
+
+    return case
+
+
+def _cyclic_path_law(algebra):
+    def case() -> list[float]:
+        from tests.qiec.test_cyclic_relation_path_law import _fixture, _score
+        from tests.qiec.test_relation_path_law import _module
+
+        request, parameters = _fixture(algebra)
+        law = request.bind(parameters, generator=torch.Generator().manual_seed(11))
+        module = _module()
+        capacity = request.request.trace_capacity
+        return _flat(
+            [
+                _score(module, law, arcs, capacity)
+                for arcs in ((), (0,), (1,), (0, 1, 0), (1, 1, 1, 1))
+            ]
+        )
+
+    return case
+
+
+def _minimized() -> list[float]:
+    from quivers.qiec import FixedMinimizedRelationRequest
+    from tests.qiec.test_minimized_relation_runtime import _fixture, _run
+
+    module, observation, parameters = _fixture()
+    request = FixedMinimizedRelationRequest(
+        observation=observation, max_minimization_states=3, max_minimization_work=32
+    )
+    return _flat(
+        _run(
+            module,
+            "observe",
+            FixedRelationRuntimeProvider.for_score("observe", request, parameters),
+        )
+    )
+
+
+def _certificate(kind):
+    def case() -> list[float]:
+        from quivers.qiec import (
+            FixedCyclicLogProbPathCertificateRuntimeProvider,
+            FixedLogProbPathCertificateRuntimeProvider,
+            FixedMarkovPathCertificateRuntimeProvider,
+        )
+
+        if kind == "markov":
+            from tests.qiec import test_markov_path_certificate as fixture
+
+            provider_type = FixedMarkovPathCertificateRuntimeProvider
+            request, parameters, _ = fixture._fixture()
+            module = fixture._module(request)
+        elif kind == "logprob":
+            from tests.qiec import test_logprob_path_certificate as fixture
+
+            provider_type = FixedLogProbPathCertificateRuntimeProvider
+            request, parameters, _ = fixture._fixture()
+            module = fixture._module(request)
+        else:
+            from tests.qiec import test_cyclic_logprob_path_certificate as fixture
+
+            provider_type = FixedCyclicLogProbPathCertificateRuntimeProvider
+            request, parameters, _ = fixture._fixture()
+            module = fixture._module(request, fixture._SOURCE)
+        provider = provider_type(request, parameters)
+        return _flat(fixture._run(module, provider).value)
+
+    return case
+
+
+def _centered(mode):
+    def case() -> list[float]:
+        from quivers.qiec import CenteredStringLogProbRuntimeProvider
+        from tests.qiec.test_centered_string_runtime import _fixture, _native, _run
+
+        request, parameters, _ = _fixture(mode)
+        provider = CenteredStringLogProbRuntimeProvider(request, parameters)
+        return _flat(_run(_native(request), provider).value)
+
+    return case
+
+
+def _centered_certificate() -> list[float]:
+    from quivers.qiec import CenteredStringLogProbCertificateRuntimeProvider
+    from tests.qiec.test_centered_string_certificate import _fixture, _module, _run
+
+    request, parameters, _ = _fixture(tolerance=(1, 25_000_000_000_000_000))
+    provider = CenteredStringLogProbCertificateRuntimeProvider(request, parameters)
+    return _flat(_run(_module(request), provider))
+
+
+def _contextual_edit() -> list[float]:
+    from quivers.qiec import ContextualEditRuntimeProvider
+    from tests.qiec.test_contextual_edit_runtime import (
+        _CHANNEL,
+        _native,
+        _request,
+        _run,
+    )
+    from tests.test_contextual_edit import _BatchedInputContext, _channel
+
+    torch.manual_seed(0)
+    request = _request()
+    provider = ContextualEditRuntimeProvider(
+        request, {_CHANNEL: _channel(_BatchedInputContext())}
+    )
+    return _flat(_run(_native(request, scored_prefix=4), provider).value)
+
+
+def _certified_pruned() -> list[float]:
+    from quivers.qiec import CertifiedPrunedStringGraphRuntimeProvider
+    from tests.qiec.test_pruned_belief_certificate import _fixture, _module, _run
+
+    request, parameters, _ = _fixture()
+    provider = CertifiedPrunedStringGraphRuntimeProvider(request, parameters)
+    return _flat(_run(_module(request), provider, request))
+
+
+def _regular_ep() -> list[float]:
+    from quivers.qiec import RegularStringEPRuntimeProvider
+    from tests.qiec.test_regular_ep_runtime import _fixture, _run
+
+    _, module, request, parameters, _ = _fixture()
+    return _flat(
+        _run(module, RegularStringEPRuntimeProvider(request, parameters)).value
+    )
+
+
+def _finite_ep() -> list[float]:
+    from quivers.qiec import FiniteStringEPRuntimeProvider
+    from tests.qiec.test_finite_ep_runtime import _fixture, _module, _run
+
+    request, parameters, _ = _fixture()
+    provider = FiniteStringEPRuntimeProvider(request, parameters)
+    return _flat(_run(_module(request), provider).value)
+
+
+def _alignment_map() -> list[float]:
+    from quivers.qiec import JointAlignmentMapRuntimeProvider
+    from tests.qiec.test_alignment_map_runtime import _fixture, _module, _run
+
+    request, parameters = _fixture()
+    provider = JointAlignmentMapRuntimeProvider(request, parameters)
+    return _flat(_run(_module(request), provider).value)
+
+
+def _conditioned(operation, algebra):
+    def case() -> list[float]:
+        from quivers.qiec import ConditionedRelationRuntimeProvider
+        from tests.qiec.test_conditioned_relation import _checked_module, _spelling
+
+        query, edits, _ = _spelling(algebra)
+        provider = ConditionedRelationRuntimeProvider(
+            query,
+            handler_name="spelling",
+            operation=operation,
+            edits=edits if operation == "expected_edit_count" else None,
+        )
+        scalar = "Real" if algebra is MARKOV else "LogWeight"
+        output = {
+            "path_sum": scalar,
+            "conditional_log_prob": "LogWeight",
+            "expected_edit_count": "Real",
+        }[operation]
+        expression = "sigmoid(weights)" if algebra is MARKOV else "weights"
+        module = _checked_module(f"{scalar}[Fin 4]", output, expression)
+        runtime = RuntimeConfiguration(
+            selections=(), providers=(CoreRuntimeProvider(), provider)
+        )
+        logits = torch.tensor([0.1, -1.2, -2.0, 1.7], dtype=torch.float64)
+        weights = logits if algebra is MARKOV else logits.sigmoid().log()
+        return _flat(run_named(module, "evaluate", (weights,), runtime=runtime).value)
+
+    return case
+
+
+def _auto_intersection() -> list[float]:
+    from quivers.qiec import QiecModule, dumps, loads
+    from tests.qiec.test_relation_auto_intersection import (
+        _MODULE,
+        _NATIVE,
+        _SOURCE,
+        _cascade,
+        _fixture,
+    )
+
+    primitive, parameters, ids = _fixture()
+    request = FixedTransformedRelationRequest(
+        relation=_cascade(primitive), words=((1,) * 4,), max_states=400, max_work=4000
+    )
+    module = loads(
+        dumps(Compiler(parse(_SOURCE + _NATIVE), module_name=_MODULE).qiec_module)
+    )
+    assert isinstance(module, QiecModule)
+    provider = FixedRelationRuntimeProvider(
+        request, parameters, handler_name="observed_weight"
+    )
+    results = []
+    for value in (0.125, 0.25):
+        with torch.no_grad():
+            parameters[ids["p"]].fill_(value)
+        results.extend(
+            _flat(
+                run_named(
+                    module, "score", runtime=RuntimeConfiguration(providers=(provider,))
+                ).value
+            )
+        )
+    return results
+
+
 def _member(algebra, name, member, observed):
     def case() -> list[float]:
         from tests.qiec.test_text_relation_queries import _run
@@ -500,6 +753,28 @@ CASES["path_rank/logprob"] = _path_rank(True)
 CASES["marginal_map"] = _marginal_map
 CASES["tree_string_graph"] = _tree_graph
 CASES["pruned_string_graph"] = _pruned_graph
+for _log_weights, _tag in ((False, "markov"), (True, "logprob")):
+    CASES[f"cyclic_feature_moments/{_tag}"] = _cyclic_feature_moments(_log_weights)
+for _length, _algebra, _tag in ((0, MARKOV, "markov"), (5, LOG_PROB, "logprob")):
+    CASES[f"composed_feature_moments/{_tag}"] = _composed_feature_moments(
+        _length, _algebra
+    )
+for _algebra, _tag in ((MARKOV, "markov"), (LOG_PROB, "logprob")):
+    CASES[f"cyclic_path_law/{_tag}"] = _cyclic_path_law(_algebra)
+    for _operation in ("path_sum", "conditional_log_prob", "expected_edit_count"):
+        CASES[f"conditioned/{_operation}/{_tag}"] = _conditioned(_operation, _algebra)
+CASES["minimized"] = _minimized
+for _kind in ("markov", "logprob", "cyclic_logprob"):
+    CASES[f"path_certificate/{_kind}"] = _certificate(_kind)
+for _mode in ("conditional", "tree"):
+    CASES[f"centered/{_mode}"] = _centered(_mode)
+CASES["centered_certificate"] = _centered_certificate
+CASES["contextual_edit"] = _contextual_edit
+CASES["certified_pruned_string_graph"] = _certified_pruned
+CASES["regular_ep"] = _regular_ep
+CASES["finite_ep"] = _finite_ep
+CASES["alignment_map"] = _alignment_map
+CASES["auto_intersection"] = _auto_intersection
 
 
 def record() -> dict[str, list[float]]:
