@@ -16,6 +16,7 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 
+from quivers.inference.guides.base import _site_attribute
 from quivers.continuous.programs import MonadicProgram
 from quivers.inference.guides.base import Guide
 from quivers.inference.registry import LatentSite
@@ -69,7 +70,7 @@ class AutoDeltaGuide(Guide):
 
         for site in self._registry.sites.values():
             self.register_parameter(
-                f"unconstrained_{site.name}",
+                _site_attribute("unconstrained_", site.name),
                 nn.Parameter(
                     torch.full(site.unconstrained_shape, init_value)
                     + torch.randn(site.unconstrained_shape) * 0.01
@@ -77,7 +78,7 @@ class AutoDeltaGuide(Guide):
             )
 
     def _site_unconstrained(self, name: str) -> torch.Tensor:
-        return getattr(self, f"unconstrained_{name}")
+        return getattr(self, _site_attribute("unconstrained_", name))
 
     def _push_through_bijector(self, site: LatentSite, batch: int) -> torch.Tensor:
         z = self._site_unconstrained(site.name)

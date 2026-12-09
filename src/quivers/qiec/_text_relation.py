@@ -29,6 +29,9 @@ from quivers.core.relations import (
     RelationTopology,
 )
 from quivers.core.relations._cyclic import _components
+from quivers.core.relations.engine import leaf_arrays
+from quivers.core.relations.engine.options import EngineOptions, current_options
+from quivers.core.relations.engine.queries import ObservationQuery
 from quivers.core.relations.paths import (
     _PathWalks,
     _conditional_log_ratio,
@@ -560,15 +563,25 @@ class _Machine:
             )
         self.topology: RelationTopology = relation.topology
         self.module = relation.module()
-        names = {
-            id(tensor): name
-            for name, tensor in (
-                *self.module.named_buffers(),
-                *self.module.named_parameters(),
-            )
+        fields = {
+            id(values[owner]): index for index, owner in enumerate(adapter.owners)
         }
-        # every primitive the recipe reaches registers its owners
-        self.names = tuple(names[id(values[owner])] for owner in adapter.owners)
+        # a recipe over a recipe registers one primitive's weights under
+        # several module paths; every path is bound to its field by the
+        # identity of the placeholder it holds, and each is swapped on its
+        # own, so two fields whose live values are one tensor object stay
+        # two fields
+        self.bindings = tuple(
+            (name, fields[id(tensor)])
+            for name, tensor in (
+                *self.module.named_buffers(remove_duplicate=False),
+                *self.module.named_parameters(remove_duplicate=False),
+            )
+            if id(tensor) in fields
+        )
+        bound = {index for _, index in self.bindings}
+        if bound != set(range(len(adapter.owners))):
+            raise ValueError(f"the recipe of {name!r} does not register every weight")
         self.states = states
         self.work = work
 
@@ -586,7 +599,10 @@ class _Machine:
             The differentiable slot weights in the relation's algebra.
         """
         return torch.func.functional_call(
-            self.module, dict(zip(self.names, values, strict=True)), ()
+            self.module,
+            {name: values[index] for name, index in self.bindings},
+            (),
+            tie_weights=False,
         )
 
     def log_slots(self, values: tuple[torch.Tensor, ...]) -> torch.Tensor:
@@ -621,6 +637,47 @@ class _Machine:
         if self.algebra is LOG_PROB:
             return self.slots(tuple(theta.unbind()))
         return _markov_log_weights(self.slots(tuple(theta.exp().unbind())))
+
+    @cached_property
+    def arrays(self):
+        """The result topology as an engine leaf with its weight-slot tables."""
+        return leaf_arrays(self.topology)
+
+    @lru_cache(maxsize=64)  # noqa: B019
+    def observation(
+        self,
+        words: tuple[tuple[int, ...] | None, ...],
+        closure: int,
+        options: EngineOptions,
+    ) -> ObservationQuery:
+        """Compile one observation for the engine.
+
+        Parameters
+        ----------
+        words : tuple
+            The symbols of each observed tape, or None for an unobserved one.
+        closure : int
+            The productive closure bound; zero requires an acyclic graph.
+        options : EngineOptions
+            The engine switches the compilation follows.
+
+        Returns
+        -------
+        ObservationQuery
+            The compiled observation.
+        """
+        leaf, tables = self.arrays
+        with _limits(self.name):
+            return ObservationQuery(
+                leaf,
+                tables,
+                tuple(tape.alphabet.cardinality for tape in self.topology.tapes),
+                words,
+                self.states,
+                self.work,
+                closure,
+                options,
+            )
 
     @lru_cache(maxsize=64)  # noqa: B019
     def walks(
@@ -1143,6 +1200,86 @@ class _Query:
             dict(zip(self.adapter.fields, counts.unbind(), strict=True)), encoded
         )
 
+    def _engine(
+        self,
+        machine: _Machine,
+        words: tuple[tuple[int, ...] | None, ...],
+        values: tuple[torch.Tensor, ...],
+        closure: int,
+        options: EngineOptions,
+        result_type: TypeExpr,
+    ) -> object:
+        """Evaluate a path-sum query with the relation engine.
+
+        Parameters
+        ----------
+        machine : _Machine
+            The bound recipe.
+        words : tuple
+            The observed symbols per tape, None where unobserved.
+        values : tuple of torch.Tensor
+            The live field values.
+        closure : int
+            The closure limit.
+        options : EngineOptions
+            The engine switches.
+        result_type : TypeExpr
+            The checked result type.
+
+        Returns
+        -------
+        object
+            The query's value.
+        """
+        operation = self.adapter.operation
+        tracked = torch.is_grad_enabled() and any(v.requires_grad for v in values)
+        with _limits(self.name):
+            query = machine.observation(words, closure, options)
+            if operation == "weight":
+                if machine.algebra is LOG_PROB:
+                    return query.log_total(machine.slots(values))
+                return query.real_total(machine.slots(values))
+            if operation == "log_prob":
+                inputs = machine.input_tapes
+                marginal = machine.observation(
+                    (*words[:inputs], *(None,) * (len(words) - inputs)),
+                    closure,
+                    options,
+                )
+                log_slots = machine.log_slots(values)
+                numerator = query.log_total(log_slots)
+                denominator = marginal.log_total(log_slots)
+                if not bool(torch.isfinite(denominator)):
+                    raise ValueError(
+                        f"the input observation of {self.name!r} has no accepting "
+                        "path of positive weight, so it has no conditional law"
+                    )
+                return _conditional_log_ratio(numerator, denominator, LOG_PROB)
+            log_slots = machine.log_slots(values)
+            if operation in ("expected_arc_counts", "entropy"):
+                if not bool(torch.isfinite(query.log_total(log_slots.detach()))):
+                    raise ValueError(
+                        f"the observation of {self.name!r} has no accepting path "
+                        "of positive weight, so it has no path law"
+                    )
+            if operation == "expected_arc_counts":
+                return query.arc_traversals(
+                    log_slots, len(machine.topology.arcs), tracked
+                )
+            if operation == "entropy":
+                return query.entropy(log_slots, tracked)
+            assert operation == "expected_counts"
+            with torch.enable_grad():
+                theta = _theta(values, machine.algebra)
+                total = query.log_total(machine.log_slots_at(theta))
+                if not bool(torch.isfinite(total)):
+                    raise ValueError(
+                        f"the observation of {self.name!r} has no accepting path "
+                        "of positive weight, so it has no path law"
+                    )
+                counts = _uses(total, theta, tracked)
+            return self.counts_record(counts, not isinstance(result_type, RecordType))
+
     def evaluate(self, argument: object, result_type: TypeExpr) -> object:
         """Evaluate the selected query at the checked runtime arguments.
 
@@ -1170,8 +1307,11 @@ class _Query:
         values = self.fields(argument[arity])
         states, work, closure = self.limits(argument[arity + 1])
         machine = self.machine(states, work)
-        walks = machine.walks(words, closure)
         operation = adapter.operation
+        options = current_options()
+        if options.enabled and operation not in ("best", "sample"):
+            return self._engine(machine, words, values, closure, options, result_type)
+        walks = machine.walks(words, closure)
         if operation == "weight":
             slots = machine.slots(values)
             with _limits(self.name):
