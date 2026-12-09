@@ -1808,7 +1808,8 @@ consistently does not change a denotation. Two calls of one program thus contrib
 factors with their own latent variables, as in a hierarchical model.
 
 The body's free names are bound the same way. A name the body reads without binding it, which no
-declaration declares, is an input label $\ell$ of the program, and the call binds each label in a
+declaration declares, is an input label $\ell$ of the program (a path $x.l$ whose head $x$ the body
+or a parameter binds is a field projection of $x$, not a free name), and the call binds each label in a
 bracket block `[ℓ₁ = e₁, ..., ℓₙ = eₙ]`, where each $e_i$ is a name of the caller's scope or a
 number; `[ℓ]` abbreviates `[ℓ = ℓ]`. Inlining substitutes $e_i$ for $\ell_i$ along with the
 arguments, so the body reaches the caller's context only through the substitution: a label the call

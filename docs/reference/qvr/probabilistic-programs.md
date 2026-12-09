@@ -52,7 +52,11 @@ posterior is computed by an [inference driver](../../guides/inference-foundation
 | `return expression` | the program's value |
 
 A program body is sequential, and a name is available to the steps after its binding. A name that
-an expression reads but no step binds is a data input of the program.
+an expression reads but no step binds is a data input of the program. A path `x.l.m` whose head `x`
+a step or a parameter binds reads the fields of the record `x`, as in a `define`, wherever a name
+may stand: in a `let` or `score` expression, an argument of a call or of a draw, or a field of a
+record literal. Such a program still runs on the compiled runtime, which holds a record as the
+product of its fields in label order.
 
 A `sample` operation checks the distribution in the current model and binds the
 result at the site's address. The name can denote a distribution family or a

@@ -3172,9 +3172,7 @@ class _ProgramsMixin:
             for step in expanded_body
         )
 
-    def _inline_pure_calls(
-        self, program: str, steps: tuple[ProgramStep, ...]
-    ) -> tuple[ProgramStep, ...]:
+    def _inline_pure_calls(self, decl: ProgramDecl) -> tuple[ProgramStep, ...]:
         """Lower every call of a computation to compiled runtime steps.
 
         A call of a pure computation becomes let steps (its calls of pure
@@ -3187,12 +3185,14 @@ class _ProgramsMixin:
         in place, and its located refusal is kept under the program's
         name, which fitting the program or instantiating it raises.
 
+        A let that builds a record or reads a field of a bound record is
+        lowered from its checked form too, which holds the record as the
+        product of its fields.
+
         Parameters
         ----------
-        program : str
-            The program's name.
-        steps : tuple[ProgramStep, ...]
-            The program's steps, searched through marginalization
+        decl : ProgramDecl
+            The program, whose steps are searched through marginalization
             scopes.
 
         Returns
@@ -3200,9 +3200,13 @@ class _ProgramsMixin:
         tuple[ProgramStep, ...]
             The steps with every lowerable call lowered.
         """
+        program, steps = decl.name, decl.draws
+        parameters = frozenset(
+            parameter.name for parameter in decl.value_parameters
+        ) | frozenset(decl.params or ())
         if not _calls_a_computation(
             steps, getattr(self, "_deductions", None)
-        ) and not has_structural_lets(steps):
+        ) and not has_structural_lets(steps, parameters):
             return steps
         module = self._available_qiec_module()
         if module is None or module.gap:
@@ -4448,7 +4452,7 @@ class _ProgramsMixin:
                     decl.col,
                 )
             self._program_templates[decl.name] = decl.with_(
-                draws=self._inline_pure_calls(decl.name, decl.draws)
+                draws=self._inline_pure_calls(decl)
             )
             if any(
                 not isinstance(parameter, ScalarParam) for parameter in decl.type_params
@@ -4477,7 +4481,7 @@ class _ProgramsMixin:
                     decl.col,
                 )
         decl, scan_effects = self._expand_cell_scans(decl)
-        decl = decl.with_(draws=self._inline_pure_calls(decl.name, decl.draws))
+        decl = decl.with_(draws=self._inline_pure_calls(decl))
         sampleable_contexts: dict[tuple[str, str], tuple[ContinuousMorphism, str]] = {}
         decl = decl.with_(
             draws=self._latent_kernel_draws(
