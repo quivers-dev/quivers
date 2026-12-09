@@ -4,6 +4,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.84.0] - 2026-12-09
+
 ### Added
 
 - **Experiment data from package data dependencies.** `data x <- dependency "NAME"` binds the content `qvr.lock` pins for the `[data]` entry `NAME` of the experiment's package: a file entry by its suffix's reader, a Layers collection as its portable snapshot. The point hash equals that of a file binding of the same content. `qvr.experiments.lock` records the entry and its pin, and planning refuses an undeclared entry, an entry `qvr.lock` does not pin, or a pin that disagrees with `qvr.lock`. `dependency` is a keyword only after `<-` in a `data` clause.
