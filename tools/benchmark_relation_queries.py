@@ -280,6 +280,69 @@ def _case(name: str, length: int, repeats: int) -> dict[str, float]:
         for x, y in pairs:
             call("conditional", x, y, gradient=True)
         result["total_ms"] = 1000 * (perf_counter() - begin)
+    elif name == "batch":
+        # one batched request of 256 pairs, as the front end's traverse of
+        # one query issues it: the handler's runtime, then one backward call
+        from quivers.qiec._text_relation import _query_for
+        from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord
+        from quivers.qiec.foreign import TextRelationQuery
+        from quivers.qiec.types import STRING
+
+        handler = next(
+            h
+            for h in module.handlers
+            if isinstance(h.foreign, TextRelationQuery)
+            and h.foreign.operation == "log_prob"
+        )
+        adapter = handler.foreign
+        assert isinstance(adapter, TextRelationQuery)
+        query = _query_for(adapter, "edit")
+
+        def word(tape: int, text: str) -> RuntimeConstructor:
+            return RuntimeConstructor(
+                constructor=adapter.words[tape][0],
+                static_arguments=(),
+                result_type=STRING,
+                fields=(text,),
+            )
+
+        observations = []
+        for _ in range(256):
+            x = _word(random, length)
+            observations.append((word(0, x), word(1, _noisy(random, x))))
+        limits = RuntimeRecord(
+            labels=("closure", "states", "work"),
+            values=(
+                torch.tensor(64),
+                torch.tensor(100000000),
+                torch.tensor(1000000000),
+            ),
+        )
+
+        def batch() -> float:
+            copy, sub, delete, insert = _weights(True)
+            fields = {
+                "one": torch.tensor(0.0, dtype=torch.float64),
+                "copy": copy,
+                "sub": sub,
+                "del": delete,
+                "ins": insert,
+                "stop": torch.tensor(-0.1, dtype=torch.float64),
+            }
+            labels = tuple(sorted(fields))
+            record = RuntimeRecord(
+                labels=labels, values=tuple(fields[k] for k in labels)
+            )
+            begin = perf_counter()
+            values = query.evaluate_batch(
+                (tuple(observations), record, limits), handler.output_type
+            )
+            assert isinstance(values, torch.Tensor)
+            torch.autograd.grad(values.sum(), (copy, sub, delete, insert))
+            return 1000 * (perf_counter() - begin)
+
+        result["first_ms"] = batch()
+        result["median_ms"] = median(batch() for _ in range(repeats))
     elif name == "lexicon_compile":
         pass
     elif name == "lexicon":
@@ -308,6 +371,7 @@ def main() -> None:
         *(("log_prob", length) for length in args.lengths),
         ("output_mass", 50),
         ("pairs", 50),
+        ("batch", 50),
         ("lexicon_compile", 0),
         ("lexicon", 50),
         ("fit_step", 0),

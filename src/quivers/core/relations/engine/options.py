@@ -52,6 +52,11 @@ class EngineOptions:
         (ArcWeight's plan evaluation when the plan was compiled by
         ArcWeight and the slots are float64 on the CPU), ``"torch"``
         forces the PyTorch evaluator, ``"arcweight"`` requires ArcWeight.
+    batch : bool or None
+        Whether a batched request is evaluated as one engine call
+        (`quivers.core.relations.engine.batch`): None or True, by the
+        batch kernels; False, one item at a time through the single-query
+        path.
     """
 
     enabled: bool = True
@@ -62,6 +67,7 @@ class EngineOptions:
     backend: str = "auto"
     fused: bool | None = None
     kernel: str | None = None
+    batch: bool | None = None
 
 
 _CURRENT: ContextVar[EngineOptions] = ContextVar(
