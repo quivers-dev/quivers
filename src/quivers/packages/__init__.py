@@ -83,20 +83,24 @@ from quivers.packages.index import (
     parse_entry,
     render_entry,
 )
-from quivers.packages.atindex import (
-    AnyIndex,
-    AtprotoIndex,
+from quivers.packages.atrepo import (
     COLLECTION,
     IDENTIFIER_VARIABLE,
+    JsonObject,
+    JsonValue,
     PASSWORD_VARIABLE,
     RecordRepository,
     SCHEME,
     StoredRecord,
     actor_of,
+    is_atproto_index,
+)
+from quivers.packages.atindex import (
+    AnyIndex,
+    AtprotoIndex,
     connect_repository,
     connect_owned_repository,
     entry_record,
-    is_atproto_index,
     listing_digest,
     open_index,
     parse_record,
@@ -207,6 +211,8 @@ __all__ = [
     "GitSource",
     "HoleSpec",
     "IDENTIFIER_VARIABLE",
+    "JsonObject",
+    "JsonValue",
     "INVENTORY_PROTOCOL",
     "IndexEntry",
     "IndexRequirement",

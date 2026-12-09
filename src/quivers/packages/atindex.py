@@ -35,18 +35,26 @@ version is never rewritten: publishing creates a record and refuses a key
 that exists, and a locked build checks the record still names the commit
 the lockfile pins.
 
-The transport is lairs' atproto stack (``pip install quivers[layers]``),
-imported only when an atproto index is opened.
+The transport is lairs' atproto stack, which the ``layers`` extra installs
+(``pip install 'quivers[layers]'``). Without it, git indexes work as
+before and opening an atproto index raises `PackageIndexError`.
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import Protocol
 
+from quivers.packages.atrepo import (
+    COLLECTION,
+    JsonObject,
+    JsonValue,
+    RecordRepository,
+    StoredRecord,
+    actor_of,
+    is_atproto_index,
+)
 from quivers.packages.git import GitCache
 from quivers.packages.index import (
     IndexEntry,
@@ -57,115 +65,45 @@ from quivers.packages.index import (
 from quivers.packages.lockfile import LockedModule
 from quivers.packages.versions import Version, VersionError, parse_requirement
 
-COLLECTION = "dev.quivers.package.version"
-"""The record collection (lexicon NSID) of published package versions."""
-
-SCHEME = "at://"
-"""The URL prefix that marks an index as an atproto repository."""
-
-IDENTIFIER_VARIABLE = "QVR_ATPROTO_IDENTIFIER"
-"""The environment variable naming the publishing account (handle or DID)."""
-
-PASSWORD_VARIABLE = "QVR_ATPROTO_APP_PASSWORD"
-"""The environment variable holding the publishing account's app password."""
+_TRANSPORT_MODULES = frozenset({"httpx", "lairs"})
+"""The top-level modules the atproto transport needs from the ``layers`` extra."""
 
 
-type JsonObject = dict[str, object]
-
-
-@dataclass(frozen=True)
-class StoredRecord:
-    """A record as a repository returns it.
-
-    Attributes
-    ----------
-    rkey : str
-        The record key.
-    cid : str
-        The CID of the record's value.
-    value : Mapping[str, object]
-        The record's value.
-    """
-
-    rkey: str
-    cid: str
-    value: Mapping[str, object]
-
-
-class RecordRepository(Protocol):
-    """The record operations an atproto index needs from one repository."""
-
-    @property
-    def did(self) -> str:
-        """The repository's DID."""
-        ...
-
-    @property
-    def handle(self) -> str:
-        """The repository's handle, or ``""`` when unknown."""
-        ...
-
-    def list_records(self, collection: str) -> Iterator[StoredRecord]:
-        """Every record of a collection."""
-        ...
-
-    def get_record(self, collection: str, rkey: str) -> StoredRecord | None:
-        """One record, or ``None`` when the repository has no such record."""
-        ...
-
-    def create_record(
-        self, collection: str, rkey: str, value: Mapping[str, object]
-    ) -> StoredRecord:
-        """Create a record at a key, failing when the key exists."""
-        ...
-
-
-def is_atproto_index(url: str) -> bool:
-    """Whether an index URL names an atproto repository.
+def _transport_missing(error: ModuleNotFoundError) -> bool:
+    """Whether a failed import means the ``layers`` extra is absent.
 
     Parameters
     ----------
-    url : str
-        The index's URL, as a manifest's ``[indexes]`` writes it.
+    error : ModuleNotFoundError
+        The error importing the transport raised.
 
     Returns
     -------
     bool
-        Whether it is an ``at://`` URL.
+        Whether the missing module is one of `_TRANSPORT_MODULES`
+        (or a submodule of one). Any other missing module is a defect in
+        quivers, not a missing extra.
     """
-    return url.startswith(SCHEME)
+    if error.name is None:
+        return False
+    return error.name.partition(".")[0] in _TRANSPORT_MODULES
 
 
-def actor_of(url: str) -> str:
-    """The DID or handle an ``at://`` index URL names.
-
-    Parameters
-    ----------
-    url : str
-        ``at://<did-or-handle>``, optionally followed by ``/`` and the
-        collection.
-
-    Returns
-    -------
-    str
-        The DID or handle.
-
-    Raises
-    ------
-    PackageIndexError
-        If the URL is not an ``at://`` URL, or names a collection other
-        than `COLLECTION`.
-    """
-    if not is_atproto_index(url):
-        raise PackageIndexError(f"{url} is not an at:// index")
-    actor, _, rest = url[len(SCHEME) :].partition("/")
-    rest = rest.strip("/")
-    if not actor or (rest and rest != COLLECTION):
-        raise PackageIndexError(
-            f"{url}: an atproto index is at://<did-or-handle>, optionally followed "
-            f"by /{COLLECTION}"
-        )
-    return actor
+try:
+    from quivers.packages._atproto_transport import (
+        open_owned_repository as _open_owned_repository,
+    )
+    from quivers.packages._atproto_transport import (
+        open_repository as _open_repository,
+    )
+except ModuleNotFoundError as _error:
+    if not _transport_missing(_error):
+        raise
+    _TRANSPORT_UNAVAILABLE: ModuleNotFoundError | None = _error
+    _open_repository: Callable[[str], RecordRepository] | None = None
+    _open_owned_repository: Callable[[str], RecordRepository] | None = None
+else:
+    _TRANSPORT_UNAVAILABLE = None
 
 
 def same_index(left: str, right: str, repository: RecordRepository) -> bool:
@@ -248,7 +186,7 @@ def entry_record(entry: IndexEntry, *, created: datetime | None = None) -> JsonO
     }
 
 
-def _text(table: Mapping[str, object], key: str, where: str) -> str:
+def _text(table: Mapping[str, JsonValue], key: str, where: str) -> str:
     value = table.get(key)
     if not isinstance(value, str):
         raise PackageIndexError(f"{where}: {key} must be a string")
@@ -256,23 +194,24 @@ def _text(table: Mapping[str, object], key: str, where: str) -> str:
 
 
 def _objects(
-    table: Mapping[str, object], key: str, where: str
-) -> list[Mapping[str, object]]:
-    value = table.get(key, [])
+    table: Mapping[str, JsonValue], key: str, where: str
+) -> list[dict[str, JsonValue]]:
+    value = table.get(key, ())
     # lairs' record envelopes freeze json arrays into tuples
-    if not isinstance(value, list | tuple) or not all(
-        isinstance(item, Mapping) for item in value
-    ):
+    if not isinstance(value, list | tuple):
         raise PackageIndexError(f"{where}: {key} must be an array of objects")
-    return list(value)
+    items = [item for item in value if isinstance(item, dict)]
+    if len(items) != len(value):
+        raise PackageIndexError(f"{where}: {key} must be an array of objects")
+    return items
 
 
-def parse_record(value: Mapping[str, object], *, where: str) -> IndexEntry:
+def parse_record(value: JsonValue, *, where: str) -> IndexEntry:
     """Read a record value as an index entry.
 
     Parameters
     ----------
-    value : Mapping[str, object]
+    value : JsonValue
         The record's value.
     where : str
         The record diagnostics name.
@@ -287,6 +226,8 @@ def parse_record(value: Mapping[str, object], *, where: str) -> IndexEntry:
     PackageIndexError
         If the value is not a package version record.
     """
+    if not isinstance(value, dict):
+        raise PackageIndexError(f"{where}: a record value must be a JSON object")
     kind = value.get("$type")
     if kind is not None and kind != COLLECTION:
         raise PackageIndexError(f"{where}: a {kind} record, not a {COLLECTION}")
@@ -490,6 +431,7 @@ class AtprotoIndex:
 
 
 type AnyIndex = PackageIndex | AtprotoIndex
+"""A package index of either kind: a git repository or an atproto repository."""
 
 
 def open_index(name: str, url: str, cache: GitCache, *, commit: str = "") -> AnyIndex:
@@ -521,13 +463,7 @@ def open_index(name: str, url: str, cache: GitCache, *, commit: str = "") -> Any
 # -- the lairs transport --------------------------------------------------------
 
 
-def _require_lairs() -> None:
-    try:
-        import lairs.atproto  # noqa: F401
-    except ImportError as error:
-        raise PackageIndexError(
-            "atproto package indexes need lairs: pip install 'quivers[layers]'"
-        ) from error
+_TRANSPORT_MESSAGE = "atproto package indexes need lairs: pip install 'quivers[layers]'"
 
 
 def connect_repository(url: str) -> RecordRepository:
@@ -548,10 +484,9 @@ def connect_repository(url: str) -> RecordRepository:
     PackageIndexError
         If lairs is not installed or the identity does not resolve.
     """
-    _require_lairs()
-    from quivers.packages._atproto_transport import open_repository
-
-    return open_repository(url)
+    if _open_repository is None:
+        raise PackageIndexError(_TRANSPORT_MESSAGE) from _TRANSPORT_UNAVAILABLE
+    return _open_repository(url)
 
 
 def connect_owned_repository(url: str) -> RecordRepository:
@@ -576,26 +511,17 @@ def connect_owned_repository(url: str) -> RecordRepository:
         If lairs is not installed, no account is signed in, or the account
         does not own the repository the URL names.
     """
-    _require_lairs()
-    from quivers.packages._atproto_transport import open_owned_repository
-
-    return open_owned_repository(url)
+    if _open_owned_repository is None:
+        raise PackageIndexError(_TRANSPORT_MESSAGE) from _TRANSPORT_UNAVAILABLE
+    return _open_owned_repository(url)
 
 
 __all__ = [
     "AnyIndex",
     "AtprotoIndex",
-    "COLLECTION",
-    "IDENTIFIER_VARIABLE",
-    "PASSWORD_VARIABLE",
-    "RecordRepository",
-    "SCHEME",
-    "StoredRecord",
-    "actor_of",
     "connect_owned_repository",
     "connect_repository",
     "entry_record",
-    "is_atproto_index",
     "listing_digest",
     "open_index",
     "parse_record",

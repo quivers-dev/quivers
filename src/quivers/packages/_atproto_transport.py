@@ -1,15 +1,16 @@
 """The lairs transport of atproto package indexes.
 
-Imported only when an atproto index is opened, since lairs (and httpx with
-it) comes with the ``layers`` extra. `quivers.packages.atindex` is the
-public surface.
+`PdsRepository` implements `quivers.packages.atrepo.RecordRepository` over
+lairs' XRPC clients. lairs (and httpx with it) comes with the ``layers``
+extra; `quivers.packages.atindex` imports this module at its top and
+reports the missing extra when an atproto index is opened without it.
+`quivers.packages.atindex` is the public surface.
 """
 
 from __future__ import annotations
 
 import os
 from collections.abc import Iterator, Mapping
-from typing import TYPE_CHECKING, cast
 
 import httpx
 from lairs.atproto import (
@@ -21,18 +22,57 @@ from lairs.atproto import (
     authed_client,
     login,
 )
+from lairs._types import JsonValue as WireJsonValue
 from lairs.author.publish import WriteClient, WriteError
 
-from quivers.packages.atindex import (
+from quivers.packages.atrepo import (
     IDENTIFIER_VARIABLE,
     PASSWORD_VARIABLE,
+    JsonValue,
     StoredRecord,
     actor_of,
 )
 from quivers.packages.index import PackageIndexError
 
-if TYPE_CHECKING:
-    from lairs._types import JsonValue
+
+def _wire(value: JsonValue) -> WireJsonValue:
+    """A record value in the shape lairs writes: every array a list.
+
+    Parameters
+    ----------
+    value : JsonValue
+        The value, whose arrays may be tuples.
+
+    Returns
+    -------
+    WireJsonValue
+        The same value with tuples rendered as lists.
+    """
+    if isinstance(value, list | tuple):
+        return [_wire(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _wire(item) for key, item in value.items()}
+    return value
+
+
+def _local(value: WireJsonValue) -> JsonValue:
+    """A record value lairs read, in the index's JSON type.
+
+    Parameters
+    ----------
+    value : WireJsonValue
+        The value as lairs returns it.
+
+    Returns
+    -------
+    JsonValue
+        The same value.
+    """
+    if isinstance(value, list):
+        return [_local(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _local(item) for key, item in value.items()}
+    return value
 
 
 def _rkey_of(uri: str) -> str:
@@ -111,12 +151,11 @@ class PdsRepository:
         reader = PdsClient(self.endpoint, client=self.client)
         try:
             for envelope in reader.list_records(self._did, collection):
-                if isinstance(envelope.value, dict):
-                    yield StoredRecord(
-                        rkey=_rkey_of(envelope.uri),
-                        cid=envelope.cid,
-                        value=envelope.value,
-                    )
+                yield StoredRecord(
+                    rkey=_rkey_of(envelope.uri),
+                    cid=envelope.cid,
+                    value=_local(envelope.value),
+                )
 
         except httpx.HTTPError as error:
             raise PackageIndexError(
@@ -156,12 +195,10 @@ class PdsRepository:
                 f"reading at://{self._did}/{collection}/{rkey}: {error}"
             ) from error
 
-        if not isinstance(envelope.value, dict):
-            return None
-        return StoredRecord(rkey=rkey, cid=envelope.cid, value=envelope.value)
+        return StoredRecord(rkey=rkey, cid=envelope.cid, value=_local(envelope.value))
 
     def create_record(
-        self, collection: str, rkey: str, value: Mapping[str, object]
+        self, collection: str, rkey: str, value: Mapping[str, JsonValue]
     ) -> StoredRecord:
         """Create a record at a key.
 
@@ -171,7 +208,7 @@ class PdsRepository:
             The collection NSID.
         rkey : str
             The record key.
-        value : Mapping[str, object]
+        value : Mapping[str, JsonValue]
             The record value.
 
         Returns
@@ -182,19 +219,20 @@ class PdsRepository:
         Raises
         ------
         PackageIndexError
-            If the PDS refuses the write.
+            If the PDS refuses the write, or does not report the created
+            record's CID.
         """
         writer = WriteClient(self.endpoint, self._did, client=self.client)
+        where = f"at://{self._did}/{collection}/{rkey}"
+        record = {key: _wire(item) for key, item in value.items()}
         try:
-            # record values are json objects (`entry_record`)
-            record = cast("dict[str, JsonValue]", dict(value))
             result = writer.create_record(collection, record, rkey=rkey)
         except WriteError as error:
-            raise PackageIndexError(
-                f"at://{self._did}/{collection}/{rkey}: {error}"
-            ) from error
+            raise PackageIndexError(f"{where}: {error}") from error
 
-        return StoredRecord(rkey=rkey, cid=result.cid or "", value=dict(value))
+        if not result.cid:
+            raise PackageIndexError(f"{where}: the PDS did not report the record's CID")
+        return StoredRecord(rkey=rkey, cid=result.cid, value=dict(value))
 
 
 def open_repository(url: str) -> PdsRepository:

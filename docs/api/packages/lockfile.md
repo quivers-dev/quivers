@@ -11,4 +11,6 @@ their selection, and the content pins of the data packages ship.
 
 ::: quivers.packages.atindex
 
+::: quivers.packages.atrepo
+
 ::: quivers.packages.git

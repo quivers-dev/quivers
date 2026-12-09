@@ -26,7 +26,7 @@ from quivers.dsl.modules import ModuleError
 from quivers.dsl.parser import ParseError
 from quivers.packages.bump import BumpError
 from quivers.packages.git import GitCache, GitError
-from quivers.packages.atindex import is_atproto_index
+from quivers.packages.atrepo import is_atproto_index
 from quivers.packages.index import PackageIndexError
 from quivers.packages.lenses import LensError
 from quivers.packages.lockfile import LockfileError

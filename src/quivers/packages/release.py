@@ -24,10 +24,10 @@ import didactic.api as dx
 from quivers.packages.atindex import (
     AnyIndex,
     AtprotoIndex,
-    RecordRepository,
     connect_owned_repository,
     same_index,
 )
+from quivers.packages.atrepo import RecordRepository
 from quivers.packages.bump import InterfaceDiff, diff_interfaces
 from quivers.packages.git import GitCache, GitError, run_git, same_repository
 from quivers.packages.index import (

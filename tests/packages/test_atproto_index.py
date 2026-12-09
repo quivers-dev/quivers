@@ -20,17 +20,22 @@ pytest.importorskip("lairs.atproto")
 import httpx  # noqa: E402
 from lairs._aturi import is_valid_rkey  # noqa: E402
 
-from quivers.packages import atindex  # noqa: E402
+from quivers.packages import atindex, atrepo  # noqa: E402
 from quivers.packages.atindex import (  # noqa: E402
-    COLLECTION,
     AtprotoIndex,
-    actor_of,
     entry_record,
     listing_digest,
     parse_record,
     record_key,
 )
 from quivers.packages._atproto_transport import PdsRepository  # noqa: E402
+from quivers.packages.atrepo import (  # noqa: E402
+    COLLECTION,
+    JsonObject,
+    JsonValue,
+    RecordRepository,
+    actor_of,
+)
 from quivers.packages.bump import BumpError  # noqa: E402
 from quivers.packages.index import IndexEntry, PackageIndexError  # noqa: E402
 from quivers.packages.lockfile import LockedModule, read_lockfile  # noqa: E402
@@ -77,7 +82,7 @@ class FakePds:
     """One repository's records, served over XRPC."""
 
     def __init__(self) -> None:
-        self.records: dict[tuple[str, str], tuple[str, dict[str, object]]] = {}
+        self.records: dict[tuple[str, str], tuple[str, JsonObject]] = {}
         self.page_size_seen: list[int] = []
 
     def _owns(self, repo: str | None) -> bool:
@@ -97,7 +102,7 @@ class FakePds:
             if cursor is not None:
                 keys = [key for key in keys if key > cursor]
             page = keys[:limit]
-            body: dict[str, object] = {
+            body: JsonObject = {
                 "records": [self._record(collection, rkey) for rkey in page]
             }
             if len(keys) > limit:
@@ -119,14 +124,14 @@ class FakePds:
             return httpx.Response(200, json=self._record(*key))
         return httpx.Response(501, json={"error": "MethodNotImplemented"})
 
-    def put(self, collection: str, rkey: str, value: dict[str, object]) -> None:
+    def put(self, collection: str, rkey: str, value: JsonObject) -> None:
         text = json.dumps(value, sort_keys=True).encode("utf-8")
         self.records[(collection, rkey)] = (
             "bafy" + hashlib.sha256(text).hexdigest()[:32],
             value,
         )
 
-    def _record(self, collection: str, rkey: str) -> dict[str, object]:
+    def _record(self, collection: str, rkey: str) -> JsonObject:
         cid, value = self.records[(collection, rkey)]
         return {"uri": f"at://{DID}/{collection}/{rkey}", "cid": cid, "value": value}
 
@@ -146,7 +151,7 @@ def pds(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[FakePds]:
     client.close()
 
 
-def _repository() -> PdsRepository:
+def _repository() -> RecordRepository:
     return atindex.connect_repository(INDEX)
 
 
@@ -319,6 +324,7 @@ def test_a_package_resolves_locks_and_builds_from_records(
     assert worlds.source == "index"
     workspace.lock()
     lock = read_lockfile(root)
+    assert lock is not None
     [index] = lock.indexes
     assert index.url == INDEX
     assert index.commit == listing_digest(
@@ -372,21 +378,48 @@ def test_a_record_whose_pins_disagree_with_its_source_is_refused(
 ) -> None:
     _publish_worlds(tmp_path)
     _cid, value = pds.records[(COLLECTION, "worlds:1.0.0")]
-    modules = [{**module, "core": "0" * 64} for module in value["modules"]]
+    published = value["modules"]
+    assert isinstance(published, list)
+    modules: list[JsonValue] = [
+        {**module, "core": "0" * 64} for module in published if isinstance(module, dict)
+    ]
+    assert len(modules) == len(published)
     pds.put(COLLECTION, "worlds:1.0.0", {**value, "modules": modules})
     with pytest.raises(PackageError, match="publishes core hash 0000"):
         Workspace(_app(tmp_path)).lock()
 
 
+@pytest.mark.parametrize(
+    ("name", "missing"),
+    [
+        ("lairs", True),
+        ("lairs.atproto", True),
+        ("httpx", True),
+        ("quivers.packages.atrepo", False),
+        ("lairsx", False),
+        (None, False),
+    ],
+)
+def test_only_the_layers_extra_counts_as_a_missing_transport(
+    name: str | None, missing: bool
+) -> None:
+    error = ModuleNotFoundError(f"No module named {name!r}", name=name)
+    assert atindex._transport_missing(error) is missing
+
+
 def test_lairs_is_required_only_for_atproto_indexes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def missing() -> None:
-        raise PackageIndexError("atproto package indexes need lairs")
-
-    monkeypatch.setattr(atindex, "_require_lairs", missing)
-    with pytest.raises(PackageIndexError, match="need lairs"):
+    absent = ModuleNotFoundError("No module named 'lairs'", name="lairs")
+    monkeypatch.setattr(atindex, "_TRANSPORT_UNAVAILABLE", absent)
+    monkeypatch.setattr(atindex, "_open_repository", None)
+    monkeypatch.setattr(atindex, "_open_owned_repository", None)
+    with pytest.raises(PackageIndexError, match="need lairs") as reading:
         atindex.connect_repository(INDEX)
+    assert reading.value.__cause__ is absent
+    with pytest.raises(PackageIndexError, match="need lairs") as writing:
+        atindex.connect_owned_repository(INDEX)
+    assert writing.value.__cause__ is absent
     write_package(
         tmp_path / "plain",
         package_manifest("plain", "0.1.0"),
@@ -441,8 +474,8 @@ def test_writing_needs_the_account_that_owns_the_index(
         )
 
     monkeypatch.setattr("quivers.packages._atproto_transport.login", login)
-    monkeypatch.setenv(atindex.IDENTIFIER_VARIABLE, "bob.test")
-    monkeypatch.setenv(atindex.PASSWORD_VARIABLE, "app-password")
+    monkeypatch.setenv(atrepo.IDENTIFIER_VARIABLE, "bob.test")
+    monkeypatch.setenv(atrepo.PASSWORD_VARIABLE, "app-password")
     with pytest.raises(PackageIndexError, match="not the signed-in account"):
         atindex.connect_owned_repository(INDEX)
     repository = atindex.connect_owned_repository("at://bob.test")
