@@ -94,6 +94,9 @@ _LIMITS = (4096, 65536, 64)
 _RELATIVE = 1e-6
 """Relative tolerance of every comparison with the truncated enumeration."""
 
+_BATCH = 100
+"""Paths drawn by one run of a sampling program."""
+
 _RELATIONS = (
     "edit",
     "step",
@@ -198,13 +201,13 @@ def _wrappers(name: str, relation: Relation, algebra: str) -> str:
         + f"    let p <- {name}.sample{call}\n"
         + f"    {name}.text{tapes - 1}(p.tape{tapes - 1})\n"
         + f"\nexport program {name}__sample({parameters}) : Item -> Out\n"
-        + f"    let word <- {name}__draw("
+        + f"    let words <- traverse({list(range(_BATCH))}, i -> {name}__draw("
         + ", ".join(
             [f"t{tape}, s{tape}" for tape in range(tapes)]
             + [f"v_{field}" for field in fields]
             + ["states, work, closure"]
         )
-        + ")\n    return word\n"
+        + "))\n    return words\n"
     )
     return "\n".join(lines)
 
@@ -435,8 +438,9 @@ def test_sampled_words_follow_the_enumerated_law(algebra, name, observed, bounds
         )
     )
     drawn: Counter[Word] = Counter(
-        _word(invoke_entry(module, f"{name}__sample", data=data, seed=seed).value)
-        for seed in range(_DRAWS)
+        _word(text)
+        for seed in range(_DRAWS // _BATCH)
+        for text in invoke_entry(module, f"{name}__sample", data=data, seed=seed).value
     )
     for word, p in law.items():
         tolerance = 4.0 * (p * (1 - p) / _DRAWS) ** 0.5 + 1e-3
