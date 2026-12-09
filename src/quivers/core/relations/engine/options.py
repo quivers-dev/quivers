@@ -36,8 +36,22 @@ class EngineOptions:
     plan_cache : bool
         Whether compiled plans are reused across calls.
     backend : str
-        The structural backend: ``"numpy"`` (the reference) or
-        ``"arcweight"`` (when the optional package is installed).
+        The structural backend: ``"numpy"`` (the reference),
+        ``"arcweight"`` (the optional package, required), or ``"auto"``:
+        a recipe plan is compiled by ArcWeight when the package is
+        installed and by the reference otherwise, and a single machine's
+        plan by the reference (its wavefront and limits are defined there).
+    fused : bool or None
+        Whether a path sum with derivatives is one first-order autograd
+        node (`quivers.core.relations.engine.fused`): None applies the
+        rule of `use_fused`, False forces the plain differentiable
+        evaluation, True forces the fused node.
+    kernel : str or None
+        Which evaluator computes a recipe plan's path sum and its first
+        derivatives: None applies the rule of `RecipeQuery.kernel_for`
+        (ArcWeight's plan evaluation when the plan was compiled by
+        ArcWeight and the slots are float64 on the CPU), ``"torch"``
+        forces the PyTorch evaluator, ``"arcweight"`` requires ArcWeight.
     """
 
     enabled: bool = True
@@ -45,7 +59,9 @@ class EngineOptions:
     closure: ClosureOptions = ClosureOptions()
     compile: CompileOptions = CompileOptions()
     plan_cache: bool = True
-    backend: str = "numpy"
+    backend: str = "auto"
+    fused: bool | None = None
+    kernel: str | None = None
 
 
 _CURRENT: ContextVar[EngineOptions] = ContextVar(

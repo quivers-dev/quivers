@@ -12,6 +12,7 @@ record fields through any construction of the recipe.
 from __future__ import annotations
 
 import struct
+from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -19,6 +20,7 @@ from functools import cached_property, lru_cache
 from hashlib import blake2b
 from math import inf, isfinite
 
+import numpy as np
 import torch
 
 from quivers.core.algebras import LOG_PROB, MARKOV, Semiring
@@ -31,7 +33,10 @@ from quivers.core.relations import (
 from quivers.core.relations._cyclic import _components
 from quivers.core.relations.engine import leaf_arrays
 from quivers.core.relations.engine.options import EngineOptions, current_options
-from quivers.core.relations.engine.queries import ObservationQuery
+from quivers.core.relations.engine.backend import Leaf, Operation, Recipe
+from quivers.core.relations.engine.interchange import LeafTables, MachineArrays
+from quivers.core.relations.engine.lazy import lazy_supported
+from quivers.core.relations.engine.queries import ObservationQuery, RecipeQuery
 from quivers.core.relations.paths import (
     _PathWalks,
     _conditional_log_ratio,
@@ -176,6 +181,108 @@ def as_cascade(relation: object) -> RelationCascadeSpec:
             ),
         )
     )
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _RecipeLeaves:
+    """A derived relation as a recipe over its primitives, slots being its fields.
+
+    Parameters
+    ----------
+    leaves : tuple of MachineArrays
+        One leaf machine per primitive occurrence, in recipe order.
+    tables : tuple
+        Per leaf, its side tables and the field index of each local slot.
+    recipe : Recipe
+        The relation over the leaves.
+    """
+
+    leaves: tuple[MachineArrays, ...]
+    tables: tuple[tuple[LeafTables, np.ndarray], ...]
+    recipe: Recipe
+
+
+def recipe_leaves(relation: object, owners: tuple[ParameterId, ...]) -> _RecipeLeaves:
+    """Express an authored relation as an engine recipe over primitive leaves.
+
+    Shared cascade steps become separate occurrences. Each leaf slot maps
+    to the weights field of its parameter identity.
+
+    Parameters
+    ----------
+    relation : object
+        A primitive specification or a derived recipe.
+    owners : tuple of ParameterId
+        The parameter identity of each weights field, in field order.
+
+    Returns
+    -------
+    _RecipeLeaves
+        The leaves, their slot maps, and the recipe.
+    """
+    field_of = {owner: index for index, owner in enumerate(owners)}
+    leaves: list[MachineArrays] = []
+    tables: list[tuple[LeafTables, np.ndarray]] = []
+
+    def primitive(spec: RationalRelationSpec) -> Recipe:
+        machine, table = leaf_arrays(spec.topology)
+        mapping = np.array(
+            [field_of[identity] for identity in spec.weight_parameters],
+            dtype=np.int64,
+        )
+        leaves.append(machine)
+        tables.append((table, mapping))
+        return Leaf(len(leaves) - 1, spec.input_tapes)
+
+    def operation(
+        name: str,
+        operands: tuple[object, ...],
+        tapes: tuple[int, ...] = (),
+        word: tuple[int, ...] | None = None,
+        keep_shared: bool = False,
+    ) -> Recipe:
+        return Operation(
+            name,
+            tuple(walk(operand) for operand in operands),
+            tapes,
+            word,
+            keep_shared,
+        )
+
+    def step(cascade: RelationCascadeSpec, index: int) -> Recipe:
+        item = cascade.steps[index]
+        if item.primitive is not None:
+            return walk(item.primitive)
+        assert item.operation is not None
+        return Operation(
+            item.operation,
+            tuple(step(cascade, operand) for operand in item.operands),
+            item.positions,
+            item.word,
+            item.keep_shared,
+        )
+
+    def walk(node: object) -> Recipe:
+        if isinstance(node, RationalRelationSpec):
+            return primitive(node)
+        if isinstance(node, RelationCascadeSpec):
+            return step(node, len(node.steps) - 1)
+        if isinstance(node, ComposedRelationSpec):
+            return operation("compose", (node.left, node.right))
+        if isinstance(node, BinaryRelationTransformSpec):
+            return operation(
+                node.operation,
+                (node.left, node.right),
+                node.shared_tapes or (),
+                None,
+                node.keep_shared,
+            )
+        if isinstance(node, UnaryRelationTransformSpec):
+            return operation(node.operation, (node.source,), node.positions, node.word)
+        raise TypeError("a text relation query requires an authored relation")
+
+    recipe = walk(relation)
+    return _RecipeLeaves(tuple(leaves), tuple(tables), recipe)
 
 
 def weight_fields(relation: object) -> tuple[tuple[str, ParameterId], ...]:
@@ -510,6 +617,29 @@ def _limits(relation: str) -> Iterator[None]:
         raise ValueError(
             f"a query of {relation!r} exceeds its limits ({message}): raise "
             f"`{field}` in the limits"
+        ) from error
+
+
+@contextmanager
+def _limits_except_size(relation: str) -> Iterator[None]:
+    """Name the limit of a refusal, letting a size refusal through to the caller.
+
+    Parameters
+    ----------
+    relation : str
+        The relation named in diagnostics.
+
+    Yields
+    ------
+    None
+        Control.
+    """
+    try:
+        yield
+    except ProductiveEpsilonCycleError as error:
+        raise ValueError(
+            f"a query of {relation!r} has a productive epsilon cycle, which needs "
+            "closure: raise `closure` in the limits above 0"
         ) from error
 
 
@@ -1200,6 +1330,130 @@ class _Query:
             dict(zip(self.adapter.fields, counts.unbind(), strict=True)), encoded
         )
 
+    @cached_property
+    def recipe(self) -> _RecipeLeaves | None:
+        """The derived relation as a recipe of primitive leaves, or None.
+
+        None for a primitive relation (served by its own leaf and the
+        wavefront) and for a recipe with an auto-intersection, whose delay
+        certificate needs the materialized operand.
+        """
+        relation = self.adapter.relation
+        if isinstance(relation, RationalRelationSpec):
+            return None
+        leaves = recipe_leaves(relation, self.adapter.owners)
+        if isinstance(leaves.recipe, Leaf) or not lazy_supported(leaves.recipe):
+            return None
+        return leaves
+
+    @lru_cache(maxsize=1024)  # noqa: B019
+    def recipe_query(
+        self,
+        words: tuple[tuple[int, ...] | None, ...],
+        states: int,
+        work: int,
+        closure: int,
+        options: EngineOptions,
+    ) -> RecipeQuery:
+        """Compile one observation of the derived relation, observation first.
+
+        Parameters
+        ----------
+        words : tuple
+            The symbols of each observed tape, or None for an unobserved one.
+        states, work, closure : int
+            The limits.
+        options : EngineOptions
+            The engine switches.
+
+        Returns
+        -------
+        RecipeQuery
+            The compiled observation, cached across calls.
+        """
+        recipe = self.recipe
+        assert recipe is not None
+        with _limits_except_size(self.name):
+            return RecipeQuery(
+                recipe.leaves,
+                recipe.tables,
+                recipe.recipe,
+                len(self.adapter.fields),
+                words,
+                states,
+                work,
+                closure,
+                options,
+            )
+
+    def _lazy(
+        self,
+        words: tuple[tuple[int, ...] | None, ...],
+        values: tuple[torch.Tensor, ...],
+        states: int,
+        work: int,
+        closure: int,
+        result_type: TypeExpr,
+    ) -> object:
+        """Evaluate a path-sum query of a derived relation on its lazy plan.
+
+        The slots of the plan are the weights fields, so the log slots are
+        the log field values and expected counts are their derivatives.
+
+        Raises
+        ------
+        RelationLimitError
+            If the lazy plan exceeds a limit (the caller then tries the
+            materialized cascade).
+        """
+        options = current_options()
+        operation = self.adapter.operation
+        algebra = self.layout.algebra
+        tracked = torch.is_grad_enabled() and any(v.requires_grad for v in values)
+        stacked = torch.stack(values) if values else torch.zeros(0, dtype=torch.float64)
+        log_slots = stacked if algebra is LOG_PROB else _markov_log_weights(stacked)
+        query = self.recipe_query(words, states, work, closure, options)
+        with _limits_except_size(self.name):
+            if operation == "weight":
+                if algebra is LOG_PROB:
+                    return query.log_total(stacked)
+                return query.real_total(stacked)
+            if operation == "log_prob":
+                inputs = self.layout.input_tapes
+                marginal = self.recipe_query(
+                    (*words[:inputs], *(None,) * (len(words) - inputs)),
+                    states,
+                    work,
+                    closure,
+                    options,
+                )
+                numerator = query.log_total(log_slots)
+                denominator = marginal.log_total(log_slots)
+                if not bool(torch.isfinite(denominator)):
+                    raise ValueError(
+                        f"the input observation of {self.name!r} has no accepting "
+                        "path of positive weight, so it has no conditional law"
+                    )
+                return _conditional_log_ratio(numerator, denominator, LOG_PROB)
+            if operation == "entropy":
+                if not bool(torch.isfinite(query.log_total(log_slots.detach()))):
+                    raise ValueError(
+                        f"the observation of {self.name!r} has no accepting path "
+                        "of positive weight, so it has no path law"
+                    )
+                return query.entropy(log_slots, tracked)
+            assert operation == "expected_counts"
+            with torch.enable_grad():
+                theta = _theta(values, algebra)
+                total = query.log_total(theta)
+                if not bool(torch.isfinite(total)):
+                    raise ValueError(
+                        f"the observation of {self.name!r} has no accepting path "
+                        "of positive weight, so it has no path law"
+                    )
+                counts = _uses(total, theta, tracked)
+            return self.counts_record(counts, not isinstance(result_type, RecordType))
+
     def _engine(
         self,
         machine: _Machine,
@@ -1306,9 +1560,21 @@ class _Query:
         )
         values = self.fields(argument[arity])
         states, work, closure = self.limits(argument[arity + 1])
-        machine = self.machine(states, work)
         operation = adapter.operation
         options = current_options()
+        if (
+            options.enabled
+            and options.compile.lazy
+            and operation not in ("best", "sample", "expected_arc_counts")
+            and self.recipe is not None
+        ):
+            try:
+                return self._lazy(words, values, states, work, closure, result_type)
+            except RelationLimitError:
+                # the materialized cascade may fit where the lazy plan does
+                # not; the query is refused only when both exceed the limits
+                pass
+        machine = self.machine(states, work)
         if options.enabled and operation not in ("best", "sample"):
             return self._engine(machine, words, values, closure, options, result_type)
         walks = machine.walks(words, closure)
@@ -1386,6 +1652,45 @@ class _Query:
         return self.path_record(machine, walks, path, values, result_type)
 
 
+_QUERIES: OrderedDict[tuple[TextRelationQuery, str], _Query] = OrderedDict()
+"""Query runtimes by relation and name, so every run of a module shares its plans."""
+
+_QUERY_CACHE_SIZE = 256
+"""The most query runtimes kept; each holds its own bounded plan caches."""
+
+
+def _query_for(adapter: TextRelationQuery, name: str) -> _Query:
+    """The shared query runtime of a relation query, created on first use.
+
+    A handler is attached afresh for every run of a module (each step of a
+    fit, each draw), but the relation, its tapes and its operation are the
+    same, so the runtime and its compiled plans are kept across runs, keyed
+    by the query descriptor's content.
+
+    Parameters
+    ----------
+    adapter : TextRelationQuery
+        The query descriptor.
+    name : str
+        The relation named in diagnostics.
+
+    Returns
+    -------
+    _Query
+        The runtime.
+    """
+    key = (adapter, name)
+    query = _QUERIES.get(key)
+    if query is None:
+        query = _Query(adapter, name)
+        _QUERIES[key] = query
+        if len(_QUERIES) > _QUERY_CACHE_SIZE:
+            _QUERIES.popitem(last=False)
+    else:
+        _QUERIES.move_to_end(key)
+    return query
+
+
 def text_relation_handler(
     definition: HandlerDef, adapter: TextRelationQuery
 ) -> RuntimeHandler:
@@ -1404,7 +1709,7 @@ def text_relation_handler(
         A linear sparse relation query attachment.
     """
     name = definition.name.rsplit(".", 2)[0]
-    query = _Query(adapter, name)
+    query = _query_for(adapter, name)
     result = definition.output_type
     operation = adapter.operation
 

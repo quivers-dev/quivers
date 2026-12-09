@@ -29,9 +29,13 @@ class Leaf:
     ----------
     index : int
         The leaf's position in the sequence passed to the backend.
+    inputs : int
+        The number of leading input tapes of the leaf, which orders the
+        result tapes of a join.
     """
 
     index: int
+    inputs: int = 1
 
 
 @dataclass(frozen=True, slots=True)

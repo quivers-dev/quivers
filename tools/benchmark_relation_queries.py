@@ -100,6 +100,72 @@ export define normalizer(x : String, copy : Real, sub : Real, del : Real, ins : 
 """
 
 
+_REPOSITORY = __import__("pathlib").Path(__file__).resolve().parents[1]
+
+_FIT_SOURCE = _REPOSITORY / "tests" / "relation_engine" / "test_memory.py"
+
+_STUDY = _REPOSITORY / "tests" / "qiec" / "golden" / "study_channel" / "chan.qvr"
+
+
+def _fit_source(steps: int, pairs: int, seed: int = 5) -> str:
+    """The noisy-channel fit of the memory test, with `pairs` seeded pairs."""
+    import ast
+
+    tree = ast.parse(_FIT_SOURCE.read_text())
+    source = next(
+        node.value.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and getattr(node.targets[0], "id", "") == "_SOURCE"
+    )
+    random = Random(seed)
+    rows = []
+    for _ in range(pairs):
+        m = "".join(random.choice("ab") for _ in range(random.randint(4, 8)))
+        h = "".join(
+            c if random.random() > 0.15 else random.choice("ab")
+            for c in m
+            if random.random() > 0.1
+        )
+        rows.append(f'["{m}", "{h}"]')
+    source = source.replace("String[Fin 6, Fin 2]", f"String[Fin {pairs}, Fin 2]")
+    start = source.index("    return [[")
+    end = source.index("\n", start)
+    source = source[:start] + "    return [" + ", ".join(rows) + "]" + source[end:]
+    return source.replace("STEPS", str(steps)).replace("DRAWS", "2")
+
+
+def _fit(steps: int, pairs: int) -> tuple[float, float]:
+    """Wall seconds and peak resident megabytes of one fit in a child process."""
+    import resource
+    import tempfile
+    from pathlib import Path
+
+    folder = Path(tempfile.mkdtemp())
+    (folder / ".qvr").mkdir()
+    path = folder / "fit.qvr"
+    path.write_text(_fit_source(steps, pairs))
+    script = (
+        "import resource, sys, time\n"
+        "from quivers.cli import main\n"
+        "begin = time.perf_counter()\n"
+        f"code = main(['experiment', 'run', {str(path)!r} + ':fit', '--rerun'])\n"
+        "print(time.perf_counter() - begin)\n"
+        "print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)\n"
+        "sys.exit(code)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=folder,
+        check=True,
+    )
+    del resource
+    lines = done.stdout.strip().splitlines()
+    return float(lines[-2]), float(lines[-1])
+
+
 def _word(random: Random, length: int) -> str:
     return "".join(random.choice(_SYMBOLS) for _ in range(length))
 
@@ -134,6 +200,45 @@ def _case(name: str, length: int, repeats: int) -> dict[str, float]:
 
     torch.set_num_threads(1)
     random = Random(11)
+    if name == "fit_step":
+        few, few_peak = _fit(2, 48)
+        many, many_peak = _fit(12, 48)
+        return {
+            "compile_ms": float("nan"),
+            "step_ms": 1000 * (many - few) / 10,
+            "peak_mb_12_steps": many_peak,
+            "peak_mb_2_steps": few_peak,
+        }
+    if name == "study_channel":
+        import resource
+
+        from quivers.dsl import Compiler as _Compiler
+        from quivers.dsl.modules import interpret_file
+        from quivers.qiec.entries import invoke_entry as _invoke
+
+        begin = perf_counter()
+        flat = interpret_file(str(_STUDY), roots=(_STUDY.parent,))
+        module = _Compiler(
+            flat.module, module_name="chan", file_path=str(_STUDY)
+        ).qiec_module
+        checked = 1000 * (perf_counter() - begin)
+        before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+        row: dict[str, float] = {"compile_ms": checked}
+        for entry, arguments in (
+            ("normalizer", ("bá#ki",)),
+            ("adjusted", ("bá#ki", "ba#ki")),
+        ):
+            _invoke(module, entry, arguments)
+            times = []
+            for _ in range(repeats):
+                begin = perf_counter()
+                _invoke(module, entry, arguments)
+                times.append(1000 * (perf_counter() - begin))
+            row[f"{entry}_ms"] = median(times)
+        after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+        row["evaluation_peak_growth_mb"] = after - before
+        row["peak_mb"] = after
+        return row
     start = perf_counter()
     if name in ("lexicon", "lexicon_compile"):
         source = _edit_source() + _lexicon_source(2000) + _LEXICON_QUERY
@@ -205,6 +310,8 @@ def main() -> None:
         ("pairs", 50),
         ("lexicon_compile", 0),
         ("lexicon", 50),
+        ("fit_step", 0),
+        ("study_channel", 0),
     ]
     print("Case | Length | Compile ms | First ms | Median ms | Other")
     print("--- | --- | --- | --- | --- | ---")

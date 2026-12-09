@@ -508,21 +508,26 @@ class PlanEvaluator:
     ----------
     plan : StructuralPlan
         The compiled plan.
-    tables : LeafTables
-        The side tables of the plan's single machine leaf.
+    tables : LeafTables or tuple
+        The side tables of the plan's single machine leaf; or, for a
+        recipe plan, one ``(LeafTables, slot map)`` pair per leaf
+        occurrence, the slot map sending each leaf slot to a global slot.
     closure : int or None
         The largest component order solved; zero refuses any productive
         cycle, None places no bound.
     options : ClosureOptions
         How cyclic components are closed.
+    slot_count : int
+        The number of global slots of a recipe plan.
     """
 
     def __init__(
         self,
         plan: StructuralPlan,
-        tables: LeafTables,
+        tables: LeafTables | tuple[tuple[LeafTables, np.ndarray], ...],
         closure: int | None,
         options: ClosureOptions = ClosureOptions(),
+        slot_count: int = 0,
     ) -> None:
         machine = plan.machine
         self.plan = plan
@@ -530,17 +535,49 @@ class PlanEvaluator:
         self.size = machine.num_states
         sources = machine.arc_sources
         targets = machine.arc_targets
-        offsets = plan.arc_source_offsets[:: plan.num_leaves]
-        # the first source of every arc is its machine-leaf arc
-        leaf_arcs = plan.arc_source_indices[offsets[:-1]]
-        self.arc_slot = torch.as_tensor(tables.arc_slot[leaf_arcs])
-        self.arc_origin = tables.arc_origin[leaf_arcs]
+        final = np.flatnonzero(machine.final_weights != 0)
+        self.final_state = torch.as_tensor(final.copy())
         self.arc_source = torch.as_tensor(sources.copy())
         self.arc_target = torch.as_tensor(targets.copy())
-        final = np.flatnonzero(machine.final_weights != 0)
-        leaf_state = plan.state_leaves[final, 0]
-        self.final_state = torch.as_tensor(final.copy())
-        self.final_slot = torch.as_tensor(tables.final_slot[leaf_state])
+        self.arc_slots: torch.Tensor | None = None
+        self.final_slots: torch.Tensor | None = None
+        if isinstance(tables, LeafTables):
+            offsets = plan.arc_source_offsets[:: plan.num_leaves]
+            # the first source of every arc is its machine-leaf arc
+            leaf_arcs = plan.arc_source_indices[offsets[:-1]]
+            self.arc_slot = torch.as_tensor(tables.arc_slot[leaf_arcs])
+            self.arc_origin = tables.arc_origin[leaf_arcs]
+            leaf_state = plan.state_leaves[final, 0]
+            self.final_slot = torch.as_tensor(tables.final_slot[leaf_state])
+        else:
+            # a recipe plan: each arc and final weight is a product of
+            # sources over leaf occurrences, read as global slots
+            arc_slots = torch.as_tensor(
+                _source_slots(
+                    plan.arc_source_offsets,
+                    plan.arc_source_kinds,
+                    plan.arc_source_indices,
+                    plan.num_leaves,
+                    len(targets),
+                    tables,
+                    slot_count,
+                )
+            )
+            finals = _source_slots(
+                plan.final_offsets,
+                np.ones(len(plan.final_states), dtype=np.int64),
+                plan.final_states,
+                plan.num_leaves,
+                self.size,
+                tables,
+                slot_count,
+            )
+            final_slots = torch.as_tensor(finals[final].copy())
+            self.arc_slots, self.final_slots = arc_slots, final_slots
+            self.arc_slot = arc_slots[:, 0]
+            self.final_slot = final_slots[:, 0]
+            self.arc_origin = np.full(len(targets), -1, dtype=np.int64)
+        self.slot_count = slot_count
         self.start = machine.start
         components = plan.components
         cyclic = plan.component_cyclic
@@ -675,7 +712,7 @@ class PlanEvaluator:
         torch.Tensor
             One weight per plan arc.
         """
-        weights = slots.index_select(0, self.arc_slot)
+        weights = self._gather(slots, self.arc_slots, self.arc_slot, semiring)
         if marks is not None:
             weights = semiring.times(weights, semiring.lift(marks))
         return weights
@@ -748,12 +785,26 @@ class PlanEvaluator:
                 updated = torch.cat((updated, members.reshape(-1)))
                 values = torch.cat((values, closed.reshape(-1)))
             alpha = alpha.index_put((updated,), values)
-        final = slots.index_select(0, self.final_slot)
+        final = self._gather(slots, self.final_slots, self.final_slot, semiring)
         if final_marks is not None:
             final = semiring.times(final, semiring.lift(final_marks))
         return semiring.sum(
             semiring.times(alpha.index_select(0, self.final_state), final), 0
         )
+
+    @staticmethod
+    def _gather(
+        slots: torch.Tensor,
+        matrix: torch.Tensor | None,
+        single: torch.Tensor,
+        semiring: Semiring,
+    ) -> torch.Tensor:
+        """The product of each row's slot weights; a padded entry weighs one."""
+        if matrix is None:
+            return slots.index_select(0, single)
+        extended = torch.cat((slots, slots.new_full((1,), semiring.one)))
+        picked = extended.index_select(0, matrix.reshape(-1)).reshape(matrix.shape)
+        return picked.sum(1) if semiring.name == "log" else picked.prod(1)
 
     def _close(
         self, entry: torch.Tensor, matrix: torch.Tensor, semiring: Semiring
@@ -811,8 +862,44 @@ class PlanEvaluator:
         self, arcs: torch.Tensor, finals: torch.Tensor, slots: int
     ) -> torch.Tensor:
         """Expected uses of each weight slot from arc and final counts."""
-        counts = arcs.new_zeros(slots).index_add(0, self.arc_slot, arcs)
-        return counts.index_add(0, self.final_slot, finals)
+        if self.arc_slots is None or self.final_slots is None:
+            counts = arcs.new_zeros(slots).index_add(0, self.arc_slot, arcs)
+            return counts.index_add(0, self.final_slot, finals)
+        counts = arcs.new_zeros(slots + 1)
+        for column in self.arc_slots.unbind(1):
+            counts = counts.index_add(0, column, arcs)
+        for column in self.final_slots.unbind(1):
+            counts = counts.index_add(0, column, finals)
+        return counts[:slots]
+
+
+def _source_slots(
+    offsets: np.ndarray,
+    kinds: np.ndarray,
+    indices: np.ndarray,
+    leaves: int,
+    rows: int,
+    tables: tuple[tuple[LeafTables, np.ndarray], ...],
+    slot_count: int,
+) -> np.ndarray:
+    """Global slots of every row's sources, padded with ``slot_count`` (weight one)."""
+    pairs = np.diff(offsets)
+    owner = np.repeat(np.arange(rows * leaves, dtype=np.int64), pairs)
+    row, leaf = owner // leaves, owner % leaves
+    slot = np.empty(len(indices), dtype=np.int64)
+    for occurrence, (table, mapping) in enumerate(tables):
+        mine = leaf == occurrence
+        local = np.where(
+            kinds[mine] == 0,
+            table.arc_slot[np.where(kinds[mine] == 0, indices[mine], 0)],
+            table.final_slot[np.where(kinds[mine] == 1, indices[mine], 0)],
+        )
+        slot[mine] = mapping[local]
+    width = int(np.bincount(row, minlength=rows).max(initial=1)) if rows else 1
+    position = np.arange(len(row)) - np.searchsorted(row, row)
+    matrix = np.full((rows, max(width, 1)), slot_count, dtype=np.int64)
+    matrix[row, position] = slot
+    return matrix
 
 
 Transform = Callable[[torch.Tensor], torch.Tensor]

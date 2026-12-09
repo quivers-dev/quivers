@@ -701,6 +701,31 @@ def _member(algebra, name, member, observed):
     return case
 
 
+_STUDY = Path(__file__).with_name("study_channel") / "chan.qvr"
+
+
+def _study_channel() -> list[float]:
+    """A schema-declared edit transducer joined with a table-backed preference."""
+    from quivers.dsl.modules import interpret_file
+    from quivers.qiec.entries import invoke_entry
+
+    flat = interpret_file(str(_STUDY), roots=(_STUDY.parent,))
+    module = Compiler(
+        flat.module, module_name="chan", file_path=str(_STUDY)
+    ).qiec_module
+    assert module is not None
+    results: list[float] = []
+    for entry, arguments in (
+        ("total", ("bá#ki",)),
+        ("normalizer", ("bá#ki",)),
+        ("mass", ("ba#ki",)),
+        ("tone_errors", ("bá#ki", "ba#ki")),
+        ("adjusted", ("bá#ki", "ba#ki")),
+    ):
+        results.extend(_flat(invoke_entry(module, entry, arguments).value))
+    return results
+
+
 CASES: dict[str, Callable[[], list[float]]] = {}
 for _algebra, _tag in ((MARKOV, "markov"), (LOG_PROB, "logprob")):
     for _operation in (
@@ -775,6 +800,7 @@ CASES["regular_ep"] = _regular_ep
 CASES["finite_ep"] = _finite_ep
 CASES["alignment_map"] = _alignment_map
 CASES["auto_intersection"] = _auto_intersection
+CASES["study_channel"] = _study_channel
 
 
 def record() -> dict[str, list[float]]:
