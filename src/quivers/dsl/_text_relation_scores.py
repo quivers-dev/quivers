@@ -23,6 +23,8 @@ from quivers.dsl._relation_specs import (
 from quivers.dsl.program_elaboration import RANDOM_INSTANCE
 from quivers.qiec._symbol_codes import ambiguous_spelling, render_spelling
 from quivers.qiec._text_relation import (
+    LIMIT_BOUNDS_TYPE,
+    LIMIT_SOLVE_DEFAULTS,
     LIMITS_TYPE,
     carrier_type,
     query_types,
@@ -51,7 +53,7 @@ from quivers.qiec.kinds import DATA_ROW, NAT, TypeBinder
 from quivers.qiec.module import NamedComputation, NamedEffectInstance
 from quivers.qiec.names import member_name
 from quivers.qiec.relations import RationalRelationSpec
-from quivers.qiec.rows import RowContainment
+from quivers.qiec.rows import RowContainment, RowOptional, RowPredicate
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -63,6 +65,7 @@ from quivers.qiec.terms import (
     LiteralValue,
     Local,
     Perform,
+    RecordDefaults,
     RecordFieldValue,
     RecordRestriction,
     RecordValue,
@@ -92,6 +95,7 @@ if TYPE_CHECKING:
 
 
 _ROW = "r"
+_LIMITS_ROW = "l"
 
 
 def _relations(elaborator: _Elaborator) -> dict[str, TextRelation]:
@@ -717,15 +721,31 @@ def _query(
     elaborator.registry.register_handler(handler)
 
     telescope: tuple[TypeBinder, ...] = ()
-    predicates: tuple[RowContainment, ...] = ()
+    predicates: tuple[RowPredicate, ...] = ()
     if adapter.tape is None:
         # any record with at least the weights fields is accepted and cut
         # down to exactly the weights record before the request
         weights = inputs[len(families)] if layout is None else user_weights
         assert isinstance(weights, RecordType)
         row = TypeVariable(name=_ROW, kind=DATA_ROW)
-        telescope = (TypeBinder(name=_ROW, kind=DATA_ROW),)
-        predicates = (RowContainment(smaller=weights.row, larger=TypeRow(tail=row)),)
+        # any record with at least the bounds is accepted, and completed
+        # with the default of each solve setting it omits
+        limits_row = TypeRow(tail=TypeVariable(name=_LIMITS_ROW, kind=DATA_ROW))
+        solve = TypeRow(
+            fields=tuple(
+                RowField(label=label, type=type_)
+                for label, type_, _ in LIMIT_SOLVE_DEFAULTS
+            )
+        )
+        telescope = (
+            TypeBinder(name=_ROW, kind=DATA_ROW),
+            TypeBinder(name=_LIMITS_ROW, kind=DATA_ROW),
+        )
+        predicates = (
+            RowContainment(smaller=weights.row, larger=TypeRow(tail=row)),
+            RowContainment(smaller=LIMIT_BOUNDS_TYPE.row, larger=limits_row),
+            RowOptional(optional=solve, larger=limits_row),
+        )
         open_weights = RecordType(row=TypeRow(tail=row))
         parameters = (
             *(
@@ -733,11 +753,24 @@ def _query(
                 for index, word in enumerate(families)
             ),
             Local(name="weights", type=open_weights),
-            Local(name="limits", type=LIMITS_TYPE),
+            Local(name="limits", type=RecordType(row=limits_row)),
         )
         arguments: list[Value] = [Var(local=local) for local in parameters]
         arguments[len(families)] = RecordRestriction(
             record=Var(local=parameters[len(families)]), result_type=weights
+        )
+        arguments[len(families) + 1] = RecordDefaults(
+            record=Var(local=parameters[len(families) + 1]),
+            defaults=RecordValue(
+                fields=tuple(
+                    RecordFieldValue(
+                        label=label, value=LiteralValue(value=value, type=type_)
+                    )
+                    for label, type_, value in LIMIT_SOLVE_DEFAULTS
+                ),
+                result_type=RecordType(row=solve),
+            ),
+            result_type=LIMITS_TYPE,
         )
     else:
         parameters = (Local(name="word", type=inputs[0]),)

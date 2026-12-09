@@ -17,6 +17,7 @@ from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from functools import cached_property, lru_cache
 from hashlib import blake2b
 from math import inf, isfinite
@@ -86,7 +87,9 @@ from quivers.qiec.types import (
     product_type,
 )
 
-LIMITS_TYPE = RecordType(
+from quivers.core.relations.engine.evaluate import ClosureOptions
+
+LIMIT_BOUNDS_TYPE = RecordType(
     row=TypeRow(
         fields=(
             RowField(label="states", type=INT),
@@ -95,7 +98,30 @@ LIMITS_TYPE = RecordType(
         )
     )
 )
-"""The record of query limits that `std.strings.Limits` names."""
+"""The fields every limits record has: the bounds on machine size and work."""
+
+LIMIT_SOLVE_DEFAULTS: tuple[tuple[str, TypeExpr, float | int], ...] = (
+    ("iterations", INT, ClosureOptions().iterations),
+    ("tolerance", REAL, ClosureOptions().tolerance),
+)
+"""The fields a limits record may omit, each with its type and default.
+
+The defaults are the engine's own iterative-solve settings, so a record
+without them solves as the engine does by default."""
+
+LIMITS_TYPE = RecordType(
+    row=TypeRow(
+        fields=(
+            *LIMIT_BOUNDS_TYPE.row.fields,
+            *(
+                RowField(label=label, type=type_)
+                for label, type_, _ in LIMIT_SOLVE_DEFAULTS
+            ),
+        )
+    )
+)
+"""The record of query limits that `std.strings.Limits` names, as a query
+request receives it: the bounds and the iterative-solve settings."""
 
 _LIMIT_FIELDS = ("states", "work", "closure")
 _SOLVE_FIELDS = ("iterations", "tolerance")
@@ -160,7 +186,16 @@ def _solve_settings(record: object) -> Iterator[None]:
     closure = current_options().closure
     tolerance, iterations = closure.tolerance, closure.iterations
     if "tolerance" in fields:
-        tolerance = float(torch.as_tensor(fields["tolerance"]).detach())
+        given = fields["tolerance"]
+        # a setting, not arithmetic: an exact tolerance is read as the
+        # nearest float, which is what the solver compares against
+        if isinstance(given, RationalTensor):
+            exact = given.exact()
+            if not isinstance(exact, Fraction):
+                raise ValueError(f"limit 'tolerance' must be a scalar, got {exact}")
+            tolerance = float(exact)
+        else:
+            tolerance = float(torch.as_tensor(given).detach())
         if not (math.isfinite(tolerance) and tolerance > 0):
             raise ValueError(
                 f"limit 'tolerance' must be positive and finite, got {tolerance}"
@@ -2408,6 +2443,8 @@ def text_relation_batch_handler(
 
 __all__ = [
     "LIMITS_TYPE",
+    "LIMIT_BOUNDS_TYPE",
+    "LIMIT_SOLVE_DEFAULTS",
     "as_cascade",
     "carrier_type",
     "query_types",

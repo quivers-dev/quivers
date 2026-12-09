@@ -1,6 +1,6 @@
 """Row predicates, their evidence, and the checker's row and function rules.
 
-Containment and combination are decided on closed rows and entailed on
+Containment, combination, and optional containment are decided on closed rows and entailed on
 open ones by the predicates a computation states; each test of a rule is
 paired with the inputs the rule must reject, so a checker that accepts
 everything fails here.
@@ -26,6 +26,7 @@ from quivers.qiec.rows import (
     ContainmentEvidence,
     RowCombination,
     RowContainment,
+    RowOptional,
     RowTheory,
     closed_row,
     combination_evidence,
@@ -34,6 +35,7 @@ from quivers.qiec.rows import (
     entails,
     entails_combination,
     entails_containment,
+    entails_optional,
     row_variable,
 )
 from quivers.qiec.terms import (
@@ -44,6 +46,7 @@ from quivers.qiec.terms import (
     LiteralValue,
     Local,
     RecordConcat,
+    RecordDefaults,
     RecordFieldValue,
     RecordRestriction,
     RecordValue,
@@ -461,3 +464,120 @@ def test_local_recursion_sees_its_own_group() -> None:
     unbound = group.with_(body=Return(value=Var(local=loop.with_(name="other"))))
     with pytest.raises(KernelError, match="unbound"):
         infer_computation(unbound, KernelRegistry())
+
+
+# ---------------------------------------------------------------------------
+# optional containment and records completed with defaults
+# ---------------------------------------------------------------------------
+
+_SOLVE = closed_row([("iterations", INT), ("tolerance", REAL)])
+_BOUNDS = closed_row([("closure", INT), ("states", INT)])
+_FULL = RecordType(
+    row=closed_row(
+        [("closure", INT), ("iterations", INT), ("states", INT), ("tolerance", REAL)]
+    )
+)
+
+
+def test_optional_containment_of_closed_rows_allows_absence_but_not_another_type() -> (
+    None
+):
+    assert entails_optional(_SOLVE, _BOUNDS)
+    assert entails_optional(_SOLVE, closed_row([("states", INT), ("tolerance", REAL)]))
+    assert not entails_optional(
+        _SOLVE, closed_row([("states", INT), ("tolerance", INT)])
+    )
+    assert not entails_optional(_row(tail=_R), _BOUNDS)
+
+
+def test_optional_containment_in_a_tail_needs_an_absence_or_a_statement() -> None:
+    open_row = _row(("states", INT), tail=_R)
+    assert not entails_optional(_SOLVE, open_row)
+    stated = RowOptional(optional=_SOLVE, larger=_row(tail=_R))
+    assert entails(stated, RowTheory().extended([stated], []))
+    assert entails_optional(_SOLVE, open_row, RowTheory().extended([stated], []))
+    lacking = RowTheory().extended(
+        [], [_row(("iterations", INT), ("tolerance", REAL), tail=_R)]
+    )
+    assert entails_optional(_SOLVE, _row(tail=_R), lacking)
+    placed = RowContainment(smaller=_SOLVE, larger=_row(tail=_R))
+    assert entails_optional(_SOLVE, _row(tail=_R), RowTheory().extended([placed], []))
+    elsewhere = RowOptional(optional=_SOLVE, larger=_row(tail=_S))
+    assert not entails_optional(
+        _SOLVE, _row(tail=_R), RowTheory().extended([elsewhere], [])
+    )
+
+
+def _defaults() -> RecordValue:
+    return _record(iterations=100000, tolerance=1e-13)
+
+
+def test_a_record_lacking_defaulted_fields_is_completed() -> None:
+    completed = RecordDefaults(
+        record=_record(states=10, closure=2),
+        defaults=_defaults(),
+        result_type=_FULL,
+    )
+    assert infer_value(completed, KernelRegistry()) == _FULL
+    given = RecordDefaults(
+        record=_record(states=10, closure=2, tolerance=0.5, extra=1),
+        defaults=_defaults(),
+        result_type=_FULL,
+    )
+    assert infer_value(given, KernelRegistry()) == _FULL
+
+
+def test_completion_refuses_a_missing_required_field_or_a_mistyped_default() -> None:
+    with pytest.raises(KernelError, match="needs .*<= "):
+        infer_value(
+            RecordDefaults(
+                record=_record(states=10), defaults=_defaults(), result_type=_FULL
+            ),
+            KernelRegistry(),
+        )
+    with pytest.raises(KernelError, match="<=\\?"):
+        infer_value(
+            RecordDefaults(
+                record=_record(states=10, closure=2, tolerance=1),
+                defaults=_defaults(),
+                result_type=_FULL,
+            ),
+            KernelRegistry(),
+        )
+    with pytest.raises(KernelError, match="not a field of"):
+        infer_value(
+            RecordDefaults(
+                record=_record(states=10, closure=2),
+                defaults=_record(iterations=1, tolerance=1e-13, other=1),
+                result_type=_FULL,
+            ),
+            KernelRegistry(),
+        )
+
+
+def test_completion_of_an_open_record_needs_the_stated_predicates() -> None:
+    open_type = RecordType(row=_row(tail=_R))
+    local = Local(name="limits", type=open_type)
+    completed = RecordDefaults(
+        record=Var(local=local), defaults=_defaults(), result_type=_FULL
+    )
+    bare = CheckContext().extend(local)
+    with pytest.raises(KernelError, match="needs"):
+        infer_value(completed, KernelRegistry(), bare)
+    only_required = bare.with_rows(
+        RowTheory().extended(
+            [RowContainment(smaller=_BOUNDS, larger=_row(tail=_R))], []
+        )
+    )
+    with pytest.raises(KernelError, match="<=\\?"):
+        infer_value(completed, KernelRegistry(), only_required)
+    stated = bare.with_rows(
+        RowTheory().extended(
+            [
+                RowContainment(smaller=_BOUNDS, larger=_row(tail=_R)),
+                RowOptional(optional=_SOLVE, larger=_row(tail=_R)),
+            ],
+            [],
+        )
+    )
+    assert infer_value(completed, KernelRegistry(), stated) == _FULL

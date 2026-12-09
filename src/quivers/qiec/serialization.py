@@ -408,7 +408,7 @@ from quivers.stochastic.planning import (
 )
 
 from quivers.qiec.kinds import DataRowKind
-from quivers.qiec.rows import RowCombination, RowContainment
+from quivers.qiec.rows import RowCombination, RowContainment, RowOptional
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.terms import (
     Apply,
@@ -419,6 +419,7 @@ from quivers.qiec.terms import (
     Lambda,
     LetRec,
     RecordConcat,
+    RecordDefaults,
     RecordFieldValue,
     RecordRestriction,
     RecordValue,
@@ -748,11 +749,13 @@ _NODE_CLASSES = (
     VariantType,
     RowContainment,
     RowCombination,
+    RowOptional,
     RecordFieldValue,
     RecordValue,
     FieldProjection,
     RecordRestriction,
     RecordConcat,
+    RecordDefaults,
     VariantInjection,
     VariantEmbed,
     Lambda,
