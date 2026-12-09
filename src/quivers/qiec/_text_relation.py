@@ -36,7 +36,8 @@ from quivers.core.relations.paths import (
 )
 from quivers.qiec._relation_operations import _RelationInterface
 from quivers.qiec.builtins import COMPUTE, COMPUTE_APPLY, compute_handler
-from quivers.qiec.canonical import LOG_WEIGHT
+from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
+from quivers.qiec.kinds import NAT
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.contracts import ParameterId
 from quivers.qiec.effects import EMPTY_ROW, HandlerDef, ResumptionGrade
@@ -60,6 +61,7 @@ from quivers.qiec.types import (
     REAL,
     STRING,
     UNIT,
+    IndexLiteral,
     RecordType,
     RowField,
     TypeApplication,
@@ -292,6 +294,10 @@ def query_types(
         "weight": carrier_type(adapter.relation),
         "log_prob": LOG_WEIGHT,
         "expected_counts": counts,
+        "expected_arc_counts": tensor_type(
+            REAL,
+            (IndexLiteral(value=len(getattr(adapter.relation, "arcs", ())), sort=NAT),),
+        ),
         "best": path,
         "entropy": REAL,
     }
@@ -1189,6 +1195,21 @@ class _Query:
                     "path of positive weight, so it has no conditional law"
                 )
             return _conditional_log_ratio(numerator, denominator, LOG_PROB)
+        if operation == "expected_arc_counts":
+            log_slots = machine.log_slots(values)
+            with _limits(self.name):
+                total = machine.log_total(walks, log_slots)
+                if not bool(torch.isfinite(total)):
+                    raise ValueError(
+                        f"the observation of {self.name!r} has no accepting path "
+                        "of positive weight, so it has no path law"
+                    )
+                counts = walks.counts(log_slots, LOG_PROB)
+            result = counts.counts.new_zeros((len(machine.topology.arcs),))
+            if counts.arc_ids:
+                index = torch.tensor(counts.arc_ids, dtype=torch.long)
+                result = result.index_add(0, index, counts.counts)
+            return result
         if operation == "entropy":
             log_slots = machine.log_slots(values)
             with _limits(self.name):
@@ -1250,6 +1271,7 @@ def text_relation_handler(
     name = definition.name.rsplit(".", 2)[0]
     query = _Query(adapter, name)
     result = definition.output_type
+    operation = adapter.operation
 
     def evaluate(argument: object, _context: ClauseContext) -> object:
         """Evaluate the query at the checked runtime arguments.
@@ -1287,6 +1309,12 @@ def text_relation_handler(
             )
         if result == STRING:
             return isinstance(value, str)
+        if operation == "expected_arc_counts":
+            return (
+                isinstance(value, torch.Tensor)
+                and value.ndim == 1
+                and value.is_floating_point()
+            )
         if isinstance(result, TypeApplication) and result.arguments:
             # a first-order encoding of a counts or path record
             return isinstance(value, tuple) and len(value) == len(result.arguments)

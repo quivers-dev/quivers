@@ -668,7 +668,11 @@ def qiec_bindings(
                         owner=statement,
                         provenance=provenance,
                     )
-                    for name, kind in text_relation_members(len(alphabets), outputs)
+                    for name, kind in text_relation_members(
+                        len(alphabets),
+                        outputs,
+                        isinstance(statement, QiecRelationDecl),
+                    )
                 )
         elif isinstance(statement, QiecStringGraphDecl):
             out.append(

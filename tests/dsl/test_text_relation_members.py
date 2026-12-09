@@ -132,6 +132,9 @@ def test_primitive_and_derived_relations_generate_the_same_members():
         assert f"{relation}.expected_edit_count" not in bindings
     # a relation with no output tape has no conditional to normalize
     assert "said.log_prob" not in bindings
+    # traversals by arc need arcs that the source names
+    assert bindings["edit.expected_arc_counts"].kind == "computation"
+    assert "twice.expected_arc_counts" not in bindings
 
 
 def _finite_difference(entry: str, arguments: tuple, at: int, step: float = 1e-6):

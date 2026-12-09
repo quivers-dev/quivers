@@ -356,7 +356,7 @@ def text_relations(
 
 
 def text_relation_members(
-    tapes: int, outputs: bool
+    tapes: int, outputs: bool, primitive: bool = False
 ) -> tuple[tuple[str, Literal["family", "constructor", "computation"]], ...]:
     """Name the members a text relation generates.
 
@@ -366,6 +366,9 @@ def text_relation_members(
         The number of tapes.
     outputs : bool
         Whether the relation has an output tape.
+    primitive : bool
+        Whether the relation is declared by its arcs, which gives it
+        expected traversals by arc.
 
     Returns
     -------
@@ -386,7 +389,8 @@ def text_relation_members(
     members.extend(
         (name, "computation")
         for name in TEXT_RELATION_QUERIES
-        if outputs or name != "log_prob"
+        if (outputs or name != "log_prob")
+        and (primitive or name != "expected_arc_counts")
     )
     return tuple(members)
 
@@ -395,8 +399,13 @@ TEXT_RELATION_QUERIES = (
     "weight",
     "log_prob",
     "expected_counts",
+    "expected_arc_counts",
     "best",
     "sample",
     "entropy",
 )
-"""The queries every text relation generates, in declaration order."""
+"""The queries of text relations, in declaration order.
+
+`log_prob` needs an output tape, and `expected_arc_counts` a relation
+declared by its arcs.
+"""

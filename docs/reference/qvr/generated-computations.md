@@ -431,11 +431,17 @@ Every query takes one observation per tape, a weights record, and the
 | `R.weight(obs..., w, lim)` | `Real` or `LogWeight` | the sum of the weights of the accepting paths that agree with the observations |
 | `R.log_prob(obs..., w, lim)` | `LogWeight` | the log of that weight divided by the weight with every output tape unobserved |
 | `R.expected_counts(obs..., w, lim)` | `R.Counts` | the expected number of uses of each weight along a path, under the paths' weights normalized |
+| `R.expected_arc_counts(obs..., w, lim)` | `Real[Fin A]` | the expected number of traversals of each of the `A` arcs, in the order the declaration lists them |
 | `R.best(obs..., w, lim)` | `R.Path` | a path of maximum weight |
 | `R.sample(obs..., w, lim)` | `R.Path !{random}` | a path drawn from the normalized path weights |
 | `R.entropy(obs..., w, lim)` | `Real` | the entropy of that distribution, in nats |
 
-`log_prob` exists when the relation has an output tape. The weights
+`log_prob` exists when the relation has an output tape, and
+`expected_arc_counts` when the relation is declared by its arcs: a
+derived relation's arcs are those of its construction, which source does
+not name. Weighting the traversals by a cost per arc, as in
+`sum(R.expected_arc_counts(...) * costs)` with `costs : Int[Fin A]`,
+gives the expected total cost of a path. The weights
 argument may be any record with at least the fields of `R.Weights`, so a
 record that also holds other parameters of a model can be passed
 whole; a record that lacks a field is refused at the call, naming it.

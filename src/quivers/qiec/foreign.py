@@ -1135,7 +1135,14 @@ class TextRelationQuery(QiecModel):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     operation: Literal[
-        "weight", "log_prob", "expected_counts", "best", "sample", "entropy", "text"
+        "weight",
+        "log_prob",
+        "expected_counts",
+        "expected_arc_counts",
+        "best",
+        "sample",
+        "entropy",
+        "text",
     ]
     tape: int | None = None
     tag: Literal["text-relation-query"] = "text-relation-query"
@@ -1174,6 +1181,10 @@ class TextRelationQuery(QiecModel):
             raise ValueError("expected one weight identity per sorted weights field")
         if self.operation == "log_prob" and layout.input_tapes == len(layout.tapes):
             raise ValueError("a conditional log probability requires an output tape")
+        if self.operation == "expected_arc_counts" and type(self.relation).__name__ != (
+            "RationalRelationSpec"
+        ):
+            raise ValueError("expected counts by arc require a primitive relation")
         if (self.operation == "text") != (self.tape is not None) or (
             self.tape is not None and not 0 <= self.tape < len(layout.tapes)
         ):

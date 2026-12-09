@@ -189,6 +189,13 @@ def _wrappers(name: str, relation: Relation, algebra: str) -> str:
         + f"    let c <- {name}.expected_counts{call}\n"
         + f"    return [{counts}]\n"
     )
+    if relation.operation == "primitive":
+        lines.append(
+            f"export define {name}__arc_counts({parameters}) : "
+            f"Real[Fin {len(relation.arcs)}] !{{}} =\n"
+            + prelude
+            + f"    {name}.expected_arc_counts{call}\n"
+        )
     lines.append(
         f"export define {name}__best({parameters}) : {result} !{{}} =\n"
         + prelude
@@ -361,6 +368,14 @@ def test_queries_agree_with_enumerated_paths(algebra, case):
         assert value == pytest.approx(
             summary.counts.get(field, 0.0), rel=_RELATIVE, abs=1e-9
         )
+
+    if relation.operation == "primitive":
+        arcs = _run(algebra, name, "arc_counts", observed).tolist()
+        assert len(arcs) == len(relation.arcs)
+        for arc, value in enumerate(arcs):
+            assert value == pytest.approx(
+                summary.arcs.get(arc, 0.0), rel=_RELATIVE, abs=1e-9
+            )
 
     assert float(_run(algebra, name, "entropy", observed)) == pytest.approx(
         summary.entropy, rel=_RELATIVE, abs=1e-9

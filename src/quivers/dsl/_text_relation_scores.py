@@ -42,6 +42,7 @@ from quivers.qiec.identifiers import ComputationId, ConstructorId, FamilyId, Han
 from quivers.qiec.kinds import DATA_ROW, TypeBinder
 from quivers.qiec.module import NamedComputation, NamedEffectInstance
 from quivers.qiec.names import member_name
+from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.rows import RowContainment
 from quivers.qiec.terms import (
     Bind,
@@ -473,6 +474,10 @@ def declare_text_relation_queries(
             bodies.append(_query(elaborator, name, declaration, adapter, families))
         for operation in TEXT_RELATION_QUERIES:
             if operation == "log_prob" and layout.input_tapes == len(layout.tapes):
+                continue
+            if operation == "expected_arc_counts" and not isinstance(
+                spec, RationalRelationSpec
+            ):
                 continue
             adapter = _adapter(elaborator, name, spec, alphabets, operation)
             bodies.append(_query(elaborator, name, declaration, adapter, families))

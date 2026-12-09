@@ -925,7 +925,9 @@ q : [r : \mathtt{Row},\ W \le r]\ (\texttt{R.Tape0}, \ldots, \texttt{R.Tape}n, \
 $$
 
 with $T_q$ equal to $C$ for `weight`, `LogWeight` for `log_prob`,
-`R.Counts` for `expected_counts`, `R.Path` for `best` and `sample`, and
+`R.Counts` for `expected_counts`, `Real[Fin A]` for `expected_arc_counts`
+(for a primitive relation with `A` arcs, the expected traversals of each
+arc in declaration order), `R.Path` for `best` and `sample`, and
 `Real` for `entropy`; `sample` performs `random`. Write $P(o)$ for the
 accepting paths of $R$ whose word on each observed tape is the observed
 word, with an unobserved tape unconstrained, $w(\pi)$ for the product of

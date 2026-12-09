@@ -483,6 +483,8 @@ for _tag in ("markov", "logprob"):
         ("edit", "weight", ("ab", "ab")),
         ("edit", "log_prob", ("ab", "b")),
         ("edit", "counts", ("ab", None)),
+        ("edit", "arc_counts", ("ab", None)),
+        ("step", "arc_counts", (None, "a")),
         ("edit", "entropy", ("ab", None)),
         ("edit", "best", ("ab", None)),
         ("twice", "log_prob", ("b", "ab")),

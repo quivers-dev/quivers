@@ -43,10 +43,14 @@ class Path:
         Each weight name with its number of uses, sorted by name.
     words : tuple of Word
         The word on every tape of the relation, in tape order.
+    arcs : tuple of int
+        For a path of a primitive relation, the arcs it traverses, by
+        their position in the declaration; empty for a derived relation.
     """
 
     uses: Uses
     words: tuple[Word, ...]
+    arcs: tuple[int, ...] = ()
 
 
 def merge(*uses: Uses) -> Uses:
@@ -455,10 +459,10 @@ class Oracle:
 @cache
 def _primitive_index(
     relation: Relation,
-) -> dict[int, tuple[tuple[int, tuple[int | None, ...], str], ...]]:
-    outgoing: dict[int, list[tuple[int, tuple[int | None, ...], str]]] = {}
-    for source, target, labels, weight in relation.arcs:
-        outgoing.setdefault(source, []).append((target, labels, weight))
+) -> dict[int, tuple[tuple[int, int, tuple[int | None, ...], str], ...]]:
+    outgoing: dict[int, list[tuple[int, int, tuple[int | None, ...], str]]] = {}
+    for arc, (source, target, labels, weight) in enumerate(relation.arcs):
+        outgoing.setdefault(source, []).append((arc, target, labels, weight))
     return {state: tuple(arcs) for state, arcs in outgoing.items()}
 
 
@@ -476,13 +480,17 @@ def _primitive(relation: Relation, words: tuple[Word, ...]) -> list[Path]:
         finals.setdefault(state, []).append(weight)
     found: list[Path] = []
 
-    def walk(state: int, offsets: tuple[int, ...], used: tuple[str, ...]) -> None:
+    def walk(
+        state: int,
+        offsets: tuple[int, ...],
+        used: tuple[str, ...],
+        arcs: tuple[int, ...],
+    ) -> None:
         if all(offset == len(word) for offset, word in zip(offsets, words)):
             for weight in finals.get(state, ()):
-                found.append(
-                    Path(merge(tuple(Counter((*used, weight)).items())), words)
-                )
-        for target, labels, weight in outgoing.get(state, ()):
+                uses = merge(tuple(Counter((*used, weight)).items()))
+                found.append(Path(uses, words, arcs))
+        for arc, target, labels, weight in outgoing.get(state, ()):
             advanced = list(offsets)
             for tape, label in enumerate(labels):
                 if label is None:
@@ -494,10 +502,10 @@ def _primitive(relation: Relation, words: tuple[Word, ...]) -> list[Path]:
                     break
                 advanced[tape] += 1
             else:
-                walk(target, tuple(advanced), (*used, weight))
+                walk(target, tuple(advanced), (*used, weight), (*arcs, arc))
 
     for state, weight in relation.initial:
-        walk(state, (0,) * len(words), (weight,))
+        walk(state, (0,) * len(words), (weight,), ())
     return found
 
 
@@ -554,6 +562,8 @@ class Summary:
         The entropy of the normalized law in nats.
     best : float
         The largest path weight.
+    arcs : dict of int to float
+        The expected traversals of each arc of a primitive relation.
     law : dict
         The normalized probability of each tuple of words.
     """
@@ -562,6 +572,7 @@ class Summary:
     counts: dict[str, float]
     entropy: float
     best: float
+    arcs: dict[int, float]
     law: dict[tuple[Word, ...], float]
 
 
@@ -590,12 +601,15 @@ def summarize(paths: Sequence[Path], values: Mapping[str, float]) -> Summary:
     total = sum(weights)
     counts: Counter[str] = Counter()
     law: Counter[tuple[Word, ...]] = Counter()
+    arcs: Counter[int] = Counter()
     for path, weight in zip(paths, weights, strict=True):
         for name, count in path.uses:
             counts[name] += count * weight / total
+        for arc in path.arcs:
+            arcs[arc] += weight / total
         law[path.words] += weight / total
     entropy = -sum(w / total * log(w / total) for w in weights if w > 0)
-    return Summary(total, dict(counts), entropy, max(weights), dict(law))
+    return Summary(total, dict(counts), entropy, max(weights), dict(arcs), dict(law))
 
 
 def exact_total(paths: Sequence[Path], values: Mapping[str, Fraction]) -> Fraction:
