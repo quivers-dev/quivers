@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import re
 from typing import Literal, cast
 
 from quivers.dsl.ast_nodes.qiec import (
@@ -19,8 +20,23 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecInterpretationDecl,
     QiecRelationArc,
     QiecRelationComposeDecl,
+    QiecRelationBinder,
     QiecRelationDecl,
+    QiecRelationDomain,
+    QiecRelationGuard,
+    QiecRelationGuardAll,
+    QiecRelationGuardAny,
+    QiecRelationGuardCompare,
+    QiecRelationGuardMember,
+    QiecRelationGuardNot,
+    QiecRelationItem,
     QiecRelationMark,
+    QiecRelationSchema,
+    QiecRelationStateRef,
+    QiecRelationStates,
+    QiecRelationTable,
+    QiecRelationTerm,
+    QiecRelationWeight,
     QiecRelationTape,
     QiecRelationTransformDecl,
     QiecRelationScoreDecl,
@@ -792,16 +808,189 @@ def _walk_effect_law(
     )
 
 
+_RELATION_ESCAPE = re.compile(r"\\(.)")
+
+
+def _relation_string(t: _Tree, vid: str) -> str:
+    return _RELATION_ESCAPE.sub(lambda match: match.group(1), t.text(vid)[1:-1])
+
+
+def _walk_relation_term(t: _Tree, vid: str) -> QiecRelationTerm:
+    kind = t.kind(vid)
+    if kind == "integer":
+        return QiecRelationTerm(form="integer", value=int(t.text(vid)))
+    if kind == "string":
+        return QiecRelationTerm(form="symbol", name=_relation_string(t, vid))
+    if kind == "relation_offset":
+        offset = int(_field_text(t, vid, "offset"))
+        sign = -1 if _field_text(t, vid, "operator") == "-" else 1
+        return QiecRelationTerm(
+            form="name", name=_field_text(t, vid, "base"), value=sign * offset
+        )
+    if kind == "relation_label":
+        named = [
+            child
+            for child in t.positional(vid)
+            if t.kind(child) in _RELATION_LABEL_KINDS
+        ]
+        if not named:
+            return QiecRelationTerm(form="eps")
+        return _walk_relation_term(t, named[0])
+    if kind != "identifier":
+        raise AssertionError(f"unexpected relation term {kind!r}")
+    return QiecRelationTerm(form="name", name=t.text(vid))
+
+
+_RELATION_LABEL_KINDS = frozenset({"integer", "identifier", "string"})
+
+
+def _walk_relation_state(t: _Tree, vid: str) -> QiecRelationStateRef:
+    kind = t.kind(vid)
+    if kind == "integer":
+        return QiecRelationStateRef(number=int(t.text(vid)))
+    if kind == "identifier":
+        return QiecRelationStateRef(name=t.text(vid))
+    return QiecRelationStateRef(
+        name=_field_text(t, vid, "name"),
+        indices=tuple(
+            _walk_relation_term(t, item) for item in t.fields(vid, "indices")
+        ),
+    )
+
+
+def _walk_relation_weight(t: _Tree, vid: str) -> QiecRelationWeight:
+    kind = t.kind(vid)
+    if kind == "signed_number":
+        return QiecRelationWeight(constant=t.text(vid).replace(" ", ""))
+    if kind == "identifier":
+        return QiecRelationWeight(name=t.text(vid))
+    return QiecRelationWeight(
+        name=_field_text(t, vid, "name"),
+        indices=tuple(
+            _walk_relation_term(t, item) for item in t.fields(vid, "indices")
+        ),
+    )
+
+
+def _walk_relation_binder(t: _Tree, vid: str) -> QiecRelationBinder:
+    line, col = t.line_col(vid)
+    domain = _required_field(t, vid, "domain")
+    if t.kind(domain) == "relation_range":
+        value = QiecRelationDomain(
+            low=int(_field_text(t, domain, "low")),
+            high=int(_field_text(t, domain, "high")),
+        )
+    else:
+        value = QiecRelationDomain(object=t.text(domain))
+    return QiecRelationBinder(
+        name=_field_text(t, vid, "name"), domain=value, line=line, col=col
+    )
+
+
+def _walk_relation_guard(t: _Tree, vid: str) -> QiecRelationGuard:
+    kind = t.kind(vid)
+    line, col = t.line_col(vid)
+    if kind == "relation_guard_group":
+        return _walk_relation_guard(t, _required_field(t, vid, "guard"))
+    if kind == "relation_guard_not":
+        return QiecRelationGuardNot(
+            operand=_walk_relation_guard(t, _required_field(t, vid, "operand"))
+        )
+    if kind in ("relation_guard_and", "relation_guard_or"):
+        sides = (
+            _walk_relation_guard(t, _required_field(t, vid, "left")),
+            _walk_relation_guard(t, _required_field(t, vid, "right")),
+        )
+        if kind == "relation_guard_and":
+            return QiecRelationGuardAll(left=sides[0], right=sides[1])
+        return QiecRelationGuardAny(left=sides[0], right=sides[1])
+    if kind == "relation_guard_member":
+        return QiecRelationGuardMember(
+            element=_walk_relation_term(t, _required_field(t, vid, "element")),
+            object=_field_text(t, vid, "set"),
+            line=line,
+            col=col,
+        )
+    if kind != "relation_guard_compare":
+        raise AssertionError(f"unexpected relation guard {kind!r}")
+    return QiecRelationGuardCompare(
+        left=_walk_relation_term(t, _required_field(t, vid, "left")),
+        right=_walk_relation_term(t, _required_field(t, vid, "right")),
+        operator=cast(
+            Literal["==", "!=", "<", "<=", ">", ">="],
+            _field_text(t, vid, "operator"),
+        ),
+        line=line,
+        col=col,
+    )
+
+
+def _walk_relation_item(t: _Tree, vid: str) -> QiecRelationItem:
+    kind = t.kind(vid)
+    line, col = t.line_col(vid)
+    if kind == "relation_boundary_decl":
+        return QiecRelationMark(
+            boundary=cast(Literal["initial", "final"], _field_text(t, vid, "boundary")),
+            state=_walk_relation_state(t, _required_field(t, vid, "state")),
+            weight=_walk_relation_weight(t, _required_field(t, vid, "weight")),
+            line=line,
+            col=col,
+        )
+    if kind == "relation_arc_decl":
+        return QiecRelationArc(
+            source=_walk_relation_state(t, _required_field(t, vid, "source")),
+            target=_walk_relation_state(t, _required_field(t, vid, "target")),
+            labels=tuple(
+                _walk_relation_term(t, label) for label in t.fields(vid, "labels")
+            ),
+            weight=_walk_relation_weight(t, _required_field(t, vid, "weight")),
+            line=line,
+            col=col,
+        )
+    if kind == "relation_state_decl":
+        states = t.fields(vid, "states")
+        return QiecRelationStates(
+            names=tuple(_field_text(t, state, "name") for state in states),
+            binders=tuple(
+                tuple(
+                    _walk_relation_binder(t, binder)
+                    for binder in t.fields(state, "binders")
+                )
+                for state in states
+            ),
+            line=line,
+            col=col,
+        )
+    if kind == "relation_schema":
+        guard = t.field(vid, "guard")
+        return QiecRelationSchema(
+            binders=tuple(
+                _walk_relation_binder(t, binder) for binder in t.fields(vid, "binders")
+            ),
+            guard=None if guard is None else _walk_relation_guard(t, guard),
+            body=tuple(
+                _walk_relation_item(t, item) for item in t.fields(vid, "entries")
+            ),
+            line=line,
+            col=col,
+        )
+    if kind == "relation_table_decl":
+        return QiecRelationTable(
+            form=cast(Literal["entries", "arcs"], _field_text(t, vid, "form")),
+            options=_walk_option_block(t, _required_field(t, vid, "options")),
+            line=line,
+            col=col,
+        )
+    raise AssertionError(f"unexpected relation record {kind!r}")
+
+
 def _walk_relation_decl(
     t: _Tree, vid: str, docs: tuple[str, ...], line: int, col: int
 ) -> QiecRelationDecl:
     tapes: list[QiecRelationTape] = []
-    initial: list[QiecRelationMark] = []
-    final: list[QiecRelationMark] = []
-    arcs: list[QiecRelationArc] = []
+    body: list[QiecRelationItem] = []
     for child in t.fields(vid, "entries"):
-        kind = t.kind(child)
-        if kind == "relation_tape_decl":
+        if t.kind(child) == "relation_tape_decl":
             direction = cast(
                 Literal["input", "output"], _field_text(t, child, "direction")
             )
@@ -810,38 +999,19 @@ def _walk_relation_decl(
                     direction=direction, alphabet=_field_text(t, child, "alphabet")
                 )
             )
-        elif kind == "relation_boundary_decl":
-            boundary = _field_text(t, child, "boundary")
-            marks = initial if boundary == "initial" else final
-            marks.append(
-                QiecRelationMark(
-                    state=int(_field_text(t, child, "state")),
-                    weight=_field_text(t, child, "weight"),
-                )
-            )
-        elif kind == "relation_arc_decl":
-            labels = tuple(
-                None if t.text(label) == "eps" else int(t.text(label))
-                for label in t.fields(child, "labels")
-            )
-            arcs.append(
-                QiecRelationArc(
-                    source=int(_field_text(t, child, "source")),
-                    target=int(_field_text(t, child, "target")),
-                    labels=labels,
-                    weight=_field_text(t, child, "weight"),
-                )
-            )
         else:
-            raise AssertionError(f"unexpected relation record {kind!r}")
+            body.append(_walk_relation_item(t, child))
+    states = t.field(vid, "states")
+    source = t.field(vid, "source")
+    pin = t.field(vid, "pin")
     return QiecRelationDecl(
         name=_field_text(t, vid, "name"),
         algebra=cast(Literal["markov", "logprob"], _field_text(t, vid, "algebra")),
-        n_states=int(_field_text(t, vid, "states")),
+        n_states=None if states is None else int(t.text(states)),
         tapes=tuple(tapes),
-        arcs=tuple(arcs),
-        initial=tuple(initial),
-        final=tuple(final),
+        body=tuple(body),
+        source=None if source is None else _relation_string(t, source),
+        pin=None if pin is None else t.text(pin),
         docs=docs,
         line=line,
         col=col,

@@ -43,6 +43,7 @@ from quivers.dsl.ast_nodes._shared import (
     OptionName,
     OptionNumber,
     OptionString,
+    OptionTuple,
     OptionValue,
 )
 from quivers.dsl.ast_nodes.deduction_parts import (
@@ -821,6 +822,7 @@ __all__ = [
     "OptionName",
     "OptionNumber",
     "OptionString",
+    "OptionTuple",
     "OptionValue",
     "ProgramDecl",
     "ProgramParam",

@@ -5273,6 +5273,10 @@
           {
             "type": "identifier",
             "named": true
+          },
+          {
+            "type": "string",
+            "named": true
           }
         ]
       }
@@ -5550,6 +5554,10 @@
           },
           {
             "type": "option_list",
+            "named": true
+          },
+          {
+            "type": "option_tuple",
             "named": true
           },
           {
@@ -13568,6 +13576,10 @@
             "named": true
           },
           {
+            "type": "option_tuple",
+            "named": true
+          },
+          {
             "type": "signed_number",
             "named": true
           },
@@ -13586,6 +13598,30 @@
       "item": {
         "multiple": true,
         "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "signed_number",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "option_tuple",
+    "named": true,
+    "fields": {
+      "item": {
+        "multiple": true,
+        "required": true,
         "types": [
           {
             "type": "identifier",
@@ -13905,6 +13941,10 @@
           },
           {
             "type": "option_list",
+            "named": true
+          },
+          {
+            "type": "option_tuple",
             "named": true
           },
           {
@@ -17796,6 +17836,11 @@
     }
   },
   {
+    "type": "qiec_record_rest",
+    "named": true,
+    "fields": {}
+  },
+  {
     "type": "qiec_record_type",
     "named": true,
     "fields": {
@@ -19192,7 +19237,15 @@
         "required": true,
         "types": [
           {
+            "type": "identifier",
+            "named": true
+          },
+          {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_state_ref",
             "named": true
           }
         ]
@@ -19202,7 +19255,15 @@
         "required": true,
         "types": [
           {
+            "type": "identifier",
+            "named": true
+          },
+          {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_state_ref",
             "named": true
           }
         ]
@@ -19213,6 +19274,14 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "relation_indexed_weight",
+            "named": true
+          },
+          {
+            "type": "signed_number",
             "named": true
           }
         ]
@@ -19305,7 +19374,15 @@
         "required": true,
         "types": [
           {
+            "type": "identifier",
+            "named": true
+          },
+          {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_state_ref",
             "named": true
           }
         ]
@@ -19317,6 +19394,14 @@
           {
             "type": "identifier",
             "named": true
+          },
+          {
+            "type": "relation_indexed_weight",
+            "named": true
+          },
+          {
+            "type": "signed_number",
+            "named": true
           }
         ]
       }
@@ -19324,6 +19409,11 @@
   },
   {
     "type": "relation_boundary_kind",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "relation_compare_operator",
     "named": true,
     "fields": {}
   },
@@ -19462,6 +19552,18 @@
             "named": true
           },
           {
+            "type": "relation_schema",
+            "named": true
+          },
+          {
+            "type": "relation_state_decl",
+            "named": true
+          },
+          {
+            "type": "relation_table_decl",
+            "named": true
+          },
+          {
             "type": "relation_tape_decl",
             "named": true
           }
@@ -19477,12 +19579,372 @@
           }
         ]
       },
+      "pin": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "content_pin",
+            "named": true
+          }
+        ]
+      },
+      "source": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
       "states": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "integer",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_guard_and",
+    "named": true,
+    "fields": {
+      "left": {
         "multiple": false,
         "required": true,
         "types": [
           {
+            "type": "relation_guard_and",
+            "named": true
+          },
+          {
+            "type": "relation_guard_compare",
+            "named": true
+          },
+          {
+            "type": "relation_guard_group",
+            "named": true
+          },
+          {
+            "type": "relation_guard_member",
+            "named": true
+          },
+          {
+            "type": "relation_guard_not",
+            "named": true
+          },
+          {
+            "type": "relation_guard_or",
+            "named": true
+          }
+        ]
+      },
+      "right": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "relation_guard_and",
+            "named": true
+          },
+          {
+            "type": "relation_guard_compare",
+            "named": true
+          },
+          {
+            "type": "relation_guard_group",
+            "named": true
+          },
+          {
+            "type": "relation_guard_member",
+            "named": true
+          },
+          {
+            "type": "relation_guard_not",
+            "named": true
+          },
+          {
+            "type": "relation_guard_or",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_guard_compare",
+    "named": true,
+    "fields": {
+      "left": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "operator": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "relation_compare_operator",
+            "named": true
+          }
+        ]
+      },
+      "right": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_guard_group",
+    "named": true,
+    "fields": {
+      "guard": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "relation_guard_and",
+            "named": true
+          },
+          {
+            "type": "relation_guard_compare",
+            "named": true
+          },
+          {
+            "type": "relation_guard_group",
+            "named": true
+          },
+          {
+            "type": "relation_guard_member",
+            "named": true
+          },
+          {
+            "type": "relation_guard_not",
+            "named": true
+          },
+          {
+            "type": "relation_guard_or",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_guard_member",
+    "named": true,
+    "fields": {
+      "element": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "set": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_guard_not",
+    "named": true,
+    "fields": {
+      "operand": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "relation_guard_and",
+            "named": true
+          },
+          {
+            "type": "relation_guard_compare",
+            "named": true
+          },
+          {
+            "type": "relation_guard_group",
+            "named": true
+          },
+          {
+            "type": "relation_guard_member",
+            "named": true
+          },
+          {
+            "type": "relation_guard_not",
+            "named": true
+          },
+          {
+            "type": "relation_guard_or",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_guard_or",
+    "named": true,
+    "fields": {
+      "left": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "relation_guard_and",
+            "named": true
+          },
+          {
+            "type": "relation_guard_compare",
+            "named": true
+          },
+          {
+            "type": "relation_guard_group",
+            "named": true
+          },
+          {
+            "type": "relation_guard_member",
+            "named": true
+          },
+          {
+            "type": "relation_guard_not",
+            "named": true
+          },
+          {
+            "type": "relation_guard_or",
+            "named": true
+          }
+        ]
+      },
+      "right": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "relation_guard_and",
+            "named": true
+          },
+          {
+            "type": "relation_guard_compare",
+            "named": true
+          },
+          {
+            "type": "relation_guard_group",
+            "named": true
+          },
+          {
+            "type": "relation_guard_member",
+            "named": true
+          },
+          {
+            "type": "relation_guard_not",
+            "named": true
+          },
+          {
+            "type": "relation_guard_or",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_indexed_weight",
+    "named": true,
+    "fields": {
+      "indices": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -19544,11 +20006,60 @@
       "required": false,
       "types": [
         {
+          "type": "identifier",
+          "named": true
+        },
+        {
           "type": "integer",
+          "named": true
+        },
+        {
+          "type": "string",
           "named": true
         }
       ]
     }
+  },
+  {
+    "type": "relation_offset",
+    "named": true,
+    "fields": {
+      "base": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "offset": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "integer",
+            "named": true
+          }
+        ]
+      },
+      "operator": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "relation_offset_operator",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_offset_operator",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "relation_projection_recipe",
@@ -19577,7 +20088,268 @@
     }
   },
   {
+    "type": "relation_range",
+    "named": true,
+    "fields": {
+      "high": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "integer",
+            "named": true
+          }
+        ]
+      },
+      "low": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "integer",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_schema",
+    "named": true,
+    "fields": {
+      "binders": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "relation_schema_binder",
+            "named": true
+          }
+        ]
+      },
+      "entries": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "relation_arc_decl",
+            "named": true
+          },
+          {
+            "type": "relation_boundary_decl",
+            "named": true
+          },
+          {
+            "type": "relation_schema",
+            "named": true
+          }
+        ]
+      },
+      "guard": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "relation_guard_and",
+            "named": true
+          },
+          {
+            "type": "relation_guard_compare",
+            "named": true
+          },
+          {
+            "type": "relation_guard_group",
+            "named": true
+          },
+          {
+            "type": "relation_guard_member",
+            "named": true
+          },
+          {
+            "type": "relation_guard_not",
+            "named": true
+          },
+          {
+            "type": "relation_guard_or",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_schema_binder",
+    "named": true,
+    "fields": {
+      "domain": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "relation_range",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "relation_score_operation",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "relation_state",
+    "named": true,
+    "fields": {
+      "binders": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "relation_state_binder",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_state_binder",
+    "named": true,
+    "fields": {
+      "domain": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "relation_range",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_state_decl",
+    "named": true,
+    "fields": {
+      "states": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "relation_state",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_state_ref",
+    "named": true,
+    "fields": {
+      "indices": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_table_decl",
+    "named": true,
+    "fields": {
+      "form": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "relation_table_form",
+            "named": true
+          }
+        ]
+      },
+      "options": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_table_form",
     "named": true,
     "fields": {}
   },
@@ -24366,6 +25138,10 @@
     "named": false
   },
   {
+    "type": "..",
+    "named": false
+  },
+  {
     "type": "...",
     "named": false
   },
@@ -24559,6 +25335,10 @@
   },
   {
     "type": "arc",
+    "named": false
+  },
+  {
+    "type": "arcs",
     "named": false
   },
   {
@@ -24764,6 +25544,10 @@
   },
   {
     "type": "encoder",
+    "named": false
+  },
+  {
+    "type": "entries",
     "named": false
   },
   {
@@ -25200,10 +25984,6 @@
     "named": true
   },
   {
-    "type": "qiec_record_rest",
-    "named": true
-  },
-  {
     "type": "qiec_row_kind",
     "named": true
   },
@@ -25333,6 +26113,10 @@
   },
   {
     "type": "start",
+    "named": false
+  },
+  {
+    "type": "state",
     "named": false
   },
   {

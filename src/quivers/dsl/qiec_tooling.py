@@ -658,8 +658,9 @@ def qiec_bindings(
                 )
             )
             if statement.name in generating:
-                _, spec, alphabets = generating[statement.name]
-                outputs = relation_layout(spec).input_tapes < len(alphabets)
+                relation = generating[statement.name]
+                alphabets = relation.alphabets
+                outputs = relation_layout(relation.spec).input_tapes < len(alphabets)
                 out.extend(
                     QiecBinding(
                         name=member_name(statement.name, name),

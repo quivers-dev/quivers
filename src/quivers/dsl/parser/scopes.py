@@ -184,6 +184,24 @@ BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
 
 LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
+        # A relation body names its own states, schema variables, and
+        # symbols; a bare name in a label, an index, or a guard is a schema
+        # variable or a symbol of the tape's alphabet, which no module
+        # scope binds.
+        ("relation_arc_decl", "source"),
+        ("relation_arc_decl", "target"),
+        ("relation_boundary_decl", "state"),
+        ("relation_guard_compare", "left"),
+        ("relation_guard_compare", "right"),
+        ("relation_guard_member", "element"),
+        ("relation_indexed_weight", "indices"),
+        ("relation_label", "<child>"),
+        ("relation_offset", "base"),
+        ("relation_schema_binder", "name"),
+        ("relation_state", "name"),
+        ("relation_state_binder", "name"),
+        ("relation_state_ref", "indices"),
+        ("relation_state_ref", "name"),
         # The mapped source sort resolves this constructor.
         ("qiec_index_map_clause", "constructor"),
         # A quotation's tokens are object-language names, read by the
@@ -414,6 +432,7 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("option_call", "func"),
         ("option_entry", "value"),
         ("option_list", "item"),
+        ("option_tuple", "item"),
         ("parser_arg", "value"),
         ("qiec_call_computation", "callee"),
         ("qiec_constructor_pattern", "constructor"),
@@ -451,6 +470,10 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("relation_join_recipe", "source"),
         ("relation_projection_recipe", "source"),
         ("relation_tape_decl", "alphabet"),
+        ("relation_guard_member", "set"),
+        ("relation_indexed_weight", "name"),
+        ("relation_schema_binder", "domain"),
+        ("relation_state_binder", "domain"),
         ("relation_unary_recipe", "source"),
         ("return_label_entry", "var"),
         ("return_step", "return"),

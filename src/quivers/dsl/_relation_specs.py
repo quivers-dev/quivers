@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 from typing import Literal, cast
 
@@ -18,6 +20,13 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.ast_nodes.declarations import ObjectDecl, TypeEnumSet, TypeFromExpr
 from quivers.dsl.ast_nodes.objects import DiscreteConstructor, TypeName
+from quivers.dsl._relation_expansion import (
+    ExpandedRelation,
+    RelationExpansionError,
+    WeightField,
+    WeightSlot,
+    expand_relation,
+)
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec._relation_operations import _UnaryOperation
 from quivers.qiec.contracts import ParameterId
@@ -51,9 +60,20 @@ def _alphabet(
         visited.add(name)
         init = objects[name].init
         if isinstance(init, TypeEnumSet):
-            if len(set(init.elements)) != len(init.elements):
-                raise ValueError(f"relation alphabet {name!r} repeats a symbol")
-            return FinSet(name=name, cardinality=len(init.elements)), init.elements
+            symbols = init.elements
+            if len(set(symbols)) != len(symbols):
+                repeated = next(item for item in symbols if symbols.count(item) > 1)
+                raise ValueError(
+                    f"relation alphabet {name!r} repeats a symbol: {repeated!r}"
+                )
+            for symbol in symbols:
+                if not symbol or any(character.isspace() for character in symbol):
+                    raise ValueError(
+                        f"relation alphabet {name!r} has the symbol {symbol!r}; a "
+                        "symbol is nonempty and has no whitespace, since words "
+                        "separate symbols by spaces"
+                    )
+            return FinSet(name=name, cardinality=len(symbols)), symbols
         if not isinstance(init, TypeFromExpr):
             break
         expr = init.expr
@@ -96,50 +116,66 @@ def symbol_alphabets(syntax: Module) -> dict[str, tuple[str, ...]]:
     }
 
 
-def _specification(
+def _expansion(
     declaration: QiecRelationDecl,
     objects: dict[str, ObjectDecl],
-    module_name: str,
-) -> RationalRelationSpec:
+    symbols: dict[str, tuple[str, ...]],
+    file_path: str,
+) -> ExpandedRelation:
     count = sum(tape.direction == "input" for tape in declaration.tapes)
     order = tuple(tape.direction for tape in declaration.tapes)
     if order != ("input",) * count + ("output",) * (len(order) - count):
         raise ValueError("input relation tapes must precede output tapes")
+    alphabets = tuple(
+        _alphabet(tape.alphabet, objects)[1] for tape in declaration.tapes
+    )
+    if declaration.source is not None:
+        from quivers.dsl._relation_tables import expand_table
+
+        return expand_table(declaration, alphabets, file_path)
+    return expand_relation(declaration, symbols, alphabets)
+
+
+def _specification(
+    declaration: QiecRelationDecl,
+    expanded: ExpandedRelation,
+    objects: dict[str, ObjectDecl],
+    module_name: str,
+) -> RationalRelationSpec:
     tapes = tuple(
         StringSet(alphabet=_alphabet(tape.alphabet, objects)[0])
         for tape in declaration.tapes
     )
-    slots = tuple(
-        dict.fromkeys(
-            (
-                *(mark.weight for mark in declaration.initial),
-                *(arc.weight for arc in declaration.arcs),
-                *(mark.weight for mark in declaration.final),
-            )
-        )
-    )
+    count = sum(tape.direction == "input" for tape in declaration.tapes)
+    slots = expanded.slot_order
     positions = {name: index for index, name in enumerate(slots)}
     topology = RelationTopology(
         tapes=tapes,
         input_tapes=count,
-        n_states=declaration.n_states,
+        n_states=expanded.n_states,
         arcs=tuple(
-            Arc(arc.source, arc.target, arc.labels, positions[arc.weight])
-            for arc in declaration.arcs
+            Arc(source, target, labels, positions[slot])
+            for source, target, labels, slot in expanded.arcs
         ),
         initial=tuple(
-            Boundary(mark.state, positions[mark.weight]) for mark in declaration.initial
+            Boundary(state, positions[slot]) for state, slot in expanded.initial
         ),
-        final=tuple(
-            Boundary(mark.state, positions[mark.weight]) for mark in declaration.final
-        ),
+        final=tuple(Boundary(state, positions[slot]) for state, slot in expanded.final),
         weight_names=slots,
     )
     algebra = MARKOV if declaration.algebra == "markov" else LOG_PROB
     identities = tuple(
-        ParameterId.derive(module_name, "relation_weights", name) for name in slots
+        _slot_identity(module_name, expanded.slots.get(name), name) for name in slots
     )
     return RationalRelationSpec.of(topology, algebra, identities)
+
+
+def _slot_identity(module_name: str, slot: WeightSlot | None, name: str) -> ParameterId:
+    # a scalar weight keeps the identity it has always had; an entry of an
+    # indexed weight is named by its entry; a constant is shared by value
+    if slot is not None and slot.constant is not None:
+        return ParameterId.derive(module_name, "relation_constant", name)
+    return ParameterId.derive(module_name, "relation_weights", name)
 
 
 def _transform_spec(
@@ -220,10 +256,39 @@ def _cascade(
     return RelationCascadeSpec(steps=tuple(steps))
 
 
+def _layout_text(field: WeightField) -> str:
+    if not field.axes:
+        return "a scalar"
+    return "indexed by " + ", ".join(axis.label for axis in field.axes)
+
+
 def authored_relation_specs(
-    syntax: Module, module_name: str, file_path: str
+    syntax: Module,
+    module_name: str,
+    file_path: str,
+    expansions: dict[str, ExpandedRelation] | None = None,
 ) -> dict[str, AuthoredRelationSpec]:
-    """Build checked primitive and derived relation specifications from source."""
+    """Build checked primitive and derived relation specifications from source.
+
+    Parameters
+    ----------
+    syntax : Module
+        The parsed module.
+    module_name : str
+        The module's name, which weight identities derive from.
+    file_path : str
+        The module's file, for diagnostics and for the tables of
+        table-backed relations, which are read relative to it.
+    expansions : dict or None
+        When given, receives each primitive relation's expansion by name.
+
+    Returns
+    -------
+    dict
+        Each relation's specification, in declaration order.
+    """
+    if expansions is None:
+        expansions = {}
     objects = {
         name: statement
         for statement in syntax.statements
@@ -242,6 +307,8 @@ def authored_relation_specs(
 
     declarations: dict[str, _Declaration] = {}
     primitive: dict[str, RationalRelationSpec] = {}
+    symbols = symbol_alphabets(syntax)
+    layouts: dict[str, tuple[str, WeightField]] = {}
     for declaration in syntax.statements:
         if isinstance(
             declaration,
@@ -254,11 +321,33 @@ def authored_relation_specs(
             declarations[declaration.name] = declaration
         if isinstance(declaration, QiecRelationDecl):
             try:
+                expanded = _expansion(declaration, objects, symbols, file_path)
                 primitive[declaration.name] = _specification(
-                    declaration, objects, module_name
+                    declaration, expanded, objects, module_name
                 )
+            except RelationExpansionError as error:
+                raise QiecDiagnosticError(
+                    str(error),
+                    code="qiec-relation-declaration",
+                    file=file_path,
+                    line=error.line or declaration.line,
+                    column=error.col if error.line else declaration.col,
+                ) from error
             except (TypeError, ValueError, dx.ValidationError) as error:
                 raise diagnostic(declaration, str(error)) from error
+            expansions[declaration.name] = expanded
+            for name, used in expanded.fields.items():
+                owner, known = layouts.setdefault(name, (declaration.name, used))
+                if not known.same_layout(used):
+                    raise QiecDiagnosticError(
+                        f"weight {name!r} has one layout per module; it is "
+                        f"{_layout_text(used)} in relation {declaration.name!r} and "
+                        f"{_layout_text(known)} in relation {owner!r}",
+                        code="qiec-relation-declaration",
+                        file=file_path,
+                        line=used.where[0] or declaration.line,
+                        column=used.where[1] if used.where[0] else declaration.col,
+                    )
 
     dependencies = {
         name: _operands(declaration) for name, declaration in declarations.items()
@@ -301,14 +390,59 @@ def authored_relation_specs(
     return {name: result[name] for name in declarations}
 
 
+@dataclass(frozen=True)
+class TextRelation:
+    """A relation whose tapes read and render text, with its weights layout.
+
+    Parameters
+    ----------
+    declaration : object
+        The relation's declaration.
+    spec : AuthoredRelationSpec
+        Its specification.
+    alphabets : tuple of tuple of str
+        The symbol names of each tape, in order.
+    fields : dict
+        Each weights-record field by name, over every primitive relation
+        the relation reaches.
+    slots : dict
+        Each weight slot by name, over the same primitives.
+    """
+
+    declaration: _Declaration
+    spec: AuthoredRelationSpec
+    alphabets: tuple[tuple[str, ...], ...]
+    fields: Mapping[str, WeightField]
+    slots: Mapping[str, WeightSlot]
+
+    @property
+    def flat(self) -> bool:
+        """Whether every slot is a scalar field of its own name."""
+        return all(
+            slot.field == name and not slot.position
+            for name, slot in self.slots.items()
+        )
+
+
+def _reached(name: str, declarations: Mapping[str, _Declaration]) -> list[str]:
+    pending = [name]
+    seen: dict[str, None] = {}
+    while pending:
+        item = pending.pop()
+        if item in seen:
+            continue
+        seen[item] = None
+        pending.extend(_operands(declarations[item]))
+    return [item for item in seen if isinstance(declarations[item], QiecRelationDecl)]
+
+
 def text_relations(
     syntax: Module, module_name: str, file_path: str
-) -> dict[str, tuple[_Declaration, AuthoredRelationSpec, tuple[tuple[str, ...], ...]]]:
+) -> dict[str, TextRelation]:
     """Select the relations whose result tapes read and render text.
 
     A relation qualifies, whether primitive or derived, when every tape
-    of its result has an enumerated alphabet of single-character
-    symbols.
+    of its result has an enumerated alphabet.
 
     Parameters
     ----------
@@ -317,13 +451,14 @@ def text_relations(
     module_name : str
         The module's name, which the weight identities derive from.
     file_path : str
-        The file diagnostics name.
+        The file diagnostics name, which table-backed relations are read
+        relative to.
 
     Returns
     -------
     dict
-        Each qualifying relation's declaration, specification, and the
-        symbol names of each tape, in source order.
+        Each qualifying relation with its specification, the symbol names
+        of each tape, and its weights layout, in source order.
     """
     from quivers.qiec._text_relation import relation_layout
 
@@ -338,19 +473,24 @@ def text_relations(
     if not declarations:
         return {}
     symbols = symbol_alphabets(syntax)
-    specs = authored_relation_specs(syntax, module_name, file_path)
+    expansions: dict[str, ExpandedRelation] = {}
+    specs = authored_relation_specs(syntax, module_name, file_path, expansions)
     result = {}
     for name, declaration in declarations.items():
         tapes = relation_layout(specs[name]).tapes
         alphabets = tuple(symbols.get(tape.alphabet.name) for tape in tapes)
-        if all(
-            alphabet is not None and all(len(symbol) == 1 for symbol in alphabet)
-            for alphabet in alphabets
-        ):
-            result[name] = (
-                declaration,
-                specs[name],
-                cast(tuple[tuple[str, ...], ...], alphabets),
+        if all(alphabet is not None for alphabet in alphabets):
+            fields: dict[str, WeightField] = {}
+            slots: dict[str, WeightSlot] = {}
+            for primitive in _reached(name, declarations):
+                fields.update(expansions[primitive].fields)
+                slots.update(expansions[primitive].slots)
+            result[name] = TextRelation(
+                declaration=declaration,
+                spec=specs[name],
+                alphabets=cast(tuple[tuple[str, ...], ...], alphabets),
+                fields=fields,
+                slots=slots,
             )
     return result
 
