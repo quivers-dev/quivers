@@ -19,6 +19,7 @@ FAULTS = frozenset(
         "tied_slot",
         "no_adjoint",
         "drop_filter",
+        "batch_rows",
     }
 )
 """The faults the harness can inject."""

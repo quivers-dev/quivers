@@ -290,61 +290,11 @@ class ArcWeightBackend:
         RelationLimitError
             If a budget is exceeded.
         """
-        from quivers.core.relations.engine.lazy import _join_layout, recipe_shape
-
         aw = self.aw
         # log-encoded inputs, so the compiled plan can be evaluated in the
         # log or real semiring by ArcWeight with weights supplied per call
         inputs = [_machine(aw, leaf, "log") for leaf in leaves]
-        R = aw.Recipe
-
-        def translate(node: Recipe) -> object:
-            if isinstance(node, Leaf):
-                return R.leaf(node.index)
-            operands = [translate(operand) for operand in node.operands]
-            shapes = [recipe_shape(operand, leaves) for operand in node.operands]
-            first = shapes[0]
-            match node.name:
-                case "compose":
-                    return R.compose(operands)
-                case "union":
-                    return R.union(operands)
-                case "concatenate":
-                    return R.concat(operands)
-                case "closure":
-                    return R.closure(operands[0])
-                case "trim":
-                    return R.trim(operands[0])
-                case "project":
-                    return R.project(operands[0], list(node.tapes))
-                case "invert":
-                    order = [*range(first.inputs, first.tapes), *range(first.inputs)]
-                    return R.project(operands[0], order)
-                case "condition":
-                    (tape,) = node.tapes
-                    assert node.word is not None
-                    kept = [t for t in range(first.tapes) if t != tape]
-                    conditioned = R.condition(
-                        operands[0], tape, [symbol + 1 for symbol in node.word]
-                    )
-                    return R.project(conditioned, kept)
-                case "join" | "intersect":
-                    l_tape, r_tape = node.tapes if node.name == "join" else (0, 0)
-                    keep = node.keep_shared or node.name == "intersect"
-                    joined = R.join(operands[0], operands[1], l_tape, r_tape, keep)
-                    # arcweight's order: left tapes (the shared one when kept),
-                    # then the right's without its shared tape
-                    arcweight_order = [
-                        (0, t) for t in range(first.tapes) if keep or t != l_tape
-                    ] + [(1, t) for t in range(shapes[1].tapes) if t != r_tape]
-                    wanted = _join_layout(first, shapes[1], l_tape, r_tape, keep)
-                    return R.project(
-                        joined, [arcweight_order.index(item) for item in wanted]
-                    )
-                case _:
-                    raise NotImplementedError(
-                        f"the ArcWeight recipe compiler does not take {node.name!r}"
-                    )
+        translated = translate_recipe(aw, leaves, recipe)
 
         words = [
             None if word is None else [symbol + 1 for symbol in word]
@@ -353,7 +303,7 @@ class ArcWeightBackend:
         try:
             plan = aw.compile_plan(
                 inputs,
-                translate(recipe),
+                translated,
                 observation=words,
                 max_states=limits.max_states,
                 max_work=limits.max_work,
@@ -453,6 +403,85 @@ class ArcWeightBackend:
                 "compiled_by": "arcweight",
             },
         )
+
+
+def translate_recipe(
+    aw: ModuleType, leaves: tuple[MachineArrays, ...], recipe: Recipe
+) -> object:
+    """Translate an engine recipe to an ArcWeight recipe in Quivers' tape order.
+
+    ArcWeight orders a join's tapes as the left operand's then the right
+    operand's, reverses the tapes of an inversion and keeps the tape of a
+    conditioning, so each of those nodes is followed by a projection to
+    Quivers' tape order (inputs first).
+
+    Parameters
+    ----------
+    aw : module
+        The ArcWeight module.
+    leaves : tuple of MachineArrays
+        The leaf machines.
+    recipe : Recipe
+        The relation over the leaves; no auto-intersection.
+
+    Returns
+    -------
+    object
+        The ArcWeight recipe.
+    """
+    from quivers.core.relations.engine.lazy import _join_layout, recipe_shape
+
+    R = aw.Recipe
+
+    def translate(node: Recipe) -> object:
+        if isinstance(node, Leaf):
+            return R.leaf(node.index)
+        operands = [translate(operand) for operand in node.operands]
+        shapes = [recipe_shape(operand, leaves) for operand in node.operands]
+        first = shapes[0]
+        match node.name:
+            case "compose":
+                return R.compose(operands)
+            case "union":
+                return R.union(operands)
+            case "concatenate":
+                return R.concat(operands)
+            case "closure":
+                return R.closure(operands[0])
+            case "trim":
+                return R.trim(operands[0])
+            case "project":
+                return R.project(operands[0], list(node.tapes))
+            case "invert":
+                order = [*range(first.inputs, first.tapes), *range(first.inputs)]
+                return R.project(operands[0], order)
+            case "condition":
+                (tape,) = node.tapes
+                assert node.word is not None
+                kept = [t for t in range(first.tapes) if t != tape]
+                conditioned = R.condition(
+                    operands[0], tape, [symbol + 1 for symbol in node.word]
+                )
+                return R.project(conditioned, kept)
+            case "join" | "intersect":
+                l_tape, r_tape = node.tapes if node.name == "join" else (0, 0)
+                keep = node.keep_shared or node.name == "intersect"
+                joined = R.join(operands[0], operands[1], l_tape, r_tape, keep)
+                # arcweight's order: left tapes (the shared one when kept),
+                # then the right's without its shared tape
+                arcweight_order = [
+                    (0, t) for t in range(first.tapes) if keep or t != l_tape
+                ] + [(1, t) for t in range(shapes[1].tapes) if t != r_tape]
+                wanted = _join_layout(first, shapes[1], l_tape, r_tape, keep)
+                return R.project(
+                    joined, [arcweight_order.index(item) for item in wanted]
+                )
+            case _:
+                raise NotImplementedError(
+                    f"the ArcWeight recipe compiler does not take {node.name!r}"
+                )
+
+    return translate(recipe)
 
 
 def _keep_leaves(

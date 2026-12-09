@@ -34,6 +34,8 @@ from quivers.core.relations._cyclic import _components
 from quivers.core.relations.engine import leaf_arrays
 from quivers.core.relations.engine.options import EngineOptions, current_options
 from quivers.core.relations.engine.backend import Leaf, Operation, Recipe
+from quivers.core.relations.engine.batch import BatchItem, ObservedKernel, batch_totals
+from quivers.core.relations.engine.evaluate import REAL as REAL_SEMIRING
 from quivers.core.relations.engine.interchange import LeafTables, MachineArrays
 from quivers.core.relations.engine.lazy import lazy_supported
 from quivers.core.relations.engine.queries import ObservationQuery, RecipeQuery
@@ -91,6 +93,14 @@ LIMITS_TYPE = RecordType(
 """The record of query limits that `std.strings.Limits` names."""
 
 _LIMIT_FIELDS = ("states", "work", "closure")
+
+_BATCHED = frozenset(
+    {"weight", "log_prob", "expected_counts", "expected_arc_counts", "entropy"}
+)
+"""The members a batched request may carry."""
+
+_ENCODED: TypeExpr = LOG_WEIGHT
+"""A result type that is not a record: the single path encodes records first order."""
 
 
 def relation_layout(relation: object) -> _RelationInterface:
@@ -773,7 +783,7 @@ class _Machine:
         """The result topology as an engine leaf with its weight-slot tables."""
         return leaf_arrays(self.topology)
 
-    @lru_cache(maxsize=64)  # noqa: B019
+    @lru_cache(maxsize=1024)  # noqa: B019
     def observation(
         self,
         words: tuple[tuple[int, ...] | None, ...],
@@ -1651,6 +1661,326 @@ class _Query:
             path = _Path(drawn.initial_state, drawn.arc_ids, drawn.final_state)
         return self.path_record(machine, walks, path, values, result_type)
 
+    @cached_property
+    def recipe_kernel(self) -> ObservedKernel | None:
+        """ArcWeight's direct evaluation of fully observed words of the recipe."""
+        recipe = self.recipe
+        if recipe is None:
+            return None
+        return ObservedKernel(
+            recipe.leaves, recipe.tables, recipe.recipe, len(self.adapter.fields)
+        )
+
+    @lru_cache(maxsize=8)  # noqa: B019
+    def machine_kernel(self, states: int, work: int) -> ObservedKernel:
+        """ArcWeight's direct evaluation of fully observed words of the machine."""
+        leaf, tables = self.machine(states, work).arrays
+        count = int(
+            max(tables.arc_slot.max(initial=-1), tables.final_slot.max(initial=-1))
+        )
+        return ObservedKernel(
+            (leaf,), ((tables, np.arange(count + 1)),), Leaf(0), count + 1
+        )
+
+    def _single_item(
+        self,
+        index: int,
+        observation: object,
+        record: object,
+        limits: object,
+    ) -> torch.Tensor:
+        """One item of a batch through the single-query path, as a tensor."""
+        assert isinstance(observation, tuple)
+        try:
+            value = self.evaluate((*observation, record, limits), _ENCODED)
+        except (ValueError, ArithmeticError, RelationLimitError) as error:
+            raise type(error)(
+                f"item {index} of a batched query of {self.name!r}: {error}"
+            ) from error
+        if self.adapter.operation != "expected_counts":
+            assert isinstance(value, torch.Tensor)
+            return value
+        fields = self.adapter.fields
+        entries = _read_record(value, tuple(sorted(fields)))
+        return torch.stack([torch.as_tensor(entries[label]) for label in fields])
+
+    def evaluate_batch(self, argument: object, result_type: TypeExpr) -> object:
+        """Evaluate one query over a batch of observations as one engine call.
+
+        Item ``i`` of the result equals the single query on item ``i``;
+        a failure of item ``i`` names ``i``. The items share the weights
+        and limits; their path sums are one autograd node
+        (`quivers.core.relations.engine.batch.batch_totals`).
+
+        Parameters
+        ----------
+        argument : object
+            ``(observations, weights, limits)``, observations a tuple over
+            items of one word (or the unobserved value) per tape.
+        result_type : TypeExpr
+            The checked result type: a tensor over items, or a counts record
+            whose fields have a leading item axis (or its first-order
+            encoding).
+
+        Returns
+        -------
+        object
+            The answers, in item order.
+        """
+        assert isinstance(argument, tuple) and len(argument) == 3
+        observations, record, limits = argument
+        assert isinstance(observations, tuple)
+        operation = self.adapter.operation
+        if operation not in _BATCHED:
+            raise ValueError(f"{self.name}.{operation} has no batched form")
+        arity = len(self.adapter.words)
+        words: list[tuple[tuple[int, ...] | None, ...]] = []
+        for index, observation in enumerate(observations):
+            assert isinstance(observation, tuple) and len(observation) == arity
+            try:
+                words.append(
+                    tuple(
+                        self.decode(tape, value)
+                        for tape, value in enumerate(observation)
+                    )
+                )
+            except ValueError as error:
+                raise ValueError(
+                    f"item {index} of a batched query of {self.name!r}: {error}"
+                ) from error
+        values = self.fields(record)
+        states, work, closure = self.limits(limits)
+        options = current_options()
+        tracked = torch.is_grad_enabled() and any(v.requires_grad for v in values)
+        singly = (
+            not options.enabled
+            or options.batch is False
+            or operation == "expected_arc_counts"
+            or (tracked and operation in ("entropy", "expected_counts"))
+        )
+        if singly:
+            answers = [
+                self._single_item(index, observation, record, limits)
+                for index, observation in enumerate(observations)
+            ]
+        else:
+            answers = self._batched(
+                words,
+                observations,
+                values,
+                record,
+                limits,
+                states,
+                work,
+                closure,
+                options,
+            )
+        if not answers:
+            stacked = torch.zeros(
+                (0, len(self.adapter.fields))
+                if operation == "expected_counts"
+                else (0,),
+                dtype=torch.float64,
+            )
+        else:
+            stacked = torch.stack(answers)
+        if operation != "expected_counts":
+            return stacked
+        return _build_record(
+            dict(zip(self.adapter.fields, stacked.unbind(1), strict=True)),
+            not isinstance(result_type, RecordType),
+        )
+
+    def _batched(
+        self,
+        words: list[tuple[tuple[int, ...] | None, ...]],
+        observations: tuple[object, ...],
+        values: tuple[torch.Tensor, ...],
+        record: object,
+        limits: object,
+        states: int,
+        work: int,
+        closure: int,
+        options: EngineOptions,
+    ) -> list[torch.Tensor]:
+        """The answers of a batch on the batch kernels, one per item."""
+        operation = self.adapter.operation
+        algebra = self.layout.algebra
+        lazy = options.compile.lazy and self.recipe is not None
+        stacked = torch.stack(values) if values else torch.zeros(0, dtype=torch.float64)
+        machine: _Machine | None = None
+        if lazy:
+            kernel = self.recipe_kernel
+
+            def slots_of(theta: torch.Tensor) -> torch.Tensor:
+                return theta
+
+            real_slots = stacked
+            log_slots = stacked if algebra is LOG_PROB else _markov_log_weights(stacked)
+        else:
+            try:
+                machine = self.machine(states, work)
+            except ValueError, RelationLimitError:
+                return [
+                    self._single_item(index, observation, record, limits)
+                    for index, observation in enumerate(observations)
+                ]
+            kernel = self.machine_kernel(states, work)
+            slots_of = machine.log_slots_at
+            real_slots = machine.slots(values)
+            log_slots = machine.log_slots(values)
+
+        def compile_item(
+            observation: tuple[tuple[int, ...] | None, ...], slots: torch.Tensor
+        ) -> BatchItem | None:
+            assert kernel is not None
+            if kernel.admits(observation, states, work, closure, options, slots):
+                observed = tuple(w for w in observation if w is not None)
+                return BatchItem(None, observed, True)
+            try:
+                if lazy:
+                    query = self.recipe_query(
+                        observation, states, work, closure, options
+                    )
+                else:
+                    query = machine.observation(observation, closure, options)
+            except ValueError, ArithmeticError, RelationLimitError:
+                return None
+            return BatchItem(query, query.words)
+
+        def single(observation: tuple[tuple[int, ...] | None, ...], semiring: str):
+            def evaluate(inputs: torch.Tensor) -> torch.Tensor:
+                if lazy:
+                    query = self.recipe_query(
+                        observation, states, work, closure, options
+                    )
+                else:
+                    query = machine.observation(observation, closure, options)
+                if semiring == "log":
+                    return query._log_total(inputs)
+                return query.evaluator.forward(inputs, REAL_SEMIRING)
+
+            return evaluate
+
+        def totals(
+            batch: list[tuple[tuple[int, ...] | None, ...]],
+            slots: torch.Tensor,
+            semiring: str,
+        ) -> tuple[list[torch.Tensor | None], torch.Tensor]:
+            """Path sums of the items that compile; None for the others."""
+            items = [compile_item(observation, slots) for observation in batch]
+            kept = [i for i, item in enumerate(items) if item is not None]
+            result: list[torch.Tensor | None] = [None] * len(batch)
+            try:
+                found, rows = batch_totals(
+                    [items[i] for i in kept],  # type: ignore[misc]
+                    slots,
+                    semiring,
+                    kernel,
+                    lambda j: single(batch[kept[j]], semiring),
+                )
+            except ValueError, ArithmeticError, RelationLimitError:
+                # a refusal: every item takes the single path, which names it
+                return result, slots.new_zeros((len(batch), len(slots)))
+            full = rows.new_zeros((len(batch), rows.shape[1] if rows.ndim == 2 else 0))
+            for position, i in enumerate(kept):
+                result[i] = found[position]
+                if rows.ndim == 2 and len(kept):
+                    full[i] = rows[position]
+            return result, full
+
+        def fill(
+            answers: list[torch.Tensor | None],
+        ) -> list[torch.Tensor]:
+            return [
+                answer
+                if answer is not None
+                else self._single_item(index, observations[index], record, limits)
+                for index, answer in enumerate(answers)
+            ]
+
+        if operation == "weight":
+            if algebra is LOG_PROB:
+                return fill(totals(words, log_slots, "log")[0])
+            return fill(totals(words, real_slots, "real")[0])
+        if operation == "log_prob":
+            inputs = self.layout.input_tapes
+            marginals = [(*w[:inputs], *(None,) * (len(w) - inputs)) for w in words]
+            distinct = list(dict.fromkeys(marginals))
+            numerators, _ = totals(words, log_slots, "log")
+            denominators, _ = totals(distinct, log_slots, "log")
+            position = {marginal: i for i, marginal in enumerate(distinct)}
+            answers: list[torch.Tensor | None] = []
+            for index, (numerator, marginal) in enumerate(
+                zip(numerators, marginals, strict=True)
+            ):
+                denominator = denominators[position[marginal]]
+                if numerator is None or denominator is None:
+                    answers.append(None)
+                    continue
+                if not bool(torch.isfinite(denominator)):
+                    raise ValueError(
+                        f"item {index} of a batched query of {self.name!r}: the input "
+                        f"observation of {self.name!r} has no accepting path of "
+                        "positive weight, so it has no conditional law"
+                    )
+                try:
+                    answers.append(
+                        _conditional_log_ratio(numerator, denominator, LOG_PROB)
+                    )
+                except (ValueError, ArithmeticError) as error:
+                    raise type(error)(
+                        f"item {index} of a batched query of {self.name!r}: {error}"
+                    ) from error
+            return fill(answers)
+        if operation == "entropy":
+            found, rows = totals(words, log_slots.detach(), "log")
+            answers = []
+            for index, total in enumerate(found):
+                if total is None:
+                    answers.append(None)
+                    continue
+                if not bool(torch.isfinite(total)):
+                    raise ValueError(
+                        f"item {index} of a batched query of {self.name!r}: the "
+                        f"observation of {self.name!r} has no accepting path of "
+                        "positive weight, so it has no path law"
+                    )
+                uses = rows[index]
+                used = torch.where(
+                    uses != 0, uses * log_slots.detach(), torch.zeros_like(uses)
+                )
+                answers.append(total - used.sum())
+            return fill(answers)
+        assert operation == "expected_counts"
+        with torch.enable_grad():
+            theta = _theta(values, algebra)
+            slots = slots_of(theta)
+            found, _ = totals(words, slots, "log")
+            answers = []
+            for index, total in enumerate(found):
+                if total is None:
+                    answers.append(None)
+                    continue
+                if not bool(torch.isfinite(total)):
+                    raise ValueError(
+                        f"item {index} of a batched query of {self.name!r}: the "
+                        f"observation of {self.name!r} has no accepting path of "
+                        "positive weight, so it has no path law"
+                    )
+                if not theta.numel():
+                    answers.append(theta.detach())
+                    continue
+                (gradient,) = torch.autograd.grad(
+                    total, theta, retain_graph=True, allow_unused=True
+                )
+                answers.append(
+                    torch.zeros_like(theta.detach())
+                    if gradient is None
+                    else gradient.detach()
+                )
+        return fill(answers)
+
 
 _QUERIES: OrderedDict[tuple[TextRelationQuery, str], _Query] = OrderedDict()
 """Query runtimes by relation and name, so every run of a module shares its plans."""
@@ -1774,6 +2104,54 @@ def text_relation_handler(
     return runtime.with_(definition=definition)
 
 
+def text_relation_batch_handler(
+    definition: HandlerDef, adapter: TextRelationQuery
+) -> RuntimeHandler:
+    """Serve a batched relation query (``R.<member>.batch``) on the reference machine.
+
+    The request's argument is ``(observations, weights, limits)``, with one
+    tuple of words per item; the answer is a tensor over the items, or a
+    counts record whose fields have a leading item axis. The descriptor is
+    the single member's: its operation names the member.
+
+    Parameters
+    ----------
+    definition : HandlerDef
+        The checked foreign handler to implement.
+    adapter : TextRelationQuery
+        The descriptor of the member the batch applies.
+
+    Returns
+    -------
+    RuntimeHandler
+        The batched query attachment.
+    """
+    name = definition.name.split(".", 1)[0]
+    query = _query_for(adapter, name)
+    result = definition.output_type
+
+    def evaluate(argument: object, _context: ClauseContext) -> object:
+        """Evaluate the batch at the checked runtime arguments."""
+        return query.evaluate_batch(argument, result)
+
+    def valid(value: object) -> bool:
+        """Check the result's runtime representation against its type."""
+        if isinstance(result, RecordType):
+            return isinstance(value, RuntimeRecord)
+        if isinstance(value, tuple):
+            return all(isinstance(item, torch.Tensor) for item in value)
+        return isinstance(value, torch.Tensor) and value.ndim >= 1
+
+    runtime = compute_handler(
+        evaluate,
+        effect=definition.effect,
+        result_validator=valid,
+        answer_type=result,
+        key=definition.name,
+    )
+    return runtime.with_(definition=definition)
+
+
 __all__ = [
     "LIMITS_TYPE",
     "as_cascade",
@@ -1781,6 +2159,7 @@ __all__ = [
     "query_types",
     "record_types",
     "relation_layout",
+    "text_relation_batch_handler",
     "text_relation_handler",
     "validate_text_relation",
     "weight_fields",
