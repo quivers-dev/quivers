@@ -11,14 +11,14 @@ from the same pass.
 
 from __future__ import annotations
 
-from functools import cached_property
+from functools import cached_property, lru_cache
 
 import numpy as np
 import torch
 
 from quivers.core.relations.engine.backend import Leaf, Limits, Observation, Recipe
 from quivers.core.relations.engine.evaluate import LOG, REAL, PlanEvaluator
-from quivers.core.relations.engine.fused import first_order
+from quivers.core.relations.engine.fused import first_order, use_fused
 from quivers.core.relations.engine.interchange import LeafTables, MachineArrays
 from quivers.core.relations.engine.lattice import (
     LatticeMachine,
@@ -128,7 +128,7 @@ class ObservationQuery:
             )
 
             backend = ArcWeightBackend()
-        elif self.options.backend != "numpy":
+        elif self.options.backend not in ("numpy", "auto"):
             raise ValueError(f"unknown structural backend {self.options.backend!r}")
         plan = backend.compile_plan(
             (self.leaf,), Leaf(0), self.observation, self.limits, self.options.compile
@@ -311,7 +311,14 @@ class RecipeQuery(ObservationQuery):
     @cached_property
     def evaluator(self) -> PlanEvaluator:
         """The compiled plan of the observation."""
-        if self.options.backend == "arcweight":
+        backend = self.options.backend
+        if backend == "auto":
+            from quivers.core.relations.engine.arcweight_backend import (
+                arcweight_module,
+            )
+
+            backend = "arcweight" if arcweight_module() is not None else "numpy"
+        if backend == "arcweight":
             from quivers.core.relations.engine.arcweight_backend import (
                 ArcWeightBackend,
             )
@@ -323,7 +330,7 @@ class RecipeQuery(ObservationQuery):
                 self.limits,
                 self.options.compile,
             )
-        elif self.options.backend == "numpy":
+        elif backend == "numpy":
             plan = compile_recipe(
                 self.leaves,
                 self.recipe,
@@ -339,6 +346,147 @@ class RecipeQuery(ObservationQuery):
         return PlanEvaluator(
             plan, tables, self.closure, self.options.closure, self.slot_count
         )
+
+    def kernel_for(self, slots: torch.Tensor, semiring: str):
+        """ArcWeight's evaluation of this plan as an eager kernel, when the rule selects it.
+
+        The rule: the plan was compiled by the ArcWeight backend (it carries
+        ArcWeight's plan), the slots are float64 tensors on the CPU, and the
+        `kernel` switch is not ``"torch"``. Otherwise None, and the PyTorch
+        evaluator serves the call. Second derivatives always come from the
+        PyTorch evaluator (`first_order` re-evaluates differentiably when a
+        backward graph is requested).
+
+        Parameters
+        ----------
+        slots : torch.Tensor
+            The slot weights (log weights for ``"log"``, reals for ``"real"``).
+        semiring : str
+            ``"log"`` or ``"real"``.
+
+        Returns
+        -------
+        callable or None
+            A function of the slots returning the value and its gradient.
+
+        Raises
+        ------
+        ValueError
+            If the switch requires ArcWeight and the rule cannot apply.
+        """
+        setting = self.options.kernel
+        plan = self.evaluator.plan.metadata.get("arcweight_plan")
+        usable = (
+            plan is not None
+            and slots.dtype == torch.float64
+            and slots.device.type == "cpu"
+        )
+        compiled = self.evaluator.plan.metadata.get("compiled_by") == "arcweight"
+        if setting == "torch" or not usable:
+            # an empty plan (no accepting path) carries no ArcWeight plan;
+            # its path sum is zero on either evaluator
+            if setting == "arcweight" and not (compiled and plan is None):
+                raise ValueError(
+                    "ArcWeight's plan evaluation needs a plan compiled by ArcWeight "
+                    "and float64 slots on the CPU"
+                )
+            return None
+        evaluator, parameters = self._arcweight(semiring)
+        valid = parameters >= 0
+        chosen = parameters[valid]
+        size = self.slot_count
+
+        def eager(inputs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+            from quivers.core.algebras import DivergentClosureError
+            from quivers.core.relations.engine.arcweight_backend import (
+                arcweight_module,
+            )
+
+            aw = arcweight_module()
+            assert aw is not None
+            values = inputs.detach().numpy()
+            if semiring == "log":
+                weights = np.full(len(parameters), np.inf)
+                weights[valid] = -values[chosen]
+            else:
+                weights = np.zeros(len(parameters))
+                weights[valid] = values[chosen]
+            try:
+                result = evaluator.evaluate(np.ascontiguousarray(weights))
+            except aw.DivergenceError as error:
+                raise DivergentClosureError(
+                    "a cycle of the observation has spectral radius at least one, "
+                    "so its path sum diverges"
+                ) from error
+            gradient = np.zeros(size)
+            raw = np.asarray(result.gradient, dtype=np.float64)[valid]
+            if semiring == "log":
+                # weights are negated logs: d ln Z / d ln w = -d ln Z / d weight
+                np.add.at(gradient, chosen, -raw)
+                if not np.isfinite(result.log_total):
+                    gradient[:] = 0.0
+                return (
+                    torch.tensor(float(result.log_total), dtype=torch.float64),
+                    torch.from_numpy(gradient),
+                )
+            total = float(result.total)
+            np.add.at(gradient, chosen, total * raw)
+            return (
+                torch.tensor(total, dtype=torch.float64),
+                torch.from_numpy(gradient),
+            )
+
+        return eager
+
+    @lru_cache(maxsize=2)  # noqa: B019
+    def _arcweight(self, semiring: str) -> tuple[object, np.ndarray]:
+        """ArcWeight's evaluator of the plan and the global slot of each parameter."""
+        plan = self.evaluator.plan.metadata["arcweight_plan"]
+        evaluator = plan.evaluator(semiring=semiring)  # type: ignore[attr-defined]
+        parts = []
+        for leaf, (table, mapping) in zip(self.leaves, self.recipe_tables, strict=True):
+            arcs = mapping[table.arc_slot]
+            finals = np.where(
+                table.final_slot >= 0, mapping[np.maximum(table.final_slot, 0)], -1
+            )
+            assert len(arcs) == leaf.num_arcs and len(finals) == leaf.num_states
+            parts.extend((arcs, finals))
+        parameters = np.concatenate(parts).astype(np.int64)
+        if len(parameters) != int(evaluator.num_params):  # type: ignore[attr-defined]
+            raise AssertionError("ArcWeight's parameter layout differs from the leaves")
+        return evaluator, parameters
+
+    def log_total(self, log_slots: torch.Tensor) -> torch.Tensor:
+        """The log path sum, by ArcWeight's evaluation when the rule selects it."""
+        eager = self.kernel_for(log_slots, "log")
+        if eager is None:
+            return super().log_total(log_slots)
+        if not use_fused(log_slots, self.options.fused):
+            if torch.is_grad_enabled() and log_slots.requires_grad:
+                return self._log_total(log_slots)
+            return eager(log_slots)[0]
+        return first_order(self._log_total, log_slots, True, eager)
+
+    def real_total(self, slots: torch.Tensor) -> torch.Tensor:
+        """The path sum, by ArcWeight's evaluation when the rule selects it."""
+        eager = self.kernel_for(slots, "real")
+        evaluator = self.evaluator
+
+        def plain(inputs: torch.Tensor) -> torch.Tensor:
+            return evaluator.forward(inputs, REAL)
+
+        if eager is None:
+            return super().real_total(slots)
+        value, _ = eager(slots.detach())
+        if float(value) == 0.0:
+            # the derivative at a zero path sum is not a multiple of the
+            # log-total gradient; the PyTorch evaluator gives it exactly
+            return super().real_total(slots)
+        if not use_fused(slots, self.options.fused):
+            if torch.is_grad_enabled() and slots.requires_grad:
+                return plain(slots)
+            return value
+        return first_order(plain, slots, True, eager)
 
 
 __all__ = ["ObservationQuery", "RecipeQuery"]

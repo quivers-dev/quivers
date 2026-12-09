@@ -43,13 +43,25 @@ def arcweight_module() -> ModuleType | None:
         return None
 
 
-def _machine(aw: ModuleType, arrays: MachineArrays) -> object:
+def _machine(
+    aw: ModuleType, arrays: MachineArrays, encoding: str = "boolean"
+) -> object:
+    """A structural leaf as an ArcWeight machine, Boolean or log encoded.
+
+    In the log (negated logarithm) encoding a weight of one is ``0`` and
+    zero is ``inf``, so a non-final state has final weight ``inf``.
+    """
+    finals = np.ascontiguousarray(arrays.final_weights, dtype=np.float64)
+    arcs = np.ascontiguousarray(arrays.arc_weights, dtype=np.float64)
+    if encoding == "log":
+        finals = np.where(finals != 0, 0.0, np.inf)
+        arcs = np.where(arcs != 0, 0.0, np.inf)
     return aw.MultiTapeFst.from_arrays(
         aw.MachineArrays.from_numpy(
-            "boolean",
+            encoding,
             start=int(arrays.start),
-            final_weights=np.ascontiguousarray(arrays.final_weights, dtype=np.float64),
-            arc_weights=np.ascontiguousarray(arrays.arc_weights, dtype=np.float64),
+            final_weights=finals,
+            arc_weights=arcs,
             arc_offsets=np.ascontiguousarray(arrays.arc_offsets, dtype=np.int64),
             arc_targets=np.ascontiguousarray(arrays.arc_targets, dtype=np.int64),
             arc_labels=np.ascontiguousarray(arrays.arc_labels, dtype=np.int64),
@@ -281,7 +293,9 @@ class ArcWeightBackend:
         from quivers.core.relations.engine.lazy import _join_layout, recipe_shape
 
         aw = self.aw
-        inputs = [_machine(aw, leaf) for leaf in leaves]
+        # log-encoded inputs, so the compiled plan can be evaluated in the
+        # log or real semiring by ArcWeight with weights supplied per call
+        inputs = [_machine(aw, leaf, "log") for leaf in leaves]
         R = aw.Recipe
 
         def translate(node: Recipe) -> object:
@@ -397,7 +411,11 @@ class ArcWeightBackend:
                 component_cyclic=np.zeros(1, dtype=bool),
                 visited_states=int(plan.stats.visited_states),
                 examined_arcs=int(plan.stats.examined_arcs),
-                metadata={"occurrences": tuple(leaf_inputs[machine_leaves].tolist())},
+                metadata={
+                    "occurrences": tuple(leaf_inputs[machine_leaves].tolist()),
+                    "arcweight_plan": None,
+                    "compiled_by": "arcweight",
+                },
             )
         machine = MachineArrays(
             num_tapes=int(plan.machine.num_tapes),
@@ -406,7 +424,10 @@ class ArcWeightBackend:
             arc_targets=np.asarray(arrays.arc_targets, dtype=np.int64),
             arc_labels=np.asarray(arrays.arc_labels, dtype=np.int64),
             arc_weights=np.ones(len(np.asarray(arrays.arc_targets))),
-            final_weights=(np.asarray(arrays.final_weights) != 0).astype(np.float64),
+            # the inputs are log encoded: a final weight is finite
+            final_weights=np.isfinite(np.asarray(arrays.final_weights)).astype(
+                np.float64
+            ),
         )
         state_leaves = np.asarray(prov.state_leaves, dtype=np.int64).reshape(
             count, total
@@ -426,7 +447,11 @@ class ArcWeightBackend:
             component_cyclic=np.asarray(plan.component_cyclic, dtype=bool),
             visited_states=int(plan.stats.visited_states),
             examined_arcs=int(plan.stats.examined_arcs),
-            metadata={"occurrences": tuple(leaf_inputs[machine_leaves].tolist())},
+            metadata={
+                "occurrences": tuple(leaf_inputs[machine_leaves].tolist()),
+                "arcweight_plan": plan,
+                "compiled_by": "arcweight",
+            },
         )
 
 
