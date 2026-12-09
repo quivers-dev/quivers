@@ -4,6 +4,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Added
+
+- **Data dependencies.** A package's `qvr.toml` can declare a `[data]` table of files and Layers collections (an AT-URI and a local Lairs dataset directory). `qvr lock` pins each by its BLAKE3 digest in `qvr.lock`, `qvr build` refuses data whose content moved under its pin, and `Workspace.data` reads it verified.
+
 ## [0.79.2] - 2026-12-08
 
 ### Fixed
