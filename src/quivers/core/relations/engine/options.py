@@ -1,0 +1,85 @@
+"""Internal switches of the relation engine, one per optimization.
+
+Each optimization of the engine can be turned off, so the tests run the
+same cases with it on and off and require agreement. The switches are
+process-local and scoped with `engine_options`; production code never
+changes them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
+
+from quivers.core.relations.engine.backend import CompileOptions
+from quivers.core.relations.engine.evaluate import ClosureOptions
+
+
+@dataclass(frozen=True, slots=True)
+class EngineOptions:
+    """Which evaluator serves the generated relation queries, and how.
+
+    Parameters
+    ----------
+    enabled : bool
+        Whether the engine evaluates the queries; off, the phase 1
+        observation graph does.
+    wavefront : bool
+        Whether a regular lattice is evaluated by anti-diagonal steps
+        instead of the general plan.
+    closure : ClosureOptions
+        How cyclic components are closed.
+    compile : CompileOptions
+        The structural compilation switches.
+    plan_cache : bool
+        Whether compiled plans are reused across calls.
+    """
+
+    enabled: bool = True
+    wavefront: bool = True
+    closure: ClosureOptions = ClosureOptions()
+    compile: CompileOptions = CompileOptions()
+    plan_cache: bool = True
+
+
+_CURRENT: ContextVar[EngineOptions] = ContextVar(
+    "relation_engine_options", default=EngineOptions()
+)
+
+
+def current_options() -> EngineOptions:
+    """The engine options in effect.
+
+    Returns
+    -------
+    EngineOptions
+        The innermost options set by `engine_options`, or the defaults.
+    """
+    return _CURRENT.get()
+
+
+@contextmanager
+def engine_options(**changes: object) -> Iterator[EngineOptions]:
+    """Change engine switches within a block.
+
+    Parameters
+    ----------
+    **changes : object
+        Fields of `EngineOptions` to replace.
+
+    Yields
+    ------
+    EngineOptions
+        The options in effect inside the block.
+    """
+    options = replace(_CURRENT.get(), **changes)  # type: ignore[arg-type]
+    token = _CURRENT.set(options)
+    try:
+        yield options
+    finally:
+        _CURRENT.reset(token)
+
+
+__all__ = ["EngineOptions", "current_options", "engine_options"]
