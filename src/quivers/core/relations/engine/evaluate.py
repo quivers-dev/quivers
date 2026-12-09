@@ -287,7 +287,8 @@ def _iterate(
             return solution
     raise DivergentClosureError(
         f"the iterative closure did not reach its tolerance {tolerance} within "
-        f"{iterations} iterations; the spectral radius may be at least one"
+        f"{iterations} iterations; the spectral radius may be at least one "
+        "(the limits 'iterations' and 'tolerance' bound this solve)"
     )
 
 
@@ -389,7 +390,8 @@ def _sparse_iterate(
             return solution
     raise DivergentClosureError(
         f"the iterative closure did not reach its tolerance {tolerance} within "
-        f"{iterations} iterations; the spectral radius may be at least one"
+        f"{iterations} iterations; the spectral radius may be at least one "
+        "(the limits 'iterations' and 'tolerance' bound this solve)"
     )
 
 

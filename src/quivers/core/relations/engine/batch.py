@@ -41,7 +41,11 @@ from quivers.core.relations.engine.evaluate import REAL
 from quivers.core.relations.engine.fused import eager_gradient
 from quivers.core.relations.engine.interchange import LeafTables, MachineArrays
 from quivers.core.relations.engine.lattice import wavefront
-from quivers.core.relations.engine.options import EngineOptions
+from quivers.core.relations.engine.options import (
+    EngineOptions,
+    arcweight_closure,
+    current_options,
+)
 from quivers.core.relations.engine.queries import ObservationQuery, RecipeQuery
 
 type Kernel = Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]]
@@ -117,7 +121,9 @@ class ObservedKernel:
         self.tables = tables
         self.recipe = recipe
         self.slot_count = slot_count
-        self._evaluators: dict[str, object] = {}
+        self._evaluators: dict[
+            tuple[str, tuple[tuple[str, float | int], ...]], object
+        ] = {}
         self._plans: OrderedDict[tuple, object] = OrderedDict()
         self._bounds: dict[tuple[int, int], tuple[int, int, int] | None] = {}
         parts = []
@@ -250,7 +256,8 @@ class ObservedKernel:
 
     def evaluator(self, semiring: str) -> object:
         """ArcWeight's evaluator of the relation in a semiring, built once."""
-        evaluator = self._evaluators.get(semiring)
+        settings = arcweight_closure(current_options())
+        evaluator = self._evaluators.get((semiring, settings))
         if evaluator is None:
             from quivers.core.relations.engine.arcweight_backend import (
                 _machine,
@@ -267,12 +274,13 @@ class ObservedKernel:
                 semiring=semiring,
                 max_states=1 << 62,
                 max_work=1 << 62,
+                **dict(settings),
             )
             if int(evaluator.num_params) != len(self.parameters):  # type: ignore[attr-defined]
                 raise AssertionError(
                     "ArcWeight's parameter layout differs from the leaves"
                 )
-            self._evaluators[semiring] = evaluator
+            self._evaluators[semiring, settings] = evaluator
         return evaluator
 
     def usable(self, options: EngineOptions, slots: torch.Tensor) -> bool:
@@ -306,7 +314,8 @@ class ObservedKernel:
 
         aw = arcweight_module()
         assert aw is not None
-        keys = [(observation, semiring) for observation in observations]
+        settings = arcweight_closure(current_options())
+        keys = [(observation, semiring, settings) for observation in observations]
         missing = list(dict.fromkeys(key for key in keys if key not in self._plans))
         if missing:
             inputs = [_machine(aw, leaf, "log") for leaf in self.leaves]
@@ -317,12 +326,12 @@ class ObservedKernel:
                     recipe,
                     [None if w is None else [s + 1 for s in w] for w in observation],
                 )
-                for observation, _ in missing
+                for observation, _, _ in missing
             ]
             # the items fit their limits, so the widest budgets are used
             compiled = aw.compile_plan_batch(jobs, max_states=1 << 62, max_work=1 << 62)
-            for (observation, semiring_), plan in zip(missing, compiled, strict=True):
-                self._plans[observation, semiring_] = plan.evaluator(semiring=semiring_)
+            for key, plan in zip(missing, compiled, strict=True):
+                self._plans[key] = plan.evaluator(semiring=key[1], **dict(settings))
         found = []
         for key in keys:
             self._plans.move_to_end(key)
@@ -466,7 +475,9 @@ def _kernel(
                 continue
             if query.kernel_for(inputs, semiring) is None:
                 continue
-            evaluator, parameters = query._arcweight(semiring)
+            evaluator, parameters = query._arcweight(
+                semiring, arcweight_closure(current_options())
+            )
             jobs.append((i, evaluator, parameters))
         if jobs:
             from quivers.core.relations.engine.arcweight_backend import arcweight_module
