@@ -233,13 +233,18 @@ def wavefront(
         for row, item in enumerate(words):
             array[row, : len(item[column])] = item[column]
         padded.append(torch.as_tensor(array))
+    closed = bool(machine.classes[0][1].numel())
+    if closed:
+        # every consuming step is followed by the closure, so it is folded
+        # into each symbol's matrix once per call
+        tables = (star, *(_apply(table, star) for table in tables[1:]))
     if count == 1:
         table = torch.cat((tables[1], tables[1].new_full((1, size, size), -inf)))
         steps = [origin]
         alpha = origin
         for position in range(int(longest[0])):
             matrices = table.index_select(0, padded[0][:, position])
-            alpha = _apply(_apply(alpha, matrices), star)
+            alpha = _apply(alpha, matrices)
             steps.append(alpha)
         stacked = torch.stack(steps, dim=1)
         ends = torch.as_tensor(lengths[:, 0])
@@ -281,7 +286,6 @@ def _grid(
     first = torch.cat(
         (origin.unsqueeze(1), origin.new_full((batch, n, size), -inf)), dim=1
     )
-    closed = bool(machine.classes[0][1].numel())
     diagonals = [first]
     for d in range(1, n + m + 1):
         previous = diagonals[-1]
@@ -303,10 +307,7 @@ def _grid(
             )
         stacked = torch.cat(vectors, dim=-1)
         joined = torch.cat(matrices, dim=-2)
-        current = _apply(stacked, joined)
-        if closed:
-            current = _apply(current, star)
-        diagonals.append(current)
+        diagonals.append(_apply(stacked, joined))
     if "padded_readout" in _faults.ACTIVE:
         lengths = np.broadcast_to(np.array([n, m]), lengths.shape)
     ends = torch.as_tensor(lengths[:, 0] + lengths[:, 1])
