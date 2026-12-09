@@ -27,8 +27,13 @@ import pickle
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from quivers.qiec.content_hash import content_digest, tagged_digest
+
+if TYPE_CHECKING:
+    from quivers.dsl.modules.sites import SiteTies
+    from quivers.qiec.module import QiecModule
 
 NAMESPACE = "checked-module"
 """The store namespace of checked modules."""
@@ -40,17 +45,17 @@ class CheckedTarget:
 
     Parameters
     ----------
-    module : object
-        The checked module (`QiecModule`).
+    module : QiecModule
+        The checked module.
     root : str
         The root module's display path, which addresses its declarations.
-    ties : object
-        The program's declared site sharing (`SiteTies`).
+    ties : SiteTies
+        The program's declared site sharing.
     """
 
-    module: object
+    module: QiecModule
     root: str
-    ties: object
+    ties: SiteTies
 
 
 def module_key(
