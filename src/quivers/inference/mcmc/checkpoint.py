@@ -208,6 +208,7 @@ type ObservedDatum = (
     | int
     | float
     | str
+    | None
     | Sequence[ObservedDatum]
     | Mapping[str, ObservedDatum]
 )
@@ -248,9 +249,10 @@ def observation_digest(name: str, value: ObservedDatum) -> StateValue:
     Numeric data are rendered by `tensor_digest` of their tensor form,
     so a tensor, an array, and a rectangular nest of numbers holding the
     same values at the same dtype render identically, as the program
-    reads them identically. Text is rendered verbatim, and every other
-    sequence and mapping is rendered item by item, so a corpus of
-    tokenized sentences, ragged or not, is covered token for token.
+    reads them identically. Text is rendered verbatim, ``None`` (JSON
+    ``null``) as itself, and every other sequence and mapping is rendered
+    item by item, so a corpus of tokenized sentences, ragged or not, and
+    structured records with missing values are covered item for item.
 
     Parameters
     ----------
@@ -274,6 +276,9 @@ def observation_digest(name: str, value: ObservedDatum) -> StateValue:
     """
     if isinstance(value, torch.Tensor):
         return tensor_digest(value)
+    if value is None:
+        # JSON null: an option's empty case, or the unit value
+        return {"null": True}
     if isinstance(value, str):
         return {"text": value}
     if isinstance(value, bool | int | float):

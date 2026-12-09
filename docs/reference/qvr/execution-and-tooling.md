@@ -97,6 +97,31 @@ qvr run vectors.qvr total 1.0 2.0 3.0 --static n=3
 A static value is a closed type, index, effect application, or, for a `Nat` binder, an integer. No
 source variable may remain free in it.
 
+### JSON arguments {#json-arguments}
+
+A JSON argument, a `--data` binding, an experiment's `data` file, and a fit's input are read at the
+parameter's checked type:
+
+| Checked type | JSON form |
+| --- | --- |
+| `Unit` | `null` |
+| a number, a truth value, or a tensor of them | a number, a Boolean, or nested arrays of them |
+| `String`, or a tensor of strings | a string, or nested arrays of strings |
+| a record `{a : A, b : B}` | an object with exactly those keys |
+| a variant `<a : A, b : B>` | an object with one key, the label, holding the payload |
+| a product `A * B` | an array with one item per component |
+| a family shaped like a list (a constructor with no fields and one taking an element and the family, as `std.data.List`) | an array of elements |
+| a family shaped like an option (a constructor with no fields and one with one field, as `std.data.Option`) | `null` for the empty case, the payload otherwise |
+| any other family without indices | an object with one key, a constructor, holding an array of its fields |
+| a tensor of records, variants, products, or families | nested arrays of their forms |
+
+A family's form is read off its constructors, never its name, so a family of one's own with the
+shape of a list or an option reads like `std.data.List` or `std.data.Option`. A ragged collection
+is a list of records, or a tensor of options (`(Option[Real])[Fin n]` with `null` where a value is
+missing). A value that does not read is refused with the path into it and the type expected there:
+`argument $r.refs[0] does not read as {text : String, who : String}: missing text`; an experiment
+refuses a data file at its `data` clause, `cannot bind 'r' from 'r.json': ...`.
+
 `--exact` runs a computation over the rationals instead of `float64`. A float argument is the
 decimal it spells, and the result is exact:
 

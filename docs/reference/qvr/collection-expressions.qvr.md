@@ -157,7 +157,7 @@ with none.
 The items of a collection may be records, tuples, or variants: a tensor `R[Fin n]` of a record
 type `R` is indexed (`rs[i].field`), mapped, folded, counted, and traversed like a tensor of
 numbers, at a literal extent or a symbolic one, and a JSON argument reads into it as an array of
-objects ([JSON arguments](execution-and-tooling.md)).
+objects ([JSON arguments](execution-and-tooling.md#json-arguments)).
 
 <!-- compile: qiec-cumulative -->
 ```qvr

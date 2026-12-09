@@ -75,7 +75,10 @@ name, so the experiments of a project that reach one relation share its pin. A t
 the lockfile must keep its locked content for every run, with or without `--locked`; under
 `--locked`, a table with neither an inline pin nor a lockfile pin is refused.
 
-A file is read by the reader its suffix selects. A `.json` file is its JSON value. A `.csv` file
+A file is read by the reader its suffix selects. A `.json` file is its JSON value, read at the
+type of the parameter it fills ([JSON arguments](execution-and-tooling.md#json-arguments)): a
+record, a list, an option, and tensors of them bind as `qvr run` binds them, for a run and for every
+fit method. A `.csv` file
 with a header row is one list per column, keyed by the column's header, with numeric cells read as
 numbers; a file with one column is that column's list. A program parameter of a type with
 [named axes](finite-axes.md) is given its data by label, as `qvr run` gives it.
