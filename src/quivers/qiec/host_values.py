@@ -102,9 +102,13 @@ def _number(
             valid = isinstance(item, int | float) and not isinstance(item, bool)
         if not valid:
             raise HostValueError(
-                where, expected, f"{_json(item)} is not a {kind} number"
+                where, expected, f"{_json(item)} is not {_KIND_NAMES[kind]}"
             )
 
+    shape = tensor_shape(type_)
+    if shape is not None and shape[1]:
+        # an entry is refused at its own type, the tensor's element
+        expected = render_static(shape[0])
     if not isinstance(value, torch.Tensor):
         check(value, path)
     return value if numbers is None else machine_value(type_, value, numbers)
@@ -240,7 +244,11 @@ def typed_host_value(
             labels=tuple(labels),
             values=tuple(
                 typed_host_value(
-                    registry, field.type, value[field.label], f"{path}.{field.label}"
+                    registry,
+                    field.type,
+                    value[field.label],
+                    f"{path}.{field.label}",
+                    numbers,
                 )
                 for field in type_.row.fields
             ),
@@ -257,7 +265,7 @@ def typed_host_value(
         return RuntimeVariant(
             label=label,
             payload=typed_host_value(
-                registry, labels[label], payload, f"{path}.{label}"
+                registry, labels[label], payload, f"{path}.{label}", numbers
             ),
         )
     shape = tensor_shape(type_)

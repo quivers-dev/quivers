@@ -89,10 +89,7 @@ def test_a_host_datum_of_the_wrong_element_type_is_refused_by_name() -> None:
     )
     with pytest.raises(
         ExecutionFailure,
-        match=(
-            r"argument 0 \(y\) does not inhabit Int\[Fin 4\]: "
-            r"\(0\.0, 1\.0, 2\.0, 1\.0\)"
-        ),
+        match=(r"argument \$y\[0\] does not read as Int: 0\.0 is not an integer"),
     ):
         program.run("p", data={"y": (0.0, 1.0, 2.0, 1.0)})
     assert program.run("p", data={"y": (0, 1, 2, 1)}).log_joint is not None

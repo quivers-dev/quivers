@@ -252,9 +252,12 @@ def test_a_template_entry_takes_its_extent_as_a_static_argument() -> None:
 
 def test_parse_bindings_reads_name_json_pairs() -> None:
     assert parse_bindings(("a=1.5", "y=[1, 2]")) == {"a": 1.5, "y": (1, 2)}
-    for bad in (("a",), ("a=1", "a=2"), ("a={",), ("=1",), ("a=null",)):
+    for bad in (("a",), ("a=1", "a=2"), ("a={",), ("=1",)):
         with pytest.raises(ValueError):
             parse_bindings(bad)
+    # null is read, as None; the parameter's checked type then reads it
+    # (only an option-shaped family accepts it)
+    assert parse_bindings(("a=null",)) == {"a": None}
 
 
 def test_cli_lists_and_runs_entry_points(source_path: Path, capsys) -> None:

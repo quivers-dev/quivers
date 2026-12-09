@@ -114,6 +114,27 @@ def _labeled_data_tensors(
     return values
 
 
+def _numeric(value: object) -> bool:
+    """Whether a host value is numeric data with a tensor form.
+
+    Parameters
+    ----------
+    value : object
+        A host value.
+
+    Returns
+    -------
+    bool
+        True for a tensor, a number, a truth value, and nested arrays of
+        them; False for anything holding a string, a mapping, or ``None``.
+    """
+    if isinstance(value, torch.Tensor | bool | int | float):
+        return True
+    if isinstance(value, list | tuple):
+        return all(_numeric(item) for item in value)
+    return False
+
+
 class ModelSchema(ValueModel):
     """The checked input contract of one QVR program.
 
@@ -956,26 +977,35 @@ class BoundModel(ValueModel):
         posterior = sampler.run(program, self.input, self.tensor_data())
         return ModelFit(model=self, posterior=posterior)
 
-    def tensor_data(self) -> dict[str, torch.Tensor]:
+    def tensor_data(self) -> dict[str, object]:
         """Adapt external values to the native tensor executor's one-run layout.
 
-        Scanned observations acquire a leading run axis through tensor views.
-        The stored binding retains its checked shapes and original objects.
+        A numeric input (a tensor, a number, a truth value, or nested arrays
+        of them) becomes a tensor; every other input (a string, a tensor
+        of strings, a record, a list, an option) is passed to the checked
+        computation unchanged, where its checked type reads it. Scanned
+        observations acquire a leading run axis through tensor views. The
+        stored binding retains its checked shapes and original objects.
 
         Returns
         -------
-        dict[str, torch.Tensor]
+        dict[str, object]
             Values for a custom tensor inference method or guide constructor.
 
         Raises
         ------
         TypeError
-            If the entry requires reference execution or an input has no tensor form.
+            If the entry requires reference execution.
         """
         repeated = scanned_sites(self.require_tensor_program())
-        values = {name: torch.as_tensor(value) for name, value in self.data.items()}
+        values = {
+            name: torch.as_tensor(value) if _numeric(value) else value
+            for name, value in self.data.items()
+        }
         for name in set(self.schema.observations) & repeated:
-            values[name] = values[name].unsqueeze(0)
+            observed = values[name]
+            if isinstance(observed, torch.Tensor):
+                values[name] = observed.unsqueeze(0)
         return values
 
     def require_tensor_program(self) -> MonadicProgram:
