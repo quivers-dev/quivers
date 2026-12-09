@@ -41,7 +41,10 @@ from quivers.qiec._pure_application import (
     _record_layouts,
 )
 from quivers.qiec._tensor_contraction import dense_contraction
-from quivers.qiec._tensor_operands import dense_row_reduction_operand
+from quivers.qiec._tensor_operands import (
+    dense_row_gather_operands,
+    dense_row_reduction_operand,
+)
 from quivers.qiec.effects import (
     EMPTY_ROW,
     EffectRequest,
@@ -3376,6 +3379,11 @@ class Evaluator:
             if contracted is not None:
                 return contracted
             if isinstance(value, Comprehension):
+                row_gather = dense_row_gather_operands(value, environment)
+                if row_gather is not None:
+                    matrix, columns = row_gather
+                    _require_indices(columns, matrix.shape[1], "gather")
+                    return matrix.gather(1, columns.unsqueeze(1)).squeeze(1)
                 row_reduction = dense_row_reduction_operand(value, environment)
                 if row_reduction is not None:
                     operator, matrix = row_reduction
