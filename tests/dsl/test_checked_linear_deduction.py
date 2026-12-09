@@ -24,7 +24,7 @@ from quivers.qiec.contracts import (
     PresentationId,
     Rational,
 )
-from quivers.qiec.execution import ExecutionFailure, run_named
+from quivers.qiec.execution import DECLARED_RUNTIME, ExecutionFailure, run_named
 from quivers.qiec.foreign import DeductionLinearGoal
 from quivers.qiec.identifiers import HandlerId
 from quivers.qiec.kinds import NAT
@@ -370,6 +370,21 @@ def test_raw_entry_requires_the_declared_runtime_attachment() -> None:
     assert str(
         HandlerId.derive(module.module, "handler", "Linear.query_linear_goal")
     ) in str(refusal.value)
+
+
+def test_declared_runtime_serves_the_raw_entry_by_its_declaration() -> None:
+    module = _module(SOURCE.replace(" #[learnable]", "") + CALL)
+    # with no learnable weights the lexical axiom and the loop both weigh one
+    # (log weight zero), so the goal's closure is the series 1 + 1 + ..., which
+    # the declared linear goal reports as divergent instead of refusing to run
+    with pytest.raises(ExecutionFailure, match="the closure diverges"):
+        run_named(
+            module,
+            "Linear.linear_goal",
+            (("seed",), 64),
+            static_arguments=(IndexLiteral(value=1, sort=NAT),),
+            runtime=DECLARED_RUNTIME,
+        )
 
 
 @pytest.mark.parametrize(

@@ -71,7 +71,7 @@ from quivers.qiec.effect_stage_schema import (
     _TargetProjection,
     _validate_claim_limits,
 )
-from quivers.qiec.execution import ExecutionResult, run_named
+from quivers.qiec.execution import DECLARED_RUNTIME, ExecutionResult, run_named
 from quivers.qiec.finite_bernoulli_batch import (
     BernoulliBatchLinearization,
     BernoulliBatchPlan,
@@ -1950,7 +1950,13 @@ class EffectPlan:
         owner = next(
             item for item in source.computations if item.id == self.computation
         )
-        return "reference", run_named(source, owner.name, fuel=fuel, record_trace=True)
+        return "reference", run_named(
+            source,
+            owner.name,
+            runtime=DECLARED_RUNTIME,
+            fuel=fuel,
+            record_trace=True,
+        )
 
     def emit_ranked_weighted_observation(
         self,

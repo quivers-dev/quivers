@@ -504,6 +504,12 @@ class CoreRuntimeProvider(QiecModel):
     handler still controls types, coverage, and resumption grades; options
     supply only process-local clause behavior and state.
 
+    ``options.declared``, a Boolean that is false when absent, asks the
+    provider to serve every foreign handler a run may install by the
+    semantics its declaration states, unless the configuration binds it
+    otherwise. Without it the provider attaches only what is configured, so
+    a run that reaches an unconfigured foreign handler is refused.
+
     The options mapping is an owned snapshot retained by identity so
     configured live values keep their runtime behavior.
 
@@ -522,8 +528,28 @@ class CoreRuntimeProvider(QiecModel):
 
     @dx.model_validator()
     def _freeze_options(self) -> None:
-        """Freeze ``options`` so a provider's configuration cannot drift."""
+        """Freeze ``options`` so a provider's configuration cannot drift.
+
+        Raises
+        ------
+        ValueError
+            If ``options.declared`` is present and not a Boolean.
+        """
+        declared = self.options.get("declared", False)
+        if not isinstance(declared, bool):
+            raise ValueError("core runtime option 'declared' must be a Boolean")
         self._normalize_field("options", MappingProxyType(dict(self.options)))
+
+    @property
+    def serves_declared(self) -> bool:
+        """Whether the provider serves reached foreign handlers by declaration.
+
+        Returns
+        -------
+        bool
+            The ``declared`` option, false when absent.
+        """
+        return self.options.get("declared", False) is True
 
     def attach(self, module: QiecModule, attachments: RuntimeAttachments) -> None:
         """Bind one structural handler per configured authored handler.
@@ -641,9 +667,10 @@ class CoreRuntimeProvider(QiecModel):
         """Serve every reached foreign handler that no provider has bound.
 
         A foreign handler whose declaration states what it computes is
-        served by that statement, so every way of running checked code
-        attaches it without configuration. A handler that a provider or
-        the configuration already bound keeps that binding.
+        served by that statement. A run calls this only when the provider
+        was configured with ``declared``, as `DECLARED_RUNTIME` is. A
+        handler that a provider or the configuration already bound keeps
+        that binding.
 
         Parameters
         ----------
@@ -1558,6 +1585,21 @@ class RuntimeConfiguration(QiecModel):
         }
 
 
+DECLARED_RUNTIME = RuntimeConfiguration(
+    selections=(RuntimeSelection(provider="core", options={"declared": True}),)
+)
+"""The core runtime serving every reached foreign handler by its declaration.
+
+A run under it attaches, besides the core validators, each foreign handler
+it may install whose declaration states what it computes: the
+enumerations and collectors of marginalization blocks, the searches,
+collectors and settlements of deductions, and the queries of text
+relations. A settlement refuses a stop by a control. Tools that run a
+module's own computations (``qvr test``, meta evaluation, law checks) use
+it; a bare `RuntimeConfiguration` attaches the core provider alone.
+"""
+
+
 def runtime_configuration_from_data(data: object) -> RuntimeConfiguration:
     """Decode the non-executable JSON runtime configuration format.
 
@@ -1995,7 +2037,7 @@ def run_named(
             (item for item in providers if isinstance(item, CoreRuntimeProvider)),
             None,
         )
-        if core is not None:
+        if core is not None and core.serves_declared:
             core.attach_declared(
                 module, attachments, reached_handlers(module, selected.id)
             )
@@ -3350,6 +3392,7 @@ def _json_value(value: object) -> object:
 
 __all__ = [
     "CoreRuntimeProvider",
+    "DECLARED_RUNTIME",
     "ExecutionDiagnostic",
     "ExecutionFailure",
     "ExecutionResult",

@@ -53,6 +53,7 @@ from quivers.qiec.effects import EffectRow
 from quivers.qiec.evaluator import RuntimeClosure, RuntimeConstructor
 from quivers.core.exact import decimal_fraction
 from quivers.qiec.execution import (
+    DECLARED_RUNTIME,
     ExecutionFailure,
     parse_static_arguments,
     run_named,
@@ -677,6 +678,7 @@ class TermEvaluator:
                 computation.name,
                 tuple(arguments),
                 static_arguments=static_arguments,
+                runtime=DECLARED_RUNTIME,
                 record_trace=False,
                 fuel=self.settings.fuel,
                 numbers=self.settings.numbers,

@@ -14,7 +14,13 @@ from quivers.dsl.qiec_tooling import qiec_binding_map
 from quivers.experiments import LayersSnapshot
 from quivers.incremental.fits import FitCache
 from quivers.incremental.store import ArtifactStore
-from quivers.qiec import ExecutionFailure, RuntimeConfiguration, dumps, loads
+from quivers.qiec import (
+    DECLARED_RUNTIME,
+    ExecutionFailure,
+    RuntimeConfiguration,
+    dumps,
+    loads,
+)
 from quivers.qiec.entries import invoke_entry
 from quivers.transpile.qiec_ir import outcome_capability_diagnostics
 
@@ -102,12 +108,25 @@ def test_explicit_runtime_override_has_a_distinct_cache_identity(tmp_path):
     module = _module()
     cache = FitCache(ArtifactStore(tmp_path))
     arguments = ("followed", "folowed", (1.0, 0.5, 0.1, 0.15))
-    assert not cache.run(module, "score_text", arguments, seed=2).hit
+    default = cache.run(module, "score_text", arguments, seed=2)
+    assert not default.hit
     assert cache.run(module, "score_text", arguments, seed=2).hit
-    explicit = RuntimeConfiguration()
-    overridden = cache.run(module, "score_text", arguments, seed=2, runtime=explicit)
-    assert not overridden.hit
-    assert cache.run(module, "score_text", arguments, seed=2, runtime=explicit).hit
+    # an explicit configuration is the whole runtime: the core provider alone
+    # does not serve the relation's foreign handler, so the override is
+    # refused rather than answered from the default run's stored record
+    with pytest.raises(ExecutionFailure, match="no runtime clauses"):
+        cache.run(
+            module, "score_text", arguments, seed=2, runtime=RuntimeConfiguration()
+        )
+    overridden = cache.run(
+        module, "score_text", arguments, seed=2, runtime=DECLARED_RUNTIME
+    )
+    assert not overridden.hit and overridden.key != default.key
+    assert isinstance(overridden.payload, dict) and isinstance(default.payload, dict)
+    assert overridden.payload["value"] == default.payload["value"]
+    assert cache.run(
+        module, "score_text", arguments, seed=2, runtime=DECLARED_RUNTIME
+    ).hit
 
 
 def test_locked_layers_spelling_experiment_runs_without_a_provider(tmp_path, capsys):

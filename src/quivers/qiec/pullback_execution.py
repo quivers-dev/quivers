@@ -9,7 +9,7 @@ from typing import Literal
 from quivers.qiec.checking import KernelError
 from quivers.qiec.discharge import discharge_module
 from quivers.qiec.effect_law_schema import _module_digest
-from quivers.qiec.execution import ExecutionResult, run_named
+from quivers.qiec.execution import DECLARED_RUNTIME, ExecutionResult, run_named
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
@@ -136,7 +136,13 @@ class PullbackExecution:
             The returned primal and cotangents with the selected graph's trace.
         """
         (owner,) = self.executable.computations
-        return run_named(self.executable, owner.name, arguments, fuel=fuel)
+        return run_named(
+            self.executable,
+            owner.name,
+            arguments,
+            runtime=DECLARED_RUNTIME,
+            fuel=fuel,
+        )
 
     def emit_target(self, target: str) -> PullbackTargetArtifact:
         """Emit the selected definition through the ordinary target renderer.

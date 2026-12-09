@@ -109,7 +109,7 @@ from quivers.qiec.canonical import BUILTIN_TYPE_CONSTRUCTORS
 from quivers.qiec.content_hash import tagged_digest
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import EvaluationError, Evaluator, RuntimeConstructor
-from quivers.qiec.execution import run_named
+from quivers.qiec.execution import DECLARED_RUNTIME, run_named
 from quivers.qiec.module import QiecModule
 from quivers.qiec.names import MODULE_SEPARATOR, member_name, source_spelling
 from quivers.qiec.serialization import dumps, loads
@@ -1337,7 +1337,9 @@ class _MetaPhase:
             If the evaluation fails or exceeds `META_FUEL` steps.
         """
         try:
-            return run_named(checked, name, arguments, fuel=META_FUEL).value
+            return run_named(
+                checked, name, arguments, runtime=DECLARED_RUNTIME, fuel=META_FUEL
+            ).value
         except EvaluationError as error:
             raise self._fail(
                 f"meta evaluation failed: {error}", code=code, line=line, col=col

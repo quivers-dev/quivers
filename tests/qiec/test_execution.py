@@ -9,6 +9,7 @@ import pytest
 
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
+    DECLARED_RUNTIME,
     INT,
     CoreRuntimeProvider,
     ExecutionTraceEvent,
@@ -147,6 +148,28 @@ def test_trace_records_own_details_and_keep_collectors_independent() -> None:
         event.detail["runtime"] = "other"
     with pytest.raises(dx.ValidationError, match="ExecutionTraceEvent"):
         first.with_(events=["run.started"])
+
+
+def test_the_core_declared_option_is_a_boolean() -> None:
+    module = _module("define answer() : Int !{} =\n    return 42\n")
+    assert DECLARED_RUNTIME.to_data() == {
+        "providers": [{"name": "core", "options": {"declared": True}}],
+        "programmatic_providers": [],
+    }
+    assert run_named(module, "answer", runtime=DECLARED_RUNTIME).value == 42
+    assert (
+        runtime_configuration_from_data(DECLARED_RUNTIME.to_data()).to_data()
+        == DECLARED_RUNTIME.to_data()
+    )
+    assert not CoreRuntimeProvider().serves_declared
+    assert CoreRuntimeProvider(options={"declared": True}).serves_declared
+    for value in ("yes", 1, None):
+        runtime = RuntimeConfiguration(
+            selections=(RuntimeSelection(provider="core", options={"declared": value}),)
+        )
+        with pytest.raises(ExecutionFailure, match="must be a Boolean") as error:
+            run_named(module, "answer", runtime=runtime)
+        assert error.value.diagnostic.code == "qiec-run-provider"
 
 
 def test_unknown_provider_has_stable_diagnostic() -> None:
