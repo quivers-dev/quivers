@@ -172,7 +172,7 @@ def _solve_settings(record: object) -> Iterator[None]:
         if iterations <= 0:
             raise ValueError(f"limit 'iterations' must be positive, got {iterations}")
     with engine_options(
-        closure=replace(closure, tolerance=tolerance, iterations=iterations)
+        closure=closure.with_(tolerance=tolerance, iterations=iterations)
     ):
         yield
 

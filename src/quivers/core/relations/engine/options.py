@@ -11,15 +11,16 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
 
+import didactic.api as dx
+
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.core.relations.engine.arcweight_backend import arcweight_module
 from quivers.core.relations.engine.backend import CompileOptions
 from quivers.core.relations.engine.evaluate import ClosureOptions
 
 
-@dataclass(frozen=True, slots=True)
-class EngineOptions:
+class EngineOptions(ValueModel):
     """Which evaluator serves the generated relation queries, and how.
 
     Parameters
@@ -68,8 +69,12 @@ class EngineOptions:
 
     enabled: bool = True
     wavefront: bool = True
-    closure: ClosureOptions = ClosureOptions()
-    compile: CompileOptions = CompileOptions()
+    closure: ClosureOptions = dx.field(
+        default=ClosureOptions(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    compile: CompileOptions = dx.field(
+        default=CompileOptions(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     plan_cache: bool = True
     backend: str = "auto"
     fused: bool | None = None
@@ -136,8 +141,13 @@ def engine_options(
     ------
     EngineOptions
         The options in effect inside the block.
+
+    Raises
+    ------
+    didactic.ValidationError
+        If a change names no field of `EngineOptions` or has the wrong type.
     """
-    options = replace(_CURRENT.get(), **changes)  # type: ignore[arg-type]
+    options = _CURRENT.get().with_(**changes)
     token = _CURRENT.set(options)
     try:
         yield options
