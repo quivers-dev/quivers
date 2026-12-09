@@ -512,6 +512,33 @@ def table_path(declaration: QiecRelationDecl, file_path: str) -> Path:
     return module.resolve().parent / written
 
 
+def table_layout(declaration: QiecRelationDecl) -> ExpandedRelation:
+    """The shape of a table-backed relation without reading its file.
+
+    Tooling that names a relation's generated members needs only its
+    tapes, which the declaration states.
+
+    Parameters
+    ----------
+    declaration : QiecRelationDecl
+        The relation.
+
+    Returns
+    -------
+    ExpandedRelation
+        One state and no arcs, marks, or weights.
+    """
+    return ExpandedRelation(
+        n_states=1,
+        state_names=("0",),
+        arcs=(),
+        initial=(),
+        final=(),
+        slots={},
+        fields={},
+    )
+
+
 def expand_table(
     declaration: QiecRelationDecl,
     alphabets: tuple[Symbols | None, ...],
@@ -614,4 +641,4 @@ def expand_table(
     )
 
 
-__all__ = ["expand_table", "table_path"]
+__all__ = ["expand_table", "table_layout", "table_path"]

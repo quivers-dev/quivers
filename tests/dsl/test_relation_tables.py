@@ -18,6 +18,7 @@ import pytest
 from quivers.cli import main
 from quivers.dsl import loads, parse
 from quivers.dsl._relation_specs import authored_relation_specs
+from quivers.dsl.qiec_tooling import qiec_binding_map
 from quivers.qiec.content_hash import content_digest
 from quivers.qiec.entries import invoke_entry
 
@@ -377,3 +378,20 @@ def test_check_run_and_a_locked_experiment_on_files(tmp_path, capsys):
     _write(tmp_path, "model.qvr", _PROJECT.replace("PIN", f" @blake3:{digest}"))
     assert main(["check", str(module)]) == 0
     assert main(["experiment", "run", f"{module}:scored", "--locked"]) == 0
+
+
+def test_tooling_names_the_members_of_a_table_relation_without_its_file():
+    bindings = qiec_binding_map(
+        parse(
+            _OBJECTS + '\nrelation tokens [algebra=markov] from "missing.tsv"\n'
+            "    output Phones\n"
+            "    entries [words=(piece), weight=name(kind)]\n"
+            "\nrelation sentences = closure(tokens)\n"
+        )
+    )
+    for relation in ("tokens", "sentences"):
+        assert bindings[relation].kind == "relation"
+        for member in ("weight", "best", "sample", "expected_counts", "text0"):
+            assert bindings[f"{relation}.{member}"].kind == "computation"
+        assert bindings[f"{relation}.tape0"].kind == "constructor"
+    assert bindings["tokens.expected_arc_counts"].kind == "computation"

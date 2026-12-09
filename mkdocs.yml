@@ -232,6 +232,7 @@ nav:
         - Effects and handlers: reference/qvr/effects-and-handlers.md
         - Probabilistic programs: reference/qvr/probabilistic-programs.md
         - Generated computation graphs: reference/qvr/generated-computations.md
+        - Relation declarations: reference/qvr/relation-declarations.qvr.md
       - Object languages:
         - "Syntax, equations, and judgments": reference/qvr/object-languages.md
         - Notation and quotation: reference/qvr/notation.md

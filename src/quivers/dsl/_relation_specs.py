@@ -121,6 +121,7 @@ def _expansion(
     objects: dict[str, ObjectDecl],
     symbols: dict[str, tuple[str, ...]],
     file_path: str,
+    read_tables: bool,
 ) -> ExpandedRelation:
     count = sum(tape.direction == "input" for tape in declaration.tapes)
     order = tuple(tape.direction for tape in declaration.tapes)
@@ -130,8 +131,10 @@ def _expansion(
         _alphabet(tape.alphabet, objects)[1] for tape in declaration.tapes
     )
     if declaration.source is not None:
-        from quivers.dsl._relation_tables import expand_table
+        from quivers.dsl._relation_tables import expand_table, table_layout
 
+        if not read_tables:
+            return table_layout(declaration)
         return expand_table(declaration, alphabets, file_path)
     return expand_relation(declaration, symbols, alphabets)
 
@@ -267,6 +270,7 @@ def authored_relation_specs(
     module_name: str,
     file_path: str,
     expansions: dict[str, ExpandedRelation] | None = None,
+    read_tables: bool = True,
 ) -> dict[str, AuthoredRelationSpec]:
     """Build checked primitive and derived relation specifications from source.
 
@@ -281,6 +285,10 @@ def authored_relation_specs(
         table-backed relations, which are read relative to it.
     expansions : dict or None
         When given, receives each primitive relation's expansion by name.
+    read_tables : bool
+        Whether to read the files of table-backed relations. Tooling that
+        needs only each relation's tapes passes False, which gives a
+        table-backed relation its declared tapes and no arcs.
 
     Returns
     -------
@@ -321,7 +329,9 @@ def authored_relation_specs(
             declarations[declaration.name] = declaration
         if isinstance(declaration, QiecRelationDecl):
             try:
-                expanded = _expansion(declaration, objects, symbols, file_path)
+                expanded = _expansion(
+                    declaration, objects, symbols, file_path, read_tables
+                )
                 primitive[declaration.name] = _specification(
                     declaration, expanded, objects, module_name
                 )
@@ -437,7 +447,7 @@ def _reached(name: str, declarations: Mapping[str, _Declaration]) -> list[str]:
 
 
 def text_relations(
-    syntax: Module, module_name: str, file_path: str
+    syntax: Module, module_name: str, file_path: str, read_tables: bool = True
 ) -> dict[str, TextRelation]:
     """Select the relations whose result tapes read and render text.
 
@@ -453,6 +463,9 @@ def text_relations(
     file_path : str
         The file diagnostics name, which table-backed relations are read
         relative to.
+    read_tables : bool
+        Whether to read the files of table-backed relations; see
+        `authored_relation_specs`.
 
     Returns
     -------
@@ -474,7 +487,9 @@ def text_relations(
         return {}
     symbols = symbol_alphabets(syntax)
     expansions: dict[str, ExpandedRelation] = {}
-    specs = authored_relation_specs(syntax, module_name, file_path, expansions)
+    specs = authored_relation_specs(
+        syntax, module_name, file_path, expansions, read_tables
+    )
     result = {}
     for name, declaration in declarations.items():
         tapes = relation_layout(specs[name]).tapes

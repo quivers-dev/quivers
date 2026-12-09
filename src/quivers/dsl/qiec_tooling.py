@@ -540,7 +540,7 @@ def qiec_bindings(
     )
     out: list[QiecBinding] = []
     try:
-        generating = text_relations(module, "source", "<source>")
+        generating = text_relations(module, "source", "<source>", read_tables=False)
     except QiecDiagnosticError:
         generating = {}
     for statement, provenance in declarations:
