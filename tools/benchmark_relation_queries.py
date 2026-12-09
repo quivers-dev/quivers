@@ -7,6 +7,12 @@ over eight symbols with insertion loops and closure enabled, `log_prob`
 with and without gradients at several word lengths, the output mass with
 the output tape unobserved, 256 pairs by repeated calls, a transducer
 composed with the closure of a 2,000-entry lexicon trie, and compile time.
+The lexicon cases come in two forms: a trie whose weights are fields, and
+a lexicon read from a table, whose weights are constants, so its leaf is
+trimmed, determinized, and minimized once
+(`quivers.core.relations.engine.constants`); the table cases report CPU
+time beside wall time, with the optimization on and off, and the compile
+of a 50,000-entry table.
 
 Usage::
 
@@ -98,6 +104,116 @@ export define normalizer(x : String, copy : Real, sub : Real, del : Real, ins : 
     let w = {one = weight(0.0), copy = weight(copy), sub = weight(sub), del = weight(del), ins = weight(ins), stop = weight(-0.1), entry = weight(-0.5), spell = weight(-0.2), end = weight(-0.3)}
     channel.weight(channel.tape0(x), channel.any1, w, {states = 100000000, work = 1000000000, closure = 1000000})
 """
+
+
+def _lexicon_table(entries: int, seed: int = 7) -> str:
+    """A pronunciation table: each word read as itself, with a log weight."""
+    random = Random(seed)
+    words = set()
+    while len(words) < entries:
+        words.add("".join(random.choice(_SYMBOLS) for _ in range(random.randint(3, 7))))
+    rows = ["phones\tspelling\tlog_prob"]
+    for word in sorted(words):
+        rows.append(f"{' '.join(word)}\t{word}\t{-random.uniform(2.0, 12.0):.6f}")
+    return "\n".join(rows) + "\n"
+
+
+def _table_source(path: str) -> str:
+    return (
+        f'relation lexicon [algebra=logprob] from "{path}"\n'
+        "    input Sigma\n"
+        "    output Sigma\n"
+        "    entries [words=(phones, spelling), weight=log_prob, reading=(split, text)]\n"
+        "\n"
+        "relation tokens = closure(lexicon)\n"
+        "relation channel = compose(edit, tokens)\n"
+    )
+
+
+_TABLE_QUERY = """
+export define normalizer(x : String, copy : Real, sub : Real, del : Real, ins : Real) : LogWeight !{} =
+    let w = {one = weight(0.0), copy = weight(copy), sub = weight(sub), del = weight(del), ins = weight(ins), stop = weight(-0.1)}
+    channel.weight(channel.tape0(x), channel.any1, w, {states = 100000000, work = 1000000000, closure = 1000000})
+"""
+
+
+def _timed(function) -> tuple[float, float]:
+    """Wall and CPU milliseconds of one call."""
+    from time import process_time
+
+    wall, cpu = perf_counter(), process_time()
+    function()
+    return 1000 * (perf_counter() - wall), 1000 * (process_time() - cpu)
+
+
+def _table_case(name: str, length: int) -> dict[str, float]:
+    """The table-backed lexicon: queries with the optimization on and off, or its compile."""
+    import tempfile
+    from pathlib import Path
+
+    import torch
+
+    from quivers.core.relations.engine import current_options, engine_options
+    from quivers.dsl import Compiler, parse
+    from quivers.qiec._text_relation import _query_for
+    from quivers.qiec.entries import invoke_entry
+    from quivers.qiec.foreign import TextRelationQuery
+
+    torch.set_num_threads(1)
+    entries = 2000 if name == "lexicon_table" else length
+    with tempfile.TemporaryDirectory() as folder:
+        table = Path(folder) / "lexicon.tsv"
+        table.write_text(_lexicon_table(entries), encoding="utf-8")
+        source = _edit_source() + _table_source(str(table)) + _TABLE_QUERY
+        holder = []
+        wall, cpu = _timed(
+            lambda: holder.append(
+                Compiler(parse(source), module_name="benchmark").qiec_module
+            )
+        )
+    module = holder[0]
+    assert module is not None
+    row: dict[str, float] = {"compile_ms": wall, "compile_cpu_ms": cpu}
+    if name == "lexicon_table_compile":
+        handlers = {
+            h.foreign.operation: h.foreign
+            for h in module.handlers
+            if isinstance(h.foreign, TextRelationQuery)
+            and h.name.startswith("channel.")
+        }
+        weight = _query_for(handlers["weight"], "channel")
+        authored = []
+        row["leaf_ms"], row["leaf_cpu_ms"] = _timed(
+            lambda: authored.append(weight.recipe)
+        )
+        options = current_options()
+        optimized = []
+        row["optimize_ms"], row["optimize_cpu_ms"] = _timed(
+            lambda: optimized.append(weight.recipe_in(options))
+        )
+        # another member's query: the leaf is encoded again, the optimization cached
+        other = _query_for(handlers["log_prob"], "channel")
+        row["cached_ms"], row["cached_cpu_ms"] = _timed(
+            lambda: other.recipe_in(options)
+        )
+        row["states_before"] = float(authored[0].leaves[-1].num_states)
+        row["arcs_before"] = float(authored[0].leaves[-1].num_arcs)
+        row["states_after"] = float(optimized[0].leaves[-1].num_states)
+        row["arcs_after"] = float(optimized[0].leaves[-1].num_arcs)
+        return row
+    word = _word(Random(11), length)
+    weights = _weights(True)
+
+    def call() -> None:
+        value = invoke_entry(module, "normalizer", (word, *weights)).value
+        torch.autograd.grad(value, weights)
+
+    for setting in (True, False):
+        tag = "on" if setting else "off"
+        with engine_options(constants=setting):
+            row[f"{tag}_first_ms"], row[f"{tag}_first_cpu_ms"] = _timed(call)
+            row[f"{tag}_second_ms"], row[f"{tag}_second_cpu_ms"] = _timed(call)
+    return row
 
 
 _REPOSITORY = __import__("pathlib").Path(__file__).resolve().parents[1]
@@ -209,6 +325,8 @@ def _case(name: str, length: int, repeats: int) -> dict[str, float]:
             "peak_mb_12_steps": many_peak,
             "peak_mb_2_steps": few_peak,
         }
+    if name in ("lexicon_table", "lexicon_table_compile"):
+        return _table_case(name, length)
     if name == "study_channel":
         import resource
 
@@ -374,6 +492,8 @@ def main() -> None:
         ("batch", 50),
         ("lexicon_compile", 0),
         ("lexicon", 50),
+        ("lexicon_table", 50),
+        ("lexicon_table_compile", 50000),
         ("fit_step", 0),
         ("study_channel", 0),
     ]
