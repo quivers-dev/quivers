@@ -4,6 +4,12 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.79.4] - 2026-12-09
+
+### Fixed
+
+- **Dense tensor evaluation.** The Torch evaluator batches last-axis reductions on higher-rank tensors and arithmetic expressions over bound tensors. Pointwise selection with matching integer index tensors uses one indexing operation and preserves checked bounds diagnostics.
+
 ## [0.79.3] - 2026-12-09
 
 ### Fixed
