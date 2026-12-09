@@ -54,6 +54,7 @@ import torch.distributions as D
 import torch.nn as nn
 import torch.nn.functional as F
 
+from quivers.inference.guides.base import _site_attribute
 from quivers.continuous.programs import MonadicProgram
 from quivers.inference.guides.base import Guide
 from quivers.inference.registry import LatentSite
@@ -225,12 +226,12 @@ class AutoStructured(Guide):
         for name in site_names:
             site = self._registry.sites[name]
             self.register_parameter(
-                f"loc_{name}",
+                _site_attribute("loc_", name),
                 nn.Parameter(torch.zeros(site.unconstrained_shape)),
             )
             if resolved[name] == "normal":
                 self.register_parameter(
-                    f"log_scale_{name}",
+                    _site_attribute("log_scale_", name),
                     nn.Parameter(torch.full(site.unconstrained_shape, init_log_scale)),
                 )
             # "delta" has no scale.  "mvn" scale is shared and set below.
@@ -302,10 +303,10 @@ class AutoStructured(Guide):
     # ------------------------------------------------------------------
 
     def _loc(self, name: str) -> torch.Tensor:
-        return getattr(self, f"loc_{name}")
+        return getattr(self, _site_attribute("loc_", name))
 
     def _normal_scale(self, name: str) -> torch.Tensor:
-        return getattr(self, f"log_scale_{name}").exp().clamp(min=1e-6)
+        return getattr(self, _site_attribute("log_scale_", name)).exp().clamp(min=1e-6)
 
     def _mvn_scale_tril(self) -> torch.Tensor:
         off = torch.tril(self.mvn_scale_offdiag, diagonal=-1)
