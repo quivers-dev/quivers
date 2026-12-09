@@ -47,16 +47,6 @@ family Maybe[A : Type] : Type
 record Ref {who : String, weight : Maybe[Real]}
 
 object Obs : FinSet 4
-object Row : FinSet _
-
-export define levels(k : Int) : Real[Fin 3] !{} =
-    let v = k * 1.0
-    return [v, v + 1.0, v + 2.0]
-
-export program by_row(ys : Real[Fin Row]) : Row -> Obs
-    let mu <- sample Normal(loc=0.0, scale=10.0)
-    observe ys : Row <- Normal(loc=mu, scale=0.5)
-    return mu
 
 export define make(k : Int) : Seq[Ref] !{} =
     let w = k * 1.0
@@ -128,7 +118,7 @@ experiment weighed_scaled
     infer sample
     seed 1
 
-experiment fit_made
+experiment refit_made
     program refs_fit
     data refs <- experiment made
     data y <- "y.json" {pin}
@@ -136,25 +126,7 @@ experiment fit_made
     infer svi(steps = 20, draws = 20)
     seed 5
 
-experiment leveled
-    program levels
-    fix k = 2
-    infer sample
-    seed 1
-
-experiment fit_rows
-    program by_row
-    data ys <- experiment leveled
-    infer svi(steps = 20, draws = 20)
-    seed 5
-
-experiment fit_rows_file
-    program by_row
-    data ys <- "levels.json"
-    infer svi(steps = 20, draws = 20)
-    seed 5
-
-experiment fit_file
+experiment refit_file
     program refs_fit
     data refs <- "refs.json"
     data y <- "y.json" {pin}
@@ -202,6 +174,38 @@ def _write(root: Path, text: str = MODULE) -> Path:
     return path
 
 
+ROWS = """object Obs : FinSet 1
+object Row : FinSet _
+
+export define levels(k : Int) : Real[Fin 3] !{} =
+    let v = k * 1.0
+    return [v, v + 1.0, v + 2.0]
+
+export program by_row(ys : Real[Fin Row]) : Row -> Obs
+    let mu <- sample Normal(loc=0.0, scale=10.0)
+    observe ys : Row <- Normal(loc=mu, scale=0.5)
+    return mu
+
+experiment leveled
+    program levels
+    fix k = 2
+    infer sample
+    seed 1
+
+experiment fit_rows
+    program by_row
+    data ys <- experiment leveled
+    infer svi(steps = 20, draws = 20)
+    seed 5
+
+experiment fit_rows_file
+    program by_row
+    data ys <- "levels.json"
+    infer svi(steps = 20, draws = 20)
+    seed 5
+"""
+
+
 def _value(record: JsonValue) -> float:
     return float(at(record, "outputs", "result", "value"))  # type: ignore[arg-type]
 
@@ -244,12 +248,12 @@ def test_a_fit_reads_a_run_s_returned_records_as_its_data(tmp_path: Path) -> Non
         json.dumps([{"who": "a", "weight": 2.0}, {"who": "b", "weight": None}])
     )
     store = store_of(tmp_path)
-    runs = run_experiment(plan_experiment(path, "fit_made"), store=store)
+    runs = run_experiment(plan_experiment(path, "refit_made"), store=store)
     made = run_experiment(plan_experiment(path, "made"), store=store)
     assert [at(run.record, "inputs", "upstream", 0, "hash") for run in runs] == [
         upstream.point.hash for upstream in made
     ]
-    (from_file,) = run_experiment(plan_experiment(path, "fit_file"), store=store)
+    (from_file,) = run_experiment(plan_experiment(path, "refit_file"), store=store)
     # the same seed and the same records give the same posterior
     assert at(runs[0].record, "outputs", "summary") == at(
         from_file.record, "outputs", "summary"
@@ -260,7 +264,7 @@ def test_a_fit_reads_a_run_s_returned_records_as_its_data(tmp_path: Path) -> Non
 
 
 def test_an_open_extent_is_read_off_the_run_s_value(tmp_path: Path) -> None:
-    path = _write(tmp_path)
+    path = _write(tmp_path, ROWS)
     (tmp_path / "levels.json").write_text(json.dumps([2.0, 3.0, 4.0]))
     store = store_of(tmp_path)
     # Real[Fin 3] fills Real[Fin Row], with Row read off the value as a
@@ -604,7 +608,12 @@ def test_an_upstream_data_file_is_checked_against_its_pin_on_every_run(
     with pytest.raises(ExperimentError) as error:
         run_experiment(plan, store=store)
     assert error.value.code == "experiment-data-pin"
-    line = MODULE.splitlines().index('    data y <- "y.json" {pin}') + 1
+    # the clause of the upstream fit from_mean reads, not of from_mean itself
+    lines = MODULE.splitlines()
+    line = (
+        lines.index('    data y <- "y.json" {pin}', lines.index("experiment fitted"))
+        + 1
+    )
     assert error.value.line == line
 
 
