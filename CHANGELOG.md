@@ -4,6 +4,12 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.79.3] - 2026-12-09
+
+### Fixed
+
+- **Batched matrix contractions.** The Torch evaluator uses one batched product for checked matrix-pair comprehensions over matching full batch axes.
+
 ## [0.79.2] - 2026-12-08
 
 ### Fixed
