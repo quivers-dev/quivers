@@ -216,6 +216,41 @@ def _table_case(name: str, length: int) -> dict[str, float]:
     return row
 
 
+def _per_call(length: int, calls: int) -> dict[str, float]:
+    """CPU and wall time per call, in process, after a warm-up call.
+
+    `log_prob` with a gradient on a pair of words of the given length, and
+    the output mass with the output tape unobserved, each called `calls`
+    times on one checked module.
+    """
+    import torch
+
+    from quivers.dsl import Compiler, parse
+    from quivers.qiec.entries import invoke_entry
+
+    torch.set_num_threads(1)
+    random = Random(11)
+    module = Compiler(
+        parse(_edit_source() + _QUERIES), module_name="per_call"
+    ).qiec_module
+    assert module is not None
+    x = _word(random, length)
+    y = _noisy(random, x)
+    row: dict[str, float] = {"compile_ms": float("nan")}
+    for entry, words in (("conditional", (x, y)), ("mass", (x,))):
+
+        def call() -> None:
+            weights = _weights(True)
+            value = invoke_entry(module, entry, (*words, *weights)).value
+            torch.autograd.grad(value, weights)
+
+        call()
+        wall, cpu = _timed(lambda: [call() for _ in range(calls)])
+        row[f"{entry}_ms"] = wall / calls
+        row[f"{entry}_cpu_ms"] = cpu / calls
+    return row
+
+
 _REPOSITORY = __import__("pathlib").Path(__file__).resolve().parents[1]
 
 _FIT_SOURCE = _REPOSITORY / "tests" / "relation_engine" / "test_memory.py"
@@ -327,6 +362,8 @@ def _case(name: str, length: int, repeats: int) -> dict[str, float]:
         }
     if name in ("lexicon_table", "lexicon_table_compile"):
         return _table_case(name, length)
+    if name == "per_call":
+        return _per_call(length, repeats)
     if name == "study_channel":
         import resource
 
@@ -494,6 +531,8 @@ def main() -> None:
         ("lexicon", 50),
         ("lexicon_table", 50),
         ("lexicon_table_compile", 50000),
+        ("per_call", 5),
+        ("per_call", 50),
         ("fit_step", 0),
         ("study_channel", 0),
     ]
