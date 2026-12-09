@@ -26,6 +26,7 @@ from quivers.dsl.meta.library import (
     meta_library,
 )
 from quivers.dsl.meta.phase import (
+    DERIVATION_NAMESPACE,
     LIBRARY_NAMESPACE,
     META_FUEL,
     GeneratedDeclaration,
@@ -66,6 +67,7 @@ from quivers.dsl.meta.universe import (
 __all__ = [
     "LIBRARY_DIRECTORY",
     "LIBRARY_FILES",
+    "DERIVATION_NAMESPACE",
     "LIBRARY_NAMESPACE",
     "META_FUEL",
     "SCALAR_TYPES",

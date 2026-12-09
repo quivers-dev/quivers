@@ -141,7 +141,7 @@ from quivers.qiec.effects import render_row
 from quivers.qiec.entries import json_value
 from quivers.qiec.module import inferred_computation_type, validate_module
 from quivers.qiec.names import split_module
-from quivers.transpile import UnsupportedConstruct, available_targets, transpile
+from quivers.transpile._api import UnsupportedConstruct
 
 if TYPE_CHECKING:
     from quivers.dsl.meta.phase import GeneratedDeclaration
@@ -691,6 +691,8 @@ class ReplSession:
         target = target.strip()
         if not target:
             return _err("usage: :transpile <TARGET>")
+
+        from quivers.transpile import available_targets, transpile
 
         targets = available_targets()
         if target not in targets:
@@ -2093,6 +2095,8 @@ class ReplSession:
             v = val.strip().lower() in ("1", "true", "yes", "on")
         else:
             v = val.strip()
+        from quivers.transpile import available_targets
+
         if key == "target" and v and v not in available_targets():
             return _err(
                 f"unknown target {v!r}; available: {', '.join(available_targets())}"

@@ -71,6 +71,8 @@ from quivers.qiec.terms import (
     HoleValue,
     Lambda,
     LetRec,
+    IndexFold,
+    Traverse,
     RecordConcat,
     RecordRestriction,
     RecordValue,
@@ -1201,6 +1203,29 @@ class _BindFrame(ContinuationFrame):
     )
 
 
+class _TraverseFrame(ContinuationFrame):
+    """A continuation frame collecting the runs of a traversal's body.
+
+    Parameters
+    ----------
+    traversal
+        The traversal.
+    extent
+        Its extent.
+    results
+        The results of the runs so far, in index order.
+    environment
+        The bindings in scope for the body, without the index.
+    """
+
+    traversal: Traverse = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    extent: int
+    results: tuple[HeldValue, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    environment: Mapping[Local, HeldValue] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+
 class _HandlerLifecycle(QiecModel):
     """One installation's finalization state, shared by every frame for it.
 
@@ -1647,6 +1672,7 @@ type _Frame = (
     | _ClauseFrame
     | _AnswerFrame
     | _PathFrame
+    | _TraverseFrame
 )
 
 _FRAME_CLASSES = (
@@ -1662,6 +1688,7 @@ _FRAME_CLASSES = (
     _ClauseFrame,
     _AnswerFrame,
     _PathFrame,
+    _TraverseFrame,
 )
 
 _FRAME_TYPES = frozenset(_FRAME_CLASSES)
@@ -3413,6 +3440,18 @@ class Evaluator:
                 value.result_type,
                 self.numbers,
             )
+        if isinstance(value, IndexFold):
+            extent = _extent(PlateAxis(name="fold", size=value.extent))
+            state, index = value.binders
+            current = self._value(value.initial, environment)
+            for position in range(extent):
+                current = self._value(
+                    value.body,
+                    Scope.of(environment)
+                    .bind(state, current)
+                    .bind(index, self.numbers.number("integer", position)),
+                )
+            return current
         if isinstance(value, LetValue):
             scope = Scope.of(environment)
             for binding in value.bindings:
@@ -4351,6 +4390,25 @@ class Evaluator:
                     env = Scope.of(frame.environment).bind(frame.binder, value)
                     current = frame.then
                     continue
+                if isinstance(frame, _TraverseFrame):
+                    results = (*frame.results, value)
+                    env = Scope.of(frame.environment)
+                    if len(results) == frame.extent:
+                        current = _Returned(
+                            value=_stacked(
+                                list(results),
+                                frame.traversal.result_type,
+                                self.numbers,
+                            )
+                        )
+                        continue
+                    stack.append(frame.with_(results=results))
+                    env = env.bind(
+                        frame.traversal.binder,
+                        self.numbers.number("integer", len(results)),
+                    )
+                    current = frame.traversal.body
+                    continue
                 if isinstance(frame, _PathFrame):
                     resumption_path = frame.resumption_path
                     continue
@@ -4462,6 +4520,44 @@ class Evaluator:
                     )
                 )
                 current = current.first
+                continue
+            if isinstance(current, Traverse):
+                # the body runs at each index in order; the frame collects
+                # each run's result and starts the next
+                extent = _extent(PlateAxis(name="traverse", size=current.extent))
+                if extent == 0:
+                    current = _Returned(
+                        value=_stacked([], current.result_type, self.numbers)
+                    )
+                    continue
+                from quivers.qiec._traversal_batching import batched_traversal
+
+                batched = batched_traversal(
+                    current,
+                    extent,
+                    self._computations,
+                    _instantiate_computation,
+                    self._handler_for,
+                    self._value,
+                    lambda term, scope: self._run(
+                        term, Scope(scope.items()), [], resumption_path
+                    ),
+                    env,
+                    lambda position: self.numbers.number("integer", position),
+                )
+                if batched is not None:
+                    # a traversal of relation queries is one engine request
+                    current = _Returned(value=batched)
+                    continue
+                stack.append(
+                    _TraverseFrame(
+                        traversal=current, extent=extent, results=(), environment=env
+                    )
+                )
+                env = Scope.of(env).bind(
+                    current.binder, self.numbers.number("integer", 0)
+                )
+                current = current.body
                 continue
             if isinstance(current, Handle):
                 handler = self._handler_for(current.handler)
@@ -5508,6 +5604,8 @@ class Evaluator:
             # A pending bind actually reads its own environment for the suffix.
             if isinstance(frame, _BindFrame):
                 self._check_pending_bind_capture(frame)
+            if isinstance(frame, _TraverseFrame):
+                self._check_pending_traversal_capture(frame)
             if (
                 isinstance(frame, _HandlerFrame)
                 and not frame.handler.duplicable_context
@@ -5526,6 +5624,37 @@ class Evaluator:
                             f"parameter {local.name!r} of handler "
                             f"{frame.definition.name!r}"
                         )
+
+    def _check_pending_traversal_capture(self, frame: _TraverseFrame) -> None:
+        """Refuse nonduplicable values a copied traversal still holds.
+
+        Parameters
+        ----------
+        frame
+            The traversal whose run at the current index is suspended at
+            the request: it holds the results of the earlier runs, and runs
+            its body again at every later index in its environment.
+
+        Raises
+        ------
+        NonDuplicableContinuationError
+            If an earlier result, or a binding the body reads, is not
+            duplicable.
+        """
+        for value in frame.results:
+            if not self._duplicable_value(value):
+                raise NonDuplicableContinuationError(
+                    "unrestricted resumption captures a nonduplicable result "
+                    "of a traversal"
+                )
+        for local in self._pending_bind_reads(frame.traversal.body):
+            if local != frame.traversal.binder and not self._duplicable_value(
+                frame.environment.get(local)
+            ):
+                raise NonDuplicableContinuationError(
+                    f"unrestricted resumption captures nonduplicable local "
+                    f"{local.name!r} in a pending traversal"
+                )
 
     def _check_pending_bind_capture(self, frame: _BindFrame) -> None:
         """Refuse nonduplicable locals read by a copied pending computation.
@@ -5594,13 +5723,16 @@ class Evaluator:
                 pending.append(
                     (term.then if term.condition.value else term.otherwise, shadowed)
                 )
-            elif isinstance(term, Bind | Comprehension):
+            elif isinstance(term, Bind | Comprehension | Traverse):
                 if isinstance(term, Bind):
                     pending.append((term.first, shadowed))
                     body = term.then
                 else:
                     body = term.body
                 pending.append((body, shadowed | {term.binder}))
+            elif isinstance(term, IndexFold):
+                pending.append((term.initial, shadowed))
+                pending.append((term.body, shadowed.union(term.binders)))
             elif isinstance(term, CaseBranch):
                 pending.append((term.body, shadowed.union(term.fields)))
             elif isinstance(term, LetValue):

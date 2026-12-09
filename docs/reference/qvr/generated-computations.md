@@ -650,6 +650,12 @@ two tape positions and retains their word once. Omitting
 A relation operand can name a primitive declaration or the result of
 another sparse operation, including one declared later. In the example,
 `response` composes the trimmed relation `filtered` with `channel`.
+An operand can also be a recipe written in place, nested to any depth:
+`relation response = compose(trim(channel), channel)` is the same
+relation as the two declarations above, step for step over the same
+primitive relations, without a name for the trimmed relation. A nested
+recipe generates no members of its own; only the declared relation
+does.
 
 The compiler rejects cycles between declarations and checks the
 nominal tape layout of each step. It exposes longer recipes in

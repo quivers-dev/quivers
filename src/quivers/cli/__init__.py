@@ -665,6 +665,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     parser = build_parser()
     args = parser.parse_args(argv)
+    from quivers.cli._project_cache import project_cache
+
+    with project_cache(args):
+        return _dispatch(parser, args)
+
+
+def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """Run the selected subcommand.
+
+    Parameters
+    ----------
+    parser : argparse.ArgumentParser
+        The parser, for help when no subcommand is selected.
+    args : argparse.Namespace
+        The parsed arguments.
+
+    Returns
+    -------
+    int
+        The subcommand's exit status.
+    """
     if args.cmd == "check":
         return check_main(
             args.files,

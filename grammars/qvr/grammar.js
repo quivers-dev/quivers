@@ -704,9 +704,33 @@ module.exports = grammar({
       optional(field('docs', $.doc_comment_group)),
       'relation',
       field('name', $.identifier),
-      '=', 'compose', '(', field('left', $.identifier),
-      ',', field('right', $.identifier), ')',
+      '=', 'compose', '(', field('left', $._relation_operand),
+      ',', field('right', $._relation_operand), ')',
       $._newline,
+    ),
+
+    /* An operand of a recipe is a relation's name or, nested to any depth,
+     * another recipe, which elaborates as a named intermediate would. */
+    _relation_operand: $ => choice(
+      $.identifier,
+      // a relation may be named like a recipe; before `,` or `)` the
+      // word names it, before `(` it starts a nested recipe
+      alias(choice(
+        'invert', 'trim', 'closure', 'project', 'condition', 'auto_intersect',
+        'union', 'concatenate', 'intersect', 'join', 'compose',
+      ), $.identifier),
+      $.relation_unary_recipe,
+      $.relation_projection_recipe,
+      $.relation_conditioning_recipe,
+      $.relation_auto_intersection_recipe,
+      $.relation_binary_recipe,
+      $.relation_join_recipe,
+      $.relation_compose_recipe,
+    ),
+
+    relation_compose_recipe: $ => seq(
+      'compose', '(', field('left', $._relation_operand),
+      ',', field('right', $._relation_operand), ')',
     ),
 
     relation_transform_decl: $ => seq(
@@ -725,18 +749,18 @@ module.exports = grammar({
 
     relation_unary_recipe: $ => seq(
       field('operation', $.relation_unary_operation),
-      '(', field('source', $.identifier), ')',
+      '(', field('source', $._relation_operand), ')',
     ),
 
     relation_unary_operation: _ => choice('invert', 'trim', 'closure'),
 
     relation_projection_recipe: $ => seq(
-      'project', '(', field('source', $.identifier), ',',
+      'project', '(', field('source', $._relation_operand), ',',
       $._relation_positions, ')',
     ),
 
     relation_conditioning_recipe: $ => seq(
-      'condition', '(', field('source', $.identifier), ',',
+      'condition', '(', field('source', $._relation_operand), ',',
       field('positions', $.integer), ',',
       field('word', $.relation_conditioning_word), ')',
     ),
@@ -744,19 +768,21 @@ module.exports = grammar({
     relation_conditioning_word: $ => parenthesizedList($, field('symbols', $.integer)),
 
     relation_auto_intersection_recipe: $ => seq(
-      'auto_intersect', '(', field('source', $.identifier), ',',
+      'auto_intersect', '(', field('source', $._relation_operand), ',',
       field('positions', $.integer), ',', field('positions', $.integer), ')',
     ),
 
     relation_binary_recipe: $ => seq(
       field('operation', $.relation_binary_operation),
-      '(', field('source', $.identifier), ',', field('other', $.identifier), ')',
+      '(', field('source', $._relation_operand), ',',
+      field('other', $._relation_operand), ')',
     ),
 
     relation_binary_operation: _ => choice('union', 'concatenate', 'intersect'),
 
     relation_join_recipe: $ => seq(
-      'join', '(', field('source', $.identifier), ',', field('other', $.identifier), ',',
+      'join', '(', field('source', $._relation_operand), ',',
+      field('other', $._relation_operand), ',',
       field('positions', $.integer), ',', field('positions', $.integer),
       optional(seq(',', 'keep_shared', '=', field('keep_shared', $.let_bool))), ')',
     ),

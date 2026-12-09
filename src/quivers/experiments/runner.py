@@ -54,6 +54,9 @@ from quivers.inference import MCMCResult
 from quivers.modeling.model import ModelFit
 from quivers.qiec.content_hash import content_digest, tagged_digest
 from quivers.qiec.entries import HostValue, entry_point, json_value
+from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.host_values import HostValueError, typed_host_value
+from quivers.qiec.module import declaration_registry
 from quivers.qiec.serialization import JsonValue
 from quivers.qiec.types import (
     BOOL,
@@ -197,16 +200,86 @@ def read_data(plan: ExperimentPlan) -> dict[str, _DataValue]:
     return {item.name: _read_input(plan, item) for item in plan.data}
 
 
+def _consumer_types(plan: ExperimentPlan) -> dict[str, list[TypeExpr]]:
+    """The checked types each experiment value is read at.
+
+    A value is read by the preparation stages that take it and by the
+    experiment's entry, when it names one of the entry's parameters.
+
+    Parameters
+    ----------
+    plan : ExperimentPlan
+        The planned experiment.
+
+    Returns
+    -------
+    dict[str, list[TypeExpr]]
+        Each value's name with the types of the parameters it fills.
+    """
+    computations = {item.name: item for item in plan.module.computations}
+    types: dict[str, list[TypeExpr]] = {}
+    for stage in plan.preparation:
+        computation = computations.get(stage.entry)
+        if computation is None:
+            continue
+        for dependency, parameter in zip(
+            stage.arguments, computation.parameters, strict=False
+        ):
+            types.setdefault(dependency, []).append(parameter.type)
+    program = next(
+        (item for item in plan.module.entries if item.name == plan.entry), None
+    )
+    parameters = (
+        tuple((item.name, item.type) for item in program.parameters)
+        if program is not None
+        else tuple(
+            (item.name, item.type)
+            for item in getattr(computations.get(plan.entry), "parameters", ())
+        )
+    )
+    for name, type_ in parameters:
+        types.setdefault(name, []).append(type_)
+    return types
+
+
+def _labeled(value: object) -> bool:
+    """Whether a value is labeled data: an xarray dictionary or a table."""
+    return isinstance(value, Mapping) and (
+        {"dims", "data"} <= set(value) or "columns" in value
+    )
+
+
 def _host_values(
     plan: ExperimentPlan, point: ExperimentPoint, data: Mapping[str, _DataValue]
 ) -> dict[str, HostValue]:
     clauses = {item.name: item for item in plan.data}
+    consumers: dict[str, list[TypeExpr]] | None = None
     values = {}
     for name, value in {**data, **_values(plan, point)}.items():
         source = clauses.get(name)
         if source is not None and source.reader_identity is not None:
             values[name] = cast(HostValue, value)
             continue
+        if source is not None:
+            # a data file's value is read at the types it fills, and a value
+            # that does not read is refused at its data clause
+            if consumers is None:
+                consumers = _consumer_types(plan)
+            registry = declaration_registry(plan.module)
+            for type_ in consumers.get(name, ()):
+                if _labeled(value) and tensor_shape(type_) is not None:
+                    # labeled data is aligned to the type's axes later
+                    continue
+                try:
+                    typed_host_value(registry, type_, value, f"${name}")
+                except HostValueError as error:
+                    raise ExperimentError(
+                        "experiment-data-read",
+                        f"cannot bind {name!r} from {source.written!r}: {error}",
+                        file=plan.file,
+                        line=source.line,
+                        column=source.column,
+                    ) from error
         if value is None and not plan.preparation:
             continue
         try:

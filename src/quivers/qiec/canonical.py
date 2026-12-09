@@ -14,11 +14,13 @@ from quivers.qiec.identifiers import TypeId
 from quivers.qiec.kinds import IndexBinder, ShapeSort, TypeBinder
 from quivers.qiec.types import (
     IndexTerm,
+    RecordType,
     ShapeIndex,
     TypeApplication,
     TypeConstructorRef,
     TypeExpr,
     TypeVariable,
+    VariantType,
 )
 
 
@@ -169,7 +171,9 @@ def tensor_shape(type_: TypeExpr) -> tuple[TypeExpr, tuple[IndexTerm, ...]] | No
     -------
     tuple[TypeExpr, tuple[IndexTerm, ...]] | None
         The element type and dimensions, or ``None`` when ``type_`` is
-        not ``Tensor[A](shape)`` with a literal shape.
+        not ``Tensor[A](shape)`` with a literal shape. The element is a
+        type application (numbers, strings, families, products), a type
+        variable, a record, or a variant.
     """
     if (
         isinstance(type_, TypeApplication)
@@ -177,9 +181,9 @@ def tensor_shape(type_: TypeExpr) -> tuple[TypeExpr, tuple[IndexTerm, ...]] | No
         and len(type_.arguments) == 2
     ):
         element, shape = type_.arguments
-        if isinstance(element, TypeApplication | TypeVariable) and isinstance(
-            shape, ShapeIndex
-        ):
+        if isinstance(
+            element, TypeApplication | TypeVariable | RecordType | VariantType
+        ) and isinstance(shape, ShapeIndex):
             return element, shape.dimensions
     return None
 

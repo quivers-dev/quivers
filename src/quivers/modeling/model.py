@@ -12,7 +12,7 @@ from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.continuous import ContinuousSpace, MonadicProgram
 from quivers.dsl import Compiler, CompileError, Module, check_signature_laws
 from quivers.dsl.modules import FlatProgram
-from quivers.dsl.qiec_lowering import _lower_qvr_with_companions
+from quivers.dsl.qiec_lowering import CheckedQvrQiec, _lower_qvr_with_companions
 from quivers.dsl._scoped_interpretations import selected_scoped_interpretations
 from quivers.family_catalog import FamilyCatalog
 from quivers.dsl.ast_nodes import (
@@ -112,6 +112,27 @@ def _labeled_data_tensors(
         else:
             values[name] = value
     return values
+
+
+def _numeric(value: object) -> bool:
+    """Whether a host value is numeric data with a tensor form.
+
+    Parameters
+    ----------
+    value : object
+        A host value.
+
+    Returns
+    -------
+    bool
+        True for a tensor, a number, a truth value, and nested arrays of
+        them; False for anything holding a string, a mapping, or ``None``.
+    """
+    if isinstance(value, torch.Tensor | bool | int | float):
+        return True
+    if isinstance(value, list | tuple):
+        return all(_numeric(item) for item in value)
+    return False
 
 
 class ModelSchema(ValueModel):
@@ -395,7 +416,11 @@ class Model:
         if entry not in names:
             raise ValueError(f"unknown program {entry!r}; choose from {names}")
         self.entry = entry
-        artifacts = _lower_qvr_with_companions(self.syntax, families=families)
+        # the module keeps the name of input with no file, so its identities
+        # do not depend on where the file is; the file only anchors the
+        # relative paths of the root's table-backed relations
+        self._file_path = self.source.root_file or "<source>"
+        artifacts = self._checked_artifacts(families)
         checked = artifacts.module
         if self.flat.laws:
             check_signature_laws(self.flat, checked)
@@ -418,6 +443,60 @@ class Model:
             artifacts.closed_interpretations,
             artifacts.packed_interpretations,
         )
+
+    def _checked_artifacts(self, families: FamilyCatalog | None) -> CheckedQvrQiec:
+        """Check the program, or read it from the project cache when kept.
+
+        Inside a command run in a project, the checked module a fit is
+        compiled from is kept under its program source, the contents of
+        the relation tables it reads, and the engine identity, so a later
+        fit of the same program does not check it again. A program with
+        native families of its own is always checked.
+
+        Parameters
+        ----------
+        families : FamilyCatalog or None
+            Native family definitions.
+
+        Returns
+        -------
+        CheckedQvrQiec
+            The checked module and its companions.
+        """
+        from quivers.cli._module_cache import (
+            MODEL_NAMESPACE,
+            model_key,
+            read_payload,
+            table_files,
+            write_payload,
+        )
+        from quivers.cli._project_cache import current_store
+
+        current = current_store() if families is None else None
+        key = (
+            model_key(
+                self.source.to_json(),
+                table_files(self.flat, self.source.root_file),
+                current[1],
+            )
+            if current is not None
+            else None
+        )
+        if current is not None and key is not None:
+            kept = read_payload(current[0], MODEL_NAMESPACE, key)
+            if isinstance(kept, CheckedQvrQiec):
+                return kept
+        artifacts = _lower_qvr_with_companions(
+            self.syntax,
+            module_name="source",
+            file_path=self._file_path,
+            families=families,
+        )
+        if current is not None and key is not None:
+            write_payload(
+                current[0], MODEL_NAMESPACE, key, artifacts, f"model {self.entry}"
+            )
+        return artifacts
 
     @classmethod
     def from_file(
@@ -627,7 +706,12 @@ class Model:
             )
         with torch.random.fork_rng(devices=[]):
             torch.random.default_generator.manual_seed(seed)
-            compiler = Compiler(self.syntax, families=self.families)
+            compiler = Compiler(
+                self.syntax,
+                module_name="source",
+                file_path=getattr(self, "_file_path", "<source>"),
+                families=self.families,
+            )
             if self.families is self._checked_families:
                 compiler._reuse_checked_source(*self._checked_source)
             compiler.bind_data({**values, **arguments})
@@ -956,26 +1040,35 @@ class BoundModel(ValueModel):
         posterior = sampler.run(program, self.input, self.tensor_data())
         return ModelFit(model=self, posterior=posterior)
 
-    def tensor_data(self) -> dict[str, torch.Tensor]:
+    def tensor_data(self) -> dict[str, object]:
         """Adapt external values to the native tensor executor's one-run layout.
 
-        Scanned observations acquire a leading run axis through tensor views.
-        The stored binding retains its checked shapes and original objects.
+        A numeric input (a tensor, a number, a truth value, or nested arrays
+        of them) becomes a tensor; every other input (a string, a tensor
+        of strings, a record, a list, an option) is passed to the checked
+        computation unchanged, where its checked type reads it. Scanned
+        observations acquire a leading run axis through tensor views. The
+        stored binding retains its checked shapes and original objects.
 
         Returns
         -------
-        dict[str, torch.Tensor]
+        dict[str, object]
             Values for a custom tensor inference method or guide constructor.
 
         Raises
         ------
         TypeError
-            If the entry requires reference execution or an input has no tensor form.
+            If the entry requires reference execution.
         """
         repeated = scanned_sites(self.require_tensor_program())
-        values = {name: torch.as_tensor(value) for name, value in self.data.items()}
+        values = {
+            name: torch.as_tensor(value) if _numeric(value) else value
+            for name, value in self.data.items()
+        }
         for name in set(self.schema.observations) & repeated:
-            values[name] = values[name].unsqueeze(0)
+            observed = values[name]
+            if isinstance(observed, torch.Tensor):
+                values[name] = observed.unsqueeze(0)
         return values
 
     def require_tensor_program(self) -> MonadicProgram:

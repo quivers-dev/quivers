@@ -20,6 +20,8 @@ imported modules' lines are numbered after the root's, and the
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
@@ -30,6 +32,7 @@ from quivers.dsl.ast_nodes import (
     QiecComputationDecl,
     QiecFamilyDecl,
     QiecIndexDecl,
+    QiecRelationDecl,
     SpliceDecl,
     Statement,
     StaticAssertDecl,
@@ -359,6 +362,8 @@ class _Hygiene:
             unchanged. A module an application or a sealing produces has no
             file scope; its meta code is its source module's, resolved there.
         """
+        if isinstance(statement, QiecRelationDecl):
+            return self._anchor_table(statement)
         if (
             not isinstance(statement, MetaDecl | SpliceDecl | StaticAssertDecl)
             or self.identity not in self.graph.checked
@@ -369,6 +374,41 @@ class _Hygiene:
                 self.graph, self.identity, self.line_offset
             )
         return resolve_quoted_names(statement, self._resolver, names=self.names)
+
+    def _anchor_table(self, statement: QiecRelationDecl) -> QiecRelationDecl:
+        """A table-backed relation of a dependency, read beside its own file.
+
+        The flat program is compiled against the root module's file, so a
+        relative ``from`` path of a relation an imported module declares
+        is made absolute here, against the directory of the file that
+        declares it.
+
+        Parameters
+        ----------
+        statement : QiecRelationDecl
+            A relation declaration of this module.
+
+        Returns
+        -------
+        QiecRelationDecl
+            The declaration, its table path absolute when it is relative,
+            the module is not the root, and the module was read from a
+            file; otherwise unchanged.
+        """
+        if (
+            statement.source is None
+            or self.identity == self.graph.root
+            or Path(statement.source).is_absolute()
+        ):
+            return statement
+        loaded = self.graph.loaded.get(self.identity)
+        if loaded is None:
+            return statement
+        declaring = Path(loaded.source.label)
+        if not declaring.is_file():
+            return statement
+        anchored = declaring.resolve().parent / statement.source
+        return statement.with_(source=str(anchored))
 
 
 def meta_only_modules(graph: ModuleGraph) -> frozenset[ModuleIdentity]:

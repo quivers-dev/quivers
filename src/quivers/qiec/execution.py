@@ -103,6 +103,7 @@ from quivers.qiec.holes import holes_in
 from quivers.qiec.module import (
     NamedComputation,
     QiecModule,
+    declaration_registry,
     reached_handlers,
     validate_module,
 )
@@ -2008,6 +2009,39 @@ def run_named(
             selected.origin,
         )
 
+    from quivers.qiec.host_values import HostValueError, typed_host_value
+
+    # the arguments are read against the module's declarations before the
+    # module is validated (below, where a failure is `qiec-run-module`), so
+    # an argument's refusal still comes first
+    try:
+        declarations = _REGISTRIES.get(module) or declaration_registry(module)
+    except Exception:
+        declarations = None
+    try:
+        arguments = (
+            tuple(
+                typed_host_value(
+                    declarations,
+                    parameter.type,
+                    value,
+                    f"${parameter.name}",
+                    attachments.numbers,
+                )
+                for parameter, value in zip(
+                    specialized_parameters, arguments, strict=True
+                )
+            )
+            if declarations is not None
+            else arguments
+        )
+    except HostValueError as error:
+        _fail(
+            "qiec-run-argument",
+            f"argument {error.path} does not read as {error.expected}: {error.detail}",
+            selected.name,
+            selected.origin,
+        )
     arguments = tuple(
         machine_value(parameter.type, value, attachments.numbers)
         for parameter, value in zip(specialized_parameters, arguments, strict=True)
@@ -2291,6 +2325,30 @@ _REGISTRIES: weakref.WeakKeyDictionary[QiecModule, KernelRegistry] = (
     weakref.WeakKeyDictionary()
 )
 """The validated registry of each module a run has been given."""
+
+
+def trust_validated(module: QiecModule) -> KernelRegistry:
+    """Resolve the registry of a module that was validated when it was stored.
+
+    A checked module read back from the project cache was validated
+    before it was written, and the store checks its bytes; a run of it
+    resolves its declarations without checking every body again.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module.
+
+    Returns
+    -------
+    KernelRegistry
+        Its registry.
+    """
+    registry = _REGISTRIES.get(module)
+    if registry is None:
+        registry = declaration_registry(module)
+        _REGISTRIES[module] = registry
+    return registry
 
 
 def _registry_of(module: QiecModule) -> KernelRegistry:

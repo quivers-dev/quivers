@@ -470,8 +470,12 @@ class Compiler(
             if self._qiec_module is None:
                 self.qiec_module
             else:
-                # A caller reused the checked core without its source companions.
-                checked = self._lower_qiec_with_companions(self._qiec_source)
+                # A caller reused the checked core without its source
+                # companions; a module specialized at its data's sizes has
+                # the same arrow programs as its open source.
+                checked = self._lower_qiec_with_companions(
+                    getattr(self, "_qiec_open_source", None) or self._qiec_source
+                )
                 self._qiec_local_arrow_programs = checked.local_arrow_programs
         return program in (self._qiec_local_arrow_programs or ())
 
@@ -1167,19 +1171,63 @@ class Compiler(
         return program
 
     def _specialize_data_objects(self) -> None:
-        from quivers.dsl._data_inference import infer_data_objects
+        """Specialize the module at the sizes its data give its open objects.
+
+        The sizes of ``FinSet _`` objects are solved from the bound data.
+        The checked module is specialized by substitution
+        (`specialize_data_extents`): it is checked once with its objects
+        open, and binding data does not elaborate it again, so its size and
+        its check time do not depend on the data. The structure statements
+        the runtime is built from are rewritten with the sizes. A program's
+        own static binders solved from data, and an object binder captured
+        by a nested binder, are specialized by elaborating the rewritten
+        source instead.
+        """
+        from quivers.dsl._data_inference import (
+            _specialize_program_parameters,
+            data_object_extents,
+            has_inferred_objects,
+            specialize_data_extents,
+            with_data_object_extents,
+        )
 
         source = self._qiec_source if self._qiec_source is not None else self._module
-        resolved = infer_data_objects(
-            source,
-            getattr(self, "_data_bindings", {}),
-            checked_source=(source, self._qiec_module)
-            if self._qiec_module is not None
-            else None,
-            families=self._family_catalog,
+        data = getattr(self, "_data_bindings", {})
+        checked = (
+            self.qiec_module
+            if self._qiec_source is not None
+            and self._qiec_source is source
+            and has_inferred_objects(source)
+            else self._qiec_module
+        )
+        reused = (source, checked) if checked is not None else None
+        extents = data_object_extents(
+            source, data, checked_source=reused, families=self._family_catalog
+        )
+        written = with_data_object_extents(source, extents)
+        resolved = _specialize_program_parameters(
+            written, data, families=self._family_catalog
         )
         if resolved is source:
             return
+        if (
+            checked is not None
+            and extents
+            and resolved is written
+            and self._qiec_source is not None
+        ):
+            module_name = self._qiec_module_name or _module_name(self._qiec_file_path)
+            specialized = specialize_data_extents(
+                checked,
+                extents,
+                structure_layer(written, module_name=module_name).structures,
+            )
+            if specialized is not None:
+                self._qiec_module = specialized
+                self._qiec_open_source = source
+                self._qiec_source = resolved
+                self._module = non_qiec_projection(self._read_structures(resolved))
+                return
         self._qiec_module = None
         self._closed_interpretations = ()
         self._packed_interpretations = ()

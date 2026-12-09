@@ -2158,6 +2158,7 @@ def check_host_data(
     TypeError
         If a datum's element type is not the one its checked type names.
     """
+    from quivers.qiec.numbers import number_kind
     from quivers.qiec.types import IndexSum
     from quivers.qiec.index_arithmetic import infer_index_extents
 
@@ -2183,6 +2184,14 @@ def check_host_data(
             # Text has no tensor form: a sentence is a sequence of tokens,
             # a corpus a sequence of equally long sentences.
             supplied = _string_shape(name, data[name], rendered)
+            value = None
+        elif number_kind(element) is None:
+            # records, variants, tuples, and families have no tensor form
+            # either: the datum is nested sequences of their JSON forms,
+            # read at the element type when the program runs
+            supplied = _structured_shape(
+                name, data[name], len(dimensions) + (1 if runs else 0), rendered
+            )
             value = None
         else:
             try:
@@ -2258,6 +2267,47 @@ def check_host_data(
                     f"index datum {name!r} must contain indices in [0, {size})"
                 )
     return per_run_data
+
+
+def _structured_shape(
+    name: str, value: object, depth: int, rendered: str
+) -> tuple[int, ...]:
+    """The shape of nested sequences of structured elements.
+
+    Parameters
+    ----------
+    name : str
+        The datum's name, for the diagnostic.
+    value : object
+        The datum: an element, or a sequence (list or tuple) of data of one
+        shape.
+    depth : int
+        The most levels of nesting the checked type can account for; an
+        element that is itself a sequence (a list) lies below them.
+    rendered : str
+        The checked type, for the diagnostic.
+
+    Returns
+    -------
+    tuple[int, ...]
+        The lengths of its nesting levels, at most ``depth`` of them.
+
+    Raises
+    ------
+    ValueError
+        If the sequences at one level differ in length.
+    """
+    if depth == 0 or not isinstance(value, list | tuple):
+        return ()
+    shapes = {_structured_shape(name, item, depth - 1, rendered) for item in value}
+    if len(shapes) > 1:
+        raise ValueError(
+            f"host datum {name!r} holds sequences of different lengths, but the "
+            f"checked program reads it at type {rendered}; a ragged collection is "
+            "a list of records or a tensor of options"
+        )
+    inner = shapes.pop() if shapes else ()
+    return (len(value), *inner)
 
 
 def _string_shape(name: str, value: object, rendered: str) -> tuple[int, ...]:

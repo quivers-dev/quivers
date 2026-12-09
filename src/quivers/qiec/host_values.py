@@ -1,0 +1,399 @@
+"""Read JSON-shaped host data at a checked type.
+
+A run's argument, an experiment's data, or a fit's input arrives as
+parsed JSON: numbers, strings, booleans, ``null``, arrays, and objects.
+`typed_host_value` reads it at the parameter's checked type into the
+values the reference machine holds:
+
+| Checked type | JSON form | Machine value |
+| --- | --- | --- |
+| ``Unit`` | ``null`` | ``None`` |
+| a tensor of numbers or truth values | nested arrays | left to the number domain |
+| a tensor of any other element (``String[Fin n]``, records, families) | nested arrays of the elements' forms | nested tuples |
+| a record ``{a : A, b : B}`` | an object with exactly those keys | `RuntimeRecord` |
+| a variant ``<a : A | b : B>`` | an object with one key, a label | `RuntimeVariant` |
+| a product ``A * B`` | an array, one item per component | a tuple |
+| a list-shaped family (a nullary constructor and one taking an element and the family itself, as ``std.data.List``) | an array of elements | the constructor chain |
+| an option-shaped family (a nullary constructor and a unary one, as ``std.data.Option``) | ``null`` for the nullary one, the payload's form otherwise | the constructor |
+| any other family without indices | ``{"Constructor": [field, ...]}`` | the constructor |
+
+The shape of a family is read off its declared constructors, never its
+name. A value already in machine form passes through. A value that does
+not read is refused with the path into the JSON value (``$.refs[2].who``)
+and the type it was read at.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from numbers import Integral, Rational, Real
+
+import torch
+
+from quivers.qiec.checking import KernelRegistry
+from quivers.qiec.declarations import ConstructorDecl
+from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord, RuntimeVariant
+from quivers.qiec.numbers import NumberDomain, machine_value, number_kind
+from quivers.qiec.substitution import instantiate_telescope, substitute_type
+from quivers.qiec.types import (
+    RecordType,
+    TypeApplication,
+    TypeExpr,
+    VariantType,
+    STRING,
+    UNIT,
+    render_static,
+)
+from quivers.qiec.canonical import tensor_shape
+
+
+class HostValueError(ValueError):
+    """A JSON value that does not read at its checked type.
+
+    Parameters
+    ----------
+    path : str
+        The path into the JSON value, as ``$.refs[2].who``.
+    expected : str
+        The type the value was read at.
+    detail : str
+        What did not read.
+    """
+
+    def __init__(self, path: str, expected: str, detail: str) -> None:
+        self.path = path
+        self.expected = expected
+        self.detail = detail
+        super().__init__(f"{path}: {detail}; expected {expected}")
+
+
+_KIND_NAMES = {"truth": "a Boolean", "integer": "an integer", "real": "a number"}
+
+_MACHINE = (RuntimeRecord, RuntimeConstructor, RuntimeVariant, torch.Tensor)
+
+
+def _json(value: object) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, Mapping):
+        return "an object"
+    if isinstance(value, list | tuple):
+        return "an array"
+    return repr(value)
+
+
+def _number(
+    type_: TypeExpr,
+    kind: str,
+    value: object,
+    path: str,
+    expected: str,
+    numbers: NumberDomain | None,
+) -> object:
+    """Check a number, or an array of numbers, and convert it."""
+
+    def check(item: object, where: str) -> None:
+        if isinstance(item, list | tuple):
+            for index, entry in enumerate(item):
+                check(entry, f"{where}[{index}]")
+            return
+        if kind == "truth":
+            valid = isinstance(item, bool)
+        elif kind == "integer":
+            # an exact run gives whole numbers as fractions
+            valid = (
+                isinstance(item, Integral)
+                or isinstance(item, Rational)
+                and item.denominator == 1
+            ) and not isinstance(item, bool)
+        else:
+            valid = isinstance(item, Real) and not isinstance(item, bool)
+        if not valid:
+            raise HostValueError(
+                where, expected, f"{_json(item)} is not {_KIND_NAMES[kind]}"
+            )
+
+    shape = tensor_shape(type_)
+    if shape is not None and shape[1]:
+        # an entry is refused at its own type, the tensor's element
+        expected = render_static(shape[0])
+    if not isinstance(value, torch.Tensor):
+        check(value, path)
+    return value if numbers is None else machine_value(type_, value, numbers)
+
+
+def _family_shape(
+    registry: KernelRegistry, type_: TypeApplication
+) -> tuple[str, tuple[ConstructorDecl, ...]] | None:
+    """The JSON reading of a family: list-shaped, option-shaped, or tagged."""
+    try:
+        family = registry.family_for_type(type_)
+    except KeyError, ValueError, TypeError:
+        return None
+    constructors = tuple(
+        item for item in registry.constructors.values() if item.family == family.id
+    )
+    nullary = [item for item in constructors if not item.fields]
+    others = [item for item in constructors if item.fields]
+    if len(constructors) == 2 and len(nullary) == 1 and len(others) == 1:
+        (other,) = others
+        recursive = [
+            field
+            for field in other.fields
+            if isinstance(field.type, TypeApplication)
+            and field.type.constructor.id == type_.constructor.id
+        ]
+        if (
+            len(other.fields) == 2
+            and len(recursive) == 1
+            and other.fields[1] in recursive
+        ):
+            return "list", (nullary[0], other)
+        if len(other.fields) == 1 and not recursive:
+            return "option", (nullary[0], other)
+    return "tagged", constructors
+
+
+def _construct(
+    registry: KernelRegistry,
+    type_: TypeApplication,
+    constructor: ConstructorDecl,
+    fields: list[object],
+    path: str,
+) -> RuntimeConstructor:
+    statics = tuple(type_.arguments)
+    return RuntimeConstructor(
+        constructor=constructor.id,
+        static_arguments=statics,
+        fields=tuple(fields),
+        result_type=type_,
+    )
+
+
+def _field_types(
+    registry: KernelRegistry,
+    constructor: ConstructorDecl,
+    type_: TypeApplication,
+    path: str,
+) -> tuple[TypeExpr, ...]:
+    family = registry.family_for_type(type_)
+    if family.indices or constructor.telescope:
+        raise HostValueError(
+            path,
+            render_static(type_),
+            f"constructor {constructor.name} of an indexed family has no JSON form",
+        )
+    substitution = instantiate_telescope(family.parameters, tuple(type_.arguments))
+    return tuple(
+        substitute_type(field.type, substitution) for field in constructor.fields
+    )
+
+
+def typed_host_value(
+    registry: KernelRegistry,
+    type_: TypeExpr,
+    value: object,
+    path: str = "$",
+    numbers: NumberDomain | None = None,
+) -> object:
+    """Read a JSON-shaped host value at a checked type.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The module's declarations, which give each family's constructors.
+    type_ : TypeExpr
+        The checked type.
+    value : object
+        The host value: parsed JSON (with arrays as tuples or lists), or a
+        value already in machine form.
+    path : str
+        The path of ``value`` in the whole argument, for refusals.
+    numbers : NumberDomain or None
+        The run's numbers, which a number inside a record, a variant, a
+        product, or a family is converted to; without it numbers are left
+        as given.
+
+    Returns
+    -------
+    object
+        The machine value, or ``value`` itself where the number domain or
+        the type's validator reads it.
+
+    Raises
+    ------
+    HostValueError
+        Naming the path, the expected type, and what did not read.
+    """
+    if isinstance(value, _MACHINE):
+        return value
+    if type_ == UNIT:
+        if value is not None:
+            raise HostValueError(path, "Unit", f"{_json(value)} is not null")
+        return None
+    expected = render_static(type_)
+    kind = number_kind(type_)
+    if kind is not None:
+        return _number(type_, kind, value, path, expected, numbers)
+    if type_ == STRING:
+        if not isinstance(value, str):
+            raise HostValueError(path, expected, f"{_json(value)} is not a string")
+        return value
+    if isinstance(type_, RecordType):
+        if not isinstance(value, Mapping):
+            raise HostValueError(path, expected, "a record is a JSON object")
+        labels = [field.label for field in type_.row.fields]
+        missing = [label for label in labels if label not in value]
+        extra = sorted(str(key) for key in value if key not in labels)
+        if missing or extra:
+            parts = []
+            if missing:
+                parts.append("missing " + ", ".join(missing))
+            if extra:
+                parts.append("unknown " + ", ".join(extra))
+            raise HostValueError(path, expected, "; ".join(parts))
+        return RuntimeRecord(
+            labels=tuple(labels),
+            values=tuple(
+                typed_host_value(
+                    registry,
+                    field.type,
+                    value[field.label],
+                    f"{path}.{field.label}",
+                    numbers,
+                )
+                for field in type_.row.fields
+            ),
+        )
+    if isinstance(type_, VariantType):
+        labels = {field.label: field.type for field in type_.row.fields}
+        if not isinstance(value, Mapping) or len(value) != 1:
+            raise HostValueError(
+                path, expected, "a variant is a JSON object with one key, its label"
+            )
+        ((label, payload),) = value.items()
+        if label not in labels:
+            raise HostValueError(path, expected, f"{label!r} is not a label")
+        return RuntimeVariant(
+            label=label,
+            payload=typed_host_value(
+                registry, labels[label], payload, f"{path}.{label}", numbers
+            ),
+        )
+    shape = tensor_shape(type_)
+    if shape is not None and shape[1] and number_kind(shape[0]) is None:
+        return _tensor(
+            registry, shape[0], len(shape[1]), value, path, expected, numbers
+        )
+    if isinstance(type_, TypeApplication) and number_kind(type_) is None:
+        if type_.constructor.name.startswith("Product") and isinstance(
+            value, list | tuple
+        ):
+            if len(value) != len(type_.arguments):
+                raise HostValueError(
+                    path,
+                    expected,
+                    f"a product of {len(type_.arguments)} has as many items",
+                )
+            return tuple(
+                typed_host_value(registry, item, component, f"{path}[{index}]", numbers)  # type: ignore[arg-type]
+                for index, (item, component) in enumerate(
+                    zip(type_.arguments, value, strict=True)
+                )
+            )
+        reading = _family_shape(registry, type_)
+        if reading is not None:
+            return _family(registry, type_, reading, value, path, expected, numbers)
+    if value is None:
+        raise HostValueError(
+            path, expected, "null reads only as an option's empty case"
+        )
+    return value
+
+
+def _tensor(
+    registry: KernelRegistry,
+    element: TypeExpr,
+    rank: int,
+    value: object,
+    path: str,
+    expected: str,
+    numbers: NumberDomain | None,
+) -> object:
+    if rank == 0:
+        return typed_host_value(registry, element, value, path, numbers)
+    if not isinstance(value, list | tuple):
+        raise HostValueError(path, expected, "a tensor is a JSON array")
+    return tuple(
+        _tensor(
+            registry, element, rank - 1, item, f"{path}[{index}]", expected, numbers
+        )
+        for index, item in enumerate(value)
+    )
+
+
+def _family(
+    registry: KernelRegistry,
+    type_: TypeApplication,
+    reading: tuple[str, tuple[ConstructorDecl, ...]],
+    value: object,
+    path: str,
+    expected: str,
+    numbers: NumberDomain | None,
+) -> object:
+    kind, constructors = reading
+    if kind == "list":
+        empty, cons = constructors
+        if not isinstance(value, list | tuple):
+            raise HostValueError(path, expected, "a list is a JSON array")
+        element = _field_types(registry, cons, type_, path)[0]
+        result: object = _construct(registry, type_, empty, [], path)
+        items = [
+            typed_host_value(registry, element, item, f"{path}[{index}]", numbers)
+            for index, item in enumerate(value)
+        ]
+        for item in reversed(items):
+            result = _construct(registry, type_, cons, [item, result], path)
+        return result
+    if kind == "option":
+        empty, some = constructors
+        if value is None:
+            return _construct(registry, type_, empty, [], path)
+        (payload,) = _field_types(registry, some, type_, path)
+        return _construct(
+            registry,
+            type_,
+            some,
+            [typed_host_value(registry, payload, value, path, numbers)],
+            path,
+        )
+    by_name = {item.name.rpartition(".")[2]: item for item in constructors}
+    if not isinstance(value, Mapping) or len(value) != 1:
+        raise HostValueError(
+            path,
+            expected,
+            "a family value is a JSON object with one key, a constructor: "
+            + ", ".join(sorted(by_name)),
+        )
+    ((name, fields),) = value.items()
+    constructor = by_name.get(str(name))
+    if constructor is None:
+        raise HostValueError(path, expected, f"{name!r} is not a constructor")
+    types = _field_types(registry, constructor, type_, path)
+    if not isinstance(fields, list | tuple) or len(fields) != len(types):
+        raise HostValueError(
+            f"{path}.{name}", expected, f"{name} takes an array of {len(types)} fields"
+        )
+    return _construct(
+        registry,
+        type_,
+        constructor,
+        [
+            typed_host_value(registry, item, field, f"{path}.{name}[{index}]", numbers)
+            for index, (item, field) in enumerate(zip(types, fields, strict=True))
+        ],
+        path,
+    )
+
+
+__all__ = ["HostValueError", "typed_host_value"]

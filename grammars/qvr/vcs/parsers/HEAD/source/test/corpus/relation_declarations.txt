@@ -1,0 +1,227 @@
+==========================
+Relation schemata, named states, symbolic labels, and indexed weights
+==========================
+
+object Sigma : {p, t, a, "tʃ", "á"}
+
+relation perceive [algebra=logprob]
+    input Sigma
+    output Sigma
+    state q, s[x : Sigma, k : 0..3]
+    initial q [weight=0.0]
+    for x in Sigma
+        arc q -> q [labels=(x, x), weight=copy[x]]
+        arc q -> s[x, 0] [labels=(x, eps), weight=delete[x]]
+    for x in Sigma, y in Sigma when x != y && not (x in Vowels) || y == "tʃ"
+        arc q -> q [labels=(x, y), weight=substitute[x, y]]
+        for k in 0..2 when k < 2
+            arc s[x, k] -> s[x, k + 1] [labels=(eps, "á"), weight=-1.5]
+    final q [weight=stop]
+    final 2 [weight=1]
+
+---
+
+(source_file
+  (object_decl
+    (identifier)
+    (enum_set_literal
+      (identifier)
+      (identifier)
+      (identifier)
+      (string)
+      (string)))
+  (relation_decl
+    (identifier)
+    (relation_algebra)
+    (relation_tape_decl
+      (relation_tape_direction)
+      (identifier))
+    (relation_tape_decl
+      (relation_tape_direction)
+      (identifier))
+    (relation_state_decl
+      (relation_state
+        (identifier))
+      (relation_state
+        (identifier)
+        (relation_state_binder
+          (identifier)
+          (identifier))
+        (relation_state_binder
+          (identifier)
+          (relation_range
+            (integer)
+            (integer)))))
+    (relation_boundary_decl
+      (relation_boundary_kind)
+      (identifier)
+      (signed_number
+        (float)))
+    (relation_schema
+      (relation_schema_binder
+        (identifier)
+        (identifier))
+      (relation_arc_decl
+        (identifier)
+        (identifier)
+        (relation_label
+          (identifier))
+        (relation_label
+          (identifier))
+        (relation_indexed_weight
+          (identifier)
+          (identifier)))
+      (relation_arc_decl
+        (identifier)
+        (relation_state_ref
+          (identifier)
+          (identifier)
+          (integer))
+        (relation_label
+          (identifier))
+        (relation_label)
+        (relation_indexed_weight
+          (identifier)
+          (identifier))))
+    (relation_schema
+      (relation_schema_binder
+        (identifier)
+        (identifier))
+      (relation_schema_binder
+        (identifier)
+        (identifier))
+      (relation_guard_or
+        (relation_guard_and
+          (relation_guard_compare
+            (identifier)
+            (relation_compare_operator)
+            (identifier))
+          (relation_guard_not
+            (relation_guard_group
+              (relation_guard_member
+                (identifier)
+                (identifier)))))
+        (relation_guard_compare
+          (identifier)
+          (relation_compare_operator)
+          (string)))
+      (relation_arc_decl
+        (identifier)
+        (identifier)
+        (relation_label
+          (identifier))
+        (relation_label
+          (identifier))
+        (relation_indexed_weight
+          (identifier)
+          (identifier)
+          (identifier)))
+      (relation_schema
+        (relation_schema_binder
+          (identifier)
+          (relation_range
+            (integer)
+            (integer)))
+        (relation_guard_compare
+          (identifier)
+          (relation_compare_operator)
+          (integer))
+        (relation_arc_decl
+          (relation_state_ref
+            (identifier)
+            (identifier)
+            (identifier))
+          (relation_state_ref
+            (identifier)
+            (identifier)
+            (relation_offset
+              (identifier)
+              (relation_offset_operator)
+              (integer)))
+          (relation_label)
+          (relation_label
+            (string))
+          (signed_number
+            (float)))))
+    (relation_boundary_decl
+      (relation_boundary_kind)
+      (identifier)
+      (identifier))
+    (relation_boundary_decl
+      (relation_boundary_kind)
+      (integer)
+      (signed_number
+        (integer)))))
+
+==========================
+File-backed relations
+==========================
+
+relation lexicon [algebra=logprob] from "lexicon.tsv" @blake3:00ff
+    input Sigma
+    output Gamma
+    entries [words=(phones, spelling), weight=name(kind), normalize=true]
+
+relation bigram [algebra=markov] from "bigram.tsv"
+    output Tokens
+    arcs [source=from, target=to, labels=(token), weight=p, initial=start, final=stop]
+
+---
+
+(source_file
+  (relation_decl
+    (identifier)
+    (relation_algebra)
+    (string)
+    (content_pin)
+    (relation_tape_decl
+      (relation_tape_direction)
+      (identifier))
+    (relation_tape_decl
+      (relation_tape_direction)
+      (identifier))
+    (relation_table_decl
+      (relation_table_form)
+      (option_block
+        (option_entry
+          (identifier)
+          (option_tuple
+            (identifier)
+            (identifier)))
+        (option_entry
+          (identifier)
+          (option_call
+            (identifier)
+            (identifier)))
+        (option_entry
+          (identifier)
+          (identifier)))))
+  (relation_decl
+    (identifier)
+    (relation_algebra)
+    (string)
+    (relation_tape_decl
+      (relation_tape_direction)
+      (identifier))
+    (relation_table_decl
+      (relation_table_form)
+      (option_block
+        (option_entry
+          (identifier)
+          (identifier))
+        (option_entry
+          (identifier)
+          (identifier))
+        (option_entry
+          (identifier)
+          (option_tuple
+            (identifier)))
+        (option_entry
+          (identifier)
+          (identifier))
+        (option_entry
+          (identifier)
+          (identifier))
+        (option_entry
+          (identifier)
+          (identifier))))))

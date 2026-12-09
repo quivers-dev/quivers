@@ -541,6 +541,51 @@ class CheckedProgram(MonadicProgram):
         """
         return {site.name for site in self._entry.sites if site.kind == "observe"}
 
+    @staticmethod
+    def _argument(
+        registry: KernelRegistry,
+        type_: TypeExpr,
+        name: str,
+        value: object,
+        numbers: NumberDomain,
+    ) -> object:
+        """One argument of a run as the machine holds it.
+
+        A number or a tensor of numbers is converted to the run's numbers;
+        any other value (a string, a record, a variant, a tuple, a family,
+        or a tensor of them) is read from its JSON form at its checked type,
+        its numbers converted too.
+
+        Parameters
+        ----------
+        registry : KernelRegistry
+            The module's declarations.
+        type_ : TypeExpr
+            The parameter's checked type.
+        name : str
+            The parameter's name, for a refusal.
+        value : object
+            The argument.
+        numbers : NumberDomain
+            The run's numbers.
+
+        Returns
+        -------
+        object
+            The machine value.
+
+        Raises
+        ------
+        ValueError
+            If a structured argument does not read at its type, naming the
+            path into it.
+        """
+        if number_kind(type_) is not None:
+            return machine_value(type_, value, numbers)
+        from quivers.qiec.host_values import typed_host_value
+
+        return typed_host_value(registry, type_, value, f"${name}", numbers)
+
     def _numbers(self, x: torch.Tensor) -> NumberDomain:
         """The numbers of a run.
 
@@ -993,7 +1038,9 @@ class CheckedProgram(MonadicProgram):
                 f"{', '.join(repr(name) for name in missing)}: {reasons}"
             )
         environment = {
-            parameter: machine_value(parameter.type, data[parameter.name], numbers)
+            parameter: self._argument(
+                registry, parameter.type, parameter.name, data[parameter.name], numbers
+            )
             for parameter in wrapper.parameters
         }
         active = _handler_stack()
