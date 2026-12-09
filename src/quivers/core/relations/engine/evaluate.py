@@ -784,6 +784,54 @@ class PlanEvaluator:
         torch.Tensor
             The sum of the weights of the accepting paths.
         """
+        alpha = self.state_totals(slots, semiring, arc_marks)
+        final = self._gather(slots, self.final_slots, self.final_slot, semiring)
+        if final_marks is not None:
+            final = semiring.times(final, semiring.lift(final_marks))
+        return semiring.sum(
+            semiring.times(alpha.index_select(0, self.final_state), final), 0
+        )
+
+    def final_weights(self, slots: torch.Tensor, semiring: Semiring) -> torch.Tensor:
+        """The final weight of every final plan state, in `final_state` order.
+
+        Parameters
+        ----------
+        slots : torch.Tensor
+            The weight of each slot in the semiring.
+        semiring : Semiring
+            The semiring.
+
+        Returns
+        -------
+        torch.Tensor
+            One weight per state of `final_state`.
+        """
+        return self._gather(slots, self.final_slots, self.final_slot, semiring)
+
+    def state_totals(
+        self,
+        slots: torch.Tensor,
+        semiring: Semiring,
+        arc_marks: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """The sum of the weights of the paths from the start to every state.
+
+        Parameters
+        ----------
+        slots : torch.Tensor
+            The weight of each slot in the semiring.
+        semiring : Semiring
+            The semiring.
+        arc_marks : torch.Tensor or None
+            Log factors on arcs, for derivatives.
+
+        Returns
+        -------
+        torch.Tensor
+            One forward weight per plan state; the start state's counts the
+            empty path.
+        """
         weights = self.arc_weights(slots, arc_marks, semiring)
         alpha = slots.new_full((self.size,), semiring.zero)
         levels = self.levels
@@ -829,12 +877,7 @@ class PlanEvaluator:
                 updated = torch.cat((updated, members.reshape(-1)))
                 values = torch.cat((values, closed.reshape(-1)))
             alpha = alpha.index_put((updated,), values)
-        final = self._gather(slots, self.final_slots, self.final_slot, semiring)
-        if final_marks is not None:
-            final = semiring.times(final, semiring.lift(final_marks))
-        return semiring.sum(
-            semiring.times(alpha.index_select(0, self.final_state), final), 0
-        )
+        return alpha
 
     @staticmethod
     def _gather(
