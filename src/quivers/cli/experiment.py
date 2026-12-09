@@ -84,12 +84,24 @@ def _plan(args: argparse.Namespace) -> ExperimentPlan:
     )
 
 
+def _experiment_of(run: PointRun) -> str:
+    """The name of the experiment a point's record belongs to."""
+    record = run.record
+    assert isinstance(record, dict)
+    return str(record["experiment"])
+
+
 def _report_point(run: PointRun, json_output: bool) -> None:
     if json_output:
         return
     state = "stored" if run.hit else "computed"
     label = f" [{run.point.label}]" if run.point.label else ""
     sys.stdout.write(f"point {run.point.hash}{label}: {state}\n")
+    for upstream in run.upstream:
+        read = "stored" if upstream.hit else "computed"
+        sys.stdout.write(
+            f"    reads {_experiment_of(upstream)} point {upstream.point.hash}: {read}\n"
+        )
     sys.stdout.write(f"    run {run.ref.record}\n")
     for line in render_result((run,)):
         sys.stdout.write(f"    {line}\n")
@@ -118,6 +130,20 @@ def _run(args: argparse.Namespace) -> int:
                             "stored": run.hit,
                             "record": run.record,
                             "run": asdict(run.ref),
+                            **(
+                                {
+                                    "upstream": [
+                                        {
+                                            "experiment": _experiment_of(item),
+                                            "hash": item.point.hash,
+                                            "stored": item.hit,
+                                        }
+                                        for item in run.upstream
+                                    ]
+                                }
+                                if run.upstream
+                                else {}
+                            ),
                         }
                         for run in runs
                     ],

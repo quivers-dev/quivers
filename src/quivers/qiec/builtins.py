@@ -1647,6 +1647,7 @@ def condition_handler(
     key: str = "condition",
     at_run: Callable[[object, object], object] | None = None,
     unscored: Collection[object] = (),
+    forwarded: Mapping[object, object] | None = None,
 ) -> RuntimeHandler:
     """Supply likelihood observations and emit their densities as Score.
 
@@ -1683,6 +1684,12 @@ def condition_handler(
     unscored
         Sites whose observations are supplied without evaluating their
         density: each sends a zero to Score, so the site is still observed.
+    forwarded
+        Values a handler outside this one answers, keyed as
+        ``observations`` are and read when a request arrives: a site with
+        no observation here but a value there is forwarded outward even
+        when ``missing`` rejects, since it is not missing. ``None`` gives
+        none.
 
     Returns
     -------
@@ -1690,6 +1697,7 @@ def condition_handler(
         The attachment, ready to bind into a runtime environment.
     """
     silent = frozenset(unscored)
+    outer: Mapping[object, object] = {} if forwarded is None else forwarded
     definition = _handler_def(
         "Random.condition",
         RANDOM,
@@ -1752,7 +1760,10 @@ def condition_handler(
             occurrences[site] = occurrence + 1
             key = _occurrence_key(site, occurrence, observations, "observation")
             if key is None:
-                if missing is MissingValuePolicy.ERROR:
+                given_outside = (
+                    _occurrence_key(site, occurrence, outer, "observation") is not None
+                )
+                if missing is MissingValuePolicy.ERROR and not given_outside:
                     raise MissingSiteValue(
                         site if occurrence == 0 else f"{site}@{occurrence}"
                     )

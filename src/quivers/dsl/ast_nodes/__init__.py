@@ -164,6 +164,7 @@ from quivers.dsl.ast_nodes.program_steps import (
     ProgramStep,
     ReturnStep,
     SampleStep,
+    ReportStep,
     ScoreStep,
     VectorisedObserveStep,
     atom_to_draw_arg,
@@ -343,6 +344,7 @@ from quivers.dsl.ast_nodes.experiments import (
     ExperimentLink,
     ExperimentReference,
     ExperimentSweep,
+    ExperimentUpstream,
     ExperimentValue,
 )
 from quivers.dsl.ast_nodes.testing import (
@@ -601,6 +603,7 @@ __all__ = [
     "LetFactorBinder",
     "LetFactorCase",
     "LetStep",
+    "ReportStep",
     "ScoreStep",
     "LexiconCategory",
     "LexiconCategoryFixed",
@@ -809,6 +812,7 @@ __all__ += [
     "ExperimentLink",
     "ExperimentReference",
     "ExperimentSweep",
+    "ExperimentUpstream",
     "ExperimentValue",
 ]
 __all__ += [

@@ -306,6 +306,18 @@ class LetStep(ProgramStep):
     kind: Literal["let_step"] = "let_step"
 
 
+class ReportStep(LetStep):
+    """``report name = value``: a deterministic step whose value is reported.
+
+    It binds ``name`` exactly as `LetStep` does, so every pass that reads
+    a let reads it, and a fit of the program additionally evaluates the
+    value at each retained posterior draw and summarizes it as it
+    summarizes a site.
+    """
+
+    kind: Literal["report_step"] = "report_step"
+
+
 class CallStep(ProgramStep):
     """``let name <- computation(args) [bindings]`` binding step.
 
@@ -590,6 +602,7 @@ __all__ = [
     "ProgramStep",
     "ReturnStep",
     "SampleStep",
+    "ReportStep",
     "ScoreStep",
     "VectorisedObserveStep",
     "atom_to_draw_arg",

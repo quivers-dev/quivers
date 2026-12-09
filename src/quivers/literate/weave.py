@@ -31,7 +31,7 @@ from quivers.dsl.literate.tangle import is_literate_path, module_stem
 from quivers.dsl.modules import interpret, load_file_graph
 from quivers.experiments.data import read_pinned_bytes
 from quivers.experiments.errors import ExperimentError
-from quivers.experiments.plan import ExperimentPlan, plan_experiment
+from quivers.experiments.plan import ExperimentPlan, plan_experiment, read_files
 from quivers.experiments.runner import PointRun, run_experiment, stored_records
 from quivers.incremental.store import ArtifactStore, StoreError
 from quivers.literate.references import check_references, declared_names
@@ -175,7 +175,8 @@ class WeaveResult(dx.Model):
     woven : tuple[str, ...]
         The experiments woven, in document order.
     computed : int
-        How many runs were computed rather than read from the store.
+        How many runs were computed rather than read from the store,
+        counting the runs of the experiments they read.
     """
 
     text: str
@@ -234,7 +235,7 @@ def weave_document(
                 )
         else:
             runs = run_experiment(plan, store=store, rerun=rerun)
-        computed += sum(1 for run in runs if not run.hit)
+        computed += len({item.key for run in runs for item in run.computed()})
         bodies[directive.line] = woven_body(_fields(plan), render_result(runs))
         woven.append(directive.experiment)
     return WeaveResult(
@@ -335,7 +336,7 @@ def check_document(
         elif verify_content:
             code: ProblemCode = "evidence-corrupt"
             try:
-                for item in plan.data:
+                for item in read_files(plan):
                     read_pinned_bytes(
                         Path(item.path),
                         item.pin,

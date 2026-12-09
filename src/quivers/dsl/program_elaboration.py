@@ -88,6 +88,7 @@ from quivers.dsl.ast_nodes import (
     OptionValue,
     ProgramDecl,
     ProgramStep,
+    ReportStep,
     ReturnStep,
     QiecAnnotatedValue,
     QiecTypeApplication,
@@ -195,6 +196,8 @@ from quivers.qiec.terms import (
     Perform,
     PlateAxis,
     PlateShape,
+    RecordFieldValue,
+    RecordValue,
     Reduction,
     Return,
     SegmentSum,
@@ -218,10 +221,13 @@ from quivers.qiec.types import (
     IndexTerm,
     IndexVariable,
     IndexSum,
+    RecordType,
+    RowField,
     ShapeIndex,
     StaticArgument,
     TypeApplication,
     TypeExpr,
+    TypeRow,
     TypeVariable,
     product_type,
     render_static,
@@ -3218,12 +3224,48 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self._unify_result_extents(declaration, scope, state)
         result, result_type = self._program_return(declaration, scope, state)
         body = self._fold_steps(scope, Return(value=result))
+        reported = self._program_reports(declaration, scope, state)
+        report_type: TypeExpr | None = None
+        report_body: Computation | None = None
+        if reported:
+            record_type = RecordType(
+                row=TypeRow(
+                    fields=tuple(
+                        RowField(label=label, type=local.type)
+                        for label, local in reported
+                    )
+                )
+            )
+            report_type = product_type(result_type, record_type)
+            report_body = self._fold_steps(
+                scope,
+                Return(
+                    value=TupleValue(
+                        items=(
+                            result,
+                            RecordValue(
+                                fields=tuple(
+                                    RecordFieldValue(
+                                        label=label, value=Var(local=local)
+                                    )
+                                    for label, local in reported
+                                ),
+                                result_type=record_type,
+                            ),
+                        ),
+                        result_type=report_type,
+                    )
+                ),
+            )
         if state.extent_solution:
             # Steps elaborated before an extent was fixed read it open;
             # the body, its sites, and the telescope take the fixed one.
             substitution = self._extent_substitution(state)
             body = substitute_computation(body, substitution)
             result_type = substitute_type(result_type, substitution)
+            if report_body is not None and report_type is not None:
+                report_body = substitute_computation(report_body, substitution)
+                report_type = substitute_type(report_type, substitution)
             for name in state.extent_solution:
                 state.extents.pop(name, None)
             state.sites[:] = [
@@ -3343,7 +3385,111 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self._program_state = None
         for name in state.template_objects:
             del self._program_objects[name]
-        return (computation, *state.helpers)
+        if report_body is None or report_type is None:
+            return (computation, *state.helpers)
+        reports = self._report_computation(
+            declaration, parameters, telescope, row, report_body, report_type
+        )
+        return (computation, reports, *state.helpers)
+
+    def _report_computation(
+        self: _Elaborator,
+        declaration: ProgramDecl,
+        parameters: tuple[Local, ...],
+        telescope: tuple[TelescopeBinder, ...],
+        row: EffectRow,
+        body: Computation,
+        result_type: TypeExpr,
+    ) -> NamedComputation:
+        """The computation a fit runs at each draw to read a program's reports.
+
+        It is the program's body returning the pair of its result and the
+        record of its ``report`` values, named ``NAME.reports`` so no source
+        name can refer to it; an experiment runs it as the program, with the
+        same parameters, sites, and effects.
+
+        Parameters
+        ----------
+        declaration : ProgramDecl
+            The program.
+        parameters : tuple[Local, ...]
+            The program's parameters.
+        telescope : tuple[TelescopeBinder, ...]
+            The program's telescope.
+        row : EffectRow
+            The program's effect row.
+        body : Computation
+            The body returning the result and the record of reported values.
+        result_type : TypeExpr
+            The pair's type.
+
+        Returns
+        -------
+        NamedComputation
+            The checked computation.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the computation does not check.
+        """
+        name = f"{declaration.name}.reports"
+        identity = ComputationId.derive(self.source.module_name, "computation", name)
+        signature = ComputationSignature(
+            id=identity,
+            name=name,
+            telescope=telescope,
+            parameters=tuple(parameter.type for parameter in parameters),
+            result=result_type,
+            effects=row,
+        )
+        try:
+            self.registry.register_computation(signature)
+            infer_computation(body, self.registry, CheckContext(locals=parameters))
+        except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
+            self._fail_kernel(declaration, error, fallback="qiec-program")
+        self.computation_signatures[name] = signature
+        return NamedComputation(
+            id=identity,
+            name=name,
+            telescope=telescope,
+            parameters=parameters,
+            body=body,
+            type=ComputationType(effects=row, result=result_type),
+            origin=_origin_at(self, ("programs", declaration.name), "computation"),
+        )
+
+    def _program_reports(
+        self: _Elaborator, declaration: ProgramDecl, scope: _Scope, state: _ProgramState
+    ) -> tuple[tuple[str, Local], ...]:
+        """The values a program's ``report`` steps report, each with its name.
+
+        Parameters
+        ----------
+        declaration : ProgramDecl
+            The program.
+        scope : _Scope
+            The body's scope, after its steps.
+        state : _ProgramState
+            The program's accumulating state.
+
+        Returns
+        -------
+        tuple[tuple[str, Local], ...]
+            Each reported name with the local holding its value, in step
+            order; empty when the program has no ``report`` step.
+        """
+        del state
+        # a report that rebinds a site, a parameter, or another report is
+        # refused when it is elaborated as the let it also is
+        reported: list[tuple[str, Local]] = []
+        for step in declaration.draws:
+            if not isinstance(step, ReportStep):
+                continue
+            local = scope.lookup(step.name)
+            assert local is not None
+            reported.append((step.name, local))
+        return tuple(reported)
 
     def _program_parameters(
         self: _Elaborator, declaration: ProgramDecl, scope: _Scope, state: _ProgramState

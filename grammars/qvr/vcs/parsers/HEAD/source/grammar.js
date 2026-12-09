@@ -1802,13 +1802,24 @@ module.exports = grammar({
     experiment_program: $ => seq('program', field('entry', $.identifier), $._newline),
 
     /* ``data responses <- "responses.json" @blake3:9f2c...`` reads a
-     * parameter's value from a file whose content hash is pinned. */
+     * parameter's value from a file whose content hash is pinned;
+     * ``data pairs <- experiment simulate [select=mean]`` binds the value
+     * of another experiment's run, or a projection of its fit. */
     experiment_data: $ => seq(
       'data',
       field('name', $.identifier),
       '<-',
-      field('path', $.string),
-      optional(field('pin', $.content_pin)),
+      choice(
+        seq(
+          field('path', $.string),
+          optional(field('pin', $.content_pin)),
+        ),
+        seq(
+          'experiment',
+          field('experiment', $.identifier),
+          optional(field('options', $.option_block)),
+        ),
+      ),
       $._newline,
     ),
 
@@ -3556,7 +3567,7 @@ module.exports = grammar({
       optional(field('options', $.option_block)),
       $._newline,
       $._indent,
-      repeat(choice(field('steps', $._program_step), $._newline)),
+      repeat(choice(field('steps', choice($._program_step, $.report_step)), $._newline)),
       $.return_step,
       $._dedent,
     ),
@@ -3677,6 +3688,17 @@ module.exports = grammar({
     // from a chart goal weight or any other tensor expression).
     score_step: $ => seq(
       'score',
+      field('name', $.identifier),
+      '=',
+      field('value', $._let_arith),
+      $._newline,
+    ),
+
+    // Report step: ``report NAME = EXPR``, written only at the top level of
+    // a program body. It binds NAME as a ``let`` step does, and a fit of the
+    // program evaluates and summarizes the value at each retained draw.
+    report_step: $ => seq(
+      'report',
       field('name', $.identifier),
       '=',
       field('value', $._let_arith),

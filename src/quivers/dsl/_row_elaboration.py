@@ -114,11 +114,16 @@ from quivers.qiec.terms import (
 )
 from quivers.qiec.types import (
     UNIT,
+    AxisExtent,
     FunctionType,
+    IndexConstructor,
     IndexLiteral,
     EffectVariable,
+    IndexSum,
+    IndexTerm,
     IndexVariable,
     RecordType,
+    ShapeIndex,
     RowField,
     StaticArgument,
     TypeApplication,
@@ -359,11 +364,12 @@ def match_static(
         ):
             return False
         for left, right in zip(pattern.arguments, actual.arguments, strict=True):
-            if isinstance(left, IndexVariable) and left.identity is None:
-                if left.name in binders:
-                    if solved.setdefault(left.name, right) != right:
-                        return False
-                    continue
+            if isinstance(left, IndexVariable | ShapeIndex):
+                if not isinstance(right, _INDEX_TERMS) or not _match_index(
+                    left, right, binders, solved
+                ):
+                    return False
+                continue
             if isinstance(
                 left,
                 TypeVariable
@@ -385,6 +391,65 @@ def match_static(
             if left != right:
                 return False
         return True
+    return pattern == actual
+
+
+_INDEX_TERMS = (
+    IndexVariable,
+    IndexLiteral,
+    AxisExtent,
+    IndexConstructor,
+    IndexSum,
+    ShapeIndex,
+)
+"""The classes of an index term, for telling an index argument from a type."""
+
+
+def _match_index(
+    pattern: IndexTerm,
+    actual: IndexTerm,
+    binders: frozenset[str],
+    solved: dict[str, StaticArgument],
+) -> bool:
+    """Match a declared index against an actual one, solving binders.
+
+    A binder is solved to the index at its position, and a shape is
+    matched dimension by dimension, so the extent of a tensor's axis is
+    read off a tensor of that shape.
+
+    Parameters
+    ----------
+    pattern : IndexTerm
+        The declared index, over the binders.
+    actual : IndexTerm
+        The index it is matched against.
+    binders : frozenset[str]
+        The names of the binders being solved.
+    solved : dict[str, StaticArgument]
+        Solutions found so far, extended in place.
+
+    Returns
+    -------
+    bool
+        Whether the indices match under one consistent solution.
+    """
+    if (
+        isinstance(pattern, IndexVariable)
+        and pattern.identity is None
+        and pattern.name in binders
+    ):
+        return solved.setdefault(pattern.name, actual) == actual
+    if isinstance(pattern, ShapeIndex):
+        return (
+            isinstance(actual, ShapeIndex)
+            and len(pattern.dimensions) == len(actual.dimensions)
+            and all(
+                _match_index(left, right, binders, solved)
+                for left, right in zip(
+                    pattern.dimensions, actual.dimensions, strict=True
+                )
+            )
+        )
     return pattern == actual
 
 
