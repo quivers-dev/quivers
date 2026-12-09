@@ -552,7 +552,7 @@ class PlanEvaluator:
         else:
             # a recipe plan: each arc and final weight is a product of
             # sources over leaf occurrences, read as global slots
-            self.arc_slots = torch.as_tensor(
+            arc_slots = torch.as_tensor(
                 _source_slots(
                     plan.arc_source_offsets,
                     plan.arc_source_kinds,
@@ -572,9 +572,10 @@ class PlanEvaluator:
                 tables,
                 slot_count,
             )
-            self.final_slots = torch.as_tensor(finals[final].copy())
-            self.arc_slot = self.arc_slots[:, 0]
-            self.final_slot = self.final_slots[:, 0]
+            final_slots = torch.as_tensor(finals[final].copy())
+            self.arc_slots, self.final_slots = arc_slots, final_slots
+            self.arc_slot = arc_slots[:, 0]
+            self.final_slot = final_slots[:, 0]
             self.arc_origin = np.full(len(targets), -1, dtype=np.int64)
         self.slot_count = slot_count
         self.start = machine.start
