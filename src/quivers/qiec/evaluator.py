@@ -4530,6 +4530,25 @@ class Evaluator:
                         value=_stacked([], current.result_type, self.numbers)
                     )
                     continue
+                from quivers.qiec._traversal_batching import batched_traversal
+
+                batched = batched_traversal(
+                    current,
+                    extent,
+                    self._computations,
+                    _instantiate_computation,
+                    self._handler_for,
+                    self._value,
+                    lambda term, scope: self._run(
+                        term, Scope(scope.items()), [], resumption_path
+                    ),
+                    env,
+                    lambda position: self.numbers.number("integer", position),
+                )
+                if batched is not None:
+                    # a traversal of relation queries is one engine request
+                    current = _Returned(value=batched)
+                    continue
                 stack.append(
                     _TraverseFrame(
                         traversal=current, extent=extent, results=(), environment=env

@@ -99,6 +99,15 @@ define four() : Real !{} =
 expect four() == 3/4 within 1e-12
 ```
 
+#### Traversals of relation queries
+
+A data-sized `traverse` whose call is one [relation query](relation-declarations.qvr.md)
+(`R.weight`, `R.log_prob`, `R.entropy`, `R.expected_counts`, `R.expected_arc_counts`), with weights
+and limits that do not depend on the item, is evaluated as one batched request to the relation
+engine: one engine call and one node of the gradient graph for all the items, instead of one per
+item. Its answers are the loop's; a traversal whose items carry their own weights, or of another
+query, runs as a loop.
+
 #### Order of effects
 
 The reference machine runs a traversal's call at index `0`, then `1`, and so on, completing each
