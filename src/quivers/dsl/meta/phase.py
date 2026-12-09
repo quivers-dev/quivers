@@ -22,6 +22,7 @@ refused with the code ``qiec-phase``.
 
 from __future__ import annotations
 
+import json
 import re
 from collections import OrderedDict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -442,6 +443,9 @@ class _MetaPhase:
         self._check_names()
         self._check_phase()
         phase_one = self._phase_one_data()
+        cached = self._cached_derivations(phase_one)
+        if cached is not None:
+            return self._splice_generated(cached, ())
         wrappers: list[QiecComputationDecl] = []
         assertion_wrappers = [self._assertion_wrapper(item) for item in self.assertions]
         splice_wrappers = [self._splice_wrapper(item) for item in self.splices]
@@ -459,7 +463,6 @@ class _MetaPhase:
             self._assert(checked, universe, item, wrapper)
             for item, wrapper in zip(self.assertions, assertion_wrappers, strict=True)
         )
-        generated: list[GeneratedDeclaration] = []
         placed: dict[int, list[GeneratedDeclaration]] = {}
         splice_positions = [
             position
@@ -478,9 +481,45 @@ class _MetaPhase:
                     if not isinstance(item.statement, TestDecl):
                         spliced.setdefault(item.name, item.statement)
             families = self._requested_families(tuple(spliced.values()))
+            persistence = _LIBRARY_STORE.get() if not self.splices else None
             for request, wrapper in zip(self.requests, deriving_wrappers, strict=True):
                 produced = self._derive(checked, universe, request, wrapper, families)
                 placed.setdefault(request.anchor, []).extend(produced)
+                if persistence is not None:
+                    store, engine = persistence
+                    store.put(
+                        DERIVATION_NAMESPACE,
+                        self._derivation_key(request, families, phase_one, engine),
+                        _encode_derivation(request, produced),
+                        label=f"deriving {request.item.name} at line {request.line}",
+                    )
+        return self._splice_generated(placed, outcomes)
+
+    def _splice_generated(
+        self,
+        placed: Mapping[int, Sequence[GeneratedDeclaration]],
+        outcomes: tuple[StaticAssertion, ...],
+    ) -> MetaExpansion:
+        """Place generated declarations after the statements that asked.
+
+        Parameters
+        ----------
+        placed : Mapping[int, Sequence[GeneratedDeclaration]]
+            The declarations generated for each statement position.
+        outcomes : tuple[StaticAssertion, ...]
+            The static assertions' outcomes.
+
+        Returns
+        -------
+        MetaExpansion
+            The run-time module with the generated declarations spliced.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If two generators produce different declarations of one name.
+        """
+        generated: list[GeneratedDeclaration] = []
         statements: list[Statement] = []
         tests: list[TestDecl] = list(self.source.tests)
         seen: dict[str, GeneratedDeclaration] = {}
@@ -1602,6 +1641,130 @@ class _MetaPhase:
             code="qiec-deriving",
         )
 
+    def _derivation_key(
+        self,
+        request: _DerivingRequest,
+        families: _Families,
+        phase_one: tuple[Statement, ...],
+        engine: str,
+    ) -> str:
+        """The store key of one derivation: everything its handler reads.
+
+        A deriving handler runs on the description of its family (the
+        family's source declaration, the record declarations, and the
+        field types written), its static arguments, and the instance
+        names; its code is the meta-phase library (by digest), the
+        module's meta declarations, and its phase-one data. Source
+        positions are left out, so a module whose lines move (an imported
+        module, numbered after its importer) finds its derivations again.
+
+        Parameters
+        ----------
+        request : _DerivingRequest
+            The request.
+        families : _Families
+            Every family of the run-time declarations.
+        phase_one : tuple[Statement, ...]
+            The module's phase-one data.
+        engine : str
+            The engine identity.
+
+        Returns
+        -------
+        str
+            The digest, of kind ``meta-derivation``.
+        """
+        target = self._target_family(request, families)
+        declaring = [
+            canonical_syntax(statement)
+            for statement in self.runtime
+            if isinstance(statement, QiecFamilyDecl | DeductionDecl)
+            and (
+                statement.name == target
+                or (
+                    isinstance(statement, DeductionDecl)
+                    and statement.name == request.deduction
+                )
+            )
+        ]
+        handler = self.meta_computations.get(request.item.name)
+        position = (
+            list(self.meta_positions[request.item.name])
+            if request.item.name in self.meta_positions
+            else None
+        )
+        return tagged_digest(
+            "meta-derivation",
+            {
+                "engine": engine,
+                "library": self.library.digest,
+                "meta": sorted(
+                    canonical_syntax(item) for item in self.meta_declarations
+                ),
+                "phase_one": sorted(canonical_syntax(item) for item in phase_one),
+                "class": canonical_syntax(request.item),
+                "handler": None if handler is None else canonical_syntax(handler),
+                "handler_position": position,
+                "target": target,
+                "shown": request.shown,
+                "declaration": declaring,
+                "constructors": sorted(
+                    [name, [canonical_syntax(item) for item in arguments]]
+                    for name, arguments in self._written_fields(target).items()
+                ),
+                "records": sorted(
+                    canonical_syntax(statement)
+                    for statement in self.runtime
+                    if isinstance(statement, QiecRecordDecl)
+                ),
+                "instances": sorted(self._instances(families)),
+            },
+        )
+
+    def _cached_derivations(
+        self, phase_one: tuple[Statement, ...]
+    ) -> dict[int, list[GeneratedDeclaration]] | None:
+        """Every derivation of the module, when the store has them all.
+
+        Only a module whose meta phase is deriving alone is served from
+        the store: an assertion or a splice is evaluated each time.
+
+        Parameters
+        ----------
+        phase_one : tuple[Statement, ...]
+            The module's phase-one data.
+
+        Returns
+        -------
+        dict[int, list[GeneratedDeclaration]] or None
+            The declarations generated for each anchor, their positions
+            moved to this module's request sites, or ``None`` when there is
+            no store, the module evaluates anything other than derivations,
+            or any derivation is missing or does not read.
+        """
+        persistence = _LIBRARY_STORE.get()
+        if persistence is None or not self.requests or self.assertions or self.splices:
+            return None
+        store, engine = persistence
+        families = self._requested_families(())
+        placed: dict[int, list[GeneratedDeclaration]] = {}
+        for request in self.requests:
+            key = self._derivation_key(request, families, phase_one, engine)
+            try:
+                payload = store.get(DERIVATION_NAMESPACE, key)
+                produced = (
+                    None if payload is None else _decode_derivation(payload, request)
+                )
+            except RuntimeError, ValueError, TypeError, KeyError, dx.ValidationError:
+                # a corrupt or unreadable entry (the store raises its
+                # StoreError, a RuntimeError) is dropped, never trusted
+                store.remove(DERIVATION_NAMESPACE, key)
+                produced = None
+            if produced is None:
+                return None
+            placed.setdefault(request.anchor, []).extend(produced)
+        return placed
+
     def _target_family(self, request: _DerivingRequest, families: _Families) -> str:
         """The name of the family a request derives for.
 
@@ -1672,7 +1835,15 @@ class _MetaPhase:
             for statement in self.runtime
             if isinstance(statement, QiecComputationDecl)
         }
-        return frozenset(derived | defined | families.computations)
+        # an instance is a member of a family (`instance_name` in the
+        # prelude spells it `F.method`), so a computation that is no
+        # family's member is never one; leaving the rest out keeps a
+        # derivation's inputs independent of unrelated computations
+        return frozenset(
+            name
+            for name in derived | defined | families.computations
+            if name.rpartition(".")[0] in families.families
+        )
 
     def _closure(self, roots: Iterable[str]) -> tuple[str, ...]:
         """The source of every meta computation the roots reach.
@@ -1972,6 +2143,104 @@ meta module.
 LIBRARY_NAMESPACE = "meta-library"
 """The store namespace of checked meta-phase libraries."""
 
+DERIVATION_NAMESPACE = "meta-derivation"
+"""The store namespace of derived declarations, one entry per request."""
+
+
+def _shift_lines(value: object, delta: int) -> object:
+    """A JSON value with every positive ``line`` moved by ``delta``."""
+    if isinstance(value, dict):
+        return {
+            key: (
+                item + delta
+                if key == "line" and isinstance(item, int) and item > 0
+                else _shift_lines(item, delta)
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_shift_lines(item, delta) for item in value]
+    return value
+
+
+def _encode_derivation(
+    request: _DerivingRequest, produced: Sequence[GeneratedDeclaration]
+) -> bytes:
+    """The stored form of one derivation's declarations.
+
+    Parameters
+    ----------
+    request : _DerivingRequest
+        The request, whose site the stored positions are relative to.
+    produced : Sequence[GeneratedDeclaration]
+        Its declarations.
+
+    Returns
+    -------
+    bytes
+        JSON text: the site and each declaration with its provenance.
+    """
+    return json.dumps(
+        {
+            "site": [request.line, request.col],
+            "generated": [
+                {
+                    "name": item.name,
+                    "test": isinstance(item.statement, TestDecl),
+                    "statement": json.loads(item.statement.model_dump_json()),
+                    "provenance": json.loads(item.provenance.model_dump_json()),
+                }
+                for item in produced
+            ],
+        },
+        sort_keys=True,
+    ).encode("utf-8")
+
+
+def _decode_derivation(
+    payload: bytes, request: _DerivingRequest
+) -> list[GeneratedDeclaration]:
+    """Read a stored derivation at a request's site.
+
+    Parameters
+    ----------
+    payload : bytes
+        The stored JSON text.
+    request : _DerivingRequest
+        The request it is read for; positions move from the stored site to
+        this one.
+
+    Returns
+    -------
+    list[GeneratedDeclaration]
+        The declarations.
+    """
+    data = json.loads(payload)
+    line, col = data["site"]
+    if col != request.col:
+        raise ValueError("a stored derivation was requested at another column")
+    delta = request.line - line
+    produced: list[GeneratedDeclaration] = []
+    for item in data["generated"]:
+        statement_data = _shift_lines(item["statement"], delta)
+        text = json.dumps(statement_data)
+        statement = (
+            TestDecl.model_validate_json(text)
+            if item["test"]
+            else Statement.model_validate_json(text)
+        )
+        provenance = MetaProvenance.model_validate_json(json.dumps(item["provenance"]))
+        produced.append(
+            GeneratedDeclaration(
+                name=item["name"],
+                statement=statement,
+                provenance=provenance.with_(
+                    site_line=request.line, site_col=request.col
+                ),
+            )
+        )
+    return produced
+
 
 class LibraryStore(Protocol):
     """A content-addressed store the checked library can persist in.
@@ -1998,6 +2267,23 @@ class LibraryStore(Protocol):
         -------
         bytes | None
             The payload.
+        """
+        ...
+
+    def remove(self, namespace: str, key: str) -> bool:
+        """Remove an entry.
+
+        Parameters
+        ----------
+        namespace : str
+            The namespace.
+        key : str
+            The key.
+
+        Returns
+        -------
+        bool
+            Whether there was an entry.
         """
         ...
 

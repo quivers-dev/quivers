@@ -1,0 +1,62 @@
+"""The project cache every command that checks modules works inside.
+
+A command run on a file of a project (a directory with ``qvr.toml``,
+``.qvr``, or ``.git``, or any file when ``$QVR_CACHE_DIR`` is set) keeps the
+checked meta-phase library and every derived declaration in the project's
+artifact store ([`ArtifactStore`][quivers.incremental.store.ArtifactStore]),
+keyed by their sources and the engine identity
+([`engine_identity`][quivers.incremental.engine.engine_identity]), so a later
+command reuses them. A module that imports ``std.data`` derives its
+instances once per project and engine instead of once per process.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from quivers.dsl.meta import persisting_meta_library
+from quivers.incremental.engine import engine_identity
+from quivers.incremental.store import ArtifactStore, StoreError
+
+
+def _paths(args: argparse.Namespace) -> Iterator[Path]:
+    """The existing files and directories among a command's arguments."""
+    for value in vars(args).values():
+        items = value if isinstance(value, list | tuple) else (value,)
+        for item in items:
+            if isinstance(item, str | Path):
+                candidate = Path(str(item).partition(":")[0] or str(item))
+                if candidate.exists():
+                    yield candidate
+
+
+@contextmanager
+def project_cache(args: argparse.Namespace) -> Iterator[ArtifactStore | None]:
+    """Persist checked meta-phase artifacts in the project of the arguments.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The parsed command line; its first existing path selects the
+        project, the working directory otherwise.
+
+    Yields
+    ------
+    ArtifactStore or None
+        The store, or ``None`` when no project root is found and no cache
+        directory is set, in which case nothing persists.
+    """
+    start = next(_paths(args), None)
+    try:
+        store = ArtifactStore.for_project(start)
+    except StoreError:
+        yield None
+        return
+    with persisting_meta_library(store, engine=engine_identity()):
+        yield store
+
+
+__all__ = ["project_cache"]

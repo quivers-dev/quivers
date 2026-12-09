@@ -496,6 +496,10 @@ class ArtifactStore:
             label=label,
         )
         self.root.mkdir(parents=True, exist_ok=True)
+        ignore = self.root / ".gitignore"
+        if not ignore.exists():
+            # a cache inside a repository is never committed
+            ignore.write_text("*\n", encoding="utf-8")
         with exclusive_file_lock(self.root / "entries.lock"):
             with atomic_output(payload_path) as staging:
                 staging.write_bytes(payload)
