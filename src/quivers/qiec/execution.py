@@ -2011,17 +2011,29 @@ def run_named(
 
     from quivers.qiec.host_values import HostValueError, typed_host_value
 
+    # the arguments are read against the module's declarations before the
+    # module is validated (below, where a failure is `qiec-run-module`), so
+    # an argument's refusal still comes first
     try:
-        registry = _registry_of(module)
-        arguments = tuple(
-            typed_host_value(
-                registry,
-                parameter.type,
-                value,
-                f"${parameter.name}",
-                attachments.numbers,
+        declarations = _REGISTRIES.get(module) or declaration_registry(module)
+    except Exception:
+        declarations = None
+    try:
+        arguments = (
+            tuple(
+                typed_host_value(
+                    declarations,
+                    parameter.type,
+                    value,
+                    f"${parameter.name}",
+                    attachments.numbers,
+                )
+                for parameter, value in zip(
+                    specialized_parameters, arguments, strict=True
+                )
             )
-            for parameter, value in zip(specialized_parameters, arguments, strict=True)
+            if declarations is not None
+            else arguments
         )
     except HostValueError as error:
         _fail(
