@@ -24,7 +24,7 @@ import torch
 from quivers.core.algebras import DivergentClosureError, MARKOV
 from quivers.core.objects import FinSet, StringSet
 from quivers.core.relations import Arc, Boundary, RelationTopology
-from quivers.core.relations.engine.options import EngineOptions
+from quivers.core.relations.engine.options import current_options
 from quivers.core.relations.engine.queries import RecipeQuery
 from quivers.qiec._text_relation import recipe_leaves, weight_fields
 from quivers.qiec.contracts import ParameterId
@@ -304,7 +304,7 @@ def _lazy_query(spec, fields, observed) -> RecipeQuery:
         1 << 20,
         1 << 24,
         None,
-        EngineOptions(),
+        current_options(),
     )
 
 

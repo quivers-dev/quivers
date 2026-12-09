@@ -236,5 +236,215 @@ class ArcWeightBackend:
             examined_arcs=examined,
         )
 
+    def compile_recipe(
+        self,
+        leaves: tuple[MachineArrays, ...],
+        recipe: Recipe,
+        observation: Observation,
+        limits: Limits,
+        options: CompileOptions = CompileOptions(),
+    ) -> StructuralPlan:
+        """Compile the trimmed observation plan of a recipe with `arcweight.compile_plan`.
+
+        The recipe is translated node by node. ArcWeight orders a join's
+        tapes as the left operand's then the right operand's, and reverses
+        the tapes of an inversion and keeps the tape of a conditioning, so
+        each of those nodes is followed by a projection to Quivers' tape
+        order (inputs first). The acceptors of the observation weigh one and
+        are removed from the provenance, so the plan's leaves are the leaf
+        occurrences of the recipe, as `compile_recipe` of the reference
+        returns them.
+
+        Parameters
+        ----------
+        leaves : tuple of MachineArrays
+            The leaf machines.
+        recipe : Recipe
+            The relation over the leaves; no auto-intersection.
+        observation : Observation
+            One word or None per result tape.
+        limits : Limits
+            The state and work budgets.
+        options : CompileOptions
+            The composition filter.
+
+        Returns
+        -------
+        StructuralPlan
+            The plan, with ``metadata["occurrences"]``.
+
+        Raises
+        ------
+        RelationLimitError
+            If a budget is exceeded.
+        """
+        from quivers.core.relations.engine.lazy import _join_layout, recipe_shape
+
+        aw = self.aw
+        inputs = [_machine(aw, leaf) for leaf in leaves]
+        R = aw.Recipe
+
+        def translate(node: Recipe) -> object:
+            if isinstance(node, Leaf):
+                return R.leaf(node.index)
+            operands = [translate(operand) for operand in node.operands]
+            shapes = [recipe_shape(operand, leaves) for operand in node.operands]
+            first = shapes[0]
+            match node.name:
+                case "compose":
+                    return R.compose(operands)
+                case "union":
+                    return R.union(operands)
+                case "concatenate":
+                    return R.concat(operands)
+                case "closure":
+                    return R.closure(operands[0])
+                case "trim":
+                    return R.trim(operands[0])
+                case "project":
+                    return R.project(operands[0], list(node.tapes))
+                case "invert":
+                    order = [*range(first.inputs, first.tapes), *range(first.inputs)]
+                    return R.project(operands[0], order)
+                case "condition":
+                    (tape,) = node.tapes
+                    assert node.word is not None
+                    kept = [t for t in range(first.tapes) if t != tape]
+                    conditioned = R.condition(
+                        operands[0], tape, [symbol + 1 for symbol in node.word]
+                    )
+                    return R.project(conditioned, kept)
+                case "join" | "intersect":
+                    l_tape, r_tape = node.tapes if node.name == "join" else (0, 0)
+                    keep = node.keep_shared or node.name == "intersect"
+                    joined = R.join(operands[0], operands[1], l_tape, r_tape, keep)
+                    # arcweight's order: left tapes (the shared one when kept),
+                    # then the right's without its shared tape
+                    arcweight_order = [
+                        (0, t) for t in range(first.tapes) if keep or t != l_tape
+                    ] + [(1, t) for t in range(shapes[1].tapes) if t != r_tape]
+                    wanted = _join_layout(first, shapes[1], l_tape, r_tape, keep)
+                    return R.project(
+                        joined, [arcweight_order.index(item) for item in wanted]
+                    )
+                case _:
+                    raise NotImplementedError(
+                        f"the ArcWeight recipe compiler does not take {node.name!r}"
+                    )
+
+        words = [
+            None if word is None else [symbol + 1 for symbol in word]
+            for word in observation
+        ]
+        try:
+            plan = aw.compile_plan(
+                inputs,
+                translate(recipe),
+                observation=words,
+                max_states=limits.max_states,
+                max_work=limits.max_work,
+                filter=options.filter if options.filter != "none" else "sequence",
+            )
+        except aw.WorkBudgetExceededError as error:
+            raise RelationLimitError("fixed-word path plan exceeds max_work") from error
+        except aw.BudgetExceededError as error:
+            raise RelationLimitError(
+                "fixed-word path plan exceeds max_states"
+            ) from error
+        arrays = plan.machine.to_arrays()
+        leaf_inputs = np.asarray(plan.leaf_inputs, dtype=np.int64)
+        machine_leaves = np.flatnonzero(leaf_inputs < len(leaves))
+        prov = plan.provenance
+        total = int(prov.num_leaves)
+        arc_csr = _keep_leaves(
+            np.asarray(prov.arc_source_offsets, dtype=np.int64),
+            np.asarray(prov.arc_source_kinds, dtype=np.int64),
+            np.asarray(prov.arc_source_indices, dtype=np.int64),
+            total,
+            machine_leaves,
+        )
+        final_csr = _keep_leaves(
+            np.asarray(prov.final_offsets, dtype=np.int64),
+            np.ones(len(np.asarray(prov.final_states)), dtype=np.int64),
+            np.asarray(prov.final_states, dtype=np.int64),
+            total,
+            machine_leaves,
+        )
+        count = len(np.asarray(arrays.arc_offsets)) - 1
+        if count == 0:
+            # no accepting path: one state, no arcs, not final
+            empty = np.zeros(0, dtype=np.int64)
+            return StructuralPlan(
+                machine=MachineArrays(
+                    num_tapes=int(plan.machine.num_tapes),
+                    start=0,
+                    arc_offsets=np.zeros(2, dtype=np.int64),
+                    arc_targets=empty,
+                    arc_labels=np.zeros((int(plan.machine.num_tapes), 0), np.int64),
+                    arc_weights=np.zeros(0),
+                    final_weights=np.zeros(1),
+                ),
+                num_leaves=len(machine_leaves),
+                num_nodes=0,
+                state_leaves=np.full((1, len(machine_leaves)), -1, dtype=np.int64),
+                state_filters=np.zeros((1, 0), dtype=np.int64),
+                arc_source_offsets=np.zeros(1, dtype=np.int64),
+                arc_source_kinds=np.zeros(0, dtype=np.uint8),
+                arc_source_indices=empty,
+                final_offsets=np.zeros(len(machine_leaves) + 1, dtype=np.int64),
+                final_states=empty,
+                components=np.zeros(1, dtype=np.int64),
+                component_cyclic=np.zeros(1, dtype=bool),
+                visited_states=int(plan.stats.visited_states),
+                examined_arcs=int(plan.stats.examined_arcs),
+                metadata={"occurrences": tuple(leaf_inputs[machine_leaves].tolist())},
+            )
+        machine = MachineArrays(
+            num_tapes=int(plan.machine.num_tapes),
+            start=int(arrays.start),
+            arc_offsets=np.asarray(arrays.arc_offsets, dtype=np.int64),
+            arc_targets=np.asarray(arrays.arc_targets, dtype=np.int64),
+            arc_labels=np.asarray(arrays.arc_labels, dtype=np.int64),
+            arc_weights=np.ones(len(np.asarray(arrays.arc_targets))),
+            final_weights=(np.asarray(arrays.final_weights) != 0).astype(np.float64),
+        )
+        state_leaves = np.asarray(prov.state_leaves, dtype=np.int64).reshape(
+            count, total
+        )[:, machine_leaves]
+        return StructuralPlan(
+            machine=machine,
+            num_leaves=len(machine_leaves),
+            num_nodes=0,
+            state_leaves=state_leaves,
+            state_filters=np.zeros((count, 0), dtype=np.int64),
+            arc_source_offsets=arc_csr[0],
+            arc_source_kinds=arc_csr[1].astype(np.uint8),
+            arc_source_indices=arc_csr[2],
+            final_offsets=final_csr[0],
+            final_states=final_csr[2],
+            components=np.asarray(plan.components, dtype=np.int64),
+            component_cyclic=np.asarray(plan.component_cyclic, dtype=bool),
+            visited_states=int(plan.stats.visited_states),
+            examined_arcs=int(plan.stats.examined_arcs),
+            metadata={"occurrences": tuple(leaf_inputs[machine_leaves].tolist())},
+        )
+
+
+def _keep_leaves(
+    offsets: np.ndarray,
+    kinds: np.ndarray,
+    indices: np.ndarray,
+    leaves: int,
+    kept: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Restrict a ``(row, leaf)`` CSR to some leaves, renumbered in order."""
+    rows = (len(offsets) - 1) // leaves
+    counts = np.diff(offsets).reshape(rows, leaves)
+    owner = np.repeat(np.arange(rows * leaves), np.diff(offsets)) % leaves
+    mask = np.isin(owner, kept)
+    new_counts = counts[:, kept].reshape(-1)
+    new_offsets = np.concatenate(([0], np.cumsum(new_counts))).astype(np.int64)
+    return new_offsets, kinds[mask], indices[mask]
+
 
 __all__ = ["ArcWeightBackend", "arcweight_module"]

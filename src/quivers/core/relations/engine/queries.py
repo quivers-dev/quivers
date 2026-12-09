@@ -311,13 +311,28 @@ class RecipeQuery(ObservationQuery):
     @cached_property
     def evaluator(self) -> PlanEvaluator:
         """The compiled plan of the observation."""
-        plan = compile_recipe(
-            self.leaves,
-            self.recipe,
-            self.observation,
-            self.limits,
-            self.options.compile,
-        )
+        if self.options.backend == "arcweight":
+            from quivers.core.relations.engine.arcweight_backend import (
+                ArcWeightBackend,
+            )
+
+            plan = ArcWeightBackend().compile_recipe(
+                self.leaves,
+                self.recipe,
+                self.observation,
+                self.limits,
+                self.options.compile,
+            )
+        elif self.options.backend == "numpy":
+            plan = compile_recipe(
+                self.leaves,
+                self.recipe,
+                self.observation,
+                self.limits,
+                self.options.compile,
+            )
+        else:
+            raise ValueError(f"unknown structural backend {self.options.backend!r}")
         occurrences = plan.metadata["occurrences"]
         assert isinstance(occurrences, tuple)
         tables = tuple(self.recipe_tables[index] for index in occurrences)
