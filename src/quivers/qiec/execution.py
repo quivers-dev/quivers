@@ -2008,6 +2008,27 @@ def run_named(
             selected.origin,
         )
 
+    from quivers.qiec.host_values import HostValueError, typed_host_value
+
+    try:
+        registry = _registry_of(module)
+        arguments = tuple(
+            typed_host_value(
+                registry,
+                parameter.type,
+                value,
+                f"${parameter.name}",
+                attachments.numbers,
+            )
+            for parameter, value in zip(specialized_parameters, arguments, strict=True)
+        )
+    except HostValueError as error:
+        _fail(
+            "qiec-run-argument",
+            f"argument {error.path} does not read as {error.expected}: {error.detail}",
+            selected.name,
+            selected.origin,
+        )
     arguments = tuple(
         machine_value(parameter.type, value, attachments.numbers)
         for parameter, value in zip(specialized_parameters, arguments, strict=True)

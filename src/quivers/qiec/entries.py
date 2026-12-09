@@ -735,13 +735,9 @@ def json_value(value: JsonValue) -> HostValue:
         The value with every list read as a tuple, which is how the
         runtime carries a tensor.
 
-    Raises
-    ------
-    ValueError
-        If the value is ``null``, which no host type inhabits.
+    ``null`` stays ``None``, which reads only at an option-shaped family
+    (`quivers.qiec.host_values.typed_host_value`).
     """
-    if value is None:
-        raise ValueError("null is not a host value")
     if isinstance(value, list):
         return tuple(json_value(item) for item in value)
     if isinstance(value, dict):
