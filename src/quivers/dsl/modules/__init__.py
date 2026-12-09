@@ -288,6 +288,53 @@ def interpret_module(
     return interpret(load_graph(source, combined, links=links))
 
 
+def load_source_graph(
+    text: str,
+    *,
+    label: str = "<source>",
+    module_path: str = ROOT_MODULE_NAME,
+    loader: ModuleLoader | None = None,
+    roots: tuple[str | Path, ...] = (),
+    links: Mapping[str, str] | None = None,
+) -> ModuleGraph:
+    """Load and check the module graph of source text, as the root module.
+
+    Parameters
+    ----------
+    text : str
+        The root module's source.
+    label : str
+        The label its diagnostics name.
+    module_path : str
+        The root module's path.
+    loader : ModuleLoader | None
+        Finds the modules it imports.
+    roots : tuple[str | Path, ...]
+        Directories searched after ``loader``.
+    links : Mapping[str, str] | None
+        Fillings of the package's holes, hole path to module path, besides
+        the graph's own ``link`` statements.
+
+    Returns
+    -------
+    ModuleGraph
+        The loaded and checked graph.
+
+    Raises
+    ------
+    ModuleError
+        If the graph does not load or a name does not resolve.
+    """
+    search = tuple(Path(root).resolve() for root in roots)
+    combined = _loader(search, loader)
+    root = ModuleSource(
+        identity=SourceModule(path=parse_module_path(module_path)),
+        label=label,
+        text=text,
+    )
+    return load_graph(root, combined, links=links)
+
+
 def interpret_source(
     text: str,
     *,
@@ -325,14 +372,16 @@ def interpret_source(
     ModuleError
         If the graph does not load or a name does not resolve.
     """
-    search = tuple(Path(root).resolve() for root in roots)
-    combined = _loader(search, loader)
-    root = ModuleSource(
-        identity=SourceModule(path=parse_module_path(module_path)),
-        label=label,
-        text=text,
+    return interpret(
+        load_source_graph(
+            text,
+            label=label,
+            module_path=module_path,
+            loader=loader,
+            roots=roots,
+            links=links,
+        )
     )
-    return interpret(load_graph(root, combined, links=links))
 
 
 __all__ = [
@@ -405,6 +454,7 @@ __all__ = [
     "interpret_module",
     "interpret_source",
     "load_file_graph",
+    "load_source_graph",
     "load_graph",
     "module_display",
     "name_view",
