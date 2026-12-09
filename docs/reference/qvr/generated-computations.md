@@ -469,7 +469,17 @@ that tape into an epsilon cycle, such as an insertion loop of an edit
 transducer when its output is unobserved. `closure` bounds the size of
 each such cycle that the query closes, and a `closure` of zero refuses a
 cycle, naming the limit to raise. A sampled path through a cycle is
-bounded by `work`.
+bounded by `work`. A cycle larger than `closure` is solved iteratively,
+to the relative `tolerance` within `iterations` sweeps; a call that does
+not converge is refused, naming both.
+
+The limits argument, like the weights argument, may be any record with
+at least `states`, `work`, and `closure`. A record that has `tolerance`
+or `iterations` must have it at type `Real` or `Int`, and each one it
+omits is the engine's default, `1e-13` and `100000`; the call settles
+this when it is checked, so the query always receives all five. A value
+written at type `S.Limits` may omit both, since the record declaration
+gives them [defaults](../../semantics/rows-and-functions.md#field-defaults).
 
 Each query elaborates to a checked computation that installs a foreign
 `Compute` handler, which every way of running checked code attaches:

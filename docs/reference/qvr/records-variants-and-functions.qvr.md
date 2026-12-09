@@ -84,6 +84,32 @@ expect rescaled() == 7/2 exactly
 The declared name is an abbreviation: `Judgment` and `{item : Int, response : Real}` are the same
 type, so a record built anywhere with those fields is a `Judgment`.
 
+A field of a `record` declaration may give a default after `=`. A record value written where the
+type is expected, at a return, an annotated `let`, or a call argument, may then omit that field,
+and is completed with the default:
+
+<!-- compile: qiec-cumulative -->
+```qvr
+record Settings {rate : Real, steps : Int = 10, decay : Real = 0.5}
+
+define budget(s : Settings) : Real !{} =
+    return s.rate * s.decay
+
+define quick() : Real !{} =
+    budget({rate = 4.0})
+```
+
+```qvr example
+expect quick() == 2 exactly
+```
+
+A default is a closed value of its field's type. The value it completes may hold only fields of
+the type, at their types, and may omit only defaulted fields; a field given a default anywhere but
+a `record` declaration is refused. Since the name is an abbreviation, the defaults apply wherever
+the type is expected, however it is written. Two declarations that name one type with different
+defaults make the completion ambiguous, and a value relying on it is refused, naming both
+([Rows and functions](../../semantics/rows-and-functions.md#field-defaults)).
+
 ## Variants
 
 `<l = v>` injects `v` at the alternative `l`, and `<l>` injects the unit value at a bare

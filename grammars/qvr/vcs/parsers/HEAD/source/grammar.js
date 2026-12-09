@@ -1086,7 +1086,9 @@ module.exports = grammar({
     ),
 
     /* Records and variants share one row syntax: entries ``label : T``,
-     * where a bare label carries ``Unit``, and an optional tail ``| r``. */
+     * where a bare label carries ``Unit``, and an optional tail ``| r``. A
+     * field of a ``record`` declaration may give a default, ``label : T =
+     * EXPR``, which a record value at that type may omit. */
     qiec_record_type: $ => seq('{', optional($._qiec_row), '}'),
     qiec_variant_type: $ => seq('<', optional($._qiec_row), '>'),
 
@@ -1102,6 +1104,7 @@ module.exports = grammar({
     qiec_row_field: $ => seq(
       field('label', $.identifier),
       optional(seq(':', field('type', $._qiec_type_expr))),
+      optional(seq('=', field('default', $._let_arith))),
     ),
 
     /* A non-arrow, non-product type factor. Declaration signatures use this

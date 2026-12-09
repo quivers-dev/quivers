@@ -18,14 +18,18 @@ open std.strings
 
 ## `Limits` (record)
 
-`record Limits {states : Int, work : Int, closure : Int}`
+`record Limits {states : Int, work : Int, closure : Int, tolerance : Real = 1e-13, iterations : Int = 100000}`
 
 The resources of one relation query.
 `states` bounds the states of each constructed machine and of the
 observation graph, `work` bounds the arcs examined while building them
 and the arcs of a sampled path through a cycle, and `closure` bounds
 the size of each productive epsilon cycle that is closed. A `closure`
-of zero requires an observation without such a cycle.
+of zero requires an observation without such a cycle. `tolerance` and
+`iterations` settle the iterative solve of a cycle too large to close:
+it stops once no weight changes by more than `tolerance` relative to its
+size, and refuses after `iterations` sweeps. A record may omit either;
+the defaults are the engine's own.
 
 ## `limits` (computation)
 

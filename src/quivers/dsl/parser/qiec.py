@@ -1360,6 +1360,11 @@ def _walk_type(t: _Tree, vid: str) -> QiecTypeExpr:
                     if (field_type := t.field(child, "type")) is None
                     else _walk_type(t, field_type)
                 ),
+                default=(
+                    None
+                    if (default := t.field(child, "default")) is None
+                    else _walk_let_arith(t, default)
+                ),
                 line=t.line_col(child)[0],
                 col=t.line_col(child)[1],
             )
