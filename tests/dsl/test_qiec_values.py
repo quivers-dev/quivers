@@ -512,9 +512,9 @@ define main() : Real[Fin 3] !{{}} =
         declarations="",
     )
     # main checks at Real[Fin 3] only if the call solved s = 3
-    assert run_named(module, "main", ()).value.tolist() == pytest.approx(
-        [0.1, 0.2, 0.3]
-    )
+    value = run_named(module, "main", ()).value
+    assert isinstance(value, torch.Tensor)
+    assert value.tolist() == pytest.approx([0.1, 0.2, 0.3])
 
 
 def test_an_extent_binder_read_off_two_shapes_must_agree() -> None:

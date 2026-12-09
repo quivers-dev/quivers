@@ -23,7 +23,8 @@ from quivers.dsl import loads
 from quivers.qiec.entries import invoke_entry, json_value
 from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.host_values import HostValueError, stored_host_value
-from quivers.qiec.module import declaration_registry
+from quivers.qiec.module import QiecModule, declaration_registry
+from quivers.qiec.serialization import JsonValue
 from quivers.qiec.types import INT, REAL
 
 SOURCE = """family Seq[A : Type] : Type
@@ -110,8 +111,10 @@ RECORDING = {
 
 
 @cache
-def _module():
-    return loads(SOURCE).qiec
+def _module() -> QiecModule:
+    module = loads(SOURCE).qiec
+    assert module is not None
+    return module
 
 
 def _run(name: str, *arguments: object) -> object:
@@ -219,7 +222,9 @@ def test_qvr_run_reads_structured_json_arguments(tmp_path, capsys):
         ("same_scores", []),
     ],
 )
-def test_a_stored_run_value_reads_back_as_the_argument_it_came_from(name, argument):
+def test_a_stored_run_value_reads_back_as_the_argument_it_came_from(
+    name: str, argument: JsonValue
+) -> None:
     module = _module()
     first = invoke_entry(module, name, (json_value(argument),))
     stored = json.loads(json.dumps(first.to_data()))["value"]

@@ -67,6 +67,7 @@ from quivers.qiec.evaluator import RuntimeRecord
 from quivers.qiec.numbers import host_value
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.host_values import (
+    ExactJson,
     HostValueError,
     stored_host_value,
     typed_host_value,
@@ -255,7 +256,7 @@ def _upstream_value(
     upstream: PlannedUpstream,
     source: ExperimentPlan,
     record: JsonValue,
-) -> JsonValue:
+) -> ExactJson:
     """The value an upstream data clause binds, read from the upstream record.
 
     Parameters
@@ -271,8 +272,9 @@ def _upstream_value(
 
     Returns
     -------
-    JsonValue
-        A run's value, in the form a data file gives it; for a fit, a
+    ExactJson
+        A run's value, in the form a data file gives it, an exact number as
+        a `fractions.Fraction`; for a fit, a
         site's posterior mean or ``K`` of its draws, or a record of these
         over every site.
 
@@ -299,14 +301,11 @@ def _upstream_value(
             )
         assert upstream.value_type is not None
         try:
-            return cast(
-                JsonValue,
-                stored_host_value(
-                    declaration_registry(source.module),
-                    upstream.value_type,
-                    result["value"],
-                    f"${upstream.name}",
-                ),
+            return stored_host_value(
+                declaration_registry(source.module),
+                upstream.value_type,
+                result["value"],
+                f"${upstream.name}",
             )
         except HostValueError as error:
             raise ExperimentError(
@@ -409,7 +408,7 @@ def _host_values(
     plan: ExperimentPlan,
     point: ExperimentPoint,
     data: Mapping[str, _DataValue],
-    upstream: Mapping[str, JsonValue],
+    upstream: Mapping[str, ExactJson],
 ) -> dict[str, HostValue]:
     clauses: dict[str, PlannedData | PlannedUpstream] = {
         **{item.name: item for item in plan.data},

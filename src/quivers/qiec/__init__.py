@@ -581,6 +581,7 @@ from quivers.qiec.execution import (
 )
 from quivers.qiec.goals import HoleGoal, check_filling, hole_goals, type_hole_names
 from quivers.qiec.host_values import (
+    ExactJson,
     HostValueError,
     stored_host_value,
     typed_host_value,
@@ -1184,6 +1185,7 @@ from quivers.qiec.terms import (
 
 __all__ = [
     "HeldValue",
+    "ExactJson",
     "HostValueError",
     "stored_host_value",
     "typed_host_value",

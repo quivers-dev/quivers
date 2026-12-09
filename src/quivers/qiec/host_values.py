@@ -42,6 +42,7 @@ from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl
 from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord, RuntimeVariant
 from quivers.qiec.numbers import NumberDomain, machine_value, number_kind
+from quivers.qiec.serialization import JsonValue
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
 from quivers.qiec.types import (
     RecordType,
@@ -404,9 +405,34 @@ def _family(
     )
 
 
-def _exact(item: object, path: str, expected: str) -> object:
-    """A number of a stored run, with an exact number's string read back."""
-    if isinstance(item, list | tuple):
+type ExactJson = JsonValue | Fraction | list[ExactJson] | dict[str, ExactJson]
+"""A JSON input form whose exact numbers are `fractions.Fraction` values."""
+
+
+def _exact(item: JsonValue, path: str, expected: str) -> ExactJson:
+    """A number, or an array of numbers, of a stored run, read back exactly.
+
+    Parameters
+    ----------
+    item : JsonValue
+        The stored number or array: an exact number is stored as a string.
+    path : str
+        The path of ``item`` in the whole value, for refusals.
+    expected : str
+        The rendered type the value is read at, for refusals.
+
+    Returns
+    -------
+    ExactJson
+        The number, an exact one as a `fractions.Fraction`, or the array of
+        them.
+
+    Raises
+    ------
+    HostValueError
+        If a string does not spell a number.
+    """
+    if isinstance(item, list):
         return [
             _exact(entry, f"{path}[{index}]", expected)
             for index, entry in enumerate(item)
@@ -416,15 +442,17 @@ def _exact(item: object, path: str, expected: str) -> object:
             return Fraction(item)
         except ValueError as error:
             raise HostValueError(path, expected, f"{item!r} is not a number") from error
+    if isinstance(item, dict):
+        raise HostValueError(path, expected, "a stored number is not an object")
     return item
 
 
 def stored_host_value(
     registry: KernelRegistry,
     type_: TypeExpr,
-    value: object,
+    value: JsonValue,
     path: str = "$",
-) -> object:
+) -> ExactJson:
     """Read a stored run's value at its checked type into its JSON input form.
 
     Parameters
@@ -434,7 +462,7 @@ def stored_host_value(
         family's constructors by identity.
     type_ : TypeExpr
         The value's checked type.
-    value : object
+    value : JsonValue
         The value as the run stored it: a record as an object, a variant as
         an object with one key, a product or tensor as an array, a family
         value as an object naming its constructor's identity and fields,
@@ -444,7 +472,7 @@ def stored_host_value(
 
     Returns
     -------
-    object
+    ExactJson
         The value in the form `typed_host_value` reads: a family value in
         its list, option, or tagged form, and an exact number as a
         `fractions.Fraction`.
@@ -456,7 +484,7 @@ def stored_host_value(
         value of a run that stopped at a hole.
     """
     expected = render_static(type_)
-    if isinstance(value, Mapping) and (
+    if isinstance(value, dict) and (
         "indeterminate" in value or "hole" in value or "python_type" in value
     ):
         raise HostValueError(
@@ -467,7 +495,7 @@ def stored_host_value(
     if number_kind(type_) is not None:
         return _exact(value, path, expected)
     if isinstance(type_, RecordType):
-        if not isinstance(value, Mapping):
+        if not isinstance(value, dict):
             raise HostValueError(path, expected, "a stored record is an object")
         return {
             field.label: stored_host_value(
@@ -477,7 +505,7 @@ def stored_host_value(
         }
     if isinstance(type_, VariantType):
         labels = {field.label: field.type for field in type_.row.fields}
-        if not isinstance(value, Mapping) or len(value) != 1:
+        if not isinstance(value, dict) or len(value) != 1:
             raise HostValueError(
                 path, expected, "a stored variant is an object with one key"
             )
@@ -493,11 +521,11 @@ def stored_host_value(
     if shape is not None and shape[1]:
         return _stored_tensor(registry, shape[0], len(shape[1]), value, path, expected)
     if isinstance(type_, TypeApplication):
-        if type_.constructor.name.startswith("Product") and isinstance(
-            value, list | tuple
-        ):
+        if type_.constructor.name.startswith("Product") and isinstance(value, list):
             return [
-                stored_host_value(registry, item, component, f"{path}[{index}]")  # type: ignore[arg-type]
+                stored_host_value(
+                    registry, cast(TypeExpr, item), component, f"{path}[{index}]"
+                )
                 for index, (item, component) in enumerate(
                     zip(type_.arguments, value, strict=True)
                 )
@@ -512,13 +540,40 @@ def _stored_tensor(
     registry: KernelRegistry,
     element: TypeExpr,
     rank: int,
-    value: object,
+    value: JsonValue,
     path: str,
     expected: str,
-) -> object:
+) -> ExactJson:
+    """A stored tensor read element by element at its element type.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The declarations of the run's module.
+    element : TypeExpr
+        The tensor's element type.
+    rank : int
+        How many axes remain to be read.
+    value : JsonValue
+        The stored nested arrays, or an element when ``rank`` is 0.
+    path : str
+        The path of ``value`` in the whole value, for refusals.
+    expected : str
+        The rendered tensor type, for refusals.
+
+    Returns
+    -------
+    ExactJson
+        The nested arrays of the elements' input forms.
+
+    Raises
+    ------
+    HostValueError
+        If an axis is not stored as an array, or an element does not read.
+    """
     if rank == 0:
         return stored_host_value(registry, element, value, path)
-    if not isinstance(value, list | tuple):
+    if not isinstance(value, list):
         raise HostValueError(path, expected, "a stored tensor is an array")
     return [
         _stored_tensor(registry, element, rank - 1, item, f"{path}[{index}]", expected)
@@ -530,12 +585,39 @@ def _stored_constructor(
     registry: KernelRegistry,
     type_: TypeApplication,
     constructors: tuple[ConstructorDecl, ...],
-    value: object,
+    value: JsonValue,
     path: str,
     expected: str,
-) -> tuple[ConstructorDecl, list[object]]:
-    """The constructor a stored family value names, with its fields read."""
-    if not isinstance(value, Mapping) or "constructor" not in value:
+) -> tuple[ConstructorDecl, list[ExactJson]]:
+    """The constructor a stored family value names, with its fields read.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The declarations of the run's module.
+    type_ : TypeApplication
+        The family type the value has.
+    constructors : tuple[ConstructorDecl, ...]
+        The family's constructors.
+    value : JsonValue
+        The stored object naming a constructor's identity and its fields.
+    path : str
+        The path of ``value`` in the whole value, for refusals.
+    expected : str
+        The rendered family type, for refusals.
+
+    Returns
+    -------
+    tuple[ConstructorDecl, list[ExactJson]]
+        The constructor and each field's input form.
+
+    Raises
+    ------
+    HostValueError
+        If the value names no constructor of the family, or has another
+        number of fields than the constructor takes.
+    """
+    if not isinstance(value, dict) or "constructor" not in value:
         raise HostValueError(
             path, expected, "a stored family value is an object naming its constructor"
         )
@@ -547,7 +629,7 @@ def _stored_constructor(
         )
     types = _field_types(registry, constructor, type_, path)
     fields = value.get("fields")
-    if not isinstance(fields, list | tuple) or len(fields) != len(types):
+    if not isinstance(fields, list) or len(fields) != len(types):
         raise HostValueError(
             path, expected, f"{constructor.name} has {len(types)} stored fields"
         )
@@ -561,20 +643,50 @@ def _stored_family(
     registry: KernelRegistry,
     type_: TypeApplication,
     reading: tuple[str, tuple[ConstructorDecl, ...]],
-    value: object,
+    value: JsonValue,
     path: str,
     expected: str,
-) -> object:
+) -> ExactJson:
+    """A stored family value read into its list, option, or tagged form.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The declarations of the run's module.
+    type_ : TypeApplication
+        The family type the value has.
+    reading : tuple[str, tuple[ConstructorDecl, ...]]
+        The family's shape (``"list"``, ``"option"``, or ``"tagged"``) and
+        its constructors, as `_family_shape` reads them.
+    value : JsonValue
+        The stored constructor object, or the head of a stored list chain.
+    path : str
+        The path of ``value`` in the whole value, for refusals.
+    expected : str
+        The rendered family type, for refusals.
+
+    Returns
+    -------
+    ExactJson
+        A list's elements as an array, an option's payload or ``None``, or
+        another family value as ``{"Constructor": [field, ...]}``.
+
+    Raises
+    ------
+    HostValueError
+        If the value is not a chain or an object of the family's
+        constructors.
+    """
     kind, constructors = reading
     if kind == "list":
         # the chain is walked, not recursed into, so a long list reads
         empty, cons = constructors
         (element,) = _field_types(registry, cons, type_, path)[:1]
-        items: list[object] = []
+        items: list[ExactJson] = []
         at = value
         while True:
             where = f"{path}[{len(items)}]"
-            if not isinstance(at, Mapping) or "constructor" not in at:
+            if not isinstance(at, dict) or "constructor" not in at:
                 raise HostValueError(
                     where, expected, "a stored list is a chain of its constructors"
                 )
@@ -583,14 +695,14 @@ def _stored_family(
                 return items
             if (
                 str(at["constructor"]) != str(cons.id)
-                or not isinstance(fields, list | tuple)
+                or not isinstance(fields, list)
                 or len(fields) != 2
             ):
                 raise HostValueError(
                     where, expected, "a stored list is a chain of its constructors"
                 )
             items.append(stored_host_value(registry, element, fields[0], where))
-            at = cast(object, fields[1])
+            at = fields[1]
     constructor, fields = _stored_constructor(
         registry, type_, constructors, value, path, expected
     )
@@ -599,4 +711,4 @@ def _stored_family(
     return {constructor.name.rpartition(".")[2]: fields}
 
 
-__all__ = ["HostValueError", "stored_host_value", "typed_host_value"]
+__all__ = ["ExactJson", "HostValueError", "stored_host_value", "typed_host_value"]
