@@ -701,6 +701,7 @@ nav:
       - Content hashes: api/qiec/content_hash.md
       - Finite axes: api/qiec/axes.md
       - Labeled data: api/qiec/axis_data.md
+      - Host values: api/qiec/host_values.md
       - Typed holes: api/qiec/holes.md
       - Hole goals: api/qiec/goals.md
       - Structure declarations: api/qiec/structures.md
