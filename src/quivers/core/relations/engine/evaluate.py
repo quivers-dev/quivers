@@ -17,12 +17,13 @@ where a weight is zero.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
 from math import inf
 
+import didactic.api as dx
 import numpy as np
 import torch
 
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.core.algebras import DivergentClosureError
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.backend import StructuralPlan
@@ -90,8 +91,7 @@ def scatter_logsumexp(
     return torch.where(total > 0, total.clamp_min(_TINY).log() + peak, -inf)
 
 
-@dataclass(frozen=True, slots=True)
-class Semiring:
+class Semiring(ValueModel):
     """The operations a path sum needs, on tensors.
 
     Parameters
@@ -161,8 +161,11 @@ class Semiring:
         return log_weights if self.name == "log" else log_weights.exp()
 
 
-LOG = Semiring("log")
-REAL = Semiring("real")
+LOG = Semiring(name="log")
+"""The log semiring: weights are natural logarithms."""
+
+REAL = Semiring(name="real")
+"""The real semiring: weights are nonnegative reals."""
 
 
 def kleene_star(matrix: torch.Tensor, semiring: Semiring) -> torch.Tensor:
@@ -463,8 +466,7 @@ def sparse_star_apply(
     return _SparseStar.apply(entry, weights, sources, targets, tolerance, iterations)
 
 
-@dataclass(frozen=True, slots=True)
-class ClosureOptions:
+class ClosureOptions(ValueModel):
     """How a cyclic component is closed; each choice is compared by the tests.
 
     Parameters
@@ -493,11 +495,28 @@ class ClosureOptions:
     exact_order: int = 64
 
 
-@dataclass(frozen=True, slots=True)
-class _Level:
-    acyclic: torch.Tensor
-    incoming: torch.Tensor
-    cyclic: tuple[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor], ...]
+class _Level(ValueModel):
+    """One level of a plan: components that depend only on lower levels.
+
+    Parameters
+    ----------
+    acyclic : torch.Tensor
+        The states of the level outside every cyclic component.
+    incoming : torch.Tensor
+        The arcs entering the level from lower levels.
+    cyclic : tuple
+        Per group of cyclic components closed together: the states of each
+        component (one row per component), the internal arcs, their cells
+        in the stacked arc matrices (or, for a component solved sparsely,
+        their local sources and targets), and the order (negated for a
+        sparse solve).
+    """
+
+    acyclic: torch.Tensor = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    incoming: torch.Tensor = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    cyclic: tuple[
+        tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor], ...
+    ] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
 
 
 def _longest_levels(count: int, sources: np.ndarray, targets: np.ndarray) -> np.ndarray:
@@ -914,11 +933,11 @@ def _source_slots(
     slot = np.empty(len(indices), dtype=np.int64)
     for occurrence, (table, mapping) in enumerate(tables):
         mine = leaf == occurrence
-        local = np.where(
-            kinds[mine] == 0,
-            table.arc_slot[np.where(kinds[mine] == 0, indices[mine], 0)],
-            table.final_slot[np.where(kinds[mine] == 1, indices[mine], 0)],
-        )
+        arcs = kinds[mine] == 0
+        sources = indices[mine]
+        local = np.empty(len(sources), dtype=np.int64)
+        local[arcs] = table.arc_slot[sources[arcs]]
+        local[~arcs] = table.final_slot[sources[~arcs]]
         slot[mine] = mapping[local]
     width = int(np.bincount(row, minlength=rows).max(initial=1)) if rows else 1
     position = np.arange(len(row)) - np.searchsorted(row, row)
@@ -935,10 +954,4 @@ __all__ = [
     "ClosureOptions",
     "PlanEvaluator",
     "Semiring",
-    "dense_star_apply",
-    "iterative_star_apply",
-    "kleene_star",
-    "sparse_star_apply",
-    "safe_logsumexp",
-    "scatter_logsumexp",
 ]

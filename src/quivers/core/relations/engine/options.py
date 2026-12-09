@@ -11,14 +11,16 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
 
+import didactic.api as dx
+
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
+from quivers.core.relations.engine.arcweight_backend import arcweight_module
 from quivers.core.relations.engine.backend import CompileOptions
 from quivers.core.relations.engine.evaluate import ClosureOptions
 
 
-@dataclass(frozen=True, slots=True)
-class EngineOptions:
+class EngineOptions(ValueModel):
     """Which evaluator serves the generated relation queries, and how.
 
     Parameters
@@ -57,17 +59,28 @@ class EngineOptions:
         (`quivers.core.relations.engine.batch`): None or True, by the
         batch kernels; False, one item at a time through the single-query
         path.
+    constants : bool
+        Whether a leaf of a recipe whose every weight is a constant is
+        replaced, in the path sums of the recipe and their derivatives, by
+        its trimmed machine, determinized and minimized when it is acyclic
+        and the recipe backend is ArcWeight
+        (`quivers.core.relations.engine.constants`).
     """
 
     enabled: bool = True
     wavefront: bool = True
-    closure: ClosureOptions = ClosureOptions()
-    compile: CompileOptions = CompileOptions()
+    closure: ClosureOptions = dx.field(
+        default=ClosureOptions(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    compile: CompileOptions = dx.field(
+        default=CompileOptions(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     plan_cache: bool = True
     backend: str = "auto"
     fused: bool | None = None
     kernel: str | None = None
     batch: bool | None = None
+    constants: bool = True
 
 
 _CURRENT: ContextVar[EngineOptions] = ContextVar(
@@ -86,21 +99,55 @@ def current_options() -> EngineOptions:
     return _CURRENT.get()
 
 
+def recipe_backend(options: EngineOptions) -> str:
+    """The structural backend that compiles a recipe plan under the options.
+
+    Parameters
+    ----------
+    options : EngineOptions
+        The engine switches.
+
+    Returns
+    -------
+    str
+        ``"arcweight"`` or ``"numpy"``: the backend named by the options,
+        and for ``"auto"``, ArcWeight when the package is installed.
+
+    Raises
+    ------
+    ValueError
+        If the options name an unknown backend.
+    """
+    backend = options.backend
+    if backend == "auto":
+        return "arcweight" if arcweight_module() is not None else "numpy"
+    if backend not in ("arcweight", "numpy"):
+        raise ValueError(f"unknown structural backend {backend!r}")
+    return backend
+
+
 @contextmanager
-def engine_options(**changes: object) -> Iterator[EngineOptions]:
+def engine_options(
+    **changes: bool | str | ClosureOptions | CompileOptions | None,
+) -> Iterator[EngineOptions]:
     """Change engine switches within a block.
 
     Parameters
     ----------
-    **changes : object
+    **changes : bool or str or ClosureOptions or CompileOptions or None
         Fields of `EngineOptions` to replace.
 
     Yields
     ------
     EngineOptions
         The options in effect inside the block.
+
+    Raises
+    ------
+    didactic.ValidationError
+        If a change names no field of `EngineOptions` or has the wrong type.
     """
-    options = replace(_CURRENT.get(), **changes)  # type: ignore[arg-type]
+    options = _CURRENT.get().with_(**changes)
     token = _CURRENT.set(options)
     try:
         yield options
@@ -108,7 +155,7 @@ def engine_options(**changes: object) -> Iterator[EngineOptions]:
         _CURRENT.reset(token)
 
 
-__all__ = ["EngineOptions", "current_options", "engine_options"]
+__all__ = ["EngineOptions", "current_options", "engine_options", "recipe_backend"]
 
 
 def arcweight_closure(options: EngineOptions) -> tuple[tuple[str, float | int], ...]:

@@ -287,7 +287,7 @@ class ArcWeightBackend:
         Returns
         -------
         StructuralPlan
-            The plan, with ``metadata["occurrences"]``.
+            The plan, with the input leaf of each plan leaf.
 
         Raises
         ------
@@ -369,11 +369,8 @@ class ArcWeightBackend:
                 component_cyclic=np.zeros(1, dtype=bool),
                 visited_states=int(plan.stats.visited_states),
                 examined_arcs=int(plan.stats.examined_arcs),
-                metadata={
-                    "occurrences": tuple(leaf_inputs[machine_leaves].tolist()),
-                    "arcweight_plan": None,
-                    "compiled_by": "arcweight",
-                },
+                occurrences=tuple(leaf_inputs[machine_leaves].tolist()),
+                backend=self.name,
             )
         machine = MachineArrays(
             num_tapes=int(plan.machine.num_tapes),
@@ -405,11 +402,9 @@ class ArcWeightBackend:
             component_cyclic=np.asarray(plan.component_cyclic, dtype=bool),
             visited_states=int(plan.stats.visited_states),
             examined_arcs=int(plan.stats.examined_arcs),
-            metadata={
-                "occurrences": tuple(leaf_inputs[machine_leaves].tolist()),
-                "arcweight_plan": plan,
-                "compiled_by": "arcweight",
-            },
+            occurrences=tuple(leaf_inputs[machine_leaves].tolist()),
+            backend=self.name,
+            arcweight_plan=plan,
         )
 
 
@@ -509,4 +504,4 @@ def _keep_leaves(
     return new_offsets, kinds[mask], indices[mask]
 
 
-__all__ = ["ArcWeightBackend", "arcweight_module"]
+__all__ = ["ArcWeightBackend"]

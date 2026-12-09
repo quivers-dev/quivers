@@ -21,18 +21,29 @@ final cell.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from functools import cached_property
 from math import inf
 
+import didactic.api as dx
 import numpy as np
 import torch
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.core.relations.engine import _faults
-from quivers.core.relations.engine.evaluate import LOG, kleene_star, safe_logsumexp
-from quivers.core.relations.engine.interchange import EPSILON_LABEL, MachineArrays
+from quivers.core.relations.engine.evaluate import (
+    LOG,
+    kleene_star,
+    safe_logsumexp,
+    scatter_logsumexp,
+)
+from quivers.core.relations.engine.interchange import (
+    EPSILON_LABEL,
+    IntArray,
+    MachineArrays,
+    array_field_extras,
+)
 from quivers.core.relations.queries import (
     ProductiveEpsilonCycleError,
     RelationLimitError,
@@ -41,8 +52,7 @@ from quivers.core.relations.queries import (
 _MAX_TABLE = 1 << 22
 
 
-@dataclass(frozen=True, eq=False)
-class LatticeMachine:
+class LatticeMachine(ValueModel):
     """The arcs of a leaf machine classified by the observed tapes they consume.
 
     Parameters
@@ -59,9 +69,9 @@ class LatticeMachine:
         The number of symbols of each observed tape.
     """
 
-    leaf: MachineArrays
-    arc_slot: np.ndarray
-    final_slot: np.ndarray
+    leaf: MachineArrays = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    arc_slot: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    final_slot: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
     observed: tuple[int, ...]
     alphabets: tuple[int, ...]
 
@@ -156,8 +166,6 @@ class LatticeMachine:
             ``E*`` of shape ``(Q, Q)``, then one table per consuming
             pattern of shape ``(symbols..., Q, Q)``.
         """
-        from quivers.core.relations.engine.evaluate import scatter_logsumexp
-
         size = self.leaf.num_states
         slots = torch.as_tensor(self.arc_slot.copy())
         result = []
@@ -182,8 +190,10 @@ class LatticeMachine:
     def final(self, log_slots: torch.Tensor) -> torch.Tensor:
         """The log final weight of each machine state."""
         slots = torch.as_tensor(self.final_slot.copy())
-        values = log_slots.index_select(0, slots.clamp_min(0))
-        return torch.where(slots >= 0, values, torch.full_like(values, -inf))
+        # a non-final state reads an appended zero, so a machine with no
+        # slot at all (no final state) needs no slot to read
+        padded = torch.cat((log_slots, log_slots.new_full((1,), -inf)))
+        return padded.index_select(0, torch.where(slots >= 0, slots, len(log_slots)))
 
 
 def _apply(vectors: torch.Tensor, matrices: torch.Tensor) -> torch.Tensor:
@@ -359,10 +369,16 @@ def lattice_machine(
     """
     if len(observed) > 2:
         return None
-    machine = LatticeMachine(leaf, arc_slot, final_slot, observed, alphabets)
+    machine = LatticeMachine(
+        leaf=leaf,
+        arc_slot=arc_slot,
+        final_slot=final_slot,
+        observed=observed,
+        alphabets=alphabets,
+    )
     if machine.table_size() > _MAX_TABLE:
         return None
     return machine
 
 
-__all__ = ["LatticeMachine", "lattice_machine", "wavefront"]
+__all__: list[str] = []

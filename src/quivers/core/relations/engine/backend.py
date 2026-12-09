@@ -10,19 +10,27 @@ plan in PyTorch.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Sequence
 from typing import Protocol
 
+import didactic.api as dx
 import numpy as np
 
-from quivers.core.relations.engine.interchange import IntArray, MachineArrays
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
+from quivers.core.relations.engine.interchange import (
+    IntArray,
+    MachineArrays,
+    array_field_extras,
+)
 
 type Word = tuple[int, ...]
+"""A word on one tape, as symbol indices of the tape's alphabet."""
+
 type Observation = tuple[Word | None, ...]
+"""One word per tape of a relation, or None for a tape left unobserved."""
 
 
-@dataclass(frozen=True, slots=True)
-class Leaf:
+class Leaf(ValueModel):
     """A leaf machine of a recipe.
 
     Parameters
@@ -38,8 +46,7 @@ class Leaf:
     inputs: int = 1
 
 
-@dataclass(frozen=True, slots=True)
-class Operation:
+class Operation(ValueModel):
     """An operation of a recipe over other recipes.
 
     Parameters
@@ -62,17 +69,17 @@ class Operation:
     """
 
     name: str
-    operands: tuple[Recipe, ...]
+    operands: tuple[Recipe, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     tapes: tuple[int, ...] = ()
     word: Word | None = None
     keep_shared: bool = False
 
 
 type Recipe = Leaf | Operation
+"""A relation built from leaf machines by a tree of operations."""
 
 
-@dataclass(frozen=True, slots=True)
-class Limits:
+class Limits(ValueModel):
     """Construction limits of a structural plan.
 
     Parameters
@@ -87,8 +94,7 @@ class Limits:
     max_work: int | None
 
 
-@dataclass(frozen=True, slots=True)
-class CompileOptions:
+class CompileOptions(ValueModel):
     """Internal switches of a structural compilation, each compared by the tests.
 
     Parameters
@@ -111,8 +117,74 @@ class CompileOptions:
     nway: bool = True
 
 
-@dataclass(frozen=True, slots=True, eq=False)
-class StructuralPlan:
+class PlanTotals(Protocol):
+    """One evaluation of a plan compiled by ArcWeight."""
+
+    @property
+    def total(self) -> float:
+        """The path sum ``Z``."""
+        ...
+
+    @property
+    def log_total(self) -> float:
+        """The natural logarithm of the path sum."""
+        ...
+
+    @property
+    def gradient(self) -> Sequence[float]:
+        """The derivative of ``ln Z`` with respect to each parameter."""
+        ...
+
+
+class CompiledPlanEvaluator(Protocol):
+    """ArcWeight's evaluator of one compiled plan in one semiring."""
+
+    @property
+    def num_params(self) -> int:
+        """The number of weight parameters an evaluation reads."""
+        ...
+
+    def evaluate(self, weights: np.ndarray) -> PlanTotals:
+        """Evaluate the plan at one parameter vector.
+
+        Parameters
+        ----------
+        weights : numpy.ndarray
+            One weight per parameter: negated logarithms in the log
+            semiring, values in the real one.
+
+        Returns
+        -------
+        PlanTotals
+            The path sum and its gradient.
+        """
+        ...
+
+
+class CompiledPlan(Protocol):
+    """A plan compiled by ArcWeight, which ArcWeight can evaluate itself."""
+
+    def evaluator(
+        self, *, semiring: str, **settings: float | int
+    ) -> CompiledPlanEvaluator:
+        """Build the plan's evaluator in a semiring.
+
+        Parameters
+        ----------
+        semiring : str
+            ``"log"`` or ``"real"``.
+        **settings
+            The closure settings of the evaluation.
+
+        Returns
+        -------
+        CompiledPlanEvaluator
+            The evaluator.
+        """
+        ...
+
+
+class StructuralPlan(ValueModel):
     """The trimmed machine of an observation with its provenance and components.
 
     Parameters
@@ -148,24 +220,45 @@ class StructuralPlan:
         Leaf arc matches examined.
     reweighted : bool
         Always false: weights are never pushed through live machines.
+    occurrences : tuple of int or None
+        For a plan of a recipe, the input leaf machine of each plan leaf (a
+        leaf used twice is two plan leaves); None for a plan whose leaves
+        are the input leaf and one acceptor per observed tape.
+    backend : str
+        The name of the structural backend that compiled the plan.
+    arcweight_plan : CompiledPlan or None
+        ArcWeight's own compiled plan, which ArcWeight can evaluate; None
+        for a plan compiled by Quivers or one with no accepting path.
     """
 
-    machine: MachineArrays
+    machine: MachineArrays = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     num_leaves: int
     num_nodes: int
-    state_leaves: IntArray
-    state_filters: IntArray
-    arc_source_offsets: IntArray
-    arc_source_kinds: np.ndarray
-    arc_source_indices: IntArray
-    final_offsets: IntArray
-    final_states: IntArray
-    components: IntArray
-    component_cyclic: np.ndarray
+    state_leaves: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    state_filters: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    arc_source_offsets: IntArray = dx.field(
+        opaque=True, extras=array_field_extras(np.int64)
+    )
+    arc_source_kinds: np.ndarray = dx.field(
+        opaque=True, extras=array_field_extras(np.uint8)
+    )
+    arc_source_indices: IntArray = dx.field(
+        opaque=True, extras=array_field_extras(np.int64)
+    )
+    final_offsets: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    final_states: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    components: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    component_cyclic: np.ndarray = dx.field(
+        opaque=True, extras=array_field_extras(np.bool_)
+    )
     visited_states: int
     examined_arcs: int
     reweighted: bool = False
-    metadata: dict[str, object] = field(default_factory=dict)
+    occurrences: tuple[int, ...] | None = None
+    backend: str = "numpy"
+    arcweight_plan: CompiledPlan | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
     @property
     def num_components(self) -> int:
@@ -211,10 +304,13 @@ class StructuralBackend(Protocol):
 
 __all__ = [
     "CompileOptions",
+    "CompiledPlan",
+    "CompiledPlanEvaluator",
     "Leaf",
     "Limits",
     "Observation",
     "Operation",
+    "PlanTotals",
     "Recipe",
     "StructuralBackend",
     "StructuralPlan",

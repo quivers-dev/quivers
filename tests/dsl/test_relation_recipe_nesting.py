@@ -236,25 +236,6 @@ def _flatten(value: object) -> list[object]:
     raise TypeError(f"unexpected query result {value!r}")
 
 
-def _arrays(value: object) -> object:
-    """A leaf machine or side table as comparable plain data."""
-    import numpy as np
-
-    if isinstance(value, np.ndarray):
-        return (value.dtype.str, value.shape, value.tolist())
-    if isinstance(value, tuple | list):
-        return tuple(_arrays(item) for item in value)
-    fields = getattr(value, "__slots__", None) or getattr(
-        value, "__dataclass_fields__", None
-    )
-    if fields:
-        return (
-            type(value).__name__,
-            tuple((name, _arrays(getattr(value, name))) for name in fields),
-        )
-    return value
-
-
 @pytest.mark.parametrize("kind", sorted(_CASES))
 def test_a_nested_recipe_reaches_the_engine_as_its_named_form(kind):
     specs = authored_relation_specs(parse(_BASE + _relations()), "m", "<m>")
@@ -265,10 +246,11 @@ def test_a_nested_recipe_reaches_the_engine_as_its_named_form(kind):
         found.append(recipe_leaves(spec, owners))
     nested, named = found
     # the same recipe tree over the same leaf machines and slot maps, so
-    # the engine compiles the same plans for both forms
+    # the engine compiles the same plans for both forms; the values compare
+    # every array by element type, shape, and bytes
     assert nested.recipe == named.recipe
-    assert _arrays(nested.leaves) == _arrays(named.leaves)
-    assert _arrays(nested.tables) == _arrays(named.tables)
+    assert nested.leaves == named.leaves
+    assert nested == named
 
 
 @pytest.mark.parametrize("engine", [True, False], ids=["engine", "phase1"])

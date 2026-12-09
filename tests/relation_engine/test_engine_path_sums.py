@@ -65,7 +65,10 @@ def test_plan_and_wavefront_path_sums_match_the_dense_oracle(seed):
     )
     machine = prepared(generated)
     plan = NumpyBackend().compile_plan(
-        (machine.leaf,), Leaf(0), generated.observed, Limits(None, None)
+        (machine.leaf,),
+        Leaf(index=0),
+        generated.observed,
+        Limits(max_states=None, max_work=None),
     )
     for options in SOLVERS:
         iterative = options.solver == "iterative" or options.exact_order == 1
@@ -113,12 +116,13 @@ def test_the_phase_one_evaluator_matches_the_dense_oracle(seed):
 @pytest.mark.parametrize("seed", range(120))
 def test_the_dense_oracle_matches_path_enumeration_on_consuming_machines(seed):
     generated = case(seed, consuming=True, max_states=3, max_tapes=2)
-    if any(word is None for word in generated.observed):
+    words = tuple(word for word in generated.observed if word is not None)
+    if len(words) != len(generated.observed):
         pytest.skip("enumeration of an unobserved tape is checked in the phase 1 tests")
     expected, _ = dense_summary(
         generated.relation, generated.observed, generated.values
     )
-    paths = Oracle().paths(generated.relation, generated.observed)
+    paths = Oracle().paths(generated.relation, words)
     if not paths:
         assert expected == 0
         return
@@ -199,7 +203,10 @@ def test_expected_arc_traversals_match_the_dense_oracle(seed):
         pytest.skip("no accepting path")
     machine = prepared(generated)
     plan = NumpyBackend().compile_plan(
-        (machine.leaf,), Leaf(0), generated.observed, Limits(None, None)
+        (machine.leaf,),
+        Leaf(index=0),
+        generated.observed,
+        Limits(max_states=None, max_work=None),
     )
     evaluator = PlanEvaluator(plan, machine.tables, None)
     arcs, _, _ = evaluator.expected_traversals(machine.log_slots, False)
@@ -221,7 +228,10 @@ def test_plan_and_wavefront_derivatives_pass_gradcheck(seed):
     if expected == 0:
         pytest.skip("no accepting path")
     plan = NumpyBackend().compile_plan(
-        (machine.leaf,), Leaf(0), generated.observed, Limits(None, None)
+        (machine.leaf,),
+        Leaf(index=0),
+        generated.observed,
+        Limits(max_states=None, max_work=None),
     )
     evaluator = PlanEvaluator(plan, machine.tables, None)
     theta = machine.log_slots.clone().requires_grad_(True)
@@ -249,7 +259,10 @@ def test_wavefront_steps_and_plan_states_grow_linearly():
             None if word is None else tuple([0] * length) for word in generated.observed
         )
         plan = NumpyBackend().compile_plan(
-            (machine.leaf,), Leaf(0), words, Limits(None, None)
+            (machine.leaf,),
+            Leaf(index=0),
+            words,
+            Limits(max_states=None, max_work=None),
         )
         sizes.append(plan.visited_states)
     observed = sum(word is not None for word in generated.observed)
@@ -265,7 +278,7 @@ def test_closure_derivatives_agree_across_solvers(seed):
     observed = tuple(None for _ in generated.observed)
     machine = prepared(generated)
     plan = NumpyBackend().compile_plan(
-        (machine.leaf,), Leaf(0), observed, Limits(None, None)
+        (machine.leaf,), Leaf(index=0), observed, Limits(max_states=None, max_work=None)
     )
     derivatives = []
     for options in SOLVERS:

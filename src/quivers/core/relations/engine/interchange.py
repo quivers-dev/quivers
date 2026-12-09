@@ -18,11 +18,14 @@ schema a structural backend reads is applied here and nowhere else:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from functools import partial
 
+import didactic.api as dx
 import numpy as np
 import numpy.typing as npt
 
+from quivers._values import OpaquePolicy, ValueModel, opaque_by_value
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.topology import RelationTopology
 
@@ -39,14 +42,61 @@ type IntArray = npt.NDArray[np.int64]
 type FloatArray = npt.NDArray[np.float64]
 
 
-def _frozen(array: npt.ArrayLike, dtype: type) -> np.ndarray:
-    result = np.ascontiguousarray(np.asarray(array, dtype=dtype))
+def frozen_array(array: npt.ArrayLike, dtype: type[np.generic]) -> np.ndarray:
+    """A read-only, contiguous array of one element type holding given values.
+
+    Parameters
+    ----------
+    array : array_like
+        The values.
+    dtype : type
+        The element type.
+
+    Returns
+    -------
+    numpy.ndarray
+        The array itself when it is already read-only, contiguous, of the
+        element type, and owns its data (so no writable view reaches it);
+        otherwise a read-only copy.
+    """
+    if (
+        isinstance(array, np.ndarray)
+        and array.dtype == dtype
+        and array.flags.c_contiguous
+        and array.flags.owndata
+        and not array.flags.writeable
+    ):
+        return array
+    result = np.array(array, dtype=dtype, order="C", copy=True)
     result.setflags(write=False)
     return result
 
 
-@dataclass(frozen=True, slots=True, eq=False)
-class MachineArrays:
+def array_field_extras(
+    dtype: type[np.generic],
+) -> Mapping[str, OpaquePolicy | Callable[[np.ndarray], np.ndarray]]:
+    """Field extras for a model field holding a NumPy array of one element type.
+
+    A field declared ``dx.field(opaque=True, extras=array_field_extras(dtype))``
+    holds a read-only, contiguous array of `dtype`: a value given as any
+    array-like is converted (copied unless it is already such an array that
+    owns its data), and the field enters the model's equality and hash by its
+    element type, shape, and contents.
+
+    Parameters
+    ----------
+    dtype : type
+        The element type, a NumPy scalar type.
+
+    Returns
+    -------
+    Mapping
+        The field extras.
+    """
+    return opaque_by_value(partial(frozen_array, dtype=dtype))
+
+
+class MachineArrays(ValueModel):
     """A weighted machine as flat arrays, its arcs grouped by source state.
 
     Parameters
@@ -74,28 +124,31 @@ class MachineArrays:
 
     num_tapes: int
     start: int
-    arc_offsets: IntArray
-    arc_targets: IntArray
-    arc_labels: IntArray
-    arc_weights: FloatArray
-    final_weights: FloatArray
+    arc_offsets: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    arc_targets: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    arc_labels: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    arc_weights: FloatArray = dx.field(
+        opaque=True, extras=array_field_extras(np.float64)
+    )
+    final_weights: FloatArray = dx.field(
+        opaque=True, extras=array_field_extras(np.float64)
+    )
     encoding: str = "boolean"
     schema_version: int = SCHEMA_VERSION
 
-    def __post_init__(self) -> None:
-        for name, dtype in (
-            ("arc_offsets", np.int64),
-            ("arc_targets", np.int64),
-            ("arc_labels", np.int64),
-            ("arc_weights", np.float64),
-            ("final_weights", np.float64),
-        ):
-            object.__setattr__(self, name, _frozen(getattr(self, name), dtype))
+    @dx.model_validator()
+    def _check_schema(self) -> None:
+        """Read flat labels as one row per tape and check the schema.
+
+        Raises
+        ------
+        ValueError
+            If an array has the wrong shape or an index is out of range.
+        """
         if self.arc_labels.ndim == 1:
-            object.__setattr__(
-                self,
+            self._store_opaque(
                 "arc_labels",
-                _frozen(self.arc_labels.reshape(self.num_tapes, -1), np.int64),
+                frozen_array(self.arc_labels.reshape(self.num_tapes, -1), np.int64),
             )
         self.validate()
 
@@ -145,8 +198,7 @@ class MachineArrays:
             raise ValueError("a label below the absent marker")
 
 
-@dataclass(frozen=True, slots=True, eq=False)
-class LeafTables:
+class LeafTables(ValueModel):
     """What Quivers keeps beside a leaf: the origin and weight slot of each arc.
 
     Parameters
@@ -161,13 +213,28 @@ class LeafTables:
         when the state is not final.
     """
 
-    arc_origin: IntArray
-    arc_slot: IntArray
-    final_slot: IntArray
+    arc_origin: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    arc_slot: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    final_slot: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
 
-    def __post_init__(self) -> None:
-        for name in ("arc_origin", "arc_slot", "final_slot"):
-            object.__setattr__(self, name, _frozen(getattr(self, name), np.int64))
+    def global_slots(self, mapping: IntArray) -> tuple[IntArray, IntArray]:
+        """The global slot of each arc and each state's final weight.
+
+        Parameters
+        ----------
+        mapping : numpy.ndarray
+            The global slot of each of the leaf's slots.
+
+        Returns
+        -------
+        tuple of numpy.ndarray
+            One global slot per arc, and one per state, ``-1`` for a state
+            that is not final.
+        """
+        finals = np.full(len(self.final_slot), -1, dtype=np.int64)
+        final = self.final_slot >= 0
+        finals[final] = mapping[self.final_slot[final]]
+        return np.asarray(mapping[self.arc_slot], dtype=np.int64), finals
 
 
 def leaf_arrays(topology: RelationTopology) -> tuple[MachineArrays, LeafTables]:
@@ -232,7 +299,9 @@ def leaf_arrays(topology: RelationTopology) -> tuple[MachineArrays, LeafTables]:
         arc_weights=np.ones(len(all_targets)),
         final_weights=(final_slot >= 0).astype(np.float64),
     )
-    return machine, LeafTables(origin, all_slots, final_slot)
+    return machine, LeafTables(
+        arc_origin=origin, arc_slot=all_slots, final_slot=final_slot
+    )
 
 
 def to_array_label(symbol: int | None) -> int:
