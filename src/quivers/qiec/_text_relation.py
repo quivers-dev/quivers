@@ -2089,7 +2089,9 @@ class _Query:
             assert isinstance(seed, torch.Tensor)
             # the generator keeps only some bits of its seed, so every bit of
             # the drawn uniform is mixed into the seed
-            digest = blake2b(struct.pack("<d", float(seed)), digest_size=8).digest()
+            digest = blake2b(
+                struct.pack("<d", float(seed.detach())), digest_size=8
+            ).digest()
             generator = torch.Generator().manual_seed(
                 int.from_bytes(digest, "little") >> 1
             )

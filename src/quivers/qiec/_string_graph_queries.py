@@ -172,7 +172,9 @@ def _component_seed(seed: torch.Tensor, component: int) -> torch.Tensor:
         A uniform in [0, 1) that every bit of the graph's draw and the
         component's index determine.
     """
-    digest = blake2b(struct.pack("<dq", float(seed), component), digest_size=8).digest()
+    digest = blake2b(
+        struct.pack("<dq", float(seed.detach()), component), digest_size=8
+    ).digest()
     value = (int.from_bytes(digest, "little") >> 11) / float(1 << 53)
     return torch.tensor(value, dtype=torch.float64)
 
