@@ -67,6 +67,20 @@ from quivers.qiec.canonical import (
 )
 from quivers.qiec.contracts import ContractNotMet, FailurePolicy
 from quivers.qiec.effects import HandlerDef, ResumptionGrade
+from quivers.qiec._boolean_chart import boolean_chart_handler
+from quivers.qiec._boolean_deduction_outcomes import deduction_boolean_outcomes_handler
+from quivers.qiec._text_relation import text_relation_handler
+from quivers.qiec.deduction_outcomes import (
+    deduction_outcomes_handler,
+    deduction_proofs_handler,
+    outcome_grouping_handler,
+    outcome_law_handler,
+)
+from quivers.qiec.host_values import HostValueError, typed_host_value
+from quivers.qiec.linear_deduction import linear_goal_handler
+from quivers.qiec.relation_capped_path_law import CappedRelationPathLaw
+from quivers.qiec.relation_path_law import RelationPathLaw
+from quivers.qiec.structured_sampleables import FiniteSampleable
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
     DeductionBooleanChart,
@@ -745,20 +759,14 @@ class CoreRuntimeProvider(QiecModel):
                 "Random",
             )
         if isinstance(semantics, DeductionLinearGoal):
-            from quivers.qiec.linear_deduction import linear_goal_handler
-
             return linear_goal_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
             )
         if isinstance(semantics, TextRelationQuery):
-            from quivers.qiec._text_relation import text_relation_handler
-
             return text_relation_handler(definition, semantics)
         if isinstance(semantics, DeductionBooleanChart):
-            from quivers.qiec._boolean_chart import boolean_chart_handler
-
             return boolean_chart_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
@@ -766,26 +774,18 @@ class CoreRuntimeProvider(QiecModel):
                 module.constructors,
             )
         if isinstance(semantics, DeductionBooleanOutcomes):
-            from quivers.qiec._boolean_deduction_outcomes import (
-                deduction_boolean_outcomes_handler,
-            )
-
             return deduction_boolean_outcomes_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
             )
         if isinstance(semantics, DeductionOutcomes):
-            from quivers.qiec.deduction_outcomes import deduction_outcomes_handler
-
             return deduction_outcomes_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
             )
         if isinstance(semantics, DeductionOutcomeGrouping):
-            from quivers.qiec.deduction_outcomes import outcome_grouping_handler
-
             return outcome_grouping_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
@@ -793,8 +793,6 @@ class CoreRuntimeProvider(QiecModel):
                 module=module,
             )
         if isinstance(semantics, DeductionOutcomeLaw):
-            from quivers.qiec.deduction_outcomes import outcome_law_handler
-
             return outcome_law_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
@@ -802,8 +800,6 @@ class CoreRuntimeProvider(QiecModel):
                 _registry_of(module),
             )
         if isinstance(semantics, DeductionProofs):
-            from quivers.qiec.deduction_outcomes import deduction_proofs_handler
-
             return deduction_proofs_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
@@ -2009,8 +2005,6 @@ def run_named(
             selected.origin,
         )
 
-    from quivers.qiec.host_values import HostValueError, typed_host_value
-
     # the arguments are read against the module's declarations before the
     # module is validated (below, where a failure is `qiec-run-module`), so
     # an argument's refusal still comes first
@@ -2904,10 +2898,6 @@ def _core_validator(type_: TypeExpr) -> RuntimeValidator | None:
         return lambda value: isinstance(value, str)
     if isinstance(type_, TypeApplication):
         if type_.constructor == SAMPLEABLE_CONSTRUCTOR:
-            from quivers.qiec.relation_capped_path_law import CappedRelationPathLaw
-            from quivers.qiec.relation_path_law import RelationPathLaw
-            from quivers.qiec.structured_sampleables import FiniteSampleable
-
             return lambda value: (
                 value.element == type_.arguments[0]
                 if isinstance(
@@ -3259,8 +3249,6 @@ def _render_static(argument: StaticArgument) -> str:
     ):
         return _render_type(argument)
     if isinstance(argument, IndexSum):
-        from quivers.qiec.types import render_static
-
         return render_static(argument)
     if isinstance(argument, IndexConstructor):
         if not argument.arguments:

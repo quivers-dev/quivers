@@ -16,6 +16,7 @@ from typing import cast
 
 import didactic.api as dx
 
+from quivers.qiec._json import JsonValue
 from quivers.qiec.coverage import (
     BranchPattern,
     BranchRefinement,
@@ -455,11 +456,6 @@ from quivers.qiec.structures import (
 
 QIEC_WIRE_FORMAT = "qiec-json/v3"
 """The format tag every encoded document carries, checked on decoding."""
-
-type JsonValue = (
-    None | bool | int | float | str | list[JsonValue] | dict[str, JsonValue]
-)
-"""A JSON document as ``json.loads`` returns it and ``json.dumps`` accepts it."""
 
 
 class SerializationError(ValueError):

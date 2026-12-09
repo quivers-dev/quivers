@@ -38,11 +38,11 @@ from typing import cast
 
 import torch
 
+from quivers.qiec._json import JsonValue
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl
 from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord, RuntimeVariant
 from quivers.qiec.numbers import NumberDomain, machine_value, number_kind
-from quivers.qiec.serialization import JsonValue
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
 from quivers.qiec.types import (
     RecordType,
