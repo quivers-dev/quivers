@@ -242,8 +242,10 @@ def wavefront(
         table = torch.cat((tables[1], tables[1].new_full((1, size, size), -inf)))
         steps = [origin]
         alpha = origin
-        for position in range(int(longest[0])):
-            matrices = table.index_select(0, padded[0][:, position])
+        every = table.index_select(0, padded[0].reshape(-1)).reshape(
+            batch, -1, size, size
+        )
+        for matrices in every.unbind(1):
             alpha = _apply(alpha, matrices)
             steps.append(alpha)
         stacked = torch.stack(steps, dim=1)
@@ -278,36 +280,48 @@ def _grid(
     pad_column = torch.full((batch, 1), sx, dtype=torch.long)
     x_before = torch.cat((pad_column, xs), dim=1)
     y_padded = torch.cat((ys, torch.full((batch, 1), sy, dtype=torch.long)), dim=1)
-    positions = torch.arange(n + 1)
-    right_cells = right.index_select(0, x_before.reshape(-1)).reshape(
-        batch, n + 1, size, size
+    steps = n + m
+    j = np.arange(1, steps + 1)[:, None] - np.arange(n + 1)[None, :]
+    y_index = torch.as_tensor(np.where((j >= 1) & (j <= m), j - 1, m))
+    y_before = y_padded[:, y_index]
+    pair = x_before[:, None, :] * (sy + 1) + y_before
+    shape = (batch, steps, n + 1, size, size)
+    # the matrices of the three moves into every cell of every diagonal,
+    # gathered once, side by side along the source dimension
+    joined = torch.cat(
+        (
+            right.index_select(0, x_before.reshape(-1))
+            .reshape(batch, 1, n + 1, size, size)
+            .expand(shape),
+            down.index_select(0, y_before.reshape(-1)).reshape(shape),
+            both.index_select(0, pair.reshape(-1)).reshape(shape),
+        ),
+        dim=-2,
     )
+    # one view per diagonal, so the backward pass assembles one gradient
+    moves = joined.unbind(1)
     blank = origin.new_full((batch, 1, size), -inf)
     first = torch.cat(
         (origin.unsqueeze(1), origin.new_full((batch, n, size), -inf)), dim=1
     )
+    empty = first.new_full(first.shape, -inf)
     diagonals = [first]
-    for d in range(1, n + m + 1):
+    for d in range(1, steps + 1):
         previous = diagonals[-1]
-        shifted = torch.cat((blank, previous[:, :-1]), dim=1)
-        j = d - positions
-        y_index = torch.where((j >= 1) & (j <= m), j - 1, m)
-        y_before = y_padded[:, y_index]
-        down_cells = down.index_select(0, y_before.reshape(-1)).reshape(
-            batch, n + 1, size, size
+        earlier = (
+            diagonals[-1 if "shift_diagonal" in _faults.ACTIVE else -2]
+            if d >= 2
+            else empty
         )
-        vectors = [shifted, previous]
-        matrices = [right_cells, down_cells]
-        if d >= 2:
-            earlier = diagonals[-1 if "shift_diagonal" in _faults.ACTIVE else -2]
-            vectors.append(torch.cat((blank, earlier[:, :-1]), dim=1))
-            pair = x_before * (sy + 1) + y_before
-            matrices.append(
-                both.index_select(0, pair.reshape(-1)).reshape(batch, n + 1, size, size)
-            )
-        stacked = torch.cat(vectors, dim=-1)
-        joined = torch.cat(matrices, dim=-2)
-        diagonals.append(_apply(stacked, joined))
+        stacked = torch.cat(
+            (
+                torch.cat((blank, previous[:, :-1]), dim=1),
+                previous,
+                torch.cat((blank, earlier[:, :-1]), dim=1),
+            ),
+            dim=-1,
+        )
+        diagonals.append(_apply(stacked, moves[d - 1]))
     if "padded_readout" in _faults.ACTIVE:
         lengths = np.broadcast_to(np.array([n, m]), lengths.shape)
     ends = torch.as_tensor(lengths[:, 0] + lengths[:, 1])
