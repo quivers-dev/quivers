@@ -140,3 +140,98 @@ def test_qvr_check_keeps_derivations_in_the_project(tmp_path, capsys, no_meta_ch
     no_meta_check()
     assert main(["check", str(module)]) == 0
     assert "OK" in capsys.readouterr().out
+
+
+PROBE = """meta define Probe(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{} =
+    case d
+        Desc(family, parameters, _, _) =>
+            let present <- seq_contains(instances, "helper")
+            let name <- instance_name(family, "probe")
+            let t <- family_type(family, parameters, (SeqNil : Seq[SynIndex]))
+            let answer <- as_count(present)
+            let declaration : SynDecl = DeclComputation(name, parameters, SeqCons(Param("x", t), SeqNil), TypeName("Int"), RowClosed(SeqNil), CompReturn(ValueInt(answer)))
+            return SeqCons(declaration, SeqNil)
+
+meta define as_count(present : Bool) : Int !{} =
+    if present then
+        return 1
+    else
+        return 0
+
+meta define Count(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{} =
+    case d
+        Desc(family, parameters, _, _) =>
+            let n <- count_names(instances)
+            let name <- instance_name(family, "count")
+            let t <- family_type(family, parameters, (SeqNil : Seq[SynIndex]))
+            let declaration : SynDecl = DeclComputation(name, parameters, SeqCons(Param("x", t), SeqNil), TypeName("Int"), RowClosed(SeqNil), CompReturn(ValueInt(n)))
+            return SeqCons(declaration, SeqNil)
+
+meta define count_names(xs : Seq[String]) : Int !{} =
+    case xs
+        SeqNil =>
+            return 0
+        SeqCons(_, tail) =>
+            let rest <- count_names(tail)
+            return rest + 1
+
+family Token : Type deriving (Probe, Count, Eq)
+    constructor Mark : Token
+"""
+
+
+def _generated_answer(expansion, member: str) -> str:
+    (statement,) = [
+        item.statement for item in expansion.generated if item.name == member
+    ]
+    return statement.body.model_dump_json()
+
+
+def test_a_handler_reads_every_instance_name_and_the_store_keeps_up(tmp_path):
+    store = ArtifactStore(tmp_path / "cache")
+    without = PROBE
+    with_helper = PROBE + "\ndefine helper : Int !{} =\n    return 0\n"
+    unrelated = PROBE + "\ndefine other : Int !{} =\n    return 0\n"
+    for source in (without, with_helper, without, unrelated, with_helper):
+        cold = _expand(source, None)
+        warm = _expand(source, store)
+        assert warm.module == cold.module
+        again = _expand(source, store)
+        assert again.module == cold.module
+    # the handler sees a name that is no family's member
+    assert _generated_answer(_expand(with_helper, None), "Token.probe") != (
+        _generated_answer(_expand(without, None), "Token.probe")
+    )
+    # and a handler that enumerates the names sees every one of them
+    assert _generated_answer(_expand(unrelated, None), "Token.count") != (
+        _generated_answer(_expand(without, None), "Token.count")
+    )
+
+
+def test_membership_reads_are_keyed_on_their_answers(tmp_path, monkeypatch):
+    store = ArtifactStore(tmp_path / "cache")
+    plain = SOURCE.replace("deriving (Eq, Show)", "deriving (Eq)")
+    _expand(plain, store)
+    runs: list[str] = []
+    evaluate = phase._MetaPhase._evaluate
+
+    def counted(self, checked, name, arguments, **kwargs):
+        runs.append(name)
+        return evaluate(self, checked, name, arguments, **kwargs)
+
+    monkeypatch.setattr(phase._MetaPhase, "_evaluate", counted)
+    # a define that no derivation asks about leaves Eq's derivation stored
+    edited = plain + "\ndefine unrelated : Int !{} =\n    return 1\n"
+    assert _expand(edited, store).module == _expand(edited, None).module
+    runs.clear()
+    _expand(edited, store)
+    assert runs == []
+
+
+def test_membership_only_reads_are_found_through_calls():
+    module = parse(PROBE)
+    meta = phase._MetaPhase(module, module_name="probe", file_path="probe.qvr")
+    assert meta._membership_only("Probe", 1)
+    assert not meta._membership_only("Count", 1)
+    assert not meta._membership_only("count_names", 0)
+    assert meta._membership_only("Probe", 0) is False
