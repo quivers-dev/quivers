@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from collections.abc import Iterator
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
@@ -19,7 +21,9 @@ pytest.importorskip("lairs.atproto")
 
 import httpx  # noqa: E402
 from lairs._aturi import is_valid_rkey  # noqa: E402
+from lairs.atproto import Session  # noqa: E402
 
+from quivers.cli import main  # noqa: E402
 from quivers.packages import atindex, atrepo  # noqa: E402
 from quivers.packages.atindex import (  # noqa: E402
     AtprotoIndex,
@@ -434,10 +438,6 @@ def test_qvr_publish_writes_a_record_for_an_at_index(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    import sys
-
-    from quivers.cli import main
-
     url = _release(
         tmp_path,
         "worlds",
@@ -461,8 +461,6 @@ def test_qvr_publish_writes_a_record_for_an_at_index(
 def test_writing_needs_the_account_that_owns_the_index(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from lairs.atproto import Session
-
     def login(identifier: str, password: str) -> Session:
         return Session(
             did="did:plc:bob",
@@ -483,8 +481,6 @@ def test_writing_needs_the_account_that_owns_the_index(
 
 
 def test_records_match_the_shipped_lexicon() -> None:
-    from importlib.resources import files
-
     text = (
         files("quivers.packages")
         .joinpath("lexicons", f"{COLLECTION}.json")
