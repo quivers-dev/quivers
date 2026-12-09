@@ -4,6 +4,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.83.0] - 2026-12-09
+
 ### Added
 
 - **Packages on atproto.** A package published to atproto lives in its publisher's repository: a `dev.quivers.package.package` record keyed by its name is the package, and its identity is the publisher's DID and that name. A dependency may name a package by its publisher, `package = "@alice.example/worlds"`, and `qvr grant at://<index> @<publisher>/<name>` writes an index's `dev.quivers.index.entry` grant, with a status of `active`, `deprecated`, or `transferred`. Two dependencies that resolve to different publishers' packages of one name are refused, naming both.
