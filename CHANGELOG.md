@@ -4,6 +4,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Added
+
+- **Relation engine in Python.** `quivers.core.relations.engine` exports the structural backends (`NumpyBackend`, `ArcWeightBackend`), the interchange schema with its label and weight conversions, compiled observation and recipe queries, the batched entry point `batch_totals`, and the engine switches (`EngineOptions`, `engine_options`), documented on the relation engine reference page.
+
 ## [0.79.3] - 2026-12-09
 
 ### Fixed
