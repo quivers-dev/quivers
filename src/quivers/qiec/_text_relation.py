@@ -559,15 +559,25 @@ class _Machine:
             )
         self.topology: RelationTopology = relation.topology
         self.module = relation.module()
-        names = {
-            id(tensor): name
-            for name, tensor in (
-                *self.module.named_buffers(),
-                *self.module.named_parameters(),
-            )
+        fields = {
+            id(values[owner]): index for index, owner in enumerate(adapter.owners)
         }
-        # every primitive the recipe reaches registers its owners
-        self.names = tuple(names[id(values[owner])] for owner in adapter.owners)
+        # a recipe over a recipe registers one primitive's weights under
+        # several module paths; every path is bound to its field by the
+        # identity of the placeholder it holds, and each is swapped on its
+        # own, so two fields whose live values are one tensor object stay
+        # two fields
+        self.bindings = tuple(
+            (name, fields[id(tensor)])
+            for name, tensor in (
+                *self.module.named_buffers(remove_duplicate=False),
+                *self.module.named_parameters(remove_duplicate=False),
+            )
+            if id(tensor) in fields
+        )
+        bound = {index for _, index in self.bindings}
+        if bound != set(range(len(adapter.owners))):
+            raise ValueError(f"the recipe of {name!r} does not register every weight")
         self.states = states
         self.work = work
 
@@ -585,7 +595,10 @@ class _Machine:
             The differentiable slot weights in the relation's algebra.
         """
         return torch.func.functional_call(
-            self.module, dict(zip(self.names, values, strict=True)), ()
+            self.module,
+            {name: values[index] for name, index in self.bindings},
+            (),
+            tie_weights=False,
         )
 
     def log_slots(self, values: tuple[torch.Tensor, ...]) -> torch.Tensor:
