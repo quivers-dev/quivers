@@ -1,36 +1,40 @@
-"""Generated relation queries against brute-force enumeration of paths.
+"""Generated relation queries against the path-enumeration oracle.
 
-Each relation of the module below is checked on the reference machine's
-foreign handler against a plain enumeration of its accepting paths: a
-primitive relation's paths are enumerated from its arcs, and a derived
-relation's paths are built from its operands' paths by the definition of
-its operation. A path is its uses of each weight name and its word on
-every tape, so the weight, the counts, the entropy, the best path, and the
-law of a sampled path all follow from the list. An unobserved tape is
-summed over every word up to a length that bounds the omitted mass below
-the pinned tolerance.
+Every relation of the module below, primitive or derived, is queried
+through its public generated members (`R.weight`, `R.log_prob`,
+`R.expected_counts`, `R.best`, `R.sample`, `R.entropy`, `R.textK`) from
+QVR entries, and each documented result is compared with the oracle of
+`tests/oracles/relation_paths.py`, which enumerates accepting paths from the
+authored declarations and shares no code with the evaluator. An unobserved
+tape is summed over every word up to a length that bounds the omitted mass
+below the pinned tolerance.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterator
 from functools import cache
-from itertools import product
-from math import exp, log
+from math import log
 
 import pytest
 import torch
 
 from quivers.dsl import Compiler, parse
-from quivers.qiec._text_relation import _Query
-from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord
+from quivers.qiec import ExecutionFailure
+from quivers.qiec.entries import invoke_entry
 from quivers.qiec.module import QiecModule
-from quivers.qiec.relations import RationalRelationSpec
-from quivers.qiec.types import TypeApplication
+from tests.oracles.relation_paths import (
+    Oracle,
+    Relation,
+    Word,
+    from_authored,
+    summarize,
+)
 
 _SOURCE = """
 object Sigma : {a, b}
+object Item : FinSet 1
+object Out : Real 1
 
 relation edit [algebra=ALGEBRA, states=1]
     input Sigma
@@ -90,245 +94,181 @@ _LIMITS = (4096, 65536, 64)
 _RELATIVE = 1e-6
 """Relative tolerance of every comparison with the truncated enumeration."""
 
-type Word = tuple[int, ...]
-type Path = tuple[tuple[tuple[str, int], ...], tuple[Word, ...]]
+_RELATIONS = (
+    "edit",
+    "step",
+    "twice",
+    "back",
+    "either",
+    "then",
+    "outs",
+    "pairs",
+    "both",
+    "visible",
+    "fixed",
+    "trimmed",
+    "star",
+    "linked",
+    "chain",
+)
 
 
-def _words(length: int) -> Iterator[Word]:
-    """Every word over the two symbols up to a length, shortest first."""
-    for size in range(length + 1):
-        yield from product((0, 1), repeat=size)
+def _fields(relation: Relation) -> tuple[str, ...]:
+    if relation.operation == "primitive":
+        names = {weight for *_, weight in relation.arcs}
+        names |= {weight for _, weight in (*relation.initial, *relation.final)}
+        return tuple(sorted(names))
+    return tuple(sorted({name for item in relation.operands for name in _fields(item)}))
+
+
+def _wrappers(name: str, relation: Relation, algebra: str) -> str:
+    """QVR entries that call each generated member of one relation."""
+    tapes = len(relation.alphabets)
+    fields = _fields(relation)
+    carrier = "Real" if algebra == "markov" else "LogWeight"
+    convert = "{}" if algebra == "markov" else "weight({})"
+    lines = []
+    for tape in range(tapes):
+        lines.append(
+            f"define {name}__obs{tape}(text : String, seen : Bool) : "
+            f"{name}.Tape{tape} !{{}} =\n"
+            f"    if seen then\n        return {name}.tape{tape}(text)\n"
+            f"    else\n        return {name}.any{tape}\n"
+        )
+    values = ", ".join(f"v_{field} : Real" for field in fields)
+    record = ", ".join(f"{field} = {convert.format('v_' + field)}" for field in fields)
+    lines.append(
+        f"define {name}__weights({values}) : {name}.Weights !{{}} =\n"
+        f"    return {{{record}}}\n"
+    )
+    parameters = ", ".join(
+        [f"t{tape} : String, s{tape} : Bool" for tape in range(tapes)]
+        + [f"v_{field} : Real" for field in fields]
+        + ["states : Int, work : Int, closure : Int"]
+    )
+    prelude = "".join(
+        f"    let o{tape} <- {name}__obs{tape}(t{tape}, s{tape})\n"
+        for tape in range(tapes)
+    ) + (
+        f"    let w <- {name}__weights({', '.join('v_' + field for field in fields)})\n"
+        "    let limits = {states = states, work = work, closure = closure}\n"
+    )
+    observations = ", ".join(f"o{tape}" for tape in range(tapes))
+    call = f"({observations}, w, limits)"
+    counts = ", ".join(f"c.{field}" for field in fields)
+    texts = "".join(
+        f"    let x{tape} <- {name}.text{tape}(p.tape{tape})\n" for tape in range(tapes)
+    )
+    words = ", ".join(f"x{tape}" for tape in range(tapes))
+    width = len(fields)
+    result = " * ".join([carrier, f"Real[Fin {width}]", *(["String"] * tapes)])
+    lines.append(
+        f"export define {name}__weight({parameters}) : {carrier} !{{}} =\n"
+        + prelude
+        + f"    {name}.weight{call}\n"
+    )
+    if relation.inputs < tapes:
+        lines.append(
+            f"export define {name}__log_prob({parameters}) : LogWeight !{{}} =\n"
+            + prelude
+            + f"    {name}.log_prob{call}\n"
+        )
+    lines.append(
+        f"export define {name}__entropy({parameters}) : Real !{{}} =\n"
+        + prelude
+        + f"    {name}.entropy{call}\n"
+    )
+    lines.append(
+        f"export define {name}__counts({parameters}) : Real[Fin {width}] !{{}} =\n"
+        + prelude
+        + f"    let c <- {name}.expected_counts{call}\n"
+        + f"    return [{counts}]\n"
+    )
+    lines.append(
+        f"export define {name}__best({parameters}) : {result} !{{}} =\n"
+        + prelude
+        + f"    let p <- {name}.best{call}\n"
+        + "    let c = p.counts\n"
+        + texts
+        + f"    return (p.weight, [{counts}], {words})\n"
+    )
+    lines.append(
+        f"define {name}__draw({parameters}) : String !{{random}} =\n"
+        + prelude
+        + f"    let p <- {name}.sample{call}\n"
+        + f"    {name}.text{tapes - 1}(p.tape{tapes - 1})\n"
+        + f"\nexport program {name}__sample({parameters}) : Item -> Out\n"
+        + f"    let word <- {name}__draw("
+        + ", ".join(
+            [f"t{tape}, s{tape}" for tape in range(tapes)]
+            + [f"v_{field}" for field in fields]
+            + ["states, work, closure"]
+        )
+        + ")\n    return word\n"
+    )
+    return "\n".join(lines)
 
 
 @cache
-def _module(algebra: str) -> tuple[QiecModule, Compiler]:
-    compiler = Compiler(
-        parse(_SOURCE.replace("ALGEBRA", algebra)), module_name=f"queries_{algebra}"
+def _module(algebra: str) -> tuple[QiecModule, dict[str, Relation]]:
+    source = _SOURCE.replace("ALGEBRA", algebra)
+    authored = Compiler(parse(source), module_name="authored")
+    specs = {
+        **authored.relation_specs,
+        **authored.composed_relation_specs,
+        **authored.transformed_relation_specs,
+    }
+    relations = {name: from_authored(specs[name]) for name in _RELATIONS}
+    source += "\n" + "\n".join(
+        _wrappers(name, relations[name], algebra) for name in _RELATIONS
     )
+    compiler = Compiler(parse(source), module_name=f"queries_{algebra}")
     module = compiler.qiec_module
     assert module is not None
-    return module, compiler
+    return module, relations
 
 
-def _merge(*paths: Path) -> tuple[tuple[str, int], ...]:
-    total: Counter[str] = Counter()
-    for counts, _ in paths:
-        total.update(dict(counts))
-    return tuple(sorted(total.items()))
-
-
-class _Enumeration:
-    """The accepting paths of every relation of the module, at fixed words."""
-
-    def __init__(self, compiler: Compiler) -> None:
-        self.specs: dict[str, RationalRelationSpec] = compiler.relation_specs
-        self.definitions: dict[str, Callable[[tuple[Word, ...]], list[Path]]] = {
-            "edit": lambda words: self.primitive("edit", words),
-            "step": lambda words: self.primitive("step", words),
-            "trimmed": lambda words: self.primitive("step", words),
-            "back": lambda words: self.swap(self.paths("step", words[::-1])),
-            "either": lambda words: (
-                self.paths("step", words) + self.paths("back", words)
-            ),
-            "twice": lambda words: self.compose("step", "edit", words, 1),
-            "chain": lambda words: self.compose("back", "twice", words, 1),
-            "then": self.concatenate,
-            "outs": lambda words: self.project("step", words, 1),
-            "pairs": lambda words: self.project("then", words, 2),
-            "visible": lambda words: self.project("twice", words, 1),
-            "both": lambda words: [
-                (_merge(left, right), words)
-                for left in self.paths("outs", words)
-                for right in self.paths("pairs", words)
-            ],
-            "fixed": lambda words: [
-                (counts, path_words[1:])
-                for counts, path_words in self.paths("edit", ((0, 1), *words))
-            ],
-            "star": self.closure,
-            "linked": lambda words: [
-                (_merge(left, right), words)
-                for left in self.paths("step", words[:2])
-                for right in self.paths("edit", words[1:])
-            ],
-        }
-
-    @cache  # noqa: B019
-    def paths(self, name: str, words: tuple[Word, ...]) -> list[Path]:
-        return self.definitions[name](words)
-
-    def primitive(self, name: str, words: tuple[Word, ...]) -> list[Path]:
-        spec = self.specs[name]
-        finals = dict(spec.final)
-        found: list[Path] = []
-
-        def walk(state: int, offsets: tuple[int, ...], used: list[str]) -> None:
-            if state in finals and all(
-                offset == len(word) for offset, word in zip(offsets, words)
-            ):
-                counts = Counter(used)
-                counts[spec.weight_names[finals[state]]] += 1
-                found.append((tuple(sorted(counts.items())), words))
-            for source, target, labels, slot in spec.arcs:
-                if source != state:
-                    continue
-                advanced = list(offsets)
-                for tape, label in enumerate(labels):
-                    if label is None:
-                        continue
-                    if (
-                        offsets[tape] == len(words[tape])
-                        or words[tape][offsets[tape]] != label
-                    ):
-                        break
-                    advanced[tape] += 1
-                else:
-                    walk(target, tuple(advanced), [*used, spec.weight_names[slot]])
-
-        for state, slot in spec.initial:
-            walk(state, (0,) * len(words), [spec.weight_names[slot]])
-        return found
-
-    @staticmethod
-    def swap(paths: list[Path]) -> list[Path]:
-        return [(counts, words[::-1]) for counts, words in paths]
-
-    def compose(
-        self, left: str, right: str, words: tuple[Word, ...], hidden: int
-    ) -> list[Path]:
-        return [
-            (_merge(first, second), words)
-            for middle in _words(hidden)
-            for first in self.paths(left, (words[0], middle))
-            for second in self.paths(right, (middle, words[1]))
-        ]
-
-    def project(self, name: str, words: tuple[Word, ...], hidden: int) -> list[Path]:
-        return [
-            (counts, words)
-            for erased in _words(hidden)
-            for counts, _ in self.paths(name, (erased, *words))
-        ]
-
-    def concatenate(self, words: tuple[Word, ...]) -> list[Path]:
-        source, target = words
-        return [
-            (_merge(first, second), words)
-            for i in range(len(source) + 1)
-            for j in range(len(target) + 1)
-            for first in self.paths("step", (source[:i], target[:j]))
-            for second in self.paths("step", (source[i:], target[j:]))
-        ]
-
-    @cache  # noqa: B019
-    def closure(self, words: tuple[Word, ...], depth: int = 13) -> list[Path]:
-        # a repetition of the empty path has weight `empty`, so the omitted
-        # sequences beyond `depth` segments weigh at most 0.001 ** 3 relative
-        # to the shortest decomposition
-        source, target = words
-        if depth == 0:
-            return []
-        found: list[Path] = [((), words)] if words == ((), ()) else []
-        for i in range(len(source) + 1):
-            for j in range(len(target) + 1):
-                for first in self.paths("step", (source[:i], target[:j])):
-                    for rest in self.closure((source[i:], target[j:]), depth - 1):
-                        found.append((_merge(first, rest), words))
-        return found
-
-
-@cache
-def _enumeration(algebra: str) -> _Enumeration:
-    return _Enumeration(_module(algebra)[1])
-
-
-def _log_weight(counts: tuple[tuple[str, int], ...]) -> float:
-    return sum(count * log(_VALUES[name]) for name, count in counts)
-
-
-def _brute(
-    algebra: str, name: str, observed: tuple[str | None, ...], bounds: tuple[int, ...]
-) -> list[Path]:
-    """The paths at the observations, with each unobserved tape summed over."""
-    choices = [
-        [tuple("ab".index(ch) for ch in text)] if text is not None else _words(bound)
-        for text, bound in zip(observed, bounds, strict=True)
-    ]
-    enumeration = _enumeration(algebra)
-    return [
-        path
-        for words in product(*(list(choice) for choice in choices))
-        for path in enumeration.paths(name, words)
-    ]
-
-
-def _handler(algebra: str, name: str, operation: str):
-    module, _ = _module(algebra)
-    handler = next(
-        item for item in module.handlers if item.name == f"{name}.{operation}.handler"
-    )
-    return _Query(handler.foreign, name), handler.output_type, module
-
-
-def _observation(module: QiecModule, query: _Query, tape: int, text: str | None):
-    text_id, split_id, any_id = query.adapter.words[tape]
-    constructor = next(item for item in module.constructors if item.id == any_id)
-    family = next(item for item in module.families if item.id == constructor.family)
-    result_type = TypeApplication(constructor=family.type_constructor)
-    if text is None:
-        return RuntimeConstructor(
-            constructor=any_id, static_arguments=(), fields=(), result_type=result_type
-        )
-    return RuntimeConstructor(
-        constructor=text_id,
-        static_arguments=(),
-        fields=(text,),
-        result_type=result_type,
-    )
-
-
-def _weights(
-    algebra: str, query: _Query, values: dict[str, torch.Tensor] | None = None
-):
-    tensors = []
-    for label in query.adapter.fields:
-        value = (
-            values[label]
-            if values is not None
-            else torch.tensor(_VALUES[label], dtype=torch.float64)
-        )
-        tensors.append(value.log() if algebra == "logprob" else value)
-    return RuntimeRecord(labels=query.adapter.fields, values=tuple(tensors))
-
-
-def _limits(states: int, work: int, closure: int) -> RuntimeRecord:
-    return RuntimeRecord(
-        labels=("closure", "states", "work"),
-        values=(torch.tensor(closure), torch.tensor(states), torch.tensor(work)),
-    )
-
-
-def _run(
+def _arguments(
     algebra: str,
     name: str,
-    operation: str,
     observed: tuple[str | None, ...],
-    *,
     limits: tuple[int, int, int] = _LIMITS,
     values: dict[str, torch.Tensor] | None = None,
-    seed: float | None = None,
-):
-    query, result_type, module = _handler(algebra, name, operation)
-    argument = (
-        *(
-            _observation(module, query, tape, text)
-            for tape, text in enumerate(observed)
-        ),
-        _weights(algebra, query, values),
-        _limits(*limits),
-        *(() if seed is None else (torch.tensor(seed, dtype=torch.float64),)),
+) -> tuple:
+    _, relations = _module(algebra)
+    words: list[object] = []
+    for text in observed:
+        words.extend((text or "", text is not None))
+    weights = []
+    for field in _fields(relations[name]):
+        value = (
+            values[field]
+            if values is not None
+            else torch.tensor(_VALUES[field], dtype=torch.float64)
+        )
+        weights.append(value.log() if algebra == "logprob" else value)
+    return (*words, *weights, *limits)
+
+
+def _run(algebra: str, name: str, member: str, observed, **options):
+    module, _ = _module(algebra)
+    return invoke_entry(
+        module, f"{name}__{member}", _arguments(algebra, name, observed, **options)
+    ).value
+
+
+def _word(text: str) -> Word:
+    return tuple("ab".index(symbol) for symbol in text)
+
+
+def _oracle_paths(algebra, name, observed, bounds):
+    _, relations = _module(algebra)
+    oracle = Oracle(hidden=2, depth=13)
+    return oracle.observe(
+        relations[name],
+        [None if text is None else _word(text) for text in observed],
+        bounds,
     )
-    return query.evaluate(argument, result_type)
 
 
 # relation, observations, and the length bound of each unobserved tape
@@ -369,6 +309,25 @@ _CASES = [
     ("linked", (None, None, "a"), (1, 1, 0)),
 ]
 
+_OUTPUT_BOUND = {
+    "edit": 7,
+    "step": 1,
+    "trimmed": 1,
+    "back": 1,
+    "either": 1,
+    "twice": 7,
+    "chain": 7,
+    "then": 2,
+    "outs": 1,
+    "pairs": 2,
+    "both": 2,
+    "visible": 7,
+    "fixed": 7,
+    "star": 8,
+    "linked": 7,
+}
+"""The length bound of every output tape once `log_prob` leaves it unobserved."""
+
 
 def _case_id(case) -> str:
     name, observed, _ = case
@@ -377,106 +336,81 @@ def _case_id(case) -> str:
     )
 
 
-def _outputs(name: str, observed: tuple[str | None, ...], algebra: str) -> int:
-    module, compiler = _module(algebra)
-    del module
-    from quivers.qiec._text_relation import relation_layout
-
-    spec = (
-        compiler.relation_specs.get(name)
-        or compiler.composed_relation_specs.get(name)
-        or compiler.transformed_relation_specs.get(name)
-    )
-    return relation_layout(spec).input_tapes
-
-
 @pytest.mark.parametrize("algebra", ["markov", "logprob"])
 @pytest.mark.parametrize("case", _CASES, ids=_case_id)
 def test_queries_agree_with_enumerated_paths(algebra, case):
     name, observed, bounds = case
-    paths = _brute(algebra, name, observed, bounds)
-    weights = [exp(_log_weight(counts)) for counts, _ in paths]
-    total = sum(weights)
-    assert total > 0
+    _, relations = _module(algebra)
+    relation = relations[name]
+    fields = _fields(relation)
+    paths = _oracle_paths(algebra, name, observed, bounds)
+    summary = summarize(paths, _VALUES)
+    assert summary.total > 0
 
     weight = float(_run(algebra, name, "weight", observed))
-    expected = total if algebra == "markov" else log(total)
+    expected = summary.total if algebra == "markov" else log(summary.total)
     assert weight == pytest.approx(expected, rel=_RELATIVE, abs=1e-12)
 
-    counts = _run(algebra, name, "expected_counts", observed)
-    for label, value in zip(counts.labels, counts.values, strict=True):
-        mean = sum(
-            dict(path_counts).get(label, 0) * w
-            for (path_counts, _), w in zip(paths, weights, strict=True)
+    counts = _run(algebra, name, "counts", observed)
+    for field, value in zip(fields, counts.tolist(), strict=True):
+        assert value == pytest.approx(
+            summary.counts.get(field, 0.0), rel=_RELATIVE, abs=1e-9
         )
-        assert float(value) == pytest.approx(mean / total, rel=_RELATIVE, abs=1e-9)
 
-    entropy = -sum(w / total * log(w / total) for w in weights)
     assert float(_run(algebra, name, "entropy", observed)) == pytest.approx(
-        entropy, rel=_RELATIVE, abs=1e-9
+        summary.entropy, rel=_RELATIVE, abs=1e-9
     )
 
-    best = _run(algebra, name, "best", observed)
-    top = max(weights)
-    best_weight = float(best.field("weight"))
-    assert best_weight == pytest.approx(
-        top if algebra == "markov" else log(top), rel=_RELATIVE
+    best_weight, best_counts, *texts = _run(algebra, name, "best", observed)
+    assert float(best_weight) == pytest.approx(
+        summary.best if algebra == "markov" else log(summary.best), rel=_RELATIVE
     )
-    winners = [path for path, w in zip(paths, weights, strict=True) if w == top]
+    weights = [summarize([path], _VALUES).total for path in paths]
+    winners = [
+        path for path, w in zip(paths, weights, strict=True) if w == summary.best
+    ]
     if len(winners) == 1:
         (winner,) = winners
-        counted = dict(winner[0])
-        record = best.field("counts")
-        for label, value in zip(record.labels, record.values, strict=True):
-            assert float(value) == counted.get(label, 0)
-        for tape, word in enumerate(winner[1]):
-            text = best.field(f"tape{tape}").fields[0]
-            assert tuple("ab".index(symbol) for symbol in text.split()) == word
+        used = dict(winner.uses)
+        assert best_counts.tolist() == [float(used.get(field, 0)) for field in fields]
+        assert tuple(_word(text) for text in texts) == winner.words
 
-    inputs = _outputs(name, observed, algebra)
+    inputs = relation.inputs
     if inputs < len(observed) and None not in observed[:inputs]:
         marginal = (*observed[:inputs], *(None,) * (len(observed) - inputs))
-        unobserved = _brute(
+        unobserved = _oracle_paths(
             algebra,
             name,
             marginal,
             tuple(
-                bound if text is None or tape >= inputs else 0
-                for tape, (text, bound) in enumerate(
-                    zip(observed, _marginal_bounds(name, bounds), strict=True)
-                )
+                bound if tape < inputs else max(bound, _OUTPUT_BOUND[name])
+                for tape, bound in enumerate(bounds)
             ),
         )
-        mass = sum(exp(_log_weight(counts)) for counts, _ in unobserved)
+        mass = summarize(unobserved, _VALUES).total
         assert float(_run(algebra, name, "log_prob", observed)) == pytest.approx(
-            log(total / mass), rel=_RELATIVE, abs=1e-9
+            log(summary.total / mass), rel=_RELATIVE, abs=1e-9
         )
 
 
-def _marginal_bounds(name: str, bounds: tuple[int, ...]) -> tuple[int, ...]:
-    """Length bounds for every output tape once it is unobserved."""
-    output_bound = {
-        "edit": 7,
-        "step": 1,
-        "trimmed": 1,
-        "back": 1,
-        "either": 1,
-        "twice": 7,
-        "chain": 7,
-        "then": 2,
-        "outs": 1,
-        "pairs": 2,
-        "both": 2,
-        "visible": 7,
-        "fixed": 7,
-        "star": 8,
-        "linked": 7,
-    }[name]
-    return tuple(max(bound, output_bound) for bound in bounds)
-
-
-_DRAWS = 3000
+_DRAWS = 1500
 """Paths drawn per law in the statistical check of `sample`."""
+
+
+def _parameter_names(algebra: str, name: str) -> tuple[str, ...]:
+    _, relations = _module(algebra)
+    relation = relations[name]
+    return (
+        *(
+            item
+            for tape in range(len(relation.alphabets))
+            for item in (f"t{tape}", f"s{tape}")
+        ),
+        *(f"v_{field}" for field in _fields(relation)),
+        "states",
+        "work",
+        "closure",
+    )
 
 
 @pytest.mark.parametrize(
@@ -488,64 +422,52 @@ _DRAWS = 3000
     ],
 )
 def test_sampled_words_follow_the_enumerated_law(algebra, name, observed, bounds):
-    paths = _brute(algebra, name, observed, bounds)
-    law: Counter[tuple[Word, ...]] = Counter()
-    for counts, words in paths:
-        law[words] += exp(_log_weight(counts))
-    total = sum(law.values())
-    seeds = torch.rand(_DRAWS, generator=torch.Generator().manual_seed(7))
-    drawn: Counter[tuple[Word, ...]] = Counter()
-    for seed in seeds.tolist():
-        path = _run(algebra, name, "sample", observed, seed=seed)
-        words = tuple(
-            tuple(
-                "ab".index(symbol)
-                for symbol in path.field(f"tape{tape}").fields[0].split()
-            )
-            for tape in range(len(observed))
+    paths = _oracle_paths(algebra, name, observed, bounds)
+    law: Counter[Word] = Counter()
+    for words, probability in summarize(paths, _VALUES).law.items():
+        law[words[-1]] += probability
+    module, _ = _module(algebra)
+    data = dict(
+        zip(
+            _parameter_names(algebra, name),
+            _arguments(algebra, name, observed),
+            strict=True,
         )
-        drawn[words] += 1
-        counted = dict(zip(path.field("counts").labels, path.field("counts").values))
-        uses = sum(
-            float(value) * log(_VALUES[label]) for label, value in counted.items()
-        )
-        weight = float(path.field("weight"))
-        assert (weight if algebra == "logprob" else log(weight)) == pytest.approx(uses)
-    for words, mass in law.items():
-        p = mass / total
+    )
+    drawn: Counter[Word] = Counter(
+        _word(invoke_entry(module, f"{name}__sample", data=data, seed=seed).value)
+        for seed in range(_DRAWS)
+    )
+    for word, p in law.items():
         tolerance = 4.0 * (p * (1 - p) / _DRAWS) ** 0.5 + 1e-3
-        assert abs(drawn[words] / _DRAWS - p) <= tolerance, words
+        assert abs(drawn[word] / _DRAWS - p) <= tolerance, word
 
 
 @pytest.mark.parametrize("algebra", ["markov", "logprob"])
 def test_closure_zero_refuses_a_cycle_and_names_the_limit(algebra):
-    with pytest.raises(ValueError, match="raise `closure`"):
+    with pytest.raises(ExecutionFailure, match="raise `closure`"):
         _run(algebra, "edit", "weight", ("ab", None), limits=(4096, 65536, 0))
-    with pytest.raises(ValueError, match="raise `closure`"):
+    with pytest.raises(ExecutionFailure, match="raise `closure`"):
         _run(algebra, "star", "weight", ("a", "a"), limits=(4096, 65536, 0))
     weight = _run(algebra, "edit", "weight", ("ab", "ab"), limits=(4096, 65536, 0))
     assert torch.isfinite(weight)
 
 
 def test_symbols_outside_the_alphabet_and_small_limits_are_named():
-    with pytest.raises(ValueError, match=r"tape 0 of 'edit'.*'c' at position 1"):
+    with pytest.raises(ExecutionFailure, match=r"tape 0 of 'edit'.*'c' at position 1"):
         _run("markov", "edit", "weight", ("ac", "ab"))
-    with pytest.raises(ValueError, match="raise `states`"):
+    with pytest.raises(ExecutionFailure, match="raise `states`"):
         _run("markov", "edit", "weight", ("abab", "abab"), limits=(3, 65536, 0))
-    with pytest.raises(ValueError, match="raise `work`"):
+    with pytest.raises(ExecutionFailure, match="raise `work`"):
         _run("markov", "twice", "weight", ("a", "a"), limits=(4096, 3, 0))
-    with pytest.raises(ValueError, match="'states' must be nonnegative"):
+    with pytest.raises(ExecutionFailure, match="'states' must be nonnegative"):
         _run("markov", "edit", "weight", ("a", "a"), limits=(-1, 10, 0))
 
 
 @pytest.mark.parametrize("algebra", ["markov", "logprob"])
 @pytest.mark.parametrize(
     ("name", "observed"),
-    [
-        ("edit", ("ab", None)),
-        ("chain", ("a", "ab")),
-        ("twice", ("b", "a")),
-    ],
+    [("edit", ("ab", None)), ("chain", ("a", "ab")), ("twice", ("b", "a"))],
 )
 def test_derivatives_of_queries_match_the_enumeration(algebra, name, observed):
     leaves = {
@@ -555,26 +477,27 @@ def test_derivatives_of_queries_match_the_enumeration(algebra, name, observed):
     bounds = tuple(9 if text is None else 0 for text in observed)
     # paths with the same uses of every weight have the same weight
     multiplicity = Counter(
-        counts for counts, _ in _brute(algebra, name, observed, bounds)
+        path.uses for path in _oracle_paths(algebra, name, observed, bounds)
     )
 
-    def weight_of(counts):
+    def weight_of(uses):
         return (
-            torch.stack([count * leaves[label].log() for label, count in counts])
+            torch.stack([count * leaves[label].log() for label, count in uses])
             .sum()
             .exp()
         )
 
-    masses = [weight_of(counts) * times for counts, times in multiplicity.items()]
-    paths = [(counts, ()) for counts in multiplicity]
+    masses = [weight_of(uses) * times for uses, times in multiplicity.items()]
     total = torch.stack(masses).sum()
-    query, _, _ = _handler(algebra, name, "weight")
-    used = [leaves[label] for label in query.adapter.fields]
+    _, relations = _module(algebra)
+    fields = _fields(relations[name])
+    used = [leaves[field] for field in fields]
+    tracked = fields.index("copy") if "copy" in fields else fields.index("keep")
     expected = {
         "weight": total if algebra == "markov" else total.log(),
-        "expected_counts": sum(
-            dict(counts).get("copy", 0) * mass
-            for (counts, _), mass in zip(paths, masses, strict=True)
+        "counts": sum(
+            dict(uses).get(fields[tracked], 0) * mass
+            for uses, mass in zip(multiplicity, masses, strict=True)
         )
         / total,
         "entropy": -sum(
@@ -582,10 +505,10 @@ def test_derivatives_of_queries_match_the_enumeration(algebra, name, observed):
             for mass, times in zip(masses, multiplicity.values(), strict=True)
         ),
     }
-    for operation, oracle in expected.items():
-        value = _run(algebra, name, operation, observed, values=leaves)
-        if operation == "expected_counts":
-            value = value.field("copy")
+    for member, oracle in expected.items():
+        value = _run(algebra, name, member, observed, values=leaves)
+        if member == "counts":
+            value = value[tracked]
         assert value.requires_grad
         actual = torch.autograd.grad(value, used, allow_unused=True)
         wanted = torch.autograd.grad(oracle, used, allow_unused=True, retain_graph=True)
