@@ -15,6 +15,7 @@ fails with the same codes however it is reached.
 from __future__ import annotations
 
 import json
+import weakref
 from collections.abc import Mapping, Sequence
 from typing import Literal, NoReturn, cast
 
@@ -277,6 +278,9 @@ def entry_points(module: QiecModule) -> tuple[EntryPoint, ...]:
         computation a program elaborated to appears once, as the program,
         and a marginalization helper not at all.
     """
+    remembered = _ENTRY_TABLES.get(module)
+    if remembered is not None:
+        return remembered
     programs = {entry.computation: entry for entry in module.entries}
     helpers = {
         computation.id
@@ -290,7 +294,24 @@ def entry_points(module: QiecModule) -> tuple[EntryPoint, ...]:
             points.append(_program_entry_point(program, computation))
         elif computation.id not in helpers:
             points.append(_computation_entry(module, computation))
-    return tuple(points)
+    table = tuple(points)
+    _ENTRY_TABLES[module] = table
+    return table
+
+
+_ENTRY_TABLES: weakref.WeakKeyDictionary[QiecModule, tuple[EntryPoint, ...]] = (
+    weakref.WeakKeyDictionary()
+)
+"""The entry table of each module seen, built once.
+
+A module is an immutable value, so its table never changes; a changed
+module is a different key and gets its own table.
+"""
+
+_RUNTIMES: weakref.WeakKeyDictionary[QiecModule, dict[str, RuntimeConfiguration]] = (
+    weakref.WeakKeyDictionary()
+)
+"""The default runtime of each computation of each module seen, by name."""
 
 
 def entry_point(module: QiecModule, name: str) -> EntryPoint:
@@ -342,8 +363,16 @@ def _computation_runtime(module: QiecModule, name: str) -> RuntimeConfiguration:
     RuntimeConfiguration
         The core runtime with reachable declared handlers.
     """
+    runtimes = _RUNTIMES.get(module)
+    if runtimes is None:
+        runtimes = _RUNTIMES.setdefault(module, {})
+    remembered = runtimes.get(name)
+    if remembered is not None:
+        return remembered
     handlers = foreign_handler_configuration(module, reached=_reached(module, name))
-    return (
+    # a configuration is a description; each run instantiates its own
+    # providers from it, so one configuration serves every run
+    configuration = (
         RuntimeConfiguration(
             selections=(
                 RuntimeSelection(provider="core", options={"handlers": handlers}),
@@ -352,6 +381,8 @@ def _computation_runtime(module: QiecModule, name: str) -> RuntimeConfiguration:
         if handlers
         else RuntimeConfiguration()
     )
+    runtimes[name] = configuration
+    return configuration
 
 
 def invoke_entry(
