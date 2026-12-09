@@ -16,7 +16,7 @@ from functools import cached_property
 import numpy as np
 import torch
 
-from quivers.core.relations.engine.backend import Leaf, Limits, Observation
+from quivers.core.relations.engine.backend import Leaf, Limits, Observation, Recipe
 from quivers.core.relations.engine.evaluate import LOG, REAL, PlanEvaluator
 from quivers.core.relations.engine.fused import first_order
 from quivers.core.relations.engine.interchange import LeafTables, MachineArrays
@@ -25,6 +25,7 @@ from quivers.core.relations.engine.lattice import (
     lattice_machine,
     wavefront,
 )
+from quivers.core.relations.engine.lazy import compile_recipe
 from quivers.core.relations.engine.options import EngineOptions
 from quivers.core.relations.engine.reference import NumpyBackend
 
@@ -231,4 +232,75 @@ class ObservationQuery:
         return counts.new_zeros(arcs).index_add(0, origin[keep], counts[keep])
 
 
-__all__ = ["ObservationQuery"]
+class RecipeQuery(ObservationQuery):
+    """One observation of a recipe over leaves, compiled observation first.
+
+    The plan is compiled by `compile_recipe`: the observation is pushed to
+    the leaves that write each observed tape and nothing unobserved is
+    built. Its slots are global: each leaf slot maps to one through the
+    leaf's slot map, and a plan arc weighs the product of its sources.
+
+    Parameters
+    ----------
+    leaves : tuple of MachineArrays
+        The leaf machines.
+    tables : tuple
+        One ``(LeafTables, slot map)`` pair per leaf machine.
+    recipe : Recipe
+        The relation over the leaves.
+    slot_count : int
+        The number of global slots.
+    observation : Observation
+        A word or None per result tape.
+    states, work : int or None
+        The construction limits.
+    closure : int or None
+        The largest component order solved; zero refuses a productive
+        cycle.
+    options : EngineOptions
+        The engine switches.
+    """
+
+    def __init__(
+        self,
+        leaves: tuple[MachineArrays, ...],
+        tables: tuple[tuple[LeafTables, np.ndarray], ...],
+        recipe: Recipe,
+        slot_count: int,
+        observation: Observation,
+        states: int | None,
+        work: int | None,
+        closure: int | None,
+        options: EngineOptions,
+    ) -> None:
+        self.leaves = leaves
+        self.recipe_tables = tables
+        self.recipe = recipe
+        self.slot_count = slot_count
+        self.observation = observation
+        self.limits = Limits(states, work)
+        self.closure = closure
+        self.options = options
+        self.words = tuple(word for word in observation if word is not None)
+        self.lattice = None
+        _ = self.evaluator
+
+    @cached_property
+    def evaluator(self) -> PlanEvaluator:
+        """The compiled plan of the observation."""
+        plan = compile_recipe(
+            self.leaves,
+            self.recipe,
+            self.observation,
+            self.limits,
+            self.options.compile,
+        )
+        occurrences = plan.metadata["occurrences"]
+        assert isinstance(occurrences, tuple)
+        tables = tuple(self.recipe_tables[index] for index in occurrences)
+        return PlanEvaluator(
+            plan, tables, self.closure, self.options.closure, self.slot_count
+        )
+
+
+__all__ = ["ObservationQuery", "RecipeQuery"]
