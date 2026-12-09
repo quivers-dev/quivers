@@ -14,6 +14,7 @@ Every module loader resolves `std` from the standard library bundled with Quiver
 | [`std.layers`](layers.qvr.md) | Records in a portable Layers snapshot. An experiment binds a pinned `.layers.json` file as `Snapshot` after validating its records. |
 | [`std.learning`](learning.qvr.md) | A checked plan for the finite edit/proof learning provider. |
 | [`std.semiring`](semiring.qvr.md) | Semiring theories and the instances used to evaluate deductions. |
+| [`std.strings`](strings.qvr.md) | Limits of the generated queries of relations over strings. |
 | [`std.syntax.lambda`](syntax/lambda.qvr.md) | The simply typed lambda calculus with products and a [monad](https://en.wikipedia.org/wiki/Monad_(functional_programming)). |
 | [`std.syntax.typed_lambda`](syntax/typed_lambda.qvr.md) | In this intrinsically typed representation of the simply typed lambda calculus, `Term(g, t)` records both a typing context `g` and a type `t`. A `Bound(g, t)` value identifies a binder of that type in the context. `Empty` denotes the empty context, and `Extend(t, g)` adds a binder of type `t` in the innermost position. |
 | [`std.syntax.typed_lambda.derive`](syntax/typed_lambda/derive.qvr.md) | Use a local index sort to generate the intrinsically typed term families. |

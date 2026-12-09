@@ -1093,26 +1093,51 @@ class DeductionOutcomeLaw(QiecModel):
 
 
 class TextRelationQuery(QiecModel):
-    """A sparse query over checked words in source-declared character alphabets.
+    """A sparse query over checked words of a source-declared relation.
+
+    The relation is the authored specification: a primitive relation or
+    a derived recipe over primitive relations. Its weights are the
+    fields of one record, each the live value of an original weight
+    identity, and its observations are values of one nominal family per
+    tape.
 
     Parameters
     ----------
-    relation : RationalRelationSpec
-        The source-declared sparse topology and weight identities.
-    alphabets : tuple[str, ...]
-        One character string per tape, in arc label order.
-    words : tuple[ConstructorId, ...]
-        The nominal text constructor of each tape.
+    relation : object
+        The authored `RationalRelationSpec`, `ComposedRelationSpec`,
+        `UnaryRelationTransformSpec`, `BinaryRelationTransformSpec`, or
+        `RelationCascadeSpec`.
+    alphabets : tuple[tuple[str, ...], ...]
+        The symbol names of each tape, in arc label order.
+    words : tuple[tuple[ConstructorId, ConstructorId, ConstructorId], ...]
+        The text, split, and unobserved constructors of each tape's family.
+    fields : tuple[str, ...]
+        The labels of the weights record, in canonical order.
+    owners : tuple[ParameterId, ...]
+        The original weight identity of each field.
     operation : str
         The query evaluated by the handler.
+    tape : int or None
+        The tape a rendering reads; None for a query.
     tag : str
         The serialization discriminator.
     """
 
     relation: object = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    alphabets: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    words: tuple[ConstructorId, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    operation: Literal["pair_weight", "conditional_log_prob", "expected_edit_count"]
+    alphabets: tuple[tuple[str, ...], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    words: tuple[tuple[ConstructorId, ConstructorId, ConstructorId], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    fields: tuple[str, ...] = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
+    owners: tuple[ParameterId, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    operation: Literal[
+        "weight", "log_prob", "expected_counts", "best", "sample", "entropy", "text"
+    ]
+    tape: int | None = None
     tag: Literal["text-relation-query"] = "text-relation-query"
 
     @dx.model_validator()
@@ -1125,29 +1150,34 @@ class TextRelationQuery(QiecModel):
             A tape, alphabet, relation, or query is incompatible with the
             request.
         """
-        from quivers.qiec.relations import RationalRelationSpec
+        from quivers.qiec._text_relation import relation_layout
 
-        if not isinstance(self.relation, RationalRelationSpec):
-            raise ValueError("a text relation query requires a rational relation")
+        layout = relation_layout(self.relation)
         if (
-            len(self.alphabets) != len(self.relation.tapes)
-            or len(self.words) != len(self.relation.tapes)
-            or len(set(self.words)) != len(self.words)
+            len(self.alphabets) != len(layout.tapes)
+            or len(self.words) != len(layout.tapes)
+            or len({word for tape in self.words for word in tape})
+            != 3 * len(self.words)
         ):
-            raise ValueError("expected one nominal word type and alphabet per tape")
+            raise ValueError("expected one nominal word family and alphabet per tape")
         if any(
-            len(alphabet) != size or len(set(alphabet)) != size
-            for alphabet, (_, size) in zip(
-                self.alphabets, self.relation.tapes, strict=True
-            )
+            len(alphabet) != tape.alphabet.cardinality
+            or len(set(alphabet)) != len(alphabet)
+            for alphabet, tape in zip(self.alphabets, layout.tapes, strict=True)
         ):
             raise ValueError(
-                "text relation alphabets need one distinct character per symbol"
+                "text relation alphabets need one distinct name per symbol"
             )
-        if self.operation == "conditional_log_prob" and not (
-            0 < self.relation.input_tapes < len(self.relation.tapes)
+        if len(self.fields) != len(self.owners) or tuple(sorted(self.fields)) != (
+            self.fields
         ):
-            raise ValueError("conditional likelihood requires input and output tapes")
+            raise ValueError("expected one weight identity per sorted weights field")
+        if self.operation == "log_prob" and layout.input_tapes == len(layout.tapes):
+            raise ValueError("a conditional log probability requires an output tape")
+        if (self.operation == "text") != (self.tape is not None) or (
+            self.tape is not None and not 0 <= self.tape < len(layout.tapes)
+        ):
+            raise ValueError("a rendering names one tape and a query names none")
 
 
 type ForeignSemantics = (

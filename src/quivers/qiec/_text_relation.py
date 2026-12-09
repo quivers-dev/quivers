@@ -1,82 +1,297 @@
-"""Reference-machine attachment for source-declared text relation queries."""
+"""Reference-machine attachment for the generated queries of source-declared relations.
+
+Every primitive or derived relation whose tapes have enumerated symbol
+alphabets generates checked queries over observations, a weights record,
+and limits. Each query is one foreign `Compute` request served here. The
+authored recipe is bound once per state and work limit to placeholder
+weights, and every call evaluates the recipe's slot weights at the live
+record values with `torch.func.functional_call`, so derivatives reach the
+record fields through any construction of the recipe.
+"""
 
 from __future__ import annotations
 
-from functools import lru_cache
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from functools import cached_property, lru_cache
+from math import inf, isfinite
 
 import torch
 
-from quivers.core.algebras import LOG_PROB, REAL as REAL_ALGEBRA
-from quivers.qiec.builtins import COMPUTE, COMPUTE_APPLY, compute_handler
-from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
-from quivers.qiec.checking import KernelError, KernelRegistry
-from quivers.qiec.effects import EMPTY_ROW, HandlerDef, ResumptionGrade
-from quivers.qiec.evaluator import ClauseContext, RuntimeConstructor, RuntimeHandler
-from quivers.qiec.foreign import TextRelationQuery
-from quivers.qiec.kinds import NAT
-from quivers.qiec.numbers import host_index
-from quivers.qiec.relations import (
-    ConditionedRelation,
-    RationalRelationSpec,
-    RelationTapeWord,
+from quivers.core.algebras import LOG_PROB, MARKOV, Semiring
+from quivers.core.relations import (
+    ProductiveEpsilonCycleError,
+    RelationLimitError,
+    RelationTopology,
 )
+from quivers.core.relations._cyclic import _components
+from quivers.core.relations.paths import (
+    _PathWalks,
+    _conditional_log_ratio,
+    _markov_log_weights,
+)
+from quivers.qiec._relation_operations import _RelationInterface
+from quivers.qiec.builtins import COMPUTE, COMPUTE_APPLY, compute_handler
+from quivers.qiec.canonical import LOG_WEIGHT
+from quivers.qiec.checking import KernelError, KernelRegistry
+from quivers.qiec.contracts import ParameterId
+from quivers.qiec.effects import EMPTY_ROW, HandlerDef, ResumptionGrade
+from quivers.qiec.evaluator import (
+    ClauseContext,
+    RuntimeConstructor,
+    RuntimeHandler,
+    RuntimeRecord,
+)
+from quivers.qiec.foreign import TextRelationQuery
+from quivers.qiec.numbers import host_index
+from quivers.qiec.relation_cascades import RelationCascadeSpec, RelationCascadeStep
+from quivers.qiec.relation_composition import ComposedRelationSpec
+from quivers.qiec.relation_transforms import (
+    BinaryRelationTransformSpec,
+    UnaryRelationTransformSpec,
+)
+from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.types import (
     INT,
     REAL,
     STRING,
-    IndexLiteral,
+    RecordType,
+    RowField,
     TypeApplication,
     TypeExpr,
+    TypeRow,
     product_type,
 )
 
+LIMITS_TYPE = RecordType(
+    row=TypeRow(
+        fields=(
+            RowField(label="states", type=INT),
+            RowField(label="work", type=INT),
+            RowField(label="closure", type=INT),
+        )
+    )
+)
+"""The record of query limits that `std.strings.Limits` names."""
 
-def _vector(element: TypeExpr, length: int) -> TypeExpr:
-    """Construct a vector over a positional axis.
+_LIMIT_FIELDS = ("states", "work", "closure")
+
+
+def relation_layout(relation: object) -> _RelationInterface:
+    """Return the typed tape layout of an authored relation.
 
     Parameters
     ----------
-    element : TypeExpr
-        The type of each element.
-    length : int
-        The size of the positional axis.
+    relation : object
+        A primitive specification or a derived recipe.
+
+    Returns
+    -------
+    _RelationInterface
+        The result tapes, the input arity, and the scalar algebra.
+
+    Raises
+    ------
+    TypeError
+        If the value is not an authored relation specification.
+    """
+    if isinstance(relation, RationalRelationSpec):
+        return _RelationInterface.of(relation)
+    if isinstance(relation, RelationCascadeSpec):
+        return relation._layout
+    if isinstance(
+        relation,
+        UnaryRelationTransformSpec | BinaryRelationTransformSpec,
+    ):
+        return relation._layout()
+    if isinstance(relation, ComposedRelationSpec):
+        return as_cascade(relation)._layout
+    raise TypeError("a text relation query requires an authored relation")
+
+
+def as_cascade(relation: object) -> RelationCascadeSpec:
+    """Express any authored relation as a cascade whose last step is the result.
+
+    Parameters
+    ----------
+    relation : object
+        A primitive specification or a derived recipe.
+
+    Returns
+    -------
+    RelationCascadeSpec
+        The same relation as one acyclic step table.
+
+    Raises
+    ------
+    TypeError
+        If the value is not an authored relation specification.
+    """
+    if isinstance(relation, RelationCascadeSpec):
+        return relation
+    if isinstance(relation, RationalRelationSpec):
+        return RelationCascadeSpec(
+            steps=(RelationCascadeStep(name="relation", primitive=relation),)
+        )
+    if isinstance(relation, ComposedRelationSpec):
+        operands = (relation.left, relation.right)
+        operation = "compose"
+        extra: dict[str, object] = {}
+    elif isinstance(relation, BinaryRelationTransformSpec):
+        operands = (relation.left, relation.right)
+        operation = relation.operation
+        extra = {
+            "positions": relation.shared_tapes or (),
+            "keep_shared": relation.keep_shared,
+        }
+    elif isinstance(relation, UnaryRelationTransformSpec):
+        operands = (relation.source,)
+        operation = relation.operation
+        extra = {"positions": relation.positions, "word": relation.word}
+    else:
+        raise TypeError("a text relation query requires an authored relation")
+    steps = tuple(
+        RelationCascadeStep(name=f"operand{index}", primitive=operand)
+        for index, operand in enumerate(operands)
+    )
+    return RelationCascadeSpec(
+        steps=(
+            *steps,
+            RelationCascadeStep(
+                name="result",
+                operation=operation,  # type: ignore[arg-type]
+                operands=tuple(range(len(steps))),
+                **extra,  # type: ignore[arg-type]
+            ),
+        )
+    )
+
+
+def weight_fields(relation: object) -> tuple[tuple[str, ParameterId], ...]:
+    """Return the weights record of an authored relation.
+
+    A derived relation has the weights of every primitive it reaches.
+    A name used by several primitives denotes one identity and one field.
+
+    Parameters
+    ----------
+    relation : object
+        A primitive specification or a derived recipe.
+
+    Returns
+    -------
+    tuple of pairs
+        Each field label with its original identity, in label order.
+
+    Raises
+    ------
+    ValueError
+        If one name denotes two identities.
+    """
+    owners: dict[str, ParameterId] = {}
+    for step in as_cascade(relation).steps:
+        if step.primitive is None:
+            continue
+        for name, identity in zip(
+            step.primitive.weight_names, step.primitive.weight_parameters, strict=True
+        ):
+            if owners.setdefault(name, identity) != identity:
+                raise ValueError(f"weight {name!r} names two weight identities")
+    return tuple(sorted(owners.items()))
+
+
+def carrier_type(relation: object) -> TypeExpr:
+    """Return the scalar carrier of an authored relation's weights.
+
+    Parameters
+    ----------
+    relation : object
+        A primitive specification or a derived recipe.
 
     Returns
     -------
     TypeExpr
-        The corresponding statically shaped tensor type.
+        `LogWeight` for LogProb and `Real` for Markov.
     """
-    return tensor_type(element, (IndexLiteral(value=length, sort=NAT),))
+    return LOG_WEIGHT if relation_layout(relation).algebra is LOG_PROB else REAL
+
+
+def record_types(
+    adapter: TextRelationQuery, words: tuple[TypeExpr, ...]
+) -> tuple[RecordType, RecordType, RecordType]:
+    """Return the weights, counts, and path record types of a relation.
+
+    Parameters
+    ----------
+    adapter : TextRelationQuery
+        The descriptor of the relation.
+    words : tuple[TypeExpr, ...]
+        The nominal observation type of each tape.
+
+    Returns
+    -------
+    tuple of RecordType
+        The weights, counts, and path records.
+    """
+    carrier = carrier_type(adapter.relation)
+    weights = RecordType(
+        row=TypeRow(
+            fields=tuple(RowField(label=name, type=carrier) for name in adapter.fields)
+        )
+    )
+    counts = RecordType(
+        row=TypeRow(
+            fields=tuple(RowField(label=name, type=REAL) for name in adapter.fields)
+        )
+    )
+    path = RecordType(
+        row=TypeRow(
+            fields=(
+                RowField(label="weight", type=carrier),
+                RowField(label="counts", type=counts),
+                *(
+                    RowField(label=f"tape{index}", type=word)
+                    for index, word in enumerate(words)
+                ),
+            )
+        )
+    )
+    return weights, counts, path
 
 
 def query_types(
     adapter: TextRelationQuery, words: tuple[TypeExpr, ...]
 ) -> tuple[tuple[TypeExpr, ...], TypeExpr]:
-    """Return the argument types and result type for the selected query.
+    """Return the request's argument types and result type.
 
     Parameters
     ----------
     adapter : TextRelationQuery
         The descriptor of the relation and operation.
     words : tuple[TypeExpr, ...]
-        The nominal type of each tape's word.
+        The nominal observation type of each tape.
 
     Returns
     -------
     tuple
-        The argument types in source order and the scalar result type.
+        The argument types in order and the result type.
     """
-    relation = adapter.relation
-    assert isinstance(relation, RationalRelationSpec)
-    carrier = LOG_WEIGHT if relation.algebra == LOG_PROB.subject else REAL
-    weights = _vector(carrier, len(set(relation.weight_parameters)))
-    inputs = (*words, weights, INT, INT)
-    if adapter.operation == "expected_edit_count":
-        return (*inputs, _vector(INT, len(relation.arcs))), REAL
-    return (
-        inputs,
-        LOG_WEIGHT if adapter.operation == "conditional_log_prob" else carrier,
-    )
+    if adapter.operation == "text":
+        assert adapter.tape is not None
+        return (words[adapter.tape],), STRING
+    weights, counts, path = record_types(adapter, words)
+    inputs = (*words, weights, LIMITS_TYPE)
+    if adapter.operation == "sample":
+        return (*inputs, REAL), path
+    results: dict[str, TypeExpr] = {
+        "weight": carrier_type(adapter.relation),
+        "log_prob": LOG_WEIGHT,
+        "expected_counts": counts,
+        "best": path,
+        "entropy": REAL,
+    }
+    return inputs, results[adapter.operation]
 
 
 def validate_text_relation(
@@ -100,24 +315,35 @@ def validate_text_relation(
         types.
     """
     words: list[TypeExpr] = []
-    for identity in adapter.words:
-        constructor = registry.constructors.get(identity)
+    for text, split, unobserved in adapter.words:
+        constructors = [registry.constructors.get(item) for item in (text, split)]
+        absent = registry.constructors.get(unobserved)
         family = (
-            None if constructor is None else registry.families.get(constructor.family)
+            None
+            if constructors[0] is None
+            else registry.families.get(constructors[0].family)
         )
         if (
-            constructor is None
-            or family is None
+            family is None
+            or absent is None
             or not family.closed
-            or family.constructors != (identity,)
+            or set(family.constructors) != {text, split, unobserved}
             or family.parameters
             or family.indices
-            or constructor.telescope
-            or constructor.result_indices
-            or tuple(field.type for field in constructor.fields) != (STRING,)
+            or any(
+                constructor is None
+                or constructor.family != family.id
+                or constructor.telescope
+                or constructor.result_indices
+                or tuple(field.type for field in constructor.fields) != (STRING,)
+                for constructor in constructors
+            )
+            or absent.family != family.id
+            or absent.fields
+            or absent.telescope
         ):
             raise KernelError(
-                "a text relation tape requires a nominal word constructor"
+                "a text relation tape requires a nominal observation family"
             )
         words.append(TypeApplication(constructor=family.type_constructor))
     inputs, result = query_types(adapter, tuple(words))
@@ -144,10 +370,753 @@ def validate_text_relation(
         )
 
 
+@contextmanager
+def _limits(relation: str) -> Iterator[None]:
+    """Name the limit to raise when a construction or query exceeds one.
+
+    Parameters
+    ----------
+    relation : str
+        The relation named in diagnostics.
+
+    Yields
+    ------
+    None
+        Control, inside which a limit error is renamed.
+
+    Raises
+    ------
+    ValueError
+        Naming the `std.strings.Limits` field that was exceeded.
+    """
+    try:
+        yield
+    except ProductiveEpsilonCycleError as error:
+        raise ValueError(
+            f"a query of {relation!r} has a productive epsilon cycle, which needs "
+            "closure: raise `closure` in the limits above 0"
+        ) from error
+    except RelationLimitError as error:
+        message = str(error)
+        field = (
+            "closure"
+            if "closure" in message
+            else "states"
+            if "states" in message
+            else "work"
+        )
+        raise ValueError(
+            f"a query of {relation!r} exceeds its limits ({message}): raise "
+            f"`{field}` in the limits"
+        ) from error
+
+
+@dataclass(frozen=True, slots=True)
+class _Path:
+    """An accepting path of the result topology.
+
+    Parameters
+    ----------
+    initial : int
+        The original initial state.
+    arcs : tuple of int
+        The arc occurrences of the result topology, in order.
+    final : int
+        The original final state.
+    """
+
+    initial: int
+    arcs: tuple[int, ...]
+    final: int
+
+
+class _Machine:
+    """The bound recipe of one relation at one state and work limit.
+
+    Parameters
+    ----------
+    adapter : TextRelationQuery
+        The relation and its weights record.
+    states, work : int
+        The construction limits.
+    name : str
+        The relation named in diagnostics.
+    """
+
+    def __init__(
+        self, adapter: TextRelationQuery, states: int, work: int, name: str
+    ) -> None:
+        layout = relation_layout(adapter.relation)
+        self.algebra: Semiring = layout.algebra
+        self.input_tapes = layout.input_tapes
+        self.name = name
+        placeholder = 0.0 if self.algebra is LOG_PROB else 1.0
+        values = {
+            owner: torch.tensor(placeholder, dtype=torch.float64)
+            for owner in adapter.owners
+        }
+        with _limits(name):
+            relation = as_cascade(adapter.relation).bind(
+                values, max_states=states, max_work=work
+            )
+        self.topology: RelationTopology = relation.topology
+        self.module = relation.module()
+        names = {
+            id(tensor): name
+            for name, tensor in (
+                *self.module.named_buffers(),
+                *self.module.named_parameters(),
+            )
+        }
+        # every primitive the recipe reaches registers its owners
+        self.names = tuple(names[id(values[owner])] for owner in adapter.owners)
+        self.states = states
+        self.work = work
+
+    def slots(self, values: tuple[torch.Tensor, ...]) -> torch.Tensor:
+        """Evaluate the result topology's slot weights at the given field values.
+
+        Parameters
+        ----------
+        values : tuple of torch.Tensor
+            One scalar per weights field, in field order.
+
+        Returns
+        -------
+        torch.Tensor
+            The differentiable slot weights in the relation's algebra.
+        """
+        return torch.func.functional_call(
+            self.module, dict(zip(self.names, values, strict=True)), ()
+        )
+
+    def log_slots(self, values: tuple[torch.Tensor, ...]) -> torch.Tensor:
+        """Evaluate the slot weights in log space.
+
+        Parameters
+        ----------
+        values : tuple of torch.Tensor
+            One scalar per weights field, in the relation's algebra.
+
+        Returns
+        -------
+        torch.Tensor
+            The log slot weights, with minus infinity at zero.
+        """
+        slots = self.slots(values)
+        return slots if self.algebra is LOG_PROB else _markov_log_weights(slots)
+
+    def log_slots_at(self, theta: torch.Tensor) -> torch.Tensor:
+        """Evaluate log slot weights from log field values.
+
+        Parameters
+        ----------
+        theta : torch.Tensor
+            The log value of each field.
+
+        Returns
+        -------
+        torch.Tensor
+            The log slot weights, differentiable in `theta`.
+        """
+        if self.algebra is LOG_PROB:
+            return self.slots(tuple(theta.unbind()))
+        return _markov_log_weights(self.slots(tuple(theta.exp().unbind())))
+
+    @lru_cache(maxsize=64)  # noqa: B019
+    def walks(
+        self, words: tuple[tuple[int, ...] | None, ...], closure: int
+    ) -> _PathWalks:
+        """Compile the observation graph with unobserved tapes erased.
+
+        Parameters
+        ----------
+        words : tuple
+            The symbols of each observed tape, or None for an unobserved one.
+        closure : int
+            The productive closure bound; zero requires an acyclic graph.
+
+        Returns
+        -------
+        _PathWalks
+            The bounded observation graph keeping the arc occurrences.
+        """
+        erased = tuple(word is None for word in words)
+        topology = self.topology
+        if any(erased):
+            topology = replace(
+                topology,
+                arcs=tuple(
+                    replace(
+                        arc,
+                        labels=tuple(
+                            None if erased[tape] else label
+                            for tape, label in enumerate(arc.labels)
+                        ),
+                    )
+                    for arc in topology.arcs
+                ),
+            )
+        with _limits(self.name):
+            return _PathWalks(
+                topology,
+                tuple(() if word is None else word for word in words),
+                self.states,
+                self.work,
+                closure or None,
+            )
+
+    def log_total(self, walks: _PathWalks, log_slots: torch.Tensor) -> torch.Tensor:
+        """Sum the accepting paths of an observation in log space.
+
+        Parameters
+        ----------
+        walks : _PathWalks
+            The observation graph.
+        log_slots : torch.Tensor
+            The log slot weights.
+
+        Returns
+        -------
+        torch.Tensor
+            The log path sum.
+        """
+        with _limits(self.name):
+            return walks._forward.evaluate(log_slots, LOG_PROB)[0]
+
+
+def _theta(values: tuple[torch.Tensor, ...], algebra: Semiring) -> torch.Tensor:
+    """Return the log field values, as a tensor that can be differentiated.
+
+    Parameters
+    ----------
+    values : tuple of torch.Tensor
+        The live field values in the relation's algebra.
+    algebra : Semiring
+        Markov or LogProb.
+
+    Returns
+    -------
+    torch.Tensor
+        One log value per field, tracking the live values when they track
+        derivatives, and a fresh leaf otherwise.
+    """
+    stacked = torch.stack(values) if values else torch.zeros(0, dtype=torch.float64)
+    theta = stacked if algebra is LOG_PROB else _markov_log_weights(stacked)
+    if not theta.requires_grad:
+        theta = theta.detach().requires_grad_(True)
+    return theta
+
+
+def _uses(total: torch.Tensor, theta: torch.Tensor, tracked: bool) -> torch.Tensor:
+    """Differentiate a log weight by the log field values.
+
+    Parameters
+    ----------
+    total : torch.Tensor
+        A log path weight or log path sum, as a function of `theta`.
+    theta : torch.Tensor
+        The log field values.
+    tracked : bool
+        Whether the result must itself carry derivatives of the fields.
+
+    Returns
+    -------
+    torch.Tensor
+        The number of uses of each field along a path, or its expectation.
+    """
+    if not theta.numel():
+        return theta.detach()
+    (gradient,) = torch.autograd.grad(
+        total, theta, create_graph=tracked, allow_unused=True
+    )
+    if gradient is None:
+        return torch.zeros_like(theta.detach())
+    return gradient if tracked else gradient.detach()
+
+
+def _best(walks: _PathWalks, log_slots: list[float]) -> _Path:
+    """Select a maximum-weight accepting path of an observation graph.
+
+    Paths rank by log weight, then by fewer arcs; among equal paths the
+    earlier choice wins at every state, stopping before any arc and arcs
+    in occurrence order. Components are solved from the sinks, each by
+    Bellman-Ford over its internal arcs.
+
+    Parameters
+    ----------
+    walks : _PathWalks
+        The observation graph.
+    log_slots : list of float
+        The log slot weights.
+
+    Returns
+    -------
+    _Path
+        The selected path.
+
+    Raises
+    ------
+    ValueError
+        If no accepting path has positive weight, or a cycle has positive
+        gain so that no path is maximal.
+    """
+    topology = walks._topology
+    arcs = walks._arcs
+    options: dict[int, list[tuple[int | None, int, int]]] = {}
+    states = set(walks._order)
+    for state in states:
+        choices: list[tuple[int | None, int, int]] = []
+        if (slot := walks._final.get(state)) is not None:
+            choices.append((None, state, slot))
+        for target, arc_id in sorted(arcs[state], key=lambda edge: edge[1]):
+            choices.append((arc_id, target, topology.arcs[arc_id].weight))
+        options[state] = choices
+    reverse: list[list[int]] = [[] for _ in arcs]
+    for source in states:
+        for target, _ in arcs[source]:
+            reverse[target].append(source)
+    value: dict[int, tuple[float, int]] = {}
+    choice: dict[int, int] = {}
+
+    def candidate(state: int, index: int) -> tuple[float, int] | None:
+        arc_id, target, slot = options[state][index]
+        weight = log_slots[slot]
+        if weight == -inf:
+            return None
+        if arc_id is None:
+            return weight, 0
+        if target not in value:
+            return None
+        rest, length = value[target]
+        return weight + rest, length + 1
+
+    def relax(state: int) -> bool:
+        best: tuple[float, int] | None = None
+        selected = -1
+        for index in range(len(options[state])):
+            found = candidate(state, index)
+            if found is None:
+                continue
+            if best is None or (found[0], -found[1]) > (best[0], -best[1]):
+                best, selected = found, index
+        if best is None or value.get(state) == best:
+            return False
+        if best[0] == inf:
+            raise ValueError("a path weight is outside the evaluation precision")
+        value[state] = best
+        choice[state] = selected
+        return True
+
+    components = list(_components([tuple(row) for row in arcs], reverse, states))
+    for members in reversed(components):
+        for _ in range(len(members) + 1):
+            if not any([relax(state) for state in members]):
+                break
+        else:
+            raise ValueError(
+                "a cycle of the observation has weight above one, so no path "
+                "has maximum weight"
+            )
+    start: tuple[tuple[float, int], int, int] | None = None
+    for state, slot in walks._initial:
+        if state not in value or log_slots[slot] == -inf:
+            continue
+        rest, length = value[state]
+        key = (log_slots[slot] + rest, length)
+        if start is None or (key[0], -key[1]) > (start[0][0], -start[0][1]):
+            start = (key, state, slot)
+    if start is None:
+        raise ValueError("no accepting path of the observation has positive weight")
+    state = start[1]
+    first = state
+    path: list[int] = []
+    while True:
+        arc_id, target, _ = options[state][choice[state]]
+        if arc_id is None:
+            return _Path(walks._original[first], tuple(path), walks._original[state])
+        path.append(arc_id)
+        state = target
+
+
+class _Query:
+    """Decode observations and evaluate the selected query.
+
+    Parameters
+    ----------
+    adapter : TextRelationQuery
+        The relation, its tapes, and the operation.
+    name : str
+        The relation named in diagnostics.
+    """
+
+    def __init__(self, adapter: TextRelationQuery, name: str) -> None:
+        self.adapter = adapter
+        self.name = name
+        self.symbols = tuple(
+            {symbol: index for index, symbol in enumerate(alphabet)}
+            for alphabet in adapter.alphabets
+        )
+        self.lengths = tuple(
+            sorted({len(symbol) for symbol in alphabet}, reverse=True)
+            for alphabet in adapter.alphabets
+        )
+
+    @cached_property
+    def layout(self) -> _RelationInterface:
+        """The relation's tapes and algebra.
+
+        Returns
+        -------
+        _RelationInterface
+            The result layout.
+        """
+        return relation_layout(self.adapter.relation)
+
+    @lru_cache(maxsize=8)  # noqa: B019
+    def machine(self, states: int, work: int) -> _Machine:
+        """Bind the recipe at one pair of construction limits.
+
+        Parameters
+        ----------
+        states, work : int
+            The construction limits.
+
+        Returns
+        -------
+        _Machine
+            The bound recipe.
+        """
+        return _Machine(self.adapter, states, work, self.name)
+
+    def decode(self, tape: int, value: object) -> tuple[int, ...] | None:
+        """Read one observation as symbol indices.
+
+        Parameters
+        ----------
+        tape : int
+            The tape position.
+        value : object
+            The runtime observation.
+
+        Returns
+        -------
+        tuple of int or None
+            The symbols, or None for an unobserved tape.
+
+        Raises
+        ------
+        TypeError
+            If the value is not an observation of this tape.
+        ValueError
+            If the text holds a symbol outside the tape's alphabet.
+        """
+        text_id, split_id, any_id = self.adapter.words[tape]
+        if not isinstance(value, RuntimeConstructor) or value.constructor not in (
+            text_id,
+            split_id,
+            any_id,
+        ):
+            raise TypeError(
+                f"received a value that is not an observation of tape {tape}"
+            )
+        if value.constructor == any_id:
+            return None
+        (text,) = value.fields
+        assert isinstance(text, str)
+        table = self.symbols[tape]
+        alphabet = self.layout.tapes[tape].alphabet.name
+        if value.constructor == split_id:
+            pieces = text.split()
+            for piece in pieces:
+                if piece not in table:
+                    raise ValueError(
+                        f"tape {tape} of {self.name!r} has a symbol outside "
+                        f"{alphabet!r}: {piece!r}"
+                    )
+            return tuple(table[piece] for piece in pieces)
+        symbols: list[int] = []
+        position = 0
+        while position < len(text):
+            for length in self.lengths[tape]:
+                piece = text[position : position + length]
+                if len(piece) == length and piece in table:
+                    symbols.append(table[piece])
+                    position += length
+                    break
+            else:
+                raise ValueError(
+                    f"tape {tape} of {self.name!r} has a symbol outside "
+                    f"{alphabet!r}: {text[position]!r} at position {position}"
+                )
+        return tuple(symbols)
+
+    def fields(self, record: object) -> tuple[torch.Tensor, ...]:
+        """Read and check the weights record.
+
+        Parameters
+        ----------
+        record : object
+            The runtime weights record.
+
+        Returns
+        -------
+        tuple of torch.Tensor
+            One scalar per field, in field order.
+
+        Raises
+        ------
+        ValueError
+            If a field is outside the relation's algebra.
+        """
+        assert isinstance(record, RuntimeRecord)
+        values: list[torch.Tensor] = []
+        for label in self.adapter.fields:
+            value = record.field(label)
+            assert isinstance(value, torch.Tensor)
+            value = value.to(dtype=torch.float64)
+            number = float(value.detach())
+            if self.layout.algebra is MARKOV and not (isfinite(number) and number >= 0):
+                raise ValueError(
+                    f"weight {label!r} of {self.name!r} must be a finite "
+                    f"nonnegative real, got {number}"
+                )
+            if self.layout.algebra is LOG_PROB and not (
+                number == -inf or isfinite(number)
+            ):
+                raise ValueError(
+                    f"weight {label!r} of {self.name!r} must be a finite log "
+                    f"weight or minus infinity, got {number}"
+                )
+            values.append(value)
+        return tuple(values)
+
+    @staticmethod
+    def limits(record: object) -> tuple[int, int, int]:
+        """Read and check the limits record.
+
+        Parameters
+        ----------
+        record : object
+            The runtime limits record.
+
+        Returns
+        -------
+        tuple of int
+            The state, work, and closure limits.
+
+        Raises
+        ------
+        ValueError
+            If a limit is negative.
+        """
+        assert isinstance(record, RuntimeRecord)
+        result = []
+        for label in _LIMIT_FIELDS:
+            limit = host_index(record.field(label), f"limit {label!r}")
+            if limit < 0:
+                raise ValueError(f"limit {label!r} must be nonnegative, got {limit}")
+            result.append(limit)
+        return result[0], result[1], result[2]
+
+    def text(self, value: object) -> str:
+        """Render one observed word as the concatenation of its symbol names.
+
+        Parameters
+        ----------
+        value : object
+            The runtime observation.
+
+        Returns
+        -------
+        str
+            The text.
+
+        Raises
+        ------
+        ValueError
+            If the tape is unobserved.
+        """
+        tape = self.adapter.tape
+        assert tape is not None
+        symbols = self.decode(tape, value)
+        if symbols is None:
+            raise ValueError(
+                f"tape {tape} of {self.name!r} is unobserved and has no text"
+            )
+        alphabet = self.adapter.alphabets[tape]
+        return "".join(alphabet[symbol] for symbol in symbols)
+
+    def path_record(
+        self,
+        machine: _Machine,
+        walks: _PathWalks,
+        path: _Path,
+        values: tuple[torch.Tensor, ...],
+        result_type: TypeExpr,
+    ) -> RuntimeRecord:
+        """Assemble the weight, counts, and words of one path.
+
+        Parameters
+        ----------
+        machine : _Machine
+            The bound recipe.
+        walks : _PathWalks
+            The observation graph the path was selected in.
+        path : _Path
+            The path.
+        values : tuple of torch.Tensor
+            The live field values.
+        result_type : TypeExpr
+            The path record type.
+
+        Returns
+        -------
+        RuntimeRecord
+            The path record.
+        """
+        topology = machine.topology
+        slots = (
+            walks._initial_by_state[path.initial],
+            *(topology.arcs[arc].weight for arc in path.arcs),
+            topology._final_slots[path.final],
+        )
+        index = torch.tensor(slots, dtype=torch.long)
+        live = machine.slots(values).index_select(0, index)
+        weight = live.sum() if machine.algebra is LOG_PROB else live.prod()
+        tracked = torch.is_grad_enabled() and any(v.requires_grad for v in values)
+        with torch.enable_grad():
+            theta = _theta(values, machine.algebra)
+            used = machine.log_slots_at(theta).index_select(0, index).sum()
+            counts = _uses(used, theta, tracked)
+        assert isinstance(result_type, RecordType)
+        words: list[RuntimeConstructor] = []
+        for tape, (_, split_id, _) in enumerate(self.adapter.words):
+            names = self.adapter.alphabets[tape]
+            symbols = (topology.arcs[arc].labels[tape] for arc in path.arcs)
+            text = " ".join(names[symbol] for symbol in symbols if symbol is not None)
+            word_type = result_type.row.lookup(f"tape{tape}")
+            assert word_type is not None
+            words.append(
+                RuntimeConstructor(
+                    constructor=split_id,
+                    static_arguments=(),
+                    fields=(text,),
+                    result_type=word_type,
+                )
+            )
+        entries = {
+            "weight": weight,
+            "counts": self.counts_record(counts),
+            **{f"tape{tape}": word for tape, word in enumerate(words)},
+        }
+        labels = tuple(sorted(entries))
+        return RuntimeRecord(
+            labels=labels, values=tuple(entries[label] for label in labels)
+        )
+
+    def counts_record(self, counts: torch.Tensor) -> RuntimeRecord:
+        """Wrap one count per weights field as a record.
+
+        Parameters
+        ----------
+        counts : torch.Tensor
+            The counts in field order.
+
+        Returns
+        -------
+        RuntimeRecord
+            The counts record.
+        """
+        return RuntimeRecord(labels=self.adapter.fields, values=tuple(counts.unbind()))
+
+    def evaluate(self, argument: object, result_type: TypeExpr) -> object:
+        """Evaluate the selected query at the checked runtime arguments.
+
+        Parameters
+        ----------
+        argument : object
+            The observations, weights record, limits, and a sampling draw.
+        result_type : TypeExpr
+            The checked result type.
+
+        Returns
+        -------
+        object
+            The query's value.
+        """
+        adapter = self.adapter
+        assert isinstance(argument, tuple)
+        if adapter.operation == "text":
+            (word,) = argument
+            return self.text(word)
+        arity = len(adapter.words)
+        words = tuple(
+            self.decode(tape, value) for tape, value in enumerate(argument[:arity])
+        )
+        values = self.fields(argument[arity])
+        states, work, closure = self.limits(argument[arity + 1])
+        machine = self.machine(states, work)
+        walks = machine.walks(words, closure)
+        operation = adapter.operation
+        if operation == "weight":
+            slots = machine.slots(values)
+            with _limits(self.name):
+                return walks._forward.evaluate(slots, machine.algebra)[0]
+        if operation == "log_prob":
+            log_slots = machine.log_slots(values)
+            inputs = machine.input_tapes
+            marginal = machine.walks(
+                (*words[:inputs], *(None,) * (len(words) - inputs)), closure
+            )
+            numerator = machine.log_total(walks, log_slots)
+            denominator = machine.log_total(marginal, log_slots)
+            if not bool(torch.isfinite(denominator)):
+                raise ValueError(
+                    f"the input observation of {self.name!r} has no accepting "
+                    "path of positive weight, so it has no conditional law"
+                )
+            return _conditional_log_ratio(numerator, denominator, LOG_PROB)
+        if operation == "entropy":
+            log_slots = machine.log_slots(values)
+            with _limits(self.name):
+                return walks.statistics(log_slots, LOG_PROB, None, None, None).entropy
+        if operation == "expected_counts":
+            tracked = torch.is_grad_enabled() and any(v.requires_grad for v in values)
+            with torch.enable_grad():
+                theta = _theta(values, machine.algebra)
+                total = machine.log_total(walks, machine.log_slots_at(theta))
+                if not bool(torch.isfinite(total)):
+                    raise ValueError(
+                        f"the observation of {self.name!r} has no accepting path "
+                        "of positive weight, so it has no path law"
+                    )
+                counts = _uses(total, theta, tracked)
+            return self.counts_record(counts)
+        log_slots = machine.log_slots(values).detach()
+        if operation == "best":
+            with _limits(self.name):
+                path = _best(walks, log_slots.tolist())
+        else:
+            seed = argument[arity + 2]
+            assert isinstance(seed, torch.Tensor)
+            generator = torch.Generator().manual_seed(int(float(seed) * 2**53) % 2**63)
+            with _limits(self.name):
+                drawn = walks._draw(
+                    log_slots,
+                    LOG_PROB,
+                    generator,
+                    work if walks._cyclic else None,
+                )
+            assert drawn is not None
+            path = _Path(drawn.initial_state, drawn.arc_ids, drawn.final_state)
+        return self.path_record(machine, walks, path, values, result_type)
+
+
 def text_relation_handler(
     definition: HandlerDef, adapter: TextRelationQuery
 ) -> RuntimeHandler:
-    """Compile sparse observations on demand and evaluate them at each call's weights.
+    """Serve a generated relation query on the reference machine.
 
     Parameters
     ----------
@@ -161,109 +1130,29 @@ def text_relation_handler(
     RuntimeHandler
         A linear sparse relation query attachment.
     """
-    relation = adapter.relation
-    assert isinstance(relation, RationalRelationSpec)
-    symbol_tables = tuple(
-        {symbol: index for index, symbol in enumerate(alphabet)}
-        for alphabet in adapter.alphabets
-    )
-    arity = len(adapter.words)
+    name = definition.name.rsplit(".", 2)[0]
+    query = _Query(adapter, name)
+    result = definition.output_type
 
-    @lru_cache(maxsize=16)
-    def condition(
-        texts: tuple[str, ...], states: int, work: int
-    ) -> ConditionedRelation:
-        """Encode text with the declared alphabets and prepare the fixed observation.
-
-        Parameters
-        ----------
-        texts : tuple[str, ...]
-            The tape contents in source order.
-        states, work : int
-            The allowed states and candidate arcs.
-
-        Returns
-        -------
-        ConditionedRelation
-            A weight-independent observation.
-
-        Raises
-        ------
-        ValueError
-            A character is outside its tape's alphabet.
-        """
-        words: list[RelationTapeWord] = []
-        for tape, (text, table) in enumerate(zip(texts, symbol_tables, strict=True)):
-            try:
-                symbols = tuple(table[symbol] for symbol in text)
-            except KeyError as error:
-                raise ValueError(
-                    f"tape {tape} has a character outside {relation.tapes[tape][0]!r}: "
-                    f"{error.args[0]!r}"
-                ) from error
-            words.append(
-                RelationTapeWord(
-                    tape=tape, alphabet=relation.tapes[tape], symbols=symbols
-                )
-            )
-        return ConditionedRelation(
-            relation=relation, tapes=tuple(words), max_states=states, max_work=work
-        )
-
-    def evaluate(argument: object, _context: ClauseContext) -> torch.Tensor:
-        """Evaluate a sparse query at the checked runtime arguments.
+    def evaluate(argument: object, _context: ClauseContext) -> object:
+        """Evaluate the query at the checked runtime arguments.
 
         Parameters
         ----------
         argument : object
-            The nominal words, weights, limits, and any edit counts.
+            The request's argument.
         _context : ClauseContext
             The current handler context, unused by the query.
 
         Returns
         -------
-        torch.Tensor
-            A differentiable scalar of the operation's result type.
-
-        Raises
-        ------
-        TypeError
-            A word does not have the constructor this tape declares.
+        object
+            The query's value.
         """
-        assert isinstance(argument, tuple)
-        texts: list[str] = []
-        for encoded, identity in zip(argument[:arity], adapter.words, strict=True):
-            if (
-                not isinstance(encoded, RuntimeConstructor)
-                or encoded.constructor != identity
-                or len(encoded.fields) != 1
-                or not isinstance(encoded.fields[0], str)
-            ):
-                raise TypeError("received a word in the wrong relation tape type")
-            texts.append(encoded.fields[0])
-        weights, states, work, *costs = argument[arity:]
-        assert isinstance(weights, torch.Tensor)
-        query = condition(
-            tuple(texts),
-            host_index(states, "relation state limit"),
-            host_index(work, "relation work limit"),
-        )
-        if adapter.operation == "pair_weight":
-            return query.path_sum(weights)
-        if adapter.operation == "conditional_log_prob":
-            return query.conditional_log_prob(weights)
-        (edits,) = costs
-        assert isinstance(edits, torch.Tensor)
-        return query.expected_edit_count(
-            weights,
-            tuple(host_index(cost, "arc edit count") for cost in edits.unbind()),
-        )
+        return query.evaluate(argument, result)
 
-    result = definition.output_type
-    algebra = LOG_PROB if result == LOG_WEIGHT else REAL_ALGEBRA
-
-    def is_scalar(value: object) -> bool:
-        """Check the result carrier of the selected query.
+    def valid(value: object) -> bool:
+        """Check the result's runtime representation against its type.
 
         Parameters
         ----------
@@ -273,20 +1162,38 @@ def text_relation_handler(
         Returns
         -------
         bool
-            Whether the candidate is a scalar in the carrier.
+            Whether the candidate has the shape of the result type.
         """
+        if isinstance(result, RecordType):
+            return isinstance(value, RuntimeRecord) and value.labels == (
+                result.row.labels
+            )
+        if result == STRING:
+            return isinstance(value, str)
         return (
             isinstance(value, torch.Tensor)
             and value.shape == ()
             and value.is_floating_point()
-            and bool(algebra.contains(value))
         )
 
     runtime = compute_handler(
         evaluate,
         effect=definition.effect,
-        result_validator=is_scalar,
+        result_validator=valid,
         answer_type=result,
         key=definition.name,
     )
     return runtime.with_(definition=definition)
+
+
+__all__ = [
+    "LIMITS_TYPE",
+    "as_cascade",
+    "carrier_type",
+    "query_types",
+    "record_types",
+    "relation_layout",
+    "text_relation_handler",
+    "validate_text_relation",
+    "weight_fields",
+]

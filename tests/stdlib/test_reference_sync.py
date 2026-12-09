@@ -110,6 +110,13 @@ WITHOUT_EXAMPLES: dict[str, dict[str, str]] = {
     | _reasons(
         _THEORY, "", "Carrier", "ClosedSemiring", "OmegaContinuousSemiring", "Semiring"
     ),
+    "std.strings": _reasons(
+        "a test term cannot read a record; {spec} runs the relation queries at "
+        "these limits",
+        "tests/dsl/test_text_relation_members.py",
+        "Limits",
+        "limits",
+    ),
     "std.syntax.lambda": {
         "LambdaNotation": "a notation changes how terms print, which the "
         "example 'printing through the notation' of Lambda shows",

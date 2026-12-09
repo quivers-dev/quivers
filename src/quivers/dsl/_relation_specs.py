@@ -74,32 +74,26 @@ def _alphabet(
     raise ValueError(f"relation tape {original!r} requires a declared finite alphabet")
 
 
-def character_alphabets(
-    syntax: Module,
-) -> dict[str, tuple[QiecRelationDecl, tuple[str, ...]]]:
-    """Read source tape alphabets that encode text as individual characters."""
-    objects = {
-        name: statement
+def symbol_alphabets(syntax: Module) -> dict[str, tuple[str, ...]]:
+    """Read the symbol names of every enumerated object, by object name.
+
+    Parameters
+    ----------
+    syntax : Module
+        The parsed module.
+
+    Returns
+    -------
+    dict[str, tuple[str, ...]]
+        The symbols of each enumerated object, in declaration order, which
+        is the order of their arc labels.
+    """
+    return {
+        name: statement.init.elements
         for statement in syntax.statements
-        if isinstance(statement, ObjectDecl)
+        if isinstance(statement, ObjectDecl) and isinstance(statement.init, TypeEnumSet)
         for name in statement.names
     }
-    result = {}
-    for declaration in syntax.statements:
-        if not isinstance(declaration, QiecRelationDecl):
-            continue
-        alphabets: list[str] = []
-        for tape in declaration.tapes:
-            try:
-                _, elements = _alphabet(tape.alphabet, objects)
-            except ValueError:
-                break
-            if elements is None or any(len(element) != 1 for element in elements):
-                break
-            alphabets.append("".join(elements))
-        else:
-            result[declaration.name] = (declaration, tuple(alphabets))
-    return result
 
 
 def _specification(
@@ -305,3 +299,104 @@ def authored_relation_specs(
         except (TypeError, ValueError, dx.ValidationError) as error:
             raise diagnostic(declaration, str(error)) from error
     return {name: result[name] for name in declarations}
+
+
+def text_relations(
+    syntax: Module, module_name: str, file_path: str
+) -> dict[str, tuple[_Declaration, AuthoredRelationSpec, tuple[tuple[str, ...], ...]]]:
+    """Select the relations whose result tapes read and render text.
+
+    A relation qualifies, whether primitive or derived, when every tape
+    of its result has an enumerated alphabet of single-character
+    symbols.
+
+    Parameters
+    ----------
+    syntax : Module
+        The parsed module.
+    module_name : str
+        The module's name, which the weight identities derive from.
+    file_path : str
+        The file diagnostics name.
+
+    Returns
+    -------
+    dict
+        Each qualifying relation's declaration, specification, and the
+        symbol names of each tape, in source order.
+    """
+    from quivers.qiec._text_relation import relation_layout
+
+    declarations = {
+        statement.name: statement
+        for statement in syntax.statements
+        if isinstance(
+            statement,
+            QiecRelationDecl | QiecRelationComposeDecl | QiecRelationTransformDecl,
+        )
+    }
+    if not declarations:
+        return {}
+    symbols = symbol_alphabets(syntax)
+    specs = authored_relation_specs(syntax, module_name, file_path)
+    result = {}
+    for name, declaration in declarations.items():
+        tapes = relation_layout(specs[name]).tapes
+        alphabets = tuple(symbols.get(tape.alphabet.name) for tape in tapes)
+        if all(
+            alphabet is not None and all(len(symbol) == 1 for symbol in alphabet)
+            for alphabet in alphabets
+        ):
+            result[name] = (
+                declaration,
+                specs[name],
+                cast(tuple[tuple[str, ...], ...], alphabets),
+            )
+    return result
+
+
+def text_relation_members(
+    tapes: int, outputs: bool
+) -> tuple[tuple[str, Literal["family", "constructor", "computation"]], ...]:
+    """Name the members a text relation generates.
+
+    Parameters
+    ----------
+    tapes : int
+        The number of tapes.
+    outputs : bool
+        Whether the relation has an output tape.
+
+    Returns
+    -------
+    tuple of pairs
+        Each member's name below the relation and its kind.
+    """
+    members: list[tuple[str, Literal["family", "constructor", "computation"]]] = []
+    for index in range(tapes):
+        members.extend(
+            (
+                (f"Tape{index}", "family"),
+                (f"tape{index}", "constructor"),
+                (f"tape{index}_split", "constructor"),
+                (f"any{index}", "constructor"),
+                (f"text{index}", "computation"),
+            )
+        )
+    members.extend(
+        (name, "computation")
+        for name in TEXT_RELATION_QUERIES
+        if outputs or name != "log_prob"
+    )
+    return tuple(members)
+
+
+TEXT_RELATION_QUERIES = (
+    "weight",
+    "log_prob",
+    "expected_counts",
+    "best",
+    "sample",
+    "entropy",
+)
+"""The queries every text relation generates, in declaration order."""

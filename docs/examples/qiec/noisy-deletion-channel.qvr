@@ -20,7 +20,7 @@ define evidence : Real = pair_weight(observed)
 define mass : Real = pair_weight(joint)
 
 export define conditional_length(source : String, observed : String, p : Real) : LogWeight !{} =
-    deletion.conditional_log_prob(deletion.tape0(source), deletion.tape1(observed), [1.0, p, 1.0 - p], 64, 128)
+    deletion.log_prob(deletion.tape0(source), deletion.tape1(observed), {unit_weight = 1.0, repeat_or_delete = p, stop_or_keep = 1.0 - p}, {states = 64, work = 128, closure = 0})
 
 define observation_log_prob() : Real !{} =
     let z <- evidence()

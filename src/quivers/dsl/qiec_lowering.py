@@ -8837,6 +8837,9 @@ class _Elaborator(
     ) -> NamedComputation:
         """Check a synthesized body against its registered signature.
 
+        The body is checked under the signature's row predicates, which
+        the computation records.
+
         Parameters
         ----------
         signature : ComputationSignature
@@ -8862,6 +8865,13 @@ class _Elaborator(
             from the signature's.
         """
         context = CheckContext(locals=parameters)
+        if signature.predicates:
+            context = context.with_rows(
+                row_theory(
+                    (*(parameter.type for parameter in parameters), signature.result),
+                    signature.predicates,
+                )
+            )
         try:
             actual = infer_computation(body, self.registry, context)
         except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
@@ -8891,6 +8901,7 @@ class _Elaborator(
             body=body,
             type=ComputationType(effects=signature.effects, result=signature.result),
             origin=self._origin(node, path, "computation"),
+            predicates=signature.predicates,
         )
 
     def _origin(

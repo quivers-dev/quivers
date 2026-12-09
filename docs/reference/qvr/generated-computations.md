@@ -356,12 +356,18 @@ ordinary QIEC provider boundary remains explicit for other hosts.
 
 ## Relation queries over text
 
-When every tape has an enumerated alphabet of single characters, a
-`relation` also generates computations over text. The order of the
-enumeration fixes each character's numeric arc label.
+When every tape of a relation has an enumerated alphabet of single
+characters, the relation generates queries over text. This holds for a
+primitive `relation` and for every relation derived from one by
+`compose`, `join`, `intersect`, `project`, `condition`, `union`,
+`concatenate`, `closure`, `invert`, or `trim`, including recipes over
+other derived relations. The order of the enumeration fixes each
+character's numeric arc label.
 
 <!-- compile: qiec -->
 ```qvr
+import std.strings as S
+
 object Canonical : {a, b}
 object Observed : {a, b}
 
@@ -373,34 +379,95 @@ relation spelling [algebra=markov, states=2]
     arc 0 -> 1 [labels=(0, 1), weight=substitute]
     final 1 [weight=one]
 
-export define score(canonical : String, observed : String, weights : Real[Fin 3]) : Real !{} =
-    spelling.pair_weight(spelling.tape0(canonical), spelling.tape1(observed), weights, 64, 256)
+export define score(canonical : String, observed : String, copy : Real) : Real * LogWeight !{} =
+    let weights = {one = 1.0, copy = copy, substitute = 1.0 - copy}
+    let limits <- S.limits()
+    let pair <- spelling.weight(spelling.tape0(canonical), spelling.tape1(observed), weights, limits)
+    let conditional <- spelling.log_prob(spelling.tape0(canonical), spelling.tape1(observed), weights, limits)
+    return (pair, conditional)
+
+export define spelled(canonical : String, copy : Real) : String !{} =
+    let weights = {one = 1.0, copy = copy, substitute = 1.0 - copy}
+    let limits <- S.limits()
+    let path <- spelling.best(spelling.tape0(canonical), spelling.any1, weights, limits)
+    spelling.text1(path.tape1)
 
 experiment spelling_pair
     program score
     fix canonical = "a"
     fix observed = "b"
-    fix weights = [1.0, 0.8, 0.2]
+    fix copy = 0.8
     infer sample
     seed 1
 ```
 
-The constructors `spelling.tape0` and `spelling.tape1` produce the
-distinct types `spelling.Tape0` and `spelling.Tape1`, even when the
-two alphabets contain the same characters. The query rejects characters
-outside the declared alphabet. Pass one tensor element per distinct
-weight name, in order of first use among the initial states, arcs,
-and final states. The last two arguments bound the number of states
-and candidate arcs explored.
+For each tape `K`, the family `spelling.TapeK` holds the observations of
+that tape, so `spelling.Tape0` and `spelling.Tape1` are distinct types
+even when the two alphabets contain the same characters. Its
+constructors are:
 
-A transducer also generates `conditional_log_prob`, which normalizes
-over outputs for the given input. `expected_edit_count` takes one
-additional argument, an `Int` tensor with one nonnegative edit count
-per arc in source order. Both operations accept the same live weight tensor as
-`pair_weight`. Markov relations take real weights, and LogProb relations
-take log weights. The reference machine installs the checked handler
-when an experiment calls the query. Targets that lack the sparse
-relation runtime report a capability diagnostic.
+| Constructor | Observation |
+| --- | --- |
+| `R.tapeK(text)` | the word spelled by `text`, one symbol per character |
+| `R.tapeK_split(text)` | the word whose symbol names `text` lists, separated by spaces |
+| `R.anyK` | no observation: every word on the tape is summed over |
+
+`R.textK(word)` renders an observed word back to text. A query rejects
+a character outside the declared alphabet, naming the tape and the
+character. Text is compared by code point sequence, with no
+normalization.
+
+Each relation also generates three records. `R.Weights` has one field
+per weight name, of type `Real` for a Markov relation and `LogWeight`
+for a LogProb relation; a derived relation has the fields of the
+relations it is built from, with a shared name once. `R.Counts` has the
+same labels at type `Real`. `R.Path` holds a path's `weight`, its
+`counts`, and its word on every tape as `tape0`, `tape1`, and so on.
+Every query takes one observation per tape, a weights record, and the
+[`Limits`](../stdlib/strings.qvr.md) of `std.strings`:
+
+| Query | Result | Value |
+| --- | --- | --- |
+| `R.weight(obs..., w, lim)` | `Real` or `LogWeight` | the sum of the weights of the accepting paths that agree with the observations |
+| `R.log_prob(obs..., w, lim)` | `LogWeight` | the log of that weight divided by the weight with every output tape unobserved |
+| `R.expected_counts(obs..., w, lim)` | `R.Counts` | the expected number of uses of each weight along a path, under the paths' weights normalized |
+| `R.best(obs..., w, lim)` | `R.Path` | a path of maximum weight |
+| `R.sample(obs..., w, lim)` | `R.Path !{random}` | a path drawn from the normalized path weights |
+| `R.entropy(obs..., w, lim)` | `Real` | the entropy of that distribution, in nats |
+
+`log_prob` exists when the relation has an output tape. The weights
+argument may be any record with at least the fields of `R.Weights`, so a
+record that also holds other parameters of a model can be passed
+whole; a record that lacks a field is refused at the call, naming it.
+Every query except a Markov `weight` evaluates in log space, so a
+long word does not underflow before the logarithm is taken.
+
+An expected count includes the initial and final weights, so a path's
+weight is the product of each field raised to its count, and the counts
+are the sufficient statistics of the path law. Derivatives flow from
+every query's result to the fields of the weights record, including
+through the counts. Among paths of maximum weight, `best` chooses one
+with the fewest arcs, then the earlier choice at each state, stopping
+before any arc and arcs in source order. A cycle whose weight exceeds
+one leaves no path of maximum weight and is refused. `sample` draws a
+uniform seed at the site named by the query, such as
+`spelling.sample`, so a seeded run draws the same paths and a fit sees
+the draw.
+
+The limits bound one call. `states` bounds the states of a derived
+relation's construction and of the observation graph, and `work` bounds
+the arcs examined. An unobserved tape can turn an arc that emits only on
+that tape into an epsilon cycle, such as an insertion loop of an edit
+transducer when its output is unobserved. `closure` bounds the size of
+each such cycle that the query closes, and a `closure` of zero refuses a
+cycle, naming the limit to raise. A sampled path through a cycle is
+bounded by `work`.
+
+Each query elaborates to a checked computation that installs a foreign
+`Compute` handler, which every way of running checked code attaches:
+`qvr run`, `qvr test`, the REPL and kernel, experiments, and fits.
+A transpile target refuses an entry that reaches a query with
+`qiec:capability:text-relation-query:ENTRY`.
 
 ## Authored relation topologies
 

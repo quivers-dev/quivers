@@ -388,6 +388,7 @@ nav:
       - std.layers: reference/stdlib/layers.qvr.md
       - std.learning: reference/stdlib/learning.qvr.md
       - std.semiring: reference/stdlib/semiring.qvr.md
+      - std.strings: reference/stdlib/strings.qvr.md
       - std.syntax.lambda: reference/stdlib/syntax/lambda.qvr.md
       - std.syntax.typed_lambda: reference/stdlib/syntax/typed_lambda.qvr.md
       - std.syntax.typed_lambda.derive: reference/stdlib/syntax/typed_lambda/derive.qvr.md

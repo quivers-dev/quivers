@@ -1,0 +1,19 @@
+# Limits of the generated queries of relations over strings.
+#
+# A relation whose tapes have symbol alphabets generates the queries
+# `weight`, `log_prob`, `expected_counts`, `best`, `sample`, and `entropy`.
+# Each query takes one observation per tape, a weights record, and a
+# `Limits` record that bounds the work of one call.
+
+#! The resources of one relation query.
+#! `states` bounds the states of each constructed machine and of the
+#! observation graph, `work` bounds the arcs examined while building them
+#! and the arcs of a sampled path through a cycle, and `closure` bounds
+#! the size of each productive epsilon cycle that is closed. A `closure`
+#! of zero requires an observation without such a cycle.
+export record Limits {states : Int, work : Int, closure : Int}
+
+#! Limits that suffice for words of a few hundred symbols over small
+#! machines.
+export define limits() : Limits !{} =
+    return {states = 4096, work = 65536, closure = 64}

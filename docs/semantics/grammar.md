@@ -910,6 +910,35 @@ the shared tape with `keep_shared=true`. Operands may refer to
 other relation declarations. Forward references are allowed when
 their dependency graph is acyclic.
 
+A relation $R$, primitive or derived, whose result tapes all have
+enumerated alphabets of single-character symbols generates queries over
+observations. For each tape $k$ the nominal family `R.Tapek` has the
+constructors `R.tapek(text)`, `R.tapek_split(text)`, and `R.anyk`. With
+$C$ the carrier of the algebra (`Real` for Markov, `LogWeight` for
+LogProb), $W$ the closed record with one field of type $C$ per weight
+name of the primitive relations $R$ reaches, and
+$L = \{\mathit{states} : \mathtt{Int}, \mathit{work} : \mathtt{Int}, \mathit{closure} : \mathtt{Int}\}$,
+each query $q$ has the type
+
+$$
+q : [r : \mathtt{Row},\ W \le r]\ (\texttt{R.Tape0}, \ldots, \texttt{R.Tape}n, \{\,|\,r\}, L) \to T_q
+$$
+
+with $T_q$ equal to $C$ for `weight`, `LogWeight` for `log_prob`,
+`R.Counts` for `expected_counts`, `R.Path` for `best` and `sample`, and
+`Real` for `entropy`; `sample` performs `random`. Write $P(o)$ for the
+accepting paths of $R$ whose word on each observed tape is the observed
+word, with an unobserved tape unconstrained, $w(\pi)$ for the product of
+the weights along $\pi$, and $n_f(\pi)$ for the number of occurrences
+along $\pi$, boundary marks included, that carry the weight $f$. Then
+`weight` is $Z(o) = \sum_{\pi \in P(o)} w(\pi)$, `log_prob` is
+$\log Z(o) - \log Z(o')$ where $o'$ leaves every output tape unobserved,
+`expected_counts` is $\mathbb{E}[n_f(\pi)]$ under $w(\pi)/Z(o)$, `entropy`
+is the entropy of that law in nats, `best` is a path of maximum $w(\pi)$,
+and `sample` is a path drawn from that law. Since
+$w(\pi) = \prod_f w_f^{n_f(\pi)}$, $\mathbb{E}[n_f] = \partial \log Z / \partial \log w_f$
+for primitive and derived relations alike.
+
 A `string_graph` declares nominal variables and orders its sparse factor
 occurrences. A variable can hold a fixed word, including the empty
 word. Each factor names a primitive or derived relation and lists

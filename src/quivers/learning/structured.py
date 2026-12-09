@@ -32,7 +32,7 @@ def _query(module, spec):
         (
             handler.foreign
             for handler in module.handlers
-            if handler.name == f"{spec.channel}.conditional_log_prob.handler"
+            if handler.name == f"{spec.channel}.log_prob.handler"
         ),
         None,
     )

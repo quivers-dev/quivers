@@ -17,7 +17,9 @@ import didactic.api as dx
 
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
-from quivers.dsl._relation_specs import character_alphabets
+from quivers.dsl._relation_specs import text_relation_members, text_relations
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec._text_relation import relation_layout
 from quivers.dsl.ast_nodes import LetExprLambda, Module, ProgramDecl, Statement
 from quivers.dsl.ast_nodes.program_steps import CallStep, MarginalizeStep
 from quivers.dsl.ast_nodes.qiec import (
@@ -537,7 +539,10 @@ def qiec_bindings(
         if isinstance(item.statement, Statement)
     )
     out: list[QiecBinding] = []
-    text_relations = character_alphabets(module)
+    try:
+        generating = text_relations(module, "source", "<source>")
+    except QiecDiagnosticError:
+        generating = {}
     for statement, provenance in declarations:
         if isinstance(statement, QiecIndexDecl):
             out.append(
@@ -652,22 +657,9 @@ def qiec_bindings(
                     provenance=provenance,
                 )
             )
-            if (
-                isinstance(statement, QiecRelationDecl)
-                and statement.name in text_relations
-            ):
-                _, alphabets = text_relations[statement.name]
-                members: list[tuple[str, QiecBindingKind]] = []
-                for index in range(len(alphabets)):
-                    members.extend(
-                        ((f"Tape{index}", "family"), (f"tape{index}", "constructor"))
-                    )
-                members.extend(
-                    (name, "computation")
-                    for name in ("pair_weight", "expected_edit_count")
-                )
-                if {tape.direction for tape in statement.tapes} == {"input", "output"}:
-                    members.append(("conditional_log_prob", "computation"))
+            if statement.name in generating:
+                _, spec, alphabets = generating[statement.name]
+                outputs = relation_layout(spec).input_tapes < len(alphabets)
                 out.extend(
                     QiecBinding(
                         name=member_name(statement.name, name),
@@ -676,7 +668,7 @@ def qiec_bindings(
                         owner=statement,
                         provenance=provenance,
                     )
-                    for name, kind in members
+                    for name, kind in text_relation_members(len(alphabets), outputs)
                 )
         elif isinstance(statement, QiecStringGraphDecl):
             out.append(
