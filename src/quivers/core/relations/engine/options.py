@@ -35,6 +35,9 @@ class EngineOptions:
         The structural compilation switches.
     plan_cache : bool
         Whether compiled plans are reused across calls.
+    backend : str
+        The structural backend: ``"numpy"`` (the reference) or
+        ``"arcweight"`` (when the optional package is installed).
     """
 
     enabled: bool = True
@@ -42,6 +45,7 @@ class EngineOptions:
     closure: ClosureOptions = ClosureOptions()
     compile: CompileOptions = CompileOptions()
     plan_cache: bool = True
+    backend: str = "numpy"
 
 
 _CURRENT: ContextVar[EngineOptions] = ContextVar(

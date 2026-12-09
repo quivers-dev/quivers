@@ -12,6 +12,7 @@ import pytest
 import torch
 
 from quivers.core.relations.engine import ClosureOptions
+from quivers.core.relations.engine.arcweight_backend import arcweight_module
 from quivers.core.relations.engine.options import engine_options
 from tests.qiec.test_text_relation_queries import _CASES, _run
 
@@ -27,7 +28,8 @@ SWITCHES = (
         "closure": ClosureOptions(solver="iterative", tolerance=1e-15),
     },
     {"wavefront": False, "closure": ClosureOptions(per_component=False)},
-)
+    {"wavefront": False, "closure": ClosureOptions(exact_order=1, tolerance=1e-15)},
+) + (({"wavefront": False, "backend": "arcweight"},) if arcweight_module() else ())
 
 RELATIVE = 1e-9
 """Agreement of two evaluations; the iterative solve meets it at its tolerance."""

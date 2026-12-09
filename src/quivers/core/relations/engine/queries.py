@@ -96,7 +96,16 @@ class ObservationQuery:
     @cached_property
     def evaluator(self) -> PlanEvaluator:
         """The compiled plan of the observation."""
-        plan = _BACKEND.compile_plan(
+        backend = _BACKEND
+        if self.options.backend == "arcweight":
+            from quivers.core.relations.engine.arcweight_backend import (
+                ArcWeightBackend,
+            )
+
+            backend = ArcWeightBackend()
+        elif self.options.backend != "numpy":
+            raise ValueError(f"unknown structural backend {self.options.backend!r}")
+        plan = backend.compile_plan(
             (self.leaf,), Leaf(0), self.observation, self.limits, self.options.compile
         )
         return PlanEvaluator(plan, self.tables, self.closure, self.options.closure)
