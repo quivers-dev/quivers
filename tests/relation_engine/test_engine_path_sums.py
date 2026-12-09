@@ -1,0 +1,250 @@
+"""The engine's path sums agree with the dense and exact oracles and with the phase 1 evaluator.
+
+Machines, weights, and observations come from the seeded generator in
+`tests/oracles/relation_random.py`. Each case is evaluated by the plan
+evaluator with every closure solver, per component and over the whole
+plan, by the wavefront where it applies (single and batched), and by the
+phase 1 evaluator, and compared with the dense oracle. Small consuming
+machines are also checked against path enumeration, and cyclic ones
+against the exact rational solve. Seeds, sizes, and tolerances are pinned
+here; a failing case prints its machine as QVR source.
+"""
+
+from __future__ import annotations
+
+from fractions import Fraction
+from math import log
+
+import numpy as np
+import pytest
+import torch
+
+from quivers.core.algebras import LOG_PROB
+from quivers.core.relations.engine import (
+    LOG,
+    REAL,
+    ClosureOptions,
+    Leaf,
+    Limits,
+    NumpyBackend,
+    PlanEvaluator,
+)
+from quivers.core.relations.engine.lattice import wavefront
+from quivers.core.relations.paths import _PathWalks
+from tests.oracles.relation_dense import dense_summary, exact_total
+from tests.oracles.relation_paths import Oracle, summarize
+from tests.oracles.relation_random import case
+from tests.relation_engine.helpers import erased, prepared
+
+FAST_SEEDS = range(300)
+"""Pinned seeds of the fast tier."""
+
+RELATIVE = 1e-9
+"""Relative tolerance of a float64 path sum against the dense oracle."""
+
+SOLVERS = (
+    ClosureOptions(),
+    ClosureOptions(solver="dense"),
+    ClosureOptions(solver="iterative", tolerance=1e-14),
+    ClosureOptions(solver="iterative", tolerance=1e-14, implicit=False),
+    ClosureOptions(per_component=False),
+)
+
+
+def _close(actual: float, expected: float, relative: float, label: str) -> None:
+    assert actual == pytest.approx(expected, rel=relative, abs=1e-300), label
+
+
+@pytest.mark.parametrize("seed", FAST_SEEDS)
+def test_plan_and_wavefront_path_sums_match_the_dense_oracle(seed):
+    generated = case(seed)
+    reproducer = generated.source()
+    expected, _ = dense_summary(
+        generated.relation, generated.observed, generated.values
+    )
+    machine = prepared(generated)
+    plan = NumpyBackend().compile_plan(
+        (machine.leaf,), Leaf(0), generated.observed, Limits(None, None)
+    )
+    for options in SOLVERS:
+        tolerance = 1e-8 if options.solver == "iterative" else RELATIVE
+        evaluator = PlanEvaluator(plan, machine.tables, None, options)
+        log_total = evaluator.forward(machine.log_slots, LOG)
+        real_total = evaluator.forward(machine.log_slots.exp(), REAL)
+        if expected == 0:
+            assert float(log_total) == -np.inf and float(real_total) == 0, reproducer
+            continue
+        _close(float(log_total), log(expected), tolerance, reproducer)
+        _close(float(real_total), expected, tolerance, reproducer)
+    lattice = machine.lattice(generated.observed)
+    if lattice is not None:
+        words = tuple(word for word in generated.observed if word is not None)
+        single = wavefront(lattice, machine.log_slots, (words,))
+        if expected == 0:
+            assert float(single[0]) == -np.inf, reproducer
+        else:
+            _close(float(single[0]), log(expected), RELATIVE, reproducer)
+
+
+@pytest.mark.parametrize("seed", FAST_SEEDS)
+def test_the_phase_one_evaluator_matches_the_dense_oracle(seed):
+    generated = case(seed)
+    expected, _ = dense_summary(
+        generated.relation, generated.observed, generated.values
+    )
+    machine = prepared(generated)
+    topology = erased(machine.topology, generated.observed)
+    walks = _PathWalks(
+        topology,
+        tuple(() if word is None else word for word in generated.observed),
+        None,
+        None,
+        64,
+    )
+    total = walks._forward.evaluate(machine.log_slots, LOG_PROB)[0]
+    if expected == 0:
+        assert float(total) == -np.inf
+    else:
+        _close(float(total), log(expected), RELATIVE, generated.source())
+
+
+@pytest.mark.parametrize("seed", range(120))
+def test_the_dense_oracle_matches_path_enumeration_on_consuming_machines(seed):
+    generated = case(seed, consuming=True, max_states=3, max_tapes=2)
+    if any(word is None for word in generated.observed):
+        pytest.skip("enumeration of an unobserved tape is checked in the phase 1 tests")
+    expected, _ = dense_summary(
+        generated.relation, generated.observed, generated.values
+    )
+    paths = Oracle().paths(generated.relation, generated.observed)
+    if not paths:
+        assert expected == 0
+        return
+    total = summarize(paths, generated.values).total
+    assert total == pytest.approx(expected, rel=1e-12), generated.source()
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_the_dense_oracle_matches_the_exact_rational_solve(seed):
+    generated = case(seed, max_states=3, max_tapes=2)
+    exact_values = {
+        name: Fraction(value).limit_denominator(1000)
+        for name, value in generated.values.items()
+    }
+    floats = {name: float(value) for name, value in exact_values.items()}
+    expected, _ = dense_summary(generated.relation, generated.observed, floats)
+    exact = exact_total(generated.relation, generated.observed, exact_values)
+    assert float(exact) == pytest.approx(expected, rel=1e-12), generated.source()
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_batched_wavefront_matches_single_items_under_permutation_and_padding(seed):
+    generated = case(seed, max_tapes=2)
+    machine = prepared(generated)
+    observed = tuple(
+        tape for tape, word in enumerate(generated.observed) if word is not None
+    )
+    pattern = tuple(None if word is None else word for word in generated.observed)
+    lattice = machine.lattice(pattern)
+    if lattice is None:
+        pytest.skip("more than two observed tapes")
+    rng = np.random.default_rng(seed)
+    items = []
+    for _ in range(5):
+        items.append(
+            tuple(
+                tuple(
+                    int(s)
+                    for s in rng.integers(
+                        0,
+                        generated.relation.alphabets[tape],
+                        int(rng.integers(0, 5)),
+                    )
+                )
+                for tape in observed
+            )
+        )
+    singles = [
+        float(wavefront(lattice, machine.log_slots, (item,))[0]) for item in items
+    ]
+    batched = wavefront(lattice, machine.log_slots, tuple(items)).tolist()
+    permutation = rng.permutation(len(items))
+    permuted = wavefront(
+        lattice, machine.log_slots, tuple(items[i] for i in permutation)
+    ).tolist()
+    # one long item pads every other item further
+    longest = tuple(tuple([0] * 7) for _ in observed)
+    padded = wavefront(lattice, machine.log_slots, (*items, longest)).tolist()[:-1]
+    for index, value in enumerate(singles):
+        for other in (
+            batched[index],
+            permuted[list(permutation).index(index)],
+            padded[index],
+        ):
+            if value == -np.inf:
+                assert other == -np.inf
+            else:
+                assert other == pytest.approx(value, rel=1e-12), generated.source()
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_expected_arc_traversals_match_the_dense_oracle(seed):
+    generated = case(seed)
+    expected_total, expected = dense_summary(
+        generated.relation, generated.observed, generated.values
+    )
+    if expected_total == 0:
+        pytest.skip("no accepting path")
+    machine = prepared(generated)
+    plan = NumpyBackend().compile_plan(
+        (machine.leaf,), Leaf(0), generated.observed, Limits(None, None)
+    )
+    evaluator = PlanEvaluator(plan, machine.tables, None)
+    arcs, _, _ = evaluator.expected_traversals(machine.log_slots, False)
+    counts = np.zeros(len(generated.relation.arcs))
+    origin = evaluator.arc_origin
+    for value, arc in zip(arcs.tolist(), origin.tolist(), strict=True):
+        if arc >= 0:
+            counts[machine.arc_order[arc]] += value
+    np.testing.assert_allclose(counts, expected, rtol=1e-8, atol=1e-12)
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_plan_and_wavefront_derivatives_pass_gradcheck(seed):
+    generated = case(seed, max_tapes=2, max_states=3)
+    machine = prepared(generated)
+    expected, _ = dense_summary(
+        generated.relation, generated.observed, generated.values
+    )
+    if expected == 0:
+        pytest.skip("no accepting path")
+    plan = NumpyBackend().compile_plan(
+        (machine.leaf,), Leaf(0), generated.observed, Limits(None, None)
+    )
+    evaluator = PlanEvaluator(plan, machine.tables, None)
+    theta = machine.log_slots.clone().requires_grad_(True)
+    assert torch.autograd.gradcheck(lambda t: evaluator.forward(t, LOG), (theta,))
+    lattice = machine.lattice(generated.observed)
+    if lattice is not None:
+        words = tuple(word for word in generated.observed if word is not None)
+        assert torch.autograd.gradcheck(
+            lambda t: wavefront(lattice, t, (words,)), (theta,)
+        )
+
+
+def test_wavefront_steps_and_plan_states_grow_linearly():
+    generated = case(7, max_tapes=2)
+    machine = prepared(generated)
+    sizes = []
+    for length in (10, 20, 40):
+        words = tuple(
+            None if word is None else tuple([0] * length) for word in generated.observed
+        )
+        plan = NumpyBackend().compile_plan(
+            (machine.leaf,), Leaf(0), words, Limits(None, None)
+        )
+        sizes.append(plan.visited_states)
+    observed = sum(word is not None for word in generated.observed)
+    states = machine.leaf.num_states
+    for length, size in zip((10, 20, 40), sizes, strict=True):
+        assert size <= states * (length + 1) ** observed

@@ -404,18 +404,15 @@ class PlanEvaluator:
         leaf_arcs = plan.arc_source_indices[offsets[:-1]]
         self.arc_slot = torch.as_tensor(tables.arc_slot[leaf_arcs])
         self.arc_origin = tables.arc_origin[leaf_arcs]
-        self.arc_source = torch.as_tensor(sources)
-        self.arc_target = torch.as_tensor(targets)
+        self.arc_source = torch.as_tensor(sources.copy())
+        self.arc_target = torch.as_tensor(targets.copy())
         final = np.flatnonzero(machine.final_weights != 0)
         leaf_state = plan.state_leaves[final, 0]
-        self.final_state = torch.as_tensor(final)
+        self.final_state = torch.as_tensor(final.copy())
         self.final_slot = torch.as_tensor(tables.final_slot[leaf_state])
         self.start = machine.start
         components = plan.components
         cyclic = plan.component_cyclic
-        if not options.per_component and cyclic.any():
-            components = np.zeros_like(components)
-            cyclic = np.array([True])
         self.cyclic = bool(cyclic.any())
         if self.cyclic and closure == 0:
             raise ProductiveEpsilonCycleError(
@@ -424,6 +421,11 @@ class PlanEvaluator:
         sizes = np.bincount(components, minlength=len(cyclic))
         if closure is not None and self.cyclic and sizes[cyclic].max() > closure:
             raise RelationLimitError("fixed-word closure exceeds max_closure_size")
+        # the limit bounds the plan's components; closing the whole plan as
+        # one is the reference the per-component closure is compared with
+        if not options.per_component and self.cyclic:
+            components = np.zeros_like(components)
+            cyclic = np.array([True])
         self.levels = self._schedule(components, cyclic, sources, targets)
 
     def _schedule(
