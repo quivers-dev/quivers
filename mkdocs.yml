@@ -708,6 +708,7 @@ nav:
     - Overview: developer/contributing.md
     - Public API and Exports: developer/public-api.md
     - Model Interface Capability Audit: developer/model-interface-roadmap.md
+    - Check Cache Benchmark: developer/check-cache-benchmark.md
     - Quivers Indexed Effect Core: developer/qiec.md
     - Reindexed proof interpretations: developer/reindexed-proof-interpretations.md
     - Changing the QVR language: developer/language-changes.md
