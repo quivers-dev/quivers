@@ -24,7 +24,9 @@ runs is the linked program. Resolution fixes:
 3. the *assignment* $\sigma$, mapping each name of a `data`, `fix`, or `sweep` clause to its value.
    A name can be a local used by a `let`, a parameter of the entry, or a sample site of a
    program run. Each parameter of a computation receives its value from one of these
-   clauses or from a `let`. A name given twice is refused;
+   clauses or from a `let`. A name given twice is refused. A sweep can also name only a sweep
+   of an upstream experiment (see [Upstream experiments](#upstream-experiments)), in which case
+   it indexes the upstream's points and gives the entry nothing;
 4. the method $m$ and its options $o$, every option the experiment omits taking its declared
    default;
 5. the seed $s$.
@@ -39,14 +41,17 @@ The sweeps $x_1 \in V_1, \ldots, x_r \in V_r$ define the finite index type $V_1 
 v_r)$ extends the assignment with $x_i \mapsto v_i$. Its *point hash* is
 
 $$
-h(p) = \mathsf{H}\bigl(\mathsf{kind}, \mathsf{hash}(e), \{(x, \mathsf{pin}(x))\}, \{(x, \sigma_p(x))\}, m, o, s\bigr)
+h(p) = \mathsf{H}\bigl(\mathsf{kind}, \mathsf{hash}(e), \{(x, \mathsf{pin}(x))\}, \{(x, \sigma_p(x))\}, m, o, s, \{(x, \pi_x, h(u_x(p)))\}\bigr)
 $$
 
 Here $\mathsf{hash}(e)$ is the entry's [content hash](content-identity.md), and $\mathsf{pin}(x)$
 pairs the data reader key with the file digest. Quivers sorts each set by name before hashing. For a fit,
 $\mathsf{hash}(e)$ also covers the program's interpretation bindings and the digest of its program
 source (the statement digests of the root and of every module it imports, with the hole fillings),
-which the fitted model is compiled from. When an experiment uses `let`, its ordered bindings
+which the fitted model is compiled from. The last set has one triple for each upstream data clause
+$x$: its projection $\pi_x$ (empty for a run's value) and the hash of the upstream point $u_x(p)$
+it reads; an experiment without upstream clauses hashes without it, so its hash does not depend on
+whether other experiments read it. When an experiment uses `let`, its ordered bindings
 contribute their checked computations, bound names, and dependency names to the entry hash. The
 experiment's hash is the digest of its points' hashes in index order.
 
@@ -57,10 +62,36 @@ handler, inference settings, or seed changes. Quivers can compute this hash with
 files when all digests are recorded inline or in the experiment lockfile. For an unlocked local
 input it obtains the digest from the current file bytes.
 
+## Upstream experiments
+
+A data clause `data x <- experiment E` binds $x$ to the result of the experiment $E$ of the same
+module, its *upstream*. Resolution resolves $E$ first, so the experiments and their upstream
+clauses form a graph that must be acyclic; a cycle is refused, naming its path.
+
+When $E$ sweeps $y_1 \in W_1, \ldots, y_q \in W_q$, the reading experiment must sweep each
+$y_j$ over exactly $W_j$, and its point $p$ reads the upstream point $u_x(p)$ with the same value
+of each $y_j$. A $y_j$ the reading experiment does not sweep, or sweeps over other values, is
+refused, since no point of $E$ would be determined.
+
+The value bound is read from the record of $u_x(p)$:
+
+- when $E$ is a run, the value it returned, read back at its checked type $\tau$; the parameter
+  $x$ fills, when there is one, must have type $\tau$, and a `let` reading $x$ checks against
+  $\tau$;
+- when $E$ is a fit, the projection $\pi_x$: the posterior mean of a site or of every site
+  (a record labelled by site), or $K$ draws of a site or of every site, the draws at positions
+  $\lfloor iN/K \rfloor$, $0 \le i < K$, of the $N$ draws in chain order. A fit without a
+  projection, a projection naming a site the program does not have, and $K > N$ are refused.
+
+Running a point whose record is absent first runs the upstream points it reads, each reusing its
+own stored record. A point's record lists each upstream point hash and record key it read, and
+its PROV account has an entity for each, derived from that upstream run's result.
+
 ## Data integrity
 
-Before running a point or returning its cached record, Quivers reads each data file and checks
-its BLAKE3 digest against the resolved pin. In locked mode each declared file needs an inline
+Before running a point or returning its cached record, Quivers reads each data file, its own and
+those of every experiment it reads through upstream clauses, and checks its BLAKE3 digest against
+the resolved pin. In locked mode each declared file needs an inline
 or lockfile pin. If both are present, they must agree.
 
 A checked reader binds a closed QIEC type declared in the module. For a Layers
@@ -84,7 +115,19 @@ A record holds the experiment's inputs (the entry's name and content hash, the d
 values, the method and options, the seed, the links, the handlers, and every source file of the
 program with its digest and its Software Heritage identifier) and its outputs: a run's value and
 trace, or a fit's posterior draws with each site's mean, standard deviation, $\hat R$, and
-effective sample sizes.
+effective sample sizes, and the same for each reported value.
+
+## Reports
+
+A fit of a program $e$ reports the values $r_1, \ldots, r_k$: those of $e$'s `report` steps,
+then the items of its returned value other than a site or parameter returned under its own name.
+For each retained draw $\theta^{(c, d)}$ of chain $c$, the reference machine runs $e$ with its
+data and every sample site given $\theta^{(c, d)}$; since every other step is deterministic given
+these, the run determines $r_j^{(c, d)}$, the value of $r_j$ at that draw. When $e$ has `report`
+steps, the run is of the computation $e.\mathsf{reports}$, $e$'s body returning the pair of its
+result and the record of its report values. The draws $r_j^{(c, d)}$ are stored and summarized as
+a site's are, under $r_j$'s name, so a projection or document selector reads them as it reads a
+site. The names $r_1, \ldots, r_k$ enter the point hash when $k > 0$.
 
 ## Provenance
 
@@ -92,8 +135,8 @@ A record is stated in the W3C PROV data model, serialized as PROV-JSON. Each run
 named by its point hash, in which
 
 - the run is an *activity* with its start and end times;
-- the program, its source files, its data files, and its configuration are *entities* that the run
-  *used*, each with its content hash;
+- the program, its source files, its data files, its configuration, and the upstream results it
+  read are *entities* that the run *used*, each with its content hash or point hash;
 - the result is an *entity* the run *generated*, *derived from* the program and the data, and
   *attributed to* the quivers engine, a *software agent* *associated with* the run.
 

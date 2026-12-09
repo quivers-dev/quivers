@@ -21,12 +21,20 @@ The shape of a family is read off its declared constructors, never its
 name. A value already in machine form passes through. A value that does
 not read is refused with the path into the JSON value (``$.refs[2].who``)
 and the type it was read at.
+
+A stored run gives its value in the machine's own rendering, in which a
+family value names its constructor's identity and an exact number is a
+string. `stored_host_value` reads that rendering at the value's checked
+type back into the form above, so a run's value can be the data of
+another run.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from fractions import Fraction
 from numbers import Integral, Rational, Real
+from typing import cast
 
 import torch
 
@@ -396,4 +404,199 @@ def _family(
     )
 
 
-__all__ = ["HostValueError", "typed_host_value"]
+def _exact(item: object, path: str, expected: str) -> object:
+    """A number of a stored run, with an exact number's string read back."""
+    if isinstance(item, list | tuple):
+        return [
+            _exact(entry, f"{path}[{index}]", expected)
+            for index, entry in enumerate(item)
+        ]
+    if isinstance(item, str):
+        try:
+            return Fraction(item)
+        except ValueError as error:
+            raise HostValueError(path, expected, f"{item!r} is not a number") from error
+    return item
+
+
+def stored_host_value(
+    registry: KernelRegistry,
+    type_: TypeExpr,
+    value: object,
+    path: str = "$",
+) -> object:
+    """Read a stored run's value at its checked type into its JSON input form.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The declarations of the module the run checked in, which give each
+        family's constructors by identity.
+    type_ : TypeExpr
+        The value's checked type.
+    value : object
+        The value as the run stored it: a record as an object, a variant as
+        an object with one key, a product or tensor as an array, a family
+        value as an object naming its constructor's identity and fields,
+        and an exact number as a string.
+    path : str
+        The path of ``value`` in the whole value, for refusals.
+
+    Returns
+    -------
+    object
+        The value in the form `typed_host_value` reads: a family value in
+        its list, option, or tagged form, and an exact number as a
+        `fractions.Fraction`.
+
+    Raises
+    ------
+    HostValueError
+        If the value does not have the stored form of its type, or is the
+        value of a run that stopped at a hole.
+    """
+    expected = render_static(type_)
+    if isinstance(value, Mapping) and (
+        "indeterminate" in value or "hole" in value or "python_type" in value
+    ):
+        raise HostValueError(
+            path, expected, "the run stopped before it gave a value of this type"
+        )
+    if type_ == UNIT or type_ == STRING:
+        return value
+    if number_kind(type_) is not None:
+        return _exact(value, path, expected)
+    if isinstance(type_, RecordType):
+        if not isinstance(value, Mapping):
+            raise HostValueError(path, expected, "a stored record is an object")
+        return {
+            field.label: stored_host_value(
+                registry, field.type, value.get(field.label), f"{path}.{field.label}"
+            )
+            for field in type_.row.fields
+        }
+    if isinstance(type_, VariantType):
+        labels = {field.label: field.type for field in type_.row.fields}
+        if not isinstance(value, Mapping) or len(value) != 1:
+            raise HostValueError(
+                path, expected, "a stored variant is an object with one key"
+            )
+        ((label, payload),) = value.items()
+        if label not in labels:
+            raise HostValueError(path, expected, f"{label!r} is not a label")
+        return {
+            label: stored_host_value(
+                registry, labels[label], payload, f"{path}.{label}"
+            )
+        }
+    shape = tensor_shape(type_)
+    if shape is not None and shape[1]:
+        return _stored_tensor(registry, shape[0], len(shape[1]), value, path, expected)
+    if isinstance(type_, TypeApplication):
+        if type_.constructor.name.startswith("Product") and isinstance(
+            value, list | tuple
+        ):
+            return [
+                stored_host_value(registry, item, component, f"{path}[{index}]")  # type: ignore[arg-type]
+                for index, (item, component) in enumerate(
+                    zip(type_.arguments, value, strict=True)
+                )
+            ]
+        reading = _family_shape(registry, type_)
+        if reading is not None:
+            return _stored_family(registry, type_, reading, value, path, expected)
+    return value
+
+
+def _stored_tensor(
+    registry: KernelRegistry,
+    element: TypeExpr,
+    rank: int,
+    value: object,
+    path: str,
+    expected: str,
+) -> object:
+    if rank == 0:
+        return stored_host_value(registry, element, value, path)
+    if not isinstance(value, list | tuple):
+        raise HostValueError(path, expected, "a stored tensor is an array")
+    return [
+        _stored_tensor(registry, element, rank - 1, item, f"{path}[{index}]", expected)
+        for index, item in enumerate(value)
+    ]
+
+
+def _stored_constructor(
+    registry: KernelRegistry,
+    type_: TypeApplication,
+    constructors: tuple[ConstructorDecl, ...],
+    value: object,
+    path: str,
+    expected: str,
+) -> tuple[ConstructorDecl, list[object]]:
+    """The constructor a stored family value names, with its fields read."""
+    if not isinstance(value, Mapping) or "constructor" not in value:
+        raise HostValueError(
+            path, expected, "a stored family value is an object naming its constructor"
+        )
+    by_id = {str(item.id): item for item in constructors}
+    constructor = by_id.get(str(value["constructor"]))
+    if constructor is None:
+        raise HostValueError(
+            path, expected, f"{value['constructor']!r} is not one of its constructors"
+        )
+    types = _field_types(registry, constructor, type_, path)
+    fields = value.get("fields")
+    if not isinstance(fields, list | tuple) or len(fields) != len(types):
+        raise HostValueError(
+            path, expected, f"{constructor.name} has {len(types)} stored fields"
+        )
+    return constructor, [
+        stored_host_value(registry, item, field, f"{path}.{constructor.name}[{index}]")
+        for index, (item, field) in enumerate(zip(types, fields, strict=True))
+    ]
+
+
+def _stored_family(
+    registry: KernelRegistry,
+    type_: TypeApplication,
+    reading: tuple[str, tuple[ConstructorDecl, ...]],
+    value: object,
+    path: str,
+    expected: str,
+) -> object:
+    kind, constructors = reading
+    if kind == "list":
+        # the chain is walked, not recursed into, so a long list reads
+        empty, cons = constructors
+        (element,) = _field_types(registry, cons, type_, path)[:1]
+        items: list[object] = []
+        at = value
+        while True:
+            where = f"{path}[{len(items)}]"
+            if not isinstance(at, Mapping) or "constructor" not in at:
+                raise HostValueError(
+                    where, expected, "a stored list is a chain of its constructors"
+                )
+            fields = at.get("fields")
+            if str(at["constructor"]) == str(empty.id) and fields == []:
+                return items
+            if (
+                str(at["constructor"]) != str(cons.id)
+                or not isinstance(fields, list | tuple)
+                or len(fields) != 2
+            ):
+                raise HostValueError(
+                    where, expected, "a stored list is a chain of its constructors"
+                )
+            items.append(stored_host_value(registry, element, fields[0], where))
+            at = cast(object, fields[1])
+    constructor, fields = _stored_constructor(
+        registry, type_, constructors, value, path, expected
+    )
+    if kind == "option":
+        return None if not fields else fields[0]
+    return {constructor.name.rpartition(".")[2]: fields}
+
+
+__all__ = ["HostValueError", "stored_host_value", "typed_host_value"]

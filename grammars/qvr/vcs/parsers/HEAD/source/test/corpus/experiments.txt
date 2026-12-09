@@ -143,3 +143,52 @@ define data(seed : Int) : Int !{} =
       (qiec_return_computation
         (let_var
           (identifier))))))
+
+==================
+Experiment data from another experiment
+==================
+
+experiment fit_channel
+    program channel_model
+    data pairs <- experiment simulate
+    data prior <- experiment fit_reference [select=mean]
+    data draws <- experiment fit_reference [select=draws(100, rate)]
+    infer svi(steps = 400)
+    seed 3
+
+---
+
+(source_file
+  (experiment_decl
+    (identifier)
+    (experiment_program
+      (identifier))
+    (experiment_data
+      (identifier)
+      (identifier))
+    (experiment_data
+      (identifier)
+      (identifier)
+      (option_block
+        (option_entry
+          (identifier)
+          (identifier))))
+    (experiment_data
+      (identifier)
+      (identifier)
+      (option_block
+        (option_entry
+          (identifier)
+          (option_call
+            (identifier)
+            (signed_number
+              (integer))
+            (identifier)))))
+    (experiment_infer
+      (identifier)
+      (option_entry
+        (identifier)
+        (signed_number
+          (integer))))
+    (experiment_seed
+      (integer))))

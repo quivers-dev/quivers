@@ -23,7 +23,7 @@ from quivers.dsl.modules import ModuleError
 from quivers.dsl.parser import ParseError
 from quivers.experiments.data import read_pinned_bytes
 from quivers.experiments.errors import ExperimentError
-from quivers.experiments.plan import ExperimentPlan, plan_experiment
+from quivers.experiments.plan import ExperimentPlan, plan_experiment, read_files
 from quivers.experiments.records import read_run
 from quivers.incremental.store import ArtifactStore, StoreError
 
@@ -43,7 +43,7 @@ def _checked_point(plan, request, ref):
 
 def _inputs(plan):
     # Read bytes and verify pins without dispatching a data decoder or provider.
-    for item in plan.data:
+    for item in read_files(plan):
         read_pinned_bytes(
             Path(item.path),
             item.pin,

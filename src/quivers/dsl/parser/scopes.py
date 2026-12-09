@@ -145,6 +145,7 @@ BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("call_step", "vars"),
         ("let_step", "name"),
         ("score_step", "name"),
+        ("report_step", "name"),
         ("marginalize_step", "var"),
         ("var_tuple", "<child>"),
         ("rule_decl", "variables"),
@@ -222,6 +223,9 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         # they are read against the entry it runs.
         ("experiment_decl", "name"),
         ("experiment_data", "name"),
+        # an upstream data clause names an experiment of the same module,
+        # which no declaration in scope is
+        ("experiment_data", "experiment"),
         ("experiment_fix", "name"),
         # A fixed value is a literal; `true` and `false` lex as identifiers.
         ("experiment_fix", "value"),

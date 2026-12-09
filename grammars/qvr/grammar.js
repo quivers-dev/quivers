@@ -1802,13 +1802,24 @@ module.exports = grammar({
     experiment_program: $ => seq('program', field('entry', $.identifier), $._newline),
 
     /* ``data responses <- "responses.json" @blake3:9f2c...`` reads a
-     * parameter's value from a file whose content hash is pinned. */
+     * parameter's value from a file whose content hash is pinned;
+     * ``data pairs <- experiment simulate [select=mean]`` binds the value
+     * of another experiment's run, or a projection of its fit. */
     experiment_data: $ => seq(
       'data',
       field('name', $.identifier),
       '<-',
-      field('path', $.string),
-      optional(field('pin', $.content_pin)),
+      choice(
+        seq(
+          field('path', $.string),
+          optional(field('pin', $.content_pin)),
+        ),
+        seq(
+          'experiment',
+          field('experiment', $.identifier),
+          optional(field('options', $.option_block)),
+        ),
+      ),
       $._newline,
     ),
 

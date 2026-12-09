@@ -5,12 +5,15 @@ product, and to families read by their shape: a list-shaped family from
 an array, an option-shaped family from ``null`` or its payload, any other
 family from a one-key object naming a constructor. Refusals name the path
 into the JSON value and the type expected there. A fit converts numeric
-inputs only and passes the rest to the checked computation.
+inputs only and passes the rest to the checked computation. A stored run's
+value, in which a family value names its constructor's identity, reads
+back at its type into the same form, so it can be another run's argument.
 """
 
 from __future__ import annotations
 
 import json
+from fractions import Fraction
 from functools import cache
 
 import pytest
@@ -19,6 +22,9 @@ from quivers.cli import main
 from quivers.dsl import loads
 from quivers.qiec.entries import invoke_entry, json_value
 from quivers.qiec.execution import ExecutionFailure
+from quivers.qiec.host_values import HostValueError, stored_host_value
+from quivers.qiec.module import declaration_registry
+from quivers.qiec.types import INT, REAL
 
 SOURCE = """family Seq[A : Type] : Type
     constructor Stop : Seq[A]
@@ -76,6 +82,24 @@ export define pair(p : Int * String) : String !{} =
 
 export define unit_and(u : Unit, n : Int) : Int !{} =
     return n
+
+export define same_recording(r : Recording) : Recording !{} =
+    return r
+
+export define same_shape(s : Shape) : Shape !{} =
+    return s
+
+export define same_choice(v : <left : Int, right : String>) : <left : Int, right : String> !{} =
+    return v
+
+export define same_pair(p : Int * String) : Int * String !{} =
+    return p
+
+export define same_strings(xs : String[Fin 2, Fin 2]) : String[Fin 2, Fin 2] !{} =
+    return xs
+
+export define same_scores(xs : Seq[Maybe[Real]]) : Seq[Maybe[Real]] !{} =
+    return xs
 """
 
 RECORDING = {
@@ -178,3 +202,50 @@ def test_qvr_run_reads_structured_json_arguments(tmp_path, capsys):
     assert "score_or = 0.5" in capsys.readouterr().out
     assert main(["run", str(module), "area", '{"Box": [1]}']) != 0
     assert "$s.Box does not read as Shape" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("name", "argument"),
+    [
+        ("same_recording", RECORDING),
+        ("same_recording", {**RECORDING, "refs": [], "score": 0.25}),
+        ("same_shape", {"Box": [2, 3]}),
+        ("same_shape", {"Dot": []}),
+        ("same_choice", {"left": 3}),
+        ("same_choice", {"right": "x"}),
+        ("same_pair", [4, "n"]),
+        ("same_strings", [["a", "b"], ["c", "d"]]),
+        ("same_scores", [0.5, None, 1.5]),
+        ("same_scores", []),
+    ],
+)
+def test_a_stored_run_value_reads_back_as_the_argument_it_came_from(name, argument):
+    module = _module()
+    first = invoke_entry(module, name, (json_value(argument),))
+    stored = json.loads(json.dumps(first.to_data()))["value"]
+    read = stored_host_value(
+        declaration_registry(module), first.result.result_type, stored
+    )
+    assert read == argument
+    again = invoke_entry(module, name, (json_value(read),))
+    assert json.loads(json.dumps(again.to_data()))["value"] == stored
+
+
+def test_a_stored_exact_number_reads_back_exactly():
+    registry = declaration_registry(_module())
+    assert stored_host_value(registry, REAL, "1/3") == Fraction(1, 3)
+    assert stored_host_value(registry, INT, ["4", 5]) == [Fraction(4), 5]
+    with pytest.raises(HostValueError, match=r"\$: 'x' is not a number"):
+        stored_host_value(registry, REAL, "x")
+
+
+def test_a_stored_value_of_another_form_is_refused_with_its_path():
+    module = _module()
+    first = invoke_entry(module, "same_recording", (json_value(RECORDING),))
+    stored = json.loads(json.dumps(first.to_data()))["value"]
+    stored["refs"]["constructor"] = "qiec:constructor:unknown"
+    registry = declaration_registry(module)
+    with pytest.raises(HostValueError, match=r"\$\.refs\[0\]: a stored list"):
+        stored_host_value(registry, first.result.result_type, stored)
+    with pytest.raises(HostValueError, match="the run stopped before"):
+        stored_host_value(registry, REAL, {"hole": "?h", "type": "Real"})

@@ -31,6 +31,8 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 | --- | --- |
 | `program E` | the entry the experiment runs: a `program` or a `define` of the module, or `M.e` of an imported module `M` |
 | `data x <- "PATH"` | bind the file's value to `x` |
+| `data x <- experiment E` | bind the value of the run experiment `E` to `x` |
+| `data x <- experiment E [select=S]` | bind the projection `S` of the fit experiment `E` to `x` |
 | `fix x = V` | `x` takes the literal value `V` |
 | `let x = EXPR` | bind the value of an expression before running the entry |
 | `let x <- E(...)` | bind the result of a computation before running the entry |
@@ -62,7 +64,8 @@ statements: compiling, transpiling, and hashing the module never read it.
 ## Data and lockfiles
 
 Run `qvr experiment lock model.qvr:posterior` to write the BLAKE3 digests of the
-experiment's data and reference files to `qvr.experiments.lock`. Use `--update` after changing
+experiment's data and reference files, and those of every experiment it
+[reads](#reading-another-experiment), to `qvr.experiments.lock`. Use `--update` after changing
 a pinned file. Quivers checks data pins even when it uses a cached run.
 
 Pass `--locked` to `run`, `check`, `hash`, or `export` to require a pin for every declared file.
@@ -191,6 +194,81 @@ Each point evaluates the second binding with its own value of
 cached artifact. A local can have a type annotation, as in
 `let x : Real = raw - 4.0`.
 
+## Reading another experiment
+
+A `data` clause can read another experiment of the same module in place of a file. The
+experiment it reads is its *upstream*.
+
+```qvr
+object Obs : FinSet 4
+
+export define simulate(n : Int) : Real[Fin 4] !{} =
+    let x = n * 0.1
+    return [x, x + 0.1, x + 0.2, x + 0.3]
+
+export program regression(scale : Real) : Obs -> Obs
+    let a <- sample Normal(loc=0.0, scale=scale)
+    observe y : Obs <- Normal(loc=a, scale=0.5)
+    return a
+
+export define shifted(a : Real) : Real !{} =
+    return a + 1.0
+
+experiment simulated
+    program simulate
+    sweep n in [1, 2]
+    infer sample
+    seed 11
+
+experiment fitted
+    program regression
+    data y <- experiment simulated
+    fix scale = 1.0
+    sweep n in [1, 2]
+    infer svi(steps = 400)
+    seed 3
+
+experiment shifted_mean
+    program shifted
+    data a <- experiment fitted [select=mean(a)]
+    sweep n in [1, 2]
+    infer sample
+    seed 1
+```
+
+The upstream `simulated` is a run, and `data y <- experiment simulated` binds the value it
+returned, read at its checked type as a data file's value is read at the parameter's type, so a
+record, a list, an option, and tensors of them bind as they were returned. A value of another type
+than the parameter it fills is refused at the clause. A projection of a run is refused: project
+a field with a `let` binding instead.
+
+The upstream `fitted` is a fit, whose result is a posterior, so the clause chooses what to read
+with `select`:
+
+| Projection | Value |
+| --- | --- |
+| `select=mean(SITE)` | the posterior mean of the site `SITE` |
+| `select=mean` | a record of the posterior mean of every site, labelled by site |
+| `select=draws(K, SITE)` | `K` draws of the site `SITE`, stacked on a new leading axis |
+| `select=draws(K)` | a record of `K` draws of every site, labelled by site |
+
+Of the $N$ draws of the fit, chains first, `draws(K)` takes those at positions
+$\lfloor iN/K \rfloor$ for $i = 0, \ldots, K - 1$, so the draws are spread over every chain. A
+fit without a projection, a site the program does not have, and more draws than the fit kept are
+refused. Reading a learning experiment is refused.
+
+An upstream with sweeps is read point by point: the reading experiment sweeps the same names over
+the same values, and each of its points reads the upstream point with the same values. A sweep
+that the entry does not take, such as `n` in `fitted`, only indexes the upstream's points. An
+upstream sweep the reading experiment does not repeat, or repeats over other values, is refused,
+and so are experiments that read one another.
+
+Running an experiment reads its upstream's stored records, and runs the upstream first when a
+record is absent; `qvr experiment run` prints each upstream point it reads, with whether it was
+stored or computed. The upstream point's hash enters the reading point's hash, so a change
+anywhere upstream runs the reading point again, and its record names each upstream point and
+record it read.
+
 ## Inference methods
 
 | Method | Runs | Options (defaults) |
@@ -212,6 +290,40 @@ value is conditioned on. A fitting method fits a program from any module graph: 
 compiled from the program's [`ProgramSource`][quivers.modeling.source.ProgramSource], the root
 module with every module it imports and the holes the experiment fills, so a program spread over
 modules fits exactly as the same program written in one file does.
+
+## Reports
+
+A fit summarizes each sample site of the program, and also each value the program *reports*: the
+value of each `report` step, and the program's returned value.
+
+```qvr
+object Obs : FinSet 4
+
+export program regression(scale : Real) : Obs -> Obs
+    let a <- sample Normal(loc=0.0, scale=scale)
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    let mu = a + b
+    report gap = a - b
+    observe y : Obs <- Normal(loc=mu, scale=0.5)
+    return (effect: a, location: mu)
+
+experiment fit_regression
+    program regression
+    data y <- "data/y.json"
+    fix scale = 1.0
+    infer svi(steps = 400)
+    seed 7
+```
+
+The fit evaluates each reported value at each retained draw, running the program on the reference
+machine with the draw's sites given, and stores its draws and summary beside the sites' under its
+name: here `gap`, and the returned `effect` and `location`. An item of a labelled return is
+reported under its label, an item of an unlabelled return under its name, and a returned site or
+parameter under its own name is not reported again. Reports are selected as sites are: by
+`select=mean(gap)` in an upstream clause, and by `summary.gap.mean` or `quantile.gap.95` in a
+[literate document](#literate-documents). A reported value must be a number or a tensor of
+numbers, and a return label that names a site is refused. The reported names enter the point
+hash.
 
 ## Sweeps
 

@@ -71,6 +71,33 @@ class ExperimentData(dx.Model):
     col: int = 0
 
 
+class ExperimentUpstream(dx.Model):
+    """``data NAME <- experiment OTHER [select=S]``: another experiment's result.
+
+    Parameters
+    ----------
+    name
+        The program parameter (or site, or experiment local) the result is
+        given to.
+    experiment
+        The experiment of the same module whose result it is.
+    select
+        The projection of a fit, in its canonical spelling (``mean``,
+        ``mean(SITE)``, ``draws(K)``, or ``draws(K, SITE)``), or None for
+        the value of a run.
+    line
+        The 1-based source line.
+    col
+        The 0-based source column.
+    """
+
+    name: str
+    experiment: str
+    select: str | None = None
+    line: int = 0
+    col: int = 0
+
+
 class ExperimentValue(dx.Model):
     """``fix NAME = VALUE`` or ``NAME = VALUE`` in an option list.
 
@@ -219,7 +246,10 @@ class ExperimentDecl(dx.Model):
     program_line
         The line of the ``program`` clause.
     data
-        Its data clauses, in source order.
+        Its data clauses that read files, in source order.
+    upstreams
+        Its data clauses that read other experiments' results, in source
+        order.
     fixed
         Its ``fix`` clauses, in source order.
     infer
@@ -254,6 +284,7 @@ class ExperimentDecl(dx.Model):
     infer: ExperimentInfer
     seed: int
     data: tuple[ExperimentData, ...] = ()
+    upstreams: tuple[ExperimentUpstream, ...] = ()
     fixed: tuple[ExperimentValue, ...] = ()
     sweeps: tuple[ExperimentSweep, ...] = ()
     bindings: tuple[ExperimentBinding, ...] = ()
@@ -276,5 +307,6 @@ __all__ = [
     "ExperimentBinding",
     "ExperimentReference",
     "ExperimentSweep",
+    "ExperimentUpstream",
     "ExperimentValue",
 ]

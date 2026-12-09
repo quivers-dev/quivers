@@ -70,6 +70,7 @@ _BINDER_FIELDS: dict[str, tuple[str, str]] = {
     "let_step": ("name", "let binding"),
     "call_step": ("vars", "call binding"),
     "score_step": ("name", "score"),
+    "report_step": ("name", "report"),
     "let_factor_binder": ("var", "factor binder"),
     "let_lambda": ("param", "lambda parameter"),
     "program_decl": ("params", "program parameter"),
