@@ -84,7 +84,6 @@ from quivers.qiec.foreign import (
 from quivers.qiec.evidence import BranchGiven, Reflexivity
 from quivers.qiec.identifiers import (
     EffectInstanceId,
-    HandlerId,
     OperationId,
     SourceOrigin,
 )
@@ -104,7 +103,6 @@ from quivers.qiec.module import (
     NamedComputation,
     QiecModule,
     declaration_registry,
-    reached_handlers,
     validate_module,
 )
 from quivers.qiec.numbers import (
@@ -631,40 +629,6 @@ class CoreRuntimeProvider(QiecModel):
                     f"core handler {handler_name!r} has unknown kind {kind!r}"
                 )
             attachments.bind_handler(runtime)
-
-    def attach_declared(
-        self,
-        module: QiecModule,
-        attachments: RuntimeAttachments,
-        reached: frozenset[HandlerId],
-    ) -> None:
-        """Serve every reached foreign handler that no provider has bound.
-
-        A foreign handler whose declaration states what it computes is
-        served by that statement, so every way of running checked code
-        attaches it without configuration. A handler that a provider or
-        the configuration already bound keeps that binding.
-
-        Parameters
-        ----------
-        module
-            The validated module of the run.
-        attachments
-            The per-invocation table, after every provider attached.
-        reached
-            The handlers the run may install.
-        """
-        for definition in module.handlers:
-            if (
-                definition.id not in reached
-                or definition.id in attachments.handlers
-                or definition.implementation != "foreign"
-                or definition.foreign is None
-            ):
-                continue
-            attachments.bind_handler(
-                self._declared(definition, {}, attachments.numbers, module)
-            )
 
     def _declared(
         self,
@@ -1991,14 +1955,6 @@ def run_named(
         for provider in providers:
             provider.attach(module, attachments)
             emit("runtime.attached", {"provider": provider.name})
-        core = next(
-            (item for item in providers if isinstance(item, CoreRuntimeProvider)),
-            None,
-        )
-        if core is not None:
-            core.attach_declared(
-                module, attachments, reached_handlers(module, selected.id)
-            )
     except ExecutionFailure:
         raise
     except Exception as error:

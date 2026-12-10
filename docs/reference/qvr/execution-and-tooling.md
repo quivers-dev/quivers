@@ -209,7 +209,7 @@ qvr test --mutate grammar.qvr
 | `--fuel STEPS` | stop after `STEPS` evaluation steps with `qiec-run-fuel` |
 | `--trace` | print the execution trace events to stderr (without `--json`) |
 | `--json` | print, on success, the value, result type, runtime label, trace, entry kind, and for a program the log joint, or, on failure, the diagnostics |
-| `--runtime FILE.json` | use the provider configuration in `FILE.json` |
+| `--runtime FILE.json` | use the provider configuration in `FILE.json` instead of the entry's default runtime |
 
 *Fuel* is a bound on the number of evaluation steps. Without `--fuel` a run has no bound, so a
 recursive `define` or a generated [deduction](../../guides/deduction.md#the-framework) that does
@@ -238,6 +238,29 @@ A provider configuration names providers and their options:
 The `core` provider gives the reference machine, the distribution families, the standard
 [handlers](effects-and-handlers.md#handler-declarations), search, weights, and parameter lookup. An
 installed package may register another provider under the `quivers.qiec_runtime` entry-point group.
+
+A configuration is the whole runtime of a run: a handler it does not bind stays unbound, and a run
+that reaches it is refused with "no runtime clauses are attached". A *foreign* handler, such as the
+enumeration of a `marginalize` block, the search or settlement of a deduction, or a query of a
+text relation, states in its declaration what it computes, and the core provider serves it by that
+statement when the configuration names it with `{"kind": "declared"}` under `handlers`:
+
+```json
+{
+  "providers": [
+    {"name": "core", "options": {"handlers": {"Linear.query_linear_goal": {"kind": "declared"}}}}
+  ]
+}
+```
+
+A computation's *default runtime*,
+[`computation_runtime`][quivers.qiec.program_runtime.computation_runtime], is the core provider
+configured this way for every foreign handler the computation may reach. Without `--runtime`,
+`qvr run` and the REPL run each entry under its default runtime; so do `qvr test`,
+`qvr experiment`, meta evaluation, and law checks.
+[`run_named`][quivers.qiec.execution.run_named] called without a configuration attaches the core
+provider alone.
+
 When a structural program is invoked through `Program.run`, the core provider is composed with the
 attachments for its compiled encoders and decoders.
 

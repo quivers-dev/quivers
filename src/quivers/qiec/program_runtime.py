@@ -1197,6 +1197,57 @@ def foreign_handler_configuration(
     return configured
 
 
+_RUNTIMES: weakref.WeakKeyDictionary[QiecModule, dict[str, RuntimeConfiguration]] = (
+    weakref.WeakKeyDictionary()
+)
+"""The default runtime of each computation of each module seen, by name."""
+
+
+def computation_runtime(module: QiecModule, name: str) -> RuntimeConfiguration:
+    """The default runtime of a checked computation.
+
+    It is the core provider configured with every foreign handler the
+    computation may install whose declaration states what it computes
+    (`foreign_handler_configuration`), served by that statement; a
+    computation that reaches none runs under the bare configuration. An
+    entry runs under it when no runtime is given, and so do the tools that
+    run a module's own computations (``qvr test``, meta evaluation, law
+    checks). An explicit `RuntimeConfiguration` replaces it whole.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    name : str
+        The name of the computation being invoked.
+
+    Returns
+    -------
+    RuntimeConfiguration
+        The configuration, built once per module and name.
+    """
+    runtimes = _RUNTIMES.get(module)
+    if runtimes is None:
+        runtimes = _RUNTIMES.setdefault(module, {})
+    remembered = runtimes.get(name)
+    if remembered is not None:
+        return remembered
+    handlers = foreign_handler_configuration(module, reached=_reached(module, name))
+    # a configuration is a description; each run instantiates its own
+    # providers from it, so one configuration serves every run
+    configuration = (
+        RuntimeConfiguration(
+            selections=(
+                RuntimeSelection(provider="core", options={"handlers": handlers}),
+            )
+        )
+        if handlers
+        else RuntimeConfiguration()
+    )
+    runtimes[name] = configuration
+    return configuration
+
+
 class DeductionRun(QiecModel):
     """The outcome of running a deduction on the reference machine.
 
@@ -1509,6 +1560,7 @@ __all__ = [
     "DeductionRun",
     "ProgramRun",
     "broadcast_shared_data",
+    "computation_runtime",
     "deduction_item",
     "foreign_handler_configuration",
     "joint_module",

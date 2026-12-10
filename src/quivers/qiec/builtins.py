@@ -70,6 +70,7 @@ from quivers.qiec.evaluator import (
     TailResume,
     InvalidHandlerError,
     Resumption,
+    UnusedObservationsError,
     RuntimeClause,
     RuntimeHandler,
     RuntimeRequest,
@@ -1810,7 +1811,7 @@ def condition_handler(
 
             Raises
             ------
-            InvalidHandlerError
+            UnusedObservationsError
                 If observations were supplied for sites the computation never
                 sampled. Reported rather than ignored, since an unused
                 observation usually means a site was renamed.
@@ -1818,10 +1819,7 @@ def condition_handler(
             if extra is ExtraValuePolicy.ERROR:
                 extras = set(observations) - seen
                 if extras:
-                    rendered = ", ".join(
-                        repr(item) for item in sorted(extras, key=repr)
-                    )
-                    raise InvalidHandlerError(f"unused observations: {rendered}")
+                    raise UnusedObservationsError(tuple(sorted(extras, key=repr)))
             return value
 
         return RuntimeHandler(

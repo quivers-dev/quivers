@@ -354,6 +354,21 @@ class InvalidHandlerError(EvaluationError):
     """A runtime handler contradicts its checked structural signature."""
 
 
+class UnusedObservationsError(InvalidHandlerError):
+    """A run was given values for sites it never reached.
+
+    Parameters
+    ----------
+    names
+        The keys of the unused values, in the order reported.
+    """
+
+    def __init__(self, names: tuple[Hashable, ...]) -> None:
+        rendered = ", ".join(repr(name) for name in names)
+        super().__init__(f"unused observations: {rendered}")
+        self.names = names
+
+
 class HandlerManifest(QiecModel):
     """Immutable checked handler definitions accepted by an evaluator.
 
@@ -6192,6 +6207,7 @@ __all__ = [
     "HoleClosure",
     "Indeterminate",
     "InvalidHandlerError",
+    "UnusedObservationsError",
     "MissingAttachmentError",
     "NonDuplicableContinuationError",
     "OperationClause",

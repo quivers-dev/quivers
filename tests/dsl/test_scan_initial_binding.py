@@ -16,13 +16,35 @@ import pytest
 import torch
 import torch.distributions as D
 
+from quivers.continuous import MonadicProgram
 from quivers.continuous.scan import ScanMorphism
 from quivers.continuous.spaces import Euclidean, ProductSpace
 from quivers.continuous.families import ConditionalNormal
 from quivers.dsl import loads
 from quivers.dsl.compiler import CompileError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.inference import MCMC, NUTSKernel, trace
+from quivers.inference import MCMC, NUTSKernel, Trace, trace
+from quivers.qiec.entries import HostValue
+
+
+def _program(source: str) -> MonadicProgram:
+    morphism = loads(source).morphism
+    # every program here exports one probabilistic program
+    assert isinstance(morphism, MonadicProgram)
+    return morphism
+
+
+def _site(recorded: Trace, name: str) -> torch.Tensor:
+    value = recorded.sites[name].value
+    assert isinstance(value, torch.Tensor)
+    return value
+
+
+def _joint(recorded: Trace) -> torch.Tensor:
+    # each traced program scores its observations
+    assert recorded.log_joint is not None
+    return recorded.log_joint
+
 
 T = 5
 
@@ -71,19 +93,19 @@ def _volatility_oracle(
 
 
 def test_volatility_compiled_runtime_matches_the_oracle() -> None:
-    program = loads(VOLATILITY)
+    program = _program(VOLATILITY)
     generator = torch.Generator().manual_seed(0)
     r = torch.randn(1, T, 1, generator=generator)
     torch.manual_seed(1)
     recorded = trace(
-        program.morphism,
+        program,
         torch.zeros(1, T, 1),
         observations={f"r@{t}": r[:, t] for t in range(T)},
     )
     names = ["mu", "phi", "sigma_h", "h0", *(f"h@{t}" for t in range(T))]
-    values = {name: recorded.sites[name].value.reshape(()).double() for name in names}
+    values = {name: _site(recorded, name).reshape(()).double() for name in names}
     expected = _volatility_oracle(values, r.reshape(T).double())
-    assert float(recorded.log_joint) == pytest.approx(float(expected), rel=1e-5)
+    assert float(_joint(recorded)) == pytest.approx(float(expected), rel=1e-5)
 
 
 def test_volatility_reference_machine_matches_the_oracle() -> None:
@@ -100,7 +122,7 @@ def test_volatility_reference_machine_matches_the_oracle() -> None:
         values[f"h@{t}"] = 0.5 * torch.randn(
             (), generator=generator, dtype=torch.float64
         )
-    sites: dict[str, object] = {name: float(value) for name, value in values.items()}
+    sites: dict[str, HostValue] = {name: float(value) for name, value in values.items()}
     for t in range(T):
         sites[f"h@{t}"] = (float(values[f"h@{t}"]),)
     run = program.run(
@@ -152,18 +174,16 @@ def _vector_oracle(
 
 
 def test_vector_initial_state_compiled_runtime_matches_the_oracle() -> None:
-    program = loads(VECTOR)
+    program = _program(VECTOR)
     generator = torch.Generator().manual_seed(3)
     x = torch.randn(1, T, 2, generator=generator)
     o = torch.randn(1, T, 2, generator=generator)
     torch.manual_seed(4)
-    recorded = trace(
-        program.morphism, x, observations={f"o@{t}": o[:, t] for t in range(T)}
-    )
-    start = recorded.sites["start"].value.reshape(2).double()
-    states = [recorded.sites[f"s@{t}"].value.reshape(2).double() for t in range(T)]
+    recorded = trace(program, x, observations={f"o@{t}": o[:, t] for t in range(T)})
+    start = _site(recorded, "start").reshape(2).double()
+    states = [_site(recorded, f"s@{t}").reshape(2).double() for t in range(T)]
     expected = _vector_oracle(start, states, x[0].double(), o[0].double())
-    assert float(recorded.log_joint) == pytest.approx(float(expected), rel=1e-5)
+    assert float(_joint(recorded)) == pytest.approx(float(expected), rel=1e-5)
 
 
 def test_vector_initial_state_reference_machine_matches_the_oracle() -> None:
@@ -175,7 +195,7 @@ def test_vector_initial_state_reference_machine_matches_the_oracle() -> None:
     states = [
         torch.randn(2, generator=generator, dtype=torch.float64) for _ in range(T)
     ]
-    sites: dict[str, object] = {"start": tuple(start.tolist())}
+    sites: dict[str, HostValue] = {"start": tuple(start.tolist())}
     sites.update({f"s@{t}": tuple(states[t].tolist()) for t in range(T)})
     run = program.run(
         "model",
@@ -194,8 +214,8 @@ def test_vector_initial_state_reference_machine_matches_the_oracle() -> None:
 def test_the_initial_state_differs_from_zero_in_the_joint() -> None:
     # The same model started from zero scores the first position under a
     # different mean; a scan that ignored `init` would agree with it.
-    program = loads(VECTOR)
-    zero = loads(
+    program = _program(VECTOR)
+    zero = _program(
         VECTOR.replace("scan(cell, init=start)", "scan(cell)").replace(
             "apply run_all [start]", "apply run_all"
         )
@@ -206,8 +226,8 @@ def test_the_initial_state_differs_from_zero_in_the_joint() -> None:
     values = {"start": torch.tensor([2.0, -2.0])}
     values.update({f"s@{t}": torch.randn(1, 2, generator=generator) for t in range(T)})
     values.update({f"o@{t}": o[:, t] for t in range(T)})
-    started = program.morphism.log_joint(x, values)
-    from_zero = zero.morphism.log_joint(x, values)
+    started = program.log_joint(x, values)
+    from_zero = zero.log_joint(x, values)
     first = values["s@0"][0]
     shift = (
         D.Normal(0.5 * values["start"] + x[0, 0], 0.5).log_prob(first).sum()
@@ -218,7 +238,7 @@ def test_the_initial_state_differs_from_zero_in_the_joint() -> None:
 
 
 def test_gradients_reach_the_initial_state() -> None:
-    program = loads(VECTOR)
+    program = _program(VECTOR)
     generator = torch.Generator().manual_seed(7)
     x = torch.randn(1, T, 2, generator=generator)
     o = torch.randn(1, T, 2, generator=generator)
@@ -226,7 +246,7 @@ def test_gradients_reach_the_initial_state() -> None:
     states = [torch.randn(1, 2, generator=generator) for _ in range(T)]
     values = {"start": start, **{f"s@{t}": states[t] for t in range(T)}}
     values.update({f"o@{t}": o[:, t] for t in range(T)})
-    program.morphism.log_joint(x, values).sum().backward()
+    program.log_joint(x, values).sum().backward()
     reference = start.detach().double().requires_grad_(True)
     _vector_oracle(
         reference, [s[0].double() for s in states], x[0].double(), o[0].double()
@@ -345,11 +365,15 @@ def test_nuts_recovers_the_initial_state_and_the_trajectory() -> None:
     # least 200 (checked) a posterior mean's Monte Carlo sd is at most
     # 0.071 posterior sd, so 4.5 of them is 0.32 sd; a posterior sd
     # estimate's relative sd is about 0.05, so 4.5 of those, rounded, 0.25.
+    # The chain length is set from the floor: NUTS keeps about 0.2 effective
+    # draws per draw on the least efficient site here (s@0, 199 of 1000), so
+    # 2 chains of 1000 draws give an expected effective size near 400, twice
+    # the floor, rather than one at the floor.
     generator = torch.Generator().manual_seed(8)
     o = 1.5 * torch.randn(1, STEPS, 1, generator=generator)
-    model = loads(AR).morphism
+    model = _program(AR)
     result = MCMC(
-        NUTSKernel(), num_warmup=300, num_samples=500, num_chains=2, seed=0
+        NUTSKernel(), num_warmup=300, num_samples=1000, num_chains=2, seed=0
     ).run(model, torch.zeros(1, STEPS, 1), {f"o@{t}": o[:, t] for t in range(STEPS)})
     names = ["h0", *(f"s@{t}" for t in range(STEPS))]
     draws = torch.stack(

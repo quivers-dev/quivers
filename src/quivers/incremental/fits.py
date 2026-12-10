@@ -63,9 +63,9 @@ from quivers.qiec.content_hash import (
     content_digest,
     tagged_digest,
 )
+from quivers.qiec.program_runtime import computation_runtime
 from quivers.qiec.entries import (
     HostValue,
-    _computation_runtime,
     aligned_arguments,
     aligned_data,
     invoke_entry,
@@ -612,6 +612,20 @@ class FitCache:
         return result
 
     def _retain_fit(self, payload: bytes, entry: str) -> str:
+        """Store a fit's result once, under the digest of its bytes.
+
+        Parameters
+        ----------
+        payload : bytes
+            The encoded fit result.
+        entry : str
+            The fitted entry, for the stored record's label.
+
+        Returns
+        -------
+        str
+            The digest the result is stored under.
+        """
         identity = content_digest(payload)
         if self.store.get("fit-result", identity) is None:
             self.store.put(
@@ -685,7 +699,7 @@ class FitCache:
         configuration = runtime
         if configuration is None:
             configuration = (
-                _computation_runtime(module, name)
+                computation_runtime(module, name)
                 if program is None
                 else RuntimeConfiguration()
             )

@@ -40,7 +40,6 @@ from quivers.dsl.modules.sites import (
 from quivers.qiec import (
     ExecutionDiagnostic,
     ExecutionFailure,
-    RuntimeConfiguration,
     entry_point,
     entry_points,
     invoke_entry,
@@ -364,11 +363,9 @@ def main(args: object) -> int:
                 "is not one; drop --cache or fill the holes"
             )
         runtime_path = getattr(args, "runtime", None)
-        runtime = (
-            load_runtime_configuration(runtime_path)
-            if runtime_path
-            else RuntimeConfiguration()
-        )
+        # without a configuration file the entry runs under its own default
+        # runtime, which serves the foreign handlers it reaches
+        runtime = load_runtime_configuration(runtime_path) if runtime_path else None
         arguments = cast(
             tuple[HostValue, ...], tuple(_argument(item) for item in positional)
         )

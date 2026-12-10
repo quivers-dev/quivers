@@ -1217,6 +1217,35 @@ type LetValue = (
 )
 
 
+def _factor_value(flat: list[LetValue], sizes: tuple[int, ...]) -> LetValue:
+    """The value of a factor expression from its body's values.
+
+    A body of tensors gives the tensor with the binders' axes in front of
+    the body's shape. A body of values with no tensor form (records,
+    products, text) gives the nested lists a collection of them is held
+    as, one level per binder.
+
+    Parameters
+    ----------
+    flat : list[LetValue]
+        The body's value at each tuple of indices, in lexicographic order.
+    sizes : tuple[int, ...]
+        The size of each binder's axis.
+
+    Returns
+    -------
+    LetValue
+        The tensor or the nested lists.
+    """
+    if flat and all(isinstance(item, torch.Tensor) for item in flat):
+        stacked = torch.stack(cast(list[torch.Tensor], flat), dim=0)
+        return stacked.reshape(*sizes, *stacked.shape[1:])
+    nested: list[LetValue] = list(flat)
+    for size in reversed(sizes[1:]):
+        nested = [nested[i : i + size] for i in range(0, len(nested), size)]
+    return nested
+
+
 def _collection_value(items: list[LetValue]) -> torch.Tensor | list[LetValue]:
     """The eager value of a list literal or a ``map``.
 
@@ -3172,9 +3201,7 @@ class _ProgramsMixin:
             for step in expanded_body
         )
 
-    def _inline_pure_calls(
-        self, program: str, steps: tuple[ProgramStep, ...]
-    ) -> tuple[ProgramStep, ...]:
+    def _inline_pure_calls(self, decl: ProgramDecl) -> tuple[ProgramStep, ...]:
         """Lower every call of a computation to compiled runtime steps.
 
         A call of a pure computation becomes let steps (its calls of pure
@@ -3187,12 +3214,14 @@ class _ProgramsMixin:
         in place, and its located refusal is kept under the program's
         name, which fitting the program or instantiating it raises.
 
+        A let that builds a record or reads a field of a bound record is
+        lowered from its checked form too, which holds the record as the
+        product of its fields.
+
         Parameters
         ----------
-        program : str
-            The program's name.
-        steps : tuple[ProgramStep, ...]
-            The program's steps, searched through marginalization
+        decl : ProgramDecl
+            The program, whose steps are searched through marginalization
             scopes.
 
         Returns
@@ -3200,9 +3229,13 @@ class _ProgramsMixin:
         tuple[ProgramStep, ...]
             The steps with every lowerable call lowered.
         """
+        program, steps = decl.name, decl.draws
+        parameters = frozenset(
+            parameter.name for parameter in decl.value_parameters
+        ) | frozenset(decl.params or ())
         if not _calls_a_computation(
             steps, getattr(self, "_deductions", None)
-        ) and not has_structural_lets(steps):
+        ) and not has_structural_lets(steps, parameters):
             return steps
         module = self._available_qiec_module()
         if module is None or module.gap:
@@ -4448,7 +4481,7 @@ class _ProgramsMixin:
                     decl.col,
                 )
             self._program_templates[decl.name] = decl.with_(
-                draws=self._inline_pure_calls(decl.name, decl.draws)
+                draws=self._inline_pure_calls(decl)
             )
             if any(
                 not isinstance(parameter, ScalarParam) for parameter in decl.type_params
@@ -4477,7 +4510,7 @@ class _ProgramsMixin:
                     decl.col,
                 )
         decl, scan_effects = self._expand_cell_scans(decl)
-        decl = decl.with_(draws=self._inline_pure_calls(decl.name, decl.draws))
+        decl = decl.with_(draws=self._inline_pure_calls(decl))
         sampleable_contexts: dict[tuple[str, str], tuple[ContinuousMorphism, str]] = {}
         decl = decl.with_(
             draws=self._latent_kernel_draws(
@@ -8966,12 +8999,24 @@ class _ProgramsMixin:
                 ]
                 binder_var = node.binders[0].var
 
-                def _eval_pattern(env: dict) -> torch.Tensor:
-                    pieces = []
-                    for i, fn in enumerate(case_fns):
-                        extended = {**env, binder_var: torch.tensor(i)}
-                        pieces.append(cast(torch.Tensor, fn(extended)))
-                    return torch.stack(pieces, dim=0)
+                def _eval_pattern(env: dict) -> LetValue:
+                    """Evaluate each case at its label and lay the values out.
+
+                    Parameters
+                    ----------
+                    env : dict
+                        The environment the factor is evaluated in.
+
+                    Returns
+                    -------
+                    LetValue
+                        The tensor, or the nested lists, over the binder.
+                    """
+                    pieces = [
+                        fn({**env, binder_var: torch.tensor(i)})
+                        for i, fn in enumerate(case_fns)
+                    ]
+                    return _factor_value(pieces, (len(pieces),))
 
                 return _eval_pattern
 
@@ -8991,13 +9036,22 @@ class _ProgramsMixin:
             local_binders = tuple(binder_names)
             local_sizes = tuple(sizes)
 
-            def _eval_uniform(env: dict) -> torch.Tensor:
-                # Build a (size_1, ..., size_n, *body_shape) tensor
-                # by evaluating body at each index tuple and
-                # reshaping.  We iterate in lexicographic order and
-                # reshape at the end so torch.stack only needs to
-                # see a flat list of body tensors.
-                flat: list[torch.Tensor] = []
+            def _eval_uniform(env: dict) -> LetValue:
+                """Evaluate the body at each tuple of indices.
+
+                Parameters
+                ----------
+                env : dict
+                    The environment the factor is evaluated in.
+
+                Returns
+                -------
+                LetValue
+                    The tensor, or the nested lists, over the binders' axes.
+                """
+                # evaluate the body at each index tuple in lexicographic
+                # order, then lay the values out over the binders' axes
+                flat: list[LetValue] = []
                 for tup in _cartesian_product(*(range(s) for s in local_sizes)):
                     extended = {
                         **env,
@@ -9006,9 +9060,8 @@ class _ProgramsMixin:
                             for name, val in zip(local_binders, tup)
                         },
                     }
-                    flat.append(cast(torch.Tensor, body_fn(extended)))
-                stacked = torch.stack(flat, dim=0)
-                return stacked.reshape(*local_sizes, *stacked.shape[1:])
+                    flat.append(body_fn(extended))
+                return _factor_value(flat, local_sizes)
 
             return _eval_uniform
         if isinstance(node, LetExprIndex):
@@ -9032,6 +9085,18 @@ class _ProgramsMixin:
                             "a tuple component is selected by one integer"
                         )
                     return arr[int(idx_tensors[0].reshape(()).item())]
+                if isinstance(arr, list):
+                    # a collection of items with no tensor form holds one
+                    # nested list per axis, read one integer at a time
+                    item: LetValue = arr
+                    for position in idx_tensors:
+                        if not isinstance(item, list) or position.numel() != 1:
+                            raise CompileError(
+                                "a collection of records, products, or text is "
+                                "indexed by one integer per axis"
+                            )
+                        item = item[int(position.reshape(()).item())]
+                    return item
                 tensor = cast(torch.Tensor, arr)
                 long_idx = tuple(
                     ix.to(torch.long) if ix.dtype != torch.long else ix

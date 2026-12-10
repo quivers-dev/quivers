@@ -27,6 +27,7 @@ from quivers.dsl import loads
 from quivers.qiec import entries
 from quivers.qiec.distributions import seed_reference_rng
 from quivers.qiec.entries import invoke_entry
+from quivers.qiec.program_runtime import computation_runtime
 from quivers.qiec.execution import (
     ExecutionFailure,
     RuntimeConfiguration,
@@ -180,15 +181,23 @@ def test_only_a_define_drawing_from_random_is_wrapped():
 
 
 def test_an_explicit_core_runtime_keeps_its_handlers_and_draws(program_draws):
-    runtime = RuntimeConfiguration(
+    module = _module()
+    assert module is not None
+    # the draw handler joins an explicit core configuration and keeps its
+    # options, here the default runtime's, which configure the relation's
+    # query handlers to be served by their declaration
+    runtime = computation_runtime(module, "draw")
+    run = invoke_entry(module, "draw", (0.1,), runtime=runtime, seed=7)
+    assert float(run.value) == program_draws[7]
+    # an explicit configuration is the whole runtime: one configuring no
+    # handler leaves the relation's query handler unbound, and the draw
+    # handler alone does not bind it
+    unconfigured = RuntimeConfiguration(
         selections=(RuntimeSelection(provider="core", options={"handlers": {}}),)
     )
-    run = invoke_entry(_module(), "draw", (0.1,), runtime=runtime, seed=7)
-    assert float(run.value) == program_draws[7]
-    empty = invoke_entry(
-        _module(), "draw", (0.1,), runtime=RuntimeConfiguration(), seed=7
-    )
-    assert float(empty.value) == program_draws[7]
+    for bare in (unconfigured, RuntimeConfiguration()):
+        with pytest.raises(ExecutionFailure, match="no runtime clauses are attached"):
+            invoke_entry(module, "draw", (0.1,), runtime=bare, seed=7)
 
 
 def test_a_runtime_without_a_core_selection_is_left_alone():

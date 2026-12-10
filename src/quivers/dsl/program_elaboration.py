@@ -708,6 +708,35 @@ class _Scope(QiecModel):
             scope = scope.outer
         return None
 
+    def reads(self, name: str) -> Local | None:
+        """The binding a name in an expression reads.
+
+        A name is a local itself, or a path of fields ``p.l.m`` of the
+        record local ``p``, which a define resolves the same way. A name
+        whose head is not bound reads nothing here.
+
+        Parameters
+        ----------
+        name : str
+            The name, dotted or not.
+
+        Returns
+        -------
+        Local | None
+            The local itself, the record local the path starts at, or
+            ``None``.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the binding is a caller's behind an input barrier, as for
+            `lookup`.
+        """
+        local = self.lookup(name)
+        if local is not None or "." not in name:
+            return local
+        return self.lookup(name.partition(".")[0])
+
     def input_barriers(self) -> list[_InputBarrier]:
         """Every input barrier on this scope and the scopes enclosing it.
 
@@ -6498,7 +6527,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         for position, argument in enumerate(step.call.arguments):
             for name in _free_let_names(argument):
                 if (
-                    scope.lookup(name) is not None
+                    scope.reads(name) is not None
                     or name in self._lambda_macros
                     or self._names_a_constant(name)
                 ):
@@ -7013,7 +7042,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         free = frozenset(
             name
             for name in free_names
-            if scope.lookup(name) is None
+            if scope.reads(name) is None
             and name not in self._lambda_macros
             and not self._names_a_constant(name)
             and not (
@@ -7030,7 +7059,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             lambda name: self._batch_of(name, state),
         )
         for name in free_names:
-            if name not in free or scope.lookup(name) is not None:
+            if name not in free or scope.reads(name) is not None:
                 continue
             inferred = state.input_shapes.get(name)
             axis = inferred[1] if inferred is not None else None
@@ -7942,6 +7971,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             """
             found: set[str] = set()
             for name in _free_let_names(expr):
+                # a path of fields reads the record local it starts at
+                head = name.partition(".")[0]
+                if name not in depends and name not in bound and head in bound:
+                    name = head
                 if name in depends:
                     found |= depends[name]
                 elif (
@@ -10525,6 +10558,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         local = scope.lookup(name)
         if local is not None:
             return Var(local=local)
+        if scope.reads(name) is not None:
+            # a path of fields of a record local, read as a define reads it
+            member = self._member_value(name, scope.context())
+            assert member is not None
+            return member[0]
         if any(
             isinstance(binder, QiecIndexBinder) and binder.name == name
             for binder in state.declaration.binders

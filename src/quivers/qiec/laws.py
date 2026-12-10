@@ -15,6 +15,7 @@ from math import prod
 from typing import cast
 
 from quivers.qiec.effects import EMPTY_ROW, EffectRequest, HandlerDef
+from quivers.qiec.program_runtime import computation_runtime
 from quivers.qiec.execution import ExecutionFailure, run_named
 from quivers.qiec.identifiers import ComputationId, HandlerId
 from quivers.qiec.module import (
@@ -454,7 +455,12 @@ def check_finite_law(
                 answer,
                 host_value(
                     run_named(
-                        module, left, arguments, fuel=fuel, record_trace=False
+                        module,
+                        left,
+                        arguments,
+                        runtime=computation_runtime(module, left),
+                        fuel=fuel,
+                        record_trace=False,
                     ).value
                 ),
             )
@@ -462,7 +468,12 @@ def check_finite_law(
                 answer,
                 host_value(
                     run_named(
-                        module, right, arguments, fuel=fuel, record_trace=False
+                        module,
+                        right,
+                        arguments,
+                        runtime=computation_runtime(module, right),
+                        fuel=fuel,
+                        record_trace=False,
                     ).value
                 ),
             )

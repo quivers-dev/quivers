@@ -20,6 +20,7 @@ from quivers.qiec.effects import (
     HandlerDef,
     ResumptionGrade,
 )
+from quivers.qiec.program_runtime import computation_runtime
 from quivers.qiec.execution import ExecutionFailure, run_named
 from quivers.qiec.handler_carriers import classify_handler_carrier
 from quivers.qiec.identifiers import (
@@ -779,7 +780,14 @@ def _evaluate_finite(
         If the computation exhausts its fuel.
     """
     try:
-        answer = run_named(module, name, arguments, fuel=fuel, record_trace=False)
+        answer = run_named(
+            module,
+            name,
+            arguments,
+            runtime=computation_runtime(module, name),
+            fuel=fuel,
+            record_trace=False,
+        )
     except ExecutionFailure as error:
         if error.diagnostic.code == "qiec-run-fuel":
             raise FiniteLawLimit(

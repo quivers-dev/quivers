@@ -23,6 +23,7 @@ from quivers.dsl.ast_nodes import (
 from quivers.effects import CheckedProgram
 from quivers.effects.interpreter import check_host_data
 from quivers.effects.program_module import once_sites, scanned_sites
+from quivers.qiec.evaluator import UnusedObservationsError
 from quivers.inference import (
     PriorDraws,
     PriorMode,
@@ -1111,6 +1112,19 @@ class BoundModel(ValueModel):
         """
         supplied = {} if sites is None else dict(sites)
         program = self.require_tensor_program()
+        if not program.steps_list_sites:
+            # the sites a run reaches may depend on the values it draws, so
+            # the run itself refuses a value for a site it never reaches
+            external = sorted(set(supplied) & set(self.schema.types))
+            if external:
+                raise ValueError(f"unknown latent sites: {external}")
+            try:
+                return trace(program, self.input, {**self.tensor_data(), **supplied})
+            except UnusedObservationsError as error:
+                unreached = sorted(name for name in supplied if name in error.names)
+                if not unreached:
+                    raise
+                raise ValueError(f"unknown latent sites: {unreached}") from error
         repeated = scanned_sites(program)
         allowed = (set(once_sites(program)) | repeated) - set(self.schema.observations)
         unknown = set()

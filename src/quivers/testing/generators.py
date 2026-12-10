@@ -36,6 +36,7 @@ from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.distributions import seed_reference_rng
 from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.program_runtime import computation_runtime
 from quivers.qiec.execution import ExecutionFailure, run_named
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.numbers import static_shape
@@ -791,6 +792,7 @@ class FamilyGenerator:
                 self.evaluator.module,
                 self.arbitrary.name,
                 (size,),
+                runtime=computation_runtime(self.evaluator.module, self.arbitrary.name),
                 record_trace=False,
                 fuel=self.evaluator.settings.fuel,
                 numbers=self.evaluator.settings.numbers,
