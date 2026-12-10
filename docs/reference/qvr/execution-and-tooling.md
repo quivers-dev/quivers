@@ -97,6 +97,11 @@ qvr run vectors.qvr total 1.0 2.0 3.0 --static n=3
 A static value is a closed type, index, effect application, or, for a `Nat` binder, an integer. No
 source variable may remain free in it.
 
+A `Nat` binder that shapes an axis of a parameter's type may be left out: the run reads it off the
+argument, as a program's run reads an extent off its data: for `define ones[n : Nat](messages :
+String[Fin n])`, `qvr run model.qvr ones '["a", "b", "c"]'` fixes `n` at 3. A binder that is given
+must agree with the arguments it shapes, and a binder no parameter's axis shapes must be given.
+
 ### JSON arguments {#json-arguments}
 
 A JSON argument, a `--data` binding, an experiment's `data` file, and a fit's input are read at the

@@ -32,6 +32,7 @@ from quivers.qiec.execution import (
     RuntimeSelection,
     TraceObserver,
     parse_static_arguments,
+    parse_static_assignments,
     run_named,
 )
 from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
@@ -647,8 +648,13 @@ def invoke_entry(
             _refuse(name, "a computation takes its arguments positionally")
         if sites:
             _refuse(name, "a computation has no sites to condition on")
-        statics = parse_static_arguments(module, name, tuple(static_arguments))
         arguments = aligned_arguments(module, name, arguments)
+        statics = computation_statics(
+            module,
+            name,
+            arguments,
+            parse_static_assignments(module, name, tuple(static_arguments)),
+        )
         target, target_name = module, name
         wrapped = _draw_wrapper(module, name)
         if wrapped is not None:
@@ -792,6 +798,60 @@ def invoke_entry(
         log_joint=run.log_joint,
         result=result,
     )
+
+
+def computation_statics(
+    module: QiecModule,
+    name: str,
+    arguments: Sequence[HostValue],
+    given: Sequence[StaticArgument | None],
+) -> tuple[StaticArgument, ...]:
+    """A computation's static arguments, its open extents read off its data.
+
+    A binder no assignment names is fixed by the axis it shapes in a
+    parameter's type, read off the argument given for that parameter, as
+    a program's extents are read off its data.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    name : str
+        The computation's name.
+    arguments : Sequence[HostValue]
+        Its arguments, in order.
+    given : Sequence[StaticArgument | None]
+        The assigned static arguments in telescope order, ``None`` for an
+        open binder.
+
+    Returns
+    -------
+    tuple[StaticArgument, ...]
+        One argument per telescope binder, in telescope order.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-static`` if an open binder shapes no
+        parameter, or an assigned extent disagrees with the data.
+    """
+    computation = next(item for item in module.computations if item.name == name)
+    if not computation.telescope:
+        return ()
+    data = {
+        parameter.name: value
+        for parameter, value in zip(computation.parameters, arguments)
+    }
+    try:
+        return static_arguments_for(computation, data, given)
+    except KeyError as error:
+        raise ExecutionFailure(
+            ExecutionDiagnostic(
+                code="qiec-run-static",
+                message=str(error.args[0]),
+                computation=name,
+            )
+        ) from error
 
 
 def aligned_arguments(
@@ -996,6 +1056,7 @@ def render_entry(entry: EntryPoint) -> str:
 
 
 __all__ = [
+    "computation_statics",
     "aligned_arguments",
     "aligned_data",
     "EntryKind",

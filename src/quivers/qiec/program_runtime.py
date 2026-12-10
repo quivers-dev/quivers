@@ -653,23 +653,25 @@ def broadcast_shared_data(
 
 
 def static_arguments_for(
-    entry: ProgramEntry,
+    entry: ProgramEntry | NamedComputation,
     data: Mapping[str, object],
-    given: Sequence[StaticArgument] = (),
+    given: Sequence[StaticArgument | None] = (),
 ) -> tuple[StaticArgument, ...]:
-    """Read a program's static extents off the data it is applied to.
+    """Read a program's or a computation's static extents off its data.
 
     Parameters
     ----------
-    entry : ProgramEntry
-        The program's entry point, whose telescope names the extents.
+    entry : ProgramEntry or NamedComputation
+        The program's entry point or the computation, whose telescope
+        names the extents.
     data : Mapping[str, object]
         The host value of each parameter, by name.
-    given : Sequence[StaticArgument]
+    given : Sequence[StaticArgument | None]
         Static arguments supplied explicitly, one per telescope binder
-        in telescope order, or none. A template's object parameter is
-        an extent no data fixes, so a run of the template supplies it;
-        a binder the data does fix must agree with what is supplied.
+        in telescope order (``None`` for a binder left to the data), or
+        none. A template's object parameter is an extent no data fixes,
+        so a run of the template supplies it; a binder the data does
+        fix must agree with what is supplied.
 
     Returns
     -------
@@ -686,9 +688,10 @@ def static_arguments_for(
         argument disagrees with the data, or the supplied arguments do
         not number the telescope.
     """
+    kind = "program" if isinstance(entry, ProgramEntry) else "computation"
     if given and len(given) != len(entry.telescope):
         raise KeyError(
-            f"program {entry.name!r} binds {len(entry.telescope)} extent(s); "
+            f"{kind} {entry.name!r} binds {len(entry.telescope)} extent(s); "
             f"{len(given)} static argument(s) were given"
         )
     affine_equations: list[tuple[IndexTerm, int]] = []
@@ -720,7 +723,7 @@ def static_arguments_for(
             inferred = infer_index_extents(affine_equations, supplied_extents)
         except (TypeError, ValueError) as error:
             raise KeyError(
-                f"program {entry.name!r} has invalid shape evidence: {error}"
+                f"{kind} {entry.name!r} has invalid shape evidence: {error}"
             ) from error
     arguments: list[StaticArgument] = []
     for position, binder in enumerate(entry.telescope):
@@ -729,7 +732,7 @@ def static_arguments_for(
         if found is None:
             if supplied is None:
                 raise KeyError(
-                    f"program {entry.name!r} has an extent {binder.name!r} that "
+                    f"{kind} {entry.name!r} has an extent {binder.name!r} that "
                     "no parameter fixes; supply it as a static argument"
                 )
             arguments.append(supplied)
@@ -737,7 +740,7 @@ def static_arguments_for(
         literal = IndexLiteral(value=found, sort=binder.sort)  # type: ignore[arg-type]
         if supplied is not None and supplied != literal:
             raise KeyError(
-                f"static argument {binder.name!r} of program {entry.name!r} is "
+                f"static argument {binder.name!r} of {kind} {entry.name!r} is "
                 f"given as {render_static(supplied)}, but its data fix it at "
                 f"{found}"
             )
