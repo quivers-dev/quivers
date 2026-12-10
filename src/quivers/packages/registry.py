@@ -101,3 +101,6 @@ def registry_info(
         yanked=yanked,
         entry=source.entry(name, chosen) if chosen is not None else None,
     )
+
+
+__all__: list[str] = []

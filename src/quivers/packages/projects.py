@@ -59,3 +59,6 @@ def workspace_members(root: Path) -> tuple[Workspace, ...]:
             raise ManifestError(f"{path}: the workspace lists package {name} twice")
         projects[name] = Workspace(directory, cache=cache)
     return tuple(projects[name] for name in sorted(projects))
+
+
+__all__: list[str] = []

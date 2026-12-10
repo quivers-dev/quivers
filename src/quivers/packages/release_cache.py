@@ -63,3 +63,6 @@ def load_cached_versions(
         raise PackageIndexError(
             f"invalid cached releases at {path}. Run qvr fetch online."
         ) from error
+
+
+__all__: list[str] = []

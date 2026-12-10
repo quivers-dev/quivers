@@ -106,3 +106,6 @@ def dependency_edit(
         return document.as_string()
     except TOMLKitError as error:
         raise ManifestError(f"{where}: {error}") from error
+
+
+__all__: list[str] = []
