@@ -263,6 +263,10 @@ def string_graph_query_types(
     tuple
         The argument types in order and the result type.
     """
+    # a rendering reads one word, so it has a type on a graph with no forest
+    if isinstance(adapter, StringGraphQuery) and adapter.operation == "text":
+        assert adapter.variable is not None
+        return (adapter.word_types[adapter.variable],), STRING
     observations, weights, counts, _, path = string_graph_record_types(adapter)
     if isinstance(adapter, StringGraphBeliefQuery):
         candidates = string_graph_candidates_type(adapter)
@@ -272,9 +276,6 @@ def string_graph_query_types(
             weights,
             BELIEF_LIMITS_TYPE,
         ), adapter.ranked_list
-    if adapter.operation == "text":
-        assert adapter.variable is not None
-        return (adapter.word_types[adapter.variable],), STRING
     inputs: tuple[TypeExpr, ...] = (observations, weights, LIMITS_TYPE)
     if adapter.operation == "sample":
         return (*inputs, REAL), path
