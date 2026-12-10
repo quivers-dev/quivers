@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 from tests import test_doc_blocks as examples
@@ -90,6 +91,15 @@ def test_python_collection_respects_page_defaults_and_explicit_markers(
 
 
 def test_a_file_the_repository_does_not_track_is_not_a_doc(tmp_path, monkeypatch):
+    """An untracked sidecar or draft under a doc root is not collected.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        The test's directory.
+    monkeypatch : pytest.MonkeyPatch
+        Points the collector at the test's repository.
+    """
     docs = tmp_path / "docs"
     docs.mkdir()
     page = docs / "page.md"
@@ -104,3 +114,48 @@ def test_a_file_the_repository_does_not_track_is_not_a_doc(tmp_path, monkeypatch
     monkeypatch.setattr(examples, "_DOC_ROOTS", (docs,))
     assert examples._iter_md_files() == [page]
     assert [name for name, *_ in examples._collect_qvr_blocks()] == ["docs/page.md"]
+
+
+def test_a_page_runs_its_python_blocks_in_order_in_one_namespace():
+    """A block reads what earlier blocks define; a failure starts afresh."""
+    assert (
+        examples.run_python_page("page.md", [(0, "x = 1"), (1, "assert x == 1")]) == []
+    )
+    failures = examples.run_python_page(
+        "page.md", [(0, "x = 1"), (1, "raise ValueError('boom')"), (2, "y = x")]
+    )
+    # after a failure the rest run in a fresh namespace
+    assert [failure.splitlines()[0] for failure in failures] == [
+        "page.md:pyblk1",
+        "page.md:pyblk2",
+    ]
+    assert "ValueError: boom" in failures[0]
+    assert "NameError" in failures[1]
+
+
+def test_a_page_whose_blocks_build_on_each_other_passes_on_two_workers():
+    """A page's blocks are one test, so two workers cannot split them."""
+    # model-refits.md's later blocks read names its earlier blocks define
+    page = "docs/guides/model-refits.md"
+    assert len(examples._PY_PAGES[page]) > 1
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-n",
+            "2",
+            str(Path(examples.__file__)),
+            "-k",
+            "test_python_doc_page and model-refits",
+        ],
+        cwd=examples._REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "1 passed" in done.stdout
