@@ -15,7 +15,8 @@ import pytest
 import torch
 
 from quivers.cli import main
-from quivers.dsl import loads
+from quivers.dsl import check_module_language, loads
+from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.qiec.content_hash import module_hashes
 from quivers._values import HeldValue
 from quivers.modeling import Model, VariationalMethod
@@ -25,6 +26,7 @@ from quivers.qiec.evaluator import RuntimeRecord
 from quivers.qiec.module import NamedComputation, QiecModule, _children
 from quivers.qiec.serialization import dumps
 from quivers.qiec.terms import Call, IndexFold, Traverse
+from quivers.qiec.types import AbstractAxisExtent
 from quivers.transpile.qiec_ir import outcome_capability_diagnostics
 
 GENERIC = """define double(x : Real) : Real !{} =
@@ -85,6 +87,41 @@ def _nodes(term: object, kind: type) -> int:
 
 def _computation(module: QiecModule, name: str) -> NamedComputation:
     return next(item for item in module.computations if item.name == name)
+
+
+def test_a_generic_call_infers_an_abstract_alphabet_extent() -> None:
+    source = """\
+import sigs
+import StudyData
+
+define axis_count[n : Nat](xs : Real[Fin n]) : Int !{} =
+    return length(xs)
+
+export define cardinality(xs : Real[StudyData.Sigma]) : Int !{} =
+    axis_count(xs)
+"""
+    modules = {
+        "sigs": "export signature Study\n    alphabet Sigma\n\nhole StudyData : Study\n",
+        "fill": "export object Sigma : {x, y, z}\n",
+    }
+    abstract = interpret_source(source, loader=MappingLoader(modules))
+    checked = check_module_language(abstract)
+    assert checked is not None
+    call = next(
+        comp.body for comp in checked.computations if comp.name == "cardinality"
+    )
+    assert isinstance(call, Call)
+    (extent,) = call.static_arguments
+    assert isinstance(extent, AbstractAxisExtent)
+
+    linked = loads(source + "\nlink StudyData = fill\n", modules=modules)
+    assert linked.qiec is not None
+    values: ExactJson = {
+        "dims": ["fill:Sigma"],
+        "coords": {"fill:Sigma": ["fill:Sigma.x", "fill:Sigma.y", "fill:Sigma.z"]},
+        "data": [1.0, 1.0, 1.0],
+    }
+    assert invoke_entry(linked.qiec, "cardinality", (values,)).value == 3
 
 
 def _checked(source: str, data: dict[str, torch.Tensor] | None = None) -> QiecModule:
