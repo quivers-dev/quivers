@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import torch
 
 from quivers.dsl import (
     QiecDiagnosticError,
@@ -132,7 +133,9 @@ def test_abstract_relation_uses_explicit_tokens_for_general_alphabet() -> None:
 
     linked = loads(source + "\nlink StudyData = reader\n", modules=modules)
     assert linked.qiec is not None
-    assert float(invoke_entry(linked.qiec, "total").value) == pytest.approx(0.5)
+    value = invoke_entry(linked.qiec, "total").value
+    assert isinstance(value, int | float | torch.Tensor)
+    assert float(value) == pytest.approx(0.5)
 
 
 def test_abstract_relation_refuses_raw_text_without_the_decoding_contract() -> None:
@@ -158,4 +161,52 @@ def test_raw_text_accepts_a_uniquely_decodable_code_with_proper_prefixes() -> No
 
     linked = loads(source + "\nlink StudyData = reader\n", modules=modules)
     assert linked.qiec is not None
-    assert float(invoke_entry(linked.qiec, "total").value) == pytest.approx(0.5)
+    value = invoke_entry(linked.qiec, "total").value
+    assert isinstance(value, int | float | torch.Tensor)
+    assert float(value) == pytest.approx(0.5)
+
+
+def test_a_closure_preserves_an_abstract_relations_query_interface() -> None:
+    source = _reader(constructor="tape0_split", word="a aa")
+    source = (
+        source.replace(
+            "\nexport define total",
+            "\nrelation reading = closure(StudyData.spelling)\n\nexport define total",
+        )
+        .replace("StudyData.spelling.weight", "reading.weight")
+        .replace("StudyData.spelling.tape0_split", "reading.tape0_split")
+        .replace("StudyData.spelling.any1", "reading.any1")
+    )
+    modules = _reader_modules(unique=False, alphabet="{a, aa}", second="aa")
+    abstract = interpret_source(source, loader=MappingLoader(modules))
+    assert check_module_language(abstract) is not None
+
+    linked = loads(source + "\nlink StudyData = reader\n", modules=modules)
+    assert linked.qiec is not None
+    value = invoke_entry(linked.qiec, "total").value
+    assert isinstance(value, int | float | torch.Tensor)
+    assert float(value) == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize(
+    ("recipe", "diagnostic"),
+    (
+        (
+            "union(StudyData.spelling, invert(StudyData.spelling))",
+            "identical ordered tape types",
+        ),
+        (
+            "join(StudyData.spelling, StudyData.spelling, 0, 1)",
+            "same nominal shared tape",
+        ),
+        ("compose(StudyData.spelling, StudyData.spelling)", "same nominal shared tape"),
+    ),
+)
+def test_abstract_relation_recipes_keep_nominal_tape_checks(
+    recipe: str, diagnostic: str
+) -> None:
+    source = f"import sigs\nimport StudyData\nrelation invalid = {recipe}\n"
+    modules = _reader_modules(unique=False, alphabet="{a, aa}", second="aa")
+    abstract = interpret_source(source, loader=MappingLoader(modules))
+    with pytest.raises(QiecDiagnosticError, match=diagnostic):
+        check_module_language(abstract)
