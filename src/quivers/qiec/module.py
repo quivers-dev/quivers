@@ -13,7 +13,7 @@ import didactic.api as dx
 
 from collections.abc import Mapping
 from functools import lru_cache
-from typing import get_args
+from typing import TYPE_CHECKING, get_args
 import weakref
 
 from quivers.qiec.checking import (
@@ -31,6 +31,7 @@ from quivers.qiec.foreign import (
     DeductionBooleanChart,
     StringGraphBeliefQuery,
     StringGraphQuery,
+    TapeSymbols,
     TextRelationQuery,
     DeductionBooleanOutcomes,
     DeductionOutcomeGrouping,
@@ -48,6 +49,7 @@ from quivers.qiec.effects import (
     render_row,
 )
 from quivers.qiec.programs import ProgramEntry
+from quivers._lazy import lazy_module
 from quivers.qiec.structures import StructureDecl, validate_structures
 from quivers.qiec.identifiers import (
     ComputationId,
@@ -105,6 +107,13 @@ from quivers.qiec.types import (
     render_static,
 )
 from quivers.qiec.names import member_name
+
+if TYPE_CHECKING:
+    from quivers.qiec import _text_relation_contract
+else:
+    # the relation contracts import the relation interfaces, which import
+    # this module; they are read only when a module holds such a handler
+    _text_relation_contract = lazy_module("quivers.qiec._text_relation_contract")
 
 
 type _BinderMaps = tuple[
@@ -917,6 +926,10 @@ def validate_module(module: QiecModule) -> KernelRegistry:
                 from quivers.qiec._text_relation_contract import validate_text_relation
 
                 validate_text_relation(handler, handler.foreign, registry)
+            elif isinstance(handler.foreign, TapeSymbols):
+                _text_relation_contract.validate_tape_symbols(
+                    handler, handler.foreign, registry
+                )
             elif isinstance(handler.foreign, StringGraphQuery | StringGraphBeliefQuery):
                 from quivers.qiec._string_graph_contract import validate_string_graph
 

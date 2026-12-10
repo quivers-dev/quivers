@@ -419,6 +419,21 @@ a character outside the declared alphabet, naming the tape and the
 character. Text is compared by code point sequence, with no
 normalization.
 
+A module that imports `std.data` also reads and writes a tape's words as
+lists of symbol names, which keeps a word whose symbols are themselves
+several characters long from being spelled out and read back:
+
+| Member | Result | Value |
+| --- | --- | --- |
+| `R.tapeK_symbols(xs)` | `R.TapeK` | the word whose symbols are named, in order, by `xs : List[String]`, refusing a name outside the alphabet |
+| `R.symbolsK(word)` | `List[String]` | the names of an observed word's symbols, in order, refusing an unobserved word |
+
+`R.symbolsK(R.tapeK_symbols(xs))` is `xs` for every list of names in the
+alphabet, and `R.tapeK_symbols(R.symbolsK(word))` is the same word.
+Without `std.data`, each is refused where it is called, naming the
+import. A transpile target refuses an entry that reaches one with
+`qiec:capability:text-relation-query:ENTRY`, as for the queries below.
+
 Each relation also generates three records. `R.Weights` has one field
 per weight name, of type `Real` for a Markov relation and `LogWeight`
 for a LogProb relation, or a tensor of them for an indexed weight; a derived relation has the fields of the
@@ -706,7 +721,13 @@ export define heard(t1 : String) : String !{random} =
 For each variable `v`, the family `G.v.Word` holds its observations,
 with the constructors `G.v.word(text)`, `G.v.split(text)`, and `G.v.any`,
 which read text as `R.tapeK`, `R.tapeK_split`, and `R.anyK` do for a
-relation, and `G.v.text(word)` renders a word. The graph generates five
+relation, and `G.v.text(word)` renders a word. A module that imports
+`std.data` also gets `G.v.option(t)`, which reads an optional
+transcription `t : Option[String]` as a word: `None` is `G.v.any` and
+`Some(text)` is `G.v.word(text)`, so data with missing transcriptions
+fills an observations record without a branch per variable.
+`G.v.option` is refused where `G.v.word` is, for an alphabet that is not
+uniquely decodable, and, without `std.data`, where it is called. The graph generates five
 records. `G.Observations` has one field per variable without a fixed
 word, each of type `G.v.Word` with the default `G.v.any`, so a variable
 the record omits is unobserved. `G.Words` has a field per variable.

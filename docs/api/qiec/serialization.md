@@ -174,6 +174,10 @@ the weights record. At each call it reads the observations, the weights
 record, and the limits record. An experiment can pass text read from
 pinned data. See the [handler API][quivers.qiec.foreign.TextRelationQuery] and
 the [QVR interface](../../reference/qvr/generated-computations.md#relation-queries-over-text).
+A module that imports `std.data` reads and writes a tape's words as lists
+of symbol names through a [`TapeSymbols`][quivers.qiec.foreign.TapeSymbols]
+handler, which records the tape's alphabet, its word constructors, and the
+list constructors it reads or builds.
 
 ::: quivers.qiec.relations.RelationTapeWord
 

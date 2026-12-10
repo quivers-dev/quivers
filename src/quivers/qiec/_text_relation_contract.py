@@ -19,7 +19,7 @@ from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.contracts import ParameterId
 from quivers.qiec.effects import EMPTY_ROW, HandlerDef, ResumptionGrade
-from quivers.qiec.foreign import TextRelationQuery
+from quivers.qiec.foreign import TapeSymbols, TextRelationQuery
 from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.kinds import NAT
 from quivers.qiec.relation_cascades import RelationCascadeSpec, RelationCascadeStep
@@ -456,7 +456,32 @@ def validate_text_relation(
         # a first-order module encodes every record of the contract
         inputs = tuple(first_order_type(item) for item in inputs)
         result = first_order_type(result)
-    argument = product_type(*inputs)
+    require_compute_signature(
+        definition, product_type(*inputs), result, "text relation query"
+    )
+
+
+def require_compute_signature(
+    definition: HandlerDef, argument: TypeExpr, result: TypeExpr, what: str
+) -> None:
+    """Require a foreign handler to serve one once-resuming Compute request.
+
+    Parameters
+    ----------
+    definition : HandlerDef
+        The checked handler.
+    argument : TypeExpr
+        The request's argument type.
+    result : TypeExpr
+        The request's result type.
+    what : str
+        What the handler serves, as the refusal names it.
+
+    Raises
+    ------
+    KernelError
+        If the handler's effect, clause, or types are not exactly those.
+    """
     if (
         definition.implementation != "foreign"
         or definition.effect != COMPUTE.with_(arguments=(argument, result))
@@ -474,9 +499,55 @@ def validate_text_relation(
         or definition.forwards_unknown
         or definition.return_clause is not None
     ):
-        raise KernelError(
-            "text relation query requires its once-resuming Compute signature"
-        )
+        raise KernelError(f"{what} requires its once-resuming Compute signature")
+
+
+def tape_symbols_types(adapter: TapeSymbols) -> tuple[TypeExpr, TypeExpr]:
+    """Return a conversion's argument and result types.
+
+    Parameters
+    ----------
+    adapter : TapeSymbols
+        The conversion.
+
+    Returns
+    -------
+    tuple of TypeExpr
+        The argument type and the result type.
+    """
+    if adapter.operation == "symbols":
+        return adapter.word_type, adapter.sequence_type
+    return adapter.sequence_type, adapter.word_type
+
+
+def validate_tape_symbols(
+    definition: HandlerDef, adapter: TapeSymbols, registry: KernelRegistry
+) -> None:
+    """Recheck that a conversion's handler has its exact contract.
+
+    Parameters
+    ----------
+    definition : HandlerDef
+        The checked handler.
+    adapter : TapeSymbols
+        Its conversion.
+    registry : KernelRegistry
+        The module's resolved declarations.
+
+    Raises
+    ------
+    KernelError
+        If the word constructors are not the tape's family, the list type
+        is not a list of strings, or the handler's signature differs.
+    """
+    if word_family(adapter.words, registry) != adapter.word_type:
+        raise KernelError("tape symbols require the tape's word family")
+    if adapter.sequence_type.arguments != (STRING,):
+        raise KernelError("tape symbols are read and written as a list of String")
+    argument, result = tape_symbols_types(adapter)
+    require_compute_signature(
+        definition, product_type(argument), result, "tape symbol conversion"
+    )
 
 
 __all__ = [
@@ -489,7 +560,10 @@ __all__ = [
     "query_types",
     "record_types",
     "relation_layout",
+    "require_compute_signature",
     "slot_constants",
+    "tape_symbols_types",
+    "validate_tape_symbols",
     "validate_text_relation",
     "weight_fields",
     "word_family",

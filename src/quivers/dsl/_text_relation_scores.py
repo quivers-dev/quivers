@@ -12,7 +12,7 @@ handler around one request.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from quivers.dsl._relation_expansion import WeightField
 from quivers.dsl._relation_specs import (
@@ -20,6 +20,7 @@ from quivers.dsl._relation_specs import (
     TextRelation,
     text_relations,
 )
+from quivers.dsl._std_data import StdFamily, std_list
 from quivers.dsl.program_elaboration import RANDOM_INSTANCE
 from quivers.qiec._symbol_codes import ambiguous_spelling, render_spelling
 from quivers.qiec._text_relation_contract import (
@@ -29,6 +30,7 @@ from quivers.qiec._text_relation_contract import (
     query_types,
     record_types,
     relation_layout,
+    tape_symbols_types,
     weight_fields,
 )
 from quivers.qiec.builtins import COMPUTE_APPLY, COMPUTE_EFFECT
@@ -49,6 +51,7 @@ from quivers.qiec.effects import (
 from quivers.qiec.foreign import (
     StringGraphBeliefQuery,
     StringGraphQuery,
+    TapeSymbols,
     TextRelationQuery,
 )
 from quivers.qiec.identifiers import ComputationId, ConstructorId, FamilyId, HandlerId
@@ -135,7 +138,18 @@ def declare_text_relation_words(elaborator: _Elaborator) -> None:
     if relations:
         # `R.sample` draws its seed on the module's canonical Random instance
         elaborator._program_instance(RANDOM_INSTANCE, "Random")
+    sequence = std_list(elaborator)
     for name, relation in relations.items():
+        if sequence is None:
+            for index in range(len(relation.alphabets)):
+                reads = member_name(name, f"tape{index}_symbols")
+                returns = member_name(name, f"symbols{index}")
+                elaborator.refused_computations[reads] = (
+                    f"{reads} reads a std.data List; import std.data to use it"
+                )
+                elaborator.refused_computations[returns] = (
+                    f"{returns} returns a std.data List; import std.data to use it"
+                )
         declaration, spec, alphabets = (
             relation.declaration,
             relation.spec,
@@ -701,12 +715,111 @@ def _query(
     )
 
 
+_CONVERSIONS: tuple[Literal["symbols", "from_symbols"], ...] = (
+    "from_symbols",
+    "symbols",
+)
+"""The conversions between a tape's words and lists of symbol names."""
+
+
+def _conversion_member(tape: int, operation: Literal["symbols", "from_symbols"]) -> str:
+    """Name a conversion below its relation.
+
+    Parameters
+    ----------
+    tape : int
+        The tape.
+    operation : {"symbols", "from_symbols"}
+        The conversion.
+
+    Returns
+    -------
+    str
+        ``tapek_symbols`` or ``symbolsk``.
+    """
+    return f"tape{tape}_symbols" if operation == "from_symbols" else f"symbols{tape}"
+
+
+def _conversion(
+    elaborator: _Elaborator,
+    name: str,
+    relation: TextRelation,
+    family: TypeApplication,
+    sequence: StdFamily,
+    tape: int,
+    operation: Literal["symbols", "from_symbols"],
+) -> NamedComputation:
+    """Declare one conversion between a tape's words and lists of names.
+
+    ``R.tapek_symbols`` reads a list of symbol names as the word they
+    spell; ``R.symbolsk`` renders an observed word as that list.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    name : str
+        The relation.
+    relation : TextRelation
+        The relation's declaration and layout.
+    family : TypeApplication
+        The tape's word family.
+    sequence : StdFamily
+        The `std.data` list family.
+    tape : int
+        The tape.
+    operation : {"symbols", "from_symbols"}
+        Which conversion to declare.
+
+    Returns
+    -------
+    NamedComputation
+        The checked computation.
+    """
+    words = (
+        elaborator.constructors[member_name(name, f"tape{tape}")].id,
+        elaborator.constructors[member_name(name, f"tape{tape}_split")].id,
+        elaborator.constructors[member_name(name, f"any{tape}")].id,
+    )
+    adapter = TapeSymbols(
+        relation=name,
+        tape=tape,
+        alphabet_name=relation_layout(relation.spec).tapes[tape].alphabet.name,
+        alphabet=relation.alphabets[tape],
+        words=words,
+        word_type=family,
+        sequence=sequence.constructors,
+        sequence_type=sequence.of(STRING),
+        operation=operation,
+    )
+    argument, result = tape_symbols_types(adapter)
+    member = _conversion_member(tape, operation)
+    return declare_query(
+        elaborator,
+        relation.declaration,
+        member_name(name, member),
+        ("text_relation_queries", name, member),
+        adapter,
+        (argument,),
+        result,
+        observations=("symbols" if operation == "from_symbols" else "word",),
+        rendering=True,
+        layout=None,
+        user_weights=RecordType(row=TypeRow()),
+        user_result=result,
+        slots_helper=None,
+    )
+
+
 def declare_query(
     elaborator: _Elaborator,
     declaration: object,
     computation_name: str,
     path: tuple[str | int, ...],
-    adapter: TextRelationQuery | StringGraphQuery | StringGraphBeliefQuery,
+    adapter: TextRelationQuery
+    | TapeSymbols
+    | StringGraphQuery
+    | StringGraphBeliefQuery,
     inputs: tuple[TypeExpr, ...],
     result: TypeExpr,
     *,
@@ -738,7 +851,7 @@ def declare_query(
         The computation's name.
     path : tuple
         The structural path of the computation.
-    adapter : TextRelationQuery or StringGraphQuery
+    adapter : TextRelationQuery, TapeSymbols, StringGraphQuery, or StringGraphBeliefQuery
         The foreign descriptor of the request.
     inputs : tuple of TypeExpr
         The request's argument types.
@@ -1006,6 +1119,12 @@ def declare_text_relation_queries(
             for index in range(len(alphabets))
             if member_name(name, f"text{index}") in demanded
         ]
+        conversions: list[tuple[int, Literal["symbols", "from_symbols"]]] = [
+            (index, operation)
+            for index in range(len(alphabets))
+            for operation in _CONVERSIONS
+            if member_name(name, _conversion_member(index, operation)) in demanded
+        ]
         operations = [
             operation
             for operation in TEXT_RELATION_QUERIES
@@ -1022,6 +1141,20 @@ def declare_text_relation_queries(
         if not relation.flat and operations:
             helper, body = _slots_helper(elaborator, name, relation, families)
             bodies.append(body)
+        sequence = std_list(elaborator)
+        if sequence is not None:
+            bodies.extend(
+                _conversion(
+                    elaborator,
+                    name,
+                    relation,
+                    families[index],
+                    sequence,
+                    index,
+                    operation,
+                )
+                for index, operation in conversions
+            )
         for index in renderings:
             adapter = _adapter(elaborator, name, spec, alphabets, "text", index)
             bodies.append(

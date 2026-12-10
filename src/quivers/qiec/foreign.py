@@ -1191,6 +1191,70 @@ class TextRelationQuery(QiecModel):
             raise ValueError("a rendering names one tape and a query names none")
 
 
+class TapeSymbols(QiecModel):
+    """A conversion between a tape's words and lists of its symbol names.
+
+    ``symbols`` reads an observed word as the list of its symbols' names;
+    ``from_symbols`` reads a list of symbol names as the word that spells
+    them, refusing a name outside the alphabet.
+
+    Parameters
+    ----------
+    relation : str
+        The relation the tape belongs to, as a refusal names it.
+    tape : int
+        The tape.
+    alphabet_name : str
+        The name of the tape's alphabet.
+    alphabet : tuple[str, ...]
+        The symbol names of the tape's alphabet, in arc label order.
+    words : tuple[ConstructorId, ConstructorId, ConstructorId]
+        The text, split, and unobserved constructors of the tape's family.
+    word_type : TypeApplication
+        The tape's word family.
+    sequence : tuple[ConstructorId, ConstructorId]
+        The empty and the extending constructor of the list of names.
+    sequence_type : TypeApplication
+        The type of the list of names.
+    operation : str
+        ``symbols`` or ``from_symbols``.
+    tag : str
+        The serialization discriminator.
+    """
+
+    relation: str
+    tape: int
+    alphabet_name: str
+    alphabet: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    words: tuple[ConstructorId, ConstructorId, ConstructorId] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    word_type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    sequence: tuple[ConstructorId, ConstructorId] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    sequence_type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    operation: Literal["symbols", "from_symbols"]
+    tag: Literal["tape-symbols"] = "tape-symbols"
+
+    @dx.model_validator()
+    def _validate_conversion(self) -> None:
+        """Check the alphabet and the constructors.
+
+        Raises
+        ------
+        ValueError
+            The alphabet repeats or is empty, or a constructor repeats.
+        """
+        if not self.alphabet or len(set(self.alphabet)) != len(self.alphabet):
+            raise ValueError("a tape's alphabet needs one distinct name per symbol")
+        if self.tape < 0:
+            raise ValueError("a tape is a nonnegative position")
+        constructors = (*self.words, *self.sequence)
+        if len(set(constructors)) != len(constructors):
+            raise ValueError("a tape's word and list constructors must be distinct")
+
+
 class StringGraphQuery(QiecModel):
     """A query over the observations of a source-declared string graph.
 
@@ -1528,6 +1592,7 @@ type ForeignSemantics = (
     | DeductionOutcomeGrouping
     | DeductionOutcomeLaw
     | TextRelationQuery
+    | TapeSymbols
     | StringGraphQuery
     | StringGraphBeliefQuery
 )
@@ -1535,6 +1600,7 @@ type ForeignSemantics = (
 
 
 __all__ = [
+    "TapeSymbols",
     "TextRelationQuery",
     "DeductionBooleanChart",
     "DeductionBooleanOutcomes",

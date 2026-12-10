@@ -33,6 +33,7 @@ from quivers.dsl._relation_specs import (
     _alphabet,
     authored_relation_specs,
 )
+from quivers.dsl._std_data import StdFamily, std_list, std_option
 from quivers.dsl._string_graph_specs import authored_string_graph_specs
 from quivers.dsl._text_relation_scores import (
     _field_type,
@@ -61,6 +62,7 @@ from quivers.qiec._text_relation_contract import (
 )
 from quivers.qiec.checking import ComputationSignature
 from quivers.qiec.contracts import ParameterId
+from quivers.qiec.coverage import constructor_skolems
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import EMPTY_ROW
 from quivers.qiec.foreign import (
@@ -68,13 +70,22 @@ from quivers.qiec.foreign import (
     StringGraphQuery,
     TextRelationQuery,
 )
-from quivers.qiec.identifiers import ComputationId, ConstructorId, FamilyId
+from quivers.qiec.identifiers import (
+    ComputationId,
+    ConstructorId,
+    FamilyId,
+    StaticScopeId,
+)
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.names import member_name
 from quivers.qiec.relation_cascades import RelationCascadeSpec
 from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.string_graphs import StringFactorGraphSpec
+from quivers.qiec.substitution import instantiate_telescope, substitute_type
 from quivers.qiec.terms import (
+    Case,
+    CaseBranch,
+    CaseMotive,
     ConstructorValue,
     LiteralValue,
     Local,
@@ -103,9 +114,6 @@ STRING_GRAPH_QUERIES = ("weight", "expected_counts", "best", "sample", "entropy"
 
 _ROLES = ("word", "split", "any")
 """The observation constructors of a variable, by role."""
-
-_LIST_FAMILY = "std.data:List"
-"""The family of the lists that rankings and beliefs return."""
 
 _RANKINGS = ("best", "beliefs")
 """The members of a variable that return a list of ranked words."""
@@ -148,41 +156,6 @@ class _Graph(dx.Model):
         return tuple(name for name, _, _, _ in self.spec.variables)
 
 
-class _Ranking(dx.Model):
-    """The list family that rankings return, read off its constructors.
-
-    Parameters
-    ----------
-    family : FamilyDecl
-        The list family.
-    empty : ConstructorId
-        Its nullary constructor.
-    extend : ConstructorId
-        Its constructor taking an element and a list.
-    """
-
-    family: FamilyDecl = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    empty: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    extend: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-
-    def of(self, element: TypeExpr) -> TypeApplication:
-        """Apply the list family to an element type.
-
-        Parameters
-        ----------
-        element : TypeExpr
-            The element type.
-
-        Returns
-        -------
-        TypeApplication
-            The list type.
-        """
-        return TypeApplication(
-            constructor=self.family.type_constructor, arguments=(element,)
-        )
-
-
 def string_graph_members(
     variables: tuple[str, ...],
 ) -> tuple[tuple[str, Literal["family", "constructor", "computation"]], ...]:
@@ -205,6 +178,7 @@ def string_graph_members(
                 (member_name(variable, "Word"), "family"),
                 *((member_name(variable, role), "constructor") for role in _ROLES),
                 (member_name(variable, "text"), "computation"),
+                (member_name(variable, "option"), "computation"),
                 (member_name(variable, "log_prob"), "computation"),
                 *(
                     (member_name(variable, ranking), "computation")
@@ -382,31 +356,6 @@ def _graph(
     )
 
 
-def _ranking(elaborator: _Elaborator) -> _Ranking | None:
-    """Find the list family when the module imports it.
-
-    Parameters
-    ----------
-    elaborator : _Elaborator
-        The elaborator.
-
-    Returns
-    -------
-    _Ranking or None
-        The `std.data` list family and its constructors, or None when the
-        module does not import `std.data`.
-    """
-    family = elaborator.families.get(_LIST_FAMILY)
-    if family is None:
-        return None
-    constructors = [
-        item for item in elaborator.constructors.values() if item.family == family.id
-    ]
-    empty = next(item for item in constructors if not item.fields)
-    extend = next(item for item in constructors if len(item.fields) == 2)
-    return _Ranking(family=family, empty=empty.id, extend=extend.id)
-
-
 def _word_types(
     elaborator: _Elaborator, name: str, graph: _Graph
 ) -> tuple[TypeApplication, ...]:
@@ -482,7 +431,7 @@ def declare_string_graph_words(elaborator: _Elaborator) -> None:
     if graphs:
         # `G.sample` draws its seed on the module's canonical Random instance
         elaborator._program_instance(RANDOM_INSTANCE, "Random")
-    ranking = _ranking(elaborator)
+    ranking = std_list(elaborator)
     for name, graph in graphs.items():
         declaration = graph.declaration
         for index, variable in enumerate(graph.variables):
@@ -491,7 +440,7 @@ def declare_string_graph_words(elaborator: _Elaborator) -> None:
         source = _records_source(elaborator, name, graph, ranking)
         if source is None:
             continue
-        records = dict(
+        records: dict[str, RecordType] = dict(
             zip(
                 ("Observations", "Words", "Weights", "Counts", "Path"),
                 _user_records(graph, source),
@@ -547,7 +496,7 @@ def declare_string_graph_words(elaborator: _Elaborator) -> None:
 
 
 def _refuse(
-    elaborator: _Elaborator, name: str, graph: _Graph, ranking: _Ranking | None
+    elaborator: _Elaborator, name: str, graph: _Graph, ranking: StdFamily | None
 ) -> None:
     """Record why a graph's unavailable members are refused where called.
 
@@ -562,7 +511,7 @@ def _refuse(
         The graph.
     graph : _Graph
         The graph's layout.
-    ranking : _Ranking or None
+    ranking : StdFamily or None
         The list family, when the module imports it.
     """
     refusals: dict[str, str] = {}
@@ -573,6 +522,13 @@ def _refuse(
                 refusals[member_name(name, variable, member)] = refusal
         for query in STRING_GRAPH_QUERIES:
             refusals[member_name(name, query)] = refusal
+    if std_option(elaborator) is None:
+        for variable in graph.variables:
+            computation = member_name(name, variable, "option")
+            refusals.setdefault(
+                computation,
+                f"{computation} reads a std.data Option; import std.data to use it",
+            )
     if ranking is None:
         for variable in graph.variables:
             for member in _RANKINGS:
@@ -585,7 +541,7 @@ def _refuse(
 
 
 def _records_source(
-    elaborator: _Elaborator, name: str, graph: _Graph, ranking: _Ranking | None
+    elaborator: _Elaborator, name: str, graph: _Graph, ranking: StdFamily | None
 ) -> GraphQuery | None:
     """Describe the graph whose records the generated members read.
 
@@ -597,7 +553,7 @@ def _records_source(
         The graph.
     graph : _Graph
         The graph's layout.
-    ranking : _Ranking or None
+    ranking : StdFamily or None
         The list family, when the module imports it.
 
     Returns
@@ -614,12 +570,12 @@ def _records_source(
     return _belief_adapter(elaborator, name, graph, 0, ranking)
 
 
-def _empty(ranking: _Ranking, list_type: object) -> Value:
+def _empty(ranking: StdFamily, list_type: object) -> Value:
     """The empty list of a candidates field.
 
     Parameters
     ----------
-    ranking : _Ranking
+    ranking : StdFamily
         The list family.
     list_type : object
         The field's list type.
@@ -666,6 +622,109 @@ def _unobserved(
         static_arguments=(),
         fields=(),
         result_type=word,
+    )
+
+
+def _option(
+    elaborator: _Elaborator,
+    name: str,
+    graph: _Graph,
+    variable: str,
+    option: StdFamily,
+) -> NamedComputation:
+    """Declare ``G.v.option``, which reads an optional transcription as a word.
+
+    ``None`` is the unobserved word ``G.v.any``, and ``Some(t)`` is the
+    word ``G.v.word(t)`` reads.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator, after the observation families are declared.
+    name : str
+        The graph.
+    graph : _Graph
+        The graph's layout.
+    variable : str
+        The variable.
+    option : StdFamily
+        The `std.data` option family.
+
+    Returns
+    -------
+    NamedComputation
+        The checked computation.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If the name conflicts with a declaration.
+    """
+    module = elaborator.source.module_name
+    computation_name = member_name(name, variable, "option")
+    path = ("string_graph_queries", name, variable, "option")
+    if computation_name in elaborator.computation_signatures:
+        elaborator._fail(
+            graph.declaration,
+            f"duplicate computation {computation_name!r}",
+            code="qiec-string-graph-declaration",
+        )
+    family = elaborator.families[member_name(name, variable, "Word")]
+    word = TypeApplication(constructor=family.type_constructor)
+    text, _, unobserved = (
+        elaborator.constructors[member_name(name, variable, role)] for role in _ROLES
+    )
+    transcriptions = option.of(STRING)
+    transcription = Local(name="transcription", type=transcriptions)
+    signature = ComputationSignature(
+        id=ComputationId.derive(module, "computation", computation_name),
+        name=computation_name,
+        telescope=(),
+        parameters=(transcription.type,),
+        result=word,
+        effects=EMPTY_ROW,
+        predicates=(),
+    )
+    elaborator.registry.register_computation(signature)
+    elaborator.computation_signatures[computation_name] = signature
+    branches: list[CaseBranch] = []
+    for constructor in (
+        elaborator.registry.constructor(option.empty),
+        elaborator.registry.constructor(option.full),
+    ):
+        scope = StaticScopeId.derive(module, *path, constructor.id)
+        skolems = constructor_skolems(constructor, scope)
+        # the branch refines the element type to the scrutinee's String
+        substitution = instantiate_telescope(
+            option.family.parameters, transcriptions.arguments
+        )
+        fields = tuple(
+            Local(name=field.name, type=substitute_type(field.type, substitution))
+            for field in constructor.fields
+        )
+        branches.append(
+            CaseBranch(
+                constructor=constructor.id,
+                static_arguments=skolems,
+                fields=fields,
+                body=Return(
+                    value=ConstructorValue(
+                        constructor=(text if fields else unobserved).id,
+                        static_arguments=(),
+                        fields=tuple(Var(local=field) for field in fields),
+                        result_type=word,
+                    )
+                ),
+                scope=scope,
+            )
+        )
+    body = Case(
+        scrutinee=Var(local=transcription),
+        motive=CaseMotive(indices=(), result_type=word),
+        branches=tuple(branches),
+    )
+    return elaborator._checked_computation(
+        signature, (transcription,), body, graph.declaration, path
     )
 
 
@@ -735,10 +794,18 @@ def _declare_word(
     collision = ambiguous_spelling(graph.symbols[index])
     if collision is not None:
         first, second = collision
+        ambiguity = (
+            f"over {graph.alphabet_names[index]!r}, whose symbols are not uniquely "
+            f"decodable: {''.join(first)!r} reads as {render_spelling(first)} and "
+            f"as {render_spelling(second)}"
+        )
         elaborator.refused_constructors[constructors[0].id] = (
-            f"{constructor_names[0]} reads text over {graph.alphabet_names[index]!r}, "
-            f"whose symbols are not uniquely decodable: {''.join(first)!r} reads "
-            f"as {render_spelling(first)} and as {render_spelling(second)}; "
+            f"{constructor_names[0]} reads text {ambiguity}; "
+            f"write the word's symbols with {constructor_names[1]}"
+        )
+        option = member_name(name, variable, "option")
+        elaborator.refused_computations[option] = (
+            f"{option} reads text as {constructor_names[0]} does, {ambiguity}; "
             f"write the word's symbols with {constructor_names[1]}"
         )
     for constructor in constructors:
@@ -752,7 +819,7 @@ def _adapter(
     graph: _Graph,
     operation: str,
     variable: int | None = None,
-    ranking: _Ranking | None = None,
+    ranking: StdFamily | None = None,
 ) -> StringGraphQuery:
     """Describe one generated exact query or rendering of a graph.
 
@@ -768,7 +835,7 @@ def _adapter(
         The query.
     variable : int or None
         The variable of a log probability, ranking, or rendering.
-    ranking : _Ranking or None
+    ranking : StdFamily or None
         The list family a ranking returns.
 
     Returns
@@ -793,7 +860,7 @@ def _adapter(
     ranked_list: TypeApplication | None = None
     if operation == "rank":
         assert ranking is not None and variable is not None
-        ranked = (ranking.empty, ranking.extend)
+        ranked = (ranking.empty, ranking.full)
         ranked_list = ranking.of(ranked_type(word_types[variable]))
     return StringGraphQuery(
         variables=variables,
@@ -818,7 +885,7 @@ def _belief_adapter(
     name: str,
     graph: _Graph,
     variable: int,
-    ranking: _Ranking,
+    ranking: StdFamily,
 ) -> StringGraphBeliefQuery:
     """Describe the pruned beliefs of one variable of a graph.
 
@@ -832,7 +899,7 @@ def _belief_adapter(
         The graph's layout.
     variable : int
         The variable whose beliefs the query returns.
-    ranking : _Ranking
+    ranking : StdFamily
         The list family the query returns.
 
     Returns
@@ -864,7 +931,7 @@ def _belief_adapter(
         fields=fields,
         owners=owners,
         variable=variable,
-        ranked=(ranking.empty, ranking.extend),
+        ranked=(ranking.empty, ranking.full),
         ranked_list=ranking.of(ranked_type(word_types[variable])),
     )
 
@@ -1073,7 +1140,7 @@ def declare_string_graph_queries(
         The checked computations.
     """
     bodies: list[NamedComputation] = []
-    ranking = _ranking(elaborator)
+    ranking = std_list(elaborator)
     for name, graph in _graphs(elaborator).items():
         declaration = graph.declaration
         source = _records_source(elaborator, name, graph, ranking)
@@ -1129,6 +1196,15 @@ def declare_string_graph_queries(
             for member, build in candidates
             if member_name(name, *member.split(".")) in elaborator.demanded_members
         ]
+        option = std_option(elaborator)
+        if option is not None:
+            bodies.extend(
+                _option(elaborator, name, graph, variable, option)
+                for variable in graph.variables
+                if member_name(name, variable, "option") in elaborator.demanded_members
+                and member_name(name, variable, "option")
+                not in elaborator.refused_computations
+            )
         if (
             source is not None
             and not graph.layout.flat
