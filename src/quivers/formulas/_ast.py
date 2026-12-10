@@ -9,10 +9,13 @@ from typing import Literal
 from quivers.dsl._value_expressions import _parse_value_expression
 from quivers.dsl.let_expr_traversal import free_let_names, substitute_let_expr
 from quivers.dsl.ast_nodes import (
+    AxisSpec,
     DrawArgNamed,
     ObserveStep,
     OptionEntry,
+    OptionList,
     OptionName,
+    OptionValue,
     SampleStep,
     atom_to_draw_arg,
     LetStep,
@@ -391,6 +394,62 @@ def _draw(
         args=tagged_args,
         index=index,
     )
+
+
+def stated_event(
+    step: SampleStep, over: tuple[str, ...], iid_over: tuple[str, ...] = ()
+) -> SampleStep:
+    """State a draw's event axes with ``over``, and its batch with ``iid_over``.
+
+    An annotation on a draw whose arguments are written as tensors is the
+    plate its draws repeat over; a draw that means one variate over the
+    annotated axes states them, ``[over=axis]``, and the annotation then
+    restates them. The clause is written both as the step's axis roles,
+    which the compiler reads, and as its options, which render.
+
+    Parameters
+    ----------
+    step : SampleStep
+        The draw.
+    over : tuple[str, ...]
+        The event axes.
+    iid_over : tuple[str, ...]
+        The batch axes, if any.
+
+    Returns
+    -------
+    SampleStep
+        The draw with its axis roles stated.
+    """
+    return step.with_(
+        axes=AxisSpec(over=over, iid_over=iid_over),
+        options=(
+            *step.options,
+            *(
+                OptionEntry(key=key, value=_axes_option(axes))
+                for key, axes in (("over", over), ("iid_over", iid_over))
+                if axes
+            ),
+        ),
+    )
+
+
+def _axes_option(axes: tuple[str, ...]) -> OptionValue:
+    """An axis-role option's value: one name, or a list of several.
+
+    Parameters
+    ----------
+    axes : tuple[str, ...]
+        The axes, at least one.
+
+    Returns
+    -------
+    OptionValue
+        ``axis`` for one axis, ``[a, b]`` for several.
+    """
+    if len(axes) == 1:
+        return OptionName(value=axes[0])
+    return OptionList(items=tuple(OptionName(value=axis) for axis in axes))
 
 
 type Binder = tuple[str, str]

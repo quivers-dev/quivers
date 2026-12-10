@@ -4843,26 +4843,16 @@ class _ProgramsMixin:
                     cod_space = axes_cod
                 # A matrix-valued family whose annotation is not its plate
                 # draws `K x K` variates: the index annotation supplies
-                # the matrix dimension `K`. Otherwise the annotation is
-                # the plate, and each row draws a matrix whose shape the
-                # arguments or the ``[over=...]`` axes fix.
+                # the matrix dimension `K`, unless an ``[over=...]``
+                # clause states the event, which the annotation then
+                # restates. Otherwise the annotation is the plate, and
+                # each row draws a matrix whose shape the arguments or the
+                # ``[over=...]`` axes fix.
                 matrix_spec = self._matrix_family_spec(step.morphism)
                 is_matrix_draw = (
                     matrix_spec is not None or step.morphism == "InverseWishart"
                 ) and not annotation_is_plate
-                if is_matrix_draw:
-                    if axes_cod is not None:
-                        raise CompileError(
-                            f"matrix-valued family {step.morphism!r} takes a "
-                            f"single width, and {step.name!r} names two: the "
-                            f"index annotation and the ``[over=...]`` axis. "
-                            f"Write one of them: the index annotation for "
-                            f"``{step.name} : Dim <- {step.morphism}(...)``, "
-                            f"or the axis for ``{step.name} <- "
-                            f"{step.morphism}(...) [over=Dim]``",
-                            step.line,
-                            step.col,
-                        )
+                if is_matrix_draw and axes_cod is None:
                     cod_space = idx_space
                 # Synthesize a DrawStep so we can reuse the inline /
                 # family-registry resolution logic. The synthetic step

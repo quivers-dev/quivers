@@ -167,6 +167,13 @@ over the relation's weight names. It also writes a space after a `.` that a stri
 follows directly, as in the binder pattern `C(x."a")`, since the 0.85.0 grammar reads
 `x."a"` as one [quoted symbol name](../reference/qvr/finite-axes.md).
 
+The hop also keeps the event of an annotated draw
+whose arguments fix it: a released `let s : Dim <- sample Wishart(df=4.0,
+covariance_matrix=[[1.0, 0.5], [0.5, 1.25]])` drew one matrix over `Dim`, which the
+0.85.0 reading makes one matrix per element of `Dim`, so the hop writes
+`[over=[Dim, Dim]]` on it (`[over=K]` for a vector family). A draw whose event
+depends on a binding the hop cannot read is refused with the option to write.
+
 Each feature of a developing hop proposes span edits over the same parse.
 Overlapping edits are refused, so applying features in a different order
 cannot change the result. A construct without a mechanical rewrite receives

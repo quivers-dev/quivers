@@ -23,7 +23,7 @@ SOURCE = """object K:FinSet 1
 object Group:FinSet 2
 object Out:Real 1
 program model:Out->Out
-    let p:K <- sample Dirichlet(concentration=[2.0])
+    let p:K <- sample Dirichlet(concentration=[2.0]) [over=K]
     let profiles:Group <- sample Dirichlet(concentration=[3.0]) [over=K,iid_over=Group]
     let a <- sample Normal(loc=0.0,scale=1.0)
     let b <- sample Normal(loc=0.0,scale=1.0)
