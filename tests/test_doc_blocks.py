@@ -67,6 +67,7 @@ means a published example doesn't compile or doesn't run.
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -123,12 +124,36 @@ def _py_marker_before(text: str, fence_start: int, *, default: str = "run") -> s
 
 
 def _iter_md_files() -> list[Path]:
+    """The Markdown files the documentation is made of.
+
+    These are the Markdown files git tracks under each documentation root,
+    so a file the repository does not hold, such as an operating system's
+    sidecar beside a doc page or an editor's backup, is never collected.
+
+    Returns
+    -------
+    list[Path]
+        The files, root by root, each root's in path order.
+
+    Raises
+    ------
+    subprocess.CalledProcessError
+        If the repository root is not a git work tree.
+    """
     files: list[Path] = []
     for root in _DOC_ROOTS:
-        if root.is_dir():
-            files.extend(sorted(root.rglob("*.md")))
-        elif root.is_file():
-            files.append(root)
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "--", str(root.relative_to(_REPO_ROOT))],
+            cwd=_REPO_ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        files.extend(
+            sorted(
+                _REPO_ROOT / name for name in listed.split("\0") if name.endswith(".md")
+            )
+        )
     return files
 
 
