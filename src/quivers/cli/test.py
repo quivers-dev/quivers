@@ -137,7 +137,7 @@ def main(args: argparse.Namespace) -> int:
         0 when every test passes (and no mutant survives); 1 otherwise.
     """
     paths = [Path(item) for item in args.paths]
-    roots = search_roots(args.root)
+    roots = search_roots(getattr(args, "root", None))
     try:
         modules = discover(paths)
     except FileNotFoundError as error:

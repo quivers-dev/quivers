@@ -30,7 +30,7 @@ from math import prod
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NoReturn, cast
 
-from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.dsl._deduction_outcomes import (
     LINEAR_CODE,
@@ -2876,7 +2876,7 @@ class _Spread(dx.Model):
     dimension: int
 
 
-class _LoweredArguments(dx.Model):
+class _LoweredArguments(ValueModel):
     """A draw's family arguments, lowered, with the ones its plate sized.
 
     Parameters
