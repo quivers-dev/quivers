@@ -45,6 +45,10 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 | `handle I with H` | the handler `H` is installed for the instance `I` around the entry |
 
 The values in `fix`, `sweep`, inference options, and tolerances use literal syntax.
+A computation's static `Nat` extent is read off the data that fills the parameter it shapes, so
+`define ones[n : Nat](messages : String[Fin n])` runs from `fix messages = ["a", "b", "c"]` alone.
+An extent no parameter's axis shapes is given by `fix n = 3` or `sweep n in [2, 3]`, with a natural
+number; a `data`, upstream, or `let` clause fills a parameter, never an extent.
 The right-hand side of `let x = EXPR` can be a value expression. Paths are relative to
 the module's directory.
 
