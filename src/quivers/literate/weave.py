@@ -319,7 +319,8 @@ def stale_inputs(
     plan : ExperimentPlan
         The experiment's current plan.
     stale_experiments : frozenset[str]
-        The experiments of the document whose woven results are stale.
+        The experiments of the document whose woven results are stale; an
+        experiment of another module is not among them.
 
     Returns
     -------
@@ -357,7 +358,10 @@ def stale_inputs(
                 f"not the recorded {_short(recorded_data[name])}"
             )
     for upstream in plan.upstream_plans:
-        if upstream.name in stale_experiments:
+        if (
+            Path(upstream.file).resolve() == Path(plan.file).resolve()
+            and upstream.name in stale_experiments
+        ):
             changed.append(f"upstream {upstream.name}")
             reasons.append(
                 f"it reads experiment {upstream.name}, whose woven result is stale"

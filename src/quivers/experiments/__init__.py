@@ -63,6 +63,7 @@ from quivers.experiments.plan import (
     WRAPPER_MEMBER,
     ExperimentPlan,
     ExperimentPoint,
+    ExperimentRef,
     PlannedData,
     PlannedReport,
     PlannedUpstream,
@@ -77,6 +78,7 @@ from quivers.experiments.plan import (
     selected_site,
     read_planned_bytes,
     swhid,
+    upstream_experiment,
     using_experiment_modules,
 )
 from quivers.experiments.provenance import (
@@ -147,6 +149,8 @@ __all__ = [
     "PlannedData",
     "PlannedReport",
     "PlannedUpstream",
+    "ExperimentRef",
+    "upstream_experiment",
     "PointRun",
     "PointValue",
     "RECORD_FORMAT",

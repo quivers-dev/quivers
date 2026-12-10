@@ -220,6 +220,13 @@ def prov_document(record: JsonValue) -> dict[str, JsonValue]:
                 if select is not None
                 else {}
             ),
+            # a record names the declaring module of an upstream; a record
+            # without one read an experiment of its own module
+            **(
+                {"qvr:module": _text(item.get("module"), "upstream module")}
+                if "module" in item
+                else {}
+            ),
         }
         # the value read is the result the upstream point's bundle generated
         derived[f"_:upstream{index}_from_result"] = {

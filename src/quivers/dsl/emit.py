@@ -207,6 +207,7 @@ from quivers.dsl.ast_nodes.notation import (
 from quivers.structural.patterns import PatternSyntax
 from quivers.dsl.ast_nodes.experiments import (
     ExperimentDataDependency,
+    ExperimentDataExperiment,
     ExperimentDataFile,
     ExperimentDataSource,
     ExperimentDecl,
@@ -426,13 +427,17 @@ def _emit_data_source(source: ExperimentDataSource) -> str:
     Returns
     -------
     str
-        ``dependency "NAME"``, or the file's path followed by its pin.
+        ``dependency "NAME"``, ``experiment NAME`` with its ``select``
+        option when it has one, or the file's path followed by its pin.
 
     Raises
     ------
     EmitError
-        If the source is neither a file nor a dependency.
+        If the source is none of a file, a dependency, and an experiment.
     """
+    if isinstance(source, ExperimentDataExperiment):
+        select = "" if source.select is None else f" [select={source.select}]"
+        return f"experiment {source.experiment}{select}"
     if isinstance(source, ExperimentDataDependency):
         return f"dependency {_emit_experiment_string(source.name)}"
     if isinstance(source, ExperimentDataFile):
@@ -477,11 +482,6 @@ def _emit_experiment(experiment: ExperimentDecl) -> str:
     lines.append(f"{pad}program {experiment.program}")
     for data in experiment.data:
         lines.append(f"{pad}data {data.name} <- {_emit_data_source(data.source)}")
-    for upstream in experiment.upstreams:
-        select = "" if upstream.select is None else f" [select={upstream.select}]"
-        lines.append(
-            f"{pad}data {upstream.name} <- experiment {upstream.experiment}{select}"
-        )
     for fixed in experiment.fixed:
         lines.append(f"{pad}fix {fixed.name} = {_emit_experiment_value(fixed.value)}")
     options = ", ".join(

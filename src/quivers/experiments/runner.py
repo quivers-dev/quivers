@@ -1139,6 +1139,7 @@ def run_experiment(
             [
                 {
                     "name": item.name,
+                    "module": item.module,
                     "experiment": item.experiment,
                     "select": item.select,
                     "hash": run.point.hash,

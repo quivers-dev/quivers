@@ -227,6 +227,7 @@ def test_a_run_value_is_read_back_at_its_type_point_by_point(tmp_path: Path) -> 
         assert at(run.record, "inputs", "upstream") == [
             {
                 "name": "refs",
+                "module": "chain",
                 "experiment": "made",
                 "select": None,
                 "hash": upstream.point.hash,
@@ -502,11 +503,44 @@ experiment b
 def test_an_upstream_clause_prints_back_as_written(select: str) -> None:
     source = SELECTING.replace("SELECT", select).replace(" \n", "\n")
     module = parse(source)
-    (upstream,) = module.experiments[0].upstreams
+    ((_, upstream),) = module.experiments[0].upstream_data()
     assert upstream.experiment == "a"
     assert upstream.select == (select[8:-1] if select else None)
     assert module_to_source(module).endswith(
         source.split("export define f(x : Real) : Real !{} =\n    return x\n\n")[1]
+    )
+    assert module_to_source(parse(module_to_source(module))) == module_to_source(module)
+
+
+INTERLEAVED = """export define g(x : Real, y : Real, z : Real) : Real !{} =
+    return x + y + z
+
+experiment c
+    program g
+    data y <- dependency "recordings"
+    data x <- experiment a [select=mean]
+    data z <- "z.json"
+    infer sample
+    seed 2
+"""
+
+
+def test_data_clauses_of_every_source_keep_their_order() -> None:
+    """File, dependency, and experiment clauses print back in source order.
+
+    The three sources are alternatives of one clause, so an experiment
+    reading all three keeps their authored interleaving.
+    """
+    module = parse(INTERLEAVED)
+    (experiment,) = module.experiments
+    assert [item.name for item in experiment.data] == ["y", "x", "z"]
+    assert [item.name for item in experiment.content_data()] == ["y", "z"]
+    assert [
+        (clause.name, source.experiment, source.select)
+        for clause, source in experiment.upstream_data()
+    ] == [("x", "a", "mean")]
+    assert module_to_source(module).endswith(
+        INTERLEAVED.split("return x + y + z\n\n")[1]
     )
     assert module_to_source(parse(module_to_source(module))) == module_to_source(module)
 
@@ -584,6 +618,7 @@ def test_the_prov_account_names_the_upstream_result_read(tmp_path: Path) -> None
         "prov:type": {"$": "qvr:UpstreamResult", "type": "prov:QUALIFIED_NAME"},
         "prov:label": "a",
         "qvr:experiment": "fitted",
+        "qvr:module": "chain",
         "qvr:pointHash": fit.point.hash,
         "qvr:recordKey": fit.key,
         "qvr:select": "draws(5, a)",

@@ -305,7 +305,7 @@ def check_experiment_bindings(
     open_extents = frozenset(binder.name for binder in target.telescope)
     solved: dict[str, StaticArgument] = {}
     source_types = {}
-    for item in experiment.data:
+    for item in experiment.content_data():
         reader = checked_data_reader(content_path(file, item))
         if reader is None:
             continue
@@ -332,7 +332,7 @@ def check_experiment_bindings(
                 column=item.col,
             )
         source_types[item.name] = type_
-    for upstream in experiment.upstreams:
+    for upstream, source in experiment.upstream_data():
         type_ = (upstream_types or {}).get(upstream.name)
         if type_ is None:
             continue
@@ -342,7 +342,7 @@ def check_experiment_bindings(
         ):
             raise ExperimentError(
                 "experiment-upstream",
-                f"data {upstream.name} <- experiment {upstream.experiment} binds "
+                f"data {upstream.name} <- experiment {source.experiment} binds "
                 f"{render_static(type_)}, but the entry expects "
                 f"{render_static(expected)}",
                 file=file,
@@ -359,7 +359,6 @@ def check_experiment_bindings(
             item.name
             for item in (
                 *experiment.data,
-                *experiment.upstreams,
                 *experiment.fixed,
                 *experiment.sweeps,
             )

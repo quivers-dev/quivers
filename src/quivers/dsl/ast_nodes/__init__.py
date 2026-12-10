@@ -344,6 +344,7 @@ if TYPE_CHECKING:
         ContentPin,
         ExperimentData,
         ExperimentDataDependency,
+        ExperimentDataExperiment,
         ExperimentDataFile,
         ExperimentDataSource,
         ExperimentDecl,
@@ -353,7 +354,6 @@ if TYPE_CHECKING:
         ExperimentLink,
         ExperimentReference,
         ExperimentSweep,
-        ExperimentUpstream,
         ExperimentValue,
     )
     from quivers.dsl.ast_nodes.testing import (
@@ -814,6 +814,7 @@ __all__ += [
     "ContentPin",
     "ExperimentData",
     "ExperimentDataDependency",
+    "ExperimentDataExperiment",
     "ExperimentDataFile",
     "ExperimentDataSource",
     "ExperimentDecl",
@@ -823,7 +824,6 @@ __all__ += [
     "ExperimentLink",
     "ExperimentReference",
     "ExperimentSweep",
-    "ExperimentUpstream",
     "ExperimentValue",
 ]
 __all__ += [

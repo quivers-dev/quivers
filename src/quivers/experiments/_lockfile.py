@@ -505,7 +505,7 @@ def write_lock(
         disagrees with its file.
     """
     lock, module = _location(file)
-    clauses: tuple[Clause, ...] = () if reference_only else experiment.data
+    clauses: tuple[Clause, ...] = () if reference_only else experiment.content_data()
     if experiment.reference is not None:
         clauses += (experiment.reference,)
     with _edit_lock(lock):
