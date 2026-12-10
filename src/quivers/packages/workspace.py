@@ -942,7 +942,7 @@ class Workspace:
     def _update(self, name: str) -> Lockfile:
         locked = read_lockfile(self.root)
         if locked is None:
-            raise ResolutionError("qvr update needs qvr.lock; run qvr lock first")
+            raise ResolutionError("Run qvr lock before qvr update.")
         target = locked.package(name)
         if target is None:
             raise ResolutionError(f"{name} is not a locked dependency")
@@ -994,12 +994,10 @@ class Workspace:
         selected = resolution.package(name)
         if selected is None:
             raise ResolutionError(
-                f"{name} is no longer in the dependency graph; run qvr lock"
+                f"{name} is no longer in the dependency graph. Run qvr lock."
             )
         if (selected.source, selected.location) != (target.source, target.location):
-            raise ResolutionError(
-                f"{name} now comes from a different source; run qvr lock"
-            )
+            raise ResolutionError(f"The source of {name} changed. Run qvr lock.")
         if selected.version.key() < target.version.key():
             raise ResolutionError(
                 f"no compatible update for {name} {target.version.render()}"

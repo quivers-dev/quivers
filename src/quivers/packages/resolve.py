@@ -988,8 +988,8 @@ class Resolver:
                     name, origin, version
                 ) and version not in publisher.available(name):
                     raise ResolutionError(
-                        f"{name} {version.render()} from {origin.location} is yanked; "
-                        "choose an available version"
+                        f"{name} {version.render()} from {origin.location} is yanked. "
+                        "Choose an available version."
                     )
                 published = publisher.version(name, version)
                 entry = published.entry

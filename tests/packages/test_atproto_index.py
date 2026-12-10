@@ -83,6 +83,7 @@ from tests.packages._support import (  # noqa: E402
     bare_clone,
     cache_at,
     commit_all,
+    git,
     isolate_git,
     package_manifest,
     push,
@@ -970,3 +971,127 @@ def test_a_record_carries_its_data_pins_into_dependents_lockfiles(
         Workspace(root).locked_build(lock)
     with pytest.raises(PackageError, match="package-data-mismatch"):
         Workspace(root).lock()
+
+
+def test_default_registry_can_find_update_and_yank_a_published_version(
+    network: FakeNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from quivers.packages.atnames import YANK_COLLECTION
+    from quivers.packages.manifest import DEFAULT_INDEX_URL
+
+    assert DEFAULT_INDEX_URL == "at://did:plc:f5ikyd5ukm7tugfwrqb5mbpq"
+    monkeypatch.setattr(
+        atindex,
+        "connect_repository",
+        lambda url: network.repository(
+            INDEX_DID if url == DEFAULT_INDEX_URL else actor_of(url)
+        ),
+    )
+    monkeypatch.setattr(
+        "quivers.cli.packages.connect_owned_repository",
+        lambda url: network.repository(ALICE),
+    )
+    _publish_worlds(network, tmp_path)
+    _grant(network, "@alice.test/worlds")
+    root = _app(tmp_path, 'worlds = "1.0.0"\n')
+    manifest = root / "qvr.toml"
+    manifest.write_text(manifest.read_text().split("[indexes]")[0])
+    monkeypatch.chdir(root)
+    assert main(["lock"]) == 0
+
+    url = _release(
+        tmp_path,
+        "worlds",
+        "1.1.0",
+        {"worlds.boolean": WORLDS_WIDER},
+        label="worlds-alice",
+        modules=("worlds.boolean",),
+    )
+    monkeypatch.setattr(
+        "quivers.packages.release.connect_owned_repository",
+        lambda target: network.repository(ALICE),
+    )
+    source = tmp_path / "worlds-alice-src"
+    git(source, "remote", "add", "origin", url)
+    monkeypatch.chdir(source)
+    docs = "https://docs.example.org/worlds/1.1.0/"
+    assert main(["publish", "--docs", docs]) == 0
+
+    monkeypatch.chdir(root)
+    capsys.readouterr()
+    assert main(["search", "world"]) == 0
+    assert "worlds 1.1.0" in capsys.readouterr().out
+    assert main(["docs", "worlds@1.1.0"]) == 0
+    assert capsys.readouterr().out.strip() == docs
+    assert main(["update", "worlds"]) == 0
+    lock = (root / "qvr.lock").read_text()
+    assert 'version = "1.1.0"' in lock
+    cid = network.cid(ALICE, COLLECTION, "worlds:1.1.0")
+    assert main(["yank", "worlds@1.1.0"]) == 0
+    _fits(
+        _record_definition(YANK_COLLECTION),
+        network.value(ALICE, YANK_COLLECTION, "worlds:1.1.0"),
+    )
+    assert network.cid(ALICE, COLLECTION, "worlds:1.1.0") == cid
+    assert main(["build"]) == 0
+    assert (root / "qvr.lock").read_text() == lock
+    capsys.readouterr()
+    assert main(["search", "world"]) == 0
+    assert "worlds 1.0.0" in capsys.readouterr().out
+    assert main(["docs", "worlds@1.1.0"]) == 0
+    assert capsys.readouterr().out.strip() == docs
+    assert main(["yank", "worlds@1.1.0", "--undo"]) == 0
+    assert Publisher.open(ALICE).available("worlds")[-1] == Version.parse("1.1.0")
+
+
+def test_login_saves_tokens_without_the_app_password(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from quivers.packages.atindex import save_publisher_login
+
+    target = tmp_path / "auth.json"
+    monkeypatch.setenv("LAIRS_AUTH_FILE", str(target))
+    monkeypatch.delenv(atrepo.IDENTIFIER_VARIABLE, raising=False)
+    monkeypatch.delenv(atrepo.PASSWORD_VARIABLE, raising=False)
+
+    def login(identifier: str, password: str) -> Session:
+        assert identifier == "alice.test"
+        return Session(
+            did=ALICE,
+            pds_endpoint=ENDPOINT,
+            handle="alice.test",
+            access_jwt="access",
+            refresh_jwt="refresh",
+            password=password,
+        )
+
+    monkeypatch.setattr("quivers.packages._atproto_transport.login", login)
+    assert save_publisher_login("alice.test", "synthetic-app-password") == ALICE
+    assert "synthetic-app-password" not in target.read_text()
+    assert target.stat().st_mode & 0o777 == 0o600
+    assert atindex.connect_owned_repository().did == ALICE
+
+
+def test_a_fresh_lock_replaces_a_yanked_minimum_but_the_old_lock_builds(
+    network: FakeNetwork, tmp_path: Path
+) -> None:
+    _publish_worlds(network, tmp_path)
+    workspace = Workspace(_app(tmp_path, BY_HANDLE))
+    original = workspace.lock()
+    publisher = Publisher(network.repository(ALICE))
+    publisher.yank("worlds", Version.parse("1.0.0"), yanked=True)
+    assert workspace.build()[0] == original
+    with pytest.raises(ResolutionError, match=r"1\.0\.0.*is yanked"):
+        workspace.lock()
+    assert workspace.build()[0] == original
+
+    _publish_worlds(network, tmp_path, "1.1.0", WORLDS_WIDER)
+    replacement = workspace.lock()
+    pin = replacement.package("worlds")
+    assert pin is not None and pin.version.render() == "1.1.0"
+    publisher = Publisher(network.repository(ALICE))
+    publisher.yank("worlds", Version.parse("1.0.0"), yanked=False)
+    assert workspace.build()[0] == replacement

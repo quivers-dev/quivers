@@ -11,6 +11,47 @@ The public interface determines the version increment. A breaking change include
 [the semantics of packages](../../semantics/packages.md) for the rules and
 [`quivers.packages`][quivers.packages] for the Python interface.
 
+## Create a project and add dependencies
+
+Run `qvr new discourse` to create a directory, or `qvr init` from a directory
+you already have. Both write `qvr.toml` and start a package at version
+`0.1.0`. The starter module lives under `src/`. `qvr new` also creates a
+README and a git ignore entry for the local package cache. Pass `--name` to
+choose a package name independently of its directory.
+
+```bash
+qvr new discourse
+cd discourse
+qvr add worlds
+qvr lock
+qvr build
+```
+
+`qvr add worlds` records the latest available `worlds` release as the
+minimum in `qvr.toml`. Use `qvr add worlds@1.2.0` to record a specific version
+without consulting the registry, `qvr add @alice.example/worlds` to use a
+publisher directly, or `qvr add worlds --path ../worlds` for a local package.
+Add `--git URL` and optionally `--rev REF` to depend on a git repository.
+Run `qvr lock` after editing dependencies.
+
+### Default registry
+
+A version by itself uses the Quivers registry, whose account is
+`at://did:plc:f5ikyd5ukm7tugfwrqb5mbpq` (`quivers.dev`). Accessing an atproto
+registry needs `pip install 'quivers[layers]'`.
+
+```toml
+[dependencies]
+worlds = "1.2.0"
+```
+
+A sole entry in `[indexes]` makes that index the manifest's default.
+With several indexes, put the default under the name `default` or choose
+an index on each versioned dependency. An explicit `index = "default"`
+uses the Quivers registry when the manifest leaves that name unbound.
+Run `qvr search worlds` to look for a name, or pass `--index` with a
+configured index name or registry URL.
+
 ## The manifest
 
 ```toml
@@ -49,6 +90,7 @@ ewt = { layers = "at://did:plc:abc/pub.layers.corpus.corpus/ewt", path = "data/e
 | `links` | links this package's builds use, overriding every default |
 | `dependencies` | each dependency, from a `path`, a `git` repository at `rev` (a commit, a tag, or a branch), an indexed `version`, or a `version` of the atproto `package` `@<handle-or-did>/<name>` |
 | `indexes` | the package indexes indexed dependencies are looked up in: git repositories, or atproto accounts `at://<handle-or-did>` that grant names to packages |
+| `features` | named selections of [optional dependencies and modules](#optional-features) |
 | `data` | the [data the package ships](#data-dependencies) beside its code: a file inside the package, or a Layers collection read from a Lairs dataset directory |
 
 A module of the package `discourse` is `discourse` or `discourse.*`, found below `source`:
@@ -61,6 +103,50 @@ qvr.toml: dependencies.worlds: '>=1.0.0' is a version range; a dependency names 
 version it was built against (e.g. 1.2.0), and any later version on that compatibility line
 satisfies it
 ```
+
+### Workspaces
+
+Put `qvr-workspace.toml` at the root of a repository that groups multiple
+packages. Each member directory contains its own `qvr.toml`.
+
+```toml
+[workspace]
+members = ["packages/grammar", "packages/discourse"]
+```
+
+At the workspace root, `qvr lock` and `qvr build` process every member.
+From a member directory, use `--workspace` to process the whole workspace.
+Use `--package packages/discourse` at the root to select one member. Members
+share a git source cache and keep separate lockfiles. A dependency from one
+member to another uses its relative path in `[dependencies]`.
+
+### Optional features
+
+A feature enables named dependencies and modules of the package. A dependency
+or module listed in several features is enabled when any of them is enabled.
+Dependencies and modules that appear in no feature are always enabled.
+
+```toml
+[package]
+name = "discourse"
+version = "0.1.0"
+modules = ["discourse.score", "discourse.simulate"]
+
+[dependencies]
+worlds = "1.2.0"
+sampling = { path = "../sampling" }
+
+[features.simulation]
+dependencies = ["sampling"]
+modules = ["discourse.simulate"]
+```
+
+Run `qvr lock --features simulation` and then `qvr build`. A feature named
+`default` is enabled by default. Use `--no-default-features` with `qvr lock`
+to omit it, or pass a comma-separated list to `--features` to enable several
+features. The lockfile records the root package's feature selection, which
+`qvr build` and `qvr update` reuse. Dependencies and published versions use
+their manifest's default selection.
 
 ### Data dependencies
 
@@ -117,10 +203,17 @@ wrote /work/experiments/qvr.lock
 
 Resolution is minimal version selection [@cox2018minimal]: it visits every version any
 requirement names, with that version's own requirements, and selects for each package the largest
-version any visited requirement names. It never moves to a newer version on its own, needs no
-search, and gives the same build from the same manifest and index anywhere. A package from a
-directory or a git commit is *pinned*: its version is its manifest's, every requirement on it must
-name the same source, and every indexed requirement on it must be satisfied by that version.
+version any visited requirement names. When that selection is yanked, a fresh
+lock tries the earliest available later version on the same compatibility line.
+A package from a directory or a git commit is *pinned*. Its version is its
+manifest's, every pinned requirement on it must name the same source, and
+every indexed requirement on it must be satisfied by that version.
+
+`qvr update worlds` refreshes one dependency in an existing lockfile. For an
+indexed package it tries later available releases within the compatibility line
+the manifest requires. For a git dependency it refreshes the commit for its
+declared revision. It retains unrelated locked versions when their requirements
+fit alongside the update. Use `qvr build` to replay the resulting lockfile.
 
 Requirements no single version satisfies are refused with a derivation in the style of PubGrub
 [@pubgrub2018solver], from the two conflicting requirements up to the root:
@@ -163,9 +256,9 @@ Nothing about the machine (cache locations, absolute paths, times) enters the fi
 library is recorded by its version alone.
 
 Data dependencies are pinned too, the root's under `[[data]]` and a dependency's under
-`[[package.data]]`. A lockfile that pins data or atproto packages is written with
-`lock-version = 2`, so a `qvr` that predates them refuses it instead of skipping them; one with
-neither keeps `lock-version = 1`:
+`[[package.data]]`. Format 3 records feature selections and lockfiles with
+explicit package selections. Otherwise, format 2 records data or atproto
+packages and format 1 covers the remaining lockfiles.
 
 ```toml
 [[data]]
@@ -325,17 +418,55 @@ A grant's status is `active`; `deprecated`, which resolution follows and `qvr lo
 package that moves to another DID is a new package, and builds locked against the old one keep
 resolving it.
 
-`qvr publish at://<did-or-handle> --git URL --rev REV` makes the checks of publishing to a git
-index against the versions the publisher has already published, and writes the version record
-(and, for a package's first version, its package record) in the signed-in account's repository. A
-version published this way depends only on atproto packages, through an atproto index or by
-reference, and records each by the AT-URI resolution found for it. `qvr grant
-at://<did-or-handle> @<publisher>/<name> [--status STATUS]` writes the index's grant of the
-package's name, replacing any grant of that name, and refuses a package its publisher has not
-published. Both sign in with the app password in `QVR_ATPROTO_IDENTIFIER` and
-`QVR_ATPROTO_APP_PASSWORD`, or use the session `lairs login` saved, and refuse a repository the
-account does not own. Atproto packages need the `layers` extra (`pip install 'quivers[layers]'`).
-The record schemas ship as lexicons in `quivers/packages/lexicons/`, and
+### Publish and grant a name
+
+Run `qvr login alice.example` and enter an atproto app password at the
+prompt. This stores the renewable session in a permission-restricted
+Lairs session file. `qvr publish` publishes the current git commit from
+`origin` to the signed-in account's atproto repository. Push the source
+commit before publishing so dependents can fetch it. From a workspace member
+`qvr publish` records that member's path within the git repository.
+
+```bash
+qvr publish
+qvr search worlds
+qvr docs @alice.example/worlds@1.2.0
+```
+
+A publication to a publisher's repository creates the version record and,
+for its first version, the package record. It checks the same interface and
+content pins as publication to a git index. The package's active dependencies
+must be atproto packages, through an index or by publisher reference. Each is
+recorded by its package's AT-URI.
+
+Registry operators run
+`qvr grant at://<index> @<publisher>/<name> [--status STATUS]` as the
+index account. Omit `at://<index>` to grant the name in the Quivers registry.
+The package must already be published. The grant makes the short name
+discoverable through that registry. Before a grant, use the publisher-qualified
+name to find or depend on the package.
+
+Publication options include an explicit destination, `--git URL`,
+`--rev REV`, `--subdir DIR`, and `--docs URL`. The environment variables
+`QVR_ATPROTO_IDENTIFIER` and `QVR_ATPROTO_APP_PASSWORD` let CI sign in
+with a secret from its runner. The session from `lairs login` also works.
+
+### Version documentation and yanks
+
+Use `qvr docs worlds@1.2.0` to get the documentation link for the version.
+Omit the version for the latest available release. A publication hosted on
+GitHub or Tangled with a Markdown README records a link to that file at the release
+commit. To host a separate manual or API reference, render each public module
+with `qvr doc`, deploy the result under a version-specific HTTPS URL, and
+pass that URL with `qvr publish --docs URL`.
+
+Publishers run `qvr yank worlds@1.2.0` to withdraw a release from fresh
+selection or add `--undo` to restore it. Search and automatic version lookup
+skip yanked releases. Builds keep using the records and commits pinned in
+their lockfiles. The separate yank record lets an exact `qvr docs` lookup keep
+finding the release documentation.
+
+The record schemas ship as lexicons in `quivers/packages/lexicons/`.
 [`Publisher`][quivers.packages.atindex.Publisher] and
 [`AtprotoIndex`][quivers.packages.atindex.AtprotoIndex] read them from Python.
 
