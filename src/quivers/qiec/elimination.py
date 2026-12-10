@@ -1299,6 +1299,14 @@ class _RowDesugarer:
         -------
         object
             The rewritten node.
+
+        Raises
+        ------
+        ValueError
+            If a restriction's or a completion's source row does not contain
+            the fields it is read at.
+        EliminationError
+            If a completion's source has a defaulted field at another type.
         """
         if isinstance(node, RecordRestriction):
             source = cast(RecordType, _annotated_type(node.record))

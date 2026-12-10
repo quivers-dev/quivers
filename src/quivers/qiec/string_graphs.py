@@ -216,6 +216,12 @@ class StringFactorGraphSpec(QiecModel):
                 -------
                 int
                     The index of its result step.
+
+                Raises
+                ------
+                ValueError
+                    If a step of the relation has the name of another step
+                    with a different definition.
                 """
                 if relation in included:
                     return included[relation]

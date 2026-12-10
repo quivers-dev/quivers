@@ -1963,7 +1963,20 @@ class _Query:
         return self._evaluate_in_scope(argument, result_type)
 
     def _evaluate_in_scope(self, argument: object, result_type: TypeExpr) -> object:
-        """Evaluate the selected query under the settings already in force."""
+        """Evaluate the selected query under the settings already in force.
+
+        Parameters
+        ----------
+        argument : object
+            The words, weights record, and limits.
+        result_type : TypeExpr
+            The checked result type.
+
+        Returns
+        -------
+        object
+            The query's value.
+        """
         adapter = self.adapter
         options = current_options()
         if (
