@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cached_property
-from heapq import merge
 from math import isfinite
-from operator import add, mul
 
 import torch
 
@@ -32,6 +29,7 @@ from quivers.core.relations.queries import (
     _productive_graph,
     _trim_paths,
 )
+from quivers.core.relations.ranking import GraphRanking, ranking_work
 from quivers.core.relations.topology import RelationTopology, Words
 
 
@@ -246,22 +244,6 @@ class _Chart:
         visits: list[torch.Tensor] = []
         total = self.plan.packed.evaluate(weights, algebra, visits=visits)
         return total, torch.cat(visits) if visits else weights[:0]
-
-
-@dataclass(frozen=True, slots=True)
-class _Suffix:
-    score: Fraction
-    final: int
-    arc_id: int | None = None
-    tail: _Suffix | None = None
-
-    def arc_ids(self) -> tuple[int, ...]:
-        arcs: list[int] = []
-        suffix = self
-        while suffix.tail is not None and suffix.arc_id is not None:
-            arcs.append(suffix.arc_id)
-            suffix = suffix.tail
-        return tuple(arcs)
 
 
 def _probability_algebra(weights: torch.Tensor, algebra: Semiring) -> Semiring:
@@ -484,76 +466,115 @@ class _PathWalks:
         values = weights.detach().to(device="cpu", dtype=torch.float64)
         return values if algebra is LOG_PROB else values.log()
 
-    @staticmethod
-    def _prepend(
-        weight: Fraction,
-        arc_id: int,
-        tails: list[_Suffix],
-        scale: Callable[[Fraction, Fraction], Fraction],
-    ) -> Iterator[_Suffix]:
-        for tail in tails:
-            yield _Suffix(scale(weight, tail.score), tail.final, arc_id, tail)
+    def _ranking(
+        self, weights: torch.Tensor, algebra: Semiring
+    ) -> tuple[GraphRanking, tuple[int, ...]]:
+        """The ranking of this observation's paths at fixed weights.
 
-    def _suffix_streams(
+        A virtual start state precedes the initial marks, each an arc read
+        in mark order; the observation's arcs follow in the order of their
+        occurrence IDs, so among paths that tie on weight and uses the one
+        whose occurrence IDs come first ranks first.
+
+        Parameters
+        ----------
+        weights : torch.Tensor
+            The weight of each slot.
+        algebra : Semiring
+            Markov or LogProb.
+
+        Returns
+        -------
+        tuple
+            The ranking, and the occurrence ID of each ranked arc after the
+            initial marks.
+        """
+        start, sources, targets, slots, arc_ids = self._ranked_graph
+        ranking = GraphRanking(
+            start + 1,
+            start,
+            sources,
+            targets,
+            slots,
+            [()] * len(slots),
+            {state: (slot,) for state, slot in self._final.items()},
+            weights.detach().cpu().tolist(),
+            algebra is LOG_PROB,
+            0,
+        )
+        return ranking, arc_ids
+
+    @cached_property
+    def _ranked_graph(
         self,
-        source: int,
-        suffixes: dict[int, list[_Suffix]],
-        exact_weights: list[Fraction | None],
-        scale: Callable[[Fraction, Fraction], Fraction],
-    ) -> Iterator[Iterator[_Suffix]]:
-        if (slot := self._final.get(source)) is not None:
-            weight = exact_weights[slot]
-            if weight is not None:
-                yield iter((_Suffix(weight, source),))
-        for target, arc_id in self._arcs[source]:
-            weight = exact_weights[self._topology.arcs[arc_id].weight]
-            if weight is not None and suffixes[target]:
-                yield self._prepend(weight, arc_id, suffixes[target], scale)
+    ) -> tuple[
+        int,
+        tuple[int, ...],
+        tuple[int, ...],
+        tuple[tuple[int, ...], ...],
+        tuple[int, ...],
+    ]:
+        """The graph `_ranking` ranks, with a virtual start state.
+
+        Returns
+        -------
+        tuple
+            The start state, the source, target, and slots of every arc
+            (the initial marks first, then the observation's arcs by
+            occurrence ID), and the occurrence ID of each arc after the
+            initial marks.
+        """
+        start = len(self._arcs)
+        sources: list[int] = []
+        targets: list[int] = []
+        slots: list[tuple[int, ...]] = []
+        for state, slot in self._initial:
+            sources.append(start)
+            targets.append(state)
+            slots.append((slot,))
+        arcs = sorted(
+            (arc_id, source, target)
+            for source in range(start)
+            for target, arc_id in self._arcs[source]
+        )
+        for arc_id, source, target in arcs:
+            sources.append(source)
+            targets.append(target)
+            slots.append((self._topology.arcs[arc_id].weight,))
+        ids = tuple(arc_id for arc_id, _, _ in arcs)
+        return start, tuple(sources), tuple(targets), tuple(slots), ids
+
+    def ranking_work(self, k: int) -> int:
+        """Bound the work of ranking this observation's first `k` paths.
+
+        Parameters
+        ----------
+        k : int
+            The number of paths.
+
+        Returns
+        -------
+        int
+            The `ranking_work` bound of the ranked graph.
+        """
+        start, sources, targets, _, _ = self._ranked_graph
+        return ranking_work(start + 1, start, sources, targets, self._final, k)
 
     def k_best(
         self, k: int, weights: torch.Tensor, algebra: Semiring
     ) -> tuple[RelationPath, ...]:
-        if self._cyclic:
-            raise ProductiveEpsilonCycleError(
-                "path ranking requires an acyclic productive graph"
-            )
         algebra = _probability_algebra(weights, algebra)
         if k == 0:
             return ()
-        # A positive arc scales every suffix score by the same
-        # order-preserving operation. Merge only the required heads of
-        # these ranked streams, in original stream order on ties.
-        zero, scale = (-torch.inf, add) if algebra is LOG_PROB else (0.0, mul)
-        values = weights.detach().cpu().tolist()
-        exact = [None if value == zero else Fraction(value) for value in values]
-        suffixes: dict[int, list[_Suffix]] = {}
-        for state in reversed(self._order):
-            tails = merge(
-                *self._suffix_streams(state, suffixes, exact, scale),
-                key=lambda tail: tail.score,
-                reverse=True,
-            )
-            suffixes[state] = [tail for _, tail in zip(range(k), tails, strict=False)]
-
-        def initial_stream(
-            state: int, slot: int, weight: Fraction
-        ) -> Iterator[tuple[Fraction, int, int, _Suffix]]:
-            for tail in suffixes[state]:
-                yield scale(weight, tail.score), state, slot, tail
-
-        starts = merge(
-            *(
-                initial_stream(state, slot, weight)
-                for state, slot in self._initial
-                if (weight := exact[slot]) is not None
-            ),
-            key=lambda choice: choice[0],
-            reverse=True,
-        )
-        return tuple(
-            self._path(state, slot, tail.arc_ids(), tail.final, weights, algebra)
-            for _, (_, state, slot, tail) in zip(range(k), starts, strict=False)
-        )
+        ranking, arc_ids = self._ranking(weights, algebra)
+        initials = len(self._initial)
+        paths: list[RelationPath] = []
+        for ranked in ranking.ranked(k):
+            first, *rest = ranked.arcs
+            state, slot = self._initial[first]
+            arcs = tuple(arc_ids[arc - initials] for arc in rest)
+            paths.append(self._path(state, slot, arcs, ranked.final, weights, algebra))
+        return tuple(paths)
 
     def sample(
         self,

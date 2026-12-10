@@ -8,13 +8,13 @@ import pytest
 import torch
 from torch import nn
 
-import quivers.core.relations.paths as path_engine
 from quivers.core.algebras import LOG_PROB, MARKOV
 from quivers.core.relations import (
     Arc,
     Boundary,
     ProductiveEpsilonCycleError,
     RationalRelation,
+    RelationLimitError,
     RelationTopology,
 )
 from tests.evidence.oracles import paths
@@ -218,7 +218,7 @@ def test_exact_ranking_resolves_weights_that_round_to_the_same_product():
     assert [walk.arc_ids for walk in query.k_best_paths(2)] == [(2,), (0, 1)]
 
 
-def test_productive_cycles_and_weight_domains_refuse_path_operations():
+def test_productive_cycles_rank_and_weight_domains_refuse_path_operations():
     mark = (Boundary(0, 1),)
     epsilon_cycle = RelationTopology(
         (_INPUT,), 1, 1, (Arc(0, 0, (None,), 0),), mark, mark, ("loop", "unit")
@@ -227,8 +227,18 @@ def test_productive_cycles_and_weight_domains_refuse_path_operations():
         epsilon_cycle, torch.tensor([0.5, 1.0]), algebra=MARKOV
     ).query(((),), max_closure_size=1)
     assert query.weight().item() == 2
-    with pytest.raises(ProductiveEpsilonCycleError, match="acyclic productive graph"):
-        query.best_path()
+    # the paths pass the loop n times and weigh 2 ** -n, so they rank by n
+    ranked = query.k_best_paths(4)
+    assert [path.arc_ids for path in ranked] == [(), (0,), (0, 0), (0, 0, 0)]
+    assert [path.weight.item() for path in ranked] == [1.0, 0.5, 0.25, 0.125]
+    assert query.best_path().arc_ids == ()
+    assert query.best_path_weight().item() == 1.0
+    # a loop above one makes every path outweighed by a longer one
+    above = RationalRelation(
+        epsilon_cycle, torch.tensor([2.0, 1.0]), algebra=MARKOV
+    ).query(((),), max_closure_size=1)
+    with pytest.raises(ValueError, match="weight above one"):
+        above.best_path()
     with pytest.raises(ProductiveEpsilonCycleError, match="explicit max_steps"):
         query.sample_path()
     assert query.expected_arc_counts().counts.tolist() == pytest.approx([1.0])
@@ -323,7 +333,7 @@ def test_recomputing_backward_saves_path_intermediates_and_keeps_gradients():
     assert direct[3] >= steps * 2
 
 
-def test_ranked_merge_scores_only_stream_heads_and_preserves_stable_ties(monkeypatch):
+def test_ranking_takes_queue_entries_only_for_the_ranked_paths():
     degree = 128
     k = 16
     topology = RelationTopology(
@@ -337,18 +347,24 @@ def test_ranked_merge_scores_only_stream_heads_and_preserves_stable_ties(monkeyp
     )
     relation = RationalRelation(topology, torch.ones(1), algebra=MARKOV)
     query = relation.query(((0, 0),))
-    original = path_engine.mul
-    products = 0
-
-    def counted(left: Fraction, right: Fraction) -> Fraction:
-        nonlocal products
-        products += 1
-        return original(left, right)
-
-    monkeypatch.setattr(path_engine, "mul", counted)
     chosen = query.k_best_paths(k)
+    # every path weighs one and reads three slots, so arc IDs order them
     assert [path.arc_ids for path in chosen] == [(0, degree + i) for i in range(k)]
-    assert products == 2 * degree + 2 * k - 1
+    ranking, arc_ids = query._walks._ranking(query._relation._weights(), MARKOV)
+    assert arc_ids == tuple(range(2 * degree))
+    # the first path takes the mark, arc 0, arc `degree` and the final
+    # weight; each later one branches after arc 0 and takes its last arc
+    # and the final weight, so the work does not grow with the degree
+    work = 4 + 2 * (k - 1)
+    ranked = ranking.ranked(k, max_work=work)
+    assert [path.arcs for path in ranked] == [(0, 1, 1 + degree + i) for i in range(k)]
+    with pytest.raises(RelationLimitError, match="max_work"):
+        ranking.ranked(k, max_work=work - 1)
+    # the static bound: each state's ways on relaxed once and sorted, and
+    # k times the three arcs and final weight of the longest path
+    ways = (1, degree, degree, 1)
+    setup = sum(w * (1 + w.bit_length()) for w in ways)
+    assert query._walks.ranking_work(k) == setup + k * (3 + 1) >= work
 
 
 @pytest.mark.parametrize("k", [1, 10**100])

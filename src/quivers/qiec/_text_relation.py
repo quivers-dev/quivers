@@ -57,10 +57,10 @@ from quivers.core.relations.engine.options import (
 from quivers.core.relations.engine.paths import (
     PathRanking,
     PathSampler,
-    Units,
     path_slots,
     path_words,
 )
+from quivers.core.relations.ranking import Units
 from quivers.core.relations.engine.queries import ObservationQuery, RecipeQuery
 from quivers.core.relations.paths import (
     _conditional_log_ratio,

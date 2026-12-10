@@ -9,11 +9,7 @@ import torch
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.core.algebras import LOG_PROB
-from quivers.core.relations import (
-    ProductiveEpsilonCycleError,
-    RelationLimitError,
-    Words,
-)
+from quivers.core.relations import RelationLimitError, Words
 from quivers.core.relations.paths import _PathWalks
 from quivers.qiec._models import QiecModel
 from quivers.qiec.builtins import compute_handler
@@ -35,7 +31,7 @@ type _RankedPaths = tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor
 
 
 class FixedRelationPathRankRequest(QiecModel):
-    """Rank positive original paths on a fixed-word productive DAG.
+    """Rank positive original paths on a fixed-word productive graph.
 
     The result contains a valid-row count, a pair of original boundary
     states per row, ordered original arc IDs, and unnormalized path
@@ -58,7 +54,7 @@ class FixedRelationPathRankRequest(QiecModel):
     max_rank_entries : int
         Bound on the product of k and one plus the active state count.
     max_rank_work : int
-        Bound on weight-slot reads, stream visits, and the heap work allowance.
+        Bound on weight-slot reads plus the ranking's `ranking_work` bound.
     max_result_cells : int
         Total scalar-cell limit across the result's four fields.
     """
@@ -158,8 +154,6 @@ class FixedRelationPathRankRuntimeProvider:
 
     Raises
     ------
-    ProductiveEpsilonCycleError
-        The structural observation graph has a productive epsilon cycle.
     RelationLimitError
         Observation construction, rank storage, or rank work exceeds a limit.
     """
@@ -177,24 +171,11 @@ class FixedRelationPathRankRuntimeProvider:
             request.max_work,
             None,
         )
-        if self._walks._cyclic:
-            raise ProductiveEpsilonCycleError(
-                "path ranking requires an acyclic productive graph"
-            )
         if request.k * (len(self._walks._order) + 1) > request.max_rank_entries:
             raise RelationLimitError("ranked paths exceed max_rank_entries")
-        degrees = (
-            len(self._walks._initial),
-            *(
-                len(self._walks._arcs[state]) + int(state in self._walks._final)
-                for state in self._walks._order
-            ),
-        )
-        # Each merge visits d structural streams and uses at most k rank
-        # positions with an O(1 + log(d + 1)) heap operation per position.
-        rank_work = len(request.relation.topology.weight_names) + sum(
-            d + request.k * (1 + d.bit_length()) for d in degrees if d
-        )
+        rank_work = len(
+            request.relation.topology.weight_names
+        ) + self._walks.ranking_work(request.k)
         if rank_work > request.max_rank_work:
             raise RelationLimitError("ranked paths exceed max_rank_work")
         self._relation = request.relation.bind(parameters)

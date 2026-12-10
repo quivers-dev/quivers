@@ -52,6 +52,7 @@ from quivers.core.relations.engine.paths import (
 )
 from quivers.core.relations.paths import _PathWalks
 from quivers.core.relations.queries import RelationLimitError
+from quivers.core.relations.ranking import RankedPath
 from tests.oracles.relation_paths import Oracle, Path, primitive
 from tests.oracles.relation_random import Case, case
 from tests.relation_engine.helpers import topology_of
@@ -336,8 +337,52 @@ def test_a_cycle_above_one_has_no_best_path() -> None:
         ranking.ranked(50, max_work=10)
 
 
+def _entries(found: tuple[PlanPath, ...] | tuple[RankedPath, ...]) -> int:
+    """The queue entries the ranked paths need: one per distinct prefix.
+
+    A path's entries are its arcs and then its final weight, and paths
+    that share a prefix share the entries along it.
+    """
+    return len(
+        {
+            (*path.arcs, -1)[: index + 1]
+            for path in found
+            for index in range(len(path.arcs) + 1)
+        }
+    )
+
+
+def test_the_search_takes_entries_only_for_the_ranked_paths() -> None:
+    checked = 0
+    for seed in SEEDS:
+        generated = _generated(seed)
+        evaluator, names = _evaluator(generated, "numpy")
+        slots = _values(generated, names, False)
+        free = tuple(t for t, word in enumerate(generated.observed) if word is None)
+        ranking = PathRanking(evaluator, slots, REAL, free)
+        found = ranking.ranked(K)
+        if not found:
+            continue
+        entries = _entries(found)
+        assert ranking.ranked(K, max_work=entries) == found
+        with pytest.raises(RelationLimitError, match="max_work"):
+            ranking.ranked(K, max_work=entries - 1)
+        if not free:
+            # the static bound of the fixed-word ranking covers the search
+            words = tuple(word for word in generated.observed if word is not None)
+            topology, _ = topology_of(generated.relation)
+            walks = _PathWalks(topology, words, None, None, None)
+            weights = torch.tensor(slots, dtype=torch.float64)
+            fixed, _ = walks._ranking(weights, MARKOV)
+            ranked = fixed.ranked(K)
+            assert walks.ranking_work(K) >= _entries(ranked)
+            assert fixed.ranked(K, max_work=_entries(ranked)) == ranked
+        checked += 1
+    assert checked > 100
+
+
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_ranked_paths_agree_with_the_phase_one_ranking(backend: str) -> None:
+def test_ranked_paths_agree_with_the_fixed_word_ranking(backend: str) -> None:
     compared = 0
     for seed in SEEDS:
         generated = _generated(seed)

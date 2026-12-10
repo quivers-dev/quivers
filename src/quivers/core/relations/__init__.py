@@ -490,8 +490,10 @@ class FixedStringQuery:
     def best_path(self) -> RelationPath | None:
         """Return the highest-weight positive path, if the query has one.
 
-        The productive graph must be acyclic, and weights must belong
-        to Markov or LogProb. The result identifies a single path.
+        Weights must belong to Markov or LogProb. The result is the first
+        path of the ranking of `k_best_paths`. A cycle whose weight
+        exceeds one leaves no path of maximum weight and raises
+        `ValueError`.
         """
         paths = self.k_best_paths(1)
         return paths[0] if paths else None
@@ -513,11 +515,14 @@ class FixedStringQuery:
     def k_best_paths(self, k: int) -> tuple[RelationPath, ...]:
         """Return up to `k` positive paths in decreasing weight order.
 
-        Ties follow a deterministic order determined by the topology.
         Ranking compares the exact rational values of the stored binary
-        weights. Each arc supplies a ranked stream of suffixes,
-        and merging computes only the heads needed for the result.
-        Zero-weight paths are omitted.
+        weights. Among paths of equal weight, one with fewer arcs ranks
+        first, then one that uses lower weight slots fewer times (slot by
+        slot), then one whose initial mark comes first and whose arc
+        occurrence IDs come first in order. A cyclic observation is
+        ranked too; a cycle whose weight exceeds one leaves no path of
+        maximum weight and raises `ValueError`. Zero-weight paths are
+        omitted.
         """
         if type(k) is not int or k < 0:
             raise ValueError("k must be a nonnegative integer")

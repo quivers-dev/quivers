@@ -90,15 +90,24 @@ floating-point unit weights denote; (ii) fewer uses of units in all; (iii) earli
 by tape, a shorter word first and words of one length in symbol order; (iv) fewer uses unit by
 unit in unit order; and (v) fewer plan arcs, then plan arcs in order. Only the last criterion
 reads the plan, so two plans of one relation, from either backend or from a lazy or a
-materialized composition, rank paths that differ in weight, uses, or words alike.
+materialized composition, rank paths that differ in weight, uses, or words alike. The
+ranking itself is
+[`GraphRanking`][quivers.core.relations.ranking.GraphRanking], which needs no NumPy and also
+ranks the fixed-word paths of
+[`FixedStringQuery`][quivers.core.relations.FixedStringQuery];
+[`ranking_work`][quivers.core.relations.ranking.ranking_work] bounds its work from the graph
+alone.
 
 Every criterion is kept when a common prefix or suffix is added to two paths, so the best
 suffix from each state is a dynamic program over the components from the sinks, with
 Bellman-Ford relaxation inside a cyclic component; a cycle of weight above one leaves no
 best path and is refused. The ranking is a best-first search whose priority is a prefix
 completed by its best suffix, the `n`-shortest-paths algorithm of
-[Mohri and Riley (2002)](https://doi.org/10.21437/ICSLP.2002-401), which expands a state at
-most `k` times. For distinct words, a prefix that reaches a state with the words of an earlier
+[Mohri and Riley (2002)](https://doi.org/10.21437/ICSLP.2002-401), in which at most `k`
+prefixes reach a state. Each state's ways on (its arcs and its final weight) are sorted once
+by the best path through them, and taking one queues only the next, so the search takes
+entries only for the first `k` paths, one per arc and one for the final weight. For distinct
+words, a prefix that reaches a state with the words of an earlier
 one is dropped, since every completion of it ranks after the same completion of the earlier
 one; Mohri and Riley determinize the automaton to the same end.
 
@@ -148,3 +157,5 @@ with engine_options(backend="numpy", closure=ClosureOptions(solver="iterative"))
 ```
 
 ::: quivers.core.relations.engine
+
+::: quivers.core.relations.ranking
