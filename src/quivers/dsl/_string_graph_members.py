@@ -6,11 +6,16 @@ observations (`G.v.word(text)`, `G.v.split(text)`, `G.v.any`), a
 rendering `G.v.text`, and the conditional log probability `G.v.log_prob`
 of its word given the others; the records `G.Observations` (one field per
 variable without a fixed word, each defaulting to the unobserved word),
-`G.Words`, `G.Weights`, `G.Counts`, and `G.Path`; and the queries
-`weight`, `expected_counts`, `best`, `sample`, and `entropy`. Each query
-is a checked computation that installs one foreign `Compute` handler,
-served by `quivers.qiec._string_graph_queries`. A graph with a cycle
-generates the same names, each refused with the cycle when called.
+`G.Words`, `G.Weights`, `G.Counts`, `G.Path`, and per variable
+`G.v.Ranked`; and the queries `weight`, `expected_counts`, `best`,
+`sample`, and `entropy`. A module that imports `std.data` also gets, per
+variable, the ranking `G.v.best` of the variable's most probable words and
+the pruned beliefs `G.v.beliefs` over candidate words given in the record
+`G.Candidates`, both returning a `std.data` list. Each query is a checked
+computation that installs one foreign `Compute` handler, served by
+`quivers.qiec._string_graph_queries`. A graph with a cycle generates the
+same names; each exact query is refused with the cycle when called, and
+the beliefs, which need no forest, are served.
 """
 
 from __future__ import annotations
@@ -38,15 +43,30 @@ from quivers.dsl.ast_nodes import QiecStringGraphDecl
 from quivers.dsl.ast_nodes.declarations import ObjectDecl
 from quivers.dsl.program_elaboration import RANDOM_INSTANCE
 from quivers.qiec._string_graph_queries import (
+    BELIEF_BOUNDS_TYPE,
+    BELIEF_SOLVE_DEFAULTS,
+    GraphQuery,
+    ranked_type,
+    string_graph_candidates_type,
     string_graph_query_types,
     string_graph_record_types,
 )
 from quivers.qiec._symbol_codes import ambiguous_spelling, render_spelling
-from quivers.qiec._text_relation import carrier_type, weight_fields
+from quivers.qiec._text_relation import (
+    LIMIT_BOUNDS_TYPE,
+    LIMIT_SOLVE_DEFAULTS,
+    carrier_type,
+    weight_fields,
+)
 from quivers.qiec.checking import ComputationSignature
+from quivers.qiec.contracts import ParameterId
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import EMPTY_ROW
-from quivers.qiec.foreign import StringGraphQuery, TextRelationQuery
+from quivers.qiec.foreign import (
+    StringGraphBeliefQuery,
+    StringGraphQuery,
+    TextRelationQuery,
+)
 from quivers.qiec.identifiers import ComputationId, ConstructorId, FamilyId
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.names import member_name
@@ -69,6 +89,7 @@ from quivers.qiec.types import (
     RecordType,
     RowField,
     TypeApplication,
+    TypeExpr,
     TypeRow,
 )
 
@@ -81,6 +102,12 @@ STRING_GRAPH_QUERIES = ("weight", "expected_counts", "best", "sample", "entropy"
 
 _ROLES = ("word", "split", "any")
 """The observation constructors of a variable, by role."""
+
+_LIST_FAMILY = "std.data:List"
+"""The family of the lists that rankings and beliefs return."""
+
+_RANKINGS = ("best", "beliefs")
+"""The members of a variable that return a list of ranked words."""
 
 
 class _Graph(dx.Model):
@@ -120,6 +147,41 @@ class _Graph(dx.Model):
         return tuple(name for name, _, _, _ in self.spec.variables)
 
 
+class _Ranking(dx.Model):
+    """The list family that rankings return, read off its constructors.
+
+    Parameters
+    ----------
+    family : FamilyDecl
+        The list family.
+    empty : ConstructorId
+        Its nullary constructor.
+    extend : ConstructorId
+        Its constructor taking an element and a list.
+    """
+
+    family: FamilyDecl = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    empty: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    extend: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    def of(self, element: TypeExpr) -> TypeApplication:
+        """Apply the list family to an element type.
+
+        Parameters
+        ----------
+        element : TypeExpr
+            The element type.
+
+        Returns
+        -------
+        TypeApplication
+            The list type.
+        """
+        return TypeApplication(
+            constructor=self.family.type_constructor, arguments=(element,)
+        )
+
+
 def string_graph_members(
     variables: tuple[str, ...],
 ) -> tuple[tuple[str, Literal["family", "constructor", "computation"]], ...]:
@@ -143,6 +205,10 @@ def string_graph_members(
                 *((member_name(variable, role), "constructor") for role in _ROLES),
                 (member_name(variable, "text"), "computation"),
                 (member_name(variable, "log_prob"), "computation"),
+                *(
+                    (member_name(variable, ranking), "computation")
+                    for ranking in _RANKINGS
+                ),
             )
         )
     members.extend((name, "computation") for name in STRING_GRAPH_QUERIES)
@@ -315,6 +381,89 @@ def _graph(
     )
 
 
+def _ranking(elaborator: _Elaborator) -> _Ranking | None:
+    """Find the list family when the module imports it.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+
+    Returns
+    -------
+    _Ranking or None
+        The `std.data` list family and its constructors, or None when the
+        module does not import `std.data`.
+    """
+    family = elaborator.families.get(_LIST_FAMILY)
+    if family is None:
+        return None
+    constructors = [
+        item for item in elaborator.constructors.values() if item.family == family.id
+    ]
+    empty = next(item for item in constructors if not item.fields)
+    extend = next(item for item in constructors if len(item.fields) == 2)
+    return _Ranking(family=family, empty=empty.id, extend=extend.id)
+
+
+def _word_types(
+    elaborator: _Elaborator, name: str, graph: _Graph
+) -> tuple[TypeApplication, ...]:
+    """Return each variable's observation type.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator, after the observation families are declared.
+    name : str
+        The graph.
+    graph : _Graph
+        The graph's layout.
+
+    Returns
+    -------
+    tuple of TypeApplication
+        The family `G.v.Word` of each variable.
+    """
+    return tuple(
+        TypeApplication(
+            constructor=elaborator.families[
+                member_name(name, item, "Word")
+            ].type_constructor
+        )
+        for item in graph.variables
+    )
+
+
+def _words(
+    elaborator: _Elaborator, name: str, graph: _Graph
+) -> tuple[tuple[ConstructorId, ConstructorId, ConstructorId], ...]:
+    """Return each variable's observation constructors.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator, after the observation families are declared.
+    name : str
+        The graph.
+    graph : _Graph
+        The graph's layout.
+
+    Returns
+    -------
+    tuple
+        The text, split, and unobserved constructors of each variable.
+    """
+    return tuple(
+        (
+            elaborator.constructors[member_name(name, item, "word")].id,
+            elaborator.constructors[member_name(name, item, "split")].id,
+            elaborator.constructors[member_name(name, item, "any")].id,
+        )
+        for item in graph.variables
+    )
+
+
 def declare_string_graph_words(elaborator: _Elaborator) -> None:
     """Declare each graph's observation families and records.
 
@@ -332,26 +481,32 @@ def declare_string_graph_words(elaborator: _Elaborator) -> None:
     if graphs:
         # `G.sample` draws its seed on the module's canonical Random instance
         elaborator._program_instance(RANDOM_INSTANCE, "Random")
+    ranking = _ranking(elaborator)
     for name, graph in graphs.items():
         declaration = graph.declaration
         for index, variable in enumerate(graph.variables):
             _declare_word(elaborator, name, graph, index, variable)
-        if graph.cycle is not None:
-            refusal = f"string graph {name!r} has no exact queries: {graph.cycle}"
-            for member, kind in string_graph_members(graph.variables):
-                if kind == "computation":
-                    elaborator.refused_computations[
-                        member_name(name, *member.split("."))
-                    ] = refusal
+        _refuse(elaborator, name, graph, ranking)
+        source = _records_source(elaborator, name, graph, ranking)
+        if source is None:
             continue
-        adapter = _adapter(elaborator, name, graph, "weight")
-        records = _user_records(graph, adapter)
-        for member, record in zip(
-            ("Observations", "Words", "Weights", "Counts", "Path"),
-            records,
-            strict=True,
-        ):
-            record_name = member_name(name, member)
+        records = dict(
+            zip(
+                ("Observations", "Words", "Weights", "Counts", "Path"),
+                _user_records(graph, source),
+                strict=True,
+            )
+        )
+        for variable, word in zip(graph.variables, source.word_types, strict=True):
+            records[member_name(variable, "Ranked")] = ranked_type(word)
+        if isinstance(source, StringGraphBeliefQuery):
+            records["Candidates"] = string_graph_candidates_type(source)
+        elif ranking is not None:
+            records["Candidates"] = string_graph_candidates_type(
+                _belief_adapter(elaborator, name, graph, 0, ranking)
+            )
+        for member, record in records.items():
+            record_name = member_name(name, *member.split("."))
             if (
                 record_name in elaborator.record_types
                 or record_name in elaborator.families
@@ -362,8 +517,8 @@ def declare_string_graph_words(elaborator: _Elaborator) -> None:
                     code="qiec-string-graph-declaration",
                 )
             elaborator.record_types[record_name] = ((), record)
-        observations = records[0]
         # an omitted variable is unobserved
+        observations = records["Observations"]
         elaborator._record_defaults[member_name(name, "Observations")] = RecordValue(
             fields=tuple(
                 RecordFieldValue(
@@ -374,6 +529,112 @@ def declare_string_graph_words(elaborator: _Elaborator) -> None:
             ),
             result_type=observations,
         )
+        # an omitted variable has no candidates
+        candidates = records.get("Candidates")
+        if candidates is not None:
+            assert ranking is not None
+            elaborator._record_defaults[member_name(name, "Candidates")] = RecordValue(
+                fields=tuple(
+                    RecordFieldValue(
+                        label=field.label,
+                        value=_empty(ranking, field.type),
+                    )
+                    for field in candidates.row.fields
+                ),
+                result_type=candidates,
+            )
+
+
+def _refuse(
+    elaborator: _Elaborator, name: str, graph: _Graph, ranking: _Ranking | None
+) -> None:
+    """Record why a graph's unavailable members are refused where called.
+
+    A graph with a cycle has no exact query, and a module without
+    `std.data` has no list for a ranking to return.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    name : str
+        The graph.
+    graph : _Graph
+        The graph's layout.
+    ranking : _Ranking or None
+        The list family, when the module imports it.
+    """
+    refusals: dict[str, str] = {}
+    if graph.cycle is not None:
+        refusal = f"string graph {name!r} has no exact queries: {graph.cycle}"
+        for variable in graph.variables:
+            for member in ("log_prob", "best"):
+                refusals[member_name(name, variable, member)] = refusal
+        for query in STRING_GRAPH_QUERIES:
+            refusals[member_name(name, query)] = refusal
+    if ranking is None:
+        for variable in graph.variables:
+            for member in _RANKINGS:
+                computation = member_name(name, variable, member)
+                refusals.setdefault(
+                    computation,
+                    f"{computation} returns a std.data List; import std.data to use it",
+                )
+    elaborator.refused_computations.update(refusals)
+
+
+def _records_source(
+    elaborator: _Elaborator, name: str, graph: _Graph, ranking: _Ranking | None
+) -> GraphQuery | None:
+    """Describe the graph whose records the generated members read.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator, after the observation families are declared.
+    name : str
+        The graph.
+    graph : _Graph
+        The graph's layout.
+    ranking : _Ranking or None
+        The list family, when the module imports it.
+
+    Returns
+    -------
+    GraphQuery or None
+        The descriptor of the graph's weight query, or of a belief query
+        for a graph with a cycle; None when no query of the graph is
+        served.
+    """
+    if graph.cycle is None:
+        return _adapter(elaborator, name, graph, "weight")
+    if ranking is None:
+        return None
+    return _belief_adapter(elaborator, name, graph, 0, ranking)
+
+
+def _empty(ranking: _Ranking, list_type: object) -> Value:
+    """The empty list of a candidates field.
+
+    Parameters
+    ----------
+    ranking : _Ranking
+        The list family.
+    list_type : object
+        The field's list type.
+
+    Returns
+    -------
+    Value
+        The empty list.
+    """
+    assert isinstance(list_type, TypeApplication)
+    return ConstructorValue(
+        constructor=ranking.empty,
+        static_arguments=list_type.arguments,
+        fields=(),
+        result_type=list_type,
+    )
 
 
 def _unobserved(
@@ -490,8 +751,9 @@ def _adapter(
     graph: _Graph,
     operation: str,
     variable: int | None = None,
+    ranking: _Ranking | None = None,
 ) -> StringGraphQuery:
-    """Describe one generated query of a graph.
+    """Describe one generated exact query or rendering of a graph.
 
     Parameters
     ----------
@@ -500,11 +762,13 @@ def _adapter(
     name : str
         The graph.
     graph : _Graph
-        The graph's layout and components.
+        The graph's layout and components; a rendering needs none.
     operation : str
         The query.
     variable : int or None
-        The variable of a log probability or rendering.
+        The variable of a log probability, ranking, or rendering.
+    ranking : _Ranking or None
+        The list family a ranking returns.
 
     Returns
     -------
@@ -512,60 +776,163 @@ def _adapter(
         The foreign descriptor.
     """
     variables = graph.variables
-    words = tuple(
-        tuple(
-            elaborator.constructors[member_name(name, item, role)].id for role in _ROLES
-        )
-        for item in variables
-    )
-    word_types = tuple(
-        TypeApplication(
-            constructor=elaborator.families[
-                member_name(name, item, "Word")
-            ].type_constructor
-        )
-        for item in variables
-    )
+    words = _words(elaborator, name, graph)
+    word_types = _word_types(elaborator, name, graph)
     position = {item: index for index, item in enumerate(variables)}
     placement: list[tuple[int, int] | None] = [None] * len(variables)
     components: list[TextRelationQuery] = []
     for component, (relation, tapes) in enumerate(graph.components):
-        fields = weight_fields(relation)
         components.append(
-            TextRelationQuery(
-                relation=relation,
-                alphabets=tuple(graph.symbols[position[item]] for item in tapes),
-                words=tuple(words[position[item]] for item in tapes),  # type: ignore[misc]
-                fields=tuple(label for label, _ in fields),
-                owners=tuple(owner for _, owner in fields),
-                operation="weight",
-            )
+            _relation_query(relation, tapes, position, graph.symbols, words)
         )
         for tape, item in enumerate(tapes):
             placement[position[item]] = (component, tape)
-    owners = dict(
-        (label, owner)
-        for component in components
-        for label, owner in zip(component.fields, component.owners, strict=True)
-    )
+    fields, owners = _union(components)
+    ranked: tuple[ConstructorId, ConstructorId] | None = None
+    ranked_list: TypeApplication | None = None
+    if operation == "rank":
+        assert ranking is not None and variable is not None
+        ranked = (ranking.empty, ranking.extend)
+        ranked_list = ranking.of(ranked_type(word_types[variable]))
     return StringGraphQuery(
         variables=variables,
         alphabet_names=graph.alphabet_names,
         alphabets=graph.symbols,
-        words=words,  # type: ignore[arg-type]
+        words=words,
         word_types=word_types,
         observed=tuple(word for _, _, _, word in graph.spec.variables),
         components=tuple(components),
         placement=tuple(placement),
-        fields=tuple(sorted(owners)),
-        owners=tuple(owners[label] for label in sorted(owners)),
+        fields=fields,
+        owners=owners,
         operation=operation,  # type: ignore[arg-type]
         variable=variable,
+        ranked=ranked,
+        ranked_list=ranked_list,
     )
 
 
+def _belief_adapter(
+    elaborator: _Elaborator,
+    name: str,
+    graph: _Graph,
+    variable: int,
+    ranking: _Ranking,
+) -> StringGraphBeliefQuery:
+    """Describe the pruned beliefs of one variable of a graph.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator, after the observation families are declared.
+    name : str
+        The graph.
+    graph : _Graph
+        The graph's layout.
+    variable : int
+        The variable whose beliefs the query returns.
+    ranking : _Ranking
+        The list family the query returns.
+
+    Returns
+    -------
+    StringGraphBeliefQuery
+        The foreign descriptor.
+    """
+    variables = graph.variables
+    words = _words(elaborator, name, graph)
+    word_types = _word_types(elaborator, name, graph)
+    position = {item: index for index, item in enumerate(variables)}
+    relations = dict(graph.spec.relations)
+    factors = tuple(
+        _relation_query(relations[relation], scope, position, graph.symbols, words)
+        for relation, scope in graph.spec.factors
+    )
+    fields, owners = _union(factors)
+    return StringGraphBeliefQuery(
+        variables=variables,
+        alphabet_names=graph.alphabet_names,
+        alphabets=graph.symbols,
+        words=words,
+        word_types=word_types,
+        observed=tuple(word for _, _, _, word in graph.spec.variables),
+        factors=factors,
+        scopes=tuple(
+            tuple(position[item] for item in scope) for _, scope in graph.spec.factors
+        ),
+        fields=fields,
+        owners=owners,
+        variable=variable,
+        ranked=(ranking.empty, ranking.extend),
+        ranked_list=ranking.of(ranked_type(word_types[variable])),
+    )
+
+
+def _relation_query(
+    relation: RationalRelationSpec | RelationCascadeSpec,
+    tapes: tuple[str, ...],
+    position: dict[str, int],
+    symbols: tuple[tuple[str, ...], ...],
+    words: tuple[tuple[ConstructorId, ConstructorId, ConstructorId], ...],
+) -> TextRelationQuery:
+    """Describe the weight query of one relation over graph variables.
+
+    Parameters
+    ----------
+    relation : RationalRelationSpec or RelationCascadeSpec
+        A component's or factor's relation.
+    tapes : tuple of str
+        The variable on each of its tapes.
+    position : dict
+        Each variable's position in the graph.
+    symbols : tuple of tuple of str
+        Each variable's alphabet.
+    words : tuple
+        Each variable's observation constructors.
+
+    Returns
+    -------
+    TextRelationQuery
+        The relation's weight query over the variables' observations.
+    """
+    fields = weight_fields(relation)
+    return TextRelationQuery(
+        relation=relation,
+        alphabets=tuple(symbols[position[item]] for item in tapes),
+        words=tuple(words[position[item]] for item in tapes),
+        fields=tuple(label for label, _ in fields),
+        owners=tuple(owner for _, owner in fields),
+        operation="weight",
+    )
+
+
+def _union(
+    queries: tuple[TextRelationQuery, ...] | list[TextRelationQuery],
+) -> tuple[tuple[str, ...], tuple[ParameterId, ...]]:
+    """Return the weights record of several relation queries.
+
+    Parameters
+    ----------
+    queries : sequence of TextRelationQuery
+        The queries.
+
+    Returns
+    -------
+    tuple
+        The union of their fields in canonical order, and each field's
+        original weight identity.
+    """
+    owners = dict(
+        (label, owner)
+        for query in queries
+        for label, owner in zip(query.fields, query.owners, strict=True)
+    )
+    labels = tuple(sorted(owners))
+    return labels, tuple(owners[label] for label in labels)
+
+
 def _user_records(
-    graph: _Graph, adapter: StringGraphQuery
+    graph: _Graph, adapter: GraphQuery
 ) -> tuple[RecordType, RecordType, RecordType, RecordType, RecordType]:
     """Return the observations, words, weights, counts, and path records.
 
@@ -577,7 +944,7 @@ def _user_records(
     ----------
     graph : _Graph
         The graph's layout.
-    adapter : StringGraphQuery
+    adapter : GraphQuery
         The descriptor of its slots.
 
     Returns
@@ -622,7 +989,7 @@ def _user_records(
 
 
 def _slots_helper(
-    elaborator: _Elaborator, name: str, graph: _Graph, adapter: StringGraphQuery
+    elaborator: _Elaborator, name: str, graph: _Graph, adapter: GraphQuery
 ) -> tuple[ComputationSignature, NamedComputation]:
     """Declare the computation that reads a graph's slots from its weights.
 
@@ -634,7 +1001,7 @@ def _slots_helper(
         The graph.
     graph : _Graph
         The graph's layout.
-    adapter : StringGraphQuery
+    adapter : GraphQuery
         The descriptor of its slots.
 
     Returns
@@ -700,33 +1067,72 @@ def declare_string_graph_queries(
         The checked computations.
     """
     bodies: list[NamedComputation] = []
+    ranking = _ranking(elaborator)
     for name, graph in _graphs(elaborator).items():
-        if graph.cycle is not None:
-            continue
         declaration = graph.declaration
-        base = _adapter(elaborator, name, graph, "weight")
-        _, _, user_weights, user_counts, user_path = _user_records(graph, base)
-        layout = None if graph.layout.flat else graph.layout
+        source = _records_source(elaborator, name, graph, ranking)
+        # a rendering reads one word and needs neither weights nor a forest
+        user_weights = RecordType(row=TypeRow())
+        user_counts: TypeExpr = user_weights
+        user_path: TypeExpr = user_weights
+        layout = None
         helper = None
-        if layout is not None:
-            helper, body = _slots_helper(elaborator, name, graph, base)
-            bodies.append(body)
-        members: list[tuple[str, str, int | None]] = []
+        if source is not None:
+            _, _, user_weights, user_counts, user_path = _user_records(graph, source)
+            if not graph.layout.flat:
+                layout = graph.layout
+                helper, body = _slots_helper(elaborator, name, graph, source)
+                bodies.append(body)
+        members: list[tuple[str, GraphQuery]] = []
         for index, variable in enumerate(graph.variables):
-            members.append((member_name(variable, "text"), "text", index))
-            members.append((member_name(variable, "log_prob"), "log_prob", index))
-        members.extend(
-            (operation, operation, None) for operation in STRING_GRAPH_QUERIES
-        )
-        for member, operation, variable in members:
-            adapter = _adapter(elaborator, name, graph, operation, variable)
+            members.append(
+                (
+                    member_name(variable, "text"),
+                    _adapter(elaborator, name, graph, "text", index),
+                )
+            )
+            if graph.cycle is None:
+                members.append(
+                    (
+                        member_name(variable, "log_prob"),
+                        _adapter(elaborator, name, graph, "log_prob", index),
+                    )
+                )
+            if ranking is None:
+                continue
+            if graph.cycle is None:
+                members.append(
+                    (
+                        member_name(variable, "best"),
+                        _adapter(elaborator, name, graph, "rank", index, ranking),
+                    )
+                )
+            members.append(
+                (
+                    member_name(variable, "beliefs"),
+                    _belief_adapter(elaborator, name, graph, index, ranking),
+                )
+            )
+        if graph.cycle is None:
+            members.extend(
+                (operation, _adapter(elaborator, name, graph, operation))
+                for operation in STRING_GRAPH_QUERIES
+            )
+        for member, adapter in members:
             inputs, result = string_graph_query_types(adapter)
+            operation = adapter.operation
             rendering = operation == "text"
+            leading = {
+                "text": ("word",),
+                "rank": ("count", "observations"),
+                "beliefs": ("candidates", "observations"),
+            }.get(operation, ("observations",))
             user_result = {
                 "expected_counts": user_counts,
                 "best": user_path,
                 "sample": user_path,
             }.get(operation, result)
+            belief = isinstance(adapter, StringGraphBeliefQuery)
             bodies.append(
                 declare_query(
                     elaborator,
@@ -736,12 +1142,14 @@ def declare_string_graph_queries(
                     adapter,
                     inputs,
                     result,
-                    observations=("word",) if rendering else ("observations",),
+                    observations=leading,
                     rendering=rendering,
                     layout=None if rendering else layout,
                     user_weights=user_weights,
                     user_result=user_result,
                     slots_helper=helper,
+                    bounds=BELIEF_BOUNDS_TYPE if belief else LIMIT_BOUNDS_TYPE,
+                    settings=BELIEF_SOLVE_DEFAULTS if belief else LIMIT_SOLVE_DEFAULTS,
                 )
             )
     return tuple(bodies)

@@ -25,7 +25,6 @@ from quivers.qiec._symbol_codes import ambiguous_spelling, render_spelling
 from quivers.qiec._text_relation import (
     LIMIT_BOUNDS_TYPE,
     LIMIT_SOLVE_DEFAULTS,
-    LIMITS_TYPE,
     carrier_type,
     query_types,
     record_types,
@@ -47,7 +46,11 @@ from quivers.qiec.effects import (
     SiteProvenance,
     instantiate_effect,
 )
-from quivers.qiec.foreign import StringGraphQuery, TextRelationQuery
+from quivers.qiec.foreign import (
+    StringGraphBeliefQuery,
+    StringGraphQuery,
+    TextRelationQuery,
+)
 from quivers.qiec.identifiers import ComputationId, ConstructorId, FamilyId, HandlerId
 from quivers.qiec.kinds import DATA_ROW, NAT, TypeBinder
 from quivers.qiec.module import NamedComputation, NamedEffectInstance
@@ -703,7 +706,7 @@ def declare_query(
     declaration: object,
     computation_name: str,
     path: tuple[str | int, ...],
-    adapter: TextRelationQuery | StringGraphQuery,
+    adapter: TextRelationQuery | StringGraphQuery | StringGraphBeliefQuery,
     inputs: tuple[TypeExpr, ...],
     result: TypeExpr,
     *,
@@ -713,13 +716,17 @@ def declare_query(
     user_weights: RecordType,
     user_result: TypeExpr,
     slots_helper: ComputationSignature | None,
+    bounds: RecordType = LIMIT_BOUNDS_TYPE,
+    settings: tuple[tuple[str, TypeExpr, float | int], ...] = LIMIT_SOLVE_DEFAULTS,
 ) -> NamedComputation:
     """Declare and check a computation that serves one foreign query.
 
-    A query takes its observations, then any record with at least the
+    A query takes its leading arguments (its observations, and a count or
+    candidates where it has them), then any record with at least the
     weights fields, cut down to them, then any record with at least the
-    limit bounds, completed with the solve defaults it omits; a sample
-    also draws its seed. A rendering takes one word and nothing else.
+    limit bounds, completed with the default of each setting it omits; a
+    sample also draws its seed. A rendering takes one word and nothing
+    else.
 
     Parameters
     ----------
@@ -738,7 +745,7 @@ def declare_query(
     result : TypeExpr
         The request's result type.
     observations : tuple of str
-        The names of the leading parameters, the observations.
+        The names of the leading parameters, before the weights.
     rendering : bool
         Whether the computation renders a word rather than querying.
     layout : TextRelation or None
@@ -751,6 +758,11 @@ def declare_query(
     slots_helper : ComputationSignature or None
         The computation that reads the slot record from the user's weights,
         when ``layout`` is given.
+    bounds : RecordType
+        The fields every limits record of the query has.
+    settings : tuple
+        The fields a limits record may omit, each with its type and
+        default; the request receives the bounds and every setting.
 
     Returns
     -------
@@ -758,6 +770,14 @@ def declare_query(
         The checked computation.
     """
     source = elaborator.source
+    limits_type = RecordType(
+        row=TypeRow(
+            fields=(
+                *bounds.row.fields,
+                *(RowField(label=label, type=type_) for label, type_, _ in settings),
+            )
+        )
+    )
     operation = adapter.operation
     if computation_name in elaborator.computation_signatures:
         elaborator._fail(
@@ -813,8 +833,7 @@ def declare_query(
         limits_row = TypeRow(tail=TypeVariable(name=_LIMITS_ROW, kind=DATA_ROW))
         solve = TypeRow(
             fields=tuple(
-                RowField(label=label, type=type_)
-                for label, type_, _ in LIMIT_SOLVE_DEFAULTS
+                RowField(label=label, type=type_) for label, type_, _ in settings
             )
         )
         telescope = (
@@ -823,7 +842,7 @@ def declare_query(
         )
         predicates = (
             RowContainment(smaller=weights.row, larger=TypeRow(tail=row)),
-            RowContainment(smaller=LIMIT_BOUNDS_TYPE.row, larger=limits_row),
+            RowContainment(smaller=bounds.row, larger=limits_row),
             RowOptional(optional=solve, larger=limits_row),
         )
         open_weights = RecordType(row=TypeRow(tail=row))
@@ -846,11 +865,11 @@ def declare_query(
                     RecordFieldValue(
                         label=label, value=LiteralValue(value=value, type=type_)
                     )
-                    for label, type_, value in LIMIT_SOLVE_DEFAULTS
+                    for label, type_, value in settings
                 ),
                 result_type=RecordType(row=solve),
             ),
-            result_type=LIMITS_TYPE,
+            result_type=limits_type,
         )
     else:
         parameters = (Local(name=observations[0], type=inputs[0]),)
