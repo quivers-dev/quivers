@@ -214,6 +214,33 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The relation engine's tests on the ArcWeight backend, which every other
+  # job leaves out because ArcWeight is an optional dependency. The job waits
+  # for ArcWeight 0.4.0, the first release that writes interchange schema 2:
+  # enabling it declares the extra `arcweight = ["arcweight>=0.4"]` in
+  # pyproject.toml, relocks, and sets the repository variable
+  # ARCWEIGHT_BACKEND_TESTS to `true`.
+  arcweight-backend:
+    name: Test (ArcWeight backend)
+    if: vars.ARCWEIGHT_BACKEND_TESTS == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-environment
+        with:
+          extras: arcweight,data,dev,diagnostics,docs,formulas,layers,lsp,repl,targets
+          dependencies: ${{ env.DEPENDENCIES }}
+      - name: Run the engine's backend tests
+        run: >-
+          python -m pytest -n 2 -m "not slow and not probe"
+          tests/relation_engine
+          tests/dsl/test_string_graph_rankings.py
+          tests/dsl/test_text_relation_members.py
+          tests/dsl/test_relation_tables.py
+        env:
+          QUIVERS_SKIP_DOCKER: "1"
+
   # The probe gates drive eleven real PPLs in containers.
   probe:
     name: Probe (${{ matrix.job.name }})
