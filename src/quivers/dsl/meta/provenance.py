@@ -16,6 +16,9 @@ from collections.abc import Sequence
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
+from quivers.dsl.ast_nodes import Statement
+from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.qiec.content_hash import tagged_digest
 
 
@@ -120,4 +123,29 @@ def canonical_syntax(node: SyntaxValue) -> str:
     return repr(node)
 
 
-__all__ = ["MetaProvenance", "SyntaxValue", "canonical_syntax", "provenance_digest"]
+class GeneratedDeclaration(ValueModel):
+    """One declaration the meta phase generated and spliced.
+
+    Parameters
+    ----------
+    name
+        The declaration's name.
+    statement
+        The declaration, as source syntax, or a generated property, which
+        the run-time module keeps among its tests.
+    provenance
+        Where it came from and the digest of everything it depends on.
+    """
+
+    name: str
+    statement: Statement | TestDecl = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    provenance: MetaProvenance
+
+
+__all__ = [
+    "GeneratedDeclaration",
+    "MetaProvenance",
+    "SyntaxValue",
+    "canonical_syntax",
+    "provenance_digest",
+]

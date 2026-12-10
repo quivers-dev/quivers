@@ -32,52 +32,54 @@ Public surface (the kernels and driver are also re-exported from
   budgets and an `MCMCCallback` progress hook.
 """
 
-from __future__ import annotations
+from typing import TYPE_CHECKING
 
-from quivers.inference.mcmc.adapt import (
-    AdaptationMode,
-    AdaptationSchedule,
-    AdaptationWindow,
-    DualAveraging,
-    WelfordCovariance,
-    find_reasonable_step_size,
-)
-from quivers.inference.mcmc.compose import CycleKernel, MixtureKernel
-from quivers.inference.mcmc.checkpoint import (
-    CHECKPOINT_FILENAME,
-    CHECKPOINT_FORMAT_VERSION,
-    MCMCCheckpoint,
-)
-from quivers.inference.mcmc.driver import (
-    MCMC,
-    InitStrategy,
-    MCMCCallback,
-    MCMCPhase,
-    MCMCResult,
-    StopReason,
-)
-from quivers.inference.mcmc.gibbs import GibbsKernel, GibbsUpdate
-from quivers.inference.mcmc.hmc import HMCKernel, MassMatrixKind, NUTSKernel
-from quivers.inference.mcmc.kernel import (
-    KernelState,
-    MCMCKernel,
-    PotentialFn,
-    StateValue,
-)
-from quivers.inference.mcmc.metropolis import (
-    IndependenceProposal,
-    MetropolisKernel,
-    Proposal,
-    RandomWalkProposal,
-)
+from quivers._lazy import lazy_package
 
-from quivers.inference.mcmc.parallel import (
-    ChainStates,
-    ChainWorker,
-    assemble_chains,
-    parallel_chains,
-    run_chains,
-)
+if TYPE_CHECKING:
+    from quivers.inference.mcmc.adapt import (
+        AdaptationMode,
+        AdaptationSchedule,
+        AdaptationWindow,
+        DualAveraging,
+        WelfordCovariance,
+        find_reasonable_step_size,
+    )
+    from quivers.inference.mcmc.compose import CycleKernel, MixtureKernel
+    from quivers.inference.mcmc.checkpoint import (
+        CHECKPOINT_FILENAME,
+        CHECKPOINT_FORMAT_VERSION,
+        MCMCCheckpoint,
+    )
+    from quivers.inference.mcmc.driver import (
+        MCMC,
+        InitStrategy,
+        MCMCCallback,
+        MCMCPhase,
+        MCMCResult,
+        StopReason,
+    )
+    from quivers.inference.mcmc.gibbs import GibbsKernel, GibbsUpdate
+    from quivers.inference.mcmc.hmc import HMCKernel, MassMatrixKind, NUTSKernel
+    from quivers.inference.mcmc.kernel import (
+        KernelState,
+        MCMCKernel,
+        PotentialFn,
+        StateValue,
+    )
+    from quivers.inference.mcmc.metropolis import (
+        IndependenceProposal,
+        MetropolisKernel,
+        Proposal,
+        RandomWalkProposal,
+    )
+    from quivers.inference.mcmc.parallel import (
+        ChainStates,
+        ChainWorker,
+        assemble_chains,
+        parallel_chains,
+        run_chains,
+    )
 
 __all__ = [
     "ChainStates",
@@ -116,3 +118,5 @@ __all__ = [
     "MCMCCallback",
     "StateValue",
 ]
+
+__getattr__, __dir__ = lazy_package(__name__)

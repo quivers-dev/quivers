@@ -18,6 +18,7 @@ from quivers.inference.guides import Guide
 from quivers.inference.mcmc.driver import MCMCResult
 from quivers.inference.prior import PriorDraws
 from quivers.inference.trace import Trace, trace
+from quivers.effects.observation_scoring import observation_scoring
 
 
 def _require_replayed_sites(
@@ -95,7 +96,6 @@ def posterior_expectations(
         moments are invalid. No response-replication average is substituted
         for a native analytic expectation.
     """
-    from quivers.effects.observation_scoring import observation_scoring
     from quivers.inference._likelihood import observation_sites
     from quivers.inference._posterior import (
         constrained_draws,

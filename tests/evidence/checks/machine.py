@@ -8,7 +8,8 @@ from functools import lru_cache, partial
 
 import torch
 
-from quivers.dsl import interpret_source, loads, lower_qvr_to_qiec
+from quivers.dsl import loads, lower_qvr_to_qiec
+from quivers.dsl.modules import interpret_source
 from quivers.dsl.compiler.deductions import BASE_WEIGHT_KEY
 from quivers.qiec.contracts import (
     ContractField,

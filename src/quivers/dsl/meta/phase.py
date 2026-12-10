@@ -89,6 +89,7 @@ from quivers.dsl.meta.library import (
     meta_library,
 )
 from quivers.dsl.meta.provenance import (
+    GeneratedDeclaration,
     MetaProvenance,
     canonical_syntax,
     provenance_digest,
@@ -101,7 +102,8 @@ from quivers.dsl.meta.reflect import (
 )
 from quivers.dsl.meta.universe import MetaUniverse, MetaValueError
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
-from quivers.dsl.lexical import LexicalError, expand_lexical
+import quivers.dsl.lexical.expand as lexical_expansion
+from quivers.dsl.lexical.errors import LexicalError
 from quivers.dsl.notation.elaborate import expand_notation
 from quivers.dsl.notation.rendering import SHOW_MEMBER, shown_value
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -132,25 +134,6 @@ PRIMITIVE_TYPE_NAMES = frozenset({"Unit", "Bool", "Int", "Real", "String", "LogW
 
 _DECLARATION_RESULT = "SynDecl"
 _SEQUENCE = "Seq"
-
-
-class GeneratedDeclaration(ValueModel):
-    """One declaration the meta phase generated and spliced.
-
-    Parameters
-    ----------
-    name
-        The declaration's name.
-    statement
-        The declaration, as source syntax, or a generated property, which
-        the run-time module keeps among its tests.
-    provenance
-        Where it came from and the digest of everything it depends on.
-    """
-
-    name: str
-    statement: Statement | TestDecl = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    provenance: MetaProvenance
 
 
 class StaticAssertion(dx.Model):
@@ -353,7 +336,7 @@ def expand_meta(module: Module, *, module_name: str, file_path: str) -> MetaExpa
             column=error.col,
         ) from error
     try:
-        module = expand_lexical(
+        module = lexical_expansion.expand_lexical(
             module, module_name=module_name, file_path=file_path
         ).module
     except LexicalError as error:
@@ -3008,7 +2991,6 @@ def _explain(checked: QiecModule, universe: MetaUniverse, wrapper: str) -> str:
 __all__ = [
     "LIBRARY_NAMESPACE",
     "META_FUEL",
-    "GeneratedDeclaration",
     "LibraryStore",
     "MetaExpansion",
     "StaticAssertion",

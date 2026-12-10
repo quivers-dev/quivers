@@ -144,7 +144,7 @@ from quivers.qiec.names import split_module
 from quivers.transpile._api import UnsupportedConstruct
 
 if TYPE_CHECKING:
-    from quivers.dsl.meta.phase import GeneratedDeclaration
+    from quivers.dsl.meta.provenance import GeneratedDeclaration
 
 Severity = Literal["error", "warning", "info", "ok"]
 

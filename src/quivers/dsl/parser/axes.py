@@ -1,7 +1,8 @@
 """Tree walkers for tensor axes, tabulations, and reductions over finite types.
 
-Importing the module registers its walkers with the type and expression
-walkers of `quivers.dsl.parser.qiec` and `quivers.dsl.parser.expressions`.
+`quivers.dsl.parser.core` installs these walkers in the type and expression
+walker tables of `quivers.dsl.parser.qiec` and
+`quivers.dsl.parser.expressions`.
 """
 
 from __future__ import annotations
@@ -17,8 +18,8 @@ from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.qiec import QiecTypeExpr
 from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser._registry import ParseError, _Tree
-from quivers.dsl.parser.expressions import _QIEC_VALUE_WALKERS, _walk_let_arith
-from quivers.dsl.parser.qiec import _QIEC_TYPE_WALKERS, _walk_index, _walk_type
+from quivers.dsl.parser.expressions import _walk_let_arith
+from quivers.dsl.parser.qiec import _walk_index, _walk_type
 
 
 def walk_fin_type(t: _Tree, vid: str) -> QiecTypeExpr:
@@ -157,12 +158,6 @@ def walk_reduction(t: _Tree, vid: str) -> LetExprNode:
         line=line,
         col=col,
     )
-
-
-_QIEC_TYPE_WALKERS["qiec_fin_type"] = walk_fin_type
-_QIEC_TYPE_WALKERS["qiec_tensor_type"] = walk_tensor_type
-_QIEC_VALUE_WALKERS["let_tabulation"] = walk_tabulation
-_QIEC_VALUE_WALKERS["let_reduction"] = walk_reduction
 
 
 __all__ = [

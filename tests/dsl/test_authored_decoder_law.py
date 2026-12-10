@@ -17,7 +17,7 @@ from quivers.qiec.execution import ExecutionFailure, run_named
 from quivers.qiec.module import QiecModule
 from quivers.qiec.program_runtime import run_program, sample_program
 from quivers.qiec.serialization import dumps, loads
-from quivers.qiec.structural_runtime import (
+from quivers.structural.runtime import (
     prepared_support,
     structural_runtime_configuration,
 )

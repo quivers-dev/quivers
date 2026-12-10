@@ -31,126 +31,127 @@ lifts : Bayesian lifts of non-Bayesian models.
 pathfinder : Single- and multi-path Pathfinder variational inference.
 """
 
-from __future__ import annotations
+from typing import TYPE_CHECKING
 
-from quivers.inference.trace import Trace, SampleSite, trace
-from quivers.inference.prior import PriorDraws, PriorMode, prior_draws
-from quivers.inference.conditioning import Conditioned, condition
-from quivers.inference.registry import LatentRegistry, LatentSite, RunCoordinates
-from quivers.inference.guides import (
-    AutoDelta,
-    AutoDeltaGuide,
-    AmortizedGuide,
-    AutoGuideList,
-    AutoIAFGuide,
-    AutoIAFNormal,
-    AutoLaplace,
-    AutoLaplaceApproximation,
-    AutoLowRankMVN,
-    AutoLowRankMultivariateNormalGuide,
-    AutoMixtureGuide,
-    AutoMultivariateNormal,
-    AutoMultivariateNormalGuide,
-    AutoNeuralSplineGuide,
-    AutoNormal,
-    AutoNormalGuide,
-    AutoNormalizingFlow,
-    AutoStructured,
-    Guide,
-    GuideDraw,
-)
-from quivers.inference.estimators import (
-    DoublyReparameterized,
-    GradientEstimator,
-    ParticleLogDensities,
-    Reparameterized,
-    ScoreFunction,
-    StickingTheLanding,
-    leave_one_out_log_scale,
-    power_mean_bound,
-)
-from quivers.inference.objectives import (
-    ELBO,
-    RWS,
-    ChiVI,
-    DReGsBound,
-    IWAEBound,
-    Objective,
-    RenyiBound,
-    VRIWAEBound,
-)
-from quivers.inference.mcmc import (
-    AdaptationSchedule,
-    CycleKernel,
-    GibbsKernel,
-    HMCKernel,
-    IndependenceProposal,
-    MetropolisKernel,
-    MixtureKernel,
-    Proposal,
-    RandomWalkProposal,
-    MCMC,
-    MCMCCheckpoint,
-    MCMCKernel,
-    MCMCResult,
-    NUTSKernel,
-)
-from quivers.inference.svi import SVI
-from quivers.inference.smc import (
-    SMC,
-    ResamplingScheme,
-    SMCResult,
-    TemperedPotential,
-    resample,
-)
-from quivers.inference.sequence_particles import (
-    SequenceParticleResult,
-    sequence_particle_filter,
-)
-from quivers.inference.predictive import Predictive, posterior_expectations
-from quivers.inference.units import UnitLogLikelihood
-from quivers.inference.dais import AutoDAIS
-from quivers.inference.warmup import WarmupThenHMC
-from quivers.inference.transforms import (
-    MADE,
-    AffineCouplingTransform,
-    BatchNormTransform,
-    InverseAutoregressiveTransform,
-    LULinearTransform,
-    MaskedAutoregressiveTransform,
-    NeuralSplineCouplingTransform,
-    TransformModule,
-    alternating_mask,
-    half_mask,
-    make_coupling_mlp,
-)
-from quivers.inference.lifts import (
-    bayesian_lift_parameters,
-    lift_to_bayesian_program,
-    lift_from_log_prob,
-    monte_carlo_log_joint,
-)
+from quivers._lazy import lazy_package
 
-# Pathfinder variational inference.
-from quivers.inference.pathfinder import (
-    DiagonalRecovery,
-    LBFGSSettings,
-    NormalApproximation,
-    OptimizationPath,
-    Pathfinder,
-    PathfinderDraws,
-    PathfinderTarget,
-    SinglePath,
-    bfgs_approximation,
-    compact_factors,
-    draw_provenance,
-    lbfgs_path,
-    normal_approximation,
-    psis_log_weights,
-    recover_diagonal,
-    single_path,
-    stream,
-)
+if TYPE_CHECKING:
+    from quivers.inference.trace import Trace, SampleSite, trace
+    from quivers.inference.prior import PriorDraws, PriorMode, prior_draws
+    from quivers.inference.conditioning import Conditioned, condition
+    from quivers.inference.registry import LatentRegistry, LatentSite, RunCoordinates
+    from quivers.inference.guides import (
+        AutoDelta,
+        AutoDeltaGuide,
+        AmortizedGuide,
+        AutoGuideList,
+        AutoIAFGuide,
+        AutoIAFNormal,
+        AutoLaplace,
+        AutoLaplaceApproximation,
+        AutoLowRankMVN,
+        AutoLowRankMultivariateNormalGuide,
+        AutoMixtureGuide,
+        AutoMultivariateNormal,
+        AutoMultivariateNormalGuide,
+        AutoNeuralSplineGuide,
+        AutoNormal,
+        AutoNormalGuide,
+        AutoNormalizingFlow,
+        AutoStructured,
+        Guide,
+        GuideDraw,
+    )
+    from quivers.inference.estimators import (
+        DoublyReparameterized,
+        GradientEstimator,
+        ParticleLogDensities,
+        Reparameterized,
+        ScoreFunction,
+        StickingTheLanding,
+        leave_one_out_log_scale,
+        power_mean_bound,
+    )
+    from quivers.inference.objectives import (
+        ELBO,
+        RWS,
+        ChiVI,
+        DReGsBound,
+        IWAEBound,
+        Objective,
+        RenyiBound,
+        VRIWAEBound,
+    )
+    from quivers.inference.mcmc import (
+        AdaptationSchedule,
+        CycleKernel,
+        GibbsKernel,
+        HMCKernel,
+        IndependenceProposal,
+        MetropolisKernel,
+        MixtureKernel,
+        Proposal,
+        RandomWalkProposal,
+        MCMC,
+        MCMCCheckpoint,
+        MCMCKernel,
+        MCMCResult,
+        NUTSKernel,
+    )
+    from quivers.inference.svi import SVI
+    from quivers.inference.smc import (
+        SMC,
+        ResamplingScheme,
+        SMCResult,
+        TemperedPotential,
+        resample,
+    )
+    from quivers.inference.sequence_particles import (
+        SequenceParticleResult,
+        sequence_particle_filter,
+    )
+    from quivers.inference.predictive import Predictive, posterior_expectations
+    from quivers.inference.units import UnitLogLikelihood
+    from quivers.inference.dais import AutoDAIS
+    from quivers.inference.warmup import WarmupThenHMC
+    from quivers.inference.transforms import (
+        MADE,
+        AffineCouplingTransform,
+        BatchNormTransform,
+        InverseAutoregressiveTransform,
+        LULinearTransform,
+        MaskedAutoregressiveTransform,
+        NeuralSplineCouplingTransform,
+        TransformModule,
+        alternating_mask,
+        half_mask,
+        make_coupling_mlp,
+    )
+    from quivers.inference.lifts import (
+        bayesian_lift_parameters,
+        lift_to_bayesian_program,
+        lift_from_log_prob,
+        monte_carlo_log_joint,
+    )
+    from quivers.inference.pathfinder import (
+        DiagonalRecovery,
+        LBFGSSettings,
+        NormalApproximation,
+        OptimizationPath,
+        Pathfinder,
+        PathfinderDraws,
+        PathfinderTarget,
+        SinglePath,
+        bfgs_approximation,
+        compact_factors,
+        draw_provenance,
+        lbfgs_path,
+        normal_approximation,
+        psis_log_weights,
+        recover_diagonal,
+        single_path,
+        stream,
+    )
 
 __all__ = [
     "DiagonalRecovery",
@@ -260,3 +261,5 @@ __all__ = [
     "alternating_mask",
     "half_mask",
 ]
+
+__getattr__, __dir__ = lazy_package(__name__)

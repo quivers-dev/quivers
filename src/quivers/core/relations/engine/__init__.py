@@ -23,50 +23,59 @@ engine's switches are set for a block of code with
 [`engine_options`][quivers.core.relations.engine.engine_options].
 """
 
-from quivers.core.relations.engine.arcweight_backend import ArcWeightBackend
-from quivers.core.relations.engine.backend import (
-    CompiledPlan,
-    CompiledPlanEvaluator,
-    CompileOptions,
-    Leaf,
-    Limits,
-    Observation,
-    Operation,
-    PlanTotals,
-    Recipe,
-    StructuralBackend,
-    StructuralPlan,
-    Word,
-)
-from quivers.core.relations.engine.batch import BatchItem, ObservedKernel, batch_totals
-from quivers.core.relations.engine.constants import optimize_constant_leaf
-from quivers.core.relations.engine.evaluate import (
-    LOG,
-    REAL,
-    ClosureOptions,
-    PlanEvaluator,
-    Semiring,
-)
-from quivers.core.relations.engine.interchange import (
-    ABSENT_LABEL,
-    EPSILON_LABEL,
-    SCHEMA_VERSION,
-    LeafTables,
-    MachineArrays,
-    decode_weights,
-    encode_weights,
-    from_array_label,
-    leaf_arrays,
-    to_array_label,
-)
-from quivers.core.relations.engine.options import (
-    EngineOptions,
-    current_options,
-    engine_options,
-    recipe_backend,
-)
-from quivers.core.relations.engine.queries import ObservationQuery, RecipeQuery
-from quivers.core.relations.engine.reference import NumpyBackend
+from typing import TYPE_CHECKING
+
+from quivers._lazy import lazy_package
+
+if TYPE_CHECKING:
+    from quivers.core.relations.engine.arcweight_backend import ArcWeightBackend
+    from quivers.core.relations.engine.backend import (
+        CompiledPlan,
+        CompiledPlanEvaluator,
+        CompileOptions,
+        Leaf,
+        Limits,
+        Observation,
+        Operation,
+        PlanTotals,
+        Recipe,
+        StructuralBackend,
+        StructuralPlan,
+        Word,
+    )
+    from quivers.core.relations.engine.batch import (
+        BatchItem,
+        ObservedKernel,
+        batch_totals,
+    )
+    from quivers.core.relations.engine.constants import optimize_constant_leaf
+    from quivers.core.relations.engine.evaluate import (
+        LOG,
+        REAL,
+        ClosureOptions,
+        PlanEvaluator,
+        Semiring,
+    )
+    from quivers.core.relations.engine.interchange import (
+        ABSENT_LABEL,
+        EPSILON_LABEL,
+        SCHEMA_VERSION,
+        LeafTables,
+        MachineArrays,
+        decode_weights,
+        encode_weights,
+        from_array_label,
+        leaf_arrays,
+        to_array_label,
+    )
+    from quivers.core.relations.engine.options import (
+        EngineOptions,
+        current_options,
+        engine_options,
+        recipe_backend,
+    )
+    from quivers.core.relations.engine.queries import ObservationQuery, RecipeQuery
+    from quivers.core.relations.engine.reference import NumpyBackend
 
 __all__ = [
     "ABSENT_LABEL",
@@ -109,3 +118,5 @@ __all__ = [
     "recipe_backend",
     "to_array_label",
 ]
+
+__getattr__, __dir__ = lazy_package(__name__)

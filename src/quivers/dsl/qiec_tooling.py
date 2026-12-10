@@ -72,7 +72,7 @@ from quivers.dsl.compiler import Compiler, CompileError
 from quivers.dsl._data_inference import has_inferred_objects
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.emit import module_to_source, static_argument_to_source
-from quivers.dsl.meta.phase import GeneratedDeclaration
+from quivers.dsl.meta.provenance import GeneratedDeclaration
 from quivers.dsl.meta.provenance import MetaProvenance
 from quivers.dsl.qiec_lowering import (
     QIEC_STATEMENT_TYPES,
