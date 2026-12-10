@@ -62,6 +62,7 @@ from quivers.dsl.modules import (
     load_file_graph,
     module_display,
 )
+from quivers.dsl.modules.sites import site_ties
 from quivers.dsl.parser import parse
 from quivers.experiments._lockfile import (
     RelationTable,
@@ -1040,7 +1041,7 @@ def _checked_module(
         write_checked(
             current[0],
             key,
-            CheckedTarget(module=module, root=module_name, ties=None),  # type: ignore[arg-type]
+            CheckedTarget(module=module, root=module_name, ties=site_ties(flat.module)),
             checked_files(flat, path),
             path,
         )
