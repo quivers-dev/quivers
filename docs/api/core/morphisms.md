@@ -1798,6 +1798,7 @@ for high-degree graphs.
         - FailureArc
         - FiniteRelationRestriction
         - FiniteStringBeliefPlan
+        - FiniteStringBeliefSchedule
         - FiniteStringScore
         - MarginalOutputChoice
         - NgramFamily
@@ -1844,6 +1845,7 @@ for high-degree graphs.
         - concatenate
         - condition
         - dual_alignment_map
+        - log_factor_table
         - paired_dual_alignment_map
         - dual_string_map
         - intersect

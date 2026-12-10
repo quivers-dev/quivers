@@ -60,6 +60,7 @@ __all__ = [
     "FailureArc",
     "FiniteRelationRestriction",
     "FiniteStringBeliefPlan",
+    "FiniteStringBeliefSchedule",
     "FiniteStringScore",
     "Label",
     "MarginalOutputChoice",
@@ -117,6 +118,7 @@ __all__ = [
     "concatenate",
     "condition",
     "dual_alignment_map",
+    "log_factor_table",
     "paired_dual_alignment_map",
     "dual_string_map",
     "intersect",
@@ -852,10 +854,12 @@ from quivers.core.relations.projection import (  # noqa: E402
 )
 from quivers.core.relations.beliefs import (  # noqa: E402
     FiniteStringBeliefPlan,
+    FiniteStringBeliefSchedule,
     PrunedStringBeliefResult,
     StringBeliefResult,
     StringEPResult,
     StringSiteProjection,
+    log_factor_table,
 )
 from quivers.core.relations.contextual_edit import (  # noqa: E402
     ContextualEditChannel,
