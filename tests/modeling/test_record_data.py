@@ -58,6 +58,31 @@ def test_a_fit_traverses_a_tensor_of_records_with_a_define() -> None:
     )
 
 
+def test_a_fit_indexes_a_two_dimensional_tensor_of_records() -> None:
+    """A fit picks one replicate's row of records by index and traverses it."""
+    source = SOURCE.replace(
+        "program fit(recs : Rec[Fin Row]) : Row -> Out",
+        "program fit(draws : Rec[Fin 3, Fin Row], replicate : Int) : Row -> Out",
+    ).replace(
+        "    let ss <- traverse(recs, r -> scored(r, mu))",
+        "    let recs = draws[replicate]\n    let ss <- traverse(recs, r -> scored(r, mu))",
+    )
+    rows = [
+        [{"x": r["x"] + shift, "w": r["w"]} for r in RECS] for shift in (0.0, 1.0, 2.0)
+    ]
+    bound = Model(source).bind({"draws": rows, "replicate": 1})
+    assert isinstance(bound.program, MonadicProgram)
+    mu = torch.tensor([0.25], requires_grad=True)
+    actual = bound.trace({"mu": mu}).log_joint
+    assert actual is not None
+    expected = _joint(mu, rows[1])
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual.sum(), mu)[0],
+        torch.autograd.grad(expected.sum(), mu)[0],
+    )
+
+
 def test_nested_and_one_field_records_read_in_label_order() -> None:
     # the fields are declared out of label order, and `at` is a record of
     # one field, held as that field
