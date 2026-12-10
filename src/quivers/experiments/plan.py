@@ -310,6 +310,8 @@ class ExperimentPlan(ValueModel):
         The file declaring it.
     line : int
         Its line.
+    program_line : int
+        The line of its ``program`` clause.
     root : str
         The module declaring it.
     entry : str
@@ -371,6 +373,7 @@ class ExperimentPlan(ValueModel):
     name: str
     file: str
     line: int
+    program_line: int
     root: str
     entry: str
     program: str
@@ -2184,6 +2187,7 @@ def _plan(
         name=experiment.name,
         file=file,
         line=experiment.line,
+        program_line=experiment.program_line,
         root=module_display(flat.root),
         entry=entry_name,
         program=experiment.program,

@@ -126,7 +126,7 @@ class _ExpressionsMixin:
             self, "_program_templates", {}
         )
 
-    def bind_data(self, data: dict) -> None:
+    def bind_data(self, data: dict, *, entry: str | None = None) -> None:
         """Bind a runtime data dictionary for ``from_data("KEY")``
         initializers.
 
@@ -135,8 +135,19 @@ class _ExpressionsMixin:
         ``from_data("KEY")`` expression that references it. The
         bindings are consulted at compile time; supply them BEFORE
         calling `compile`.
+
+        Parameters
+        ----------
+        data : dict
+            The data by name.
+        entry : str or None
+            The program the data are bound to. Its parameters alone take
+            the data, and the open objects it reaches are the ones the
+            data size; None binds every program's parameters and sizes
+            every open object.
         """
         self._data_bindings = dict(data)
+        self._data_entry = entry
 
     def _require_algebra(self, op_name: str, line: int, col: int) -> None:
         """Raise ``CompileError`` if the module's composition rule

@@ -38,6 +38,14 @@ to determine its cardinality; the number of observations in `y` and the length
 of `x` must agree. `Out` and the prior specify the model independently of that
 cardinality.
 
+Binding sizes exactly the open objects the bound program reaches, through its
+own parameters and body, whether its module declares them or a module it
+imports does. A datum sizes objects only through a parameter of the bound
+program, so a datum that shares a name with another program's parameter does
+not size that program's objects, and an open object of an imported module the
+program never uses is not asked for. An open object the program reaches that
+no datum sizes is refused by name.
+
 The parameter annotation on `y` gives its type, while `observe y` gives its role. An
 observation is thus identified by the program itself. No Python list of observed
 names is required.

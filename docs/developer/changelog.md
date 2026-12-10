@@ -18,6 +18,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - **Each package imports alone.** A package binds the names it re-exports when they are first used, so `import quivers` loads no subpackage, and importing one module of a package loads that module and what it imports rather than the whole package. `quivers.continuous`, `quivers.effects`, `quivers.inference`, `quivers.dsl`, and `quivers.modeling` each import in a fresh interpreter, and no import cycle runs between two of them. Importing a module no longer depends on which module was imported first, and a program built in Python runs on the reference machine without importing `quivers.effects` first.
 - **Breaking: the structural runtime is in `quivers.structural`.** The module `quivers.qiec.structural_runtime` is `quivers.structural.runtime`, and `FiniteDecoderSupport`, `PreparedDecoderSupport`, `StructuralRuntimeProvider`, `run_structural`, `structural_handler_definition`, `structural_runtime_configuration`, `structural_runtime_provider`, `host_arguments`, `host_result`, `module_families`, and `prepared_support` are imported from `quivers.structural` instead of `quivers.qiec`.
 
+### Fixed
+
+- **A fit sizes the open objects its program reaches.** Data bound to a program size exactly the `FinSet _` objects its checked entry reaches, in its own module or an imported one, and a datum sizes objects only through a parameter of that program, so a datum that shares a name with another module's parameter does not size that module's objects, and an open object of an imported module the program never uses is not asked for. An open object the program reaches that no datum sizes is refused at the experiment's `program` clause by name, and `Compiler.bind_data` takes the bound `entry`.
+
 ## [0.85.0] - 2026-12-10
 
 ### Added
