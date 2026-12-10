@@ -8,6 +8,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 - **Relation engine in Python.** `quivers.core.relations.engine` exports the structural backends (`NumpyBackend`, `ArcWeightBackend`), the interchange schema with its label and weight conversions, compiled observation and recipe queries, the batched entry point `batch_totals`, and the engine switches (`EngineOptions`, `engine_options`), documented on the relation engine reference page.
 
+### Changed
+
+- **Plated matrix draws.** A plate of a matrix family's draws ([`PlateDraw`][quivers.continuous.plate.PlateDraw] over a Wishart, an inverse Wishart, an LKJ Cholesky factor, or another matrix-valued family) holds each row as a matrix: four `3 x 3` Cholesky factors are a `(4, 3, 3)` tensor, as the checked program types the site, and a body indexes it as `sigma[i, j, k]`. A flat `(4, 9)` value is scored the same way.
+
 ## [0.79.3] - 2026-12-09
 
 ### Fixed
