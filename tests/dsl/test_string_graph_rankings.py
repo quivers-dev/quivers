@@ -24,12 +24,16 @@ from quivers.dsl._string_graph_specs import authored_string_graph_specs
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import ExecutionFailure, QiecModule, dumps
 from quivers.qiec import loads as wire_loads
+from quivers.qiec._string_graph_queries import _GraphQuery
 from quivers.qiec.contracts import ParameterId
 from quivers.qiec.entries import HostValue, invoke_entry
 from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord
+from quivers.qiec.foreign import StringGraphQuery
 from quivers.qiec.relations import RationalRelationSpec
+from quivers.core.relations import RelationLimitError
 from quivers.core.relations.beliefs import PrunedStringBeliefResult
 from quivers.core.relations.engine.arcweight_backend import arcweight_module
+from quivers.core.relations.switches import engine_options
 from quivers.qiec.string_solvers import PrunedStringBPConfig
 from quivers.transpile.qiec_ir import outcome_capability_diagnostics
 
@@ -364,6 +368,78 @@ def test_a_ranking_through_a_cycle_sums_each_word_over_its_paths():
     )
     # "aab" has two paths, one deleting each "a"; its score is their sum
     assert _embeddings("aab", "ab") == 2
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "numpy",
+        pytest.param(
+            "arcweight",
+            marks=pytest.mark.skipif(
+                arcweight_module() is None,
+                reason="the optional arcweight package is not installed",
+            ),
+        ),
+    ],
+)
+def test_observed_recipe_ranking_preserves_repeated_paths(monkeypatch, backend):
+    adapter = next(
+        handler.foreign
+        for handler in _module().handlers
+        if isinstance(handler.foreign, StringGraphQuery)
+        and handler.foreign.operation == "rank"
+        and handler.foreign.variables == ("message", "heard")
+    )
+    graph = _GraphQuery(adapter, f"observed ranking test ({backend})")
+    (query,) = graph.components
+    values = {
+        "one": 1.0,
+        "pa": 0.25,
+        "pb": 0.125,
+        "stop": 0.5,
+        "same": 0.5,
+        "diff": 0.125,
+    }
+    reading = (
+        *(
+            graph.word(variable, (None, (0, 1))[variable])
+            for variable in graph.tapes[0]
+        ),
+        RuntimeRecord(
+            labels=query.public_fields,
+            values=tuple(_real(values[field]) for field in query.public_fields),
+        ),
+        tuple(torch.tensor(limit) for limit in (8, 64, 1000)),
+    )
+    # This takes all paths through one deletion, including the two ways
+    # to delete an "a" from "aab" or a "b" from "abb".
+    count = 7
+    with engine_options(enabled=False):
+        legacy = query.ranked_paths(reading, count)
+    assert len(legacy) == count
+    assert len({words for words, _ in legacy}) == 5
+
+    attempts = 0
+
+    def over_budget(states, work):
+        nonlocal attempts
+        attempts += 1
+        raise ValueError("unobserved construction failed") from RelationLimitError(
+            "composition exceeds max_states"
+        )
+
+    monkeypatch.setattr(query, "machine", over_budget)
+    with engine_options(backend=backend):
+        recovered = query.ranked_paths(reading, count)
+        assert query.ranked_paths(reading, 1)[0] == recovered[0]
+    assert attempts == 1
+    assert [float(weight) for _, weight in recovered] == pytest.approx(
+        [float(weight) for _, weight in legacy], abs=1e-13, rel=0
+    )
+    assert sorted(
+        (words, round(float(weight), 12)) for words, weight in recovered
+    ) == sorted((words, round(float(weight), 12)) for words, weight in legacy)
 
 
 def _arcweight_dropped(aw, heard: str, same: float, diff: float):

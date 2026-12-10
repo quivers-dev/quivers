@@ -859,6 +859,33 @@ forms `union(left, right)`, `concatenate(left, right)`, and
 two tape positions and retains their word once. Omitting
 `keep_shared` sums over the synchronized word.
 
+`support(source)` takes a one-tape Markov or LogProb relation and
+keeps its tape's type and orientation. The result has one accepting
+path with weight one for each word with a positive-weight path
+through `source`. For LogProb, the accepting log weight is zero.
+Parallel paths, distinct analyses of the same word, and epsilon
+cycles produce one membership result per word. A path contributes
+to membership only when its initial, arc, and final weights are all
+nonzero.
+
+For instance, if `prefer` accepts transcriptions and `read` maps
+those transcriptions to messages, the following recipe keeps the
+weights of `perceive` for the messages in that image.
+
+```qvr
+relation expressible = support(join(prefer, read, 0, 0))
+relation restricted = join(perceive, expressible, 1, 0, keep_shared=true)
+```
+
+The weights record retains the fields from `source`, and each
+query uses the supplied values to decide membership. Changing a
+positive value to zero can remove a word. Uses of a field inside
+`support` contribute zero to path counts and derivatives. Uses of
+the same field outside `support` retain their ordinary meaning.
+Computing the deterministic acceptor can increase the number of
+states. The query's `states` and `work` limits apply to that
+construction.
+
 A relation operand can name a primitive declaration or the result of
 another sparse operation, including one declared later. In the example,
 `response` composes the trimmed relation `filtered` with `channel`.

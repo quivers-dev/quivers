@@ -8,6 +8,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Added
 
+- **Positive relation support.** `support(R)` on a one-tape Markov or LogProb relation gives weight one to each word spelled by a nonzero accepting path. Zero-weight paths do not contribute, and several positive paths contribute one accepted word. Construction uses the query’s state and work limits.
 - **Relation weight instances.** `instantiate(R, "scope")` prefixes each live weight field of a primitive or derived relation so several instances can use independent values in one recipe. Indexed weights keep their axes, constants keep their values, and a repeated namespace and field share one parameter.
 - **Abstract alphabet and relation signatures.** A study signature can specify an enumerated alphabet with `alphabet A` and a relation by its algebra, ordered tapes, and live weights record. A generic body checks queries, recipes, and arc schemata with those interfaces. Its relations specialize to the matching module's symbols and arcs. `alphabet A [decoding=unique]` checks that a raw spelling has at most one decoding and permits raw-text tape queries. A schema's weights keep their axes when a guard leaves no arcs.
 - **Literate modules in packages.** A `.qvr.md` file in a package namespace is discovered and pinned like a `.qvr` module. `qvr test --root DIR` resolves imports below the declared roots, including in mutation tests.

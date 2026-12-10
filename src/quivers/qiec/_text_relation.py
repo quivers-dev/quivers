@@ -4,10 +4,10 @@ Every primitive or derived relation whose tapes have enumerated symbol
 alphabets generates checked queries over observations, a weights record,
 and limits, whose contract `quivers.qiec._text_relation_contract` gives.
 Each query is one foreign `Compute` request served here. The
-authored recipe is bound once per state and work limit to placeholder
-weights, and every call evaluates the recipe's slot weights at the live
-record values with `torch.func.functional_call`, so derivatives reach the
-record fields through any construction of the recipe.
+authored recipe is bound to placeholder weights at each pair of state and
+work limits. Recipes with support also bind at each pattern of zero
+weights. Every call evaluates the recipe's slot weights at the live
+record values with `torch.func.functional_call`.
 """
 
 from __future__ import annotations
@@ -755,10 +755,17 @@ class _Machine:
         The construction limits.
     name : str
         The relation named in diagnostics.
+    support_dead : frozenset of ParameterId or None
+        Zero-weight fields for a support-bearing recipe.
     """
 
     def __init__(
-        self, adapter: TextRelationQuery, states: int, work: int, name: str
+        self,
+        adapter: TextRelationQuery,
+        states: int,
+        work: int,
+        name: str,
+        support_dead: frozenset[ParameterId] | None = None,
     ) -> None:
         layout = relation_layout(adapter.relation)
         self.algebra: Semiring = layout.algebra
@@ -771,7 +778,7 @@ class _Machine:
         }
         with _limits(name):
             relation = as_cascade(adapter.relation).bind(
-                values, max_states=states, max_work=work
+                values, max_states=states, max_work=work, _support_dead=support_dead
             )
         self.topology: RelationTopology = relation.topology
         self.module = relation.module()
@@ -1054,6 +1061,8 @@ def _uses(total: torch.Tensor, theta: torch.Tensor, tracked: bool) -> torch.Tens
     """
     if not theta.numel():
         return theta.detach()
+    if not total.requires_grad:
+        return torch.zeros_like(theta.detach())
     (gradient,) = torch.autograd.grad(
         total, theta, create_graph=tracked, allow_unused=True
     )
@@ -1272,21 +1281,47 @@ class _Query:
         """
         return relation_layout(self.adapter.relation)
 
+    @cached_property
+    def _has_support(self) -> bool:
+        relation = self.adapter.relation
+        if isinstance(relation, RelationCascadeSpec):
+            return relation.has_support
+        return (
+            isinstance(relation, UnaryRelationTransformSpec)
+            and relation.operation == "support"
+        )
+
+    def _support_dead(
+        self, values: tuple[torch.Tensor, ...]
+    ) -> frozenset[ParameterId] | None:
+        if not self._has_support:
+            return None
+        zero = self.layout.algebra.zero
+        return frozenset(
+            owner
+            for owner, value in zip(self.adapter.owners, values, strict=True)
+            if bool(value.detach() == zero)
+        )
+
     @lru_cache(maxsize=8)  # noqa: B019
-    def machine(self, states: int, work: int) -> _Machine:
-        """Bind the recipe at one pair of construction limits.
+    def machine(
+        self, states: int, work: int, support_dead: frozenset[ParameterId] | None = None
+    ) -> _Machine:
+        """Bind the recipe at one pair of construction limits and zero pattern.
 
         Parameters
         ----------
         states, work : int
             The construction limits.
+        support_dead : frozenset of ParameterId or None
+            Zero-weight fields for a support-bearing recipe.
 
         Returns
         -------
         _Machine
             The bound recipe.
         """
-        return _Machine(self.adapter, states, work, self.name)
+        return _Machine(self.adapter, states, work, self.name, support_dead)
 
     def decode(self, tape: int, value: object) -> tuple[int, ...] | None:
         """Read one observation as symbol indices.
@@ -1659,8 +1694,8 @@ class _Query:
         """The derived relation as a recipe of primitive leaves, or None.
 
         None for a primitive relation (served by its own leaf and the
-        wavefront) and for a recipe with an auto-intersection, whose delay
-        certificate needs the materialized operand.
+        wavefront). A recipe with an auto-intersection or support uses a
+        materialized operand.
 
         Returns
         -------
@@ -1668,7 +1703,7 @@ class _Query:
             The recipe, or None.
         """
         relation = self.adapter.relation
-        if isinstance(relation, RationalRelationSpec):
+        if isinstance(relation, RationalRelationSpec) or self._has_support:
             return None
         leaves = recipe_leaves(relation, self.adapter.owners)
         if isinstance(leaves.recipe, Leaf) or not lazy_supported(leaves.recipe):
@@ -2158,7 +2193,7 @@ class _Query:
                 # the materialized cascade may fit where the lazy plan does
                 # not; the query is refused only when both exceed the limits
                 pass
-        machine = self.machine(states, work)
+        machine = self.machine(states, work, self._support_dead(values))
         if options.enabled:
             return self._engine(
                 machine, words, values, closure, options, result_type, generator
@@ -2235,6 +2270,67 @@ class _Query:
         weight, counts, symbols = self.walk_path(machine, walks, path, values)
         return self.path_record(weight, counts, symbols, result_type)
 
+    @lru_cache(maxsize=8)  # noqa: B019
+    def _ranking_machine(self, states: int, work: int) -> _Machine | None:
+        """Cache the unobserved machine or its construction budget refusal."""
+        try:
+            return self.machine(states, work)
+        except ValueError as error:
+            if not isinstance(error.__cause__, RelationLimitError):
+                raise
+            return None
+
+    def _rank_observed_recipe(
+        self,
+        words: tuple[tuple[int, ...] | None, ...],
+        values: tuple[torch.Tensor, ...],
+        count: int,
+        states: int,
+        work: int,
+        options: EngineOptions,
+    ) -> tuple[tuple[tuple[tuple[int, ...], ...], torch.Tensor], ...]:
+        """Rank paths of an observed recipe that exceeds its unobserved budget.
+
+        Constant optimization preserves the path sum but may merge paths.
+        Ranking uses the authored occurrences. It closes no cycles, so
+        only the state and work limits constrain plan construction.
+        """
+        with _limits(self.name):
+            evaluator = self.recipe_query(
+                words, states, work, None, options.with_(constants=False)
+            ).evaluator
+            if count == 0:
+                return ()
+            slots = (
+                torch.stack(values) if values else torch.zeros(0, dtype=torch.float64)
+            )
+            log_slots = (
+                slots if self.layout.algebra is LOG_PROB else _markov_log_weights(slots)
+            )
+            free = tuple(tape for tape, word in enumerate(words) if word is None)
+            ranking = PathRanking(
+                evaluator, log_slots.detach().tolist(), LOG_SEMIRING, free
+            )
+            result = []
+            for path in ranking.ranked(count):
+                used = torch.tensor(
+                    path_slots(evaluator, path),
+                    dtype=torch.long,
+                    device=log_slots.device,
+                )
+                weight = log_slots.index_select(0, used).sum()
+                if not bool(torch.isfinite(weight)):
+                    raise OverflowError(
+                        "positive path weight is outside the input precision"
+                    )
+                written = path_words(evaluator, path)
+                symbols = tuple(
+                    written[tape] if word is None else word
+                    for tape, word in enumerate(words)
+                )
+                result.append((symbols, weight))
+            return tuple(result)
+
     def ranked_paths(
         self, argument: tuple[object, ...], count: int
     ) -> tuple[tuple[tuple[tuple[int, ...], ...], torch.Tensor], ...]:
@@ -2274,7 +2370,20 @@ class _Query:
         values = self.fields(argument[arity])
         with _solve_settings(argument[arity + 1]):
             states, work, closure = self.limits(argument[arity + 1])
-            machine = self.machine(states, work)
+            options = current_options()
+            if (
+                options.enabled
+                and options.compile.lazy
+                and any(word is not None for word in words)
+                and self.recipe is not None
+            ):
+                machine = self._ranking_machine(states, work)
+                if machine is None:
+                    return self._rank_observed_recipe(
+                        words, values, count, states, work, options
+                    )
+            else:
+                machine = self.machine(states, work, self._support_dead(values))
             walks = machine.walks(words, closure)
             log_slots = machine.log_slots(values)
             with _limits(self.name):
@@ -2335,25 +2444,28 @@ class _Query:
         )
 
     @lru_cache(maxsize=8)  # noqa: B019
-    def machine_kernel(self, states: int, work: int) -> ObservedKernel:
+    def machine_kernel(
+        self, states: int, work: int, support_dead: frozenset[ParameterId] | None = None
+    ) -> ObservedKernel:
         """ArcWeight's direct evaluation of fully observed words of the machine.
 
         Parameters
         ----------
         states, work : int
             The construction limits of the machine.
+        support_dead : frozenset of ParameterId or None
+            Zero-weight fields for a support-bearing recipe.
 
         Returns
         -------
         ObservedKernel
             The machine's kernel for fully observed words.
         """
-        leaf, tables = self.machine(states, work).arrays
-        count = int(
-            max(tables.arc_slot.max(initial=-1), tables.final_slot.max(initial=-1))
-        )
+        machine = self.machine(states, work, support_dead)
+        leaf, tables = machine.arrays
+        count = len(machine.topology.weight_names)
         return ObservedKernel(
-            (leaf,), ((tables, np.arange(count + 1)),), Leaf(index=0), count + 1
+            (leaf,), ((tables, np.arange(count)),), Leaf(index=0), count
         )
 
     def _single_item(
@@ -2610,14 +2722,15 @@ class _Query:
             real_slots = stacked
             log_slots = stacked if algebra is LOG_PROB else _markov_log_weights(stacked)
         else:
+            support_dead = self._support_dead(values)
             try:
-                machine = self.machine(states, work)
+                machine = self.machine(states, work, support_dead)
             except ValueError, RelationLimitError:
                 return [
                     self._single_item(index, observation, record, limits, batched)
                     for index, observation in enumerate(observations)
                 ]
-            kernel = self.machine_kernel(states, work)
+            kernel = self.machine_kernel(states, work, support_dead)
             slots_of = machine.log_slots_at
             real_slots = machine.slots(values)
             log_slots = machine.log_slots(values)
@@ -2843,10 +2956,13 @@ class _Query:
                 if not theta.numel():
                     answers.append(theta.detach())
                     continue
+                fields = len(self.adapter.fields)
+                if not total.requires_grad:
+                    answers.append(torch.zeros_like(theta.detach()[:fields]))
+                    continue
                 (gradient,) = torch.autograd.grad(
                     total, theta, retain_graph=True, allow_unused=True
                 )
-                fields = len(self.adapter.fields)
                 answers.append(
                     torch.zeros_like(theta.detach()[:fields])
                     if gradient is None

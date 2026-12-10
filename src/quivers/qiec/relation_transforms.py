@@ -366,6 +366,9 @@ class FixedTransformedRelationRequest(QiecModel):
     def plan(self, parameters: RelationWeightBindings) -> FixedStringQuery:
         """Compile the bounded sparse query with original scalar weights.
 
+        A support step fixes membership at plan construction. Build a new
+        plan after changing which support weights are zero.
+
         Parameters
         ----------
         parameters : RelationWeightBindings
@@ -384,6 +387,17 @@ class FixedTransformedRelationRequest(QiecModel):
             max_states=self.max_states,
             max_work=self.max_work,
             max_closure_size=self.max_closure_size,
+        )
+
+    @property
+    def has_support(self) -> bool:
+        """Whether the plan's topology depends on the current weight zeros."""
+        relation = self.relation
+        if isinstance(relation, RelationCascadeSpec):
+            return relation.has_support
+        return (
+            isinstance(relation, UnaryRelationTransformSpec)
+            and relation.operation == "support"
         )
 
 

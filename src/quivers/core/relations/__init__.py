@@ -148,6 +148,7 @@ __all__ = [
     "penalized_regular_ngram_projection",
     "minimize_static_acceptor",
     "minimize_static_acceptor_with_work",
+    "positive_support",
     "project",
     "regular_string_ep",
     "ranked_output_candidates",
@@ -853,6 +854,7 @@ from quivers.core.relations.calculus import (  # noqa: E402
 )
 from quivers.core.relations.expressions import closure, concatenate, union  # noqa: E402
 from quivers.core.relations.joins import join  # noqa: E402
+from quivers.core.relations.support import positive_support  # noqa: E402
 from quivers.core.relations.transforms import (  # noqa: E402
     condition,
     intersect,

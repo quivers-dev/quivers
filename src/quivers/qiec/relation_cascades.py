@@ -18,6 +18,11 @@ from quivers.core.relations import (
     _weight_snapshot,
 )
 from quivers.core.relations.queries import _validate_limits
+from quivers.core.relations.support import (
+    _live_unit_relation,
+    _support_topology,
+    _unit_relation,
+)
 from quivers.qiec._models import QiecModel
 from quivers.qiec._relation_operations import (
     _UNARY_OPERATIONS,
@@ -29,6 +34,7 @@ from quivers.qiec._relation_operations import (
     _binary_layout,
     _unary_layout,
 )
+from quivers.qiec.contracts import ParameterId
 from quivers.qiec.relations import (
     RationalRelationSpec,
     RelationWeightBindings,
@@ -69,6 +75,7 @@ class RelationCascadeStep(QiecModel):
             "trim",
             "closure",
             "auto_intersect",
+            "support",
             "compose",
             "union",
             "concatenate",
@@ -239,6 +246,64 @@ def _preflight_expanding_step(
         _check_size(states, records, max_states, max_work)
 
 
+def _construct_step(
+    step: RelationCascadeStep,
+    left: RationalRelation,
+    right: RationalRelation | None,
+    max_states: int,
+    max_work: int,
+) -> RationalRelation:
+    assert step.operation is not None
+    _preflight_expanding_step(
+        step.operation,
+        left.topology,
+        None if right is None else right.topology,
+        max_states,
+        max_work,
+    )
+    if right is None:
+        result = _apply_unary(
+            left,
+            cast(_UnaryOperation, step.operation),
+            step.positions,
+            step.word,
+            max_states=max_states,
+            max_work=max_work,
+        )
+    else:
+        result = _apply_binary(
+            left,
+            right,
+            cast(_BinaryOperation, step.operation),
+            step.positions or None,
+            step.keep_shared,
+            max_states=max_states,
+            max_work=max_work,
+        )
+    _check_size(
+        result.topology.n_states, _records(result.topology), max_states, max_work
+    )
+    return result
+
+
+def _support_dependencies(
+    steps: tuple[RelationCascadeStep, ...],
+) -> set[tuple[int, bool]]:
+    # The second coordinate asks for a topology of live paths only.
+    pending = [(len(steps) - 1, False)]
+    reached: set[tuple[int, bool]] = set()
+    while pending:
+        index, live = key = pending.pop()
+        if key in reached:
+            continue
+        reached.add(key)
+        step = steps[index]
+        pending.extend(
+            (operand, live or step.operation == "support") for operand in step.operands
+        )
+    return reached
+
+
 class _CascadeWeights(nn.Module):
     """Read a constructed cascade in dependency order.
 
@@ -286,6 +351,11 @@ class RelationCascadeSpec(QiecModel):
     steps: tuple[RelationCascadeStep, ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_VALUE
     )
+
+    @property
+    def has_support(self) -> bool:
+        """Whether a support operation makes topology depend on live weights."""
+        return any(step.operation == "support" for step in self.steps)
 
     @dx.model_validator()
     def _validate_dag(self) -> None:
@@ -377,6 +447,7 @@ class RelationCascadeSpec(QiecModel):
         *,
         max_states: int,
         max_work: int,
+        _support_dead: frozenset[ParameterId] | None = None,
     ) -> RationalRelation:
         """Build one bounded sparse topology per step with live original weights.
 
@@ -386,7 +457,8 @@ class RelationCascadeSpec(QiecModel):
         the number of distinct steps. Evaluation visits this table
         once and reads each weight source once per call, caching only
         within that differentiable call. The final fixed observation
-        has its own limits.
+        has its own limits. Support steps snapshot the zero pattern at
+        binding time, while weights outside support stay live.
 
         Parameters
         ----------
@@ -397,6 +469,9 @@ class RelationCascadeSpec(QiecModel):
         max_work : int
             The operation work and intermediate topology record limit,
             and the number of distinct steps.
+        _support_dead : frozenset or None
+            The zero fields of a query binding placeholder weights for
+            its otherwise live factors.
 
         Returns
         -------
@@ -419,6 +494,8 @@ class RelationCascadeSpec(QiecModel):
             parameters,
             description="cascade",
         )
+        if self.has_support:
+            return self._bind_support(parameters, max_states, max_work, _support_dead)
         primitive_machines = iter(tuple(spec.bind(parameters) for spec in primitives))
         results: list[RationalRelation] = []
         for step in self.steps:
@@ -428,38 +505,81 @@ class RelationCascadeSpec(QiecModel):
             assert step.operation is not None
             left = results[step.operands[0]]
             right = results[step.operands[1]] if len(step.operands) == 2 else None
-            _preflight_expanding_step(
-                step.operation,
-                left.topology,
-                None if right is None else right.topology,
-                max_states,
-                max_work,
-            )
-            if right is None:
-                result = _apply_unary(
-                    left,
-                    cast(_UnaryOperation, step.operation),
-                    step.positions,
-                    step.word,
-                    max_states=max_states,
-                    max_work=max_work,
-                )
-            else:
-                result = _apply_binary(
-                    left,
-                    right,
-                    cast(_BinaryOperation, step.operation),
-                    step.positions or None,
-                    step.keep_shared,
-                    max_states=max_states,
-                    max_work=max_work,
-                )
-            top = result.topology
-            _check_size(top.n_states, _records(top), max_states, max_work)
-            results.append(result)
+            results.append(_construct_step(step, left, right, max_states, max_work))
         root = results[-1]
         return RationalRelation(
             root.topology, _CascadeWeights(tuple(results)), algebra=root.algebra
+        )
+
+    def _bind_support(
+        self,
+        parameters: RelationWeightBindings,
+        max_states: int,
+        max_work: int,
+        support_dead: frozenset[ParameterId] | None,
+    ) -> RationalRelation:
+        """Construct support from live leaf occurrences before any numerical product."""
+        needed = _support_dependencies(self.steps)
+        bound: dict[tuple[int, bool], RationalRelation] = {}
+        normal: list[RationalRelation] = []
+        primitives: list[RationalRelation] = []
+        for index, step in enumerate(self.steps):
+            if step.primitive is not None:
+                source = step.primitive.bind(parameters)
+                primitives.append(source)
+                if (index, False) in needed:
+                    bound[index, False] = source
+                if (index, True) in needed:
+                    weights = source._weights().detach()
+                    dead = (
+                        frozenset(
+                            (weights == source.algebra.zero)
+                            .nonzero()
+                            .flatten()
+                            .tolist()
+                        )
+                        if support_dead is None
+                        else frozenset(
+                            slot
+                            for slot, owner in enumerate(
+                                step.primitive.weight_parameters
+                            )
+                            if owner in support_dead
+                        )
+                    )
+                    bound[index, True] = _live_unit_relation(source, dead, weights)
+                continue
+            if step.operation == "support":
+                source = bound[step.operands[0], True]
+                topology = _support_topology(
+                    source.topology, max_states=max_states, max_work=max_work
+                )
+                # A tensor from a primitive fixes dtype and device. Reading
+                # the constructed operand's numeric weights is unnecessary.
+                like = primitives[0]._weights()
+                unit = _unit_relation(topology, source.algebra, like)
+                for live in (False, True):
+                    if (index, live) in needed:
+                        bound[index, live] = unit
+                if (index, False) in needed:
+                    normal.append(unit)
+                continue
+            for live in (False, True):
+                if (index, live) not in needed:
+                    continue
+                left = bound[step.operands[0], live]
+                right = (
+                    bound[step.operands[1], live] if len(step.operands) == 2 else None
+                )
+                result = _construct_step(step, left, right, max_states, max_work)
+                bound[index, live] = result
+                if not live:
+                    normal.append(result)
+        root = bound[len(self.steps) - 1, False]
+        return RationalRelation(
+            root.topology,
+            _CascadeWeights((*primitives, *normal)),
+            algebra=root.algebra,
         )
 
 

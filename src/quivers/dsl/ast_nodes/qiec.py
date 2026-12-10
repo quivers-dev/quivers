@@ -2441,6 +2441,7 @@ class QiecRelationTransformDecl(Statement):
         "project",
         "condition",
         "auto_intersect",
+        "support",
         "union",
         "concatenate",
         "intersect",

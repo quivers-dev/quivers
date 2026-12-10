@@ -325,6 +325,9 @@ class FixedRelationRuntimeProvider:
             return
         self._operation = request.operation
         self._relation_spec = request.relation
+        if isinstance(request, FixedTransformedRelationRequest) and request.has_support:
+            self._score = lambda: request.plan(parameters).weight()
+            return
         if isinstance(
             request, FixedComposedRelationRequest | FixedTransformedRelationRequest
         ):

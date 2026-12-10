@@ -193,16 +193,16 @@ GRAMMAR_ASSETS: dict[str, GrammarAsset] = {
         compiled_inputs_sha256="3f66c2bde623e644c8c928d0dc073353e78c07270f8d5039e1fe265e0dc67b41",
     ),
     "v0.86.0": GrammarAsset(
-        grammar_json_sha256="59eda90d5c4cc04cf58aaebbb1a635b38ab69612a86b7dff6c07306b7259b68f",
-        node_types_sha256="ccbcb96deb82983405e03ec7f61e7f68cacf36de6c18e247b48f9316aa5a20d7",
-        parser_c_sha256="94d0eb778b93f636bb81e43ea9f809a328f3cf707ab9d334ffc723f3bfb48844",
-        compiled_inputs_sha256="a7ffeab6dad544c894ffcb69c8982101d5a3d8169aa444faf1fc5c2a21ff3624",
+        grammar_json_sha256="d130f7204dda031017cb2d66028509c25698e9c198eaf7568480db9e6852860b",
+        node_types_sha256="706a37113dfeee23dbcea35d050bc0db8d63a887db5889c0f198a7316131ec26",
+        parser_c_sha256="99a3bdd7008dd3cdf1a403dbaf23c9a8a792ada594dc5edb7acba4c64d0a5840",
+        compiled_inputs_sha256="0799562439fbcecf70e3614b524e24ecff2a15269f89c28b783a47653bef1599",
     ),
     "HEAD": GrammarAsset(
-        grammar_json_sha256="59eda90d5c4cc04cf58aaebbb1a635b38ab69612a86b7dff6c07306b7259b68f",
-        node_types_sha256="ccbcb96deb82983405e03ec7f61e7f68cacf36de6c18e247b48f9316aa5a20d7",
-        parser_c_sha256="94d0eb778b93f636bb81e43ea9f809a328f3cf707ab9d334ffc723f3bfb48844",
-        compiled_inputs_sha256="a7ffeab6dad544c894ffcb69c8982101d5a3d8169aa444faf1fc5c2a21ff3624",
+        grammar_json_sha256="d130f7204dda031017cb2d66028509c25698e9c198eaf7568480db9e6852860b",
+        node_types_sha256="706a37113dfeee23dbcea35d050bc0db8d63a887db5889c0f198a7316131ec26",
+        parser_c_sha256="99a3bdd7008dd3cdf1a403dbaf23c9a8a792ada594dc5edb7acba4c64d0a5840",
+        compiled_inputs_sha256="0799562439fbcecf70e3614b524e24ecff2a15269f89c28b783a47653bef1599",
     ),
 }
 

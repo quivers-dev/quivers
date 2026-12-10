@@ -719,7 +719,7 @@ module.exports = grammar({
       // word names it, before `(` it starts a nested recipe
       alias(choice(
         'invert', 'trim', 'closure', 'project', 'condition', 'auto_intersect',
-        'union', 'concatenate', 'intersect', 'join', 'compose', 'instantiate',
+        'union', 'concatenate', 'intersect', 'join', 'compose', 'instantiate', 'support',
       ), $.identifier),
       $.relation_unary_recipe,
       $.relation_projection_recipe,
@@ -756,7 +756,7 @@ module.exports = grammar({
       '(', field('source', $._relation_operand), ')',
     ),
 
-    relation_unary_operation: _ => choice('invert', 'trim', 'closure'),
+    relation_unary_operation: _ => choice('invert', 'trim', 'closure', 'support'),
 
     relation_projection_recipe: $ => seq(
       'project', '(', field('source', $._relation_operand), ',',
