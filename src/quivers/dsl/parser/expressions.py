@@ -8,6 +8,7 @@ discrete_constructor (``FinSet(N)``) and continuous_constructor
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Literal
 
@@ -65,6 +66,7 @@ from quivers.dsl.parser._helpers import _required_field, _required_text
 from quivers.dsl.ast_nodes.objects import ObjectFeatures
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.names import split_member_path
+from quivers.qiec.names import quoted_member_name
 
 # ---------------------------------------------------------------------------
 # type expressions
@@ -804,6 +806,38 @@ def _walk_let_arguments(
     return tuple(args), tuple(names) if any(names) else ()
 
 
+_SYMBOL_ESCAPE = re.compile(r"\\(.)")
+
+
+def _symbol_reference(text: str) -> str:
+    """The name a ``symbol_name`` token denotes.
+
+    ``Sigma."tʃ"`` names the member ``tʃ`` of ``Sigma``, spelled as
+    `quoted_member_name` spells it, so ``Sigma."a"`` and ``Sigma.a`` are one
+    name.
+
+    Parameters
+    ----------
+    text : str
+        The token as written.
+
+    Returns
+    -------
+    str
+        The member name.
+
+    Raises
+    ------
+    ParseError
+        If the quoted member is empty.
+    """
+    start = text.index('."')
+    member = _SYMBOL_ESCAPE.sub(lambda match: match.group(1), text[start + 2 : -1])
+    if not member:
+        raise ParseError(f"{text!r} names an empty member")
+    return quoted_member_name(text[:start], member)
+
+
 def _walk_let_members(
     receiver: LetExprNode,
     members: tuple[str, ...],
@@ -856,6 +890,9 @@ def _walk_let_arith(t: _Tree, vid: str) -> LetExprNode:
         return _walk_let_arith(t, t.positional(vid)[0])
     if k == "let_var":
         return LetExprVar(name=t.text(vid), line=line, col=col)
+    if k == "let_symbol":
+        name = _symbol_reference(t.text(_required_field(t, vid, "name")))
+        return LetExprVar(name=name, line=line, col=col)
     if k in ("integer", "float", "signed_number", "let_literal"):
         text = t.text(vid)
         integral = not any(character in text for character in ".eE")

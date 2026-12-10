@@ -1499,6 +1499,7 @@ module.exports = grammar({
     _qiec_pattern_atom: $ => choice(
       $.qiec_wildcard_pattern,
       $.qiec_name_pattern,
+      $.qiec_symbol_pattern,
       $.qiec_constructor_pattern,
       $.qiec_literal_pattern,
       $.qiec_tuple_pattern,
@@ -1518,6 +1519,10 @@ module.exports = grammar({
     ),
 
     qiec_wildcard_pattern: _ => '_',
+
+    /* ``Sigma."tʃ"`` matches the symbol ``tʃ`` of the enumerated object
+     * ``Sigma``. */
+    qiec_symbol_pattern: $ => field('name', $.symbol_name),
 
     /* A bare name is a nullary constructor when the scrutinee's type
      * declares one of that name, and a variable otherwise. */
@@ -4207,10 +4212,16 @@ module.exports = grammar({
       $.let_string,
       $.let_bool,
       $.let_unit,
+      $.let_symbol,
       $.let_var,
       $.let_literal,
       $.quotation,
     ),
+
+    /* ``Sigma."tʃ"`` names the symbol ``tʃ`` of the enumerated object
+     * ``Sigma``, as ``Sigma.a`` names the symbol ``a``; the quoted form
+     * names a symbol that is not an identifier. */
+    let_symbol: $ => field('name', $.symbol_name),
 
     /* ``(a, b)`` builds a finite product; a parenthesized single
      * expression is grouping, not a one-tuple. A component is selected
@@ -4474,6 +4485,18 @@ module.exports = grammar({
      * prefix names a module or a declaration and which trailing segments
      * select members of a value (methods, projections, postfix forms). */
     identifier: _ => /[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*/,
+    /* A name whose last member is a string literal, ``Sigma."tʃ"``. It is
+     * one token, as a dotted identifier is, so no space is written
+     * around its ``.``. */
+    symbol_name: _ => token(seq(
+      /[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*/,
+      '."',
+      repeat(choice(
+        /[^"\\\n]/,
+        seq('\\', /./),
+      )),
+      '"',
+    )),
     integer: _ => /[0-9]+/,
     /* Floats admit trailing-dot (``1.``), leading-dot (``.5``), and
      * exponent-only (``1e-3``) forms alongside ``1.0`` and

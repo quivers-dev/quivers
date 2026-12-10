@@ -19,7 +19,7 @@ from quivers.dsl.ast_nodes.declarations import ObjectDecl, TypeEnumSet, TypeFrom
 from quivers.dsl.ast_nodes.objects import TypeName
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId
-from quivers.qiec.names import quoted_member_name
+from quivers.qiec.names import quoted_member_name, split_member
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -160,4 +160,30 @@ def symbol_family(elaborator: _Elaborator, name: str) -> FamilyDecl | None:
     return family
 
 
-__all__ = ["enumerated_object", "symbol_family"]
+def unknown_symbol(elaborator: _Elaborator, name: str) -> str | None:
+    """Explain a member name of an enumerated object that names no symbol.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    name : str
+        A name that resolves to nothing, such as ``Sigma.zz``.
+
+    Returns
+    -------
+    str or None
+        The refusal, naming the object and its symbols, or None when the
+        name is not a member of an enumerated object.
+    """
+    parts = split_member(name)
+    if parts is None:
+        return None
+    root = enumerated_object(elaborator, parts[0])
+    if root is None:
+        return None
+    symbols = ", ".join(_symbols(elaborator, root))
+    return f"{name} names no symbol of object {root!r}, whose symbols are {{{symbols}}}"
+
+
+__all__ = ["enumerated_object", "symbol_family", "unknown_symbol"]

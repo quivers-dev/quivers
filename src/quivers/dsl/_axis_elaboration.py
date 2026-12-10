@@ -473,10 +473,15 @@ class _AxisElaboration:
         axis: AxisType | None = None
         if isinstance(authored, surface.QiecTypeName):
             name = authored.name
-            if any(
-                isinstance(binder, IndexBinder) and binder.name == name
-                for binder in scope
-            ) or isinstance((static_bindings or {}).get(name), _INDEX_TERMS):
+            # an enumerated object is the type of its symbols even where
+            # its size is also an extent in scope, as in a program header
+            if enumerated_object(self, name) is None and (
+                any(
+                    isinstance(binder, IndexBinder) and binder.name == name
+                    for binder in scope
+                )
+                or isinstance((static_bindings or {}).get(name), _INDEX_TERMS)
+            ):
                 self._fail(
                     authored,
                     f"{name!r} is an extent; a positional axis of {name} positions "

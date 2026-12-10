@@ -43,7 +43,11 @@ from quivers.dsl._effect_law_declarations import (
     _check_local_effect_theories,
     _authored_implicit_derivatives,
 )
-from quivers.dsl._symbol_families import symbol_family
+from quivers.dsl._symbol_families import (
+    enumerated_object,
+    symbol_family,
+    unknown_symbol,
+)
 from quivers.dsl._site_estimator_declarations import _authored_site_estimators
 from quivers.dsl.compiler._deduction_presentation import deduction_guard_names
 from quivers.qiec._deduction_guards import _check_guard_body
@@ -4084,11 +4088,14 @@ class _Elaborator(
                     | VariantType,
                 ):
                     return bound
-                self._fail(
-                    authored,
-                    f"static binder {authored.name!r} is not a type",
-                    code="qiec-kind",
-                )
+                # an enumerated object whose size is bound as an extent is
+                # still the type of its symbols
+                if enumerated_object(self, authored.name) is None:
+                    self._fail(
+                        authored,
+                        f"static binder {authored.name!r} is not a type",
+                        code="qiec-kind",
+                    )
             binder = next(
                 (
                     item
@@ -4807,6 +4814,9 @@ class _Elaborator(
                         path,
                         expected,
                     )
+                missing = unknown_symbol(self, authored.name)
+                if missing is not None:
+                    self._fail(authored, missing, code="qiec-kind")
                 self._fail(authored, f"unbound local {authored.name!r}")
             return Var(local=local)
         if isinstance(authored, surface.LetExprLiteral):

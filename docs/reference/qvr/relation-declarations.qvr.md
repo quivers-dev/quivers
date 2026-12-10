@@ -32,10 +32,15 @@ unrolled in place.
 
 A weight is a name, an indexed name, or a number. A name is a field of `R.Weights`. An indexed
 name `w[x, y]` whose indices are schema variables is one field holding a tensor with one axis per
-index, `Fin n` for an alphabet of `n` symbols (entries in the alphabet's order) or for a range of
-`n` integers; an entry that no arc uses is ignored and its count is zero. A number is a constant
-in the relation's algebra, a probability for Markov and a log weight for LogProb, with no field.
-A weight name has one layout in a module: a scalar, or one list of axes.
+index. An axis over an enumerated object is that object as a
+[finite type](finite-axes.md), with one entry per symbol in declared order, and an axis over a range
+of `n` integers is `Fin n`. The field's axes are in the canonical axis order of finite axes: the
+object axes sorted by name, then the range axes as written, so `w[k, y, x]` with `k` over `0..2`, `y`
+over `Sigma` and `x` over `Alpha` is `Real[Alpha, Sigma, Fin 2]`. An entry is selected by its
+symbols, as in `t[Sigma.a]`, and a symbol that is not an identifier by its quoted name,
+`t[Sigma."tʃ"]`; an entry that no arc uses is ignored and its count is zero, and `R.Counts` has the same shapes. A
+number is a constant in the relation's algebra, a probability for Markov and a log weight for
+LogProb, with no field. A weight name has one layout in a module: a scalar, or one list of axes.
 
 ```qvr
 import std.strings as S
@@ -59,14 +64,18 @@ relation channel [algebra=markov]
 
 export define heard(said : String, written : String) : Real !{} =
     let lim <- S.limits()
-    let w = {copy = [0.6, 0.6, 0.5], drop_vowel = 0.1, substitute = [[0.0, 0.1, 0.1], [0.1, 0.0, 0.1], [0.1, 0.1, 0.0]], stop = 0.5}
+    let w : channel.Weights = {copy = [0.6, 0.6, 0.5], drop_vowel = 0.1, substitute = [[0.0, 0.1, 0.1], [0.1, 0.0, 0.1], [0.1, 0.1, 0.0]], stop = 0.5}
     channel.weight(channel.tape0(said), channel.tape1(written), w, lim)
 
-export define copies(said : String) : Real[Fin 3] !{} =
+export define copies(said : String) : Real[Sigma] !{} =
     let lim <- S.limits()
-    let w = {copy = [0.6, 0.6, 0.5], drop_vowel = 0.1, substitute = [[0.0, 0.1, 0.1], [0.1, 0.0, 0.1], [0.1, 0.1, 0.0]], stop = 0.5}
+    let w : channel.Weights = {copy = [0.6, 0.6, 0.5], drop_vowel = 0.1, substitute = [[0.0, 0.1, 0.1], [0.1, 0.0, 0.1], [0.1, 0.1, 0.0]], stop = 0.5}
     let counts <- channel.expected_counts(channel.tape0(said), channel.tape1(said), w, lim)
     return counts.copy
+
+export define copies_of_a(said : String) : Real !{} =
+    let c <- copies(said)
+    return c[Sigma.a]
 ```
 
 `R.tapeK(text)` reads text as the one sequence of symbol names that spells it. An alphabet in which

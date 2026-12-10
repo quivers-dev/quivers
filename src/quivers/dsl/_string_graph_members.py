@@ -443,7 +443,7 @@ def declare_string_graph_words(elaborator: _Elaborator) -> None:
         records: dict[str, RecordType] = dict(
             zip(
                 ("Observations", "Words", "Weights", "Counts", "Path"),
-                _user_records(graph, source),
+                _user_records(elaborator, graph, source),
                 strict=True,
             )
         )
@@ -1000,7 +1000,7 @@ def _union(
 
 
 def _user_records(
-    graph: _Graph, adapter: GraphQuery
+    elaborator: _Elaborator, graph: _Graph, adapter: GraphQuery
 ) -> tuple[RecordType, RecordType, RecordType, RecordType, RecordType]:
     """Return the observations, words, weights, counts, and path records.
 
@@ -1010,6 +1010,8 @@ def _user_records(
 
     Parameters
     ----------
+    elaborator : _Elaborator
+        The elaborator.
     graph : _Graph
         The graph's layout.
     adapter : GraphQuery
@@ -1031,7 +1033,10 @@ def _user_records(
     weights = RecordType(
         row=TypeRow(
             fields=tuple(
-                RowField(label=item, type=_field_type(layout.fields[item], carrier))
+                RowField(
+                    label=item,
+                    type=_field_type(elaborator, layout.fields[item], carrier),
+                )
                 for item in names
             )
         )
@@ -1039,7 +1044,9 @@ def _user_records(
     counts = RecordType(
         row=TypeRow(
             fields=tuple(
-                RowField(label=item, type=_field_type(layout.fields[item], REAL))
+                RowField(
+                    label=item, type=_field_type(elaborator, layout.fields[item], REAL)
+                )
                 for item in names
             )
         )
@@ -1080,7 +1087,7 @@ def _slots_helper(
     source = elaborator.source
     declaration = graph.declaration
     slot_weights = string_graph_record_types(adapter)[1]
-    user_weights = _user_records(graph, adapter)[2]
+    user_weights = _user_records(elaborator, graph, adapter)[2]
     computation_name = member_name(name, "__slots")
     path = ("string_graph_queries", name, "__slots")
     if computation_name in elaborator.computation_signatures:
@@ -1112,7 +1119,9 @@ def _slots_helper(
 
     weights = Local(name="weights", type=user_weights)
     body = Return(
-        value=_slot_record(graph.layout, Var(local=weights), slot_weights, constant)
+        value=_slot_record(
+            elaborator, graph.layout, Var(local=weights), slot_weights, constant
+        )
     )
     return signature, elaborator._checked_computation(
         signature, (weights,), body, declaration, path
@@ -1151,7 +1160,9 @@ def declare_string_graph_queries(
         layout = None
         helper = None
         if source is not None:
-            _, _, user_weights, user_counts, user_path = _user_records(graph, source)
+            _, _, user_weights, user_counts, user_path = _user_records(
+                elaborator, graph, source
+            )
         # each member's name and how to build its descriptor, so a member
         # that is not demanded costs nothing
         candidates: list[tuple[str, Callable[[], GraphQuery]]] = []

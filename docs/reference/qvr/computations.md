@@ -23,7 +23,9 @@ to perform no effect outside the row. Each argument is checked against its param
 type, under the call's static arguments, so a literal takes its type from the parameter: `half(3)`
 passes the `Real` `3.0`, a list literal passed for a `Real[Place]` parameter lists one entry per
 element of `Place`, and `D.None` passed for a `D.Option[Int]` parameter is that option, with no
-annotation. An argument of another type is refused, naming the call and the argument.
+annotation. A record literal passed for an open record parameter, such as the weights of a
+relation query, elaborates each field the callee requires against that field's type. An argument
+of another type is refused, naming the call and the argument.
 
 ## Declaration form
 

@@ -29,7 +29,10 @@ constructors depend on its indices, an open row has unknown fields.
 
 An enumerated object `object Sigma : {a, i, b}` used as a type is the closed family of its
 symbols, in declared order: `Real[Sigma]` has one entry per symbol, `Sigma.i` is a symbol, and a
-`case` on a `Sigma` value has one branch per symbol. An object declared as another
+`case` on a `Sigma` value has one branch per symbol. A symbol that is not an identifier is named by
+quoting it, `Sigma."tʃ"`, as a value, an index, or a pattern; the name is one token, so no space
+is written around its `.`, and `Sigma."i"` is the same name as `Sigma.i`. A name that is no symbol
+of the object is refused, listing the object's symbols. An object declared as another
 (`object V : Sigma`) is the same type, and an object that repeats a symbol is refused as a type.
 
 The order of axes in a type is not significant. `Real[Subject, Item]` and `Real[Item, Subject]` are

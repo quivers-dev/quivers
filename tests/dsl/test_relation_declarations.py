@@ -9,6 +9,7 @@ as a fixed point, and that every refusal names its culprit at its line.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from functools import cache
 
 import pytest
@@ -17,7 +18,7 @@ import torch
 from quivers.dsl import loads, parse
 from quivers.dsl._relation_specs import authored_relation_specs
 from quivers.dsl.emit import module_to_source
-from quivers.qiec.entries import invoke_entry
+from quivers.qiec.entries import HostValue, invoke_entry
 from quivers.qiec.evaluator import RuntimeRecord
 
 SIGMA = ("a", "b", "tʃ")
@@ -80,17 +81,29 @@ def _hand(algebra: str, initial: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _symbol(x: int) -> str:
+    """The reference to the symbol at a position of ``Sigma``."""
+    name = SIGMA[x]
+    return (
+        f"Sigma.{name}" if name.isidentifier() and name.isascii() else f'Sigma."{name}"'
+    )
+
+
 def _queries(carrier: str) -> str:
     """Entries computing every query on both relations from the same values."""
     hand_record = ", ".join(
         [
             "one = base",
-            *(f"h_copy_{x} = copy[{x}]" for x in range(3)),
+            *(f"h_copy_{x} = copy[{_symbol(x)}]" for x in range(3)),
             "h_drop_vowel = drop_vowel",
-            *(f"h_drop_{x} = drop[{x}]" for x in range(3) if SIGMA[x] not in VOWELS),
-            *(f"h_insert_{y} = insert[{y}]" for y in range(3)),
             *(
-                f"h_sub_{x}_{y} = substitute[{x}, {y}]"
+                f"h_drop_{x} = drop[{_symbol(x)}]"
+                for x in range(3)
+                if SIGMA[x] not in VOWELS
+            ),
+            *(f"h_insert_{y} = insert[{_symbol(y)}]" for y in range(3)),
+            *(
+                f"h_sub_{x}_{y} = substitute[{_symbol(x)}, {_symbol(y)}]"
                 for x in range(3)
                 for y in range(3)
                 if x != y
@@ -103,9 +116,9 @@ def _queries(carrier: str) -> str:
         "substitute = substitute, stop = stop"
     )
     parameters = (
-        f"base : {carrier}, copy : {carrier}[Fin 3], drop_vowel : {carrier}, "
-        f"drop : {carrier}[Fin 3], insert : {carrier}[Fin 3], "
-        f"substitute : {carrier}[Fin 3, Fin 3], stop : {carrier}"
+        f"base : {carrier}, copy : {carrier}[Sigma], drop_vowel : {carrier}, "
+        f"drop : {carrier}[Sigma], insert : {carrier}[Sigma], "
+        f"substitute : {carrier}[Sigma, Sigma], stop : {carrier}"
     )
     lines = []
     for relation, record in (("schema", schema_record), ("hand", hand_record)):
@@ -182,6 +195,29 @@ def _values(algebra: str) -> tuple[torch.Tensor, ...]:
     )
 
 
+def _arguments(values: Sequence[torch.Tensor]) -> tuple[HostValue, ...]:
+    """The values as entries take them: a tensor over ``Sigma`` is labeled.
+
+    A tensor whose axes are named by a type is bound by its coordinates,
+    the symbols' names, and keeps its gradient.
+    """
+    coords = tuple(_symbol(x) for x in range(3))
+
+    def over(value: torch.Tensor, *dims: str) -> HostValue:
+        return {"dims": dims, "coords": dict.fromkeys(dims, coords), "data": value}
+
+    base, copy, drop_vowel, drop, insert, substitute, stop = values
+    return (
+        base,
+        over(copy, "Sigma"),
+        drop_vowel,
+        over(drop, "Sigma"),
+        over(insert, "Sigma"),
+        over(substitute, "Sigma#1", "Sigma#2"),
+        stop,
+    )
+
+
 @pytest.mark.parametrize("algebra", ["markov", "logprob"])
 def test_a_schema_expands_to_the_hand_written_arcs_in_order(algebra):
     syntax = parse(_source(algebra))
@@ -255,7 +291,7 @@ def _assert_counts_agree(schema: object, hand: object) -> None:
 )
 def test_every_query_agrees_with_the_hand_written_relation(algebra, observation, words):
     module = _module(algebra)
-    values = _values(algebra)
+    values = _arguments(_values(algebra))
 
     def run(relation: str, query: str, seed: int | None = None) -> object:
         entry = f"{relation}_{query}_{observation}"
@@ -289,7 +325,9 @@ def test_every_query_agrees_with_the_hand_written_relation(algebra, observation,
 def test_derivatives_reach_the_entries_of_an_indexed_weight():
     module = _module("markov")
     values = [value.clone().requires_grad_(True) for value in _values("markov")]
-    result = invoke_entry(module, "schema_log_prob_pair", ("abtʃ", "ab", *values))
+    result = invoke_entry(
+        module, "schema_log_prob_pair", ("abtʃ", "ab", *_arguments(values))
+    )
     (gradient,) = torch.autograd.grad(result.value, (values[5],))
     # every substitution can occur on some path; entries no arc uses (the
     # diagonal) are ignored
@@ -586,7 +624,7 @@ def test_a_schema_relation_answers_alike_with_the_engine_on_and_off(
     from quivers.core.relations.switches import engine_options
 
     module = _module(algebra)
-    values = _values(algebra)
+    values = _arguments(_values(algebra))
 
     def answers() -> list[torch.Tensor]:
         found = []

@@ -93,7 +93,7 @@ def _source(algebra: str, indexed: bool) -> str:
         f"diff : {carrier}"
     )
     if indexed:
-        parameters = f"{scalar}, same : {carrier}[Fin 2]"
+        parameters = f"{scalar}, same : {carrier}[Sigma]"
         record = "one = one, pa = pa, pb = pb, stop = stop, diff = diff, same = same"
     else:
         parameters = f"{scalar}, same_a : {carrier}, same_b : {carrier}"
@@ -167,7 +167,14 @@ def _arguments(
             _SAME if algebra == "markov" else tuple(log(v) for v in _SAME),
             dtype=torch.float64,
         )
-        weights.append(same)
+        # a tensor over Sigma is bound by its symbols
+        weights.append(
+            {
+                "dims": ("Sigma",),
+                "coords": {"Sigma": ("Sigma.a", "Sigma.b")},
+                "data": same,
+            }
+        )
     else:
         weights.extend(scalar(value) for value in _SAME)
     return (m, f, s, *weights)

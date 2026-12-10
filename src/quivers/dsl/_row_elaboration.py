@@ -57,6 +57,7 @@ from quivers.qiec.module import NamedComputation
 from quivers.qiec.rows import (
     RowCombination,
     RowContainment,
+    RowOptional,
     RowPredicate,
     RowTheory,
     concatenated,
@@ -2357,7 +2358,7 @@ class _RowElaboration:
                 if isinstance(declared, RecordType)
                 and declared.row.closed
                 and _solved_type(declared, binders, {})
-                else None
+                else _required_record(declared, signature.predicates, binders)
             )
             value = self._lower_value(
                 argument, scope, context, static_bindings, (*path, position), ground
@@ -4412,6 +4413,63 @@ def _remainder(whole: VariantType, part: TypeExpr) -> VariantType | None:
     if any(whole.row.lookup(label) is None for label in part.row.labels):
         return None
     return VariantType(row=without_labels(whole.row, part.row.labels))
+
+
+def _required_record(
+    declared: TypeExpr, predicates: tuple[RowPredicate, ...], binders: frozenset[str]
+) -> RecordType | None:
+    """The fields an open record parameter's predicates require of it.
+
+    A parameter ``{| r}`` with the predicate ``{f : T} <= r``, or with
+    ``f : T`` optional in ``r``, takes a record that has ``f : T``, so a
+    record written there elaborates ``f`` against ``T`` (a list literal
+    for a tensor over finite types, for instance).
+
+    Parameters
+    ----------
+    declared : TypeExpr
+        The declared parameter type.
+    predicates : tuple of RowPredicate
+        The callee's row predicates.
+    binders : frozenset[str]
+        The callee's static binders.
+
+    Returns
+    -------
+    RecordType or None
+        The open record of the required fields whose types mention no
+        binder, or None when the parameter is not an open record, or no
+        predicate requires such a field of it.
+    """
+    if not isinstance(declared, RecordType) or declared.row.tail is None:
+        return None
+    fields: dict[str, TypeExpr] = {
+        row_field.label: row_field.type
+        for row_field in declared.row.fields
+        if _solved_type(row_field.type, binders, {})
+    }
+    for predicate in predicates:
+        if isinstance(predicate, RowContainment):
+            required, larger = predicate.smaller, predicate.larger
+        elif isinstance(predicate, RowOptional):
+            required, larger = predicate.optional, predicate.larger
+        else:
+            continue
+        if larger.fields or larger.tail != declared.row.tail:
+            continue
+        for row_field in required.fields:
+            if _solved_type(row_field.type, binders, {}):
+                fields.setdefault(row_field.label, row_field.type)
+    if not fields:
+        return None
+    return RecordType(
+        row=TypeRow(
+            fields=tuple(
+                RowField(label=label, type=type_) for label, type_ in fields.items()
+            ),
+            tail=declared.row.tail,
+        )
+    )
 
 
 def _solved_type(
