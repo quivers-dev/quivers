@@ -51,6 +51,7 @@ from quivers.qiec.terms import (
     VariantBranch,
     VariantCase,
 )
+from quivers.qiec.axes import product_components
 from quivers.qiec.types import (
     BOOL,
     INT,
@@ -61,7 +62,6 @@ from quivers.qiec.types import (
     TypeApplication,
     TypeExpr,
     VariantType,
-    product_type,
 )
 
 
@@ -581,10 +581,18 @@ class FiniteStructure(ValueModel):
         -------
         tuple[TypeExpr, ...]
             The component types of a tuple, else the empty tuple.
+
+        Raises
+        ------
+        TypeError
+            If a tuple alternative belongs to a type that is not a product.
         """
-        if alternative.arity == 0 or not isinstance(self.type, TypeApplication):
+        if alternative.arity == 0:
             return ()
-        return tuple(cast(TypeExpr, argument) for argument in self.type.arguments)
+        components = product_components(self.type)
+        if components is None:
+            raise TypeError(f"a tuple alternative of the non-product {self.type!r}")
+        return components
 
     def project(self, value: Value, alternative: Alternative, position: int) -> Value:
         """Read a tuple component.
@@ -1247,10 +1255,7 @@ def _is_product(type_: TypeApplication) -> bool:
     bool
         True when its constructor is the product of its arity.
     """
-    if len(type_.arguments) < 2:
-        return False
-    components = tuple(cast(TypeExpr, argument) for argument in type_.arguments)
-    return type_.constructor == product_type(*components).constructor
+    return product_components(type_) is not None
 
 
 def _family_of(type_: TypeApplication, registry: KernelRegistry) -> FamilyDecl | None:

@@ -121,6 +121,7 @@ from quivers.qiec.kinds import (
     TypeBinder,
     UserIndexSort,
 )
+from quivers.qiec.axes import product_components
 from quivers.qiec.types import (
     FunctionType,
     IndexConstructor,
@@ -136,7 +137,6 @@ from quivers.qiec.types import (
     TypeRow,
     TypeVariable,
     VariantType,
-    product_type,
 )
 from quivers.qiec.canonical import TENSOR_CONSTRUCTOR
 from quivers.qiec.names import split_module
@@ -377,7 +377,7 @@ def _syn_written_type(
             return universe.make("TypeVariant", (row,))
         raise ReflectionError(f"the written {written.kind} checks as {type_!r}")
     if isinstance(written, QiecProductType):
-        components = _product_components(type_)
+        components = product_components(type_)
         if components is None or len(components) != len(written.components):
             raise ReflectionError(f"the written product checks as {type_!r}")
         return universe.make(
@@ -455,38 +455,6 @@ def _syn_written_row(
     if row.tail is None:
         return universe.make("TypeRowClosed", (entries,))
     return universe.make("TypeRowOpen", (entries, row.tail.name))
-
-
-def _product_components(type_: TypeExpr) -> tuple[TypeExpr, ...] | None:
-    """The components of a checked product type, or None for another type.
-
-    Parameters
-    ----------
-    type_ : TypeExpr
-        The checked type.
-
-    Returns
-    -------
-    tuple[TypeExpr, ...] or None
-        The components in order, when the type applies the product
-        constructor of its own arity.
-    """
-    if not isinstance(type_, TypeApplication):
-        return None
-    components = tuple(
-        argument
-        for argument in type_.arguments
-        if isinstance(
-            argument,
-            TypeVariable | TypeApplication | FunctionType | RecordType | VariantType,
-        )
-    )
-    if (
-        len(components) == len(type_.arguments)
-        and type_.constructor.id == product_type(*components).constructor.id
-    ):
-        return components
-    return None
 
 
 def _field_role(
@@ -641,7 +609,7 @@ def syn_type_of_kernel(universe: MetaUniverse, type_: TypeExpr) -> RuntimeConstr
         return _syn_tensor_of_kernel(universe, type_)
     if isinstance(type_, TypeApplication):
         constructor = type_.constructor
-        components = _product_components(type_)
+        components = product_components(type_)
         if components is not None:
             return universe.make(
                 "TypeProduct",
