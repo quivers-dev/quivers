@@ -183,7 +183,9 @@ def _add_main(args: argparse.Namespace) -> int:
         if version is None:
             if not (url or publisher):
                 url = _registry_url(workspace.root, None)
-            version = registry_entry(url, reference, workspace.cache).version
+            version = registry_entry(
+                url, reference, workspace.cache, for_build=True
+            ).version
         fields = {"version": version.render()}
         if args.index:
             fields["index"] = args.index
@@ -281,6 +283,8 @@ def _info_main(args: argparse.Namespace) -> int:
     if package.entry is not None:
         entry = package.entry
         print(f"release    {entry.version.render()}")
+        if entry.quivers:
+            print(f"quivers    {entry.quivers}")
         print(f"source     {entry.url} at {entry.commit}")
         if entry.subdir:
             print(f"directory  {entry.subdir}")
@@ -600,6 +604,8 @@ def publish_main(args: argparse.Namespace) -> int:
         f"{action} {entry.name} {entry.version.render()} ({entry.url} at {commit}) to {destination}"
     )
     if args.dry_run:
+        if entry.quivers:
+            print(f"quivers        {entry.quivers}")
         if entry.documentation:
             print(f"documentation  {entry.documentation}")
         for requirement in entry.dependencies:

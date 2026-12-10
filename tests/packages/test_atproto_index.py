@@ -929,8 +929,10 @@ def test_records_match_the_shipped_lexicons() -> None:
         commit="0" * 40,
         dependencies=(_LOGIC,),
         data=_DATA,
+        quivers=">=0.86,<1",
     )
     value = entry_record(entry, package=_WORLDS_PACKAGE)
+    assert parse_record(value, where="version", package=WORLDS_URI) == entry
     _fits(_record_definition(COLLECTION), value)
     definitions = _definitions(COLLECTION)
     for key, name in (("dependencies", "dependency"), ("data", "data")):

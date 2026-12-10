@@ -88,6 +88,7 @@ from quivers.packages.resolve import (
     ResolutionError,
     Resolver,
     UnlistedVersion,
+    check_runtime,
 )
 from quivers.packages.release_cache import load_cached_versions, store_cached_versions
 from quivers.packages.versions import Version
@@ -406,6 +407,7 @@ class Workspace:
             If a pinned commit cannot be read.
         """
         root = self.sources.root_package(locked.features)
+        check_runtime(root.manifest)
         packages: list[Package] = []
         for pinned in locked.packages:
             if pinned.source == "builtin":
@@ -436,6 +438,7 @@ class Workspace:
                     commit=index_record.commit,
                 )
                 entry = index.entry(pinned.name, pinned.version)
+                check_runtime(entry)
                 if pinned.commit and entry.commit != pinned.commit:
                     raise PackageError(
                         "package-lock-stale",
@@ -465,6 +468,7 @@ class Workspace:
                     f"qvr.lock pins {pinned.name} {pinned.version.render()}, but its "
                     f"source now holds {package.describe()}",
                 )
+            check_runtime(package.manifest)
             packages.append(package)
         edges = [Edge(package=root.name, dependencies=locked.dependencies)]
         edges.extend(
@@ -508,6 +512,7 @@ class Workspace:
                 f"it is now {published.cid}: a published version never changes",
             )
         entry = published.entry
+        check_runtime(entry)
         if entry.commit != pinned.commit:
             raise PackageError(
                 "package-lock-stale",

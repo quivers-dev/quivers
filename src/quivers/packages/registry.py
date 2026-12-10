@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from quivers.packages._runtime import compatible, runtime_version
 from quivers.packages.atindex import AtprotoIndex, Grant, Publisher
 from quivers.packages.atnames import parse_package_reference, split_package_uri
 from quivers.packages.atrepo import is_atproto_index
@@ -54,7 +55,12 @@ def _listing(
 
 
 def registry_entry(
-    url: str, reference: str, cache: GitCache, version: Version | None = None
+    url: str,
+    reference: str,
+    cache: GitCache,
+    version: Version | None = None,
+    *,
+    for_build: bool = False,
 ) -> IndexEntry:
     """Look up a named or publisher-qualified release, defaulting to the latest available."""
     source, name, _grant = _listing(url, reference, cache)
@@ -66,6 +72,14 @@ def registry_entry(
         )
         if not versions:
             raise PackageIndexError(f"{reference} has no available version")
+        if for_build:
+            for candidate in reversed(versions):
+                entry = source.entry(name, candidate)
+                if compatible(entry.quivers):
+                    return entry
+            raise PackageIndexError(
+                f"{reference} has no release for Quivers {runtime_version().render()}"
+            )
         version = versions[-1]
     return source.entry(name, version)
 

@@ -33,6 +33,7 @@ dependencies = [
     "blake3>=1.0.11",
     "didactic>=0.18.2",
     "numpy",
+    "packaging>=24",
     "panproto>=0.79.0",
     "panproto-grammars-all>=0.79.0",
     "pygments>=2.10",

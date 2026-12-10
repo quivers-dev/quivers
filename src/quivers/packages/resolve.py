@@ -35,6 +35,7 @@ from pathlib import Path
 
 import didactic.api as dx
 
+from quivers.packages._runtime import compatible, runtime_version
 from quivers.packages.atindex import (
     AtprotoIndex,
     PublishedVersion,
@@ -78,6 +79,15 @@ class ResolutionError(ValueError):
 
     Its message says the explanation, one derivation step per line.
     """
+
+
+def check_runtime(package: Manifest | IndexEntry) -> None:
+    """Check the selected package against the standard library of this build."""
+    if not compatible(package.quivers):
+        raise ResolutionError(
+            f"{package.name} {package.version.render()} requires Quivers {package.quivers}, "
+            f"but this build uses Quivers {runtime_version().render()}"
+        )
 
 
 class UnlistedVersion(ResolutionError):
@@ -695,6 +705,7 @@ class Resolver:
             If a repository cannot be read.
         """
         root = self.sources.root_package(self.features)
+        check_runtime(root.manifest)
         if root.manifest.dependency(STANDARD_LIBRARY_NAME) is not None:
             raise ResolutionError(
                 f"package {root.name} names {STANDARD_LIBRARY_NAME} as a dependency; the "
@@ -1068,6 +1079,7 @@ class Resolver:
                     )
                 published = self._published(did, name, version)
                 entry = published.entry
+                check_runtime(entry)
                 if (
                     self.strict_pins
                     and pinned is not None
@@ -1095,6 +1107,7 @@ class Resolver:
             else:
                 index = self._indexes[origin.location]
                 entry = index.entry(name, version)
+                check_runtime(entry)
                 if (
                     self.strict_pins
                     and pinned is not None
@@ -1117,6 +1130,7 @@ class Resolver:
                     published=entry.modules,
                     published_data=entry.data,
                 )
+            check_runtime(package.manifest)
             packages[name] = package
         edges: dict[str, set[str]] = {root.name: set()}
         for requirement, _node in visited:
@@ -1176,7 +1190,7 @@ def _who_text(dependent: Node | None, manifest: Manifest) -> str:
 
 
 def _entry_manifest(entry: IndexEntry) -> Manifest:
-    return Manifest(name=entry.name, version=entry.version)
+    return Manifest(name=entry.name, version=entry.version, quivers=entry.quivers)
 
 
 __all__ = [

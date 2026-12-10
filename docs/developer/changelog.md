@@ -6,6 +6,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Added
 
+- A package can declare its Quivers runtime requirement with `quivers = ">=0.86"` in `[package]`. Both registries record the constraint, and resolution checks it for each selected release.
 - Publishers can request a short name with `qvr request-grant`. Index maintainers can run `qvr notify-grants` to receive pending reviews by email and public Bluesky mention. Each recipient has a separate delivery history.
 
 ## [0.86.0] - 2026-12-10

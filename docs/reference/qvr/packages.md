@@ -88,6 +88,7 @@ ewt = { layers = "at://did:plc:abc/pub.layers.corpus.corpus/ewt", path = "data/e
 | --- | --- |
 | `package.name` | a lowercase identifier, the first segment of every module path the package provides |
 | `package.version` | `MAJOR.MINOR.PATCH` |
+| `package.quivers` | optional version specifiers for the Quivers runtime, such as `>=0.86,<0.90` |
 | `package.modules` | the modules other packages may import; every other module of the package is private to it |
 | `package.source` | the directory below the package that module paths are relative to (`.` by default) |
 | `holes` | the package's [holes](linking-and-sites.md#holes), each with the module that fills it when no link does |
@@ -96,6 +97,18 @@ ewt = { layers = "at://did:plc:abc/pub.layers.corpus.corpus/ewt", path = "data/e
 | `indexes` | the package indexes indexed dependencies are looked up in: git repositories, or atproto accounts `at://<handle-or-did>` that grant names to packages |
 | `features` | named selections of [optional dependencies and modules](#optional-features) |
 | `data` | the [data the package ships](#data-dependencies) beside its code: a file inside the package, or a Layers collection read from a Lairs dataset directory |
+
+The optional `quivers` field in `[package]` constrains the runtime
+that provides `std`. For instance, `quivers = ">=0.86"` accepts 0.86.0
+and later releases. Use comma-separated version specifiers to impose
+several conditions. Omitting the field allows any runtime. The resolver
+checks the root and every selected package, including offline builds.
+This condition is independent of the minimum versions in `[dependencies]`.
+
+Both git index entries and atproto version records carry the constraint.
+`qvr info` displays it. `qvr add NAME` chooses the latest compatible
+release, and `qvr update NAME` stays on the package's compatibility line.
+The lockfile already pins the version of `std`.
 
 A module of the package `discourse` is `discourse` or `discourse.*`, found below `source`:
 `discourse.score` is `src/discourse/score.qvr`. An unknown key, a mistyped value, a module outside

@@ -282,3 +282,11 @@ def test_registry_default_and_manifest_override() -> None:
     )
     assert override.dependencies == implicit.dependencies
     assert override.index_url(DEFAULT_INDEX_NAME) == "local"
+
+
+@pytest.mark.parametrize("constraint", ['""', '">="', '"0.86"', "3", '"^0.85"'])
+def test_invalid_runtime_constraint_is_refused(constraint: str) -> None:
+    with pytest.raises(ManifestError, match="quivers"):
+        parse_manifest(
+            MANIFEST.replace("[package]", f"[package]\nquivers = {constraint}")
+        )

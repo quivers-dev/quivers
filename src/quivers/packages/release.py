@@ -429,6 +429,7 @@ def _publishable_entry(
     return IndexEntry(
         name=manifest.name,
         version=manifest.version,
+        quivers=manifest.quivers,
         url=url,
         commit=commit,
         documentation=docs,

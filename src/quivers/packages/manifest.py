@@ -60,6 +60,7 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers.dsl.modules.identity import parse_module_path
+from quivers.packages._runtime import constraint
 from quivers.packages.atnames import SCHEME, is_actor, parse_package_reference
 from quivers.packages.versions import Version, VersionError, parse_requirement
 
@@ -296,6 +297,8 @@ class Manifest(dx.Model):
         The package's name, the first segment of its module paths.
     version : Version
         The package's version.
+    quivers : str
+        Runtime version specifiers, or the empty string when unrestricted.
     modules : tuple[str, ...]
         The modules dependents may import, sorted.
     source : str
@@ -331,6 +334,7 @@ class Manifest(dx.Model):
     features: tuple[Feature, ...] = ()
     active_features: tuple[str, ...] | None = None
     disabled_modules: tuple[str, ...] = ()
+    quivers: str = ""
 
     def select_features(self, names: tuple[str, ...] | None = None) -> Manifest:
         """Project the manifest to a feature selection, using defaults when omitted."""
@@ -693,8 +697,18 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
     if not package:
         raise ManifestError(f"{where}: a manifest needs a [package] table")
     _refuse_unknown(
-        package, ("name", "version", "modules", "source"), f"{where}: package"
+        package,
+        ("name", "version", "modules", "source", "quivers"),
+        f"{where}: package",
     )
+    try:
+        quivers = (
+            constraint(_string(package, "quivers", f"{where}: package"))
+            if "quivers" in package
+            else ""
+        )
+    except VersionError as error:
+        raise ManifestError(f"{where}: package.quivers: {error}") from error
     name = _string(package, "name", f"{where}: package")
     if not _NAME.fullmatch(name):
         raise ManifestError(
@@ -788,6 +802,7 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
     return Manifest(
         name=name,
         version=version,
+        quivers=quivers,
         modules=tuple(sorted(modules)),
         source=Path(source).as_posix(),
         holes=tuple(holes),
