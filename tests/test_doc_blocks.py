@@ -44,7 +44,9 @@ Python blocks
 Each fenced ```python block under ``docs/tutorials/`` is executed in
 order, with per-file shared state: every block sees the namespace
 built by the previous blocks in the same file (matching the way a
-reader copies the chapter into a REPL). Outside tutorials, an explicit
+reader copies the chapter into a REPL). A page's blocks are thus one
+test, `test_python_doc_page`, so they run in one process under any
+pytest-xdist distribution. Outside tutorials, an explicit
 ``<!-- python: run -->`` marker opts an example into the same execution.
 The block's mode is chosen by
 the same HTML-comment surface, scoped to a separate marker so QVR and
@@ -67,6 +69,8 @@ means a published example doesn't compile or doesn't run.
 from __future__ import annotations
 
 import re
+import subprocess
+import traceback
 from pathlib import Path
 
 import pytest
@@ -123,12 +127,36 @@ def _py_marker_before(text: str, fence_start: int, *, default: str = "run") -> s
 
 
 def _iter_md_files() -> list[Path]:
+    """The Markdown files the documentation is made of.
+
+    These are the Markdown files git tracks under each documentation root,
+    so a file the repository does not hold, such as an operating system's
+    sidecar beside a doc page or an editor's backup, is never collected.
+
+    Returns
+    -------
+    list[Path]
+        The files, root by root, each root's in path order.
+
+    Raises
+    ------
+    subprocess.CalledProcessError
+        If the repository root is not a git work tree.
+    """
     files: list[Path] = []
     for root in _DOC_ROOTS:
-        if root.is_dir():
-            files.extend(sorted(root.rglob("*.md")))
-        elif root.is_file():
-            files.append(root)
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "--", str(root.relative_to(_REPO_ROOT))],
+            cwd=_REPO_ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        files.extend(
+            sorted(
+                _REPO_ROOT / name for name in listed.split("\0") if name.endswith(".md")
+            )
+        )
     return files
 
 
@@ -256,25 +284,60 @@ def test_literate_documents_check() -> None:
     assert not problems, "\n".join(problems)
 
 
-# Per-file namespaces accumulated as python blocks execute in file order.
-_PY_NAMESPACES: dict[str, dict] = {}
+def _python_pages() -> dict[str, list[tuple[int, str]]]:
+    """Group the collected Python blocks by page, in page order.
+
+    Returns
+    -------
+    dict[str, list[tuple[int, str]]]
+        Each page's blocks, as their index and source.
+    """
+    pages: dict[str, list[tuple[int, str]]] = {}
+    for path, index, _, source in _PY_BLOCKS:
+        pages.setdefault(path, []).append((index, source))
+    return pages
+
+
+def run_python_page(path: str, blocks: list[tuple[int, str]]) -> list[str]:
+    """Run a page's Python blocks in order, in the page's one namespace.
+
+    A block reads what the blocks before it define, so a page is run as a
+    whole. After a failing block the rest run in a fresh namespace, so one
+    failure is reported where it happens rather than in every later block
+    that would read its names.
+
+    Parameters
+    ----------
+    path : str
+        The page, relative to the repository root.
+    blocks : list[tuple[int, str]]
+        The page's blocks, as their index and source, in page order.
+
+    Returns
+    -------
+    list[str]
+        Each failing block, as ``PATH:pyblkINDEX`` and its traceback.
+    """
+    failures: list[str] = []
+    namespace: dict[str, object] = {"__name__": "__doc_block__"}
+    for index, source in blocks:
+        try:
+            exec(compile(source, f"{path}:pyblk{index}", "exec"), namespace)
+        except Exception:
+            failures.append(f"{path}:pyblk{index}\n{traceback.format_exc()}")
+            namespace = {"__name__": "__doc_block__"}
+    return failures
+
+
+_PY_PAGES = _python_pages()
 
 
 @pytest.mark.parametrize(
-    ("path", "index", "mode", "source"),
-    _PY_BLOCKS,
-    ids=[f"{p}:pyblk{i}:{m}" for p, i, m, _ in _PY_BLOCKS],
+    ("path", "blocks"), list(_PY_PAGES.items()), ids=list(_PY_PAGES)
 )
-def test_python_doc_block(path: str, index: int, mode: str, source: str) -> None:
-    del mode  # every collected block runs
-    ns = _PY_NAMESPACES.setdefault(path, {"__name__": "__doc_block__"})
-    try:
-        exec(compile(source, f"{path}:pyblk{index}", "exec"), ns)
-    except Exception:
-        # Make subsequent blocks in the same file see a clean slate so
-        # one failure doesn't cascade.
-        _PY_NAMESPACES[path] = {"__name__": "__doc_block__"}
-        raise
+def test_python_doc_page(path: str, blocks: list[tuple[int, str]]) -> None:
+    failures = run_python_page(path, blocks)
+    assert not failures, "\n".join(failures)
 
 
 @pytest.mark.parametrize(

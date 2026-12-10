@@ -329,9 +329,12 @@ def specialize_data_extents(
             pending.extend(_children(node))
         return False
 
+    # only a program reads the module's object: a define naming an open
+    # object binds its own extent, which each call instantiates
+    programs = {entry.computation for entry in checked.entries}
     computations = []
     for computation in checked.computations:
-        if not opens(computation.telescope):
+        if computation.id not in programs or not opens(computation.telescope):
             computations.append(computation)
             continue
         if nested_binders(computation.body):

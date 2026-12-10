@@ -110,6 +110,7 @@ from quivers.qiec.module import QiecModule
 from quivers.qiec.names import member_name
 from quivers.qiec.numbers import number_kind
 from quivers.qiec.programs import ProgramEntry
+from quivers.qiec.kinds import IndexBinder
 from quivers.qiec.types import RecordType, TypeApplication, TypeExpr, render_static
 
 EXPERIMENT_FORMAT = "qvr-experiment/v2"
@@ -526,6 +527,69 @@ def _handler_result(
         if isinstance(argument, QiecTypeExpr):
             mapping[str(binder.name)] = argument
     return cast(QiecTypeExpr, _substitute(declaration.output_type, mapping))
+
+
+def _check_extent_clauses(
+    experiment: ExperimentDecl, extents: frozenset[str], file: str
+) -> None:
+    """Refuse a clause giving a static extent anything but a natural number.
+
+    A computation's static extent is a natural number the run reads off
+    the data it shapes; an experiment fixes or sweeps one only by a
+    natural-number literal, since a data, upstream, or ``let`` clause
+    fills a parameter, not an extent.
+
+    Parameters
+    ----------
+    experiment : ExperimentDecl
+        The experiment.
+    extents : frozenset[str]
+        The names of the computation's index binders.
+    file : str
+        The file declaring the experiment, for diagnostics.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-name`` if a data, upstream, or ``let``
+        clause binds an extent, or a ``fix`` or ``sweep`` gives one a value
+        that is not a natural number.
+    """
+    if not extents:
+        return
+    bound = (
+        *((item.name, item.line, item.col) for item in experiment.data),
+        *((item.name, item.line, item.col) for item in experiment.upstreams),
+        *((item.binder.name, item.line, item.col) for item in experiment.bindings),
+    )
+    for item_name, line, column in bound:
+        if item_name in extents:
+            raise ExperimentError(
+                "experiment-name",
+                f"{item_name} is a static extent of {experiment.program}; give "
+                f"it with fix or sweep, or leave it to the data it shapes",
+                file=file,
+                line=line,
+                column=column,
+            )
+    literals = (
+        *((item.name, (item.value,), item.line, item.col) for item in experiment.fixed),
+        *((item.name, item.values, item.line, item.col) for item in experiment.sweeps),
+    )
+    for item_name, texts, line, column in literals:
+        if item_name not in extents:
+            continue
+        for text in texts:
+            value = json.loads(text)
+            if type(value) is not int or value < 0:
+                raise ExperimentError(
+                    "experiment-name",
+                    f"{item_name} is a static extent of {experiment.program}, "
+                    f"a natural number, and is given {text}",
+                    file=file,
+                    line=line,
+                    column=column,
+                )
 
 
 def _wrapper(
@@ -1681,6 +1745,21 @@ def _plan(
             if point.kind == "program"
             else "parameter of the computation"
         )
+    # a computation's static extent is read off the data it shapes, or
+    # fixed or swept by the experiment when no data shapes it
+    extents: frozenset[str] = frozenset()
+    if point.kind == "computation":
+        computation = next(
+            item for item in module.computations if item.name == entry_name
+        )
+        extents = frozenset(
+            binder.name
+            for binder in computation.telescope
+            if isinstance(binder, IndexBinder)
+        )
+        if extents:
+            accepted = accepted | extents
+            kind_label = "parameter or static extent of the computation"
     initial = (
         *((item.name, item.line, item.col) for item in experiment.data),
         *((item.name, item.line, item.col) for item in experiment.upstreams),
@@ -1750,6 +1829,7 @@ def _plan(
                 column=column,
             )
         named[item_name] = (line, column)
+    _check_extent_clauses(experiment, extents, file)
     if point.kind == "computation":
         missing = [
             p.name

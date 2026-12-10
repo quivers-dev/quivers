@@ -23,7 +23,7 @@ program still runs on the reference machine, but it cannot be fit.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from quivers.qiec.elimination import first_order_module
 from quivers.dsl.ast_nodes import (
@@ -41,6 +41,7 @@ from quivers.dsl.ast_nodes import (
     LetExprLambda,
     LetExprLiteral,
     LetExprNode,
+    LetExprProjection,
     LetExprRecord,
     LetExprVar,
     LetFactorBinder,
@@ -53,7 +54,11 @@ from quivers.dsl.ast_nodes import (
     TypeName,
 )
 from quivers.dsl.compiler._prelude import CompileError
-from quivers.dsl.let_expr_traversal import substitute_let_expr, walk_let_expr
+from quivers.dsl.let_expr_traversal import (
+    map_let_expr,
+    substitute_let_expr,
+    walk_let_expr,
+)
 from quivers.dsl.pure_builtins import BUILTIN_REGISTRY
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.canonical import (
@@ -849,8 +854,8 @@ def _value_type(value: Value) -> TypeExpr:
     return REAL
 
 
-def _record_locals(module: QiecModule, program: str) -> dict[str, RecordType]:
-    """The record type of each record-valued name of a program.
+def _local_types(module: QiecModule, program: str) -> dict[str, TypeExpr]:
+    """The checked type of each parameter and binder of a program.
 
     Parameters
     ----------
@@ -861,8 +866,9 @@ def _record_locals(module: QiecModule, program: str) -> dict[str, RecordType]:
 
     Returns
     -------
-    dict[str, RecordType]
-        The program's parameters and binders whose type is a record.
+    dict[str, TypeExpr]
+        The type of each of the program's parameters and binders, with
+        records still records; the first binding of a name wins.
     """
     entry = next((item for item in module.entries if item.name == program), None)
     computation = next(
@@ -879,10 +885,9 @@ def _record_locals(module: QiecModule, program: str) -> dict[str, RecordType]:
         *computation.parameters,
         *(local for local, _ in _checked_bindings(computation.body).values()),
     ]
-    found: dict[str, RecordType] = {}
+    found: dict[str, TypeExpr] = {}
     for local in locals_:
-        if isinstance(local.type, RecordType):
-            found.setdefault(local.name, local.type)
+        found.setdefault(local.name, local.type)
     return found
 
 
@@ -915,6 +920,22 @@ def _checked_bindings(body: Computation | None) -> dict[str, tuple[Local, Comput
         elif isinstance(node, Handle | NewInstance | WithTraceAddresses):
             pending.append(node.computation if isinstance(node, Handle) else node.body)
     return bindings
+
+
+def _reads_path(node: LetExprNode) -> bool:
+    """Whether a node is a projection, read with its whole path at once.
+
+    Parameters
+    ----------
+    node : LetExprNode
+        The node.
+
+    Returns
+    -------
+    bool
+        Whether ``node`` projects a field.
+    """
+    return isinstance(node, LetExprProjection)
 
 
 def _reads_records(expr: LetExprNode, heads: frozenset[str]) -> bool:
@@ -1117,7 +1138,7 @@ class CallLowering:
         occupied: set[str],
     ) -> None:
         self.program = program
-        self.record_types = _record_locals(module, program)
+        self.local_types = _local_types(module, program)
         module = first_order_module(module)
         self.module = module
         self.families = {
@@ -1140,18 +1161,13 @@ class CallLowering:
         self.refusal: CompileError | None = None
         self.lambdas: dict[str, LetExprLambda] = {}
         self.bindings = _checked_bindings(self.checked_body)
-        parameters = next(
-            (
-                item.parameters
-                for item in module.computations
-                if entry is not None and item.id == entry.computation
-            ),
-            (),
-        )
-        # every name a record may be bound to: the checked binders and
-        # the program's parameters
-        self.heads = frozenset(self.bindings) | frozenset(
-            local.name for local in parameters
+        # the names a path of fields reads: the program's parameters and
+        # binders whose checked type is a record; a path through any other
+        # name (an arrow's `f.dagger`) is that value's own operation
+        self.heads = frozenset(
+            name
+            for name, type_ in self.local_types.items()
+            if isinstance(type_, RecordType)
         )
         self.sampleables: dict[Local, Value] = {}
 
@@ -1248,10 +1264,6 @@ class CallLowering:
     def field_read(self, name: str, line: int, col: int) -> LetExprNode:
         """A path of fields of a record name, as the product it is held as.
 
-        The compiled runtime holds a record as the product of its fields
-        in canonical (label) order, and a record of one field as that
-        field.
-
         Parameters
         ----------
         name : str
@@ -1273,8 +1285,60 @@ class CallLowering:
             fields; the checked program refuses both first.
         """
         head, *labels = name.split(".")
-        expression: LetExprNode = LetExprVar(name=head, line=line, col=col)
-        current: TypeExpr | None = self.record_types.get(head)
+        expression, _ = self.read_fields(
+            LetExprVar(name=head, line=line, col=col),
+            self.local_types.get(head),
+            labels,
+            name,
+            line,
+            col,
+        )
+        return expression
+
+    def read_fields(
+        self,
+        record: LetExprNode,
+        type_: TypeExpr | None,
+        labels: Sequence[str],
+        name: str,
+        line: int,
+        col: int,
+    ) -> tuple[LetExprNode, TypeExpr | None]:
+        """Read a path of fields of a record value by its checked type.
+
+        The compiled runtime holds a record as the product of its fields
+        in canonical (label) order, and a record of one field as that
+        field, so a field is a subscript by its label's position, and a
+        field of a one-field record is the record itself.
+
+        Parameters
+        ----------
+        record : LetExprNode
+            The expression holding the record.
+        type_ : TypeExpr or None
+            Its checked type; ``None`` when no checked type is known.
+        labels : Sequence[str]
+            The labels read, outermost first.
+        name : str
+            The path as written, for a refusal.
+        line : int
+            The line of the expression reading it.
+        col : int
+            Its column.
+
+        Returns
+        -------
+        tuple[LetExprNode, TypeExpr | None]
+            The subscripts reading the field, and the field's type.
+
+        Raises
+        ------
+        CompileError
+            If a value read is not a record or a label is not one of its
+            fields; the checked program refuses both first.
+        """
+        expression = record
+        current = type_
         for label in labels:
             if not isinstance(current, RecordType) or current.row.lookup(label) is None:
                 raise CompileError(
@@ -1292,7 +1356,101 @@ class CallLowering:
                     col=col,
                 )
             current = current.row.lookup(label)
-        return expression
+        return expression, current
+
+    def item_fields(
+        self,
+        expr: LetExprNode,
+        item: LetExprNode,
+        item_type: TypeExpr | None,
+        line: int,
+        col: int,
+    ) -> LetExprNode:
+        """Read the fields a traversed function's argument names.
+
+        After the item has been substituted for the function's parameter,
+        a field of the parameter is a projection of the item, read here by
+        the item's checked type; a path of fields of a record bound in the
+        program is read by that record's type, as in the program's body.
+
+        Parameters
+        ----------
+        expr : LetExprNode
+            The argument, with the item substituted.
+        item : LetExprNode
+            The item expression, ``xs[i]``.
+        item_type : TypeExpr or None
+            The item's checked type; ``None`` when the source is not a
+            name of the program, so its type is not known here.
+        line : int
+            The traverse's line.
+        col : int
+            Its column.
+
+        Returns
+        -------
+        LetExprNode
+            The argument reading every field positionally.
+
+        Raises
+        ------
+        CallNotLowered
+            If the argument reads a field of an item whose type is not
+            known.
+        """
+
+        def rewrite(node: LetExprNode) -> LetExprNode:
+            """Read one field path, or rebuild a node over its children.
+
+            Parameters
+            ----------
+            node : LetExprNode
+                A node of the argument.
+
+            Returns
+            -------
+            LetExprNode
+                The node, its field reads positional.
+
+            Raises
+            ------
+            CallNotLowered
+                If the node reads a field of an item whose type is not
+                known.
+            """
+            if isinstance(node, LetExprProjection):
+                labels: list[str] = []
+                root: LetExprNode = node
+                while isinstance(root, LetExprProjection):
+                    labels.insert(0, root.label)
+                    root = root.record
+                path = ".".join(labels)
+                if root == item:
+                    if item_type is None:
+                        raise CallNotLowered(
+                            f"reads the field `{path}` of the items of a source "
+                            f"that is not a name of the program, whose item "
+                            f"type the compiled runtime does not know; bind the "
+                            f"source with `let` first"
+                        )
+                    return self.read_fields(item, item_type, labels, path, line, col)[0]
+                rebuilt = map_let_expr(
+                    root, rewrite, descend=lambda child: not _reads_path(child)
+                )
+                for label in labels:
+                    rebuilt = LetExprProjection(
+                        record=rebuilt, label=label, line=node.line, col=node.col
+                    )
+                return rebuilt
+            if (
+                isinstance(node, LetExprVar)
+                and "." in node.name
+                and node.name.partition(".")[0] in self.heads
+            ):
+                return self.field_read(node.name, line, col)
+            return node
+
+        return map_let_expr(expr, rewrite, descend=lambda child: not _reads_path(child))
 
     def draw_fields(self, step: SampleStep | ObserveStep) -> tuple[ProgramStep, ...]:
         """A draw reading fields of records, with each field bound first.
@@ -1541,12 +1699,33 @@ class CallLowering:
             plate,
             families=self.families,
         )
-        if isinstance(source, LetExprVar):
+        item_type: TypeExpr | None = None
+        if isinstance(source, LetExprVar) and "." not in source.name:
             source_name = source.name
+            source_type = self.local_types.get(source.name)
         else:
+            source_type = None
+            if isinstance(source, LetExprVar):
+                head, *labels = source.name.split(".")
+                source, source_type = self.read_fields(
+                    LetExprVar(name=head, line=source.line, col=source.col),
+                    self.local_types.get(head),
+                    labels,
+                    source.name,
+                    step.line,
+                    step.col,
+                )
             source_name = _fresh(f"{step.name}_source", self.occupied)
             lowering.steps.append(
                 LetStep(name=source_name, value=source, line=step.line, col=step.col)
+            )
+        source_shape = tensor_shape(source_type) if source_type is not None else None
+        if source_shape is not None and source_shape[1]:
+            element, dimensions = source_shape
+            item_type = (
+                element
+                if len(dimensions) == 1
+                else tensor_type(element, dimensions[1:])
             )
         item = LetExprIndex(
             array=LetExprVar(name=source_name),
@@ -1561,7 +1740,13 @@ class CallLowering:
         for parameter, argument in zip(
             callee.parameters, function.body.args, strict=True
         ):
-            applied = substitute_let_expr(argument, {function.param: item})
+            applied = self.item_fields(
+                substitute_let_expr(argument, {function.param: item}),
+                item,
+                item_type,
+                step.line,
+                step.col,
+            )
             lifted = plate.lifted_type(parameter.type)
             name = _fresh(f"{step.name}_{parameter.name}", self.occupied)
             lowering.steps.append(

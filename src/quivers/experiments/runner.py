@@ -495,7 +495,33 @@ def _run_outputs(
     plan: ExperimentPlan,
     given: Mapping[str, HostValue],
     cache: FitCache,
+    fixed: Mapping[str, JsonValue],
 ) -> JsonValue:
+    """Run one point of a sampling experiment through the run cache.
+
+    Parameters
+    ----------
+    plan : ExperimentPlan
+        The experiment.
+    given : Mapping[str, HostValue]
+        The entry's inputs at the point, by name.
+    cache : FitCache
+        The cache the run is stored in and read from.
+    fixed : Mapping[str, JsonValue]
+        The point's ``fix`` and ``sweep`` values, by name, from which a
+        computation's fixed static extents are read.
+
+    Returns
+    -------
+    JsonValue
+        The run's outputs: its key, its result, and its result's schema.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-method`` if the method does not run an
+        entry.
+    """
     method = experiment_method(plan.method)
     if method is None or method.build_run is None:
         raise ExperimentError("experiment-method", f"{plan.method} is not a run method")
@@ -505,8 +531,16 @@ def _run_outputs(
     arguments: tuple[HostValue, ...] = ()
     data: dict[str, HostValue] = {}
     sites: dict[str, HostValue] = {}
+    statics: tuple[str, ...] = ()
     if point.kind == "computation":
         arguments = tuple(given[name] for name in parameters)
+        # an extent the experiment fixes or sweeps; the run reads the
+        # others off the arguments they shape
+        statics = tuple(
+            f"{name}={json.dumps(fixed[name])}"
+            for name in point.statics
+            if name in fixed
+        )
     else:
         data = {name: value for name, value in given.items() if name in parameters}
         sites = {name: value for name, value in given.items() if name not in parameters}
@@ -516,6 +550,7 @@ def _run_outputs(
         arguments,
         data=data,
         sites=sites,
+        static_arguments=statics,
         fuel=settings.fuel,
         seed=plan.seed,
         numbers=settings.numbers,
@@ -703,6 +738,8 @@ def _fit_outputs(
                 "r_hat": _tensor_json(item.r_hat),
                 "ess_bulk": _tensor_json(item.ess_bulk),
                 "ess_tail": _tensor_json(item.ess_tail),
+                "mcse_mean": _tensor_json(item.mcse_mean),
+                "mcse_sd": _tensor_json(item.mcse_sd),
             }
             for site, item in summaries.items()
         },
@@ -1075,7 +1112,7 @@ def run_experiment(
                 plan, given, cache, lineage=lineage, refresh=refresh_fit
             )
         else:
-            outputs = _run_outputs(plan, given, cache)
+            outputs = _run_outputs(plan, given, cache, _values(plan, point))
         ended = datetime.now(UTC)
         log = [
             *learning_log,

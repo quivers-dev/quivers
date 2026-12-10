@@ -284,11 +284,17 @@ def _field(value, key):
     raise ValueError(f"observable field or coordinate {key!r} is unavailable")
 
 
+# the statistics a fit's summary stores for each site and reported value
+_FIT_STATISTICS = frozenset(
+    {"mean", "sd", "r_hat", "ess_bulk", "ess_tail", "mcse_mean", "mcse_sd"}
+)
+
+
 def _fit_projection(output, selector):
     table, *rest = selector
     if table == "summary" and len(rest) >= 2:
         site, statistic, *indices = rest
-        if statistic in {"mean", "sd", "r_hat", "ess_bulk", "ess_tail"}:
+        if statistic in _FIT_STATISTICS:
             value = _field(_field(_field(output, table), site), statistic)
             for index in indices:
                 value = _field(value, index)

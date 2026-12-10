@@ -477,6 +477,11 @@ transducer when its output is unobserved. `closure` bounds the size of
 each such cycle that the query closes, and a `closure` of zero refuses a
 cycle, naming the limit to raise. `best` closes no cycle, so `closure`
 does not bound it. A sampled path through a cycle is bounded by `work`.
+A draw and a path entropy leave out every arc, start, and stop whose
+weight is the algebra's zero, a weight of `0.0` in a `markov` relation,
+since no path of positive weight takes it, so such arcs add nothing to
+the cycles `closure` bounds. A path sum and the expected counts keep
+them, since their derivatives in a weight at zero run through them.
 A cycle larger than `closure` is solved iteratively, to the relative
 `tolerance` within `iterations` sweeps; a call that does not converge is
 refused, naming both.

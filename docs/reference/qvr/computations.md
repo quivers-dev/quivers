@@ -51,6 +51,23 @@ define four() : Int !{} =
     return value
 ```
 
+An object is an extent by its size wherever an index is: with `object Row : FinSet 3`,
+`Real[Fin Row]` is `Real[Fin 3]`, in a signature, a body, or a record's field. An object declared
+`FinSet _` has no size of its own, so a define whose parameter, result, or effect types name it is
+generic in it: the object's name becomes a `Nat` binder of the define, after the declared ones,
+which a call infers from its operands and a run reads off its arguments. Below, `counted` runs on
+any number of messages, and a program over the same object calls it at the size its data fix.
+Anywhere else, such as a record's field or a body's annotation in a define whose signature does not
+name it, an open object is refused.
+
+<!-- compile: qiec -->
+```qvr
+object Message : FinSet _
+
+define counted(messages : String[Fin Message]) : Real[Fin Message] !{} =
+    return map(messages, m -> 1.0)
+```
+
 A body may be followed by a `where` block of indented `define`s, visible only in that body and
 able to read its parameters and call one another recursively. A parameter may have a
 [function type](records-variants-and-functions.qvr.md#function-types-and-values) `A -> B !{e}`, and a

@@ -1609,6 +1609,94 @@ def load_runtime_configuration(path: str | Path) -> RuntimeConfiguration:
     return runtime_configuration_from_data(data)
 
 
+def parse_static_assignments(
+    module: QiecModule,
+    computation: str,
+    assignments: tuple[str, ...],
+) -> tuple[StaticArgument | None, ...]:
+    """Resolve ``NAME=TERM`` specializations, some binders left open.
+
+    The terms are read as `parse_static_arguments` reads them; a binder
+    no assignment names is left open, for a run to read off its
+    arguments.
+
+    Parameters
+    ----------
+    module
+        The module declaring ``computation`` and the names its terms may use.
+    computation
+        The named computation whose telescope is being instantiated.
+    assignments
+        ``NAME=TERM`` strings, at most one per telescope binder, in any
+        order.
+
+    Returns
+    -------
+    tuple[StaticArgument | None, ...]
+        One entry per telescope binder, in the telescope's order: the
+        parsed argument, or ``None`` for a binder no assignment names.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-computation`` if the computation is unknown, or
+        ``qiec-run-static`` if an assignment is malformed, repeated, names a
+        binder the telescope lacks, or does not parse at the binder's sort.
+    """
+
+    selected = next(
+        (
+            candidate
+            for candidate in module.computations
+            if candidate.name == computation
+        ),
+        None,
+    )
+    if selected is None:
+        _fail("qiec-run-computation", f"unknown QIEC computation {computation!r}")
+    assert selected is not None
+    values: dict[str, str] = {}
+    for assignment in assignments:
+        name, separator, value = assignment.partition("=")
+        if not separator or not name or not value:
+            _fail(
+                "qiec-run-static",
+                f"static argument {assignment!r} must have the form NAME=TERM",
+                computation,
+                selected.origin,
+            )
+        if name in values:
+            _fail(
+                "qiec-run-static",
+                f"static argument {name!r} was supplied more than once",
+                computation,
+                selected.origin,
+            )
+        values[name] = value
+    unknown = set(values) - {binder.name for binder in selected.telescope}
+    if unknown:
+        _fail(
+            "qiec-run-static",
+            f"invalid static specialization: unknown {', '.join(sorted(unknown))}",
+            computation,
+            selected.origin,
+        )
+    try:
+        return tuple(
+            _parse_static(module, binder, values[binder.name])
+            if binder.name in values
+            else None
+            for binder in selected.telescope
+        )
+    except (TypeError, ValueError) as error:
+        _fail(
+            "qiec-run-static",
+            f"invalid static specialization for {computation!r}: {error}",
+            computation,
+            selected.origin,
+        )
+
+
 def parse_static_arguments(
     module: QiecModule,
     computation: str,
@@ -1643,63 +1731,23 @@ def parse_static_arguments(
         binder the telescope lacks, omits one it has, or does not parse at
         the binder's sort.
     """
-
+    parsed = parse_static_assignments(module, computation, assignments)
     selected = next(
-        (
-            candidate
-            for candidate in module.computations
-            if candidate.name == computation
-        ),
-        None,
+        candidate for candidate in module.computations if candidate.name == computation
     )
-    if selected is None:
-        _fail("qiec-run-computation", f"unknown QIEC computation {computation!r}")
-    assert selected is not None
-    values: dict[str, str] = {}
-    for assignment in assignments:
-        name, separator, value = assignment.partition("=")
-        if not separator or not name or not value:
-            _fail(
-                "qiec-run-static",
-                f"static argument {assignment!r} must have the form NAME=TERM",
-                computation,
-                selected.origin,
-            )
-        if name in values:
-            _fail(
-                "qiec-run-static",
-                f"static argument {name!r} was supplied more than once",
-                computation,
-                selected.origin,
-            )
-        values[name] = value
-    expected = {binder.name for binder in selected.telescope}
-    unknown = set(values) - expected
-    missing = expected - set(values)
-    if unknown or missing:
-        detail: list[str] = []
-        if missing:
-            detail.append(f"missing {', '.join(sorted(missing))}")
-        if unknown:
-            detail.append(f"unknown {', '.join(sorted(unknown))}")
+    missing = [
+        binder.name
+        for binder, argument in zip(selected.telescope, parsed, strict=True)
+        if argument is None
+    ]
+    if missing:
         _fail(
             "qiec-run-static",
-            "invalid static specialization: " + "; ".join(detail),
+            f"invalid static specialization: missing {', '.join(sorted(missing))}",
             computation,
             selected.origin,
         )
-    try:
-        return tuple(
-            _parse_static(module, binder, values[binder.name])
-            for binder in selected.telescope
-        )
-    except (TypeError, ValueError) as error:
-        _fail(
-            "qiec-run-static",
-            f"invalid static specialization for {computation!r}: {error}",
-            computation,
-            selected.origin,
-        )
+    return tuple(argument for argument in parsed if argument is not None)
 
 
 class HoleRun(QiecModel):
@@ -3321,6 +3369,7 @@ __all__ = [
     "available_runtime_providers",
     "load_runtime_configuration",
     "parse_static_arguments",
+    "parse_static_assignments",
     "register_runtime_provider",
     "resume_run",
     "run_named",

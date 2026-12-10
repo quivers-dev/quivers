@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import math
 
+import arviz as az
+import numpy as np
 import pytest
 
 from quivers._document_evidence import EvidenceError, requests, stage
@@ -241,3 +244,59 @@ def test_native_record_selector_uses_the_checked_field_type(tmp_path):
     assert values["example"].schema.family == "Int"
     document.write_text(request(run, select="result.value.renamed"))
     assert verify_document(document, store=store)[1][0].code == "evidence-selector"
+
+
+def test_a_fit_reports_split_rhat_ess_and_mcse_as_arviz_computes_them(tmp_path):
+    """A NUTS fit stores each convergence diagnostic and a document reads it.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        The test's directory.
+    """
+    source = tmp_path / "model.qvr"
+    source.write_text("""\
+object Obs : FinSet 1
+export program model : Obs -> Obs
+    let value <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Obs <- Normal(loc=value, scale=1.0)
+    return value
+experiment fits
+    program model
+    fix y = [0.5]
+    infer nuts(warmup=30, draws=60, chains=2)
+    seed 11
+""")
+    store = ArtifactStore(tmp_path / "cache")
+    (run,) = run_experiment(plan_experiment(source, "fits", locked=True), store=store)
+    record = run.record
+    assert isinstance(record, dict)
+    outputs = record["outputs"]
+    assert isinstance(outputs, dict)
+    recorded, summaries = outputs["draws"], outputs["summary"]
+    assert isinstance(recorded, dict) and isinstance(summaries, dict)
+    stored = summaries["value"]
+    assert isinstance(stored, dict)
+    draws = np.asarray(recorded["value"], dtype=np.float64)
+    assert draws.shape == (2, 60)
+    squared = (draws - draws.mean()) ** 2
+    expected = {
+        "r_hat": float(az.rhat(draws, method="rank")),
+        "ess_bulk": float(az.ess(draws, method="bulk")),
+        "ess_tail": float(az.ess(draws, method="tail", prob=(0.05, 0.95))),
+        "mcse_mean": float(az.mcse(draws, method="mean")),
+        # the delta method on the variance, with the ESS of the squared
+        # deviations
+        "mcse_sd": math.sqrt(
+            ((squared**2).mean() - squared.mean() ** 2)
+            / (4 * squared.mean() * float(az.ess(squared, method="mean")))
+        ),
+    }
+    for statistic, value in expected.items():
+        assert stored[statistic] == pytest.approx(value, rel=1e-10), statistic
+        document = tmp_path / f"{statistic}.qmd"
+        document.write_text(request(run, select=f"summary.value.{statistic}"))
+        values, errors = verify_document(document, store=store)
+        assert not errors, statistic
+        assert values["example"].value == stored[statistic]
+        assert values["example"].evidence == "estimate"
