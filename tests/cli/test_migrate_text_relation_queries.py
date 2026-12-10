@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from quivers.cli.migrations import MigrationError
-from quivers.cli.migrations import v0_79_0_to_v0_80_0 as release
+from quivers.cli.migrations import MigrationError, compose_migration
+from quivers.cli.migrations import v0_84_0_to_v0_85_0 as release
 from quivers.cli.migrations._features import Cut, RewriteExample
 from quivers.dsl import loads
 
@@ -88,3 +88,18 @@ def test_released_sources_migrate_to_sources_that_compile(path: str) -> None:
     assert b"pair_weight" not in migrated
     assert b"conditional_log_prob" not in migrated
     loads(migrated.decode("utf-8"))
+
+
+@pytest.mark.parametrize(
+    "revision", ["v0.79.0", "v0.80.0", "v0.81.0", "v0.82.0", "v0.83.0", "v0.84.0"]
+)
+def test_a_source_of_every_released_grammar_reaches_head_rewritten(
+    revision: str,
+) -> None:
+    # the released grammars 0.79 through 0.83 are one grammar and 0.84 only
+    # extends it, so the released file is source of each, and the chain
+    # carries it through the hop to 0.84 and the release hop to the
+    # working grammar
+    path = "tests/experiments/fixtures/layers-spelling.qvr"
+    migrated = compose_migration(revision, "HEAD")(_released(path))
+    assert migrated == (_ROOT / path).read_bytes()

@@ -29,9 +29,13 @@ from quivers.dsl.literate.directives import (
 from quivers.dsl.literate.prose import prose_references
 from quivers.dsl.literate.tangle import is_literate_path, module_stem
 from quivers.dsl.modules import interpret, load_file_graph
-from quivers.experiments.data import read_pinned_bytes
 from quivers.experiments.errors import ExperimentError
-from quivers.experiments.plan import ExperimentPlan, plan_experiment, read_files
+from quivers.experiments.plan import (
+    ExperimentPlan,
+    plan_experiment,
+    read_files,
+    read_planned_bytes,
+)
 from quivers.experiments.runner import PointRun, run_experiment, stored_records
 from quivers.incremental.store import ArtifactStore, StoreError
 from quivers.literate.references import check_references, declared_names
@@ -336,14 +340,8 @@ def check_document(
         elif verify_content:
             code: ProblemCode = "evidence-corrupt"
             try:
-                for item in read_files(plan):
-                    read_pinned_bytes(
-                        Path(item.path),
-                        item.pin,
-                        origin=plan.file,
-                        line=item.line,
-                        column=item.column,
-                    )
+                for file, item in read_files(plan):
+                    read_planned_bytes(file, item)
                 runs = tuple(run for run in stored_records(plan) if run is not None)
                 if len(runs) != len(plan.points):
                     code = "evidence-missing"

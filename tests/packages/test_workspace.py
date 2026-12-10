@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from quivers.experiments.data import file_digest
+from quivers.packages.index import PackageIndexError, parse_entry, render_entry
 from quivers.packages.lockfile import read_lockfile
 from quivers.packages.release import publish
 from quivers.packages.workspace import PackageError, Workspace
@@ -360,3 +362,92 @@ def test_publishing_refuses_a_package_that_depends_outside_its_index(
             "v1.0.0",
             cache_at(tmp_path, "c"),
         )
+
+
+def _lexicon_app(registry: Registry, tmp_path: Path) -> Path:
+    registry.published(
+        "lexicon",
+        "1.0.0",
+        value=1.0,
+        data={"norms": "word,rt\nthe,312\n"},
+    )
+    return write_package(
+        tmp_path / "app",
+        package_manifest(
+            "app",
+            "0.1.0",
+            'lexicon = { version = "1.0.0", index = "main" }\n',
+            f'main = "{registry.index_url}"\n',
+        ),
+        {"app.lib": LIBRARY.format(value=0.0)},
+    )
+
+
+def test_an_index_entry_publishes_its_data_pins(
+    registry: Registry, tmp_path: Path
+) -> None:
+    root = _lexicon_app(registry, tmp_path)
+    text = (registry.index_work / "lexicon" / "1.0.0.toml").read_text()
+    entry = parse_entry(text, where="lexicon/1.0.0.toml")
+    [pin] = entry.data
+    assert (pin.name, pin.source, pin.location) == ("norms", "file", "data/norms.csv")
+    assert pin.blake3 == file_digest(b"word,rt\nthe,312\n")
+    assert render_entry(entry) == text
+    lock = Workspace(root).lock()
+    locked = lock.package("lexicon")
+    assert locked is not None
+    assert locked.data == entry.data
+
+
+def test_a_dependency_whose_data_disagrees_with_its_index_is_refused(
+    registry: Registry, tmp_path: Path
+) -> None:
+    root = _lexicon_app(registry, tmp_path)
+    path = registry.index_work / "lexicon" / "1.0.0.toml"
+    text = path.read_text()
+    digest = file_digest(b"word,rt\nthe,312\n")
+    path.write_text(text.replace(digest, "0" * 64))
+    commit_all(registry.index_work, "tamper")
+    git(registry.index_work, "push", "--quiet", "origin", "HEAD")
+    with pytest.raises(
+        PackageError,
+        match=r"package-data-mismatch.*publishes data norms of lexicon 1\.0\.0 .* as "
+        r"file data/norms\.csv at 0000.*but its source pins",
+    ):
+        Workspace(root).lock()
+    path.write_text(text.replace('name = "norms"', 'name = "other"'))
+    commit_all(registry.index_work, "rename")
+    git(registry.index_work, "push", "--quiet", "origin", "HEAD")
+    with pytest.raises(
+        PackageError,
+        match=r"data other of lexicon 1\.0\.0 .*, which the package no longer",
+    ):
+        Workspace(root).lock()
+    path.write_text(text.split("\n[[data]]")[0] + "\n")
+    commit_all(registry.index_work, "drop")
+    git(registry.index_work, "push", "--quiet", "origin", "HEAD")
+    with pytest.raises(PackageError, match="declares data norms, which index"):
+        Workspace(root).lock()
+
+
+_ENTRY = '[package]\nname = "lexicon"\nversion = "1.0.0"\ngit = "u"\ncommit = "c"\n'
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (f'data = {{ name = "norms" }}\n\n{_ENTRY}', "data must be an array of tables"),
+        (
+            f'{_ENTRY}\n[[data]]\nname = "norms"\nsource = "file"\n',
+            "location must be a string",
+        ),
+        (
+            f'{_ENTRY}\n[[data]]\nname = "n"\nsource = "disk"\nlocation = "x"\n'
+            'blake3 = "0"\n',
+            "source 'disk' is not a data source kind",
+        ),
+    ],
+)
+def test_a_malformed_index_data_pin_is_refused(text: str, message: str) -> None:
+    with pytest.raises(PackageIndexError, match=message):
+        parse_entry(text, where="lexicon/1.0.0.toml")

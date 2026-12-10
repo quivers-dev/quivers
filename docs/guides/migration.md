@@ -158,9 +158,10 @@ source. Several releases may share one grammar, and then one parser serves them 
 
 The frozen 0.72.0 to 0.73.0 hop records the grammar changes between those
 releases. A release that keeps the grammar of the release before it, as 0.74.0
-and 0.79.0 do, has an identity hop that checks the source and preserves its
-bytes. The `v0.79.0` to `HEAD` hop is the developing release hop. Besides the
-forms the grammar adds, it rewrites calls of generated members whose signature
+and 0.79.0 through 0.83.0 do, has an identity hop that checks the source and
+preserves its bytes; 0.84.0 adds package data dependencies. The `v0.84.0` to
+`HEAD` hop is the developing release hop. Besides the forms the grammar adds,
+it rewrites calls of generated members whose signature
 changed: a text relation's `R.pair_weight(o..., w, states, work)` becomes
 `R.weight(o..., {n0 = w[0], ...}, {states = states, work = work, closure = 0})`
 over the relation's weight names.

@@ -91,15 +91,16 @@ check. The migration tooling is built on the
 in-tree panproto VCS at `grammars/qvr/vcs/`. A new release adds a
 migration without changing the earlier migration steps.
 
-## `qvr lock`, `qvr build`, `qvr bump`, `qvr publish`
+## `qvr lock`, `qvr build`, `qvr bump`, `qvr publish`, `qvr grant`
 
 The package commands ([packages, lockfiles, and versions](../reference/qvr/packages.md)) work on
 the package containing the working directory, or the one `--package DIR` names.
 
 - `qvr lock`: resolve `qvr.toml` by minimal version selection, check every module of every
-  package, and write `qvr.lock` with each module's content hashes. A resolution failure prints its
-  derivation.
-- `qvr build`: resolve against `qvr.lock` (offline once its commits are cached), refuse a stale
+  package, and write `qvr.lock` with each module's content hashes and the atproto grants and
+  handles resolution read. A resolution failure prints its derivation.
+- `qvr build`: resolve against `qvr.lock` (offline once its commits are cached, except that each
+  atproto package's version record is read to check its CID), refuse a stale
   lockfile (`package-lock-stale`) or a module whose hashes differ from their pins
   (`package-pin-mismatch`), and check every module of the package.
 - `qvr bump --against REF`: compare the package's interface with the version at `REF` (a
@@ -110,7 +111,12 @@ the package containing the working directory, or the one `--package DIR` names.
 - `qvr publish INDEX --git URL [--rev REV]`: check and pin the package at a commit of its
   repository and commit its entry into `INDEX`, a working tree of a package index, refusing a
   version that is already listed or that understates its change from the newest listed one.
-  `--cache DIR` names the git cache.
+  When `INDEX` is `at://<did-or-handle>`, the version becomes a record of its package in that
+  atproto repository instead, signed in through `QVR_ATPROTO_IDENTIFIER` and
+  `QVR_ATPROTO_APP_PASSWORD` or a saved `lairs login` session. `--cache DIR` names the git cache.
+- `qvr grant INDEX @PUBLISHER/NAME [--status STATUS]`: write the atproto index `INDEX`'s grant of
+  a published package's name, replacing any grant of that name, signed in as for `qvr publish`.
+  `STATUS` is `active` (the default), `deprecated`, or `transferred`; an unknown status exits 2.
 
 Each exits with 0 on success and 1 on a refusal, printing `qvr: <message>`.
 

@@ -1,0 +1,33 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.index.entry",
+  "description": "An index account's grant of a name to a quivers package. The record key is the name, which is the package's own name.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["name", "package", "status", "createdAt"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "The granted name, the package's own name."
+          },
+          "package": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "The package's record, at://<did>/dev.quivers.package.package/<name>, in DID form."
+          },
+          "status": {
+            "type": "string",
+            "knownValues": ["active", "deprecated", "transferred"],
+            "description": "Where the grant stands: in use, discouraged (resolution follows it and qvr lock reports it), or repointed at the package's new publisher."
+          },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

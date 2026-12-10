@@ -151,3 +151,26 @@ def test_publish_commits_an_index_entry(
     assert git(tmp_path / "index", "log", "--format=%s", "-1") == "publish worlds 1.0.0"
     assert _qvr(monkeypatch, "publish", index, "--git", url, "--rev", "v1.0.0") == 1
     assert "already lists worlds 1.0.0" in capsys.readouterr().err
+
+
+def test_lock_reports_and_build_checks_data_pins(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = write_package(
+        tmp_path / "app",
+        package_manifest(
+            "app", "0.1.0", extra='[data]\nnorms = { path = "norms.csv" }\n'
+        ),
+        {"app.lib": "define main() : Real !{} =\n    return 0.5\n"},
+    )
+    (root / "norms.csv").write_text("word,rt\nthe,312\n", encoding="utf-8")
+    monkeypatch.chdir(root)
+    assert _qvr(monkeypatch, "lock") == 0
+    assert "locked data app.norms (norms.csv) blake3:" in capsys.readouterr().out
+    assert _qvr(monkeypatch, "build") == 0
+    capsys.readouterr()
+    (root / "norms.csv").write_text("word,rt\nthe,313\n", encoding="utf-8")
+    assert _qvr(monkeypatch, "build") == 1
+    assert "error[package-data-mismatch]" in capsys.readouterr().err

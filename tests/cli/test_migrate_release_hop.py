@@ -22,6 +22,8 @@ from quivers.cli.migrations import (
 from quivers.cli.migrations import v0_72_0_to_v0_73_0 as release
 from quivers.cli.migrations import v0_76_0_to_v0_77_0 as arrow_release
 from quivers.cli.migrations import v0_77_0_to_v0_78_0 as tensor_release
+from quivers.cli.migrations import v0_83_0_to_v0_84_0 as data_release
+from quivers.cli.migrations import v0_84_0_to_v0_85_0 as working_release
 from quivers.cli.migrations._common import SchemaView, parse_validated_source
 from quivers.cli.migrations._features import (
     Cut,
@@ -399,6 +401,57 @@ def test_local_tensor_and_compound_postfix_require_the_new_grammar(
     with pytest.raises(MigrationError, match=r"v0\.77\.0"):
         parse_at(tensor_release.SOURCE_REVISION, source.encode())
     parse_at(tensor_release.TARGET_REVISION, source.encode())
+
+
+def test_data_dependency_hop_is_the_released_edge_before_the_working_grammar() -> None:
+    edge = (data_release.SOURCE_REVISION, data_release.TARGET_REVISION)
+    assert edge == ("v0.83.0", "v0.84.0") == tuple(CHAIN[-3:-1])
+    assert CHAIN[-1] == "HEAD"
+    assert MIGRATORS[edge] is data_release.migrate
+    assert COVERAGE[edge] == data_release.SOURCE_RULE_COVERAGE == frozenset()
+    assert edge not in IDENTITY_PAIRS
+    # the working grammar extends the data dependency grammar, so the edge
+    # to HEAD is the developing release hop, not an identity
+    working = (working_release.SOURCE_REVISION, working_release.TARGET_REVISION)
+    assert working == ("v0.84.0", "HEAD")
+    assert MIGRATORS[working] is working_release.migrate
+    assert working not in IDENTITY_PAIRS
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [probe for feature in data_release.FEATURES for probe in feature.probes],
+    ids=lambda probe: probe.name,
+)
+def test_data_dependency_hop_preserves_released_parse_trees(
+    probe: IdentityProbe,
+) -> None:
+    before = parse_at(data_release.SOURCE_REVISION, probe.source)
+    after = parse_at(data_release.TARGET_REVISION, probe.source)
+    assert tree_signature(before, probe.renamed_kinds) == tree_signature(after)
+    assert data_release.migrate(probe.source) == probe.source
+
+
+def test_data_dependency_clause_requires_the_new_grammar() -> None:
+    source = b"""experiment fit
+    program M.model
+    data trials <- dependency "trials"
+    infer sample
+"""
+    with pytest.raises(MigrationError, match=r"v0\.83\.0"):
+        parse_at(data_release.SOURCE_REVISION, source)
+    parse_at(data_release.TARGET_REVISION, source)
+
+
+def test_data_dependency_keyword_is_proven_contextual() -> None:
+    (feature,) = data_release.FEATURES
+    (keyword,) = feature.keywords
+    assert (keyword.word, keyword.policy) == ("dependency", "contextual")
+    assert any(
+        keyword.word in _identifier_texts(data_release.SOURCE_REVISION, p.source)
+        and keyword.word in _identifier_texts(data_release.TARGET_REVISION, p.source)
+        for p in feature.probes
+    )
 
 
 # ---------------------------------------------------------------------------

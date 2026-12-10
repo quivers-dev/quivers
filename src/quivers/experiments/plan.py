@@ -50,6 +50,8 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.ast_nodes.experiments import (
     ContentPin,
     ExperimentData,
+    ExperimentDataDependency,
+    ExperimentDataFile,
     ExperimentDecl,
     ExperimentHandler,
     ExperimentLink,
@@ -64,6 +66,7 @@ from quivers.dsl.modules import (
 )
 from quivers.dsl.modules.sites import site_ties
 from quivers.dsl.parser import parse
+from quivers.experiments._dependencies import dependency_content, resolve_dependency
 from quivers.experiments._lockfile import (
     RelationTable,
     check_relation_pins,
@@ -74,7 +77,13 @@ from quivers.experiments._preparation import (
     PlannedPreparation,
     check_experiment_bindings,
 )
-from quivers.experiments.data import checked_data_reader, data_reader_key
+from quivers.experiments.data import (
+    check_pin,
+    checked_data_reader,
+    data_reader_key,
+    file_digest,
+    read_pinned_bytes,
+)
 from quivers.experiments.errors import ExperimentError
 from quivers.experiments.methods import (
     ExperimentMethod,
@@ -111,26 +120,34 @@ experiment ``E`` runs ``E.entry``."""
 
 
 class PlannedData(dx.Model):
-    """A data clause with its file resolved.
+    """A data clause with its source resolved.
 
     Parameters
     ----------
     name : str
         The parameter or site it gives a value to.
     path : str
-        The file, absolute.
+        Where the data lives, absolute: the file, or for a package data
+        dependency its location (a file or a Lairs dataset directory).
     written : str
-        The path as the experiment writes it.
+        The source as the experiment writes it: the path, or
+        ``dependency "NAME"``.
     pin : ContentPin | None
         The resolved content hash.
-    inline_pin : bool
-        Whether the source declares the pin directly.
-    reader_identity : str or None
-        The typed reader and schema, or None for a JSON-shaped reader.
     line : int
         The clause's line.
     column : int
         The clause's column.
+    reader : str
+        The data reader its content is decoded with, chosen by the suffix
+        of the file the content reads as.
+    inline_pin : bool
+        Whether the source declares the pin directly.
+    reader_identity : str or None
+        The typed reader and schema, or None for a JSON-shaped reader.
+    dependency : str
+        The ``[data]`` entry of the package the clause reads, or empty when
+        it reads a file.
     """
 
     name: str
@@ -139,13 +156,10 @@ class PlannedData(dx.Model):
     pin: ContentPin | None
     line: int
     column: int
+    reader: str
     inline_pin: bool = True
     reader_identity: str | None = None
-
-    @property
-    def reader(self) -> str:
-        """The data reader identity that participates in cache keys."""
-        return self.reader_identity or data_reader_key(Path(self.path))
+    dependency: str = ""
 
 
 class PlannedUpstream(ValueModel):
@@ -901,8 +915,22 @@ def lock_experiment(
 def _planned_data(
     file: str, experiment: str, item: ExperimentData, *, locked: bool
 ) -> PlannedData:
-    path = (Path(file).resolve().parent / item.path).resolve()
-    reader = checked_data_reader(path)
+    source = item.source
+    if isinstance(source, ExperimentDataDependency):
+        resolved = resolve_dependency(
+            file, item.name, source.name, line=item.line, column=item.col
+        )
+        path = Path(resolved.location)
+        content = Path(resolved.content)
+        written = f'dependency "{source.name}"'
+        inline_pin = False
+    else:
+        assert isinstance(source, ExperimentDataFile)
+        path = (Path(file).resolve().parent / source.path).resolve()
+        content = path
+        written = source.path
+        inline_pin = source.pin is not None
+    reader = checked_data_reader(content)
     try:
         identity = reader.identity() if reader is not None else None
     except (OSError, ValueError) as error:
@@ -916,12 +944,14 @@ def _planned_data(
     return PlannedData(
         name=item.name,
         path=str(path),
-        written=item.path,
+        written=written,
         pin=resolve_pin(file, experiment, item, locked=locked),
-        inline_pin=item.pin is not None,
+        inline_pin=inline_pin,
         line=item.line,
         column=item.col,
+        reader=data_reader_key(content),
         reader_identity=identity,
+        dependency=source.name if isinstance(source, ExperimentDataDependency) else "",
     )
 
 
@@ -1165,8 +1195,8 @@ def _reports(
     )
 
 
-def read_files(plan: ExperimentPlan) -> tuple[PlannedData, ...]:
-    """Every data file an experiment's points read, through the experiments it reads.
+def read_files(plan: ExperimentPlan) -> tuple[tuple[str, PlannedData], ...]:
+    """Every data clause an experiment's points read, through the experiments it reads.
 
     Parameters
     ----------
@@ -1175,12 +1205,14 @@ def read_files(plan: ExperimentPlan) -> tuple[PlannedData, ...]:
 
     Returns
     -------
-    tuple[PlannedData, ...]
+    tuple[tuple[str, PlannedData], ...]
         Its own data clauses, then those of each experiment its upstream
-        data clauses read, each file and pin once, in clause order.
+        data clauses read, each file and pin once, in clause order, each
+        with the file of the experiment that declares it, which a package
+        data dependency is resolved from.
     """
     seen: set[tuple[str, str]] = set()
-    files: list[PlannedData] = []
+    files: list[tuple[str, PlannedData]] = []
     pending = [plan]
     while pending:
         current = pending.pop(0)
@@ -1188,7 +1220,7 @@ def read_files(plan: ExperimentPlan) -> tuple[PlannedData, ...]:
             key = (item.path, "" if item.pin is None else item.pin.digest)
             if key not in seen:
                 seen.add(key)
-                files.append(item)
+                files.append((current.file, item))
         pending.extend(current.upstream_plans)
     return tuple(files)
 
@@ -1387,6 +1419,58 @@ def _upstreams(
         )
         plans.append(source)
     return tuple(upstreams), tuple(plans)
+
+
+def read_planned_bytes(
+    file: str, item: PlannedData, *, remedy: str | None = None
+) -> tuple[str, bytes]:
+    """Read a planned data clause's content and check it against its pin.
+
+    Parameters
+    ----------
+    file : str
+        The experiment's file, for refusals.
+    item : PlannedData
+        The clause.
+    remedy : str or None
+        How to accept an intentional change of the content.
+
+    Returns
+    -------
+    tuple[str, bytes]
+        The content's BLAKE3 digest and its bytes: a file's bytes, or for a
+        package data dependency the content ``qvr.lock`` pins.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-data-read`` if the content cannot be read,
+        or ``experiment-data-pin`` if it differs from its pin or from
+        ``qvr.lock``.
+    """
+    if not item.dependency:
+        return read_pinned_bytes(
+            Path(item.path),
+            item.pin,
+            origin=file,
+            line=item.line,
+            column=item.column,
+            remedy=remedy,
+        )
+    data = dependency_content(
+        file, item.name, item.dependency, line=item.line, column=item.column
+    )
+    digest = file_digest(data)
+    check_pin(
+        Path(item.path),
+        item.pin,
+        digest,
+        origin=file,
+        line=item.line,
+        column=item.column,
+        remedy=remedy,
+    )
+    return digest, data
 
 
 def plan_experiment(
@@ -1824,5 +1908,6 @@ __all__ = [
     "read_files",
     "selected_site",
     "point_hash",
+    "read_planned_bytes",
     "swhid",
 ]

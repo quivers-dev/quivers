@@ -16061,6 +16061,23 @@
                   ]
                 }
               ]
+            },
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "dependency"
+                },
+                {
+                  "type": "FIELD",
+                  "name": "dependency",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "string"
+                  }
+                }
+              ]
             }
           ]
         },

@@ -17,6 +17,7 @@ from quivers.core.relations import (
     RelationTopology,
 )
 from quivers.dsl import Compiler, parse
+from quivers.layers import LayersSnapshot, TokenAlignment
 from quivers.qiec import (
     LOG_WEIGHT,
     REAL,
@@ -255,7 +256,6 @@ def test_provider_rejects_handler_of_wrong_weight_type():
 
 def test_portable_conditioning_keeps_the_two_layers_coordinate_spaces():
     pytest.importorskip("lairs")
-    from quivers.experiments.layers import LayersSnapshot, TokenAlignment
 
     fixture = (
         Path(__file__).parents[1]

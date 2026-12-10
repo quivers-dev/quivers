@@ -3,14 +3,27 @@
 ``qvr lock`` resolves a package's dependencies and writes the result beside
 its manifest. The lockfile pins each package of the build to its version,
 its source (a directory relative to the root package, a git commit, an index
-entry, or the builtin standard library), and the content hashes of every
-module it provides:
+entry, an atproto version record, or the builtin standard library), and the
+content hashes of every module it provides:
 
 * ``core``, the hash of the module's checked declarations
   (`quivers.qiec.content_hash`), which renaming, reformatting, and comments
   leave unchanged;
 * ``interface``, the digest of the module's public interface
   (`ModuleInterface.digest`), which its names enter.
+
+The lockfile also pins every data dependency a manifest's ``[data]`` table
+declares, the root's under ``[[data]]`` and a dependency's under
+``[[package.data]]``, by the BLAKE3 digest of its content: a file's bytes, or
+the portable snapshot of a Layers collection (`LayersSnapshot`), which fixes
+its records and the lexicon tree that interprets them.
+
+A package published to atproto is locked by its package's AT-URI in DID form
+and the CID of its version record, which a build checks, so a rewritten
+record is refused. The atproto facts resolution read are recorded too: each
+index grant (``[[grant]]``) and each publisher handle's DID (``[[handle]]``),
+so a locked build resolves to the same packages after a grant is repointed or
+a handle moves.
 
 A build checks every pin before compiling anything, so a dependency whose
 content moved under an unchanged version or commit is refused. The file is
@@ -28,13 +41,25 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers.packages.atnames import GrantStatus, grant_status
 from quivers.packages.manifest import LOCKFILE_NAME, TomlValue
 from quivers.packages.versions import Version, VersionError
 
-LOCK_FORMAT = 1
-"""The lockfile layout this module reads and writes."""
+LOCK_FORMAT = 2
+"""The newest lockfile layout this module reads and writes.
 
-type SourceKind = Literal["path", "git", "index", "builtin"]
+Layout 2 adds data pins and atproto packages. A lockfile with neither is
+written in layout 1, which every reader understands; one with either is
+written in layout 2, so a reader that predates them refuses it rather than
+skipping them.
+"""
+
+_READABLE_FORMATS = (1, 2)
+
+type DataKind = Literal["file", "layers"]
+"""How a locked data dependency was read."""
+
+type SourceKind = Literal["path", "git", "index", "atproto", "builtin"]
 """How a locked package was found."""
 
 
@@ -63,6 +88,42 @@ class LockedModule(dx.Model):
     interface: str
 
 
+class LockedData(dx.Model):
+    """The content pin of one data dependency.
+
+    Attributes
+    ----------
+    name : str
+        The name the manifest's ``[data]`` table gives it.
+    source : DataKind
+        How it was read.
+    location : str
+        The file or Lairs dataset directory, relative to its package's
+        directory.
+    blake3 : str
+        The BLAKE3 digest of its content: a file's bytes, or a Layers
+        collection's portable snapshot.
+    uri : str
+        For ``layers``, the collection record's AT-URI.
+    revision : str
+        For ``layers``, the Lairs repository commit the records were read at.
+    schema : str
+        For ``layers``, the hash of the lexicon tree the records were
+        validated against.
+    records : int
+        For ``layers``, the number of records in the snapshot.
+    """
+
+    name: str
+    source: DataKind
+    location: str
+    blake3: str
+    uri: str = ""
+    revision: str = ""
+    schema: str = ""
+    records: int = 0
+
+
 class LockedPackage(dx.Model):
     """One package of a locked build.
 
@@ -76,17 +137,23 @@ class LockedPackage(dx.Model):
         How it was found.
     location : str
         The directory relative to the root package (``path``), the
-        repository (``git``), or the index's name (``index``); empty for
-        the builtin package.
+        repository (``git``), the index's URL (``index``), or the
+        package's AT-URI in DID form (``atproto``); empty for the builtin
+        package.
     commit : str
-        The git commit of its source, for ``git`` and ``index``.
+        The git commit of its source, for ``git``, ``index``, and
+        ``atproto``.
     revision : str
         For ``git``, the revision the manifest names (a tag, a branch, or
         a commit), which resolved to ``commit``.
+    record : str
+        For ``atproto``, the CID of the version record.
     dependencies : tuple[str, ...]
         The names of the packages it depends on, sorted.
     modules : tuple[LockedModule, ...]
         Its modules' hashes, by path.
+    data : tuple[LockedData, ...]
+        Its data dependencies' pins, by name.
     """
 
     name: str
@@ -95,8 +162,10 @@ class LockedPackage(dx.Model):
     location: str = ""
     commit: str = ""
     revision: str = ""
+    record: str = ""
     dependencies: tuple[str, ...] = ()
     modules: tuple[LockedModule, ...] = ()
+    data: tuple[LockedData, ...] = ()
 
     def module(self, path: str) -> LockedModule | None:
         """The pin of one module.
@@ -135,6 +204,42 @@ class LockedIndex(dx.Model):
     commit: str
 
 
+class LockedGrant(dx.Model):
+    """An atproto index's grant of a name, as resolution read it.
+
+    Attributes
+    ----------
+    index : str
+        The index's URL, as the manifest that names it writes it.
+    name : str
+        The granted name, the package's own name.
+    package : str
+        The package's AT-URI in DID form.
+    status : GrantStatus
+        The grant's status.
+    """
+
+    index: str
+    name: str
+    package: str
+    status: GrantStatus = "active"
+
+
+class LockedHandle(dx.Model):
+    """A publisher's handle and the DID it resolved to.
+
+    Attributes
+    ----------
+    handle : str
+        The handle a manifest's package reference names.
+    did : str
+        Its DID when the build was locked.
+    """
+
+    handle: str
+    did: str
+
+
 class Lockfile(dx.Model):
     """A resolved, pinned build.
 
@@ -148,12 +253,39 @@ class Lockfile(dx.Model):
         The indexes resolution read, by name.
     packages : tuple[LockedPackage, ...]
         Every package of the build except the root, by name.
+    data : tuple[LockedData, ...]
+        The root package's data dependencies' pins, by name.
+    grants : tuple[LockedGrant, ...]
+        The atproto index grants resolution read, by index and name.
+    handles : tuple[LockedHandle, ...]
+        The publisher handles resolution resolved, by handle.
     """
 
     root: str
     dependencies: tuple[str, ...] = ()
     indexes: tuple[LockedIndex, ...] = ()
     packages: tuple[LockedPackage, ...] = ()
+    data: tuple[LockedData, ...] = ()
+    grants: tuple[LockedGrant, ...] = ()
+    handles: tuple[LockedHandle, ...] = ()
+
+    def datum(self, name: str) -> LockedData | None:
+        """The pin of one of the root package's data dependencies.
+
+        Parameters
+        ----------
+        name : str
+            The data's name.
+
+        Returns
+        -------
+        LockedData | None
+            The pin, or ``None`` when the root pins no data of that name.
+        """
+        for datum in self.data:
+            if datum.name == name:
+                return datum
+        return None
 
     def package(self, name: str) -> LockedPackage | None:
         """The locked package of a name.
@@ -171,6 +303,44 @@ class Lockfile(dx.Model):
         for package in self.packages:
             if package.name == name:
                 return package
+        return None
+
+    def grant(self, index: str, name: str) -> LockedGrant | None:
+        """The locked grant of a name by an atproto index.
+
+        Parameters
+        ----------
+        index : str
+            The index's URL.
+        name : str
+            The name.
+
+        Returns
+        -------
+        LockedGrant | None
+            The grant, or ``None`` when resolution read no such grant.
+        """
+        for grant in self.grants:
+            if grant.index == index and grant.name == name:
+                return grant
+        return None
+
+    def did(self, handle: str) -> str | None:
+        """The DID a publisher's handle resolved to.
+
+        Parameters
+        ----------
+        handle : str
+            The handle.
+
+        Returns
+        -------
+        str | None
+            The DID, or ``None`` when resolution resolved no such handle.
+        """
+        for item in self.handles:
+            if item.handle == handle:
+                return item.did
         return None
 
     def index(self, name: str) -> LockedIndex | None:
@@ -202,6 +372,41 @@ def _strings(items: tuple[str, ...]) -> str:
     return "[" + ", ".join(_string(item) for item in items) + "]"
 
 
+def data_pin_lines(table: str, datum: LockedData) -> list[str]:
+    """A data pin as the lines of a TOML array-of-tables entry.
+
+    Parameters
+    ----------
+    table : str
+        The array's table name, such as ``data`` or ``package.data``.
+    datum : LockedData
+        The pin.
+
+    Returns
+    -------
+    list[str]
+        The lines, starting with a blank line and the table header.
+    """
+    lines = [
+        "",
+        f"[[{table}]]",
+        f"name = {_string(datum.name)}",
+        f"source = {_string(datum.source)}",
+        f"location = {_string(datum.location)}",
+    ]
+    if datum.source == "layers":
+        lines.extend(
+            [
+                f"uri = {_string(datum.uri)}",
+                f"revision = {_string(datum.revision)}",
+                f"schema = {_string(datum.schema)}",
+                f"records = {datum.records}",
+            ]
+        )
+    lines.append(f"blake3 = {_string(datum.blake3)}")
+    return lines
+
+
 def render_lockfile(lock: Lockfile) -> str:
     """The lockfile as TOML text.
 
@@ -216,9 +421,17 @@ def render_lockfile(lock: Lockfile) -> str:
         Deterministic TOML: the same lockfile always renders to the same
         bytes.
     """
+    layout = (
+        LOCK_FORMAT
+        if lock.data
+        or lock.grants
+        or lock.handles
+        or any(package.data or package.source == "atproto" for package in lock.packages)
+        else 1
+    )
     lines = [
         "# Written by `qvr lock` from qvr.toml and the package indexes; do not edit.",
-        f"lock-version = {LOCK_FORMAT}",
+        f"lock-version = {layout}",
         f"root = {_string(lock.root)}",
         f"dependencies = {_strings(lock.dependencies)}",
     ]
@@ -232,6 +445,28 @@ def render_lockfile(lock: Lockfile) -> str:
                 f"commit = {_string(index.commit)}",
             ]
         )
+    for grant in sorted(lock.grants, key=lambda item: (item.index, item.name)):
+        lines.extend(
+            [
+                "",
+                "[[grant]]",
+                f"index = {_string(grant.index)}",
+                f"name = {_string(grant.name)}",
+                f"package = {_string(grant.package)}",
+                f"status = {_string(grant.status)}",
+            ]
+        )
+    for handle in sorted(lock.handles, key=lambda item: item.handle):
+        lines.extend(
+            [
+                "",
+                "[[handle]]",
+                f"handle = {_string(handle.handle)}",
+                f"did = {_string(handle.did)}",
+            ]
+        )
+    for datum in sorted(lock.data, key=lambda item: item.name):
+        lines.extend(data_pin_lines("data", datum))
     for package in sorted(lock.packages, key=lambda item: item.name):
         lines.extend(
             [
@@ -248,6 +483,8 @@ def render_lockfile(lock: Lockfile) -> str:
             lines.append(f"commit = {_string(package.commit)}")
         if package.revision:
             lines.append(f"rev = {_string(package.revision)}")
+        if package.record:
+            lines.append(f"record = {_string(package.record)}")
         lines.append(f"dependencies = {_strings(package.dependencies)}")
         for module in sorted(package.modules, key=lambda item: item.path):
             lines.extend(
@@ -259,6 +496,8 @@ def render_lockfile(lock: Lockfile) -> str:
                     f"interface = {_string(module.interface)}",
                 ]
             )
+        for datum in sorted(package.data, key=lambda item: item.name):
+            lines.extend(data_pin_lines("package.data", datum))
     return "\n".join(lines) + "\n"
 
 
@@ -290,6 +529,50 @@ def _tables(
     return tables
 
 
+def read_data_pin(table: dict[str, TomlValue], where: str) -> LockedData:
+    """Read one data pin from its TOML table.
+
+    Parameters
+    ----------
+    table : dict[str, TomlValue]
+        The table `data_pin_lines` wrote.
+    where : str
+        The file diagnostics name.
+
+    Returns
+    -------
+    LockedData
+        The pin.
+
+    Raises
+    ------
+    LockfileError
+        If the table is not a data pin.
+    """
+    name = _field(table, "name", f"{where}: data")
+    here = f"{where}: data {name}"
+    source = _field(table, "source", here)
+    if source not in ("file", "layers"):
+        raise LockfileError(f"{here}: source {source!r} is not a data source kind")
+    location = _field(table, "location", here)
+    blake3 = _field(table, "blake3", here)
+    if source == "file":
+        return LockedData(name=name, source=source, location=location, blake3=blake3)
+    records = table.get("records")
+    if not isinstance(records, int) or isinstance(records, bool) or records < 0:
+        raise LockfileError(f"{here}: records must be a count")
+    return LockedData(
+        name=name,
+        source=source,
+        location=location,
+        blake3=blake3,
+        uri=_field(table, "uri", here),
+        revision=_field(table, "revision", here),
+        schema=_field(table, "schema", here),
+        records=records,
+    )
+
+
 def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
     """Read a lockfile from its text.
 
@@ -314,11 +597,46 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
         document: dict[str, TomlValue] = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise LockfileError(f"{where}: {error}") from error
-    if document.get("lock-version") != LOCK_FORMAT:
+    version = document.get("lock-version")
+    if version not in _READABLE_FORMATS or isinstance(version, bool):
         raise LockfileError(
-            f"{where}: lock-version must be {LOCK_FORMAT}; run `qvr lock` to "
-            "write the lockfile again"
+            f"{where}: lock-version must be one of "
+            + ", ".join(str(item) for item in _READABLE_FORMATS)
+            + "; run `qvr lock` to write the lockfile again"
         )
+    if version == 1 and (
+        any(key in document for key in ("data", "grant", "handle"))
+        or any(
+            "data" in table or table.get("source") == "atproto"
+            for table in _tables(document, "package", where)
+        )
+    ):
+        raise LockfileError(
+            f"{where}: a lock-version 1 lockfile pins no data and no atproto "
+            "packages; run `qvr lock` to write the lockfile again"
+        )
+    grants: list[LockedGrant] = []
+    for table in _tables(document, "grant", where):
+        here = f"{where}: grant"
+        try:
+            known = grant_status(_field(table, "status", here))
+        except ValueError as error:
+            raise LockfileError(f"{here}: {error}") from error
+        grants.append(
+            LockedGrant(
+                index=_field(table, "index", here),
+                name=_field(table, "name", here),
+                package=_field(table, "package", here),
+                status=known,
+            )
+        )
+    handles = tuple(
+        LockedHandle(
+            handle=_field(table, "handle", f"{where}: handle"),
+            did=_field(table, "did", f"{where}: handle"),
+        )
+        for table in _tables(document, "handle", where)
+    )
     indexes = tuple(
         LockedIndex(
             name=_field(table, "name", f"{where}: index"),
@@ -332,7 +650,7 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
         name = _field(table, "name", f"{where}: package")
         here = f"{where}: package {name}"
         source = _field(table, "source", here)
-        if source not in ("path", "git", "index", "builtin"):
+        if source not in ("path", "git", "index", "atproto", "builtin"):
             raise LockfileError(f"{here}: source {source!r} is not a source kind")
         try:
             version = Version.parse(_field(table, "version", here))
@@ -349,11 +667,20 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
         location = table.get("location", "")
         commit = table.get("commit", "")
         revision = table.get("rev", "")
-        if not all(isinstance(item, str) for item in (location, commit, revision)):
-            raise LockfileError(f"{here}: location, commit, and rev must be strings")
-        assert isinstance(location, str)
-        assert isinstance(commit, str)
-        assert isinstance(revision, str)
+        record = table.get("record", "")
+        if not isinstance(location, str):
+            raise LockfileError(f"{here}: location must be a string")
+        if not isinstance(commit, str):
+            raise LockfileError(f"{here}: commit must be a string")
+        if not isinstance(revision, str):
+            raise LockfileError(f"{here}: rev must be a string")
+        if not isinstance(record, str):
+            raise LockfileError(f"{here}: record must be a string")
+        if (source == "atproto") != bool(record):
+            raise LockfileError(
+                f"{here}: an atproto package, and only one, records its version "
+                "record's CID"
+            )
         packages.append(
             LockedPackage(
                 name=name,
@@ -362,8 +689,12 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
                 location=location,
                 commit=commit,
                 revision=revision,
+                record=record,
                 dependencies=_names(table, "dependencies", here),
                 modules=modules,
+                data=tuple(
+                    read_data_pin(datum, here) for datum in _tables(table, "data", here)
+                ),
             )
         )
     return Lockfile(
@@ -371,6 +702,11 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
         dependencies=_names(document, "dependencies", where),
         indexes=indexes,
         packages=tuple(packages),
+        data=tuple(
+            read_data_pin(datum, where) for datum in _tables(document, "data", where)
+        ),
+        grants=tuple(grants),
+        handles=handles,
     )
 
 
@@ -399,7 +735,11 @@ def read_lockfile(directory: Path) -> Lockfile | None:
 
 
 __all__ = [
+    "DataKind",
     "LOCK_FORMAT",
+    "LockedData",
+    "LockedGrant",
+    "LockedHandle",
     "LockedIndex",
     "LockedModule",
     "LockedPackage",

@@ -15,11 +15,64 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Changed
 
-- **Breaking: text relation queries take records.** A relation over single-character alphabets generates `R.weight`, `R.log_prob`, and `R.expected_arc_counts`, each taking one observation per tape, a weights record with a field per weight name, and a `std.strings` `Limits` record, in place of `R.pair_weight`, `R.conditional_log_prob`, and `R.expected_edit_count`, which took a weights vector in slot order and two bounds. `qvr migrate --from v0.79.0` rewrites each call: a weights vector `w` becomes the record of its entries by slot (`{one = w[0], copy = w[1], ...}`, the weights of the initial marks, the arcs, and the final marks in order, each name at its first use), a weights list gives its entries directly, the bounds become `{states = S, work = K, closure = 0}`, and an expected edit count bound by `let x <- R.expected_edit_count(..., E)` becomes the bound arc counts followed by `let x = sum(counts * E)`. It refuses, at the call, a relation declared in another module, a weights list of another length than the relation's weights, and an expected edit count inside an expression.
+- **Breaking: text relation queries take records.** A relation over single-character alphabets generates `R.weight`, `R.log_prob`, and `R.expected_arc_counts`, each taking one observation per tape, a weights record with a field per weight name, and a `std.strings` `Limits` record, in place of `R.pair_weight`, `R.conditional_log_prob`, and `R.expected_edit_count`, which took a weights vector in slot order and two bounds. `qvr migrate` rewrites each call in released source: a weights vector `w` becomes the record of its entries by slot (`{one = w[0], copy = w[1], ...}`, the weights of the initial marks, the arcs, and the final marks in order, each name at its first use), a weights list gives its entries directly, the bounds become `{states = S, work = K, closure = 0}`, and an expected edit count bound by `let x <- R.expected_edit_count(..., E)` becomes the bound arc counts followed by `let x = sum(counts * E)`. It refuses, at the call, a relation declared in another module, a weights list of another length than the relation's weights, and an expected edit count inside an expression.
 - **Fit hashes cover what the entry reaches.** A fit's source digest, in its cache key and in an experiment's point hash, covers only the statements its entry reaches, in the root and in imported modules, so removing another program or adding an unrelated declaration keeps a fit's hash. Fit hashes of earlier releases do not match these, so each stored fit is computed again on its next run.
 - **Breaking: Relation topologies are typed immutable models.** `Arc`, `Boundary`, and `RelationTopology` are didactic models with keyword-only construction, equality, hashing, and immutable updates through `with_`, which validates the updated record. An arc's states, weight slot, and labels, a boundary's state and weight slot, and a topology's tables, tapes, state count, weight names, and symbols are checked on construction and on every update; an invalid field raises `didactic.ValidationError`. Tables and labels are tuples.
 - **Fixed-word path ranking.** `FixedStringQuery.best_path`, `best_path_weight`, and `k_best_paths`, and the fixed path-rank requests of QVR, rank cyclic observations as well as acyclic ones. Among paths of equal weight, fewer arcs rank first, then fewer uses of each weight slot in slot order, then the earlier initial mark and arc occurrence IDs. A cycle whose weight exceeds one leaves no path of maximum weight and is refused. A path-rank request's `max_rank_work` bounds the weight-slot reads plus the `ranking_work` of its graph: the relaxations and comparisons that order each state's ways on, and the queue entries of the first `k` paths, so the search work grows with `k` and the path length rather than with a state's out-degree.
 - **`best` tie rule.** Among paths of maximum weight, `best` chooses by fewest weight uses, then words, then uses weight by weight, so the result is the same for every way a derived relation is built. Weights are compared exactly. `best` is not bounded by the `closure` limit, since it closes no cycle.
+
+## [0.84.0] - 2026-12-09
+
+### Added
+
+- **Experiment data from package data dependencies.** `data x <- dependency "NAME"` binds the content `qvr.lock` pins for the `[data]` entry `NAME` of the experiment's package: a file entry by its suffix's reader, a Layers collection as its portable snapshot. The point hash equals that of a file binding of the same content. `qvr.experiments.lock` records the entry and its pin, and planning refuses an undeclared entry, an entry `qvr.lock` does not pin, or a pin that disagrees with `qvr.lock`. `dependency` is a keyword only after `<-` in a `data` clause.
+
+## [0.83.0] - 2026-12-09
+
+### Added
+
+- **Packages on atproto.** A package published to atproto lives in its publisher's repository: a `dev.quivers.package.package` record keyed by its name is the package, and its identity is the publisher's DID and that name. A dependency may name a package by its publisher, `package = "@alice.example/worlds"`, and `qvr grant at://<index> @<publisher>/<name>` writes an index's `dev.quivers.index.entry` grant, with a status of `active`, `deprecated`, or `transferred`. Two dependencies that resolve to different publishers' packages of one name are refused, naming both.
+- **Locked grants, handles, and version records.** `qvr lock` records each grant it reads in `[[grant]]`, the DID of each handle in `[[handle]]`, and the CID of each atproto version record as its package's `record`. A locked build is unaffected by a repointed grant or a moved handle, and refuses a rewritten version record.
+
+### Changed
+
+- **Atproto indexes grant names.** An `at://` index is an account whose `dev.quivers.index.entry` records grant packages their names, and an `at://` URL in `[indexes]` names that account alone. `qvr publish at://...` writes into the signed-in account's repository, names its package by strong reference and each dependency by its package's AT-URI, and refuses a dependency that is not itself published to atproto.
+
+### Removed
+
+- **Repository listings as indexes.** `AnyIndex`, `open_index`, `listing_digest`, and `same_index` are gone; `AtprotoIndex` reads grants and `Publisher` reads a publisher's packages and versions.
+
+## [0.82.0] - 2026-12-09
+
+### Added
+
+- **Published data pins.** A git index entry and an atproto version record carry the pins of the version's `[data]` table, which `qvr publish` computes at the published commit. `qvr lock` refuses a dependency whose data does not pin to what its index publishes, and a locked build refuses an index that publishes other pins than the lockfile records.
+
+## [0.81.0] - 2026-12-09
+
+### Added
+
+- **Package indexes on atproto.** An index can be a publisher's atproto repository, named `at://<did-or-handle>` in `[indexes]`. `qvr publish at://...` writes each version as a `dev.quivers.package.version` record keyed `<name>:<version>`, and resolution lists those records. Git indexes work as before. Needs the `layers` extra.
+
+### Fixed
+
+- **Locked index entries.** A locked build refuses an index entry that no longer names the commit the lockfile pins.
+
+## [0.80.0] - 2026-12-09
+
+### Added
+
+- **Data dependencies.** A package's `qvr.toml` can declare a `[data]` table of files and Layers collections (an AT-URI and a local Lairs dataset directory). `qvr lock` pins each by its BLAKE3 digest in `qvr.lock`, `qvr build` refuses data whose content moved under its pin, and `Workspace.data` reads it verified.
+
+### Changed
+
+- **Layers snapshots.** `LayersSnapshot` and its token views live in the new `quivers.layers` package, which experiments and packages both build on. `quivers.experiments` still exports them; the `quivers.experiments.layers` module is gone.
+
+## [0.79.4] - 2026-12-09
+
+### Fixed
+
+- **Dense tensor evaluation.** The Torch evaluator batches last-axis reductions on higher-rank tensors and arithmetic expressions over bound tensors. Pointwise selection with matching integer index tensors uses one indexing operation and preserves checked bounds diagnostics.
 
 ## [0.79.3] - 2026-12-09
 

@@ -205,7 +205,12 @@ from quivers.dsl.ast_nodes.notation import (
     QiecQuotationPattern,
 )
 from quivers.structural.patterns import PatternSyntax
-from quivers.dsl.ast_nodes.experiments import ExperimentDecl
+from quivers.dsl.ast_nodes.experiments import (
+    ExperimentDataDependency,
+    ExperimentDataFile,
+    ExperimentDataSource,
+    ExperimentDecl,
+)
 from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet
 from quivers.dsl.ast_nodes.lexical import AtomFeatures, CategoryBinder
 from quivers.dsl.ast_nodes.objects import (
@@ -410,6 +415,32 @@ def _emit_experiment_string(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _emit_data_source(source: ExperimentDataSource) -> str:
+    """The source a data clause reads, as it is written after ``<-``.
+
+    Parameters
+    ----------
+    source : ExperimentDataSource
+        The clause's source.
+
+    Returns
+    -------
+    str
+        ``dependency "NAME"``, or the file's path followed by its pin.
+
+    Raises
+    ------
+    EmitError
+        If the source is neither a file nor a dependency.
+    """
+    if isinstance(source, ExperimentDataDependency):
+        return f"dependency {_emit_experiment_string(source.name)}"
+    if isinstance(source, ExperimentDataFile):
+        pin = "" if source.pin is None else " " + source.pin.render()
+        return _emit_experiment_string(source.path) + pin
+    raise EmitError(f"emit: no surface for the data source {source!r}")
+
+
 def _emit_experiment_value(text: str) -> str:
     """The literal an experiment writes for a value kept as JSON text."""
     value = json.loads(text)
@@ -445,10 +476,7 @@ def _emit_experiment(experiment: ExperimentDecl) -> str:
     lines = [*_doc_lines(experiment.docs, 0), f"experiment {experiment.name}"]
     lines.append(f"{pad}program {experiment.program}")
     for data in experiment.data:
-        pin = "" if data.pin is None else " " + data.pin.render()
-        lines.append(
-            f"{pad}data {data.name} <- {_emit_experiment_string(data.path)}{pin}"
-        )
+        lines.append(f"{pad}data {data.name} <- {_emit_data_source(data.source)}")
     for upstream in experiment.upstreams:
         select = "" if upstream.select is None else f" [select={upstream.select}]"
         lines.append(

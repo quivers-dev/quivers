@@ -10,8 +10,9 @@ commands and declarations.
 
 A *package* is a manifest and a set of modules whose paths begin with the package's name. A
 *requirement* names a package and either a pinned source (a directory, a git commit, or the
-standard library) or a minimum version in an index. A build is a map from package names to package
-versions.
+standard library) or a minimum version in a *listing*: a git index, or an atproto package, which is
+identified by its publisher's DID and its name whether an index's grant or a package reference
+names it. A build is a map from package names to package versions.
 
 Write $v \sqsubseteq w$ when the versions $v$ and $w$ share a compatibility line (the components up
 to the leftmost nonzero one) and $v \le w$. An indexed requirement $(p, v)$ is satisfied by a
@@ -25,13 +26,16 @@ largest $v$ with $p@v \in N$ [@cox2018minimal]; for a pinned package, its source
 build is refused when, for some $p$,
 
 * two requirements name different pinned sources,
+* two indexed requirements name different listings (two indexes, or two publishers' packages of
+  one name),
 * two indexed requirements lie on different compatibility lines,
 * a pinned version fails to satisfy an indexed requirement on it, or
-* a visited version is not in its index.
+* a visited version is not in its listing.
 
-Every requirement is a lower bound, so the selection is monotone: adding versions to an index
-never changes a build (only a new requirement can), and the selection depends on the manifests and
-the index content alone. A refusal is explained by the derivation PubGrub reports
+Every requirement is a lower bound, so the selection is monotone: adding versions to a listing
+never changes a build (only a new requirement can), and the selection depends on the manifests,
+the listings, and the grants and handles that name atproto packages alone. A lockfile records
+those grants and handles, so a locked build is fixed even after an index repoints a name. A refusal is explained by the derivation PubGrub reports
 [@pubgrub2018solver]. An incompatible pair of requirements has no common version.
 Each requirement edge lifts the incompatibility one step toward the root of the build.
 
@@ -49,8 +53,9 @@ the holes' signatures. The lockfile records $(\mathrm{core}(m), \mathrm{interfac
 exposed module of every dependency, and a build recomputes and compares them before checking
 anything else. Since $\mathrm{core}$ is invariant under renaming, reformatting, and comments, a pin
 fails exactly when a declaration's meaning changes or the module's public names change. An indexed
-version also carries the pins its index entry publishes, and a build refuses a source that does not
-hash to them. The standard library ships with quivers, so its version, the quivers release,
+version also carries the pins its index entry or version record publishes, and a build refuses a
+source that does not hash to them; an atproto version is further pinned by its record's CID, so a
+rewritten record is refused. The standard library ships with quivers, so its version, the quivers release,
 identifies it.
 
 ## Interfaces and versions

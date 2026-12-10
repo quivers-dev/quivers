@@ -1,32 +1,38 @@
 # Layers snapshots
 
-Install `quivers[layers]` to read the records of a Layers repository with Lairs.
+The `quivers.layers` package reads the records of a Layers repository with Lairs into a
+portable, content-pinned snapshot. Install `quivers[layers]` to use it.
 `LayersSnapshot.from_repository` accepts a full commit ID. With no revision, it
 reads and verifies the repository's Lairs dataset pin.
 
 ```python
 from pathlib import Path
 
-from quivers.experiments.layers import LayersSnapshot
+from quivers.layers import LayersSnapshot
 
 snapshot = LayersSnapshot.from_repository(Path("corpus"))
 portable = snapshot.to_bytes()
 Path("corpus.layers.json").write_bytes(portable)
 ```
 
-For a [QVR experiment](../../reference/qvr/experiments.md#layers-snapshots),
+For a [QVR experiment](../reference/qvr/experiments.md#layers-snapshots),
 name the file in a `data` clause and run `qvr experiment lock` to record its
 digest. To reopen the file from Python, pass its bytes and `snapshot.digest` to
 `LayersSnapshot.from_bytes`. The installed Lairs lexicon tree must match the
 snapshot's tree hash. The `records` mapping gives the validated Lairs models by
 AT-URI. The portable bytes retain the original record values.
 
-Use a [Layers projection](../data/schema.md#layers-projections) to prepare
+Use a [Layers projection](data/schema.md#layers-projections) to prepare
 model rows from the same snapshot in Python and in a QVR experiment.
 
-::: quivers.experiments.layers.LayersSnapshot
+::: quivers.layers.LayersSnapshot
 
-::: quivers.experiments.layers.LayersSnapshotError
+::: quivers.layers.LayersSnapshotError
+
+A file whose name ends in `SNAPSHOT_SUFFIX` holds portable snapshot bytes. Its suffix selects the
+experiment reader, and a package's Layers data dependency is read under that suffix.
+
+::: quivers.layers.SNAPSHOT_SUFFIX
 
 ## Tokenizations and alignments
 
@@ -34,7 +40,7 @@ Resolve a tokenization with its segmentation AT-URI and tokenization UUID.
 The view checks that each token's recorded index matches its position. A coordinate carries the snapshot pin and both identifiers.
 
 ```python
-from quivers.experiments.layers import TokenAlignment
+from quivers.layers import TokenAlignment
 
 alignment = snapshot.token_alignment(
     "at://did:web:example.org/pub.layers.alignment.alignment/normalization"
@@ -71,17 +77,17 @@ leave the families distinct. The caller registers these declarations and
 passes the coordinate values or labeled data when invoking the checked
 computation.
 
-::: quivers.experiments.layers.TokenSpace
+::: quivers.layers.TokenSpace
 
-::: quivers.experiments.layers.TokenCoordinate
+::: quivers.layers.TokenCoordinate
 
-::: quivers.experiments.layers.TokenizationView
+::: quivers.layers.TokenizationView
 
-::: quivers.experiments.layers.TokenAlignment
+::: quivers.layers.TokenAlignment
 
-::: quivers.experiments.layers.TokenAxis
+::: quivers.layers.TokenAxis
 
-::: quivers.experiments.layers.UnresolvedLayersReference
+::: quivers.layers.UnresolvedLayersReference
 
 ## Derived annotations
 
