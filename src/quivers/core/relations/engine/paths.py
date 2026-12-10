@@ -218,7 +218,9 @@ class PathSampler:
     and then, back to the start, an arc into the current state, each in
     proportion to the forward weight of what precedes it times its own
     weight. At the start state the empty prefix, of weight one, competes
-    with the arcs into it and ends the draw.
+    with the arcs into it and ends the draw. A final state or an arc of
+    probability zero is not a candidate, so a plan with arcs whose weight
+    is the algebra's zero draws what the plan without them draws.
 
     Parameters
     ----------
@@ -240,11 +242,12 @@ class PathSampler:
             self.alpha = evaluator.state_totals(logs, LOG)
             self.weights = evaluator.arc_weights(logs, None, LOG)
             finals = evaluator.final_weights(logs, LOG)
-        self.final_states = evaluator.final_state
-        ending = self.alpha.index_select(0, self.final_states) + finals
+        ending = self.alpha.index_select(0, evaluator.final_state) + finals
         if not bool(torch.isfinite(torch.logsumexp(ending, 0))):
             raise ValueError("path operation requires a positive finite normalizer")
-        self.ending = ending.softmax(0)
+        live = ending > -torch.inf
+        self.final_states = evaluator.final_state[live]
+        self.ending = ending[live].softmax(0)
         machine = evaluator.plan.machine
         targets = machine.arc_targets
         self.order = np.argsort(targets, kind="stable")
@@ -266,8 +269,9 @@ class PathSampler:
         Returns
         -------
         tuple of torch.Tensor
-            The arcs, and their probabilities; at the start state the
-            probabilities lead with that of the empty prefix.
+            The arcs of positive probability, and their probabilities; at
+            the start state the probabilities lead with that of the empty
+            prefix.
         """
         found = self._choices.get(state)
         if found is None:
@@ -277,6 +281,8 @@ class PathSampler:
             logits = self.alpha.index_select(
                 0, self.sources.index_select(0, arcs)
             ) + self.weights.index_select(0, arcs)
+            live = logits > -torch.inf
+            arcs, logits = arcs[live], logits[live]
             if state == self.start:
                 logits = torch.cat((logits.new_zeros(1), logits))
             found = (arcs, logits.softmax(0))
