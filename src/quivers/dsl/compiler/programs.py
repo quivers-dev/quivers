@@ -5491,6 +5491,30 @@ class _ProgramsMixin:
                     domain=family.domain,
                     index_shape=array_shape,
                 )
+            elif batch and self._holds_batch_as_coordinates(draw):
+                # a real scalar family holds the batch its arguments carry
+                # as its own coordinates, one variate per entry, as it
+                # broadcasts a vector binding: the value keeps the run's
+                # axis, so a draw whose arguments vary by run (a scan
+                # cell's state) is one variate per run and entry
+                width = math.prod(batch)
+                typed = {
+                    **bound_vars,
+                    **{
+                        name: Euclidean(name=f"_{name}", dim=width)
+                        for name in self._batched_arguments(draw, batch)
+                    },
+                }
+                morph, step_args = self._resolve_draw_morphism(draw, typed, codomain)
+                if getattr(morph.codomain, "dim", None) != width:
+                    raise CompileError(
+                        f"{draw.morphism} draw of {draw.vars[0]!r} is one variate "
+                        f"per entry of its {width}-entry arguments, but the runtime "
+                        f"builds the family at "
+                        f"{getattr(morph.codomain, 'dim', None)} entries",
+                        draw.line,
+                        draw.col,
+                    )
             elif batch:
                 family, step_args = self._resolve_draw_morphism(
                     draw, bound_vars, codomain, plate_rows=math.prod(batch)
@@ -7585,6 +7609,60 @@ class _ProgramsMixin:
                 )
             batch = found
         return batch
+
+    def _holds_batch_as_coordinates(self, draw: DrawStep) -> bool:
+        """Whether a draw's family holds an argument batch as its coordinates.
+
+        A real-valued scalar family's value is a vector of coordinates,
+        so it draws one variate per entry of a batched argument by
+        widening its codomain; any other family draws one variate per
+        batch element as a plate.
+
+        Parameters
+        ----------
+        draw : DrawStep
+            The draw.
+
+        Returns
+        -------
+        bool
+            Whether the family is real-valued with event rank zero.
+        """
+        record = self._distribution_families.get(draw.morphism)
+        return record is not None and record.event_rank == 0 and not record.discrete
+
+    def _batched_arguments(self, draw: DrawStep, batch: tuple[int, ...]) -> set[str]:
+        """The bindings a draw's arguments read whose leading axes are its batch.
+
+        Parameters
+        ----------
+        draw : DrawStep
+            The draw, from an inline family.
+        batch : tuple[int, ...]
+            The extents of the draw's checked batch axes.
+
+        Returns
+        -------
+        set[str]
+            The names of the bindings filling a parameter whose checked
+            extents are the batch followed by the parameter's own rank.
+        """
+        record = self._distribution_families.get(draw.morphism)
+        names = get_inline_param_names(draw.morphism, self._family_catalog)
+        if record is None or names is None or draw.args is None:
+            return set()
+        extents = self._value_extents_stack[-1] if self._value_extents_stack else {}
+        found: set[str] = set()
+        for parameter, value in bind_family_arguments(draw.morphism, draw.args, names):
+            if not isinstance(value, DrawArgName) or parameter not in (
+                record.parameter_names
+            ):
+                continue
+            checked = tuple(extents.get(value.text, ()))
+            rank = record.parameter(parameter).rank
+            if len(checked) == len(batch) + rank and checked[: len(batch)] == batch:
+                found.add(value.text)
+        return found
 
     def _independent_over_axes(
         self, family: str, axes: AxisSpec | None, line: int, col: int
