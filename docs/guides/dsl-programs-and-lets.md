@@ -471,9 +471,11 @@ annotation `: A` beside an `over` clause is the batch plate, so
 the `Topic` simplex per document. Without `over`, the annotation on a vector family
 names the family's own axis when nothing else fixes it
 (`let pi : K <- sample Dirichlet(concentration=1.0)` draws one `K`-simplex point) and the
-batch plate when the arguments fix the event
+batch plate when an argument written as a tensor fixes the event, whatever its size
 (`let pc : Item <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])` draws one point of the
-three-simplex per item).
+three-simplex per item, even when `Item` has three elements). One point over the annotated axis
+with explicit arguments is written with `over`, which the annotation then restates:
+`let pk : K <- sample Dirichlet(concentration=[1.0, 2.0, 3.0]) [over=K]`.
 
 A vector family's parameter is named like every other parameter:
 `Dirichlet(concentration=[1.0, 2.0, 3.0])` gives an explicit vector, and
@@ -883,7 +885,7 @@ program ordinal : One -> One
     return eta
 
 program covariance : One -> One
-    let sigma : Dim <- sample InverseWishart(df=5.0, scale_tril=[[1.0, 0.0], [0.3, 0.8]])
+    let sigma : Dim <- sample InverseWishart(df=5.0, scale_tril=[[1.0, 0.0], [0.3, 0.8]]) [over=[Dim, Dim]]
     observe x : Row <- MultivariateNormal(loc=[0.0, 0.0], covariance_matrix=sigma) [over=Dim]
     return sigma
 

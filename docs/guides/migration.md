@@ -163,7 +163,12 @@ preserves its bytes; 0.84.0 adds package data dependencies. Besides the
 forms the 0.85.0 grammar adds, the `v0.84.0` to `v0.85.0` hop rewrites calls
 of generated members whose signature changed: a text relation's `R.pair_weight(o..., w, states, work)` becomes
 `R.weight(o..., {n0 = w[0], ...}, {states = states, work = work, closure = 0})`
-over the relation's weight names.
+over the relation's weight names. It also keeps the event of an annotated draw
+whose arguments fix it: a released `let s : Dim <- sample Wishart(df=4.0,
+covariance_matrix=[[1.0, 0.5], [0.5, 1.25]])` drew one matrix over `Dim`, which the
+0.85.0 reading makes one matrix per element of `Dim`, so the hop writes
+`[over=[Dim, Dim]]` on it (`[over=K]` for a vector family). A draw whose event
+depends on a binding the hop cannot read is refused with the option to write.
 
 Each feature of a developing hop proposes span edits over the same parse.
 Overlapping edits are refused, so applying features in a different order

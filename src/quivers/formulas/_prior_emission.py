@@ -33,6 +33,7 @@ from quivers.formulas._ast import (
     _sub,
     _var,
     finite_object_sizes,
+    stated_event,
 )
 from quivers.formulas._category_formulas import scale_parameter
 from quivers.formulas._group_law import option_prior_sites
@@ -276,7 +277,9 @@ def apply_prior_plan(
                     prefix + "_allocation",
                     "Dirichlet([" + ",".join(repr(c) for c in concentration) + "])",
                 )
-                hyper.append(allocation.with_(index=TypeName(name=axis)))
+                hyper.append(
+                    stated_event(allocation.with_(index=TypeName(name=axis)), (axis,))
+                )
         offset = 0
         for target, rule in members:
             target_sigma = (
@@ -705,23 +708,24 @@ def separate_components(
         if target is None or not isinstance(step, SampleStep):
             return (step,)
         assert isinstance(step.index, TypeName)
-        # The component of a plated event keeps the event's axis.
+        # The component of a plated event keeps the event's axis, which it
+        # states: a prior whose arguments are written as tensors would
+        # otherwise make the annotated axis a plate.
         event = step.axes.over[0] if step.axes is not None and step.axes.over else None
         axis = event or target.partition_axis
         draws = []
         for component in target.components():
             prior = priors.get(component.site, step)
-            draws.append(
-                step.with_(
-                    vars=(component.site,),
-                    morphism=prior.morphism,
-                    args=prior.args,
-                    static_args=prior.static_args,
-                    index=TypeName(name=axis) if axis is not None else None,
-                    axes=None,
-                    options=(),
-                )
+            draw = step.with_(
+                vars=(component.site,),
+                morphism=prior.morphism,
+                args=prior.args,
+                static_args=prior.static_args,
+                index=TypeName(name=axis) if axis is not None else None,
+                axes=None,
+                options=(),
             )
+            draws.append(stated_event(draw, (event,)) if event is not None else draw)
         count = len(draws)
         names = [draw.vars[0] for draw in draws]
         if target.partition_axis is None:

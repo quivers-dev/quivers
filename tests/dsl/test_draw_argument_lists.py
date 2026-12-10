@@ -167,7 +167,8 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
     ),
     "Wishart": (
         "program p : One -> One\n"
-        "    let v : Two <- sample Wishart(df=4.0, scale_tril=[[1.0, 0.0], [0.5, 1.0]])\n"
+        "    let v : Two <- sample Wishart(df=4.0, scale_tril=[[1.0, 0.0], [0.5, 1.0]])"
+        " [over=[Two, Two]]\n"
         "    return v",
         {},
         {"v": [[2.0, 0.3], [0.3, 1.0]]},

@@ -127,8 +127,14 @@ row: `observe time : n <- BernsteinHazard(..., log_rate=log_rate) [iid_over=n]` 
 Real[Fin n]` scores each row at its own rate.
 
 An annotation names a vector or matrix family's event axis when the step writes no `over` and
-the arguments fix no other event size, and it is the plate otherwise. An annotation that names an
-`over` or `iid_over` axis restates that axis, which the value holds once. The checked program
+no argument written as a tensor fixes the event, and it is the plate otherwise, whatever the size
+of the event the arguments fix: `let s : Dim <- sample Wishart(df=4.0, covariance_matrix=m)`
+with `m : Real[Fin 2, Fin 2]` draws one `2 x 2` matrix per element of `Dim`, even when `Dim` has
+two elements. A single number spread over the annotated axis, such as `concentration=1.0`, and a
+data input the draw itself types fix no event. A draw that means one variate over the annotated
+axis states it, `[over=[Dim, Dim]]` for a matrix family or `[over=K]` for a vector family, and an
+annotation that names an `over` or `iid_over` axis restates that axis, which the value holds
+once. The checked program
 and the compiled runtime read every draw in this order:
 
 ```qvr
@@ -148,7 +154,7 @@ export shaped
 
 Here `x` is a `2 x 3 x 4 x 5` array of independent normals, its batch the annotation `A`, the
 `iid_over` axis `I` and the `over` axes `B` and `K`, since a scalar family has no event axis. The
-annotation `K` of `p` names the event of a `Dirichlet` whose arguments fix no other size, so `p`
+annotation `K` of `p` names the event of a `Dirichlet` whose arguments fix no event, so `p`
 holds one point of the 5-simplex per element of `I`, a `3 x 5` array.
 
 ## Local finite-arrow composition

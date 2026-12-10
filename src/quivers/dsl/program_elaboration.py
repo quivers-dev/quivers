@@ -2875,6 +2875,25 @@ class _Spread(dx.Model):
     dimension: int
 
 
+class _LoweredArguments(dx.Model):
+    """A draw's family arguments, lowered, with the ones its plate sized.
+
+    Parameters
+    ----------
+    arguments : tuple[tuple[str, Value], ...]
+        Each parameter's name and lowered value, in order.
+    plate_sized : frozenset[str]
+        The parameters whose argument the draw's plate sized rather than
+        its own type: a single literal spread over a vector parameter, and
+        a free name the draw's extents type.
+    """
+
+    arguments: tuple[tuple[str, Value], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    plate_sized: frozenset[str]
+
+
 def _literal(value: int | float, integral: bool) -> LiteralValue:
     """A numeric literal at the type a parameter expects.
 
@@ -9275,12 +9294,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 record, morphism, step, plate, scope, state
             )
         else:
-            arguments = self._family_arguments(
+            lowered = self._family_arguments(
                 record, resolved, step, plate, scope, state, via, group, morphism
             )
-            plate = self._annotated_plate(
-                record, step, morphism, plate, arguments, scope
-            )
+            arguments = list(lowered.arguments)
+            plate = self._annotated_plate(record, step, morphism, plate, lowered, scope)
             plate = self._broadcast_plate(record, step, plate, arguments, scope)
         if refinement is not None:
             ranks = {parameter.name: parameter.rank for parameter in record.parameters}
@@ -9644,17 +9662,22 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         step: SampleStep | ObserveStep | MarginalizeStep,
         morphism: MorphismDecl | None,
         plate: PlateShape,
-        arguments: list[tuple[str, Value]],
+        lowered: _LoweredArguments,
         scope: _Scope,
     ) -> PlateShape:
-        """Read a ``: Axis`` annotation on a vector family against its arguments.
+        """Read a ``: Axis`` annotation on an event family against its arguments.
 
-        The annotation names the variate's own axis when nothing else
-        fixes it: ``let pi : K <- sample Dirichlet(concentration=1.0)`` draws one point of
-        the ``K``-simplex. When the arguments fix a different event
-        shape, as ``let pc : Item <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])`` does
-        with three entries, the annotation is the plate the draws are
-        repeated over instead.
+        The annotation names the variate's own axes when nothing else
+        fixes them: ``let pi : K <- sample Dirichlet(concentration=1.0)``
+        draws one point of the ``K``-simplex, the single literal spread
+        over ``K``. When the arguments written as tensors fix the event,
+        the annotation is the plate the draws are repeated over, whatever
+        its extent: ``let pc : Item <- sample Dirichlet(concentration=[1.0,
+        2.0, 3.0])`` draws one point of the three-simplex per element of
+        ``Item``, and ``let s : Dim <- sample Wishart(df=4.0,
+        covariance_matrix=S)`` one matrix per element of ``Dim``. An
+        argument the plate sized (a spread literal, a free name typed by
+        the draw) is not such evidence.
 
         Parameters
         ----------
@@ -9666,8 +9689,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The declared morphism the step draws through, if any.
         plate : PlateShape
             The plate as the annotation alone reads.
-        arguments : list[tuple[str, Value]]
-            The lowered arguments.
+        lowered : _LoweredArguments
+            The lowered arguments, with those the plate sized.
         scope : _Scope
             The scope.
 
@@ -9675,7 +9698,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         -------
         PlateShape
             The plate, the annotated axis moved to the batch when the
-            arguments fix the event shape otherwise.
+            arguments written as tensors fix the event.
         """
         if (
             step.index is None
@@ -9687,14 +9710,21 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             or (morphism is not None and _option_axes(morphism.options, "over"))
         ):
             return plate
-        actual = self._family_argument_shapes(record, arguments, scope, step)
+        actual = self._family_argument_shapes(
+            record,
+            [
+                (name, value)
+                for name, value in lowered.arguments
+                if name not in lowered.plate_sized
+            ],
+            scope,
+            step,
+        )
         try:
             natural = match_family_shapes(record.effective_shape_signature, actual)
         except ValueError:
             return plate
         if not all(isinstance(size, IndexLiteral) for size in natural):
-            return plate
-        if natural == tuple(axis.size for axis in plate.event):
             return plate
         annotation = self._object_axis(step.index, step)
         return PlateShape(
@@ -9893,7 +9923,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         via: tuple[str, ...] | None,
         group: PlateAxis | None,
         morphism: MorphismDecl | None,
-    ) -> list[tuple[str, Value]]:
+    ) -> _LoweredArguments:
         """Lower a step's arguments to the family's named parameters.
 
         The step's own arguments keep their structure; positions the
@@ -9926,8 +9956,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         Returns
         -------
-        list[tuple[str, Value]]
-            The named arguments in registry order.
+        _LoweredArguments
+            The named arguments in registry order, with those the plate
+            sized.
 
         Raises
         ------
@@ -10011,7 +10042,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state: _ProgramState,
         via: tuple[str, ...] | None,
         group: PlateAxis | None,
-    ) -> list[tuple[str, Value]]:
+    ) -> _LoweredArguments:
         """Bind a keyword-only construction to one complete family schema.
 
         Parameters
@@ -10037,8 +10068,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         Returns
         -------
-        list[tuple[str, Value]]
-            Lowered named arguments in canonical constructor order.
+        _LoweredArguments
+            Lowered named arguments in canonical constructor order, with
+            those the plate sized.
         """
         try:
             bound = bind_family_arguments(
@@ -10082,7 +10114,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state: _ProgramState,
         via: tuple[str, ...] | None,
         group: PlateAxis | None,
-    ) -> list[tuple[str, Value]]:
+    ) -> _LoweredArguments:
         """Lower each argument against its parameter, sizing free names by the draw.
 
         The family's dependent shape signature relates intrinsic parameter
@@ -10112,8 +10144,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         Returns
         -------
-        list[tuple[str, Value]]
-            The named arguments, in the order of ``pairs``.
+        _LoweredArguments
+            The named arguments, in the order of ``pairs``, with the
+            parameters whose argument the plate sized: a spread literal and
+            a free name typed by the draw's extents.
         """
         hints = {}
         signature = record.effective_shape_signature
@@ -10251,7 +10285,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if via is not None and group is not None:
                 value = self._grouped(value, via, group, plate, scope, state, step)
             arguments.append((parameter.name, value))
-        return arguments
+        return _LoweredArguments(
+            arguments=tuple(arguments),
+            plate_sized=frozenset(
+                parameter.name
+                for position, (parameter, argument) in enumerate(pairs)
+                if position in tied or isinstance(argument, _Spread)
+            ),
+        )
 
     def _provisional_event(
         self: _Elaborator,
@@ -10261,8 +10302,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         """Whether a draw's event axes come from an annotation its arguments may override.
 
         A vector family's ``: Axis`` annotation, with no axis-role
-        clause, names the event axis only when the arguments fix no other
-        event size; otherwise it is the plate the draws repeat over.
+        clause, names the event axis only when no argument written as a
+        tensor fixes the event; otherwise it is the plate the draws repeat
+        over, whatever the event's size.
 
         Parameters
         ----------

@@ -103,7 +103,7 @@ _INVERSEWISHART_SOURCE = """
 object Dim : FinSet 3
 
 program inverse_wishart_model : Dim -> Dim
-    let sigma : Dim <- sample InverseWishart(df=7.0, scale_tril=[[1.0, 0.0, 0.0], [0.2, 1.0, 0.0], [0.1, 0.3, 1.0]])
+    let sigma : Dim <- sample InverseWishart(df=7.0, scale_tril=[[1.0, 0.0, 0.0], [0.2, 1.0, 0.0], [0.1, 0.3, 1.0]]) [over=[Dim, Dim]]
     return sigma
 
 export inverse_wishart_model
@@ -126,7 +126,7 @@ object Obs : FinSet 4
 
 program relaxed_model : Obs -> Obs
     let x <- sample RelaxedBernoulli(temperature=0.5, probs=0.3)
-    let z : Obs <- sample RelaxedOneHotCategorical(temperature=0.25, probs=[0.1, 0.2, 0.3, 0.4])
+    let z : Obs <- sample RelaxedOneHotCategorical(temperature=0.25, probs=[0.1, 0.2, 0.3, 0.4]) [over=Obs]
     return z
 
 export relaxed_model

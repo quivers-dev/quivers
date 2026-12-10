@@ -164,7 +164,8 @@ def test_wishart_call_site_emits_nu_and_capital_v() -> None:
     src = (
         "object Dim : FinSet 2\n"
         "program g : Dim -> Dim\n"
-        "    let s : Dim <- sample Wishart(df=5.0, scale_tril=[[1.0, 0.0], [0.0, 1.0]])\n"
+        "    let s : Dim <- sample Wishart(df=5.0, scale_tril=[[1.0, 0.0], [0.0, 1.0]])"
+        " [over=[Dim, Dim]]\n"
         "    return s\n"
         "export g"
     )

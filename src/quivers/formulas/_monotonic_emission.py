@@ -35,7 +35,7 @@ from quivers.dsl.ast_nodes import (
     SampleStep,
 )
 from quivers.family_catalog import FamilyCatalog
-from quivers.formulas._ast import _call, _let, _mul, _var
+from quivers.formulas._ast import _call, _let, _mul, _var, stated_event
 from quivers.formulas._monotonic import (
     MonotonicTerm,
     evaluate_monotonic_term,
@@ -224,7 +224,10 @@ def _recycled_simplex(step: SampleStep, simplex: Simplex) -> SampleStep:
     """Expand a scalar concentration of one simplex's Dirichlet prior.
 
     brms's ``dirichlet(1)`` recycles a scalar concentration to the simplex
-    dimension; a vector concentration must have that length.
+    dimension; a vector concentration must have that length. The draw
+    states the simplex's axis as its event (``[over=axis]``): a
+    concentration written as a vector would otherwise make the annotated
+    axis the plate its draws repeat over.
 
     Parameters
     ----------
@@ -236,7 +239,8 @@ def _recycled_simplex(step: SampleStep, simplex: Simplex) -> SampleStep:
     Returns
     -------
     SampleStep
-        The draw with one concentration per coordinate.
+        The draw with one concentration per coordinate, over the simplex's
+        axis.
 
     Raises
     ------
@@ -261,7 +265,7 @@ def _recycled_simplex(step: SampleStep, simplex: Simplex) -> SampleStep:
                 )
             argument = argument.with_(value=value)
         arguments.append(argument)
-    return step.with_(args=tuple(arguments))
+    return stated_event(step.with_(args=tuple(arguments)), (simplex.axis,))
 
 
 def _bindings(
