@@ -29,6 +29,7 @@ from quivers.qiec.entries import HostValue, invoke_entry
 from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord
 from quivers.qiec.relations import RationalRelationSpec
 from quivers.core.relations.beliefs import PrunedStringBeliefResult
+from quivers.core.relations.engine.arcweight_backend import arcweight_module
 from quivers.qiec.string_solvers import PrunedStringBPConfig
 from quivers.transpile.qiec_ir import outcome_capability_diagnostics
 
@@ -151,6 +152,9 @@ export define logged_top(k : Int, t : String, lone : LogWeight, lpa : LogWeight,
 
 export define dropped_top(t : String, same : Real, diff : Real, work : Int) : D.List[dropped.message.Ranked] !{{}} =
     dropped.message.best(2, {{heard = dropped.heard.word(t)}}, {_WEIGHTS}, {_limits()})
+
+export define dropped_best(k : Int, t : String, same : Real, diff : Real, work : Int) : D.List[dropped.message.Ranked] !{{}} =
+    dropped.message.best(k, {{heard = dropped.heard.word(t)}}, {_WEIGHTS}, {_limits()})
 
 export define dropped_beliefs(t : String, same : Real, diff : Real, work : Int, beam : Int, entries : Int, iterations : Int, tolerance : Real) : D.List[dropped.message.Ranked] !{{}} =
     dropped.message.beliefs({{message = {_words("dropped", "message", ("a", "ab", "ba", "abb"))}}}, {{heard = dropped.heard.word(t)}}, {_WEIGHTS}, {_belief_limits()})
@@ -360,6 +364,69 @@ def test_a_ranking_through_a_cycle_sums_each_word_over_its_paths():
     )
     # "aab" has two paths, one deleting each "a"; its score is their sum
     assert _embeddings("aab", "ab") == 2
+
+
+def _arcweight_dropped(aw, heard: str, same: float, diff: float):
+    """The dropped graph given what was heard, built in ArcWeight's log semiring.
+
+    The prior is an acceptor of the message and the channel a transducer
+    from the message to what is heard, deleting a symbol at `diff` and
+    keeping it at `same`, as `_DECLARATIONS` declares them; composed with an
+    acceptor of `heard`, the machine's input strings are the messages, each
+    weighing the sum over its paths, the deletions that leave `heard`.
+    """
+    symbol = {letter: index + 1 for index, letter in enumerate(_SIGMA)}
+    prior = aw.Fst("log")
+    prior.add_states(1)
+    prior.start = 0
+    prior.set_final(0, -log(_PRIOR["stop"]))
+    for letter, name in (("a", "pa"), ("b", "pb")):
+        prior.add_arc(0, symbol[letter], symbol[letter], -log(_PRIOR[name]), 0)
+    channel = aw.Fst("log")
+    channel.add_states(1)
+    channel.start = 0
+    channel.set_final(0, 0.0)
+    for letter in _SIGMA:
+        channel.add_arc(0, symbol[letter], symbol[letter], -log(same), 0)
+        channel.add_arc(0, symbol[letter], 0, -log(diff), 0)
+    observed = aw.Fst("log")
+    observed.add_states(len(heard) + 1)
+    observed.start = 0
+    observed.set_final(len(heard), 0.0)
+    for position, letter in enumerate(heard):
+        observed.add_arc(position, symbol[letter], symbol[letter], 0.0, position + 1)
+    machine = aw.compose(aw.compose(prior, channel), observed)
+    return machine, {index: letter for letter, index in symbol.items()}
+
+
+@pytest.mark.skipif(
+    arcweight_module() is None, reason="the optional arcweight package is not installed"
+)
+def test_best_words_are_arcweights_n_best_strings_by_mass():
+    aw = arcweight_module()
+    assert aw is not None
+    machine, letters = _arcweight_dropped(aw, "ab", 0.8, 0.1)
+    # the total weight of every message: the distance from the start to the
+    # final states, read backward
+    total = float(aw.shortest_distance(machine, reverse=True)[machine.start])
+    k = 6
+    strings = aw.n_best_strings(machine, k, tape="input")
+    expected = [
+        ("".join(letters[label] for label in labels), total - cost)
+        for labels, cost in strings
+    ]
+    module = _module()
+    arguments: tuple[HostValue, ...] = (k, "ab", _real(0.8), _real(0.1), 100000)
+    ranked = _ranked(invoke_entry(module, "dropped_best", arguments).value)
+    assert len(ranked) == len(expected) == k
+    for (word, value), (theirs, logp) in zip(ranked, expected, strict=True):
+        assert value == pytest.approx(logp, rel=1e-9, abs=1e-12)
+    # words tied in probability may come in either order, but every word
+    # above the k-th probability is in both rankings
+    last = ranked[-1][1]
+    assert {w for w, v in ranked if v > last + 1e-9} == {
+        w for w, v in expected if v > last + 1e-9
+    }
 
 
 def _settings(
