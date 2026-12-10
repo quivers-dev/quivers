@@ -298,7 +298,7 @@ def test_closure_derivatives_agree_across_solvers(seed):
 
 @pytest.mark.parametrize("seed", range(20))
 def test_arc_traversals_carry_derivatives_that_match_central_differences(seed):
-    from quivers.core.relations.engine.options import EngineOptions
+    from quivers.core.relations.switches import EngineOptions
     from quivers.core.relations.engine.queries import ObservationQuery
 
     generated = case(seed, max_tapes=2, max_states=3)

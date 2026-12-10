@@ -38,10 +38,12 @@ from quivers.core.relations.engine.lattice import (
 )
 from quivers.core.relations.engine.lazy import compile_recipe
 from quivers.core.relations.engine.options import (
-    EngineOptions,
     arcweight_closure,
-    current_options,
     recipe_backend,
+)
+from quivers.core.relations.switches import (
+    EngineOptions,
+    current_options,
 )
 from quivers.core.relations.engine.reference import NumpyBackend
 

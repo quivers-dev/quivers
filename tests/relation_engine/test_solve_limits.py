@@ -21,9 +21,9 @@ import importlib.util
 import pytest
 import torch
 
-from quivers.core.relations.engine.evaluate import ClosureOptions
-from quivers.core.relations.engine.options import (
-    arcweight_closure,
+from quivers.core.relations.switches import ClosureOptions
+from quivers.core.relations.engine.options import arcweight_closure
+from quivers.core.relations.switches import (
     current_options,
     engine_options,
 )

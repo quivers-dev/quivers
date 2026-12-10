@@ -50,9 +50,9 @@ from quivers.core.relations.engine.fused import eager_gradient
 from quivers.core.relations.engine.interchange import LeafTables, MachineArrays
 from quivers.core.relations.engine.lattice import wavefront
 from quivers.core.relations.engine.lazy import compile_recipe, recipe_shape
-from quivers.core.relations.engine.options import (
+from quivers.core.relations.engine.options import arcweight_closure
+from quivers.core.relations.switches import (
     EngineOptions,
-    arcweight_closure,
     current_options,
 )
 from quivers.core.relations.engine.queries import ObservationQuery, RecipeQuery

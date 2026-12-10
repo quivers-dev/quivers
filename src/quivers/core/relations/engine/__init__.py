@@ -29,7 +29,6 @@ from quivers.core.relations.engine.arcweight_backend import ArcWeightBackend
 from quivers.core.relations.engine.backend import (
     CompiledPlan,
     CompiledPlanEvaluator,
-    CompileOptions,
     Leaf,
     Limits,
     Observation,
@@ -40,15 +39,16 @@ from quivers.core.relations.engine.backend import (
     StructuralPlan,
     Word,
 )
+from quivers.core.relations.switches import CompileOptions
 from quivers.core.relations.engine.batch import BatchItem, ObservedKernel, batch_totals
 from quivers.core.relations.engine.constants import optimize_constant_leaf
 from quivers.core.relations.engine.evaluate import (
     LOG,
     REAL,
-    ClosureOptions,
     PlanEvaluator,
     Semiring,
 )
+from quivers.core.relations.switches import ClosureOptions
 from quivers.core.relations.engine.interchange import (
     ABSENT_LABEL,
     EPSILON_LABEL,
@@ -61,11 +61,11 @@ from quivers.core.relations.engine.interchange import (
     leaf_arrays,
     to_array_label,
 )
-from quivers.core.relations.engine.options import (
+from quivers.core.relations.engine.options import recipe_backend
+from quivers.core.relations.switches import (
     EngineOptions,
     current_options,
     engine_options,
-    recipe_backend,
 )
 from quivers.core.relations.engine.paths import (
     PathRanking,

@@ -13,7 +13,7 @@ import torch
 
 from quivers.core.relations.engine import ClosureOptions, CompileOptions
 from quivers.core.relations.engine.arcweight_backend import arcweight_module
-from quivers.core.relations.engine.options import engine_options
+from quivers.core.relations.switches import engine_options
 from tests.qiec.test_text_relation_queries import _CASES, _best, _run
 
 MEMBERS = ("weight", "log_prob", "counts", "arc_counts", "entropy")

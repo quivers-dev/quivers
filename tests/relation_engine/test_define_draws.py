@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 from quivers.cli import main
-from quivers.core.relations.engine.options import engine_options
+from quivers.core.relations.switches import engine_options
 from quivers.dsl import loads
 from quivers.qiec import entries
 from quivers.qiec.distributions import seed_reference_rng

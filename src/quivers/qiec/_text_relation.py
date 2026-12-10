@@ -47,11 +47,11 @@ from quivers.core.relations.engine.interchange import (
     frozen_array,
 )
 from quivers.core.relations.engine.lazy import lazy_supported
-from quivers.core.relations.engine.options import (
+from quivers.core.relations.engine.options import recipe_backend
+from quivers.core.relations.switches import (
     EngineOptions,
     current_options,
     engine_options,
-    recipe_backend,
 )
 from quivers.core.relations.engine.paths import (
     PathRanking,

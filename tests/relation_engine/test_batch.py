@@ -19,7 +19,7 @@ import torch
 
 from quivers.core.relations.engine._faults import injected
 from quivers.core.relations.engine.arcweight_backend import arcweight_module
-from quivers.core.relations.engine.options import engine_options
+from quivers.core.relations.switches import engine_options
 from quivers.qiec._text_relation import _query_for
 from quivers.qiec.effects import HandlerDef
 from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord

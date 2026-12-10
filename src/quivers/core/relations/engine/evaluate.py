@@ -24,6 +24,7 @@ import numpy as np
 import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
+from quivers.core.relations.switches import ClosureOptions
 from quivers.core.algebras import DivergentClosureError
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.backend import StructuralPlan
@@ -464,35 +465,6 @@ def sparse_star_apply(
             torch.full_like(solved, -inf),
         )
     return _SparseStar.apply(entry, weights, sources, targets, tolerance, iterations)
-
-
-class ClosureOptions(ValueModel):
-    """How a cyclic component is closed; each choice is compared by the tests.
-
-    Parameters
-    ----------
-    solver : str
-        ``"exact"`` (Floyd-Warshall-Kleene), ``"dense"`` (LU), or
-        ``"iterative"``.
-    per_component : bool
-        Whether each component is closed alone, or the whole plan as one.
-    tolerance : float
-        The relative tolerance of the iterative solve.
-    iterations : int
-        The iteration limit of the iterative solve.
-    implicit : bool
-        Whether the iterative solve is differentiated by an adjoint solve.
-    exact_order : int
-        The largest component closed by the dense solver; a larger one is
-        solved sparsely by iteration with an adjoint derivative.
-    """
-
-    solver: str = "exact"
-    per_component: bool = True
-    tolerance: float = 1e-13
-    iterations: int = 100_000
-    implicit: bool = True
-    exact_order: int = 64
 
 
 class _Level(ValueModel):
@@ -994,7 +966,6 @@ Transform = Callable[[torch.Tensor], torch.Tensor]
 __all__ = [
     "LOG",
     "REAL",
-    "ClosureOptions",
     "PlanEvaluator",
     "Semiring",
 ]

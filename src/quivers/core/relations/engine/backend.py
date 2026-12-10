@@ -17,6 +17,7 @@ import didactic.api as dx
 import numpy as np
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
+from quivers.core.relations.switches import CompileOptions
 from quivers.core.relations.engine.interchange import (
     IntArray,
     MachineArrays,
@@ -92,29 +93,6 @@ class Limits(ValueModel):
 
     max_states: int | None
     max_work: int | None
-
-
-class CompileOptions(ValueModel):
-    """Internal switches of a structural compilation, each compared by the tests.
-
-    Parameters
-    ----------
-    filter : str
-        The composition filter: ``"sequence"`` (default) or ``"match"``.
-    lookahead : bool
-        Whether composition blocks moves to states that cannot read a
-        common next symbol.
-    lazy : bool
-        Whether a composition is expanded from the observation, or
-        materialized before the observation is joined.
-    nway : bool
-        Whether a chain of compositions is expanded jointly.
-    """
-
-    filter: str = "sequence"
-    lookahead: bool = True
-    lazy: bool = True
-    nway: bool = True
 
 
 class PlanTotals(Protocol):
@@ -303,7 +281,6 @@ class StructuralBackend(Protocol):
 
 
 __all__ = [
-    "CompileOptions",
     "CompiledPlan",
     "CompiledPlanEvaluator",
     "Leaf",

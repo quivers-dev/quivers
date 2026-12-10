@@ -24,7 +24,7 @@ import torch
 from quivers.core.algebras import DivergentClosureError, MARKOV
 from quivers.core.objects import FinSet, StringSet
 from quivers.core.relations import Arc, Boundary, RelationTopology
-from quivers.core.relations.engine.options import current_options
+from quivers.core.relations.switches import current_options
 from quivers.core.relations.engine.queries import RecipeQuery
 from quivers.qiec._text_relation_contract import weight_fields
 from quivers.qiec._text_relation import recipe_leaves

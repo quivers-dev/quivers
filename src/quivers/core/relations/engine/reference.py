@@ -17,13 +17,13 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 
 from quivers.core.relations.engine.backend import (
-    CompileOptions,
     Leaf,
     Limits,
     Observation,
     Recipe,
     StructuralPlan,
 )
+from quivers.core.relations.switches import CompileOptions
 from quivers.core.relations.engine.interchange import (
     EPSILON_LABEL,
     IntArray,

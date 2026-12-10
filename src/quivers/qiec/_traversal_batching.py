@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from quivers._lazy import lazy_module
+from quivers.core.relations.switches import current_options
 from quivers.qiec.foreign import TextRelationQuery
 from quivers.qiec.terms import (
     Bind,
@@ -37,7 +39,12 @@ from quivers.qiec.terms import (
 from quivers.qiec.types import RecordType, TypeExpr
 
 if TYPE_CHECKING:
+    from quivers.qiec import _text_relation
     from quivers.qiec.evaluator import RuntimeHandler
+else:
+    # the runtime of relation queries loads the engine, and with it NumPy,
+    # only when a batch runs
+    _text_relation = lazy_module("quivers.qiec._text_relation")
 
 BATCHED_MEMBERS = frozenset(
     {"weight", "log_prob", "expected_counts", "expected_arc_counts", "entropy"}
@@ -150,9 +157,6 @@ def batched_traversal(
         relation query, the engine is switched off, or the items do not
         share their weights and limits: the traversal then runs as a loop.
     """
-    from quivers.core.relations.engine.options import current_options
-    from quivers.qiec._text_relation import _query_for
-
     body = traversal.body
     if not isinstance(body, Call):
         return None
@@ -232,7 +236,7 @@ def batched_traversal(
             weights, limits = values[tapes], values[tapes + 1]
         observations.append(values[:tapes])
     name = definition.name.split(".", 1)[0]
-    query = _query_for(adapter, name)
+    query = _text_relation._query_for(adapter, name)
     answers = query.evaluate_batch(
         (tuple(observations), weights, limits),
         single if isinstance(single, RecordType) else traversal.result_type,

@@ -147,7 +147,9 @@ Every optimization of the engine has a switch in
 cases with it on and off and require agreement.
 [`engine_options`][quivers.core.relations.engine.engine_options] changes switches for a
 block, and [`current_options`][quivers.core.relations.engine.current_options] reads the ones
-in effect:
+in effect. The switches are defined in `quivers.core.relations.switches`, which needs no
+NumPy, so code that reads them before a query runs does not load the engine; the engine
+package exports the same objects:
 
 ```python
 from quivers.core.relations.engine import ClosureOptions, engine_options

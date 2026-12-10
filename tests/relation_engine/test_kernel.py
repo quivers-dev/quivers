@@ -18,7 +18,7 @@ import torch
 
 from quivers.core.algebras import DivergentClosureError
 from quivers.core.relations.engine.arcweight_backend import arcweight_module
-from quivers.core.relations.engine.options import engine_options
+from quivers.core.relations.switches import engine_options
 from quivers.qiec._text_relation_contract import weight_fields
 from tests.relation_engine.test_lazy_recipes import _lazy_query, _observation, _recipe
 
