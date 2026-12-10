@@ -8,6 +8,7 @@ in experiment records and lockfiles do not depend on which route made it.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import shutil
@@ -282,3 +283,59 @@ def test_experiment_records_keep_the_hashes_of_lowering_by_name(
     shutil.rmtree(tmp_path / ".qvr")
     (tmp_path / ".qvr").mkdir()
     assert _run(module, capsys) == expected
+
+
+def _digest_imports(path: Path) -> list[str]:
+    """The identity digest algorithms a source file imports.
+
+    Parameters
+    ----------
+    path : Path
+        A Python source file.
+
+    Returns
+    -------
+    list of str
+        Each import of ``blake3``, of ``hashlib`` as a whole, or of a SHA
+        function from ``hashlib``, as ``file:line``.
+    """
+    found: list[str] = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+            if any(name in ("hashlib", "blake3") for name in names):
+                found.append(f"{path.name}:{node.lineno}")
+        elif isinstance(node, ast.ImportFrom) and node.module in ("hashlib", "blake3"):
+            names = [alias.name for alias in node.names]
+            if node.module == "blake3" or any(
+                name.startswith("sha") or name == "new" for name in names
+            ):
+                found.append(f"{path.name}:{node.lineno}")
+    return found
+
+
+def test_every_kernel_digest_is_made_where_it_is_recorded() -> None:
+    sources = _ROOT / "src" / "quivers"
+    escaped = [
+        site
+        for package in ("dsl", "qiec")
+        for path in sorted((sources / package).rglob("*.py"))
+        if path != sources / "qiec" / "digests.py"
+        for site in _digest_imports(path)
+    ]
+    assert escaped == []
+
+
+def test_the_digest_scan_sees_each_import_form(tmp_path: Path) -> None:
+    for line in (
+        "import hashlib",
+        "import blake3",
+        "from hashlib import sha256",
+        "from hashlib import new",
+        "from blake3 import blake3",
+    ):
+        source = tmp_path / "module.py"
+        source.write_text(line + "\n", encoding="utf-8")
+        assert _digest_imports(source) == ["module.py:1"]
+    source.write_text("from hashlib import blake2b\n", encoding="utf-8")
+    assert _digest_imports(source) == []
