@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 import torch
 
 from quivers._lazy import lazy_module
-from quivers.core.relations.switches import current_options
+from quivers.qiec.evaluator import RuntimeConstructor, RuntimeHandler, RuntimeRecord
 from quivers.qiec.foreign import TextRelationQuery
 from quivers.qiec.terms import (
     Bind,
@@ -39,11 +39,13 @@ from quivers.qiec.terms import (
 from quivers.qiec.types import RecordType, TypeExpr
 
 if TYPE_CHECKING:
+    from quivers.core.relations import switches
     from quivers.qiec import _text_relation
-    from quivers.qiec.evaluator import RuntimeHandler
 else:
-    # the runtime of relation queries loads the engine, and with it NumPy,
-    # only when a batch runs
+    # the relation engine, and with it NumPy, loads only when a traversal
+    # runs: its switches when one is reached, and the runtime of relation
+    # queries when a batch runs
+    switches = lazy_module("quivers.core.relations.switches")
     _text_relation = lazy_module("quivers.qiec._text_relation")
 
 BATCHED_MEMBERS = frozenset(
@@ -82,8 +84,8 @@ def traversal_batching(enabled: bool) -> Iterator[None]:
 def _shared(first: object, other: object) -> bool:
     """Whether two runtime values are the same weights or limits.
 
-    Records compare field by field, a tensor by identity (the same live
-    parameter), anything else by equality.
+    Records, tuples, and constructors compare part by part, a tensor by
+    identity (the same live parameter), and anything else by equality.
 
     Parameters
     ----------
@@ -97,18 +99,29 @@ def _shared(first: object, other: object) -> bool:
     """
     if first is other:
         return True
-    labels = getattr(first, "labels", None)
-    if labels is not None:
-        return labels == getattr(other, "labels", None) and all(
-            _shared(a, b)
-            for a, b in zip(first.values, other.values, strict=True)  # type: ignore[attr-defined]
+    if isinstance(first, RuntimeRecord):
+        return (
+            isinstance(other, RuntimeRecord)
+            and first.labels == other.labels
+            and all(map(_shared, first.values, other.values))
+        )
+    if isinstance(first, tuple):
+        return (
+            isinstance(other, tuple)
+            and len(first) == len(other)
+            and all(map(_shared, first, other))
+        )
+    if isinstance(first, RuntimeConstructor):
+        return (
+            isinstance(other, RuntimeConstructor)
+            and first.constructor == other.constructor
+            and first.static_arguments == other.static_arguments
+            and len(first.fields) == len(other.fields)
+            and all(map(_shared, first.fields, other.fields))
         )
     if isinstance(first, torch.Tensor) or isinstance(other, torch.Tensor):
         return False
-    try:
-        return bool(first == other)
-    except Exception:
-        return False
+    return type(first) is type(other) and first == other
 
 
 def batched_traversal(
@@ -163,10 +176,7 @@ def batched_traversal(
     callee = computations.get(body.callee)
     if callee is None:
         return None
-    try:
-        parameters, member = instantiate(callee, body.static_arguments)
-    except Exception:
-        return None
+    parameters, member = instantiate(callee, body.static_arguments)
     slots = None
     helper: object = None
     if isinstance(member, Bind) and isinstance(member.first, Call):
@@ -186,12 +196,9 @@ def batched_traversal(
     request = member.computation.request
     if len(request.arguments) != 1 or not isinstance(request.arguments[0], TupleValue):
         return None
-    if not (current_options().enabled and _BATCHING.get()):
+    if not (switches.current_options().enabled and _BATCHING.get()):
         return None
-    try:
-        runtime = handler_for(member.handler)
-    except Exception:
-        return None
+    runtime = handler_for(member.handler)
     definition = runtime.definition
     adapter = definition.foreign
     if (
@@ -231,36 +238,51 @@ def batched_traversal(
             **dict(zip(parameters[:tapes], arguments[:tapes], strict=True)),
         }
         scopes.append(member_scope)
-        values = tuple(value_at(item, member_scope) for item in items)
         if position == 0:
-            weights, limits = values[tapes], values[tapes + 1]
-        observations.append(values[:tapes])
+            # every item shares its weights and limits, so the request's
+            # records are read once
+            weights = value_at(items[tapes], member_scope)
+            limits = value_at(items[tapes + 1], member_scope)
+        observations.append(
+            tuple(value_at(item, member_scope) for item in items[:tapes])
+        )
     name = definition.name.split(".", 1)[0]
     query = _text_relation._query_for(adapter, name)
     answers = query.evaluate_batch(
         (tuple(observations), weights, limits),
         single if isinstance(single, RecordType) else traversal.result_type,
     )
+    each: list[object]
     if adapter.operation == "expected_counts":
         # a tensor of counts records is held as one record per item
-        labels = answers.labels  # type: ignore[attr-defined]
-        fields = answers.values  # type: ignore[attr-defined]
-        record = type(answers)
-        each: list[object] = [
-            record(labels=labels, values=tuple(field[position] for field in fields))
-            for position in range(extent)
-        ]
+        if not isinstance(answers, RuntimeRecord):
+            raise TypeError("a batch of expected counts answers with a record")
+        each = []
+        for position in range(extent):
+            values: list[object] = []
+            for field in answers.values:
+                if not isinstance(field, torch.Tensor):
+                    raise TypeError("a batch of expected counts holds tensors")
+                values.append(field[position])
+            each.append(RuntimeRecord(labels=answers.labels, values=tuple(values)))
     elif after is None:
         return answers
+    elif isinstance(answers, torch.Tensor):
+        each = list(answers.unbind(0))
     else:
-        each = list(answers.unbind(0))  # type: ignore[attr-defined]
+        raise TypeError("a batch of scalar queries answers with a tensor")
     if after is not None:
         each = [
             value_at(after.then.value, {**scope, after.binder: answer})
             for scope, answer in zip(scopes, each, strict=True)
         ]
         if adapter.operation != "expected_counts":
-            return torch.stack(each)  # type: ignore[arg-type]
+            scalars: list[torch.Tensor] = []
+            for answer in each:
+                if not isinstance(answer, torch.Tensor):
+                    raise TypeError("a scalar query's rebuilt answer is a tensor")
+                scalars.append(answer)
+            return torch.stack(scalars)
     return tuple(each)
 
 
