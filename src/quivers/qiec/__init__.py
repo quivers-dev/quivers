@@ -255,6 +255,7 @@ if TYPE_CHECKING:
         unmet_fields,
     )
     from quivers.qiec.foreign import (
+        TapeSymbols,
         TextRelationQuery,
         DeductionBooleanChart,
         DeductionBooleanOutcomes,
@@ -2039,6 +2040,7 @@ __all__ += [
     "unmet_fields",
 ]
 __all__ += [
+    "TapeSymbols",
     "TextRelationQuery",
     "DeductionBooleanChart",
     "DeductionBooleanOutcomes",

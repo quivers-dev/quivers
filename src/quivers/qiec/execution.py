@@ -86,6 +86,7 @@ from quivers.qiec.foreign import (
     StringGraphQuery,
     DeductionLinearGoal,
     DeductionBooleanChart,
+    TapeSymbols,
     TextRelationQuery,
     DeductionBooleanOutcomes,
     DeductionOutcomeGrouping,
@@ -164,12 +165,13 @@ from quivers.qiec.types import (
 )
 
 if TYPE_CHECKING:
-    from quivers.qiec import _string_graph_queries, _text_relation
+    from quivers.qiec import _string_graph_queries, _tape_symbols, _text_relation
 else:
     # the query runtimes of relations and string graphs load the relation
     # engine, and with it NumPy, when a handler is installed for a run;
     # importing and checking a module reads only their contracts
     _string_graph_queries = lazy_module("quivers.qiec._string_graph_queries")
+    _tape_symbols = lazy_module("quivers.qiec._tape_symbols")
     _text_relation = lazy_module("quivers.qiec._text_relation")
 
 
@@ -741,6 +743,8 @@ class CoreRuntimeProvider(QiecModel):
             )
         if isinstance(semantics, TextRelationQuery):
             return _text_relation.text_relation_handler(definition, semantics)
+        if isinstance(semantics, TapeSymbols):
+            return _tape_symbols.tape_symbols_handler(definition, semantics)
         if isinstance(semantics, StringGraphQuery | StringGraphBeliefQuery):
             return _string_graph_queries.string_graph_handler(definition, semantics)
         if isinstance(semantics, DeductionBooleanChart):

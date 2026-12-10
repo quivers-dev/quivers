@@ -590,6 +590,8 @@ def text_relation_members(
                 (f"tape{index}_split", "constructor"),
                 (f"any{index}", "constructor"),
                 (f"text{index}", "computation"),
+                (f"tape{index}_symbols", "computation"),
+                (f"symbols{index}", "computation"),
             )
         )
     members.extend(

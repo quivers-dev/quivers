@@ -35,6 +35,7 @@ from quivers.qiec._text_relation import (
     _read_record,
     decode_word,
 )
+from quivers.qiec._tape_symbols import sequence_items, sequence_value
 from quivers.qiec._text_relation_contract import (
     LIMITS_TYPE,
     carrier_type,
@@ -55,7 +56,6 @@ from quivers.qiec.evaluator import (
     RuntimeRecord,
 )
 from quivers.qiec.foreign import StringGraphBeliefQuery, StringGraphQuery
-from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.numbers import host_index
 from quivers.qiec.types import (
     REAL,
@@ -97,73 +97,6 @@ def _component_seed(seed: torch.Tensor, component: int) -> torch.Tensor:
     ).digest()
     value = (int.from_bytes(digest, "little") >> 11) / float(1 << 53)
     return torch.tensor(value, dtype=torch.float64)
-
-
-def _ranked_list(
-    items: list[object],
-    result_type: TypeExpr,
-    ranked: tuple[ConstructorId, ConstructorId],
-) -> RuntimeConstructor:
-    """Build the list a ranking or belief query returns.
-
-    Parameters
-    ----------
-    items : list
-        The ranked records, first to last.
-    result_type : TypeExpr
-        The list type the handler answers.
-    ranked : tuple of ConstructorId
-        The list's empty and extending constructors.
-
-    Returns
-    -------
-    RuntimeConstructor
-        The list.
-    """
-    assert isinstance(result_type, TypeApplication)
-    empty, extend = ranked
-    value = RuntimeConstructor(
-        constructor=empty,
-        static_arguments=result_type.arguments,
-        fields=(),
-        result_type=result_type,
-    )
-    for item in reversed(items):
-        value = RuntimeConstructor(
-            constructor=extend,
-            static_arguments=result_type.arguments,
-            fields=(item, value),
-            result_type=result_type,
-        )
-    return value
-
-
-def _list_items(
-    value: object, ranked: tuple[ConstructorId, ConstructorId]
-) -> list[object]:
-    """Read the elements of a list value.
-
-    Parameters
-    ----------
-    value : object
-        The runtime list.
-    ranked : tuple of ConstructorId
-        The list's empty and extending constructors.
-
-    Returns
-    -------
-    list
-        Its elements, first to last.
-    """
-    empty, extend = ranked
-    items: list[object] = []
-    while True:
-        assert isinstance(value, RuntimeConstructor)
-        if value.constructor == empty:
-            return items
-        assert value.constructor == extend
-        head, value = value.fields
-        items.append(head)
 
 
 class _GraphReader:
@@ -725,7 +658,7 @@ class _GraphQuery(_GraphReader):
             )
             for word in ranked[:count]
         ]
-        return _ranked_list(items, result_type, adapter.ranked)
+        return sequence_value(items, result_type, adapter.ranked)
 
     def _counts(
         self, answers: list[object], weights: dict[str, object]
@@ -882,7 +815,7 @@ class _BeliefQuery(_GraphReader):
         ):
             listed: list[tuple[int, ...]] = []
             for item in (
-                _list_items(given[name], adapter.ranked) if name in given else ()
+                sequence_items(given[name], adapter.ranked) if name in given else ()
             ):
                 symbols = self.decode(index, item)
                 if symbols is None:
@@ -1030,7 +963,7 @@ class _BeliefQuery(_GraphReader):
             )
             for index, word in enumerate(supports[name])
         ]
-        return _ranked_list(items, result_type, adapter.ranked)
+        return sequence_value(items, result_type, adapter.ranked)
 
 
 def _graph_for(adapter: GraphQuery, name: str) -> _GraphQuery | _BeliefQuery:

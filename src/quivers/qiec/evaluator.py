@@ -26,14 +26,14 @@ from types import MappingProxyType
 import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
 import torch
 
+from quivers._lazy import lazy_module
 from quivers._positions import demand
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
-from quivers.qiec._traversal_batching import batched_traversal
 from quivers.qiec._models import QiecModel
 from quivers.qiec._pure_application import (
     _RecordLayouts,
@@ -189,6 +189,13 @@ from quivers.qiec.types import (
     TypeVariable,
     VariantType,
 )
+
+if TYPE_CHECKING:
+    from quivers.qiec import _traversal_batching
+else:
+    # a traversal of relation queries reads the runtime values defined
+    # here, so the batcher loads once this module has
+    _traversal_batching = lazy_module("quivers.qiec._traversal_batching")
 
 
 @lru_cache(maxsize=256)
@@ -4576,7 +4583,7 @@ class Evaluator:
                         value=_stacked([], current.result_type, self.numbers)
                     )
                     continue
-                batched = batched_traversal(
+                batched = _traversal_batching.batched_traversal(
                     current,
                     extent,
                     self._computations,
