@@ -147,10 +147,8 @@ def source_fingerprint() -> str:
 def backend_identities() -> dict[str, str]:
     """The identity of each numerical backend the engine can load.
 
-    ArcWeight is read through
-    [`arcweight_module`][quivers.core.relations.engine.arcweight_backend.arcweight_module],
-    the function the relation engine chooses its structural backend with,
-    so the identity names the build the engine would load.
+    The identity names the ArcWeight build selected by the relation
+    engine's `arcweight_module` loader.
 
     Returns
     -------
