@@ -54,9 +54,14 @@ posterior is computed by an [inference driver](../../guides/inference-foundation
 A program body is sequential, and a name is available to the steps after its binding. A name that
 an expression reads but no step binds is a data input of the program. A path `x.l.m` whose head `x`
 a step or a parameter binds reads the fields of the record `x`, as in a `define`, wherever a name
-may stand: in a `let` or `score` expression, an argument of a call or of a draw, or a field of a
-record literal. Such a program still runs on the compiled runtime, which holds a record as the
-product of its fields in label order.
+may stand: in a `let`, `score` or `report` expression, an argument of a call or of a draw, or a
+field of a record literal. The same holds inside a function: in `traverse(ws, w -> f(w.copy,
+p.stop))`, `w.copy` reads a field of each item of `ws` and `p.stop` a field of the program's record
+`p`, and `traverse(bag.items, ...)` runs over a field of a record. Such a program still runs on
+the compiled runtime, which holds a record as the product of its fields in label order and reads
+each item's fields by the type of the traversed name. A traversal whose source is any other
+expression and whose function reads fields of its items runs on the reference machine; binding
+the source with `let` first lets it compile.
 
 A `sample` operation checks the distribution in the current model and binds the
 result at the site's address. The name can denote a distribution family or a

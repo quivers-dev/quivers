@@ -5,7 +5,9 @@ draw, or a parameter) is a path of fields of that record, not an
 external input spelled with a dot. The checked program reads it by field
 projection, and the compiled runtime, which holds a record as the
 product of its fields in label order, reads the same field, in a call's
-argument, a let, a score, a record literal, and a draw's argument.
+argument, a let, a score, a record literal, a draw's argument, and a
+report. A function a program traverses with reads the fields of each item
+and of the program's records the same way.
 """
 
 from __future__ import annotations
@@ -58,6 +60,7 @@ FORMS = {
     "record literal": "    let w = {copy = p.copy, stop = p.stop}\n    let t <- total(w)",
     "record argument": "    let t <- total({stop = p.stop, copy = p.copy})",
     "whole record": "    let t <- total(p)",
+    "report": "    let t <- pair(p.copy, p.stop)\n    report c = p.copy",
     "nested path": (
         "    let o <- wrapped(a)\n"
         "    let t <- pair(o.inner.copy, o.scale * o.inner.stop / 2.0)"
@@ -138,3 +141,69 @@ def test_a_fit_reads_fields_of_a_record_passed_to_a_call_with_an_extent(
     assert main(["experiment", "run", f"{module}:fitted", "--json"]) == 0
     record = json.loads(capsys.readouterr().out)["points"][0]["record"]
     assert "a" in json.dumps(record["outputs"])
+
+
+# a tensor of records traversed by a function that reads the fields of each
+# item, nested ones included, and a field of a record the program binds;
+# `Rich` is declared out of label order, so its fields are read by label
+TRAVERSAL_DECLARATIONS = (
+    DECLARATIONS + "record Rich {stop : Real, inner : W, copy : Real}\n"
+)
+TRAVERSAL = """program fit(ws : Rich[Fin Row], y : Real[Fin Row]) : Row -> Out
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let p <- made(a)
+    let t <- traverse(ws, w -> pair(w.inner.stop + w.stop, w.copy * p.stop))
+    observe y : Row <- Normal(loc=t, scale=1.0)
+    return a
+export fit
+"""
+RICH = [
+    {"stop": 0.1, "inner": {"copy": 9.0, "stop": 0.2}, "copy": 0.3},
+    {"stop": 0.4, "inner": {"copy": 9.0, "stop": 0.5}, "copy": 0.6},
+    {"stop": 0.7, "inner": {"copy": 9.0, "stop": 0.8}, "copy": 0.9},
+]
+
+
+def test_a_traversal_reads_the_fields_of_each_item_and_of_a_bound_record() -> None:
+    model = Model(TRAVERSAL_DECLARATIONS + TRAVERSAL)
+    assert set(model.schema.describe()) == {"ws", "y"}
+    bound = model.bind({"ws": RICH, "y": Y})
+    assert isinstance(bound.program, MonadicProgram)
+    a = torch.tensor([0.25], requires_grad=True)
+    actual = bound.trace({"a": a}).log_joint
+    assert actual is not None
+    inner_stop = torch.tensor([0.2, 0.5, 0.8])
+    stop = torch.tensor([0.1, 0.4, 0.7])
+    copy = torch.tensor([0.3, 0.6, 0.9])
+    # pair(c, s) = c + 2 s, with p.stop = 1 - a
+    expected = _joint(a, inner_stop + stop + 2.0 * copy * (1.0 - a))
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual.sum(), a)[0],
+        torch.autograd.grad(expected.sum(), a)[0],
+    )
+
+
+def test_a_traversal_of_a_field_of_a_record_reads_its_items() -> None:
+    source = DECLARATIONS + (
+        "record Bag {items : W[Fin 3], scale : Real}\n\n"
+        "program fit(bag : Bag, y : Real[Fin Row]) : Row -> Out\n"
+        "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
+        "    let t <- traverse(bag.items, w -> pair(w.copy + a, w.stop * bag.scale))\n"
+        "    observe y : Row <- Normal(loc=t, scale=1.0)\n"
+        "    return a\n"
+        "export fit\n"
+    )
+    items = [
+        {"copy": 0.1, "stop": 0.2},
+        {"copy": 0.3, "stop": 0.4},
+        {"copy": 0.5, "stop": 0.6},
+    ]
+    bound = Model(source).bind({"bag": {"items": items, "scale": 3.0}, "y": Y})
+    assert isinstance(bound.program, MonadicProgram)
+    a = torch.tensor([0.25])
+    copy = torch.tensor([0.1, 0.3, 0.5])
+    stop = torch.tensor([0.2, 0.4, 0.6])
+    torch.testing.assert_close(
+        bound.trace({"a": a}).log_joint, _joint(a, copy + a + 2.0 * 3.0 * stop)
+    )
