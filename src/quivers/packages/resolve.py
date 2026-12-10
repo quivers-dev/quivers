@@ -193,6 +193,7 @@ class Resolution(dx.Model):
     indexes: tuple[LockedIndex, ...] = ()
     grants: tuple[LockedGrant, ...] = ()
     handles: tuple[LockedHandle, ...] = ()
+    selective: bool = False
 
     def package(self, name: str) -> Package | None:
         """The selected package of a name, the root included.
@@ -417,11 +418,26 @@ class Resolver:
         sources: PackageSources,
         *,
         locked: Lockfile | None = None,
+        refresh: str = "",
+        keep: frozenset[str] | None = None,
+        upper: Version | None = None,
+        index_commit: str = "",
+        features: tuple[str, ...] | None = None,
         standard_library_root: Path = STANDARD_LIBRARY_ROOT,
     ) -> None:
         self.sources = sources
         self.cache: GitCache = sources.cache
         self.locked = locked
+        self.refresh = refresh
+        self.keep = keep
+        self.upper = upper
+        self.index_commit = index_commit
+        self.features = locked.features if locked is not None else features
+        self.candidates: set[Version] = set()
+        target = locked.package(refresh) if locked is not None else None
+        self._fresh_index = (
+            target.location if target is not None and target.source == "index" else ""
+        )
         self.standard_library_root = standard_library_root
         self._indexes: dict[str, PackageIndex] = {}
         self._index_names: dict[str, str] = {}
@@ -439,8 +455,8 @@ class Resolver:
         index = self._indexes.get(url)
         if index is not None:
             return index
-        commit = ""
-        if self.locked is not None:
+        commit = self.index_commit if url == self._fresh_index else ""
+        if self.locked is not None and url != self._fresh_index:
             for locked in self.locked.indexes:
                 if locked.url == url:
                     commit = locked.commit
@@ -493,13 +509,13 @@ class Resolver:
         self._grants[key] = grant
         return grant.package
 
-    def _git_commit(self, url: str, rev: str) -> str:
+    def _git_commit(self, name: str, url: str, rev: str) -> str:
         key = (url, rev)
         found = self._git_commits.get(key)
         if found is not None:
             return found
         commit = ""
-        if self.locked is not None:
+        if self.locked is not None and name != self.refresh:
             for package in self.locked.packages:
                 if (
                     package.source == "git"
@@ -547,7 +563,7 @@ class Resolver:
                 origin = Origin(
                     kind="git",
                     location=source.url,
-                    commit=self._git_commit(source.url, source.rev),
+                    commit=self._git_commit(dependency.name, source.url, source.rev),
                 )
             elif isinstance(source, IndexSource):
                 url = manifest.index_url(source.index)
@@ -617,7 +633,7 @@ class Resolver:
         GitError
             If a repository cannot be read.
         """
-        root = self.sources.root_package()
+        root = self.sources.root_package(self.features)
         if root.manifest.dependency(STANDARD_LIBRARY_NAME) is not None:
             raise ResolutionError(
                 f"package {root.name} names {STANDARD_LIBRARY_NAME} as a dependency; the "
@@ -626,17 +642,97 @@ class Resolver:
         by_node: dict[str, Requirement] = {}
         visited: list[tuple[Requirement, Node]] = []
         pending = self._requirements(root.manifest, Path(root.directory), None)
-        while pending:
-            requirement = pending.pop(0)
-            node, manifest, directory = self._visit(requirement, by_node)
-            visited.append((requirement, node))
-            key = _node_key(node)
-            if key in by_node:
+        selective = False
+        while True:
+            while pending:
+                requirement = pending.pop(0)
+                node, manifest, directory = self._visit(requirement, by_node)
+                visited.append((requirement, node))
+                key = _node_key(node)
+                preferred = self._preferred_version(requirement, node)
+                if preferred is not None:
+                    pending.append(requirement.with_(minimum=preferred))
+                if key not in by_node:
+                    by_node[key] = requirement
+                    pending.extend(self._node_requirements(node, manifest, directory))
+            selected = self._select(visited, by_node, root.name)
+            if self.locked is not None and not self.refresh:
+                break
+            pending = self._replace_yanked(selected, visited)
+            if not pending:
+                break
+            selective = True
+        return self._materialize(root, selected, visited).with_(selective=selective)
+
+    def _replace_yanked(
+        self,
+        selected: Mapping[str, tuple[Origin, Version]],
+        visited: list[tuple[Requirement, Node]],
+    ) -> list[Requirement]:
+        pending: list[Requirement] = []
+        for name, (origin, version) in selected.items():
+            if (
+                origin.kind != "atproto"
+                or name == self.refresh
+                or self._retains_pin(name, origin, version)
+            ):
                 continue
-            by_node[key] = requirement
-            pending.extend(self._node_requirements(node, manifest, directory))
-        selected = self._select(visited, by_node, root.name)
-        return self._materialize(root, selected, visited)
+            did, _name = split_package_uri(origin.location)
+            available = self._publisher(did).available(name)
+            if version in available:
+                continue
+            replacement = next(
+                (
+                    newer
+                    for newer in available
+                    if version.compatible(newer) and newer.key() > version.key()
+                ),
+                None,
+            )
+            if replacement is not None:
+                lower = next(
+                    requirement
+                    for requirement, node in visited
+                    if node.name == name
+                    and node.origin == origin
+                    and node.version == version
+                )
+                pending.append(lower.with_(minimum=replacement))
+        return pending
+
+    def _preferred_version(
+        self, requirement: Requirement, node: Node
+    ) -> Version | None:
+        minimum = requirement.minimum
+        if self.locked is None or minimum is None or node.origin.pinned():
+            return None
+        pinned = self.locked.package(node.name)
+        if node.name == self.refresh:
+            if node.origin.kind == "atproto":
+                did, _name = split_package_uri(node.origin.location)
+                versions = self._publisher(did).available(node.name)
+            else:
+                versions = self._indexes[node.origin.location].versions(node.name)
+            candidates = [
+                version
+                for version in versions
+                if minimum.compatible(version)
+                and version.key() > minimum.key()
+                and (self.upper is None or version.key() <= self.upper.key())
+            ]
+            self.candidates.update(candidates)
+            return candidates[-1] if candidates else None
+        if (
+            (self.refresh or self.locked.selective)
+            and pinned is not None
+            and (pinned.source, pinned.location)
+            == (node.origin.kind, node.origin.location)
+            and (self.keep is None or node.name in self.keep)
+            and minimum.compatible(pinned.version)
+            and minimum.key() < pinned.version.key()
+        ):
+            return pinned.version
+        return None
 
     def _visit(
         self, requirement: Requirement, by_node: Mapping[str, Requirement]
@@ -856,6 +952,15 @@ class Resolver:
             selected[name] = (chosen.origin, chosen.minimum)
         return selected
 
+    def _retains_pin(self, name: str, origin: Origin, version: Version) -> bool:
+        pinned = self.locked.package(name) if self.locked is not None else None
+        return (
+            pinned is not None
+            and name != self.refresh
+            and (pinned.source, pinned.location, pinned.version)
+            == (origin.kind, origin.location, version)
+        )
+
     def _materialize(
         self,
         root: Package,
@@ -878,9 +983,19 @@ class Resolver:
                 )
             elif origin.kind == "atproto":
                 did, _name = split_package_uri(origin.location)
-                published = self._publisher(did).version(name, version)
+                publisher = self._publisher(did)
+                if not self._retains_pin(
+                    name, origin, version
+                ) and version not in publisher.available(name):
+                    raise ResolutionError(
+                        f"{name} {version.render()} from {origin.location} is yanked; "
+                        "choose an available version"
+                    )
+                published = publisher.version(name, version)
                 entry = published.entry
-                package = self.sources.git(entry.url, entry.commit, source="atproto")
+                package = self.sources.git(
+                    entry.url, entry.commit, source="atproto", subdir=entry.subdir
+                )
                 if package.name != name or package.version != version:
                     raise ResolutionError(
                         f"{published.uri} names {entry.url} {entry.commit[:12]}, whose "
@@ -895,7 +1010,9 @@ class Resolver:
             else:
                 index = self._indexes[origin.location]
                 entry = index.entry(name, version)
-                package = self.sources.git(entry.url, entry.commit, source="index")
+                package = self.sources.git(
+                    entry.url, entry.commit, source="index", subdir=entry.subdir
+                )
                 if package.name != name or package.version != version:
                     raise ResolutionError(
                         f"index {index.name} lists {name} {version.render()} at "

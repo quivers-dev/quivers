@@ -28,6 +28,7 @@ from quivers.packages.manifest import (
     Manifest,
     ManifestError,
     parse_manifest,
+    package_directory,
     read_manifest,
 )
 from quivers.packages.versions import Version
@@ -132,7 +133,8 @@ class Package(dx.Model):
                 parse_module_path(dotted)
             except ValueError:
                 continue
-            found.add(dotted)
+            if dotted not in self.manifest.disabled_modules:
+                found.add(dotted)
         return tuple(sorted(found))
 
     def describe(self) -> str:
@@ -202,7 +204,7 @@ class PackageSources:
         self.root = root.resolve()
         self.cache = cache
 
-    def root_package(self) -> Package:
+    def root_package(self, features: tuple[str, ...] | None = None) -> Package:
         """The root package.
 
         Returns
@@ -216,7 +218,9 @@ class PackageSources:
             If its manifest is missing or malformed.
         """
         return Package(
-            manifest=read_manifest(self.root), directory=str(self.root), source="path"
+            manifest=read_manifest(self.root).select_features(features),
+            directory=str(self.root),
+            source="path",
         )
 
     def directory(self, directory: Path) -> Package:
@@ -240,7 +244,7 @@ class PackageSources:
         resolved = directory.resolve()
         relative = Path(_relative(resolved, self.root))
         return Package(
-            manifest=read_manifest(resolved),
+            manifest=read_manifest(resolved).select_features(),
             directory=str(resolved),
             source="path",
             location=relative.as_posix(),
@@ -272,7 +276,7 @@ class PackageSources:
         where = f"{url} at {commit[:12]}: {MANIFEST_NAME}"
         if text is None:
             raise ManifestError(f"{where} does not exist: the repository is no package")
-        return parse_manifest(text, where=where)
+        return parse_manifest(text, where=where).select_features()
 
     def git(
         self,
@@ -281,6 +285,7 @@ class PackageSources:
         *,
         source: SourceKind = "git",
         revision: str = "",
+        subdir: str = "",
     ) -> Package:
         """The package at a commit of a repository, extracted into the cache.
 
@@ -308,9 +313,9 @@ class PackageSources:
         GitError
             If the commit cannot be read.
         """
-        directory = self.cache.checkout(url, commit)
+        directory = package_directory(self.cache.checkout(url, commit), subdir)
         return Package(
-            manifest=read_manifest(directory),
+            manifest=read_manifest(directory).select_features(),
             directory=str(directory),
             source=source,
             location=url,

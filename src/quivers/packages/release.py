@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import quote, urlsplit
 
 import didactic.api as dx
 
@@ -42,6 +43,7 @@ from quivers.packages.index import (
     IndexEntry,
     IndexRequirement,
     PackageIndex,
+    documentation_url,
     entry_path,
     render_entry,
 )
@@ -55,6 +57,8 @@ from quivers.packages.manifest import (
     ManifestError,
     PackageSource,
     read_manifest,
+    package_directory,
+    package_subdir,
 )
 from quivers.packages.resolve import Resolution
 from quivers.packages.sources import Package
@@ -322,6 +326,8 @@ def _publishable_entry(
     versions: Callable[[str], tuple[Version, ...]],
     earlier: Callable[[str, Version], IndexEntry],
     listed: str,
+    documentation: str = "",
+    subdir: str = "",
 ) -> IndexEntry:
     """Check a package version against where it is published and build its entry.
 
@@ -360,9 +366,15 @@ def _publishable_entry(
     BumpError
         If the version understates its change from the newest earlier one.
     """
+    subdir = package_subdir(subdir)
     commit = cache.resolve(url, revision)
-    directory = cache.checkout(url, commit)
-    manifest = read_manifest(directory)
+    directory = package_directory(cache.checkout(url, commit), subdir)
+    manifest = read_manifest(directory).select_features()
+    docs = (
+        documentation_url(documentation)
+        if documentation
+        else _hosted_readme(url, commit, directory, subdir)
+    )
     for dependency in manifest.dependencies:
         check(manifest, dependency)
     current = Workspace(directory, cache=cache)
@@ -379,7 +391,9 @@ def _publishable_entry(
     ]
     if before:
         previous = earlier(manifest.name, before[-1])
-        old_directory = cache.checkout(previous.url, previous.commit)
+        old_directory = package_directory(
+            cache.checkout(previous.url, previous.commit), previous.subdir
+        )
         old = package_version_interface(old_directory, cache).interface
         diff_interfaces(old, built.interface).check(manifest.version)
     try:
@@ -404,10 +418,61 @@ def _publishable_entry(
         version=manifest.version,
         url=url,
         commit=commit,
+        documentation=docs,
+        subdir=subdir,
         dependencies=tuple(requirements),
         modules=tuple(module.pin() for module in built.modules),
         data=tuple(sorted(data, key=lambda item: item.name)),
     )
+
+
+def _hosted_readme(url: str, commit: str, directory: Path, subdir: str) -> str:
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc not in ("github.com", "tangled.org")
+        or parsed.query
+        or parsed.fragment
+    ):
+        return ""
+    for path in sorted(directory.iterdir()):
+        if (
+            path.name.casefold() == "readme.md"
+            and path.is_file()
+            and not path.is_symlink()
+        ):
+            file = quote(f"{subdir}/{path.name}" if subdir else path.name)
+            return f"{url.rstrip('/').removesuffix('.git')}/blob/{commit}/{file}"
+    return ""
+
+
+def publication_source(
+    directory: Path, url: str, revision: str | None, subdir: str | None
+) -> tuple[str, str, str]:
+    """Find the publication source, defaulting to git's origin and local HEAD."""
+    if not url:
+        top, relative = repository_of(directory)
+        url = run_git(["remote", "get-url", "origin"], cwd=top).decode().strip()
+        subdir = relative if subdir is None else subdir
+        if ":" not in url:
+            url = (top / url).resolve().as_uri()
+        for host in ("github.com", "tangled.org"):
+            prefix = f"git@{host}:"
+            if url.startswith(prefix):
+                url = f"https://{host}/{url.removeprefix(prefix)}"
+                break
+        if revision is None:
+            revision = run_git(["rev-parse", "HEAD"], cwd=top).decode("ascii").strip()
+    if "://" in url:
+        parsed = urlsplit(url)
+        if parsed.password is not None or (
+            parsed.scheme in ("http", "https")
+            and (parsed.username is not None or parsed.query or parsed.fragment)
+        ):
+            raise ReleaseError(
+                "publish with a Git URL that contains no credentials or query string"
+            )
+    return url, revision or "", package_subdir(subdir or "")
 
 
 def _git_dependency(index_url: str) -> Callable[[Manifest, Dependency], None]:
@@ -489,6 +554,9 @@ def publish(
     url: str,
     revision: str,
     cache: GitCache,
+    *,
+    documentation: str = "",
+    subdir: str = "",
 ) -> IndexEntry:
     """Add a package version to an index.
 
@@ -550,6 +618,8 @@ def publish(
         versions=lambda name: local.versions(name) if local is not None else (),
         earlier=lambda name, version: _listed_entry(local, name, version),
         listed="the index already lists",
+        documentation=documentation,
+        subdir=subdir,
     )
     target = index_checkout / entry_path(entry.name, entry.version)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -578,12 +648,14 @@ def _listed_entry(
 
 
 def publish_record(
-    publisher_url: str,
+    publisher_url: str | None,
     url: str,
     revision: str,
     cache: GitCache,
     *,
     repository: RecordRepository | None = None,
+    documentation: str = "",
+    subdir: str = "",
 ) -> tuple[IndexEntry, str]:
     """Publish a package version as a record in its publisher's repository.
 
@@ -642,6 +714,8 @@ def publish_record(
         versions=publisher.versions,
         earlier=publisher.entry,
         listed=f"{SCHEME}{publisher.did} already publishes",
+        documentation=documentation,
+        subdir=subdir,
     )
     return entry, publisher.publish(entry).uri
 
@@ -691,10 +765,10 @@ def grant(
         raise ReleaseError(str(error)) from error
     publisher = Publisher.open(actor)
     package = publisher.package(name)
-    if package is None:
+    if package is None or not publisher.versions(name):
         raise ReleaseError(
-            f"{reference} is not published: {package_uri(publisher.did, name)} does "
-            "not exist; publish a version of it first"
+            f"{reference} is not published: publish a version of "
+            f"{package_uri(publisher.did, name)} first"
         )
     target = (
         repository if repository is not None else connect_owned_repository(index_url)

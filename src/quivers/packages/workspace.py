@@ -49,6 +49,7 @@ from quivers.dsl.modules import (
     module_display,
     parse_module_path,
 )
+from quivers._atomic import atomic_output, exclusive_file_lock
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import check_module_language, check_signature_laws
 from quivers.packages.data import (
@@ -76,7 +77,8 @@ from quivers.packages.manifest import (
 from quivers.packages.atindex import Publisher
 from quivers.packages.atnames import split_package_uri
 from quivers.packages.index import PackageIndex
-from quivers.packages.resolve import Edge, Resolution, Resolver
+from quivers.packages.resolve import Edge, Resolution, ResolutionError, Resolver
+from quivers.packages.versions import Version
 from quivers.dsl.modules.loader import STANDARD_LIBRARY_ROOT
 from quivers.packages.sources import (
     Package,
@@ -159,8 +161,10 @@ class PackageLoader:
             The module's source, or nothing when no package of the build
             provides it.
         """
-        loader = self._loaders.get(path[0]) if path else None
-        return () if loader is None else loader.find(path)
+        package = self.package_of(path)
+        if package is None or ".".join(path) in package.manifest.disabled_modules:
+            return ()
+        return self._loaders[package.name].find(path)
 
     def available(self) -> tuple[str, ...]:
         """Every module the build's packages provide.
@@ -331,13 +335,17 @@ class Workspace:
 
     # -- resolution -----------------------------------------------------------
 
-    def resolve(self, *, locked: Lockfile | None = None) -> Resolution:
+    def resolve(
+        self, *, locked: Lockfile | None = None, features: tuple[str, ...] | None = None
+    ) -> Resolution:
         """Resolve the root manifest.
 
         Parameters
         ----------
         locked : Lockfile | None
-            A lockfile whose index and git commits to read; the newest ones
+            A lockfile whose index commits, git commits, and features to use.
+        features : tuple[str, ...] | None
+            The enabled features when locking. Uses the manifest defaults
             when omitted.
 
         Returns
@@ -353,6 +361,7 @@ class Workspace:
         return Resolver(
             self.sources,
             locked=locked,
+            features=features,
             standard_library_root=self.standard_library_root,
         ).resolve()
 
@@ -384,7 +393,7 @@ class Workspace:
         GitError
             If a pinned commit cannot be read.
         """
-        root = self.sources.root_package()
+        root = self.sources.root_package(locked.features)
         packages: list[Package] = []
         for pinned in locked.packages:
             if pinned.source == "builtin":
@@ -430,7 +439,9 @@ class Workspace:
                         f"but the index {pinned.location} now publishes "
                         f"{_data_summary(entry.data)}",
                     )
-                package = self.sources.git(entry.url, entry.commit, source="index")
+                package = self.sources.git(
+                    entry.url, entry.commit, source="index", subdir=entry.subdir
+                )
                 package = package.with_(
                     location=pinned.location,
                     published=entry.modules,
@@ -492,7 +503,9 @@ class Workspace:
                 f"{pinned.commit[:12]}, but {published.uri} names "
                 f"{entry.commit[:12]}",
             )
-        package = self.sources.git(entry.url, entry.commit, source="atproto")
+        package = self.sources.git(
+            entry.url, entry.commit, source="atproto", subdir=entry.subdir
+        )
         return package.with_(
             location=pinned.location,
             published=entry.modules,
@@ -863,8 +876,13 @@ class Workspace:
 
     # -- locking and building -------------------------------------------------
 
-    def lock(self) -> Lockfile:
+    def lock(self, *, features: tuple[str, ...] | None = None) -> Lockfile:
         """Resolve the manifest afresh, check every package, and pin it.
+
+        Parameters
+        ----------
+        features : tuple[str, ...] | None
+            The enabled features, or `None` to use the package defaults.
 
         Returns
         -------
@@ -883,12 +901,143 @@ class Workspace:
         CompileError
             If a module does not compile.
         """
-        resolution = self.resolve()
-        lockfile = self._lockfile(resolution)
-        (self.root / LOCKFILE_NAME).write_text(
-            render_lockfile(lockfile), encoding="utf-8"
-        )
+        lockfile = self.plan_lock(features=features)
+        self.write_lock(lockfile)
         return lockfile
+
+    def plan_lock(self, *, features: tuple[str, ...] | None = None) -> Lockfile:
+        """Resolve and verify a package lock before writing it."""
+        return self._lockfile(self.resolve(features=features))
+
+    def _lock_guard(self) -> Path:
+        directory = self.root / ".qvr"
+        directory.mkdir(exist_ok=True)
+        return directory / "lockfile.lock"
+
+    def write_lock(self, lockfile: Lockfile) -> None:
+        """Write a verified lock beside the manifest."""
+        with exclusive_file_lock(self._lock_guard()):
+            self._write_lock(lockfile)
+
+    def _write_lock(self, lockfile: Lockfile) -> None:
+        with atomic_output(self.root / LOCKFILE_NAME, source_mode=0o644) as file:
+            file.write_text(render_lockfile(lockfile), encoding="utf-8")
+
+    def update(self, name: str) -> Lockfile:
+        """Update one locked dependency, holding compatible selections for other packages.
+
+        Parameters
+        ----------
+        name : str
+            The locked package to update.
+
+        Returns
+        -------
+        Lockfile
+            The updated lockfile, also written beside the manifest.
+        """
+        with exclusive_file_lock(self._lock_guard()):
+            return self._update(name)
+
+    def _update(self, name: str) -> Lockfile:
+        locked = read_lockfile(self.root)
+        if locked is None:
+            raise ResolutionError("qvr update needs qvr.lock; run qvr lock first")
+        target = locked.package(name)
+        if target is None:
+            raise ResolutionError(f"{name} is not a locked dependency")
+        if target.source in ("builtin", "path"):
+            raise ResolutionError(
+                f"{name} comes from a {target.source} source and cannot be updated"
+            )
+        preferences = frozenset(
+            pin.name for pin in locked.packages if pin.source in ("index", "atproto")
+        ) - {name}
+        index_commit = (
+            self.cache.resolve(target.location, "") if target.source == "index" else ""
+        )
+        upper: Version | None = None
+        while True:
+            resolver = self._updating(locked, name, preferences, upper, index_commit)
+            try:
+                resolution = resolver.resolve()
+                break
+            except ResolutionError as conflict:
+                candidates = resolver.candidates.copy()
+                resolver = self._updating(
+                    locked, name, frozenset(), upper, index_commit
+                )
+                try:
+                    resolution = resolver.resolve()
+                except ResolutionError:
+                    candidates.update(resolver.candidates)
+                    older = [
+                        v for v in candidates if upper is None or v.key() < upper.key()
+                    ]
+                    if not older:
+                        raise conflict from None
+                    if upper is None:
+                        older.remove(max(older, key=Version.key))
+                    upper = max(older, key=Version.key) if older else target.version
+                    continue
+                kept: frozenset[str] = frozenset()
+                for preference in sorted(preferences):
+                    trial = kept | {preference}
+                    try:
+                        resolution = self._updating(
+                            locked, name, trial, upper, index_commit
+                        ).resolve()
+                    except ResolutionError:
+                        continue
+                    kept = trial
+                break
+        selected = resolution.package(name)
+        if selected is None:
+            raise ResolutionError(
+                f"{name} is no longer in the dependency graph; run qvr lock"
+            )
+        if (selected.source, selected.location) != (target.source, target.location):
+            raise ResolutionError(
+                f"{name} now comes from a different source; run qvr lock"
+            )
+        if selected.version.key() < target.version.key():
+            raise ResolutionError(
+                f"no compatible update for {name} {target.version.render()}"
+            )
+        for package in resolution.packages:
+            old = locked.package(package.name)
+            if (
+                package.name != name
+                and old is not None
+                and (package.source, package.location, package.version)
+                == (old.source, old.location, old.version)
+                and (package.commit, package.record) != (old.commit, old.record)
+            ):
+                raise ResolutionError(
+                    f"the published source of {package.name} {package.version.render()} "
+                    "changed under its lockfile pin"
+                )
+        updated = self._lockfile(resolution).with_(selective=True)
+        self._write_lock(updated)
+        return updated
+
+    def _updating(
+        self,
+        locked: Lockfile,
+        name: str,
+        keep: frozenset[str],
+        upper: Version | None,
+        index_commit: str,
+    ) -> Resolver:
+        return Resolver(
+            self.sources,
+            locked=locked,
+            refresh=name,
+            keep=keep,
+            upper=upper,
+            index_commit=index_commit,
+            standard_library_root=self.standard_library_root,
+        )
 
     def _lockfile(self, resolution: Resolution) -> Lockfile:
         packages: list[LockedPackage] = []
@@ -928,6 +1077,8 @@ class Workspace:
             data=data,
             grants=resolution.grants,
             handles=resolution.handles,
+            features=resolution.root.manifest.active_features,
+            selective=resolution.selective,
         )
 
     def build(self) -> tuple[Lockfile, tuple[BuiltModule, ...]]:
@@ -1048,6 +1199,8 @@ class Workspace:
             stale.append(
                 f"the root package is {resolution.root.name}, not {locked.root}"
             )
+        if locked.features != resolution.root.manifest.active_features:
+            stale.append("the root package's selected features changed")
         if locked.dependencies != resolution.dependencies_of(resolution.root.name):
             stale.append("the root package's dependencies changed")
         stale.extend(
