@@ -121,6 +121,14 @@ tests = ["tests/relation_engine/test_memory.py"]
 workers = 1
 jobs = 1
 
+# A module that two of the five packages share imports in a fresh interpreter
+# of its own. The test starts one interpreter per shared module.
+[[gate]]
+name = "import floor"
+marker = "slow"
+tests = ["tests/test_import_floor.py"]
+jobs = 1
+
 # Every syntactic migration hop preserves every core hash of the corpus: each
 # hop of the chain, and each feature of the release hop on its own, over every
 # corpus file that is valid source at its revision.
