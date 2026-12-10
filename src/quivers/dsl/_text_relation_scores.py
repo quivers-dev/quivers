@@ -16,7 +16,10 @@ from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 from typing import TYPE_CHECKING, Literal
 
-from quivers.dsl._relation_expansion import WeightField
+import didactic.api as dx
+
+from quivers.dsl._abstract_relation_primitives import check_abstract_primitive
+from quivers.dsl._relation_expansion import RelationExpansionError, WeightField
 from quivers.core.algebras import LOG_PROB, MARKOV
 from quivers.dsl._relation_specs import (
     TEXT_RELATION_QUERIES,
@@ -26,13 +29,20 @@ from quivers.dsl._relation_specs import (
     text_relations,
 )
 from quivers.dsl._std_data import StdFamily, std_list
-from quivers.dsl._symbol_families import enumerated_object, symbol_family
+from quivers.dsl._symbol_families import (
+    enumerated_object,
+    enumerated_root,
+    symbol_family,
+)
 from quivers.dsl.program_elaboration import RANDOM_INSTANCE
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.ast_nodes import (
     Module,
     ObjectDecl,
     QiecRelationComposeDecl,
     QiecRelationDecl,
+    QiecRelationDomain,
+    QiecRelationGuardMember,
     QiecRelationTransformDecl,
     RelationSpec,
     TypeAbstractAlphabet,
@@ -136,27 +146,64 @@ _LIMITS_ROW = "l"
 
 
 type _DerivedRelation = QiecRelationComposeDecl | QiecRelationTransformDecl
+type _RelationDeclaration = RelationSpec | QiecRelationDecl | _DerivedRelation
 
 
 @dataclass(frozen=True, slots=True)
 class _AbstractRelation:
-    declaration: RelationSpec | QiecRelationDecl | _DerivedRelation
+    declaration: _RelationDeclaration
     layout: _RelationInterface[str]
     weights: RecordType
 
 
+def _uses_abstract_alphabet(
+    relation: QiecRelationDecl, module: Module, alphabets: set[str]
+) -> bool:
+    pending: list[object] = list(relation.body)
+    names = {tape.alphabet for tape in relation.tapes}
+    while pending:
+        node = pending.pop()
+        if isinstance(node, QiecRelationDomain | QiecRelationGuardMember):
+            if node.object is not None:
+                names.add(node.object)
+        if isinstance(node, dx.Model):
+            pending.extend(getattr(node, name) for name in type(node).__field_specs__)
+        elif isinstance(node, tuple):
+            pending.extend(node)
+    return any(
+        enumerated_root(module.statements, name, include_abstract=True) in alphabets
+        for name in names
+    )
+
+
 def _split_relations(
     module: Module,
-) -> tuple[Module, dict[str, RelationSpec | _DerivedRelation]]:
+) -> tuple[Module, dict[str, _RelationDeclaration]]:
     """Project concrete relations and recipes that depend on signatures."""
-    abstract: dict[str, RelationSpec | _DerivedRelation] = {
+    abstract: dict[str, _RelationDeclaration] = {
         statement.name: statement
         for statement in module.statements
         if isinstance(statement, RelationSpec) and statement.realization is None
     }
-    if not abstract:
+    alphabets = {
+        name
+        for statement in module.statements
+        if isinstance(statement, ObjectDecl)
+        and isinstance(statement.init, TypeAbstractAlphabet)
+        for name in statement.names
+    }
+    if not abstract and not alphabets:
         return module, abstract
     declarations = relation_declarations(module.statements)
+    abstract.update(
+        (name, declaration)
+        for name, declaration in declarations.items()
+        if alphabets
+        and isinstance(declaration, QiecRelationDecl)
+        and _uses_abstract_alphabet(declaration, module, alphabets)
+    )
+    if not abstract:
+        return module, abstract
     dependents: dict[str, list[_DerivedRelation]] = {}
     for declaration in declarations.values():
         if isinstance(declaration, QiecRelationDecl):
@@ -175,6 +222,7 @@ def _split_relations(
         if not isinstance(
             statement, QiecRelationComposeDecl | QiecRelationTransformDecl
         )
+        and not (isinstance(statement, QiecRelationDecl) and statement.name in abstract)
     )
     recipes = tuple(
         statement.with_(nested=())
@@ -261,7 +309,9 @@ def _abstract_relations(elaborator: _Elaborator) -> dict[str, _AbstractRelation]
         return {}
     concrete = _relations(elaborator)
     dependencies = {
-        name: (() if isinstance(decl, RelationSpec) else _operands(decl))
+        name: (
+            () if isinstance(decl, RelationSpec | QiecRelationDecl) else _operands(decl)
+        )
         for name, decl in declarations.items()
     }
     facts: dict[str, _AbstractRelation] = {}
@@ -313,9 +363,21 @@ def _abstract_relations(elaborator: _Elaborator) -> dict[str, _AbstractRelation]
             )
             continue
         try:
-            facts[name] = _abstract_recipe(
-                declaration, tuple(facts[operand] for operand in dependencies[name])
-            )
+            if isinstance(declaration, QiecRelationDecl):
+                layout, weights = check_abstract_primitive(elaborator, declaration)
+                facts[name] = _AbstractRelation(declaration, layout, weights)
+            else:
+                facts[name] = _abstract_recipe(
+                    declaration, tuple(facts[operand] for operand in dependencies[name])
+                )
+        except RelationExpansionError as error:
+            raise QiecDiagnosticError(
+                str(error),
+                code="qiec-relation-signature",
+                file=elaborator.source.file_path,
+                line=error.line or declaration.line,
+                column=error.col if error.line else declaration.col,
+            ) from error
         except (TypeError, ValueError) as error:
             elaborator._fail(declaration, str(error), code="qiec-relation-signature")
     cached = {name: facts[name] for name in declarations}

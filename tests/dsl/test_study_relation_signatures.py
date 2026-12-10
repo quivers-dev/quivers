@@ -17,6 +17,7 @@ from quivers.dsl import (
 )
 from quivers.dsl.modules import MappingLoader, ModuleError, interpret_source
 from quivers.qiec import invoke_entry
+from quivers.qiec.evaluator import RuntimeRecord
 
 _SIGNATURE = """\
 signature Study
@@ -210,3 +211,68 @@ def test_abstract_relation_recipes_keep_nominal_tape_checks(
     abstract = interpret_source(source, loader=MappingLoader(modules))
     with pytest.raises(QiecDiagnosticError, match=diagnostic):
         check_module_language(abstract)
+
+
+_SCHEMA = """\
+import sigs
+import StudyData
+
+export relation edit [algebra=markov]
+    input StudyData.Sigma
+    output StudyData.Sigma
+    state q, final
+    initial q [weight=1.0]
+    for x in StudyData.Sigma
+        arc q -> final [labels=(x, x), weight=1.0]
+    for x in StudyData.Sigma, y in StudyData.Sigma when x != y
+        arc q -> final [labels=(x, y), weight=change[x, y]]
+    final final [weight=1.0]
+
+export define counts(w : edit.Weights) : edit.Counts !{} =
+    let lim = {states = 100, work = 1000, closure = 100}
+    edit.expected_counts(edit.tape0_split("a"), edit.tape1_split("a"), w, lim)
+"""
+_SCHEMA_SIGNATURE = """\
+export signature Study
+    alphabet Sigma
+    alphabet Gamma
+
+hole StudyData : Study
+"""
+
+
+def test_symbolic_schema_checks_and_links_even_when_guard_emits_no_arcs() -> None:
+    modules = {
+        "sigs": _SCHEMA_SIGNATURE,
+        "symbols": "export object Sigma : {a}\nexport object Gamma : {a}\n",
+    }
+    generic = interpret_source(_SCHEMA, loader=MappingLoader(modules))
+    assert check_module_language(generic) is not None
+
+    program = loads(_SCHEMA + "\nlink StudyData = symbols\n", modules=modules)
+    assert program.qiec is not None
+    value = invoke_entry(program.qiec, "counts", ({"change": [[0.75]]},)).value
+    assert isinstance(value, RuntimeRecord)
+    assert value.labels == ("change",)
+    assert torch.as_tensor(value.values[0]).tolist() == [[0.0]]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "diagnostic"),
+    (
+        ("labels=(x, y)", "labels=(x, a)", "symbol of tape alphabet"),
+        ("labels=(x, y)", "labels=(x, 0)", "symbol of tape alphabet"),
+        ("y in StudyData.Sigma", "y in StudyData.Gamma", "symbol of tape alphabet"),
+        ("weight=change[x, y]", "weight=change[x, 0]", "index of weight 'change'"),
+        ("arc q -> final", "arc q -> missing", "unknown named state 'missing'"),
+    ),
+)
+def test_symbolic_schema_refuses_unproved_indices_and_labels(
+    before: str, after: str, diagnostic: str
+) -> None:
+    source = _SCHEMA.replace(before, after)
+    generic = interpret_source(
+        source, loader=MappingLoader({"sigs": _SCHEMA_SIGNATURE})
+    )
+    with pytest.raises(QiecDiagnosticError, match=diagnostic):
+        check_module_language(generic)

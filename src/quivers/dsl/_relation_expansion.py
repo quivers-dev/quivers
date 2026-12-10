@@ -268,7 +268,7 @@ class _Builder:
 
     # -- domains and values ------------------------------------------------
 
-    def domain(self, binder: QiecRelationBinder) -> tuple[Axis, tuple[Value, ...]]:
+    def axis(self, binder: QiecRelationBinder) -> Axis:
         domain = binder.domain
         if domain.object is None:
             if domain.low > domain.high:
@@ -278,15 +278,11 @@ class _Builder:
                     binder.line,
                     binder.col,
                 )
-            values = tuple(range(domain.low, domain.high))
-            return (
-                Axis(
-                    label=f"{domain.low}..{domain.high}",
-                    symbols=None,
-                    low=domain.low,
-                    size=len(values),
-                ),
-                values,
+            return Axis(
+                label=f"{domain.low}..{domain.high}",
+                symbols=None,
+                low=domain.low,
+                size=domain.high - domain.low,
             )
         symbols = self.objects.get(domain.object)
         if symbols is None:
@@ -296,10 +292,14 @@ class _Builder:
                 binder.line,
                 binder.col,
             )
-        return (
-            Axis(label=domain.object, symbols=symbols, low=0, size=len(symbols)),
-            symbols,
-        )
+        return Axis(label=domain.object, symbols=symbols, low=0, size=len(symbols))
+
+    def domain(self, binder: QiecRelationBinder) -> tuple[Axis, tuple[Value, ...]]:
+        axis = self.axis(binder)
+        values = axis.symbols
+        if values is None:
+            return axis, tuple(range(axis.low, axis.low + axis.size))
+        return axis, values
 
     def value(
         self,
@@ -465,27 +465,8 @@ class _Builder:
                 name, WeightSlot(name=name, field=None, constant=value)
             )
             return name
-        axes: list[Axis] = []
-        values: list[Value] = []
-        for term in weight.indices:
-            if term.form != "name" or term.value != 0 or term.name not in env:
-                raise RelationExpansionError(
-                    f"an index of weight {weight.name!r} is a schema variable, "
-                    "whose domain is the axis of that index",
-                    *where,
-                )
-            axes.append(binders[term.name])
-            values.append(env[term.name])
-        used = WeightField(
-            name=weight.name, axes=tuple(axes), line=where[0], col=where[1]
-        )
-        known = self.fields.setdefault(weight.name, used)
-        if not known.same_layout(used):
-            raise RelationExpansionError(
-                f"weight {weight.name!r} is {_layout(used)} here and "
-                f"{_layout(known)} at line {known.line}",
-                *where,
-            )
+        axes = self.weight_axes(weight, binders, where)
+        values = tuple(env[term.name] for term in weight.indices)
         if not axes:
             name = weight.name
             position: tuple[int, ...] = ()
@@ -498,6 +479,51 @@ class _Builder:
             name, WeightSlot(name=name, field=weight.name, position=position)
         )
         return name
+
+    def weight_axes(
+        self,
+        weight: QiecRelationWeight,
+        binders: Mapping[str, Axis],
+        where: tuple[int, int],
+    ) -> tuple[Axis, ...]:
+        axes: list[Axis] = []
+        for term in weight.indices:
+            if term.form != "name" or term.value != 0 or term.name not in binders:
+                raise RelationExpansionError(
+                    f"an index of weight {weight.name!r} is a schema variable, "
+                    "whose domain is the axis of that index",
+                    *where,
+                )
+            axes.append(binders[term.name])
+        used = WeightField(
+            name=weight.name, axes=tuple(axes), line=where[0], col=where[1]
+        )
+        known = self.fields.setdefault(weight.name, used)
+        if not known.same_layout(used):
+            raise RelationExpansionError(
+                f"weight {weight.name!r} is {_layout(used)} here and "
+                f"{_layout(known)} at line {known.line}",
+                *where,
+            )
+        return used.axes
+
+    def declare_weights(self, item: QiecRelationItem, axes: Mapping[str, Axis]) -> None:
+        """Record the weight layout even when a guard leaves no arcs."""
+        if isinstance(item, QiecRelationSchema):
+            inner = dict(axes)
+            for binder in item.binders:
+                if binder.name in inner:
+                    raise RelationExpansionError(
+                        f"{binder.name!r} is already bound by an enclosing schema",
+                        binder.line,
+                        binder.col,
+                    )
+                inner[binder.name] = self.axis(binder)
+            for entry in item.body:
+                self.declare_weights(entry, inner)
+        elif isinstance(item, QiecRelationArc | QiecRelationMark):
+            if item.weight.constant is None:
+                self.weight_axes(item.weight, axes, (item.line, item.col))
 
     # -- guards ------------------------------------------------------------
 
@@ -673,6 +699,7 @@ def expand_relation(
             "with `state NAME` or number them with states=N in its header"
         )
     for item in declaration.body:
+        builder.declare_weights(item, {})
         if not isinstance(item, QiecRelationStates):
             builder.item(item, {}, {})
     n_states = declaration.n_states

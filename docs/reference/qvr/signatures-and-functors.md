@@ -10,8 +10,7 @@ and its soundness argument.
 
 ## Signatures
 
-`signature S` declares a module type. Its items are declarations, and three forms state an item
-by its kind or type alone:
+`signature S` declares a module type. A signature can state an item's kind, type, or full declaration.
 
 | Item | States |
 | --- | --- |
@@ -19,6 +18,8 @@ by its kind or type alone:
 | `family T : Type = Real` | a *manifest* family: a family that equals a type |
 | `define f(x : T) : U !{e}` | a computation by its type and effect row |
 | `deduction G : A -> B` | a deduction by its header |
+| `alphabet A` | an enumerated object whose symbols and size the matching module chooses |
+| `relation R [algebra=markov]` with tapes and optional weights | a relation's algebra, ordered input and output alphabets, and weights record |
 | `family F : Type` with constructors, `effect`, `instance`, `effect_law`, `object`, `record`, `index` | the declaration itself, which a matching module states identically |
 
 <!-- compile: standalone -->
@@ -33,6 +34,65 @@ A signature's items are not exported one by one: a module matches the signature 
 all of them. A family without constructors, a computation without a body, or a deduction without
 rules outside a signature is refused (`signature-item`): it specifies an item and declares nothing.
 In a module, `family T : Type = U` names the type `U`, and every use of `T` reads `U`.
+
+### Alphabet and relation interfaces
+
+An `alphabet A` item matches an exported enumerated object such as `object A : {a, ab, bb}`.
+Its symbol type and nominal tensor axis are available when checking generic code. For instance,
+`Real[A]` gives one entry per symbol and has a different type from `Real[B]` for another alphabet
+`B`. The matching module determines the symbols, their order, and the size of the axis.
+
+A relation item states its algebra and the ordered input and output tapes. An optional
+`weights : {...}` line gives the exact live weights record. Omitting it specifies an empty record.
+Constant arc and boundary weights, including numeric weights read from a table, are held by the
+relation. A matching module can implement the relation with authored arcs, a table, or a recipe
+that has the specified interface.
+
+Generic queries can read a string of space-separated symbols using `R.tapeK_split`. To use
+`R.tapeK` with raw text, specify `alphabet A [decoding=unique]`. Matching checks that any one
+spelling has at most one sequence of symbols. For instance, `{a, ab, bb}` passes and reads
+`abb` as `a bb`. The alphabet `{a, aa}` is refused at the match because `aa` can spell
+`aa` or `a a`.
+
+<!-- compile: standalone -->
+```qvr
+signature Study
+    alphabet Gamma [decoding=unique]
+    alphabet Sigma
+    relation spelling [algebra=markov]
+        input Gamma
+        output Sigma
+        weights : {entry : Real}
+
+module Reader(Data : Study)
+    export define mass(text : String, entry : Real) : Real !{} =
+        let lim = {states = 100, work = 1000, closure = 100}
+        Data.spelling.weight(Data.spelling.tape0(text), Data.spelling.any1, {entry = entry}, lim)
+
+module English
+    export object Gamma : {sh, x}
+    export object Sigma : {s}
+    export relation spelling [algebra=markov, states=2]
+        input Gamma
+        output Sigma
+        initial 0 [weight=1.0]
+        arc 0 -> 1 [labels=(sh, s), weight=entry]
+        final 1 [weight=1.0]
+
+module Linked = Reader(English)
+
+export define spelling_mass(text : String, entry : Real) : Real !{} =
+    Linked.mass(text, entry)
+```
+
+A relation declared in generic code can bind schema variables over an abstract alphabet. QVR
+checks the arc labels and indexed weights in terms of the variables' domains, then expands
+the states and arcs with the matching module's symbols. A weight indexed by a schema keeps its
+declared axes when a guard leaves no arcs, in which case its expected counts are zero.
+A query for the expected count of each individual arc requires a concrete primitive relation.
+
+The same signature can be used with a [module hole](linking-and-sites.md). See the relation
+reference for [tapes, weights, and queries](relation-declarations.qvr.md).
 
 ### Laws
 
@@ -103,7 +163,9 @@ A module matches a signature when it exports every item with the specified kind 
 * a computation at a type the specified one can call it at, with no effect the specification
   does not allow (checked by generated code that calls it at the specified type);
 * a manifest item with the same declaration (the same constructors, operations, or definition);
-* a deduction with the same header.
+* a deduction with the same header,
+* an alphabet that meets any stated decoding requirement,
+* a relation with the specified algebra, ordered tape alphabets, and live weights record.
 
 A mismatch is refused with the missing or mismatched item named (`signature-mismatch`):
 
