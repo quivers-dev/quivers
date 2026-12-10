@@ -300,11 +300,13 @@ def test_plate_of_lkj_priors_draws_one_factor_per_group(kind: str) -> None:
     )
     plate = PlateDraw(4, family, domain=Unit)
     draw = plate.rsample(torch.zeros(7, dtype=torch.long))
-    assert draw.shape == (4, 9)
-    reference = D.LKJCholesky(3, torch.tensor(2.0)).log_prob(draw.reshape(4, 3, 3))
-    torch.testing.assert_close(
-        plate.log_prob(torch.zeros(1), draw).squeeze(), reference.sum()
-    )
+    # each row keeps its factor as a matrix, and a flat value scores alike
+    assert draw.shape == (4, 3, 3)
+    reference = D.LKJCholesky(3, 2.0).log_prob(draw)
+    for layout in (draw, draw.reshape(4, 9)):
+        torch.testing.assert_close(
+            plate.log_prob(torch.zeros(1), layout).squeeze(), reference.sum()
+        )
 
 
 def test_lkj_factor_honours_sample_shape_and_normalizes() -> None:

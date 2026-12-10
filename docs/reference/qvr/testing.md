@@ -203,6 +203,18 @@ define posterior(prior : Real, hit : Real, false_alarm : Real) : Real !{} =
     return joint / (joint + (1.0 - prior) * false_alarm)
 ```
 
+An option block written before the colon, `example "title" [numbers=float64]:`, is the example's,
+with the options and refusals of a declaration's:
+
+```qvr
+#! The posterior probability of a hypothesis after one observation.
+#! example "a quarter prior in floating point" [numbers=float64]:
+#!     expect posterior(0.25, 0.6, 0.2) == 0.5 within 1e-12
+define posterior(prior : Real, hit : Real, false_alarm : Real) : Real !{} =
+    let joint = prior * hit
+    return joint / (joint + (1.0 - prior) * false_alarm)
+```
+
 Such an example is reported with the declaration it documents as its subject. A literate module
 format registers its file suffix with
 [`register_source_loader`][quivers.testing.runner.register_source_loader], and the examples its

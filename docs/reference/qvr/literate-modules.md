@@ -61,7 +61,10 @@ expect double(21) == 42
 A fence written ```` ```qvr example ```` holds the steps of an [example](testing.md): `let`
 bindings and `expect` lines. It is a test of the module, run by `qvr test`, named by the document
 and the fence's line (`<document>:<line>`), and a failed expectation names its own document line.
-An example is not code, so it enters no content hash.
+An example is not code, so it enters no content hash. The info string may carry the example's
+option block, as ```` ```qvr example [numbers=float64] ```` for an example whose computation leaves
+the rationals; the options and their refusals are those of an
+[`example` declaration](testing.md#examples).
 
 ## References to declarations
 

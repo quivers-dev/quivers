@@ -1220,6 +1220,65 @@ def _option_axes(options: tuple[OptionEntry, ...], key: str) -> tuple[str, ...]:
     return ()
 
 
+def _step_over(step: SampleStep | ObserveStep | MarginalizeStep) -> tuple[str, ...]:
+    """The axes a step's ``over`` clause names.
+
+    Parameters
+    ----------
+    step : SampleStep | ObserveStep | MarginalizeStep
+        The step.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The axis names, from the axis-role clause or the option block;
+        empty when the step names none.
+    """
+    if isinstance(step, SampleStep | ObserveStep) and step.axes is not None:
+        return tuple(step.axes.over)
+    return _option_axes(step.options, "over")
+
+
+def _step_iid_over(
+    step: SampleStep | ObserveStep | MarginalizeStep,
+) -> tuple[str, ...]:
+    """The axes a step's ``iid_over`` clause names.
+
+    Parameters
+    ----------
+    step : SampleStep | ObserveStep | MarginalizeStep
+        The step.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The axis names, from the axis-role clause or the option block;
+        empty when the step names none.
+    """
+    if isinstance(step, SampleStep | ObserveStep) and step.axes is not None:
+        return tuple(step.axes.iid_over)
+    return _option_axes(step.options, "iid_over")
+
+
+def _annotation_is_iid(step: SampleStep | ObserveStep | MarginalizeStep) -> bool:
+    """Whether a step's annotation names one of its ``iid_over`` axes.
+
+    Such an annotation restates the axis: it is the plate the draws
+    repeat over, never the variate's own axis.
+
+    Parameters
+    ----------
+    step : SampleStep | ObserveStep | MarginalizeStep
+        The step.
+
+    Returns
+    -------
+    bool
+        Whether the annotation is a type name among the ``iid_over`` axes.
+    """
+    return isinstance(step.index, TypeName) and step.index.name in _step_iid_over(step)
+
+
 def _factors(expr: ObjectExpr) -> tuple[ObjectExpr, ...]:
     """Flatten a product object expression into its factors.
 
@@ -9383,10 +9442,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         Event axes come from the step's ``over``, else the morphism's
         ``[over=...]``, else a multivariate family's codomain factors;
-        batch axes from ``iid_over``, else the ``: Axis`` annotation and
-        a ``Real N`` codomain's width for a scalar family. An annotation
-        beside an ``over`` is the plate its event is repeated over. A
-        grouped marginalization's latent is batched over its group.
+        batch axes from the ``: Axis`` annotation, a ``Real N``
+        codomain's width for a scalar family, and the ``iid_over`` axes
+        (`_iid_plate`). An annotation beside an ``over`` is the plate
+        its event is repeated over. A grouped marginalization's latent
+        is batched over its group.
 
         Parameters
         ----------
@@ -9420,34 +9480,47 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     # which is the grouping when the block groups by it.
                     batch.append(axis)
             return PlateShape(batch=tuple(batch), event=tuple(event))
-        axes = step.axes
-        over = (
-            tuple(axes.over) if axes is not None else _option_axes(step.options, "over")
-        )
-        iid_over = (
-            tuple(axes.iid_over)
-            if axes is not None
-            else _option_axes(step.options, "iid_over")
-        )
-        if over or iid_over:
-            batch_axes = tuple(self._axis(name, step) for name in iid_over)
-            if (
-                not iid_over
-                and step.index is not None
-                and not (isinstance(step.index, TypeName) and step.index.name in over)
+        return self._iid_plate(self._declared_plate(step, record, morphism), step)
+
+    def _declared_plate(
+        self: _Elaborator,
+        step: SampleStep | ObserveStep,
+        record: DistributionFamily,
+        morphism: MorphismDecl | None,
+    ) -> PlateShape:
+        """The plate a step's annotation, ``over`` and morphism give it.
+
+        An annotation naming an ``iid_over`` axis restates that axis,
+        which `_iid_plate` places, and is read here as absent.
+
+        Parameters
+        ----------
+        step : SampleStep | ObserveStep
+            The step.
+        record : DistributionFamily
+            The family.
+        morphism : MorphismDecl | None
+            The declared morphism the step draws through, if any.
+
+        Returns
+        -------
+        PlateShape
+            The plate before the ``iid_over`` axes.
+        """
+        index = None if _annotation_is_iid(step) else step.index
+        over = _step_over(step)
+        if over:
+            batch_axes: tuple[PlateAxis, ...] = ()
+            if index is not None and not (
+                isinstance(index, TypeName) and index.name in over
             ):
                 # The annotation is the plate the event axes' draws are
                 # repeated over: ``let p : Row <- sample Dirichlet(concentration=1.0)
                 # [over=Col]`` draws one simplex point per row. An
                 # annotation naming an event axis restates it.
-                batch_axes = (self._object_axis(step.index, step),)
+                batch_axes = (self._object_axis(index, step),)
             rank = record.event_rank
-            if (
-                isinstance(step, SampleStep | ObserveStep)
-                and rank <= 1
-                and len(over) > rank
-                and not (rank == 0 and len(over) == 1)
-            ):
+            if rank <= 1 and len(over) > rank and not (rank == 0 and len(over) == 1):
                 # The leading axes beyond the family's event rank index
                 # an independent array of variates, sampled or observed:
                 # ``Normal`` over
@@ -9505,9 +9578,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 width = PlateAxis(
                     name=morphism.codomain.name, size=_extent(info.real_width)
                 )
-        batch = []
-        if step.index is not None:
-            axis = self._object_axis(step.index, step)
+        batch: list[PlateAxis] = []
+        if index is not None:
+            axis = self._object_axis(index, step)
             if record.event_rank > 0:
                 # A matrix family draws one square variate whose side is
                 # the annotated axis; a vector family one vector over it.
@@ -9518,6 +9591,52 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if width is not None:
             batch.append(width)
         return PlateShape(batch=tuple(batch), event=())
+
+    def _iid_plate(
+        self: _Elaborator,
+        plate: PlateShape,
+        step: SampleStep | ObserveStep,
+    ) -> PlateShape:
+        """Place a step's ``iid_over`` axes in its plate's batch.
+
+        The batch reads in a fixed order: the annotation when it is the
+        plate, then each ``iid_over`` axis it does not already name, then
+        the ``over`` axes beyond the family's event rank; the axes an
+        argument carries beyond its parameter's rank are the batch only
+        of a draw nothing else plates (`_broadcast_plate`). ``let x : A <- sample Normal(loc=0.0,
+        scale=1.0) [over=[B, K], iid_over=I]`` has batch ``(A, I, B)``
+        and event ``K``.
+
+        Parameters
+        ----------
+        plate : PlateShape
+            The plate the annotation, ``over`` and morphism give.
+        step : SampleStep | ObserveStep
+            The step.
+
+        Returns
+        -------
+        PlateShape
+            The plate with the ``iid_over`` axes after the annotation's.
+        """
+        iid = tuple(
+            axis
+            for axis in (self._axis(name, step) for name in _step_iid_over(step))
+            if axis not in plate.batch
+        )
+        if not iid:
+            return plate
+        index = step.index
+        lead = (
+            1
+            if index is not None
+            and not _annotation_is_iid(step)
+            and plate.batch[:1] == (self._object_axis(index, step),)
+            else 0
+        )
+        return PlateShape(
+            batch=(*plate.batch[:lead], *iid, *plate.batch[lead:]), event=plate.event
+        )
 
     def _annotated_plate(
         self: _Elaborator,
@@ -9561,11 +9680,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if (
             step.index is None
             or isinstance(step, MarginalizeStep)
-            or step.axes is not None
+            or _step_over(step)
+            or _annotation_is_iid(step)
             or record.event_rank == 0
             or not record.event_sources
-            or _option_axes(step.options, "over")
-            or _option_axes(step.options, "iid_over")
             or (morphism is not None and _option_axes(morphism.options, "over"))
         ):
             return plate
@@ -9578,7 +9696,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             return plate
         if natural == tuple(axis.size for axis in plate.event):
             return plate
-        return PlateShape(batch=(self._object_axis(step.index, step),), event=())
+        annotation = self._object_axis(step.index, step)
+        return PlateShape(
+            batch=(annotation, *(axis for axis in plate.batch if axis != annotation)),
+            event=(),
+        )
 
     def _broadcast_plate(
         self: _Elaborator,
@@ -9588,12 +9710,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         arguments: list[tuple[str, Value]],
         scope: _Scope,
     ) -> PlateShape:
-        """Read an unplated scalar family's plate off a tensor argument.
+        """Read an unplated draw's plate off a tensor argument.
 
-        ``Normal(mu, 0.5)`` with ``mu`` a vector draws one coordinate
-        per entry of ``mu``, as the torch runtime broadcasts it: the
-        argument's axes are the batch, named after the argument when it
-        is a binding.
+        An argument's axes beyond the rank its parameter takes are the
+        batch, as the torch runtime broadcasts them, named after the
+        argument when it is a binding: ``Normal(mu, 0.5)`` with ``mu`` a
+        vector draws one coordinate per entry of ``mu``, and
+        ``Dirichlet(concentration=c)`` with ``c`` a matrix one simplex
+        point per row of ``c``.
 
         Parameters
         ----------
@@ -9611,28 +9735,27 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Returns
         -------
         PlateShape
-            The plate unchanged when the step fixes one or the family
-            has an event; else the widest tensor argument's axes.
+            The plate unchanged when the step fixes one or no argument
+            has axes beyond its parameter's rank; else those axes.
 
         Raises
         ------
         QiecDiagnosticError
             If two tensor arguments disagree in shape.
         """
-        if plate.batch or plate.event or record.event_rank > 0:
+        if plate.batch or plate.event:
             return plate
         ranks = {parameter.name: parameter.rank for parameter in record.parameters}
         axes: tuple[PlateAxis, ...] | None = None
         for name, value in arguments:
-            if ranks.get(name, 0) != 0:
-                continue
             shape = tensor_shape(self._value_type(value, scope.context(), step))
-            if shape is None or not shape[1]:
+            rank = ranks.get(name, 0)
+            if shape is None or len(shape[1]) <= rank:
                 continue
             stem = value.local.name if isinstance(value, Var) else name
             found = tuple(
                 PlateAxis(name=stem if index == 0 else f"{stem}_{index}", size=size)
-                for index, size in enumerate(shape[1])
+                for index, size in enumerate(shape[1][: len(shape[1]) - rank])
             )
             if axes is None:
                 axes = found
@@ -10156,11 +10279,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if (
             step.index is None
             or isinstance(step, MarginalizeStep)
-            or step.axes is not None
+            or _step_over(step)
+            or _annotation_is_iid(step)
             or record.event_rank == 0
             or not record.event_sources
-            or _option_axes(step.options, "over")
-            or _option_axes(step.options, "iid_over")
         ):
             return False
         morphism = self._program_morphisms.get(step.morphism)
