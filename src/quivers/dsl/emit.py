@@ -705,15 +705,16 @@ def _emit_relation_binder(binder: QiecRelationBinder, separator: str) -> str:
     return f"{binder.name}{separator}{text}"
 
 
-_GUARD_PRECEDENCE = {
-    "relation_guard_or": 1,
-    "relation_guard_and": 2,
-    "relation_guard_not": 3,
+_GUARD_PRECEDENCE: dict[type[QiecRelationGuard], int] = {
+    QiecRelationGuardAny: 1,
+    QiecRelationGuardAll: 2,
+    QiecRelationGuardNot: 3,
 }
+"""How tightly each connective binds; a comparison or membership binds tightest."""
 
 
 def _emit_relation_guard(guard: QiecRelationGuard, required: int = 0) -> str:
-    precedence = _GUARD_PRECEDENCE.get(guard.kind, 4)
+    precedence = _GUARD_PRECEDENCE.get(type(guard), 4)
     if isinstance(guard, QiecRelationGuardAny | QiecRelationGuardAll):
         operator = "||" if isinstance(guard, QiecRelationGuardAny) else "&&"
         text = (
@@ -778,7 +779,7 @@ def _emit_relation_item(item: QiecRelationItem, indent: int) -> list[str]:
 
 def _emit_relation_recipe(
     stmt: QiecRelationComposeDecl | QiecRelationTransformDecl,
-    lifted: Mapping[str, Statement],
+    lifted: Mapping[str, QiecRelationComposeDecl | QiecRelationTransformDecl],
 ) -> str:
     """Render a recipe, writing each lifted operand back as its recipe.
 
@@ -786,7 +787,7 @@ def _emit_relation_recipe(
     ----------
     stmt : QiecRelationComposeDecl | QiecRelationTransformDecl
         The recipe.
-    lifted : Mapping[str, Statement]
+    lifted : Mapping[str, QiecRelationComposeDecl | QiecRelationTransformDecl]
         The recipes its declaration lifted from nested operands, by name.
 
     Returns
@@ -797,9 +798,7 @@ def _emit_relation_recipe(
 
     def operand(name: str) -> str:
         nested = lifted.get(name)
-        if isinstance(nested, QiecRelationComposeDecl | QiecRelationTransformDecl):
-            return _emit_relation_recipe(nested, lifted)
-        return name
+        return name if nested is None else _emit_relation_recipe(nested, lifted)
 
     if isinstance(stmt, QiecRelationComposeDecl):
         return f"compose({operand(stmt.left)}, {operand(stmt.right)})"
@@ -1777,7 +1776,11 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
     if isinstance(stmt, QiecRelationDecl):
         return _emit_relation_decl(stmt, indent)
     if isinstance(stmt, QiecRelationComposeDecl | QiecRelationTransformDecl):
-        lifted = {item.name: item for item in stmt.nested}
+        lifted = {
+            item.name: item
+            for item in stmt.nested
+            if isinstance(item, QiecRelationComposeDecl | QiecRelationTransformDecl)
+        }
         text = f"relation {stmt.name} = {_emit_relation_recipe(stmt, lifted)}"
         return _with_docs(stmt.docs, indent, text)
     if isinstance(stmt, QiecStringGraphDecl):

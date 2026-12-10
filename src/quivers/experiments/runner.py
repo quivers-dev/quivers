@@ -470,10 +470,12 @@ def _carrier(type_: TypeExpr) -> JsonValue:
     if isinstance(type_, TypeApplication) and type_.constructor.name.startswith(
         "Product"
     ):
-        if type_.constructor == product_type(*type_.arguments).constructor:
+        # a product's static arguments are its component types
+        components = tuple(cast(TypeExpr, item) for item in type_.arguments)
+        if type_.constructor == product_type(*components).constructor:
             return {
                 "family": "Product",
-                "fields": [_carrier(item) for item in type_.arguments],
+                "fields": [_carrier(item) for item in components],
             }
     return {"family": "QIEC"}
 
@@ -1079,6 +1081,7 @@ def run_experiment(
             *(run.key for run in preparation),
         )
         learning_log: list[str] = []
+        complete = True
         if plan.kind == "learn":
             from quivers.learning import run_plan
             from quivers.learning.qvr import check_qvr_plan
@@ -1107,6 +1110,7 @@ def run_experiment(
             learning_log.append(
                 f"learn {outputs['key']}: {'reused' if hit else 'computed'}"
             )
+            complete = outputs["complete"] is True
         elif plan.kind == "fit":
             outputs = _fit_outputs(
                 plan, given, cache, lineage=lineage, refresh=refresh_fit
@@ -1149,7 +1153,7 @@ def run_experiment(
             ],
         )
         retain_run(artifacts, record)
-        if plan.kind != "learn" or outputs["complete"]:
+        if complete:
             artifacts.put(
                 RECORD_NAMESPACE,
                 key,
