@@ -35,8 +35,19 @@ from pathlib import Path
 
 import didactic.api as dx
 
-from quivers.packages.atindex import AtprotoIndex, Publisher
-from quivers.packages.atnames import is_did, package_uri, split_package_uri
+from quivers.packages.atindex import (
+    AtprotoIndex,
+    PublishedVersion,
+    Publisher,
+    record_key,
+)
+from quivers.packages.atnames import (
+    COLLECTION,
+    SCHEME,
+    is_did,
+    package_uri,
+    split_package_uri,
+)
 from quivers.packages.atrepo import is_atproto_index
 from quivers.packages.git import GitCache
 from quivers.packages.index import IndexEntry, PackageIndex, PackageIndexError
@@ -67,6 +78,14 @@ class ResolutionError(ValueError):
 
     Its message says the explanation, one derivation step per line.
     """
+
+
+class UnlistedVersion(ResolutionError):
+    """A requirement names a version absent from the selected git index."""
+
+    def __init__(self, index_url: str, message: str) -> None:
+        super().__init__(message)
+        self.index_url = index_url
 
 
 class Origin(dx.Model):
@@ -422,6 +441,10 @@ class Resolver:
         keep: frozenset[str] | None = None,
         upper: Version | None = None,
         index_commit: str = "",
+        preserve: bool = False,
+        fresh_indexes: frozenset[str] = frozenset(),
+        strict_pins: bool = False,
+        cached_versions: Mapping[str, PublishedVersion] | None = None,
         features: tuple[str, ...] | None = None,
         standard_library_root: Path = STANDARD_LIBRARY_ROOT,
     ) -> None:
@@ -432,6 +455,11 @@ class Resolver:
         self.keep = keep
         self.upper = upper
         self.index_commit = index_commit
+        self.preserve = preserve
+        self.fresh_indexes = fresh_indexes
+        self.strict_pins = strict_pins
+        self.cached_versions = cached_versions
+        self.versions_read: dict[str, PublishedVersion] = {}
         self.features = locked.features if locked is not None else features
         self.candidates: set[Version] = set()
         target = locked.package(refresh) if locked is not None else None
@@ -456,10 +484,18 @@ class Resolver:
         if index is not None:
             return index
         commit = self.index_commit if url == self._fresh_index else ""
-        if self.locked is not None and url != self._fresh_index:
+        if (
+            self.locked is not None
+            and url != self._fresh_index
+            and url not in self.fresh_indexes
+        ):
             for locked in self.locked.indexes:
                 if locked.url == url:
                     commit = locked.commit
+        if not commit and self.strict_pins:
+            raise ResolutionError(
+                f"qvr.lock has no commit for the index {url}. Run qvr lock online."
+            )
         index = PackageIndex.open(name, url, self.cache, commit=commit)
         self._indexes[url] = index
         self._index_names.setdefault(url, name)
@@ -472,6 +508,19 @@ class Resolver:
             self._publishers[did] = found
         return found
 
+    def _published(self, did: str, name: str, version: Version) -> PublishedVersion:
+        uri = f"{SCHEME}{did}/{COLLECTION}/{record_key(name, version)}"
+        if self.cached_versions is not None:
+            cached = self.cached_versions.get(uri)
+            if cached is None:
+                raise ResolutionError(
+                    f"{uri} is missing from the release cache. Run qvr fetch online."
+                )
+            return cached
+        if uri not in self.versions_read:
+            self.versions_read[uri] = self._publisher(did).version(name, version)
+        return self.versions_read[uri]
+
     def _did(self, actor: str) -> str:
         """The DID of a publisher a manifest names by DID or handle."""
         if is_did(actor):
@@ -480,6 +529,10 @@ class Resolver:
         if did is None:
             did = self.locked.did(actor) if self.locked is not None else None
         if did is None:
+            if self.strict_pins:
+                raise ResolutionError(
+                    f"qvr.lock has no DID pin for {actor}. Run qvr lock online."
+                )
             publisher = Publisher.open(actor)
             did = publisher.did
             self._publishers.setdefault(did, publisher)
@@ -493,6 +546,10 @@ class Resolver:
         if grant is None and self.locked is not None:
             grant = self.locked.grant(url, name)
         if grant is None:
+            if self.strict_pins:
+                raise ResolutionError(
+                    f"qvr.lock has no grant for {name} from {url}. Run qvr lock online."
+                )
             opened = self._atproto_indexes.get(url)
             if opened is None:
                 opened = AtprotoIndex.open(index, url)
@@ -524,6 +581,10 @@ class Resolver:
                 ):
                     commit = package.commit
         if not commit:
+            if self.strict_pins:
+                raise ResolutionError(
+                    f"qvr.lock has no git pin for {name} at {url}. Run qvr lock online."
+                )
             commit = self.cache.resolve(url, rev)
         self._git_commits[key] = commit
         self._git_revisions.setdefault((url, commit), rev)
@@ -651,12 +712,13 @@ class Resolver:
                 key = _node_key(node)
                 preferred = self._preferred_version(requirement, node)
                 if preferred is not None:
+                    selective = True
                     pending.append(requirement.with_(minimum=preferred))
                 if key not in by_node:
                     by_node[key] = requirement
                     pending.extend(self._node_requirements(node, manifest, directory))
             selected = self._select(visited, by_node, root.name)
-            if self.locked is not None and not self.refresh:
+            if self.locked is not None and not (self.refresh or self.preserve):
                 break
             pending = self._replace_yanked(selected, visited)
             if not pending:
@@ -723,7 +785,7 @@ class Resolver:
             self.candidates.update(candidates)
             return candidates[-1] if candidates else None
         if (
-            (self.refresh or self.locked.selective)
+            (self.refresh or self.preserve or self.locked.selective)
             and pinned is not None
             and (pinned.source, pinned.location)
             == (node.origin.kind, node.origin.location)
@@ -757,8 +819,11 @@ class Resolver:
         assert minimum is not None
         if origin.kind == "atproto":
             did, _name = split_package_uri(origin.location)
-            publisher = self._publisher(did)
-            versions = publisher.versions(requirement.name)
+            versions = (
+                self._publisher(did).versions(requirement.name)
+                if self.cached_versions is None
+                else (minimum,)
+            )
             if minimum not in versions:
                 published = ", ".join(version.render() for version in versions)
                 raise ResolutionError(
@@ -774,14 +839,15 @@ class Resolver:
                         self.sources.root_package().name,
                     )
                 )
-            entry = publisher.entry(requirement.name, minimum)
+            entry = self._published(did, requirement.name, minimum).entry
             node = Node(name=entry.name, version=entry.version, origin=origin)
             return node, _entry_manifest(entry), None
         index = self._indexes[origin.location]
         versions = index.versions(requirement.name)
         if minimum not in versions:
             published = ", ".join(version.render() for version in versions)
-            raise ResolutionError(
+            raise UnlistedVersion(
+                origin.location,
                 explain_missing(
                     requirement,
                     f"index {index.name} has no {requirement.name} {minimum.render()} "
@@ -792,7 +858,7 @@ class Resolver:
                     ),
                     by_node,
                     self.sources.root_package().name,
-                )
+                ),
             )
         entry = index.entry(requirement.name, minimum)
         node = Node(name=entry.name, version=entry.version, origin=origin)
@@ -817,7 +883,7 @@ class Resolver:
         if node.origin.kind in ("index", "atproto"):
             if node.origin.kind == "atproto":
                 did, _name = split_package_uri(node.origin.location)
-                entry = self._publisher(did).entry(node.name, node.version)
+                entry = self._published(did, node.name, node.version).entry
             else:
                 entry = self._indexes[node.origin.location].entry(
                     node.name, node.version
@@ -969,6 +1035,16 @@ class Resolver:
     ) -> Resolution:
         packages: dict[str, Package] = {}
         for name, (origin, version) in sorted(selected.items()):
+            pinned = self.locked.package(name) if self.locked is not None else None
+            if self.strict_pins and (
+                pinned is None
+                or pinned.version != version
+                or origin.kind != pinned.source
+                or (origin.kind != "path" and origin.location != pinned.location)
+            ):
+                raise ResolutionError(
+                    f"qvr.lock does not select {name} {version.render()}. Run qvr lock online."
+                )
             if origin.kind == "builtin":
                 package = standard_library(self.standard_library_root)
             elif origin.kind == "path":
@@ -983,16 +1059,25 @@ class Resolver:
                 )
             elif origin.kind == "atproto":
                 did, _name = split_package_uri(origin.location)
-                publisher = self._publisher(did)
                 if not self._retains_pin(
                     name, origin, version
-                ) and version not in publisher.available(name):
+                ) and version not in self._publisher(did).available(name):
                     raise ResolutionError(
                         f"{name} {version.render()} from {origin.location} is yanked. "
                         "Choose an available version."
                     )
-                published = publisher.version(name, version)
+                published = self._published(did, name, version)
                 entry = published.entry
+                if (
+                    self.strict_pins
+                    and pinned is not None
+                    and (
+                        published.cid != pinned.record or entry.commit != pinned.commit
+                    )
+                ):
+                    raise ResolutionError(
+                        f"{published.uri} disagrees with its CID or commit in qvr.lock."
+                    )
                 package = self.sources.git(
                     entry.url, entry.commit, source="atproto", subdir=entry.subdir
                 )
@@ -1010,6 +1095,14 @@ class Resolver:
             else:
                 index = self._indexes[origin.location]
                 entry = index.entry(name, version)
+                if (
+                    self.strict_pins
+                    and pinned is not None
+                    and entry.commit != pinned.commit
+                ):
+                    raise ResolutionError(
+                        f"the index entry for {name} disagrees with its commit in qvr.lock."
+                    )
                 package = self.sources.git(
                     entry.url, entry.commit, source="index", subdir=entry.subdir
                 )

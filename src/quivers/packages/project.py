@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
-from tomlkit.items import InlineTable, Table
+from tomlkit.items import Array
 
-from quivers._atomic import atomic_output, exclusive_file_lock
 from quivers.dsl.modules.loader import STANDARD_LIBRARY_NAME
 from quivers.packages.manifest import (
     MANIFEST_NAME,
     ManifestError,
-    find_package_root,
     parse_manifest,
 )
 
@@ -69,38 +67,42 @@ def scaffold(directory: Path, name: str | None = None, *, new: bool = False) -> 
     return manifest
 
 
-def add_dependency(directory: Path, name: str, fields: Mapping[str, str]) -> Path:
-    """Add a dependency to an existing manifest, preserving its formatting."""
-    root = find_package_root(directory)
-    if root is None:
-        raise ManifestError(f"no {MANIFEST_NAME} at or above {directory}")
-    path = root / MANIFEST_NAME
-    cache = root / ".qvr"
-    cache.mkdir(exist_ok=True)
-    with exclusive_file_lock(cache / "manifest.lock"):
-        _edit_dependency(path, name, fields)
-    return path
-
-
-def _edit_dependency(path: Path, name: str, fields: Mapping[str, str]) -> None:
-    text = path.read_text(encoding="utf-8")
-    manifest = parse_manifest(text, where=str(path))
-    if manifest.dependency(name) is not None:
-        raise ManifestError(f"{path} already declares a dependency on {name}")
+def dependency_edit(
+    text: str, name: str, fields: Mapping[str, str] | None = None, *, where: str
+) -> str:
+    """Add or remove a dependency while retaining the manifest's formatting."""
+    manifest = parse_manifest(text, where=where)
+    found = manifest.dependency(name) is not None
     if name == STANDARD_LIBRARY_NAME:
         raise ManifestError(f"{name} ships with Quivers and is already available")
+    if not found and fields is None:
+        raise ManifestError(f"{where} declares no dependency on {name}")
+    if found and fields is not None:
+        raise ManifestError(f"{where} already declares a dependency on {name}")
     try:
         document = tomlkit.parse(text)
         if "dependencies" not in document:
             document.add("dependencies", tomlkit.table())
         dependencies = document["dependencies"]
-        assert isinstance(dependencies, Table | InlineTable)
-        entry = tomlkit.inline_table()
-        entry.update(fields)
-        dependencies[name] = entry
-        updated = document.as_string()
+        assert isinstance(dependencies, MutableMapping)
+        if fields is None:
+            del dependencies[name]
+            if "features" in document:
+                features = document["features"]
+                assert isinstance(features, MutableMapping)
+                for declaration in features.values():
+                    items = (
+                        declaration.get("dependencies")
+                        if isinstance(declaration, Mapping)
+                        else declaration
+                    )
+                    if isinstance(items, Array):
+                        while name in items:
+                            items.remove(name)
+        else:
+            entry = tomlkit.inline_table()
+            entry.update(fields)
+            dependencies[name] = entry
+        return document.as_string()
     except TOMLKitError as error:
-        raise ManifestError(f"{path}: {error}") from error
-    parse_manifest(updated, where=str(path))
-    with atomic_output(path) as output:
-        output.write_text(updated, encoding="utf-8")
+        raise ManifestError(f"{where}: {error}") from error

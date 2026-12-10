@@ -144,6 +144,10 @@ def test_publish_commits_an_index_entry(
     git(tmp_path, "init", "--quiet", "--bare", str(bare))
     git(tmp_path, "clone", "--quiet", str(bare), str(tmp_path / "index"))
     index = str(tmp_path / "index")
+    preview = ["publish", index, "--git", url, "--rev", "v1.0.0", "--dry-run"]
+    assert main(preview) == 0
+    assert "would publish worlds 1.0.0" in capsys.readouterr().out
+    assert not (tmp_path / "index" / "worlds").exists()
     assert _qvr(monkeypatch, "publish", index, "--git", url, "--rev", "v1.0.0") == 0
     assert "published worlds 1.0.0" in capsys.readouterr().out
     entry = (tmp_path / "index" / "worlds" / "1.0.0.toml").read_text()
@@ -187,7 +191,7 @@ def test_scaffold_and_add_preserve_user_files(
     manifest = root / "qvr.toml"
     original = "# project settings\n" + manifest.read_text()
     manifest.write_text(original + "\n[dependencies] # keep this\n")
-    assert main(["add", "worlds@1.2.0"]) == 0
+    assert main(["add", "worlds@1.2.0", "--no-lock"]) == 0
     updated = manifest.read_text()
     assert updated.startswith(original)
     assert '[dependencies] # keep this\nworlds = {version = "1.2.0"}' in updated
@@ -294,4 +298,104 @@ def test_hosted_readme_uses_the_release_commit_and_actual_file_case(
     commit = "a" * 40
     assert _hosted_readme(url, commit, tmp_path, "members/worlds") == (
         f"{url}/blob/{commit}/members/worlds/readme.md"
+    )
+
+
+def test_dependency_edits_lock_transactionally_and_tree_uses_the_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from quivers.packages.workspace import Workspace
+
+    root = tmp_path / "app"
+    assert main(["new", str(root)]) == 0
+    library = tmp_path / "worlds"
+    assert main(["new", str(library)]) == 0
+    monkeypatch.chdir(root)
+    assert main(["lock"]) == 0
+    manifest, lock = root / "qvr.toml", root / "qvr.lock"
+    original = manifest.read_bytes(), lock.read_bytes()
+    assert main(["add", "missing", "--path", "../missing"]) == 1
+    assert (manifest.read_bytes(), lock.read_bytes()) == original
+
+    assert main(["add", "worlds", "--path", "../worlds"]) == 0
+    assert 'worlds = {path = "../worlds"}' in manifest.read_text()
+    assert 'name = "worlds"' in lock.read_text()
+    capsys.readouterr()
+    assert main(["tree"]) == 0
+    tree = capsys.readouterr().out
+    assert tree.startswith("app\n") and "worlds 0.1.0" in tree
+    assert main(["why", "worlds"]) == 0
+    assert capsys.readouterr().out == "worlds 0.1.0\n└── app\n"
+
+    source = root / "src" / "app.qvr"
+    code = source.read_text()
+    source.write_text("import worlds as Worlds\n" + code)
+    before = manifest.read_bytes(), lock.read_bytes()
+    assert main(["remove", "worlds"]) == 1
+    assert (manifest.read_bytes(), lock.read_bytes()) == before
+    source.write_text(code)
+
+    manifest.write_text(
+        manifest.read_text() + "[features]\n" + 'optional = ["worlds"]\n'
+    )
+    assert main(["remove", "worlds"]) == 0
+    assert "optional = []" in manifest.read_text()
+    assert 'name = "worlds"' not in lock.read_text()
+
+    locked = manifest.read_bytes(), lock.read_bytes()
+
+    def cannot_write(*args: object) -> None:
+        raise OSError("simulated disk write error")
+
+    monkeypatch.setattr(Workspace, "_write_lock", cannot_write)
+    assert main(["add", "worlds", "--path", "../worlds"]) == 1
+    assert "simulated disk write error" in capsys.readouterr().err
+    assert (manifest.read_bytes(), lock.read_bytes()) == locked
+
+
+def test_git_pins_fetch_then_build_without_a_remote(
+    project: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from quivers.packages.git import GitCache
+
+    root, _url = project
+    assert main(["lock"]) == 0
+    original = (root / "qvr.lock").read_bytes()
+    assert main(["fetch"]) == 0
+    monkeypatch.setattr(
+        GitCache, "fetch", lambda *args: pytest.fail("unexpected git fetch")
+    )
+    assert main(["build", "--offline"]) == 0
+    assert (root / "qvr.lock").read_bytes() == original
+    # A different git revision needs a new lock, even when its objects are already on disk.
+    path = root / "qvr.toml"
+    path.write_text(path.read_text().replace("v1.0.0", "v2.0.0"))
+    assert main(["build", "--offline"]) == 1
+    assert "has no git pin for worlds" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("origin", "public"),
+    [
+        ("git@github.com:alice/worlds.git", "https://github.com/alice/worlds.git"),
+        ("git@tangled.org:did:plc:worlds", "https://tangled.org/did:plc:worlds"),
+    ],
+)
+def test_publication_defaults_to_public_git_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str, public: str
+) -> None:
+    from quivers.packages.release import publication_source
+
+    isolate_git(monkeypatch, tmp_path)
+    package = write_package(
+        tmp_path / "members" / "worlds", package_manifest("worlds", "1.0.0"), {}
+    )
+    commit = commit_all(tmp_path, "initial")
+    git(tmp_path, "remote", "add", "origin", origin)
+    assert publication_source(package, "", None, None) == (
+        public,
+        commit,
+        "members/worlds",
     )

@@ -23,16 +23,20 @@ choose a package name independently of its directory.
 qvr new discourse
 cd discourse
 qvr add worlds
-qvr lock
 qvr build
 ```
 
 `qvr add worlds` records the latest available `worlds` release as the
-minimum in `qvr.toml`. Use `qvr add worlds@1.2.0` to record a specific version
-without consulting the registry, `qvr add @alice.example/worlds` to use a
-publisher directly, or `qvr add worlds --path ../worlds` for a local package.
-Add `--git URL` and optionally `--rev REF` to depend on a git repository.
-Run `qvr lock` after editing dependencies.
+minimum in `qvr.toml`. Use `qvr add worlds@1.2.0` to choose the minimum,
+`qvr add @alice.example/worlds` to use a publisher directly, or
+`qvr add worlds --path ../worlds` for a local package. Add `--git URL` and
+optionally `--rev REF` to depend on a git repository.
+
+`qvr add` and `qvr remove worlds` refresh `qvr.lock`, keeping compatible
+selections from the existing lock. The commands check the edited package
+before writing either file. `qvr remove` also removes the dependency from
+any feature that enables it. Use `--no-lock` to edit the manifest alone,
+then run `qvr lock` when ready to resolve the changes.
 
 ### Default registry
 
@@ -213,7 +217,13 @@ every indexed requirement on it must be satisfied by that version.
 indexed package it tries later available releases within the compatibility line
 the manifest requires. For a git dependency it refreshes the commit for its
 declared revision. It retains unrelated locked versions when their requirements
-fit alongside the update. Use `qvr build` to replay the resulting lockfile.
+fit alongside the update. Use `qvr update worlds --dry-run` to see which releases or commits an
+update would change. Use `qvr build` to replay the resulting lockfile.
+
+`qvr tree` displays the dependency graph from the lockfile. `qvr tree worlds`
+starts the graph at `worlds`. `qvr why worlds` follows the same edges in
+reverse to show which packages brought it into the build. `(*)` marks a
+branch already expanded elsewhere in the display.
 
 Requirements no single version satisfies are refused with a derivation in the style of PubGrub
 [@pubgrub2018solver], from the two conflicting requirements up to the root:
@@ -306,6 +316,15 @@ A build enforces the package boundary at every import, naming the import:
 A package with holes checks without a filling, against the holes' signatures. A build links each
 hole some module imports: by the root's `[links]` and `link` statements first, else by the default
 of the package that lists it.
+
+### Offline builds
+
+Run `qvr fetch` while online to cache the source commits and the atproto
+release records needed to replay `qvr.lock`. From a workspace root it
+fetches the members' locks. `qvr build --offline` uses those cached pins
+and checks the manifest, module hashes, and data as usual. If a commit
+or release record is missing, the diagnostic names it. Run `qvr fetch`
+again after changing the lockfile.
 
 ## Package indexes
 
@@ -422,10 +441,18 @@ resolving it.
 
 Run `qvr login alice.example` and enter an atproto app password at the
 prompt. This stores the renewable session in a permission-restricted
-Lairs session file. `qvr publish` publishes the current git commit from
+Lairs session file. `qvr whoami` prints the current handle, DID, PDS, and
+whether the account came from a saved session or the environment.
+`qvr logout` removes the saved session shared with Lairs. Credentials
+provided in the environment apply until removed from that environment.
+
+`qvr publish` publishes the current git commit from
 `origin` to the signed-in account's atproto repository. Push the source
 commit before publishing so dependents can fetch it. From a workspace member
 `qvr publish` records that member's path within the git repository.
+`qvr publish --dry-run` verifies that the remote advertises a ref containing
+the commit, checks the release, and prints its destination, exact commit,
+dependencies, and documentation link before any index entry would be written.
 
 ```bash
 qvr publish
@@ -452,6 +479,10 @@ Publication options include an explicit destination, `--git URL`,
 with a secret from its runner. The session from `lairs login` also works.
 
 ### Version documentation and yanks
+
+Run `qvr info worlds` to see the publisher, grant status, available and
+yanked releases, source commit, dependencies, and documentation. Use
+`qvr info worlds@1.2.0` to inspect that exact release.
 
 Use `qvr docs worlds@1.2.0` to get the documentation link for the version.
 Omit the version for the latest available release. A publication hosted on

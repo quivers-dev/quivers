@@ -36,6 +36,7 @@ class GitError(OSError):
 def _environment() -> dict[str, str]:
     environment = dict(os.environ)
     environment["GIT_TERMINAL_PROMPT"] = "0"
+    environment["GIT_NO_LAZY_FETCH"] = "1"
     environment["LC_ALL"] = "C"
     return environment
 
@@ -132,8 +133,9 @@ class GitCache:
         The cache directory, ``<root>/.qvr/packages``.
     """
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, *, offline: bool = False) -> None:
         self.directory = directory
+        self.offline = offline
 
     @classmethod
     def for_package(cls, root: Path) -> GitCache:
@@ -212,6 +214,8 @@ class GitCache:
         GitError
             If the repository cannot be cloned or fetched.
         """
+        if self.offline:
+            raise GitError(f"{url} needs a git fetch. Run qvr fetch while online.")
         mirror = self.mirror_path(url)
         if mirror.is_dir():
             run_git(["remote", "update", "--prune"], cwd=mirror)
@@ -252,6 +256,10 @@ class GitCache:
         """
         if is_commit(revision) and self.has_commit(url, revision):
             return revision
+        if self.offline:
+            raise GitError(
+                f"{url} at {revision or 'HEAD'} is missing from the git cache. Run qvr fetch online."
+            )
         mirror = self.fetch(url)
         spelled = revision or "HEAD"
         try:
@@ -360,6 +368,10 @@ class GitCache:
 
     def _mirror_with(self, url: str, commit: str) -> Path:
         if not self.has_commit(url, commit):
+            if self.offline:
+                raise GitError(
+                    f"{url} at {commit} is missing from the git cache. Run qvr fetch online."
+                )
             self.fetch(url)
             if not self.has_commit(url, commit):
                 raise GitError(f"{url} has no commit {commit}")

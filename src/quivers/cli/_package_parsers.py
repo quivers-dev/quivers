@@ -36,14 +36,29 @@ def add_package_parsers(
     origin.add_argument("--path", metavar="DIR", help="Use a local package directory.")
     origin.add_argument("--git", metavar="URL", help="Use a git repository.")
     add.add_argument("--rev", metavar="REV", help="Select a git revision with --git.")
+    add.add_argument("--no-lock", action="store_true", help="Edit qvr.toml alone.")
+    remove = sub.add_parser(
+        "remove", help="Remove a dependency and refresh its lockfile."
+    )
+    remove.add_argument("name", metavar="NAME")
+    remove.add_argument("--no-lock", action="store_true", help="Edit qvr.toml alone.")
+    _package_option(remove)
     update = sub.add_parser(
         "update", help="Update one dependency within its compatibility line."
     )
     update.add_argument("name", metavar="NAME")
     _package_option(update)
+    update.add_argument(
+        "--dry-run", action="store_true", help="Preview lockfile changes."
+    )
     search = sub.add_parser("search", help="Find packages in a registry.")
     search.add_argument("query", nargs="?", default="")
     search.add_argument("--index", metavar="REGISTRY", help="Index name or URL.")
+    info = sub.add_parser(
+        "info", help="Show a registry package's source, releases, and links."
+    )
+    info.add_argument("dependency", metavar="NAME[@VERSION]")
+    info.add_argument("--index", metavar="REGISTRY", help="Index name or URL.")
     docs = sub.add_parser("docs", help="Print the documentation URL for a release.")
     docs.add_argument("dependency", metavar="NAME[@VERSION]")
     docs.add_argument("--index", metavar="REGISTRY", help="Index name or URL.")
@@ -61,6 +76,8 @@ def add_package_parsers(
     login.add_argument(
         "identifier", metavar="ACCOUNT", help="Your atproto handle or DID."
     )
+    sub.add_parser("whoami", help="Show the active atproto publisher account.")
+    sub.add_parser("logout", help="Remove the saved atproto session.")
     lock = sub.add_parser(
         "lock",
         help="Resolve qvr.toml, check every package of the build, and write qvr.lock.",
@@ -86,6 +103,24 @@ def add_package_parsers(
     build.add_argument(
         "--workspace", action="store_true", help="Build every workspace member."
     )
+    build.add_argument(
+        "--offline", action="store_true", help="Use only locally cached pins."
+    )
+    fetch = sub.add_parser(
+        "fetch", help="Cache the sources and release records in qvr.lock."
+    )
+    _package_option(fetch)
+    fetch.add_argument(
+        "--workspace", action="store_true", help="Fetch pins for every member."
+    )
+    tree = sub.add_parser("tree", help="Show the dependency graph pinned in qvr.lock.")
+    tree.add_argument(
+        "name", nargs="?", help="Start at a dependency instead of the root."
+    )
+    _package_option(tree)
+    why = sub.add_parser("why", help="Show which locked packages depend on a package.")
+    why.add_argument("name", metavar="NAME")
+    _package_option(why)
     bumping = sub.add_parser(
         "bump",
         help="Classify the package's interface change against a previous version "
@@ -150,6 +185,11 @@ def add_package_parsers(
         "--subdir",
         metavar="DIR",
         help="Package directory relative to the published repository.",
+    )
+    publishing.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Check the release and preview its destination.",
     )
     granting = sub.add_parser(
         "grant",

@@ -200,9 +200,12 @@ class PackageSources:
         The project's git cache.
     """
 
-    def __init__(self, root: Path, cache: GitCache) -> None:
+    def __init__(
+        self, root: Path, cache: GitCache, *, root_manifest: Manifest | None = None
+    ) -> None:
         self.root = root.resolve()
         self.cache = cache
+        self.root_manifest = root_manifest
 
     def root_package(self, features: tuple[str, ...] | None = None) -> Package:
         """The root package.
@@ -218,7 +221,9 @@ class PackageSources:
             If its manifest is missing or malformed.
         """
         return Package(
-            manifest=read_manifest(self.root).select_features(features),
+            manifest=(self.root_manifest or read_manifest(self.root)).select_features(
+                features
+            ),
             directory=str(self.root),
             source="path",
         )

@@ -250,3 +250,17 @@ def test_selective_updates_keep_other_versions_and_replay_the_lock(
     assert core is not None and core.version.render() == "1.2.0"
     assert workspace.build()[0] == lock
     assert 'alpha = "1.0.0"' in (root / "qvr.toml").read_text()
+
+    from quivers.cli import main
+
+    registry.published("delta", "1.0.0")
+    assert main(["add", "delta@1.0.0", "--package", str(root)]) == 0
+    edited, _modules = workspace.build()
+    assert edited.package("alpha") == alpha
+    assert edited.package("beta") == beta
+    assert edited.package("delta") is not None
+    assert main(["remove", "delta", "--package", str(root)]) == 0
+    edited, _modules = workspace.build()
+    assert edited.package("alpha") == alpha
+    assert edited.package("beta") == beta
+    assert edited.package("delta") is None

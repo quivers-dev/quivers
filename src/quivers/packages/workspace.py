@@ -14,8 +14,8 @@ build its manifest resolves to. It provides:
 * `Workspace.lock`, which resolves the manifest afresh, checks every module
   of every package, and writes ``qvr.lock`` with each module's content
   hashes;
-* `Workspace.build`, which resolves against the lockfile (offline once the
-  pinned commits are cached), refuses a lockfile the manifest has moved
+* `Workspace.build`, which resolves against the lockfile, can build
+  offline once its pins are cached, refuses a lockfile the manifest has moved
   away from, refuses any module whose hashes differ from their pins, refuses
   any data dependency whose content differs from its pin, and checks every
   module of the root package;
@@ -25,7 +25,7 @@ build its manifest resolves to. It provides:
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -70,14 +70,24 @@ from quivers.packages.lockfile import (
 )
 from quivers.packages.manifest import (
     LOCKFILE_NAME,
+    MANIFEST_NAME,
     DataSpec,
+    Manifest,
     ManifestError,
     find_package_root,
+    parse_manifest,
 )
 from quivers.packages.atindex import Publisher
 from quivers.packages.atnames import split_package_uri
 from quivers.packages.index import PackageIndex
-from quivers.packages.resolve import Edge, Resolution, ResolutionError, Resolver
+from quivers.packages.resolve import (
+    Edge,
+    Resolution,
+    ResolutionError,
+    Resolver,
+    UnlistedVersion,
+)
+from quivers.packages.release_cache import load_cached_versions, store_cached_versions
 from quivers.packages.versions import Version
 from quivers.dsl.modules.loader import STANDARD_LIBRARY_ROOT
 from quivers.packages.sources import (
@@ -923,7 +933,85 @@ class Workspace:
         with atomic_output(self.root / LOCKFILE_NAME, source_mode=0o644) as file:
             file.write_text(render_lockfile(lockfile), encoding="utf-8")
 
-    def update(self, name: str) -> Lockfile:
+    def edit_dependencies(
+        self, edit: Callable[[str], str], *, relock: bool = True, adding: bool = False
+    ) -> Lockfile | None:
+        """Apply a dependency edit and prepare both files before replacing either."""
+        with exclusive_file_lock(self._lock_guard()):
+            path = self.root / MANIFEST_NAME
+            original = path.read_bytes()
+            text = edit(original.decode("utf-8"))
+            manifest = parse_manifest(text, where=str(path))
+            locked = read_lockfile(self.root) if relock else None
+            updated = (
+                self._lockfile(self._resolve_edit(manifest, locked, adding=adding))
+                if relock
+                else None
+            )
+            with atomic_output(path) as output:
+                output.write_bytes(text.encode("utf-8"))
+            try:
+                if updated is not None:
+                    self._write_lock(updated)
+            except OSError:
+                with atomic_output(path) as output:
+                    output.write_bytes(original)
+                raise
+            return updated
+
+    def _resolve_edit(
+        self, manifest: Manifest, locked: Lockfile | None, *, adding: bool
+    ) -> Resolution:
+        sources = PackageSources(self.root, self.cache, root_manifest=manifest)
+
+        refreshed: set[str] = set()
+
+        def resolve(keep: frozenset[str] | None) -> Resolution:
+            while True:
+                resolver = Resolver(
+                    sources,
+                    locked=locked,
+                    preserve=True,
+                    fresh_indexes=frozenset(refreshed),
+                    keep=keep,
+                    standard_library_root=self.standard_library_root,
+                )
+                try:
+                    return resolver.resolve()
+                except UnlistedVersion as error:
+                    if (
+                        not adding
+                        or locked is None
+                        or error.index_url in refreshed
+                        or not any(
+                            index.url == error.index_url for index in locked.indexes
+                        )
+                    ):
+                        raise
+                    refreshed.add(error.index_url)
+
+        try:
+            resolution = resolve(None)
+        except ResolutionError:
+            if locked is None:
+                raise
+            # First solve the edited graph, then retain as many of its compatible pins as possible.
+            retained: frozenset[str] = frozenset()
+            resolution = resolve(retained)
+            for package in locked.packages:
+                if package.source not in ("index", "atproto"):
+                    continue
+                trial = retained | {package.name}
+                try:
+                    resolution = resolve(trial)
+                except ResolutionError:
+                    continue
+                retained = trial
+        if locked is not None:
+            self._check_retained_sources(locked, resolution)
+        return resolution
+
+    def update(self, name: str, *, dry_run: bool = False) -> Lockfile:
         """Update one locked dependency, holding compatible selections for other packages.
 
         Parameters
@@ -937,9 +1025,9 @@ class Workspace:
             The updated lockfile, also written beside the manifest.
         """
         with exclusive_file_lock(self._lock_guard()):
-            return self._update(name)
+            return self._update(name, dry_run=dry_run)
 
-    def _update(self, name: str) -> Lockfile:
+    def _update(self, name: str, *, dry_run: bool) -> Lockfile:
         locked = read_lockfile(self.root)
         if locked is None:
             raise ResolutionError("Run qvr lock before qvr update.")
@@ -1002,10 +1090,20 @@ class Workspace:
             raise ResolutionError(
                 f"no compatible update for {name} {target.version.render()}"
             )
+        self._check_retained_sources(locked, resolution, replacing=name)
+        updated = self._lockfile(resolution).with_(selective=True)
+        if not dry_run:
+            self._write_lock(updated)
+        return updated
+
+    @staticmethod
+    def _check_retained_sources(
+        locked: Lockfile, resolution: Resolution, *, replacing: str = ""
+    ) -> None:
         for package in resolution.packages:
             old = locked.package(package.name)
             if (
-                package.name != name
+                package.name != replacing
                 and old is not None
                 and (package.source, package.location, package.version)
                 == (old.source, old.location, old.version)
@@ -1015,9 +1113,6 @@ class Workspace:
                     f"the published source of {package.name} {package.version.render()} "
                     "changed under its lockfile pin"
                 )
-        updated = self._lockfile(resolution).with_(selective=True)
-        self._write_lock(updated)
-        return updated
 
     def _updating(
         self,
@@ -1079,8 +1174,39 @@ class Workspace:
             selective=resolution.selective,
         )
 
-    def build(self) -> tuple[Lockfile, tuple[BuiltModule, ...]]:
+    def require_lock(self) -> Lockfile:
+        """Read the current lockfile or diagnose a missing file."""
+        locked = read_lockfile(self.root)
+        if locked is None:
+            raise PackageError(
+                "package-lock-stale",
+                f"{self.root / LOCKFILE_NAME} does not exist. To build, run `qvr lock` first.",
+            )
+        return locked
+
+    def fetch(self) -> Lockfile:
+        """Cache the source commits and release records needed to replay a lock."""
+        locked = self.require_lock()
+        resolver = Resolver(
+            self.sources,
+            locked=locked,
+            strict_pins=True,
+            standard_library_root=self.standard_library_root,
+        )
+        resolution = resolver.resolve()
+        self._check_against(locked, resolution)
+        store_cached_versions(self.cache.directory, locked, resolver.versions_read)
+        return locked
+
+    def build(
+        self, *, offline: bool = False
+    ) -> tuple[Lockfile, tuple[BuiltModule, ...]]:
         """Build the root package against its lockfile.
+
+        Parameters
+        ----------
+        offline : bool
+            Replay the lock using only locally cached inputs.
 
         Returns
         -------
@@ -1100,13 +1226,19 @@ class Workspace:
         CompileError
             If a module does not compile.
         """
-        locked = read_lockfile(self.root)
-        if locked is None:
-            raise PackageError(
-                "package-lock-stale",
-                f"{self.root / LOCKFILE_NAME} does not exist; run `qvr lock` first",
+        locked = self.require_lock()
+        if offline:
+            cache = GitCache(self.cache.directory, offline=True)
+            resolver = Resolver(
+                PackageSources(self.root, cache),
+                locked=locked,
+                strict_pins=True,
+                cached_versions=load_cached_versions(cache.directory, locked),
+                standard_library_root=self.standard_library_root,
             )
-        resolution = self.resolve(locked=locked)
+            resolution = resolver.resolve()
+        else:
+            resolution = self.resolve(locked=locked)
         self._check_against(locked, resolution)
         for package in resolution.packages:
             pinned = locked.package(package.name)

@@ -1018,6 +1018,8 @@ def test_default_registry_can_find_update_and_yank_a_published_version(
     git(source, "remote", "add", "origin", url)
     monkeypatch.chdir(source)
     docs = "https://docs.example.org/worlds/1.1.0/"
+    assert main(["publish", "--docs", docs, "--dry-run"]) == 0
+    assert (ALICE, COLLECTION, "worlds:1.1.0") not in network.records
     assert main(["publish", "--docs", docs]) == 0
 
     monkeypatch.chdir(root)
@@ -1026,6 +1028,10 @@ def test_default_registry_can_find_update_and_yank_a_published_version(
     assert "worlds 1.1.0" in capsys.readouterr().out
     assert main(["docs", "worlds@1.1.0"]) == 0
     assert capsys.readouterr().out.strip() == docs
+    before_update = (root / "qvr.lock").read_text()
+    assert main(["update", "worlds", "--dry-run"]) == 0
+    assert "update worlds 1.0.0 -> 1.1.0" in capsys.readouterr().out
+    assert (root / "qvr.lock").read_text() == before_update
     assert main(["update", "worlds"]) == 0
     lock = (root / "qvr.lock").read_text()
     assert 'version = "1.1.0"' in lock
@@ -1043,12 +1049,18 @@ def test_default_registry_can_find_update_and_yank_a_published_version(
     assert "worlds 1.0.0" in capsys.readouterr().out
     assert main(["docs", "worlds@1.1.0"]) == 0
     assert capsys.readouterr().out.strip() == docs
+    assert main(["info", "worlds@1.1.0"]) == 0
+    info = capsys.readouterr().out
+    assert "yanked     1.1.0" in info
+    assert "grant      active" in info
+    assert f"publisher  @{ALICE}/worlds" in info
+    assert f"docs       {docs}" in info
     assert main(["yank", "worlds@1.1.0", "--undo"]) == 0
     assert Publisher.open(ALICE).available("worlds")[-1] == Version.parse("1.1.0")
 
 
 def test_login_saves_tokens_without_the_app_password(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from quivers.packages.atindex import save_publisher_login
 
@@ -1073,6 +1085,14 @@ def test_login_saves_tokens_without_the_app_password(
     assert "synthetic-app-password" not in target.read_text()
     assert target.stat().st_mode & 0o777 == 0o600
     assert atindex.connect_owned_repository().did == ALICE
+    assert main(["whoami"]) == 0
+    who = capsys.readouterr().out
+    assert f"alice.test {ALICE}" in who and "saved session" in who
+    assert "refresh" not in who
+    assert main(["logout"]) == 0
+    assert not target.exists()
+    assert main(["whoami"]) == 1
+    assert "no publisher is signed in" in capsys.readouterr().err
 
 
 def test_a_fresh_lock_replaces_a_yanked_minimum_but_the_old_lock_builds(
@@ -1095,3 +1115,36 @@ def test_a_fresh_lock_replaces_a_yanked_minimum_but_the_old_lock_builds(
     publisher = Publisher(network.repository(ALICE))
     publisher.yank("worlds", Version.parse("1.0.0"), yanked=False)
     assert workspace.build()[0] == replacement
+
+
+def test_offline_build_replays_publisher_records_and_checks_manifest(
+    network: FakeNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from quivers.packages.git import GitCache
+
+    _publish_worlds(network, tmp_path)
+    _publish_worlds(network, tmp_path, "1.1.0", WORLDS_WIDER)
+    root = _app(tmp_path, BY_HANDLE)
+    monkeypatch.chdir(root)
+    assert main(["lock"]) == 0
+    assert main(["update", "worlds"]) == 0
+    path = root / "qvr.lock"
+    locked = path.read_bytes()
+    assert main(["build", "--offline"]) == 1
+    assert "worlds:1.0.0 is missing from the release cache" in capsys.readouterr().err
+    assert main(["fetch"]) == 0
+
+    def no_network(*args: object) -> None:
+        pytest.fail("an offline build attempted a network operation")
+
+    monkeypatch.setattr(atindex, "connect_repository", no_network)
+    monkeypatch.setattr(GitCache, "fetch", no_network)
+    assert main(["build", "--offline"]) == 0
+    assert path.read_bytes() == locked
+    manifest = root / "qvr.toml"
+    manifest.write_text(manifest.read_text().replace("alice.test", "bob.test"))
+    assert main(["build", "--offline"]) == 1
+    assert "has no DID pin for bob.test" in capsys.readouterr().err
