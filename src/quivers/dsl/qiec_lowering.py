@@ -2295,6 +2295,7 @@ class _Elaborator(
     def __init__(self, source: QvrQiecSource) -> None:
         self.source = source
         self.statements = source.syntax.statements
+        self._enumerated_roots: dict[str, str | None] = {}
         # the generated members to declare: the ones the syntax names and
         # the ones asked for from outside it
         self.demanded_members = written_names(source.syntax) | frozenset(source.members)

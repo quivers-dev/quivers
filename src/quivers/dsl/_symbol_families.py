@@ -119,9 +119,12 @@ def enumerated_object(elaborator: _Elaborator, name: str) -> str | None:
         The name of the enumerated object, or None when the name is not
         an object of the module or names one that is not enumerated.
     """
-    return enumerated_root(
-        elaborator.source.syntax.statements, name, include_abstract=True
-    )
+    roots = elaborator._enumerated_roots
+    if name not in roots:
+        roots[name] = enumerated_root(
+            elaborator.statements, name, include_abstract=True
+        )
+    return roots[name]
 
 
 def symbol_family(elaborator: _Elaborator, name: str) -> FamilyDecl | None:
