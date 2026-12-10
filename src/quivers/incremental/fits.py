@@ -612,6 +612,20 @@ class FitCache:
         return result
 
     def _retain_fit(self, payload: bytes, entry: str) -> str:
+        """Store a fit's result once, under the digest of its bytes.
+
+        Parameters
+        ----------
+        payload : bytes
+            The encoded fit result.
+        entry : str
+            The fitted entry, for the stored record's label.
+
+        Returns
+        -------
+        str
+            The digest the result is stored under.
+        """
         identity = content_digest(payload)
         if self.store.get("fit-result", identity) is None:
             self.store.put(

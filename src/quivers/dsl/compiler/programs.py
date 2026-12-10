@@ -9000,6 +9000,18 @@ class _ProgramsMixin:
                 binder_var = node.binders[0].var
 
                 def _eval_pattern(env: dict) -> LetValue:
+                    """Evaluate each case at its label and lay the values out.
+
+                    Parameters
+                    ----------
+                    env : dict
+                        The environment the factor is evaluated in.
+
+                    Returns
+                    -------
+                    LetValue
+                        The tensor, or the nested lists, over the binder.
+                    """
                     pieces = [
                         fn({**env, binder_var: torch.tensor(i)})
                         for i, fn in enumerate(case_fns)
@@ -9025,6 +9037,18 @@ class _ProgramsMixin:
             local_sizes = tuple(sizes)
 
             def _eval_uniform(env: dict) -> LetValue:
+                """Evaluate the body at each tuple of indices.
+
+                Parameters
+                ----------
+                env : dict
+                    The environment the factor is evaluated in.
+
+                Returns
+                -------
+                LetValue
+                    The tensor, or the nested lists, over the binders' axes.
+                """
                 # evaluate the body at each index tuple in lexicographic
                 # order, then lay the values out over the binders' axes
                 flat: list[LetValue] = []

@@ -1069,6 +1069,18 @@ def has_structural_lets(
     heads = parameters | _step_names(steps)
 
     def needs(body: tuple[ProgramStep, ...]) -> bool:
+        """Whether a body, or a block it scopes, holds such a step.
+
+        Parameters
+        ----------
+        body : tuple[ProgramStep, ...]
+            The steps.
+
+        Returns
+        -------
+        bool
+            Whether any step needs its checked form.
+        """
         return any(
             (isinstance(step, MarginalizeStep) and needs(step.scope))
             or (
@@ -1299,6 +1311,22 @@ class CallLowering:
         bound: dict[str, str] = {}
 
         def bind(name: str, line: int, col: int) -> str:
+            """The name a draw argument reads once its field is bound.
+
+            Parameters
+            ----------
+            name : str
+                The argument's name, a path of fields or not.
+            line : int
+                The argument's line.
+            col : int
+                Its column.
+
+            Returns
+            -------
+            str
+                The name itself, or the let binding the field it reads.
+            """
             if "." not in name or name.partition(".")[0] not in self.heads:
                 return name
             if name not in bound:
@@ -1315,6 +1343,18 @@ class CallLowering:
             return bound[name]
 
         def rewrite(argument: DrawArg) -> DrawArg:
+            """An argument reading each field through its let.
+
+            Parameters
+            ----------
+            argument : DrawArg
+                The argument, with any nested arguments.
+
+            Returns
+            -------
+            DrawArg
+                The argument with every field path replaced by its let.
+            """
             if isinstance(argument, DrawArgNamed):
                 return argument.with_(value=rewrite(argument.value))
             if isinstance(argument, DrawArgName):
