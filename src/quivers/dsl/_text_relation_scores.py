@@ -11,8 +11,8 @@ handler around one request.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field as dataclass_field
 from graphlib import CycleError, TopologicalSorter
 from typing import TYPE_CHECKING, Literal
 
@@ -25,6 +25,9 @@ from quivers.dsl._relation_specs import (
     TEXT_RELATION_QUERIES,
     TextRelation,
     _operands,
+    _register_weight_origin,
+    _scoped_field,
+    _weight_namespace,
     relation_declarations,
     text_relations,
 )
@@ -154,6 +157,12 @@ class _AbstractRelation:
     declaration: _RelationDeclaration
     layout: _RelationInterface[str]
     weights: RecordType
+    weight_origins: Mapping[str, tuple[str, ...]] = dataclass_field(
+        default_factory=dict
+    )
+
+    def weight_origin(self, label: str) -> tuple[str, ...]:
+        return self.weight_origins.get(label, (label,))
 
 
 def _uses_abstract_alphabet(
@@ -249,6 +258,30 @@ def _abstract_recipe(
     operands: tuple[_AbstractRelation, ...],
 ) -> _AbstractRelation:
     left = operands[0]
+    if (
+        isinstance(declaration, QiecRelationTransformDecl)
+        and declaration.operation == "instantiate"
+    ):
+        scope = (_weight_namespace(declaration),)
+        fields = {
+            _scoped_field(field.label, scope): field
+            for field in left.weights.row.fields
+        }
+        return _AbstractRelation(
+            declaration,
+            left.layout,
+            RecordType(
+                row=TypeRow(
+                    fields=tuple(
+                        field.with_(label=label) for label, field in fields.items()
+                    )
+                )
+            ),
+            {
+                label: (*scope, *left.weight_origin(field.label))
+                for label, field in fields.items()
+            },
+        )
     if isinstance(declaration, QiecRelationComposeDecl):
         layout = _binary_layout(left.layout, operands[1].layout, "compose", None, False)
     elif declaration.operation in {"union", "concatenate", "intersect", "join"}:
@@ -264,15 +297,22 @@ def _abstract_recipe(
             left.layout, declaration.operation, declaration.positions, declaration.word
         )
     fields: dict[str, RowField] = {}
+    origins: dict[str, tuple[str, ...]] = {}
     for operand in operands:
         for field in operand.weights.row.fields:
             previous = fields.setdefault(field.label, field)
+            _register_weight_origin(
+                origins, field.label, operand.weight_origin(field.label)
+            )
             if previous.type != field.type:
                 raise TypeError(
                     f"relation weight {field.label!r} has conflicting types"
                 )
     return _AbstractRelation(
-        declaration, layout, RecordType(row=TypeRow(fields=tuple(fields.values())))
+        declaration,
+        layout,
+        RecordType(row=TypeRow(fields=tuple(fields.values()))),
+        origins,
     )
 
 
@@ -308,6 +348,11 @@ def _abstract_relations(elaborator: _Elaborator) -> dict[str, _AbstractRelation]
     if not declarations:
         return {}
     concrete = _relations(elaborator)
+    origins = {
+        label: origin
+        for relation in concrete.values()
+        for label, origin in relation.weight_origins.items()
+    }
     dependencies = {
         name: (
             () if isinstance(decl, RelationSpec | QiecRelationDecl) else _operands(decl)
@@ -343,32 +388,20 @@ def _abstract_relations(elaborator: _Elaborator) -> dict[str, _AbstractRelation]
                     layout.algebra,
                 ),
                 _concrete_weights(elaborator, relation),
+                relation.weight_origins,
             )
             continue
         declaration = declarations[name]
-        if isinstance(declaration, RelationSpec):
-            weights = elaborator._lower_type(declaration.weights, ())
-            assert isinstance(weights, RecordType)
-            facts[name] = _AbstractRelation(
-                declaration,
-                _RelationInterface(
-                    tuple(
-                        enumerated_object(elaborator, tape.alphabet) or tape.alphabet
-                        for tape in declaration.tapes
-                    ),
-                    sum(tape.direction == "input" for tape in declaration.tapes),
-                    MARKOV if declaration.algebra == "markov" else LOG_PROB,
-                ),
-                weights,
-            )
-            continue
         try:
-            if isinstance(declaration, QiecRelationDecl):
-                layout, weights = check_abstract_primitive(elaborator, declaration)
-                facts[name] = _AbstractRelation(declaration, layout, weights)
-            else:
-                facts[name] = _abstract_recipe(
-                    declaration, tuple(facts[operand] for operand in dependencies[name])
+            facts[name] = _declared_abstract_relation(
+                elaborator,
+                declaration,
+                tuple(facts[operand] for operand in dependencies[name]),
+            )
+            fact = facts[name]
+            for field in fact.weights.row.fields:
+                _register_weight_origin(
+                    origins, field.label, fact.weight_origin(field.label)
                 )
         except RelationExpansionError as error:
             raise QiecDiagnosticError(
@@ -383,6 +416,32 @@ def _abstract_relations(elaborator: _Elaborator) -> dict[str, _AbstractRelation]
     cached = {name: facts[name] for name in declarations}
     elaborator._abstract_text_relations = cached  # type: ignore[attr-defined]
     return cached
+
+
+def _declared_abstract_relation(
+    elaborator: _Elaborator,
+    declaration: _RelationDeclaration,
+    operands: tuple[_AbstractRelation, ...],
+) -> _AbstractRelation:
+    if isinstance(declaration, RelationSpec):
+        weights = elaborator._lower_type(declaration.weights, ())
+        assert isinstance(weights, RecordType)
+        return _AbstractRelation(
+            declaration,
+            _RelationInterface(
+                tuple(
+                    enumerated_object(elaborator, tape.alphabet) or tape.alphabet
+                    for tape in declaration.tapes
+                ),
+                sum(tape.direction == "input" for tape in declaration.tapes),
+                MARKOV if declaration.algebra == "markov" else LOG_PROB,
+            ),
+            weights,
+        )
+    if isinstance(declaration, QiecRelationDecl):
+        layout, weights = check_abstract_primitive(elaborator, declaration)
+        return _AbstractRelation(declaration, layout, weights)
+    return _abstract_recipe(declaration, operands)
 
 
 def _signature_records(

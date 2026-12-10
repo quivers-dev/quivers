@@ -276,3 +276,62 @@ def test_symbolic_schema_refuses_unproved_indices_and_labels(
     )
     with pytest.raises(QiecDiagnosticError, match=diagnostic):
         check_module_language(generic)
+
+
+def test_abstract_relation_instances_keep_independent_scoped_weights() -> None:
+    source = """\
+import sigs
+import StudyData
+
+export relation paired = join(instantiate(StudyData.spelling, "first"), instantiate(StudyData.spelling, "second"), 0, 0, keep_shared=true)
+
+export define total(first : Real, second : Real) : Real !{} =
+    let lim = {states = 100, work = 1000, closure = 100}
+    paired.weight(paired.tape0_split("a"), paired.any1, paired.any2, {first_entry = first, second_entry = second}, lim)
+"""
+    signature = _SIGNATURE.replace("signature Study\n", "export signature Study\n")
+    modules = {
+        "sigs": signature
+        + "        weights : {entry : Real}\n\nhole StudyData : Study\n",
+        "reader": """\
+export object Sigma : {a}
+export object Gamma : {a, b}
+export relation spelling [algebra=markov, states=2]
+    input Gamma
+    output Sigma
+    initial 0 [weight=1.0]
+    arc 0 -> 1 [labels=(a, a), weight=entry]
+    final 1 [weight=1.0]
+""",
+    }
+    abstract = interpret_source(source, loader=MappingLoader(modules))
+    assert check_module_language(abstract) is not None
+
+    wrong = source.replace("second_entry = second", "entry = second")
+    abstract = interpret_source(wrong, loader=MappingLoader(modules))
+    with pytest.raises(QiecDiagnosticError, match="second_entry"):
+        check_module_language(abstract)
+
+    wrong_scope = source.replace('"first"', '"two words"')
+    abstract = interpret_source(wrong_scope, loader=MappingLoader(modules))
+    with pytest.raises(QiecDiagnosticError, match="requires a single identifier"):
+        check_module_language(abstract)
+
+    collision = (
+        source
+        + """
+relation one = instantiate(StudyData.spelling, "outer_inner")
+relation two = instantiate(instantiate(StudyData.spelling, "inner"), "outer")
+"""
+    )
+    abstract = interpret_source(collision, loader=MappingLoader(modules))
+    with pytest.raises(
+        QiecDiagnosticError, match="namespace collision for 'outer_inner_entry'"
+    ):
+        check_module_language(abstract)
+
+    linked = loads(source + "\nlink StudyData = reader\n", modules=modules)
+    assert linked.qiec is not None
+    result = invoke_entry(linked.qiec, "total", (0.25, 0.5)).value
+    assert isinstance(result, int | float | torch.Tensor)
+    assert float(result) == pytest.approx(0.125)

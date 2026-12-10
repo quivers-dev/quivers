@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 from functools import cache
 from graphlib import CycleError, TopologicalSorter
 import re
@@ -306,9 +306,29 @@ def _scoped_operands(
     )
 
 
+def _weight_namespace(declaration: QiecRelationTransformDecl) -> str:
+    """Read the single-identifier scope an instantiation declares."""
+    namespace = declaration.namespace
+    if namespace is None or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", namespace):
+        raise ValueError(f"weight namespace {namespace!r} requires a single identifier")
+    return namespace
+
+
 def _scoped_field(name: str, scope: tuple[str, ...]) -> str:
     """The name of a live weight field and its entries under a scope."""
     return "_".join((*scope, name))
+
+
+def _register_weight_origin(
+    origins: dict[str, tuple[str, ...]], label: str, origin: tuple[str, ...]
+) -> None:
+    """Require every flattened field label to denote one original weight."""
+    previous = origins.setdefault(label, origin)
+    if previous != origin:
+        raise ValueError(
+            f"weight namespace collision for {label!r}: "
+            f"{'.'.join(origin)!r} and {'.'.join(previous)!r}"
+        )
 
 
 def _scoped_slot(slot: WeightSlot, scope: tuple[str, ...]) -> WeightSlot:
@@ -442,14 +462,14 @@ def authored_relation_specs(
                 )
             declarations[declaration.name] = declaration
 
-        if isinstance(declaration, QiecRelationTransformDecl):
-            if declaration.operation == "instantiate" and not re.fullmatch(
-                r"[A-Za-z_][A-Za-z0-9_]*", declaration.namespace or ""
-            ):
-                raise diagnostic(
-                    declaration,
-                    f"weight namespace {declaration.namespace!r} requires a single identifier",
-                )
+        if (
+            isinstance(declaration, QiecRelationTransformDecl)
+            and declaration.operation == "instantiate"
+        ):
+            try:
+                _weight_namespace(declaration)
+            except ValueError as error:
+                raise diagnostic(declaration, str(error)) from error
 
         if isinstance(declaration, QiecRelationDecl):
             try:
@@ -511,13 +531,7 @@ def authored_relation_specs(
         expanded = expansions[name]
         for field in expanded.fields:
             label = _scoped_field(field, scope)
-            origin = (*scope, field)
-            previous = origins.setdefault(label, origin)
-            if previous != origin:
-                raise ValueError(
-                    f"weight namespace collision for {label!r}: "
-                    f"{'.'.join(origin)!r} and {'.'.join(previous)!r}"
-                )
+            _register_weight_origin(origins, label, (*scope, field))
 
         slots = tuple(
             _scoped_slot(expanded.slots[name], scope) for name in leaf.weight_names
@@ -578,6 +592,8 @@ class TextRelation:
         the relation reaches.
     slots : dict
         Each weight slot by name, over the same primitives.
+    weight_origins : dict
+        The original namespace path and field name for each live field.
     """
 
     declaration: _Declaration
@@ -585,6 +601,9 @@ class TextRelation:
     alphabets: tuple[tuple[str, ...], ...]
     fields: Mapping[str, WeightField]
     slots: Mapping[str, WeightSlot]
+    weight_origins: Mapping[str, tuple[str, ...]] = dataclass_field(
+        default_factory=dict
+    )
 
     @property
     def flat(self) -> bool:
@@ -661,16 +680,19 @@ def text_relations(
         if all(alphabet is not None for alphabet in alphabets):
             fields: dict[str, WeightField] = {}
             slots: dict[str, WeightSlot] = {}
+            origins: dict[str, tuple[str, ...]] = {}
             for primitive, scope in _reached(name, reachable):
                 expanded = expansions[primitive]
                 if not scope:
                     fields.update(expanded.fields)
+                    origins.update((field, (field,)) for field in expanded.fields)
                     slots.update(expanded.slots)
                     continue
 
                 for field in expanded.fields.values():
                     label = _scoped_field(field.name, scope)
                     fields[label] = field.with_(name=label)
+                    origins[label] = (*scope, field.name)
 
                 for slot in expanded.slots.values():
                     scoped = _scoped_slot(slot, scope)
@@ -682,6 +704,7 @@ def text_relations(
                 alphabets=cast(tuple[tuple[str, ...], ...], alphabets),
                 fields=fields,
                 slots=slots,
+                weight_origins=origins,
             )
     return result
 
