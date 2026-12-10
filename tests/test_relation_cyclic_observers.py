@@ -21,13 +21,16 @@ from tests.test_relation_composition import _INPUT
 
 def _loops(first=0.25, second=0.25):
     topology = RelationTopology(
-        (_INPUT,),
-        1,
-        1,
-        (Arc(0, 0, (None,), 0), Arc(0, 0, (None,), 1)),
-        (Boundary(0, 2),),
-        (Boundary(0, 2),),
-        ("loop1", "loop2", "unit"),
+        tapes=(_INPUT,),
+        input_tapes=1,
+        n_states=1,
+        arcs=(
+            Arc(source=0, target=0, labels=(None,), weight=0),
+            Arc(source=0, target=0, labels=(None,), weight=1),
+        ),
+        initial=(Boundary(state=0, weight=2),),
+        final=(Boundary(state=0, weight=2),),
+        weight_names=("loop1", "loop2", "unit"),
     )
     values = torch.nn.Parameter(torch.tensor([first, second, 1], dtype=torch.float64))
     return RationalRelation(topology, values, algebra=MARKOV), values
@@ -60,13 +63,16 @@ def test_parallel_cycles_produce_exact_counts_entropy_and_cost_derivatives():
 @pytest.mark.parametrize("algebra", [MARKOV, LOG_PROB])
 def test_two_node_asymmetric_scc_uses_closed_exit_prefix_and_suffix(algebra):
     topology = RelationTopology(
-        (_INPUT,),
-        0,
-        2,
-        (Arc(0, 1, (None,), 0), Arc(1, 0, (None,), 1)),
-        (Boundary(0, 2),),
-        (Boundary(1, 2),),
-        ("go", "back", "unit"),
+        tapes=(_INPUT,),
+        input_tapes=0,
+        n_states=2,
+        arcs=(
+            Arc(source=0, target=1, labels=(None,), weight=0),
+            Arc(source=1, target=0, labels=(None,), weight=1),
+        ),
+        initial=(Boundary(state=0, weight=2),),
+        final=(Boundary(state=1, weight=2),),
+        weight_names=("go", "back", "unit"),
     )
     weights = torch.tensor([0.25, 0.5, 1], dtype=torch.float64)
     if algebra is LOG_PROB:
@@ -125,13 +131,16 @@ def test_divergent_posterior_and_structural_zero_weights():
 
 def test_tied_loop_weights_accumulate_original_occurrence_gradients():
     topology = RelationTopology(
-        (_INPUT,),
-        0,
-        1,
-        (Arc(0, 0, (None,), 0), Arc(0, 0, (None,), 0)),
-        (Boundary(0, 1),),
-        (Boundary(0, 1),),
-        ("shared", "unit"),
+        tapes=(_INPUT,),
+        input_tapes=0,
+        n_states=1,
+        arcs=(
+            Arc(source=0, target=0, labels=(None,), weight=0),
+            Arc(source=0, target=0, labels=(None,), weight=0),
+        ),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=0, weight=1),),
+        weight_names=("shared", "unit"),
     )
     weights = torch.nn.Parameter(torch.tensor([0.125, 1.0], dtype=torch.float64))
     relation = RationalRelation(topology, weights, algebra=MARKOV)

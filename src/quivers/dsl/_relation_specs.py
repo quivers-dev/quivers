@@ -195,13 +195,17 @@ def _specification(
         input_tapes=count,
         n_states=expanded.n_states,
         arcs=tuple(
-            Arc(source, target, labels, positions[slot])
+            Arc(source=source, target=target, labels=labels, weight=positions[slot])
             for source, target, labels, slot in expanded.arcs
         ),
         initial=tuple(
-            Boundary(state, positions[slot]) for state, slot in expanded.initial
+            Boundary(state=state, weight=positions[slot])
+            for state, slot in expanded.initial
         ),
-        final=tuple(Boundary(state, positions[slot]) for state, slot in expanded.final),
+        final=tuple(
+            Boundary(state=state, weight=positions[slot])
+            for state, slot in expanded.final
+        ),
         weight_names=slots,
     )
     algebra = MARKOV if declaration.algebra == "markov" else LOG_PROB

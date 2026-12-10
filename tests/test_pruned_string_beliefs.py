@@ -29,19 +29,19 @@ _SCOPES = ((0, 1), (1, 2), (0, 2))
 def _relation(words, values, arity):
     labels = tuple(word[0] if word else None for word in words)
     arcs = tuple(
-        Arc(0, 1, entry, slot)
+        Arc(source=0, target=1, labels=entry, weight=slot)
         for slot, entry in enumerate(product(labels, repeat=arity))
     )
     source = nn.Parameter(torch.tensor([*values, 1.0], dtype=torch.float64))
     return RationalRelation(
         RelationTopology(
-            (_INPUT,) * arity,
-            arity - 1,
-            2,
-            arcs,
-            (Boundary(0, len(arcs)),),
-            (Boundary(1, len(arcs)),),
-            tuple(f"weight_{slot}" for slot in range(len(arcs) + 1)),
+            tapes=(_INPUT,) * arity,
+            input_tapes=arity - 1,
+            n_states=2,
+            arcs=arcs,
+            initial=(Boundary(state=0, weight=len(arcs)),),
+            final=(Boundary(state=1, weight=len(arcs)),),
+            weight_names=tuple(f"weight_{slot}" for slot in range(len(arcs) + 1)),
         ),
         source,
         algebra=MARKOV,

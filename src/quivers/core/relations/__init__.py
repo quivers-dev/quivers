@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import replace
 from functools import cached_property
 from itertools import product
 from typing import cast
@@ -362,8 +361,8 @@ class RationalRelation(Morphism):
     ) -> FixedStringQuery:
         topology = self.topology
         labels = (EPSILON,) * len(topology.tapes)
-        erased = replace(
-            topology, arcs=tuple(replace(arc, labels=labels) for arc in topology.arcs)
+        erased = topology.with_(
+            arcs=tuple(arc.with_(labels=labels) for arc in topology.arcs)
         )
         relation = RationalRelation(erased, self.module(), algebra=self.algebra)
         return relation.query(

@@ -31,16 +31,16 @@ _SCORES = tuple(ParameterId.derive("solver-config", f"score-{i}") for i in range
 
 def _relation(alphabet, occurrences, *, algebra=LOG_PROB):
     topology = RelationTopology(
-        (alphabet,),
-        0,
-        2,
-        tuple(
-            Arc(0, 1, (symbol,), slot)
+        tapes=(alphabet,),
+        input_tapes=0,
+        n_states=2,
+        arcs=tuple(
+            Arc(source=0, target=1, labels=(symbol,), weight=slot)
             for slot, (symbol, _) in enumerate(occurrences, 1)
         ),
-        (Boundary(0, 0),),
-        (Boundary(1, 0),),
-        ("boundary", *(f"arc-{i}" for i in range(len(occurrences)))),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=1, weight=0),),
+        weight_names=("boundary", *(f"arc-{i}" for i in range(len(occurrences)))),
     )
     return RationalRelationSpec.of(
         topology, algebra, (_UNIT, *(parameter for _, parameter in occurrences))

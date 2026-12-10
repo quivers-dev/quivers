@@ -57,18 +57,28 @@ def _table(scores: torch.Tensor) -> RationalRelation:
         middle = slot + 1
         arcs.extend(
             (
-                Arc(0, middle, tuple(word[0] for word in words), 0),
-                Arc(middle, 1, tuple(word[1] for word in words), slot),
+                Arc(
+                    source=0,
+                    target=middle,
+                    labels=tuple(word[0] for word in words),
+                    weight=0,
+                ),
+                Arc(
+                    source=middle,
+                    target=1,
+                    labels=tuple(word[1] for word in words),
+                    weight=slot,
+                ),
             )
         )
     topology = RelationTopology(
-        (_TAPE,) * arity,
-        0,
-        len(entries) + 2,
-        tuple(arcs),
-        (Boundary(0, 0),),
-        (Boundary(1, 0),),
-        ("unit", *(f"entry-{i}" for i in range(len(entries)))),
+        tapes=(_TAPE,) * arity,
+        input_tapes=0,
+        n_states=len(entries) + 2,
+        arcs=tuple(arcs),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=1, weight=0),),
+        weight_names=("unit", *(f"entry-{i}" for i in range(len(entries)))),
     )
     return RationalRelation(
         topology, torch.cat((scores.new_zeros(1), scores.flatten())), algebra=LOG_PROB
@@ -77,10 +87,18 @@ def _table(scores: torch.Tensor) -> RationalRelation:
 
 def _base() -> RationalRelation:
     arcs = tuple(
-        Arc(state, state + 1, (label,), 0) for state in range(2) for label in range(2)
+        Arc(source=state, target=state + 1, labels=(label,), weight=0)
+        for state in range(2)
+        for label in range(2)
     )
     topology = RelationTopology(
-        (_TAPE,), 0, 3, arcs, (Boundary(0, 0),), (Boundary(2, 0),), ("unit",)
+        tapes=(_TAPE,),
+        input_tapes=0,
+        n_states=3,
+        arcs=arcs,
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=2, weight=0),),
+        weight_names=("unit",),
     )
     return RationalRelation(
         topology, torch.zeros(1, dtype=torch.float64), algebra=LOG_PROB

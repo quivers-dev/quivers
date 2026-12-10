@@ -1,6 +1,5 @@
 """Exact bounded output ranking and alignment-sum differentiation."""
 
-from dataclasses import replace
 from fractions import Fraction
 from math import log
 
@@ -34,17 +33,17 @@ class _CountingWeights(nn.Module):
 
 def _relation(solo=0.5, twice=0.375):
     topology = RelationTopology(
-        (_INPUT, _INPUT),
-        1,
-        3,
-        (
-            Arc(0, 1, (0, 0), 0),
-            Arc(0, 2, (0, 1), 1),
-            Arc(0, 2, (0, 1), 1),
+        tapes=(_INPUT, _INPUT),
+        input_tapes=1,
+        n_states=3,
+        arcs=(
+            Arc(source=0, target=1, labels=(0, 0), weight=0),
+            Arc(source=0, target=2, labels=(0, 1), weight=1),
+            Arc(source=0, target=2, labels=(0, 1), weight=1),
         ),
-        (Boundary(0, 2),),
-        (Boundary(1, 2), Boundary(2, 2)),
-        ("solo", "shared", "unit"),
+        initial=(Boundary(state=0, weight=2),),
+        final=(Boundary(state=1, weight=2), Boundary(state=2, weight=2)),
+        weight_names=("solo", "shared", "unit"),
     )
     source = _CountingWeights([solo, twice, 1])
     return RationalRelation(topology, source, algebra=MARKOV), source
@@ -70,9 +69,11 @@ def test_marginal_output_can_differ_from_the_best_alignment_and_retains_gradient
 
 def test_exact_rational_order_can_break_a_native_float_tie():
     relation, source = _relation(solo=1.0, twice=2.0**-60)
-    topology = replace(
-        relation.topology,
-        arcs=(*relation.topology.arcs, Arc(0, 2, (0, 1), 0)),
+    topology = relation.topology.with_(
+        arcs=(
+            *relation.topology.arcs,
+            Arc(source=0, target=2, labels=(0, 1), weight=0),
+        ),
     )
     source_machine = RationalRelation(topology, source, algebra=MARKOV)
     assert (
@@ -119,8 +120,11 @@ def test_budgets_and_unsupported_observations_are_explicit():
             max_states=12,
             max_work=4,
         )
-    cyclic = replace(
-        relation.topology, arcs=(*relation.topology.arcs, Arc(1, 1, (None, None), 0))
+    cyclic = relation.topology.with_(
+        arcs=(
+            *relation.topology.arcs,
+            Arc(source=1, target=1, labels=(None, None), weight=0),
+        )
     )
     source = RationalRelation(cyclic, relation.module(), algebra=MARKOV)
     with pytest.raises(ProductiveEpsilonCycleError, match="acyclic productive"):

@@ -63,10 +63,19 @@ def _primitive(rng: random.Random, tag: str, size: int, tapes: int, inputs: int)
                 for _ in range(tapes)
             )
             weight = budget[source] / count * rng.uniform(0.3, 1.0)
-            arcs.append(Arc(source, rng.randrange(states), labels, name(weight)))
-    initial = (Boundary(0, name(1.0)),)
+            arcs.append(
+                Arc(
+                    source=source,
+                    target=rng.randrange(states),
+                    labels=labels,
+                    weight=name(weight),
+                )
+            )
+    initial = (Boundary(state=0, weight=name(1.0)),)
     finals = sorted(rng.sample(range(states), rng.randint(1, states)))
-    final = tuple(Boundary(state, name(rng.uniform(0.2, 1.0))) for state in finals)
+    final = tuple(
+        Boundary(state=state, weight=name(rng.uniform(0.2, 1.0))) for state in finals
+    )
     topology = RelationTopology(
         tapes=(alphabet,) * tapes,
         input_tapes=inputs,

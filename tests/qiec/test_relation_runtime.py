@@ -71,13 +71,17 @@ def _request(operation, algebra: Semiring = MARKOV):
     )
     a_id, b_id, unit_id = ids
     topology = RelationTopology(
-        (_INPUT, _OUTPUT),
-        1,
-        2,
-        (Arc(0, 1, (0, 0), 0), Arc(0, 1, (0, 0), 1), Arc(0, 1, (0, 1), 2)),
-        (Boundary(0, 3),),
-        (Boundary(1, 3),),
-        names,
+        tapes=(_INPUT, _OUTPUT),
+        input_tapes=1,
+        n_states=2,
+        arcs=(
+            Arc(source=0, target=1, labels=(0, 0), weight=0),
+            Arc(source=0, target=1, labels=(0, 0), weight=1),
+            Arc(source=0, target=1, labels=(0, 1), weight=2),
+        ),
+        initial=(Boundary(state=0, weight=3),),
+        final=(Boundary(state=1, weight=3),),
+        weight_names=names,
     )
     spec = RationalRelationSpec.of(
         topology, algebra=algebra, weight_parameters=(a_id, a_id, b_id, unit_id)
@@ -154,17 +158,17 @@ def _optional_output_fixture():
         ParameterId.derive("optional-output", name) for name in ("half", "unit")
     )
     topology = RelationTopology(
-        (_INPUT, _OUTPUT),
-        1,
-        4,
-        tuple(
-            Arc(state, state + 1, (EPSILON, label), 0)
+        tapes=(_INPUT, _OUTPUT),
+        input_tapes=1,
+        n_states=4,
+        arcs=tuple(
+            Arc(source=state, target=state + 1, labels=(EPSILON, label), weight=0)
             for state in range(3)
             for label in (EPSILON, 0)
         ),
-        (Boundary(0, 1),),
-        (Boundary(3, 1),),
-        ("half", "unit"),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=3, weight=1),),
+        weight_names=("half", "unit"),
     )
     spec = RationalRelationSpec.of(
         topology, algebra=MARKOV, weight_parameters=(half, unit)

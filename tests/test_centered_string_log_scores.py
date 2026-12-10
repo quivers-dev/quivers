@@ -33,21 +33,21 @@ _PATHS = (
 
 def _fixture():
     topology = RelationTopology(
-        (_INPUT, _OUTPUT),
-        1,
-        5,
-        (
-            Arc(0, 4, (0, 0), 1),
-            Arc(0, 4, (0, 0), 1),
-            Arc(0, 1, (0, None), 1),
-            Arc(1, 2, (None, None), 1),
-            Arc(2, 3, (None, None), 2),
-            Arc(3, 4, (None, 1), 3),
-            Arc(0, 4, (0, 1), 4),
+        tapes=(_INPUT, _OUTPUT),
+        input_tapes=1,
+        n_states=5,
+        arcs=(
+            Arc(source=0, target=4, labels=(0, 0), weight=1),
+            Arc(source=0, target=4, labels=(0, 0), weight=1),
+            Arc(source=0, target=1, labels=(0, None), weight=1),
+            Arc(source=1, target=2, labels=(None, None), weight=1),
+            Arc(source=2, target=3, labels=(None, None), weight=2),
+            Arc(source=3, target=4, labels=(None, 1), weight=3),
+            Arc(source=0, target=4, labels=(0, 1), weight=4),
         ),
-        (Boundary(0, 0),),
-        (Boundary(4, 0),),
-        ("unit", "shared", "opposite", "bias", "optional"),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=4, weight=0),),
+        weight_names=("unit", "shared", "opposite", "bias", "optional"),
     )
     weights = torch.nn.Parameter(
         torch.tensor([0, -1e20, 1e20, 0, -inf], dtype=torch.float64)
@@ -149,17 +149,17 @@ def test_centered_work_limits_include_both_observations_before_evaluation():
 
 def _columns(depth, rare, common=0.0, *, dtype=torch.float64, algebra=LOG_PROB):
     topology = RelationTopology(
-        (_INPUT, _OUTPUT),
-        1,
-        depth + 1,
-        tuple(
-            Arc(state, state + 1, (None, symbol), symbol)
+        tapes=(_INPUT, _OUTPUT),
+        input_tapes=1,
+        n_states=depth + 1,
+        arcs=tuple(
+            Arc(source=state, target=state + 1, labels=(None, symbol), weight=symbol)
             for state in range(depth)
             for symbol in range(2)
         ),
-        (Boundary(0, 2),),
-        (Boundary(depth, 2),),
-        ("rare", "common", "unit"),
+        initial=(Boundary(state=0, weight=2),),
+        final=(Boundary(state=depth, weight=2),),
+        weight_names=("rare", "common", "unit"),
     )
     values = torch.tensor([rare, common, 0.0], dtype=dtype, requires_grad=True)
     return RationalRelation(topology, values, algebra=algebra), values
@@ -198,18 +198,18 @@ def test_centered_ratio_does_not_narrow_an_absolute_path_log_mass():
 
 def test_zero_prefix_prunes_unrepresentable_reductions_until_it_becomes_live():
     topology = RelationTopology(
-        (_INPUT, _OUTPUT),
-        1,
-        4,
-        (
-            Arc(0, 3, (0, 0), 0),
-            Arc(0, 1, (0, None), 1),
-            Arc(1, 3, (None, 1), 2),
-            Arc(1, 3, (None, 1), 3),
+        tapes=(_INPUT, _OUTPUT),
+        input_tapes=1,
+        n_states=4,
+        arcs=(
+            Arc(source=0, target=3, labels=(0, 0), weight=0),
+            Arc(source=0, target=1, labels=(0, None), weight=1),
+            Arc(source=1, target=3, labels=(None, 1), weight=2),
+            Arc(source=1, target=3, labels=(None, 1), weight=3),
         ),
-        (Boundary(0, 0),),
-        (Boundary(3, 0),),
-        ("unit", "prefix", "rare", "common"),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=3, weight=0),),
+        weight_names=("unit", "prefix", "rare", "common"),
     )
     weights = torch.tensor(
         [0, -inf, -float_info.max, float_info.max], dtype=torch.float64
@@ -236,13 +236,16 @@ def test_centered_scope_checks_dtype_algebra_and_structural_cycles():
 
     relation, weights = _columns(1, -8)
     cyclic = RelationTopology(
-        (_INPUT, _OUTPUT),
-        1,
-        2,
-        (*relation.topology.arcs, Arc(0, 0, (None, None), 0)),
-        relation.topology.initial,
-        relation.topology.final,
-        relation.topology.weight_names,
+        tapes=(_INPUT, _OUTPUT),
+        input_tapes=1,
+        n_states=2,
+        arcs=(
+            *relation.topology.arcs,
+            Arc(source=0, target=0, labels=(None, None), weight=0),
+        ),
+        initial=relation.topology.initial,
+        final=relation.topology.final,
+        weight_names=relation.topology.weight_names,
     )
     cyclic_relation = RationalRelation(cyclic, weights, algebra=LOG_PROB)
     conditional = cyclic_relation.conditional(((),), max_closure_size=2, **_LIMITS)

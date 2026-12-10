@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import replace
 
 from quivers.core.relations import RationalRelation
 from quivers.core.relations.joins import join
@@ -22,12 +21,11 @@ def _select_tapes(
     relation: RationalRelation, positions: tuple[int, ...], input_tapes: int
 ) -> RationalRelation:
     topology = relation.topology
-    transformed = replace(
-        topology,
+    transformed = topology.with_(
         tapes=tuple(topology.tapes[index] for index in positions),
         input_tapes=input_tapes,
         arcs=tuple(
-            replace(arc, labels=tuple(arc.labels[index] for index in positions))
+            arc.with_(labels=tuple(arc.labels[index] for index in positions))
             for arc in topology.arcs
         ),
     )
@@ -81,8 +79,7 @@ def trim(relation: RationalRelation) -> RationalRelation:
         backward[arc.target].append(arc.source)
     productive = _reached((mark.state for mark in topology.initial), forward)
     productive &= _reached((mark.state for mark in topology.final), backward)
-    trimmed = replace(
-        topology,
+    trimmed = topology.with_(
         arcs=tuple(
             arc
             for arc in topology.arcs
@@ -143,7 +140,8 @@ def _condition_topology(
     configurations = [(mark.state, 0) for mark in topology.initial]
     state_ids = {config: index for index, config in enumerate(configurations)}
     initial = tuple(
-        Boundary(index, mark.weight) for index, mark in enumerate(topology.initial)
+        Boundary(state=index, weight=mark.weight)
+        for index, mark in enumerate(topology.initial)
     )
     final: list[Boundary] = []
     arcs: list[Arc] = []
@@ -152,7 +150,7 @@ def _condition_topology(
             position == len(word)
             and (slot := topology._final_slots.get(state)) is not None
         ):
-            final.append(Boundary(source, slot))
+            final.append(Boundary(state=source, weight=slot))
         labels = (EPSILON, word[position]) if position < len(word) else (EPSILON,)
         for label in labels:
             next_position = position + (label is not EPSILON)
@@ -172,22 +170,22 @@ def _condition_topology(
                     configurations.append(config)
                 arcs.append(
                     Arc(
-                        source,
-                        target,
-                        arc.labels[:tape] + arc.labels[tape + 1 :],
-                        arc.weight,
+                        source=source,
+                        target=target,
+                        labels=arc.labels[:tape] + arc.labels[tape + 1 :],
+                        weight=arc.weight,
                     )
                 )
                 if origins is not None:
                     origins.append(index)
     return RelationTopology(
-        topology.tapes[:tape] + topology.tapes[tape + 1 :],
-        topology.input_tapes - (tape < topology.input_tapes),
-        len(configurations),
-        tuple(arcs),
-        initial,
-        tuple(final),
-        topology.weight_names,
+        tapes=topology.tapes[:tape] + topology.tapes[tape + 1 :],
+        input_tapes=topology.input_tapes - (tape < topology.input_tapes),
+        n_states=len(configurations),
+        arcs=tuple(arcs),
+        initial=initial,
+        final=tuple(final),
+        weight_names=topology.weight_names,
     )
 
 

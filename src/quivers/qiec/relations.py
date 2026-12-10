@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
 from functools import cached_property
 from math import isfinite
 from typing import Literal, cast
@@ -417,9 +416,16 @@ class RationalRelationSpec(QiecModel):
             ),
             input_tapes=self.input_tapes,
             n_states=self.n_states,
-            arcs=tuple(Arc(*record) for record in self.arcs),
-            initial=tuple(Boundary(*record) for record in self.initial),
-            final=tuple(Boundary(*record) for record in self.final),
+            arcs=tuple(
+                Arc(source=source, target=target, labels=labels, weight=weight)
+                for source, target, labels, weight in self.arcs
+            ),
+            initial=tuple(
+                Boundary(state=state, weight=weight) for state, weight in self.initial
+            ),
+            final=tuple(
+                Boundary(state=state, weight=weight) for state, weight in self.final
+            ),
             weight_names=self.weight_names,
         )
 
@@ -843,11 +849,9 @@ class ConditionedRelation(QiecModel):
                 "conditional output likelihood requires input and output tapes"
             )
         epsilon = (None,) * (len(topology.tapes) - split)
-        erased = replace(
-            topology,
+        erased = topology.with_(
             arcs=tuple(
-                replace(arc, labels=arc.labels[:split] + epsilon)
-                for arc in topology.arcs
+                arc.with_(labels=arc.labels[:split] + epsilon) for arc in topology.arcs
             ),
         )
         return _compile_paths(

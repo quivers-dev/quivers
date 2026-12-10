@@ -73,8 +73,12 @@ A `FixedRelationRequest` with operation `best_path_weight` selects
 the highest-weight positive alignment for the observed word on each
 tape. The exact ranking compares the rational values represented by
 the input tensors. The returned scalar uses the original Markov or
-LogProb carrier. A tie follows the fixed topology order and carries
-the derivative of that selected path's original occurrences.
+LogProb carrier. Among paths of equal weight, fewer arcs rank first,
+then fewer uses of each weight slot in slot order, then the earlier
+initial mark and arc occurrence IDs, the order
+[`GraphRanking`][quivers.core.relations.ranking.GraphRanking] gives;
+the result carries the derivative of the selected path's original
+occurrences.
 
 An empty positive support returns the semiring zero. This objective
 requires an acyclic productive graph. In the QIEC reference machine

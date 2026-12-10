@@ -42,13 +42,13 @@ def _parallel_cycle():
     return _relation(
         3,
         (
-            Arc(0, 1, (None,), 0),
-            Arc(0, 1, (None,), 0),
-            Arc(1, 0, (None,), 1),
-            Arc(0, 2, (0,), 2),
+            Arc(source=0, target=1, labels=(None,), weight=0),
+            Arc(source=0, target=1, labels=(None,), weight=0),
+            Arc(source=1, target=0, labels=(None,), weight=1),
+            Arc(source=0, target=2, labels=(0,), weight=2),
         ),
-        (Boundary(0, 3),),
-        (Boundary(2, 3),),
+        (Boundary(state=0, weight=3),),
+        (Boundary(state=2, weight=3),),
         (-0.375, -1.625, -1000.0, 0.0),
     )
 
@@ -56,9 +56,12 @@ def _parallel_cycle():
 def _self_cycle(log_loop=-(2.0**-40)):
     return _relation(
         2,
-        (Arc(0, 0, (None,), 0), Arc(0, 1, (0,), 1)),
-        (Boundary(0, 2),),
-        (Boundary(1, 2),),
+        (
+            Arc(source=0, target=0, labels=(None,), weight=0),
+            Arc(source=0, target=1, labels=(0,), weight=1),
+        ),
+        (Boundary(state=0, weight=2),),
+        (Boundary(state=1, weight=2),),
         (log_loop, -1000.0, 0.0),
     )
 
@@ -184,12 +187,12 @@ def test_two_components_transfer_tiny_mass_and_share_the_original_parameter():
     relation, source = _relation(
         2,
         (
-            Arc(0, 0, (None,), 0),
-            Arc(0, 1, (0,), 1),
-            Arc(1, 1, (None,), 0),
+            Arc(source=0, target=0, labels=(None,), weight=0),
+            Arc(source=0, target=1, labels=(0,), weight=1),
+            Arc(source=1, target=1, labels=(None,), weight=0),
         ),
-        (Boundary(0, 2),),
-        (Boundary(1, 2),),
+        (Boundary(state=0, weight=2),),
+        (Boundary(state=1, weight=2),),
         (-delta, -1000.0, 0.0),
     )
     proof = _certify(relation, decimal_precision=52, max_closure_cells=2)

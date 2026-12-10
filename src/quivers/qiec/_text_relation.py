@@ -17,7 +17,6 @@ import struct
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import replace
 from functools import cached_property, lru_cache
 from hashlib import blake2b
 from math import inf, isfinite
@@ -782,11 +781,9 @@ class _Machine:
         erased = tuple(word is None for word in words)
         topology = self.topology
         if any(erased):
-            topology = replace(
-                topology,
+            topology = topology.with_(
                 arcs=tuple(
-                    replace(
-                        arc,
+                    arc.with_(
                         labels=tuple(
                             None if erased[tape] else label
                             for tape, label in enumerate(arc.labels)

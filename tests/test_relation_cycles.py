@@ -107,15 +107,21 @@ _TAPE = StringSet(alphabet=FinSet(name="symbol", cardinality=1))
 
 
 def _two_components():
-    loop = Arc(0, 0, (None,), 0)
+    loop = Arc(source=0, target=0, labels=(None,), weight=0)
     return RelationTopology(
-        (_TAPE,),
-        1,
-        2,
-        (loop, loop, Arc(0, 0, (None,), 1), Arc(0, 1, (0,), 4), Arc(1, 1, (None,), 2)),
-        (Boundary(0, 0),),
-        (Boundary(0, 3), Boundary(1, 0)),
-        ("tied", "zero", "other", "unit", "step"),
+        tapes=(_TAPE,),
+        input_tapes=1,
+        n_states=2,
+        arcs=(
+            loop,
+            loop,
+            Arc(source=0, target=0, labels=(None,), weight=1),
+            Arc(source=0, target=1, labels=(0,), weight=4),
+            Arc(source=1, target=1, labels=(None,), weight=2),
+        ),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=0, weight=3), Boundary(state=1, weight=0)),
+        weight_names=("tied", "zero", "other", "unit", "step"),
     )
 
 
@@ -169,13 +175,16 @@ def test_live_loop_closures_and_derivatives_match_exact_geometric_products(algeb
 
 def _self_cycles(*weight_names):
     return RelationTopology(
-        (_TAPE,),
-        1,
-        1,
-        tuple(Arc(0, 0, (None,), i) for i in range(len(weight_names))),
-        (Boundary(0, len(weight_names)),),
-        (Boundary(0, len(weight_names)),),
-        (*weight_names, "unit"),
+        tapes=(_TAPE,),
+        input_tapes=1,
+        n_states=1,
+        arcs=tuple(
+            Arc(source=0, target=0, labels=(None,), weight=i)
+            for i in range(len(weight_names))
+        ),
+        initial=(Boundary(state=0, weight=len(weight_names)),),
+        final=(Boundary(state=0, weight=len(weight_names)),),
+        weight_names=(*weight_names, "unit"),
     )
 
 
@@ -232,13 +241,16 @@ def test_query_refuses_unsupported_closures_and_checks_block_order():
         ).weight()
 
     mutual = RelationTopology(
-        (_TAPE,),
-        1,
-        2,
-        (Arc(0, 1, (None,), 0), Arc(1, 0, (None,), 0)),
-        (Boundary(0, 1),),
-        (Boundary(0, 1),),
-        ("change", "unit"),
+        tapes=(_TAPE,),
+        input_tapes=1,
+        n_states=2,
+        arcs=(
+            Arc(source=0, target=1, labels=(None,), weight=0),
+            Arc(source=1, target=0, labels=(None,), weight=0),
+        ),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=0, weight=1),),
+        weight_names=("change", "unit"),
     )
     mutual_relation = RationalRelation(
         mutual, torch.tensor([0.25, 1.0], dtype=torch.float64), algebra=MARKOV
@@ -253,19 +265,19 @@ def test_query_refuses_unsupported_closures_and_checks_block_order():
 @pytest.mark.parametrize("algebra", [MARKOV, LOG_PROB])
 def test_multistate_component_preserves_parallel_edges_and_exact_gradients(algebra):
     topology = RelationTopology(
-        (_TAPE,),
-        1,
-        2,
-        (
-            Arc(0, 0, (None,), 0),
-            Arc(0, 1, (None,), 0),
-            Arc(0, 1, (None,), 0),
-            Arc(1, 0, (None,), 1),
-            Arc(1, 1, (None,), 2),
+        tapes=(_TAPE,),
+        input_tapes=1,
+        n_states=2,
+        arcs=(
+            Arc(source=0, target=0, labels=(None,), weight=0),
+            Arc(source=0, target=1, labels=(None,), weight=0),
+            Arc(source=0, target=1, labels=(None,), weight=0),
+            Arc(source=1, target=0, labels=(None,), weight=1),
+            Arc(source=1, target=1, labels=(None,), weight=2),
         ),
-        (Boundary(0, 3), Boundary(1, 0)),
-        (Boundary(0, 0), Boundary(1, 4)),
-        ("tied", "back", "zero", "entry", "unit"),
+        initial=(Boundary(state=0, weight=3), Boundary(state=1, weight=0)),
+        final=(Boundary(state=0, weight=0), Boundary(state=1, weight=4)),
+        weight_names=("tied", "back", "zero", "entry", "unit"),
     )
     slots = nn.Parameter(torch.zeros(5, dtype=torch.float64))
     relation = RationalRelation(topology, slots, algebra=algebra)
@@ -418,13 +430,16 @@ def test_closure_keeps_the_weight_of_a_very_unlikely_log_path():
 
 def test_nonproductive_cycle_consumes_no_closure_budget():
     topology = RelationTopology(
-        (_TAPE,),
-        1,
-        2,
-        (Arc(0, 1, (None,), 0), Arc(1, 1, (None,), 0)),
-        (Boundary(0, 0),),
-        (Boundary(0, 0),),
-        ("unit",),
+        tapes=(_TAPE,),
+        input_tapes=1,
+        n_states=2,
+        arcs=(
+            Arc(source=0, target=1, labels=(None,), weight=0),
+            Arc(source=1, target=1, labels=(None,), weight=0),
+        ),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=0, weight=0),),
+        weight_names=("unit",),
     )
     query = RationalRelation(topology, torch.ones(1), algebra=MARKOV).query(
         ((),), max_closure_size=0

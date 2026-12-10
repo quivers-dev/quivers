@@ -181,9 +181,15 @@ def test_sampling_probability_telescopes_to_independent_path_mass(monkeypatch):
 
 
 def test_expected_arc_count_sums_distinct_offsets_of_one_original_arc():
-    mark = (Boundary(0, 1),)
+    mark = (Boundary(state=0, weight=1),)
     topology = RelationTopology(
-        (_INPUT,), 1, 1, (Arc(0, 0, (0,), 0),), mark, mark, ("emit", "unit")
+        tapes=(_INPUT,),
+        input_tapes=1,
+        n_states=1,
+        arcs=(Arc(source=0, target=0, labels=(0,), weight=0),),
+        initial=mark,
+        final=mark,
+        weight_names=("emit", "unit"),
     )
     weights = nn.Parameter(torch.tensor([-1000.0, 0.0], dtype=torch.float64))
     query = RationalRelation(topology, weights, algebra=LOG_PROB).query(((0,) * 5,))
@@ -198,15 +204,19 @@ def test_expected_arc_count_sums_distinct_offsets_of_one_original_arc():
 
 
 def test_exact_ranking_resolves_weights_that_round_to_the_same_product():
-    mark = (Boundary(0, 3),)
+    mark = (Boundary(state=0, weight=3),)
     topology = RelationTopology(
-        (_INPUT,),
-        1,
-        3,
-        (Arc(0, 1, (None,), 0), Arc(1, 2, (0,), 1), Arc(0, 2, (0,), 2)),
-        mark,
-        (Boundary(2, 3),),
-        ("lower", "upper", "direct", "unit"),
+        tapes=(_INPUT,),
+        input_tapes=1,
+        n_states=3,
+        arcs=(
+            Arc(source=0, target=1, labels=(None,), weight=0),
+            Arc(source=1, target=2, labels=(0,), weight=1),
+            Arc(source=0, target=2, labels=(0,), weight=2),
+        ),
+        initial=mark,
+        final=(Boundary(state=2, weight=3),),
+        weight_names=("lower", "upper", "direct", "unit"),
     )
     step = 2.0**-52
     raw = [1 - step, 1 + step, 1, 1]
@@ -219,9 +229,15 @@ def test_exact_ranking_resolves_weights_that_round_to_the_same_product():
 
 
 def test_productive_cycles_rank_and_weight_domains_refuse_path_operations():
-    mark = (Boundary(0, 1),)
+    mark = (Boundary(state=0, weight=1),)
     epsilon_cycle = RelationTopology(
-        (_INPUT,), 1, 1, (Arc(0, 0, (None,), 0),), mark, mark, ("loop", "unit")
+        tapes=(_INPUT,),
+        input_tapes=1,
+        n_states=1,
+        arcs=(Arc(source=0, target=0, labels=(None,), weight=0),),
+        initial=mark,
+        final=mark,
+        weight_names=("loop", "unit"),
     )
     query = RationalRelation(
         epsilon_cycle, torch.tensor([0.5, 1.0]), algebra=MARKOV
@@ -245,7 +261,13 @@ def test_productive_cycles_rank_and_weight_domains_refuse_path_operations():
 
     weights = torch.ones(1)
     empty_topology = RelationTopology(
-        (_INPUT,), 1, 1, (), (Boundary(0, 0),), (Boundary(0, 0),), ("unit",)
+        tapes=(_INPUT,),
+        input_tapes=1,
+        n_states=1,
+        arcs=(),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=0, weight=0),),
+        weight_names=("unit",),
     )
     signed_algebra = RationalRelation(empty_topology, weights).query(((),))
     with pytest.raises(TypeError, match="Markov or LogProb"):
@@ -258,13 +280,16 @@ def test_productive_cycles_rank_and_weight_domains_refuse_path_operations():
 
 def test_log_probability_two_extreme_paths_use_the_finite_log_normalizer():
     topology = RelationTopology(
-        (_INPUT,),
-        1,
-        2,
-        (Arc(0, 1, (0,), 0), Arc(0, 1, (0,), 0)),
-        (Boundary(0, 1),),
-        (Boundary(1, 1),),
-        ("rare", "unit"),
+        tapes=(_INPUT,),
+        input_tapes=1,
+        n_states=2,
+        arcs=(
+            Arc(source=0, target=1, labels=(0,), weight=0),
+            Arc(source=0, target=1, labels=(0,), weight=0),
+        ),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=1, weight=1),),
+        weight_names=("rare", "unit"),
     )
     query = RationalRelation(
         topology,
@@ -293,13 +318,17 @@ def test_recomputing_backward_saves_path_intermediates_and_keeps_gradients():
 
     steps = 64
     topology = RelationTopology(
-        (_INPUT,),
-        1,
-        steps + 1,
-        tuple(Arc(i, i + 1, (0,), slot) for i in range(steps) for slot in (0, 1)),
-        (Boundary(0, 2),),
-        (Boundary(steps, 2),),
-        ("left", "right", "boundary"),
+        tapes=(_INPUT,),
+        input_tapes=1,
+        n_states=steps + 1,
+        arcs=tuple(
+            Arc(source=i, target=i + 1, labels=(0,), weight=slot)
+            for i in range(steps)
+            for slot in (0, 1)
+        ),
+        initial=(Boundary(state=0, weight=2),),
+        final=(Boundary(state=steps, weight=2),),
+        weight_names=("left", "right", "boundary"),
     )
     source = SlotSource()
     query = RationalRelation(topology, source, algebra=MARKOV).query(((0,) * steps,))
@@ -337,13 +366,14 @@ def test_ranking_takes_queue_entries_only_for_the_ranked_paths():
     degree = 128
     k = 16
     topology = RelationTopology(
-        (_INPUT,),
-        0,
-        3,
-        (Arc(0, 1, (0,), 0),) * degree + (Arc(1, 2, (0,), 0),) * degree,
-        (Boundary(0, 0),),
-        (Boundary(2, 0),),
-        ("one",),
+        tapes=(_INPUT,),
+        input_tapes=0,
+        n_states=3,
+        arcs=(Arc(source=0, target=1, labels=(0,), weight=0),) * degree
+        + (Arc(source=1, target=2, labels=(0,), weight=0),) * degree,
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=2, weight=0),),
+        weight_names=("one",),
     )
     relation = RationalRelation(topology, torch.ones(1), algebra=MARKOV)
     query = relation.query(((0, 0),))
@@ -370,13 +400,13 @@ def test_ranking_takes_queue_entries_only_for_the_ranked_paths():
 @pytest.mark.parametrize("k", [1, 10**100])
 def test_stream_ranking_does_not_narrow_python_integer_limits(k):
     topology = RelationTopology(
-        (_INPUT,),
-        0,
-        2,
-        (Arc(0, 1, (0,), 0),),
-        (Boundary(0, 0),),
-        (Boundary(1, 0),),
-        ("one",),
+        tapes=(_INPUT,),
+        input_tapes=0,
+        n_states=2,
+        arcs=(Arc(source=0, target=1, labels=(0,), weight=0),),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=1, weight=0),),
+        weight_names=("one",),
     )
     source = RationalRelation(topology, torch.ones(1), algebra=MARKOV)
     assert len(source.query(((0,),)).k_best_paths(k)) == 1

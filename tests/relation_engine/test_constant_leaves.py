@@ -99,12 +99,23 @@ def _topology(rng: random.Random, tapes: int, size: int, acyclic: bool):
                 )
         for label in labels:
             weight = 0.0 if rng.random() < 0.1 else 0.8 / count * rng.uniform(0.3, 1.0)
-            arcs.append(Arc(source, rng.choice(targets), label, slot(weight)))
-    initial = [Boundary(0, slot(1.0))]
+            arcs.append(
+                Arc(
+                    source=source,
+                    target=rng.choice(targets),
+                    labels=label,
+                    weight=slot(weight),
+                )
+            )
+    initial = [Boundary(state=0, weight=slot(1.0))]
     if rng.random() < 0.3:
-        initial.append(Boundary(rng.randrange(1, states), slot(rng.uniform(0.2, 1.0))))
+        initial.append(
+            Boundary(state=rng.randrange(1, states), weight=slot(rng.uniform(0.2, 1.0)))
+        )
     finals = sorted(rng.sample(range(states), rng.randint(1, states)))
-    final = tuple(Boundary(state, slot(rng.uniform(0.2, 1.0))) for state in finals)
+    final = tuple(
+        Boundary(state=state, weight=slot(rng.uniform(0.2, 1.0))) for state in finals
+    )
     topology = RelationTopology(
         tapes=(alphabet,) * tapes,
         input_tapes=1 if tapes > 1 else 0,
@@ -191,15 +202,17 @@ def _ambiguous_lexicon():
         for position, symbol in enumerate(word):
             state += 1
             value = weight if position == 0 else 1.0
-            arcs.append(Arc(previous, state, (symbol,), len(values)))
+            arcs.append(
+                Arc(source=previous, target=state, labels=(symbol,), weight=len(values))
+            )
             values.append(value)
             previous = state
-    final = tuple(Boundary(s, len(values)) for s in range(2, state + 1, 2))
+    final = tuple(Boundary(state=s, weight=len(values)) for s in range(2, state + 1, 2))
     values.append(1.0)
     # a dead state: reachable, never final
-    arcs.append(Arc(0, state + 1, (2,), len(values)))
+    arcs.append(Arc(source=0, target=state + 1, labels=(2,), weight=len(values)))
     values.append(0.5)
-    initial = (Boundary(0, len(values)),)
+    initial = (Boundary(state=0, weight=len(values)),)
     values.append(1.0)
     topology = RelationTopology(
         tapes=(alphabet,),
@@ -246,13 +259,13 @@ def test_a_cyclic_leaf_is_only_trimmed(determinize):
         input_tapes=0,
         n_states=3,
         arcs=(
-            Arc(0, 0, (0,), 0),
-            Arc(0, 0, (0,), 1),
-            Arc(0, 1, (1,), 0),
-            Arc(0, 2, (1,), 1),
+            Arc(source=0, target=0, labels=(0,), weight=0),
+            Arc(source=0, target=0, labels=(0,), weight=1),
+            Arc(source=0, target=1, labels=(1,), weight=0),
+            Arc(source=0, target=2, labels=(1,), weight=1),
         ),
-        initial=(Boundary(0, 2),),
-        final=(Boundary(1, 2),),
+        initial=(Boundary(state=0, weight=2),),
+        final=(Boundary(state=1, weight=2),),
         weight_names=("a", "b", "one"),
     )
     leaf, tables = leaf_arrays(topology)
@@ -274,9 +287,9 @@ def test_a_leaf_without_an_accepting_path_becomes_empty(determinize):
         tapes=(alphabet, alphabet),
         input_tapes=1,
         n_states=2,
-        arcs=(Arc(0, 1, (0, None), 0),),
-        initial=(Boundary(0, 1),),
-        final=(Boundary(1, 1),),
+        arcs=(Arc(source=0, target=1, labels=(0, None), weight=0),),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=1, weight=1),),
         weight_names=("zero", "one"),
     )
     leaf, tables = leaf_arrays(topology)
