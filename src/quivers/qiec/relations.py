@@ -892,8 +892,9 @@ class FixedRelationRequest(QiecModel):
     words. The `path_entropy` operation returns the conditional
     entropy of the accepting paths in nats. For `best_path_weight`,
     the highest-weight positive path supplies its original scalar
-    weight. This objective requires an acyclic productive graph.
-    The wire contains the
+    weight; a cyclic productive graph is ranked when the request grants
+    closure, and a cycle whose weight exceeds one, which leaves no path of
+    maximum weight, is refused. The wire contains the
     request and stable relation specification. The provider binds
     its live scalar parameters.
 
@@ -941,10 +942,6 @@ class FixedRelationRequest(QiecModel):
             self.max_work,
             self.max_closure_size,
         )
-        if self.operation == "best_path_weight" and self.max_closure_size is not None:
-            raise ValueError(
-                "best path weight requires an acyclic query without closure"
-            )
         topology = self.relation.topology
         if self.operation == "conditional_log_prob" and not (
             0 < topology.input_tapes < len(topology.tapes)

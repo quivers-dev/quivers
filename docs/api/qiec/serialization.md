@@ -79,6 +79,9 @@ initial mark and arc occurrence IDs, the order
 [`GraphRanking`][quivers.core.relations.ranking.GraphRanking] gives;
 the result carries the derivative of the selected path's original
 occurrences.
+A cyclic productive observation is ranked when the request sets
+`max_closure_size`, as for every other operation; a cycle whose weight
+exceeds one leaves no path of maximum weight and is refused.
 
 An empty positive support returns the semiring zero. This objective
 requires an acyclic productive graph. In the QIEC reference machine

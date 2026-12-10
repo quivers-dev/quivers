@@ -520,8 +520,11 @@ def test_checked_best_path_weight_uses_exact_ranking_and_tied_occurrence_gradien
     assert not absent.requires_grad
 
 
-def test_checked_best_path_rejects_productive_cycles_and_closure_options():
-    base, parameters, _ = _request("pair_weight")
+def test_checked_best_path_weight_ranks_a_productive_cycle():
+    base, parameters, (a_id, _, _) = _request("pair_weight")
+    # one state with an epsilon loop on slot 0 (a = 1/8) and unit start and
+    # stop: the n-th path passes the loop n times and weighs (1/8) ** n, so
+    # the best path is the empty one, of weight 1, and no derivative reaches a
     relation = base.relation.with_(
         n_states=1,
         arcs=((0, 0, (None, None), 0),),
@@ -531,8 +534,35 @@ def test_checked_best_path_rejects_productive_cycles_and_closure_options():
         relation=relation,
         operation="best_path_weight",
         words=((), ()),
+        max_closure_size=1,
     )
-    with pytest.raises(dx.ValidationError, match="acyclic query without closure"):
-        best.with_(max_closure_size=1)
+    assert loads(dumps(best)) == best
+    # without closure permission a cycle is refused as for every operation
     with pytest.raises(ProductiveEpsilonCycleError, match="productive"):
-        FixedRelationRuntimeProvider(best, parameters, handler_name="channel")
+        FixedRelationRuntimeProvider(
+            best.with_(max_closure_size=None), parameters, handler_name="channel"
+        )
+    module = _module("Real")
+
+    def evaluate() -> torch.Tensor:
+        runtime = RuntimeConfiguration(
+            selections=(),
+            providers=(
+                CoreRuntimeProvider(),
+                FixedRelationRuntimeProvider(best, parameters, handler_name="channel"),
+            ),
+        )
+        return cast(
+            torch.Tensor, run_named(module, "evaluate", (None,), runtime=runtime).value
+        )
+
+    weight = evaluate()
+    assert weight.item() == 1.0
+    a = parameters[a_id]
+    (derivative,) = torch.autograd.grad(weight, (a,), allow_unused=True)
+    assert derivative is None or derivative.item() == 0.0
+    # a loop above one makes every path outweighed by a longer one
+    with torch.no_grad():
+        a.fill_(2.0)
+    with pytest.raises(ExecutionFailure, match="weight above one"):
+        evaluate()
