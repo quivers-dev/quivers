@@ -32,29 +32,21 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
-from importlib import import_module
 import math
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import torch
 
+from quivers._lazy import lazy_module
+
 if TYPE_CHECKING:
     import numpy as np
     import numpy.typing as npt
 else:
-
-    class _ExactModule:
-        """Resolve a NumPy module when exact arithmetic first needs it."""
-
-        def __init__(self, name: str) -> None:
-            self.name = name
-
-        def __getattr__(self, name: str) -> object:
-            return getattr(import_module(self.name), name)
-
-    np = _ExactModule("numpy")
-    npt = _ExactModule("numpy.typing")
+    # exact arithmetic loads NumPy only when it first builds an object array
+    np = lazy_module("numpy")
+    npt = lazy_module("numpy.typing")
 
 type Entries = npt.NDArray[np.object_]
 """A numpy array of `fractions.Fraction` entries."""

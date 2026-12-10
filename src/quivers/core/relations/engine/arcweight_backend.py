@@ -25,6 +25,7 @@ from quivers.core.relations.engine.backend import (
 )
 from quivers.core.relations.switches import CompileOptions
 from quivers.core.relations.engine.interchange import EPSILON_LABEL, MachineArrays
+from quivers.core.relations.engine.lazy import _join_layout, recipe_shape
 from quivers.core.relations.engine.reference import _reached, components_in_order
 from quivers.core.relations.queries import RelationLimitError
 
@@ -432,8 +433,6 @@ def translate_recipe(
     object
         The ArcWeight recipe.
     """
-    from quivers.core.relations.engine.lazy import _join_layout, recipe_shape
-
     R = aw.Recipe
 
     def translate(node: Recipe) -> object:
