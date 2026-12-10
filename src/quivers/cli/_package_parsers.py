@@ -19,17 +19,108 @@ def add_package_parsers(
     sub : argparse._SubParsersAction
         The ``qvr`` subcommand table.
     """
+    new = sub.add_parser("new", help="Create a package in a new directory.")
+    new.add_argument("directory", metavar="DIR")
+    new.add_argument("--name", help="Package name (default: derived from DIR).")
+    init = sub.add_parser("init", help="Initialize a package in an existing directory.")
+    init.add_argument("directory", nargs="?", default=".", metavar="DIR")
+    init.add_argument("--name", help="Package name (default: derived from DIR).")
+    add = sub.add_parser("add", help="Add a dependency to qvr.toml.")
+    add.add_argument("dependency", metavar="NAME[@VERSION]")
+    _package_option(add)
+    origin = add.add_mutually_exclusive_group()
+    origin.add_argument("--index", metavar="NAME", help="Select a named registry.")
+    origin.add_argument(
+        "--publisher", metavar="ACTOR", help="Use a publisher's handle or DID."
+    )
+    origin.add_argument("--path", metavar="DIR", help="Use a local package directory.")
+    origin.add_argument("--git", metavar="URL", help="Use a git repository.")
+    add.add_argument("--rev", metavar="REV", help="Select a git revision with --git.")
+    add.add_argument("--no-lock", action="store_true", help="Edit qvr.toml alone.")
+    remove = sub.add_parser(
+        "remove", help="Remove a dependency and refresh its lockfile."
+    )
+    remove.add_argument("name", metavar="NAME")
+    remove.add_argument("--no-lock", action="store_true", help="Edit qvr.toml alone.")
+    _package_option(remove)
+    update = sub.add_parser(
+        "update", help="Update one dependency within its compatibility line."
+    )
+    update.add_argument("name", metavar="NAME")
+    _package_option(update)
+    update.add_argument(
+        "--dry-run", action="store_true", help="Preview lockfile changes."
+    )
+    search = sub.add_parser("search", help="Find packages in a registry.")
+    search.add_argument("query", nargs="?", default="")
+    search.add_argument("--index", metavar="REGISTRY", help="Index name or URL.")
+    info = sub.add_parser(
+        "info", help="Show a registry package's source, releases, and links."
+    )
+    info.add_argument("dependency", metavar="NAME[@VERSION]")
+    info.add_argument("--index", metavar="REGISTRY", help="Index name or URL.")
+    docs = sub.add_parser("docs", help="Print the documentation URL for a release.")
+    docs.add_argument("dependency", metavar="NAME[@VERSION]")
+    docs.add_argument("--index", metavar="REGISTRY", help="Index name or URL.")
+    yank = sub.add_parser(
+        "yank", help="Change the availability of a published version."
+    )
+    yank.add_argument("dependency", metavar="NAME@VERSION")
+    yank.add_argument(
+        "--publisher", metavar="AT_URL", help="Publisher's atproto account."
+    )
+    yank.add_argument("--undo", action="store_true", help="Restore availability.")
+    login = sub.add_parser(
+        "login", help="Save an atproto session using an app password."
+    )
+    login.add_argument(
+        "identifier", metavar="ACCOUNT", help="Your atproto handle or DID."
+    )
+    sub.add_parser("whoami", help="Show the active atproto publisher account.")
+    sub.add_parser("logout", help="Remove the saved atproto session.")
     lock = sub.add_parser(
         "lock",
         help="Resolve qvr.toml, check every package of the build, and write qvr.lock.",
     )
     _package_option(lock)
+    lock.add_argument(
+        "--workspace", action="store_true", help="Lock every workspace member."
+    )
+    lock.add_argument(
+        "--features", metavar="NAME[,NAME...]", help="Enable named package features."
+    )
+    lock.add_argument(
+        "--no-default-features",
+        action="store_true",
+        help="Omit the package's default feature.",
+    )
     build = sub.add_parser(
         "build",
         help="Check the package against qvr.lock, refusing any module whose hashes "
         "differ from their pins.",
     )
     _package_option(build)
+    build.add_argument(
+        "--workspace", action="store_true", help="Build every workspace member."
+    )
+    build.add_argument(
+        "--offline", action="store_true", help="Use only locally cached pins."
+    )
+    fetch = sub.add_parser(
+        "fetch", help="Cache the sources and release records in qvr.lock."
+    )
+    _package_option(fetch)
+    fetch.add_argument(
+        "--workspace", action="store_true", help="Fetch pins for every member."
+    )
+    tree = sub.add_parser("tree", help="Show the dependency graph pinned in qvr.lock.")
+    tree.add_argument(
+        "name", nargs="?", help="Start at a dependency instead of the root."
+    )
+    _package_option(tree)
+    why = sub.add_parser("why", help="Show which locked packages depend on a package.")
+    why.add_argument("name", metavar="NAME")
+    _package_option(why)
     bumping = sub.add_parser(
         "bump",
         help="Classify the package's interface change against a previous version "
@@ -62,22 +153,26 @@ def add_package_parsers(
         "publish",
         help="Publish a version of a package: into a git index (committing the "
         "entry in a checkout of it), or into the signed-in account's atproto "
-        "repository as a record of its package (signed in through "
-        "QVR_ATPROTO_IDENTIFIER and QVR_ATPROTO_APP_PASSWORD or `lairs login`).",
+        "repository as a record of its package (sign in with qvr login).",
     )
     publishing.add_argument(
         "index",
-        help="A git working tree of the index, or at://<did-or-handle> for the "
-        "signed-in account's atproto repository.",
+        nargs="?",
+        help="A git index working tree or atproto publisher URL. Defaults to the signed-in account.",
     )
     publishing.add_argument(
-        "--git", required=True, metavar="URL", help="The package's repository."
+        "--git", metavar="URL", help="The package's repository (default: origin)."
     )
     publishing.add_argument(
         "--rev",
-        default="",
         metavar="REV",
-        help="The commit, tag, or branch to publish (default: the default branch).",
+        help="The source revision (default: local HEAD, or the default branch with --git).",
+    )
+    publishing.add_argument(
+        "--docs",
+        metavar="URL",
+        default="",
+        help="HTTPS documentation for this version.",
     )
     publishing.add_argument(
         "--cache",
@@ -86,12 +181,24 @@ def add_package_parsers(
         help="The git cache to read through (default: .qvr/packages of the "
         "package containing the working directory, else ~/.cache/quivers/packages).",
     )
+    publishing.add_argument(
+        "--subdir",
+        metavar="DIR",
+        help="Package directory relative to the published repository.",
+    )
+    publishing.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Check the release and preview its destination.",
+    )
     granting = sub.add_parser(
         "grant",
         help="Grant a published package its name in the signed-in account's atproto "
         "index, replacing any grant of that name.",
     )
-    granting.add_argument("index", help="The index's account, at://<did-or-handle>.")
+    granting.add_argument(
+        "index", nargs="?", help="The index account (default: Quivers)."
+    )
     granting.add_argument(
         "package",
         help="The package, @<handle-or-did>/<name>; its publisher must have "

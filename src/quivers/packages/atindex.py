@@ -65,6 +65,7 @@ from quivers.packages.atnames import (
     ENTRY_COLLECTION,
     PACKAGE_COLLECTION,
     SCHEME,
+    YANK_COLLECTION,
     GrantStatus,
     grant_status,
     package_uri,
@@ -80,8 +81,10 @@ from quivers.packages.index import (
     IndexEntry,
     IndexRequirement,
     PackageIndexError,
+    documentation_url,
 )
 from quivers.packages.lockfile import LockedData, LockedModule
+from quivers.packages.manifest import ManifestError, package_subdir
 from quivers.packages.versions import Version, VersionError, parse_requirement
 
 _TRANSPORT_MODULES = frozenset({"httpx", "lairs"})
@@ -120,9 +123,36 @@ except ModuleNotFoundError as _error:
         raise
     _TRANSPORT_UNAVAILABLE: ModuleNotFoundError | None = _error
     _open_repository: Callable[[str], RecordRepository] | None = None
-    _open_owned_repository: Callable[[str], RecordRepository] | None = None
+    _open_owned_repository: Callable[[str | None], RecordRepository] | None = None
 else:
     _TRANSPORT_UNAVAILABLE = None
+
+
+def save_publisher_login(identifier: str, password: str) -> str:
+    """Save a publisher session using the atproto transport."""
+    if _open_owned_repository is None:
+        raise PackageIndexError(_TRANSPORT_MESSAGE) from _TRANSPORT_UNAVAILABLE
+    from quivers.packages._atproto_transport import save_login
+
+    return save_login(identifier, password)
+
+
+def publisher_identity() -> tuple[str, str, str, str]:
+    """Return the authenticated handle, DID, PDS, and credential source."""
+    if _open_owned_repository is None:
+        raise PackageIndexError(_TRANSPORT_MESSAGE) from _TRANSPORT_UNAVAILABLE
+    from quivers.packages._atproto_transport import login_identity
+
+    return login_identity()
+
+
+def remove_publisher_login() -> bool:
+    """Remove the stored publisher session."""
+    if _open_owned_repository is None:
+        raise PackageIndexError(_TRANSPORT_MESSAGE) from _TRANSPORT_UNAVAILABLE
+    from quivers.packages._atproto_transport import delete_login
+
+    return delete_login()
 
 
 def record_key(name: str, version: Version) -> str:
@@ -317,6 +347,8 @@ def entry_record(
         "version": entry.version.render(),
         "git": entry.url,
         "commit": entry.commit,
+        **({"subdir": entry.subdir} if entry.subdir else {}),
+        **({"documentation": entry.documentation} if entry.documentation else {}),
         "dependencies": [
             {
                 "package": requirement.package,
@@ -509,11 +541,23 @@ def parse_record(value: JsonValue, *, where: str, package: str) -> IndexEntry:
         for item in _objects(value, "modules", where)
     )
     data = tuple(_data_pin(item, where) for item in _objects(value, "data", where))
+    try:
+        subdir = (
+            package_subdir(_text(value, "subdir", where)) if "subdir" in value else ""
+        )
+    except ManifestError as error:
+        raise PackageIndexError(f"{where}: {error}") from error
     return IndexEntry(
         name=_text(value, "name", where),
         version=version,
         url=_text(value, "git", where),
         commit=_text(value, "commit", where),
+        documentation=(
+            documentation_url(_text(value, "documentation", where))
+            if "documentation" in value
+            else ""
+        ),
+        subdir=subdir,
         dependencies=tuple(sorted(dependencies, key=lambda item: item.name)),
         modules=tuple(sorted(modules, key=lambda item: item.path)),
         data=tuple(sorted(data, key=lambda item: item.name)),
@@ -595,6 +639,7 @@ class Publisher:
     def __init__(self, repository: RecordRepository) -> None:
         self.repository = repository
         self._versions: dict[str, StoredRecord] | None = None
+        self._yanks: dict[str, JsonObject] | None = None
 
     @classmethod
     def open(cls, actor: str) -> Publisher:
@@ -673,6 +718,49 @@ class Publisher:
             except VersionError:
                 continue
         return tuple(sorted(found, key=Version.key))
+
+    def available(self, name: str) -> tuple[Version, ...]:
+        """List the published versions of a package that are available to resolve."""
+        if self._yanks is None:
+            self._yanks = {}
+            for record in self.repository.list_records(YANK_COLLECTION):
+                value = record.value
+                if isinstance(value, dict) and value.get("$type") == YANK_COLLECTION:
+                    self._yanks[record.rkey] = value
+        return tuple(
+            version
+            for version in self.versions(name)
+            if not self._is_yanked(name, version)
+        )
+
+    def _is_yanked(self, name: str, version: Version) -> bool:
+        assert self._yanks is not None
+        key = record_key(name, version)
+        value = self._yanks.get(key)
+        if value is None or value.get("yanked") is not True:
+            return False
+        record = self._records()[key]
+        reference = value.get("version")
+        return (
+            isinstance(reference, dict)
+            and reference.get("uri") == f"{SCHEME}{self.did}/{COLLECTION}/{key}"
+            and reference.get("cid") == record.cid
+        )
+
+    def yank(self, name: str, version: Version, *, yanked: bool) -> str:
+        """Set one published version's availability and return the status record URI."""
+        published = self.version(name, version)
+        key = record_key(name, version)
+        value: JsonObject = {
+            "$type": YANK_COLLECTION,
+            "version": {"uri": published.uri, "cid": published.cid},
+            "yanked": yanked,
+            "createdAt": _now(None),
+        }
+        self.repository.put_record(YANK_COLLECTION, key, value)
+        if self._yanks is not None:
+            self._yanks[key] = value
+        return f"{SCHEME}{self.did}/{YANK_COLLECTION}/{key}"
 
     def version(self, name: str, version: Version) -> PublishedVersion:
         """One published version.
@@ -753,10 +841,18 @@ class Publisher:
             raise PackageIndexError(f"{uri} exists; a published version never changes")
         package = self.package(entry.name)
         if package is None:
-            created = self.repository.create_record(
-                PACKAGE_COLLECTION, entry.name, package_record(entry.name, entry.url)
-            )
-            package = parse_package_record(created, did=self.did)
+            try:
+                created = self.repository.create_record(
+                    PACKAGE_COLLECTION,
+                    entry.name,
+                    package_record(entry.name, entry.url),
+                )
+            except PackageIndexError:
+                package = self.package(entry.name)
+                if package is None:
+                    raise
+            else:
+                package = parse_package_record(created, did=self.did)
         record = self.repository.create_record(
             COLLECTION, rkey, entry_record(entry, package=package)
         )
@@ -840,6 +936,19 @@ class AtprotoIndex:
             raise PackageIndexError(f"{where} grants {grant.name}, not {name}")
         return grant
 
+    def grants(self) -> tuple[Grant, ...]:
+        """List the index's grants, by name."""
+        grants: list[Grant] = []
+        for record in self.repository.list_records(ENTRY_COLLECTION):
+            where = self._where(record.rkey)
+            grant = parse_grant(record.value, where=where)
+            if grant.name != record.rkey:
+                raise PackageIndexError(
+                    f"{where} grants {grant.name}, not {record.rkey}"
+                )
+            grants.append(grant)
+        return tuple(sorted(grants, key=lambda grant: grant.name))
+
     def put(self, grant: Grant) -> str:
         """Write a grant, replacing the index's grant of the same name.
 
@@ -888,7 +997,7 @@ def connect_repository(url: str) -> RecordRepository:
     return _open_repository(url)
 
 
-def connect_owned_repository(url: str) -> RecordRepository:
+def connect_owned_repository(url: str | None = None) -> RecordRepository:
     """Reach the repository an account's ``at://`` URL names, signed in as its owner.
 
     The account is the one `IDENTIFIER_VARIABLE` and `PASSWORD_VARIABLE`

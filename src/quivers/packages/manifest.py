@@ -54,7 +54,7 @@ from __future__ import annotations
 import re
 import tomllib
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
 import didactic.api as dx
@@ -65,6 +65,12 @@ from quivers.packages.versions import Version, VersionError, parse_requirement
 
 MANIFEST_NAME = "qvr.toml"
 """The manifest's file name."""
+
+DEFAULT_INDEX_NAME = "default"
+"""The name of the implicit registry or its manifest override."""
+
+DEFAULT_INDEX_URL = "at://did:plc:f5ikyd5ukm7tugfwrqb5mbpq"
+"""The Quivers package registry, pinned to the account's public DID."""
 
 LOCKFILE_NAME = "qvr.lock"
 """The lockfile's file name, beside the manifest."""
@@ -273,6 +279,14 @@ class DataSpec(dx.Model):
     source: DataSource
 
 
+class Feature(dx.Model):
+    """A named selection of optional dependencies and modules."""
+
+    name: str
+    dependencies: tuple[str, ...] = ()
+    modules: tuple[str, ...] = ()
+
+
 class Manifest(dx.Model):
     """A parsed ``qvr.toml``.
 
@@ -297,6 +311,12 @@ class Manifest(dx.Model):
         The indexes, by name.
     data : tuple[DataSpec, ...]
         The data dependencies, by name.
+    features : tuple[Feature, ...]
+        The declared features, by name.
+    active_features : tuple[str, ...] | None
+        The selected features of a projected manifest.
+    disabled_modules : tuple[str, ...]
+        Modules excluded by the feature selection.
     """
 
     name: str
@@ -308,6 +328,41 @@ class Manifest(dx.Model):
     dependencies: tuple[Dependency, ...] = ()
     indexes: tuple[IndexSpec, ...] = ()
     data: tuple[DataSpec, ...] = ()
+    features: tuple[Feature, ...] = ()
+    active_features: tuple[str, ...] | None = None
+    disabled_modules: tuple[str, ...] = ()
+
+    def select_features(self, names: tuple[str, ...] | None = None) -> Manifest:
+        """Project the manifest to a feature selection, using defaults when omitted."""
+        known = {feature.name: feature for feature in self.features}
+        if names is None:
+            names = ("default",) if "default" in known else ()
+        unknown = sorted(set(names) - known.keys())
+        if unknown:
+            raise ManifestError(
+                f"package {self.name} has no feature {', '.join(unknown)}"
+            )
+        if not known:
+            return self
+        enabled = tuple(known[name] for name in sorted(set(names)))
+        dependencies = {
+            name for feature in known.values() for name in feature.dependencies
+        }
+        dependencies.difference_update(
+            name for feature in enabled for name in feature.dependencies
+        )
+        modules = {path for feature in known.values() for path in feature.modules}
+        modules.difference_update(
+            path for feature in enabled for path in feature.modules
+        )
+        return self.with_(
+            active_features=tuple(feature.name for feature in enabled),
+            disabled_modules=tuple(sorted(modules)),
+            modules=tuple(path for path in self.modules if path not in modules),
+            dependencies=tuple(
+                dep for dep in self.dependencies if dep.name not in dependencies
+            ),
+        )
 
     def datum(self, name: str) -> DataSpec | None:
         """The data dependency of a name.
@@ -367,6 +422,8 @@ class Manifest(dx.Model):
         for index in self.indexes:
             if index.name == name:
                 return index.url
+        if name == DEFAULT_INDEX_NAME:
+            return DEFAULT_INDEX_URL
         raise ManifestError(
             f"package {self.name} names the index {name!r}, which its [indexes] "
             "table does not declare"
@@ -432,6 +489,8 @@ def _dependency(name: str, value: TomlValue, where: str) -> Dependency:
             f"{here}: a package name is a lowercase identifier (letters, digits, "
             "underscores)"
         )
+    if isinstance(value, str):
+        value = {"version": value}
     if not isinstance(value, dict):
         raise ManifestError(
             f"{here} must be a table naming a path, a git repository, or a "
@@ -524,6 +583,81 @@ def _data(name: str, value: TomlValue, where: str) -> DataSpec:
     return DataSpec(name=name, source=LayersData(uri=uri, path=path, revision=revision))
 
 
+def package_subdir(path: str) -> str:
+    """Normalize a package subdirectory that stays within a repository."""
+    posix = PurePosixPath(path)
+    if (
+        posix.is_absolute()
+        or ".." in posix.parts
+        or PureWindowsPath(path).drive
+        or "\\" in path
+    ):
+        raise ManifestError(
+            "the package subdirectory must be relative to the repository root"
+        )
+    return posix.as_posix() if posix.parts else ""
+
+
+def package_directory(repository: Path, subdir: str) -> Path:
+    """Resolve a package subdirectory without following links out of the checkout."""
+    root = repository.resolve()
+    directory = (root / package_subdir(subdir)).resolve()
+    if not directory.is_relative_to(root):
+        raise ManifestError("the package subdirectory resolves outside its repository")
+    return directory
+
+
+def implicit_index(names: tuple[str, ...], *, where: str) -> str:
+    """Choose a registry for an unqualified version.
+
+    A declared default takes precedence. A sole declared index also serves
+    as the default.
+    """
+    if not names or DEFAULT_INDEX_NAME in names:
+        return DEFAULT_INDEX_NAME
+    if len(names) == 1:
+        return names[0]
+    raise ManifestError(
+        f'{where} must name its index (index = "..."): the manifest declares '
+        f"several: {', '.join(names)}"
+    )
+
+
+def _feature_names(value: TomlValue, where: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ManifestError(f"{where} must be a list of strings")
+    return tuple(sorted({item for item in value if isinstance(item, str)}))
+
+
+def _features(
+    features: Mapping[str, TomlValue], package: str, dependencies: set[str], where: str
+) -> tuple[Feature, ...]:
+    parsed: list[Feature] = []
+    for name, value in sorted(features.items()):
+        here = f"{where}: features.{name}"
+        if not _NAME.fullmatch(name):
+            raise ManifestError(f"{here}: a feature name is a lowercase identifier")
+        if isinstance(value, list):
+            value = {"dependencies": value}
+        if not isinstance(value, dict):
+            raise ManifestError(f"{here} must be a list of dependencies or a table")
+        _refuse_unknown(value, ("dependencies", "modules"), here)
+        names = _feature_names(value.get("dependencies", []), f"{here}.dependencies")
+        unknown = sorted(set(names) - dependencies)
+        if unknown:
+            raise ManifestError(
+                f"{here} names undeclared dependencies: {', '.join(unknown)}"
+            )
+        modules = _feature_names(value.get("modules", []), f"{here}.modules")
+        for module in modules:
+            if _module_path(module, here).split(".")[0] != package:
+                raise ManifestError(
+                    f"{here} names module {module} outside package {package}"
+                )
+        parsed.append(Feature(name=name, dependencies=names, modules=modules))
+    return tuple(parsed)
+
+
 def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
     """Read a manifest from its text.
 
@@ -552,7 +686,7 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
         raise ManifestError(f"{where}: {error}") from error
     _refuse_unknown(
         document,
-        ("package", "holes", "links", "dependencies", "indexes", "data"),
+        ("package", "holes", "links", "dependencies", "indexes", "data", "features"),
         where,
     )
     package = _table(document, "package", where)
@@ -637,18 +771,11 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
         if isinstance(origin, IndexSource):
             declared = tuple(index.name for index in indexes)
             if not origin.index:
-                if len(declared) != 1:
-                    raise ManifestError(
-                        f"{where}: dependencies.{dependency_name} must name its "
-                        'index (index = "..."): the manifest declares '
-                        + (
-                            "no [indexes]"
-                            if not declared
-                            else f"several: {', '.join(declared)}"
-                        )
-                    )
-                dependency = dependency.with_(source=origin.with_(index=declared[0]))
-            elif origin.index not in declared:
+                index = implicit_index(
+                    declared, where=f"{where}: dependencies.{dependency_name}"
+                )
+                dependency = dependency.with_(source=origin.with_(index=index))
+            elif origin.index not in (*declared, DEFAULT_INDEX_NAME):
                 raise ManifestError(
                     f"{where}: dependencies.{dependency_name} names the index "
                     f"{origin.index!r}, which [indexes] does not declare"
@@ -668,6 +795,12 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
         dependencies=tuple(dependencies),
         indexes=tuple(indexes),
         data=data,
+        features=_features(
+            _table(document, "features", where),
+            name,
+            {dependency.name for dependency in dependencies},
+            where,
+        ),
     )
 
 

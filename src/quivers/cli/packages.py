@@ -19,36 +19,59 @@ one ``--package DIR`` names.
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
+import os
 import sys
 from pathlib import Path
 
 from quivers.cli.migrations._common import MigrationError
+from quivers.dsl.compiler import CompileError
 from quivers.dsl.modules import ModuleError
+from quivers.dsl.modules.loader import STANDARD_LIBRARY_NAME
 from quivers.dsl.parser import ParseError
 from quivers.packages.bump import BumpError
 from quivers.packages.git import GitCache, GitError
-from quivers.packages.atnames import grant_status
-from quivers.packages.atrepo import is_atproto_index
+from quivers.packages.atindex import (
+    Publisher,
+    connect_owned_repository,
+    publisher_identity,
+    remove_publisher_login,
+    save_publisher_login,
+)
+from quivers.packages.atnames import grant_status, is_actor, parse_package_reference
+from quivers.packages.atrepo import IDENTIFIER_VARIABLE, is_atproto_index
 from quivers.packages.index import PackageIndexError
 from quivers.packages.lenses import LensError
-from quivers.packages.lockfile import LockfileError
-from quivers.packages.manifest import ManifestError, find_package_root
+from quivers.packages.lockfile import Lockfile, LockfileError, read_lockfile
+from quivers.packages.manifest import (
+    DEFAULT_INDEX_NAME,
+    DEFAULT_INDEX_URL,
+    ManifestError,
+    find_package_root,
+    implicit_index,
+    read_manifest,
+)
 from quivers.packages.migration import DependencyMigrationError, DependencyMigrator
 from quivers.packages.release import (
     ReleaseError,
     bump,
     previous_version,
+    publication_source,
     grant,
     publish,
     publish_record,
 )
+from quivers.packages.project import dependency_edit, scaffold
+from quivers.packages.projects import find_workspace_root, workspace_members
+from quivers.packages.registry import registry_entry, registry_info, search
 from quivers.packages.resolve import ResolutionError
 from quivers.packages.versions import Version, VersionError
 from quivers.packages.workspace import PackageError, Workspace
 
 _FAILURES = (
     BumpError,
+    CompileError,
     DependencyMigrationError,
     GitError,
     LensError,
@@ -56,6 +79,7 @@ _FAILURES = (
     ManifestError,
     MigrationError,
     ModuleError,
+    OSError,
     PackageError,
     PackageIndexError,
     ParseError,
@@ -73,12 +97,253 @@ def _workspace(args: argparse.Namespace) -> Workspace:
             f"no qvr.toml at or above {start}: a package is a directory with a "
             "qvr.toml manifest"
         )
+    enclosing = find_workspace_root(root)
+    if enclosing is not None:
+        for member in workspace_members(enclosing):
+            if member.root == root:
+                return member
     return Workspace(root)
 
 
 def _fail(error: Exception) -> int:
     print(f"qvr: {error}", file=sys.stderr)
     return 1
+
+
+def _registry_url(directory: Path, explicit: str | None) -> str:
+    root = find_package_root(directory)
+    if root is None:
+        return explicit or DEFAULT_INDEX_URL
+    manifest = read_manifest(root)
+    names = tuple(index.name for index in manifest.indexes)
+    if explicit is None:
+        return manifest.index_url(implicit_index(names, where=str(root / "qvr.toml")))
+    return (
+        manifest.index_url(explicit)
+        if explicit in (*names, DEFAULT_INDEX_NAME)
+        else explicit
+    )
+
+
+def _reference(text: str) -> tuple[str, Version | None]:
+    name, at, version = text.rpartition("@")
+    if at and name:
+        return name, Version.parse(version)
+    return text, None
+
+
+def _cache(directory: Path) -> GitCache:
+    root = find_package_root(directory)
+    if root is not None:
+        return GitCache.for_package(root)
+    return GitCache(Path.home() / ".cache" / "quivers" / "packages")
+
+
+def _scaffold_main(args: argparse.Namespace) -> int:
+    manifest = scaffold(Path(args.directory), args.name, new=args.cmd == "new")
+    print(f"created {manifest}")
+    return 0
+
+
+def _add_main(args: argparse.Namespace) -> int:
+    workspace = _workspace(args)
+    name, version = _reference(args.dependency)
+    manifest = read_manifest(workspace.root)
+    publisher = args.publisher
+    if name.startswith("@"):
+        if any((args.index, args.git, args.path, publisher)):
+            raise ManifestError(
+                "a publisher-qualified dependency already names its source"
+            )
+        try:
+            publisher, name = parse_package_reference(name)
+        except ValueError as error:
+            raise ManifestError(str(error)) from error
+    if name == STANDARD_LIBRARY_NAME:
+        raise ManifestError(f"{name} ships with Quivers and is already available")
+    if manifest.dependency(name) is not None:
+        raise ManifestError(
+            f"{workspace.root / 'qvr.toml'} already declares a dependency on {name}"
+        )
+    if args.rev and not args.git:
+        raise ManifestError("--rev requires --git")
+    if args.path or args.git:
+        if version is not None:
+            raise ManifestError("omit @VERSION when adding a path or git dependency")
+        if args.path:
+            relative = os.path.relpath(Path(args.path).absolute(), workspace.root)
+            fields = {"path": Path(relative).as_posix()}
+        else:
+            fields = {"git": args.git}
+        if args.rev:
+            fields["rev"] = args.rev
+    else:
+        reference = f"@{publisher}/{name}" if publisher else name
+        url = manifest.index_url(args.index) if args.index else ""
+        if version is None:
+            if not (url or publisher):
+                url = _registry_url(workspace.root, None)
+            version = registry_entry(url, reference, workspace.cache).version
+        fields = {"version": version.render()}
+        if args.index:
+            fields["index"] = args.index
+        if publisher:
+            fields["package"] = reference
+    path = workspace.root / "qvr.toml"
+    lock = workspace.edit_dependencies(
+        lambda text: dependency_edit(text, name, fields, where=str(path)),
+        relock=not args.no_lock,
+        adding=True,
+    )
+    print(f"added {name} to {path}")
+    if lock is not None:
+        print(f"wrote {workspace.root / 'qvr.lock'}")
+    return 0
+
+
+def _remove_main(args: argparse.Namespace) -> int:
+    workspace = _workspace(args)
+    path = workspace.root / "qvr.toml"
+    lock = workspace.edit_dependencies(
+        lambda text: dependency_edit(text, args.name, where=str(path)),
+        relock=not args.no_lock,
+    )
+    print(f"removed {args.name} from {path}")
+    if lock is not None:
+        print(f"wrote {workspace.root / 'qvr.lock'}")
+    return 0
+
+
+def _update_main(args: argparse.Namespace) -> int:
+    workspace = _workspace(args)
+    old = read_lockfile(workspace.root) if args.dry_run else None
+    lock = workspace.update(args.name, dry_run=args.dry_run)
+    if args.dry_run and old is not None:
+        _print_update(old, lock)
+        return 0
+    pin = lock.package(args.name)
+    assert pin is not None
+    print(f"locked {pin.name} {pin.version.render()} in {workspace.root / 'qvr.lock'}")
+    return 0
+
+
+def _print_update(old: Lockfile, new: Lockfile) -> None:
+    names = sorted({pin.name for lock in (old, new) for pin in lock.packages})
+    changed = False
+    for name in names:
+        before, after = old.package(name), new.package(name)
+        if before == after:
+            continue
+        changed = True
+        if before is None:
+            assert after is not None
+            print(f"add {name} {after.version.render()}")
+        elif after is None:
+            print(f"remove {name} {before.version.render()}")
+        elif before.version != after.version:
+            print(
+                f"update {name} {before.version.render()} -> {after.version.render()}"
+            )
+        elif before.commit != after.commit:
+            print(f"update {name} {before.commit[:12]} -> {after.commit[:12]}")
+        else:
+            print(f"refresh pins for {name} {after.version.render()}")
+    if not changed:
+        print("all package selections are current")
+
+
+def _search_main(args: argparse.Namespace) -> int:
+    directory = Path.cwd()
+    url = _registry_url(directory, args.index)
+    for name, version, origin in search(url, args.query, _cache(directory)):
+        print(f"{name} {version.render()}  {origin}")
+    return 0
+
+
+def _info_main(args: argparse.Namespace) -> int:
+    directory = Path.cwd()
+    name, version = _reference(args.dependency)
+    url = "" if name.startswith("@") else _registry_url(directory, args.index)
+    package = registry_info(url, name, _cache(directory), version)
+    print(package.name)
+    if package.publisher:
+        print(f"publisher  @{package.publisher}/{package.name}")
+    if url:
+        print(f"registry   {url}")
+    if package.grant is not None:
+        print(f"grant      {package.grant.status}")
+    for label, versions in (
+        ("available", package.available),
+        ("yanked", package.yanked),
+    ):
+        values = ", ".join(v.render() for v in reversed(versions))
+        print(f"{label:<10} {values or 'none'}")
+    if package.entry is not None:
+        entry = package.entry
+        print(f"release    {entry.version.render()}")
+        print(f"source     {entry.url} at {entry.commit}")
+        if entry.subdir:
+            print(f"directory  {entry.subdir}")
+        if entry.documentation:
+            print(f"docs       {entry.documentation}")
+        for dependency in entry.dependencies:
+            print(f"requires   {dependency.name} {dependency.minimum.render()}")
+    return 0
+
+
+def _whoami_main(_args: argparse.Namespace) -> int:
+    handle, did, pds, source = publisher_identity()
+    print(f"{handle + ' ' if handle else ''}{did}")
+    print(f"PDS {pds} ({source})")
+    return 0
+
+
+def _logout_main(_args: argparse.Namespace) -> int:
+    removed = remove_publisher_login()
+    print(
+        "removed the saved atproto session" if removed else "no saved atproto session"
+    )
+    if os.environ.get(IDENTIFIER_VARIABLE):
+        print("atproto credentials from the environment remain active")
+    return 0
+
+
+def _docs_main(args: argparse.Namespace) -> int:
+    directory = Path.cwd()
+    name, version = _reference(args.dependency)
+    url = "" if name.startswith("@") else _registry_url(directory, args.index)
+    entry = registry_entry(url, name, _cache(directory), version)
+    if not entry.documentation:
+        raise PackageIndexError(
+            f"{entry.name} {entry.version.render()} has no documentation URL"
+        )
+    print(entry.documentation)
+    return 0
+
+
+def _yank_main(args: argparse.Namespace) -> int:
+    name, version = _reference(args.dependency)
+    if version is None:
+        raise VersionError("qvr yank needs NAME@VERSION")
+    publisher = Publisher(connect_owned_repository(args.publisher))
+    uri = publisher.yank(name, version, yanked=not args.undo)
+    print(f"{'restored' if args.undo else 'yanked'} {name} {version.render()} ({uri})")
+    return 0
+
+
+def _login_main(args: argparse.Namespace) -> int:
+    if not is_actor(args.identifier):
+        raise PackageIndexError("sign in with an atproto handle or DID")
+    if not sys.stdin.isatty():
+        raise PackageIndexError(
+            "qvr login needs a terminal to read an app password without echo"
+        )
+    password = getpass.getpass("App password: ")
+    if not password:
+        raise PackageIndexError("an app password is required")
+    did = save_publisher_login(args.identifier, password)
+    print(f"signed in as {did}")
+    return 0
 
 
 def lock_main(args: argparse.Namespace) -> int:
@@ -94,11 +359,45 @@ def lock_main(args: argparse.Namespace) -> int:
     int
         0 when the lockfile was written, 1 on a refusal.
     """
-    try:
-        workspace = _workspace(args)
-        locked = workspace.lock()
-    except _FAILURES as error:
-        return _fail(error)
+    workspaces = _workspaces(args)
+    plans: list[tuple[Workspace, Lockfile]] = []
+    for workspace in workspaces:
+        features: tuple[str, ...] | None = None
+        if args.features is not None or args.no_default_features:
+            if len(workspaces) != 1:
+                raise ManifestError(
+                    "select one workspace member with --package to choose features"
+                )
+            manifest = read_manifest(workspace.root)
+            selected = args.features.split(",") if args.features is not None else []
+            if not args.no_default_features and any(
+                f.name == "default" for f in manifest.features
+            ):
+                selected.append("default")
+            features = tuple(selected)
+        plans.append((workspace, workspace.plan_lock(features=features)))
+    for workspace, locked in plans:
+        workspace.write_lock(locked)
+        _print_lock(workspace, locked)
+    return 0
+
+
+def _workspaces(args: argparse.Namespace) -> tuple[Workspace, ...]:
+    directory = Path.cwd().resolve()
+    root = find_workspace_root(directory)
+    if args.workspace and args.package:
+        raise ManifestError("select either --workspace or --package")
+    if args.workspace:
+        if root is None:
+            raise ManifestError(f"no qvr-workspace.toml at or above {directory}")
+        return workspace_members(root)
+    if args.package is None and directory == root:
+        assert root is not None
+        return workspace_members(root)
+    return (_workspace(args),)
+
+
+def _print_lock(workspace: Workspace, locked: Lockfile) -> None:
     for package in locked.packages:
         modules = len(package.modules)
         where = package.location or package.source
@@ -128,7 +427,6 @@ def lock_main(args: argparse.Namespace) -> int:
                 f"locked data {owner}.{datum.name} ({what}) blake3:{datum.blake3[:12]}"
             )
     print(f"wrote {workspace.root / 'qvr.lock'}")
-    return 0
 
 
 def build_main(args: argparse.Namespace) -> int:
@@ -144,16 +442,56 @@ def build_main(args: argparse.Namespace) -> int:
     int
         0 when every pin holds and every module checks, 1 otherwise.
     """
-    try:
-        workspace = _workspace(args)
-        locked, modules = workspace.build()
-    except _FAILURES as error:
-        return _fail(error)
-    print(
-        f"built {locked.root}: {len(modules)} module{'s' if len(modules) != 1 else ''} "
-        f"against {len(locked.packages)} pinned package"
-        f"{'s' if len(locked.packages) != 1 else ''}"
-    )
+    for workspace in _workspaces(args):
+        locked, modules = workspace.build(offline=args.offline)
+        print(
+            f"built {locked.root}: {len(modules)} module{'s' if len(modules) != 1 else ''} "
+            f"against {len(locked.packages)} pinned package"
+            f"{'s' if len(locked.packages) != 1 else ''}"
+        )
+    return 0
+
+
+def _fetch_main(args: argparse.Namespace) -> int:
+    for workspace in _workspaces(args):
+        lock = workspace.fetch()
+        print(f"cached {lock.root} and its {len(lock.packages)} pinned dependencies")
+    return 0
+
+
+def _graph_main(args: argparse.Namespace) -> int:
+    lock = _workspace(args).require_lock()
+    name = args.name or lock.root
+    packages = {pin.name: pin for pin in lock.packages}
+    edges = {lock.root: lock.dependencies}
+    edges.update({pin.name: pin.dependencies for pin in lock.packages})
+    if name not in edges:
+        raise ResolutionError(f"{name} is absent from qvr.lock")
+    if args.cmd == "why":
+        parents: dict[str, list[str]] = {item: [] for item in edges}
+        for parent, children in sorted(edges.items()):
+            for child in children:
+                if child in parents:
+                    parents[child].append(parent)
+        edges = {child: tuple(owners) for child, owners in parents.items()}
+    seen: set[str] = set()
+
+    pending = [(name, "", "")]
+    while pending:
+        node, prefix, marker = pending.pop()
+        pin = packages.get(node)
+        version = f" {pin.version.render()}" if pin is not None else ""
+        children = edges.get(node, ())
+        repeated = node in seen and bool(children)
+        print(f"{prefix}{marker}{node}{version}{' (*)' if repeated else ''}")
+        if repeated:
+            continue
+        seen.add(node)
+        indent = prefix + {"└── ": "    ", "├── ": "│   ", "": ""}[marker]
+        pending.extend(
+            (child, indent, "└── " if index == len(children) - 1 else "├── ")
+            for index, child in reversed(tuple(enumerate(children)))
+        )
     return 0
 
 
@@ -222,31 +560,50 @@ def publish_main(args: argparse.Namespace) -> int:
     int
         0 when the entry was committed (or its record created), 1 on a refusal.
     """
-    if args.cache:
-        cache = GitCache(Path(args.cache))
-    else:
-        package = find_package_root(Path.cwd())
-        cache = (
-            GitCache.for_package(package)
-            if package is not None
-            else GitCache(Path.home() / ".cache" / "quivers" / "packages")
-        )
-    target = str(args.index)
+    directory = Path.cwd()
+    cache = GitCache(Path(args.cache)) if args.cache else _cache(directory)
+    target = args.index
     try:
-        if is_atproto_index(target):
-            entry, uri = publish_record(target, str(args.git), str(args.rev), cache)
-            destination = uri
-
+        source = find_package_root(directory) or directory
+        url, revision, subdir = publication_source(
+            source,
+            args.git or "",
+            args.rev,
+            args.subdir,
+        )
+        if target is None or is_atproto_index(target):
+            entry, destination = publish_record(
+                target,
+                url,
+                revision,
+                cache,
+                documentation=args.docs,
+                subdir=subdir,
+                dry_run=args.dry_run,
+            )
         else:
-            entry = publish(Path(target), str(args.git), str(args.rev), cache)
+            entry = publish(
+                Path(target),
+                url,
+                revision,
+                cache,
+                documentation=args.docs,
+                subdir=subdir,
+                dry_run=args.dry_run,
+            )
             destination = target
-
     except _FAILURES as error:
         return _fail(error)
+    action = "would publish" if args.dry_run else "published"
+    commit = entry.commit if args.dry_run else entry.commit[:12]
     print(
-        f"published {entry.name} {entry.version.render()} ({entry.url} at "
-        f"{entry.commit[:12]}) to {destination}"
+        f"{action} {entry.name} {entry.version.render()} ({entry.url} at {commit}) to {destination}"
     )
+    if args.dry_run:
+        if entry.documentation:
+            print(f"documentation  {entry.documentation}")
+        for requirement in entry.dependencies:
+            print(f"requires       {requirement.name} {requirement.minimum.render()}")
     return 0
 
 
@@ -269,7 +626,9 @@ def grant_main(args: argparse.Namespace) -> int:
         print(f"qvr grant: --status: {error}", file=sys.stderr)
         return 2
     try:
-        granted, uri = grant(str(args.index), str(args.package), status=status)
+        granted, uri = grant(
+            args.index or DEFAULT_INDEX_URL, str(args.package), status=status
+        )
     except _FAILURES as error:
         return _fail(error)
     print(f"granted {granted.name} to {granted.package} ({granted.status}) at {uri}")
@@ -347,13 +706,31 @@ def main(args: argparse.Namespace) -> int:
         The command's exit status.
     """
     commands = {
+        "add": _add_main,
+        "remove": _remove_main,
+        "docs": _docs_main,
+        "init": _scaffold_main,
+        "login": _login_main,
+        "new": _scaffold_main,
+        "search": _search_main,
+        "update": _update_main,
+        "yank": _yank_main,
+        "info": _info_main,
+        "logout": _logout_main,
+        "whoami": _whoami_main,
         "lock": lock_main,
         "build": build_main,
+        "fetch": _fetch_main,
+        "tree": _graph_main,
+        "why": _graph_main,
         "bump": bump_main,
         "publish": publish_main,
         "grant": grant_main,
     }
-    return commands[str(args.cmd)](args)
+    try:
+        return commands[str(args.cmd)](args)
+    except _FAILURES as error:
+        return _fail(error)
 
 
 __all__: list[str] = []

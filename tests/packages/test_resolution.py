@@ -216,3 +216,51 @@ def test_the_lockfile_is_the_same_from_any_directory_and_cache(
     newest = git(registry.index_bare, "rev-parse", "HEAD")
     assert newest != first_index
     assert again == texts[0].replace(first_index, newest)
+
+
+def test_selective_updates_keep_other_versions_and_replay_the_lock(
+    registry: Registry, tmp_path: Path
+) -> None:
+    for name in ("alpha", "beta"):
+        registry.published(name, "1.0.0")
+        registry.published(name, "1.1.0")
+        registry.published(name, "1.2.0")
+        registry.published(name, "2.0.0")
+    registry.published("core", "1.0.0")
+    registry.published("core", "1.1.0")
+    registry.published("core", "1.2.0")
+    registry.published("beta", "1.3.0", {"core": "1.2.0"})
+    registry.published("core", "2.0.0")
+    registry.published("beta", "1.4.0", {"core": "2.0.0"})
+    url = registry.index_location()
+    root = _root(
+        tmp_path / "app",
+        'alpha = "1.0.0"\nbeta = "1.0.0"\ncore = "1.0.0"\n',
+        url,
+    )
+    workspace = Workspace(root)
+    workspace.lock()
+    alpha = workspace.update("alpha").package("alpha")
+    assert alpha is not None and alpha.version.render() == "1.2.0"
+    lock = workspace.update("beta")
+    assert lock.package("alpha") == alpha
+    beta = lock.package("beta")
+    assert beta is not None and beta.version.render() == "1.3.0"
+    core = lock.package("core")
+    assert core is not None and core.version.render() == "1.2.0"
+    assert workspace.build()[0] == lock
+    assert 'alpha = "1.0.0"' in (root / "qvr.toml").read_text()
+
+    from quivers.cli import main
+
+    registry.published("delta", "1.0.0")
+    assert main(["add", "delta@1.0.0", "--package", str(root)]) == 0
+    edited, _modules = workspace.build()
+    assert edited.package("alpha") == alpha
+    assert edited.package("beta") == beta
+    assert edited.package("delta") is not None
+    assert main(["remove", "delta", "--package", str(root)]) == 0
+    edited, _modules = workspace.build()
+    assert edited.package("alpha") == alpha
+    assert edited.package("beta") == beta
+    assert edited.package("delta") is None

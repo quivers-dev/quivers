@@ -14,6 +14,8 @@ from quivers.packages.lockfile import (
     render_lockfile,
 )
 from quivers.packages.manifest import (
+    DEFAULT_INDEX_NAME,
+    DEFAULT_INDEX_URL,
     GitSource,
     IndexSource,
     ManifestError,
@@ -105,7 +107,7 @@ def test_a_manifest_reads_every_table() -> None:
         ),
         (
             '[package]\nname = "d"\nversion = "1.0.0"\n[dependencies]\n'
-            'w = { version = "1.0.0" }\n',
+            'w = { version = "1.0.0" }\n[indexes]\na = "a"\nb = "b"\n',
             "must name its index",
         ),
         (
@@ -141,7 +143,7 @@ def test_a_manifest_reads_every_table() -> None:
         ),
         (
             '[package]\nname = "d"\nversion = "1.0.0"\n[dependencies]\nw = "1.0"\n',
-            r"from an index or a publisher, e\.g\. \{ version",
+            "dependencies.w: .* is not a version",
         ),
         (
             '[package]\nname = "d"\nversion = "1.0.0"\nsource = "../elsewhere"\n',
@@ -252,7 +254,7 @@ def test_a_lockfile_renders_deterministically_and_reads_back() -> None:
 @pytest.mark.parametrize(
     ("text", "message"),
     [
-        ('lock-version = 3\nroot = "x"\n', "lock-version must be one of 1, 2"),
+        ('lock-version = 4\nroot = "x"\n', "lock-version must be one of 1, 2, 3"),
         ("lock-version = 1\n", "root must be a string"),
         (
             'lock-version = 1\nroot = "x"\n[[package]]\nname = "w"\nversion = "1.0.0"\n'
@@ -264,3 +266,19 @@ def test_a_lockfile_renders_deterministically_and_reads_back() -> None:
 def test_a_malformed_lockfile_is_refused(text: str, message: str) -> None:
     with pytest.raises(LockfileError, match=message):
         parse_lockfile(text)
+
+
+def test_registry_default_and_manifest_override() -> None:
+    text = (
+        '[package]\nname = "app"\nversion = "0.1.0"\n[dependencies]\ncore = "1.0.0"\n'
+    )
+    implicit = parse_manifest(text)
+    assert implicit.dependencies[0].source == IndexSource(
+        index=DEFAULT_INDEX_NAME, minimum=Version.parse("1.0.0")
+    )
+    assert implicit.index_url(DEFAULT_INDEX_NAME) == DEFAULT_INDEX_URL
+    override = parse_manifest(
+        text + '[indexes]\nother = "elsewhere"\ndefault = "local"\n'
+    )
+    assert override.dependencies == implicit.dependencies
+    assert override.index_url(DEFAULT_INDEX_NAME) == "local"

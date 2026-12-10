@@ -4,6 +4,19 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.85.0] - 2026-12-10
+
+### Added
+
+- **Package registry workflows.** Quivers provides a default atproto registry, package scaffolding with `qvr new` and `qvr init`, dependency editing with `qvr add`, and selective updates with `qvr update`. `qvr login` saves a publishing session. `qvr search` discovers grants, `qvr docs` finds documentation for a release, and `qvr yank` changes release availability while preserving locked builds.
+- **Package inspections and preflight.** `qvr info` describes a registry release, `qvr tree` and `qvr why` show locked dependencies, and `qvr update --dry-run` previews pin changes. `qvr publish --dry-run` checks a release before publication. `qvr whoami` and `qvr logout` manage the publisher session.
+- **Coordinated dependency edits and offline builds.** `qvr add` and `qvr remove` check the edited dependency graph and refresh its lockfile together. `qvr fetch` caches locked source and release records for `qvr build --offline`.
+- **Package workspaces and features.** A `qvr-workspace.toml` groups members with a shared source cache. Manifests can declare dependencies and modules behind named features, and the lockfile records feature selections.
+
+### Changed
+
+- **Lockfile format.** Format 3 records feature choices and explicit release selections. Quivers continues to read formats 1 and 2.
+
 ## [0.84.0] - 2026-12-09
 
 ### Added
