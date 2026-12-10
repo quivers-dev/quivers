@@ -4581,6 +4581,13 @@ class _ProgramsMixin:
         self._value_extents_stack.append(self._checked_value_extents(decl.name))
         checked_batch_shapes = {}
         checked_batch_ranks: dict[str, int] = {}
+        # A program the checked module holds no entry for (one using a
+        # construct the checked calculus does not elaborate yet, such as
+        # a tensor's ``trace()``) has no checked sites; its draws keep
+        # the runtime's own reading of their annotation
+        # (`_annotation_fixes_the_event`). Every other draw reads its
+        # checked site.
+        native = False
         checked_module = self._available_qiec_module()
         if checked_module is not None:
             instantiated = self._instantiated_program_contracts.get(decl.name)
@@ -4596,6 +4603,7 @@ class _ProgramsMixin:
                     None,
                 )
             )
+            native = checked_entry is None
             if checked_entry is not None:
                 for site in checked_entry.sites:
                     plate = PlateShape(batch=site.batch, event=site.event)
@@ -4681,9 +4689,19 @@ class _ProgramsMixin:
                     step.line,
                     step.col,
                 )
-                annotated_event = self._annotation_is_event_axis(
-                    step, self._checked_batch_rank(checked_batch_ranks, step)
-                )
+                if native:
+                    annotated_event = (
+                        step.index.name
+                        if isinstance(step.index, TypeName)
+                        and self._annotation_fixes_the_event(
+                            step, idx_space, bound_vars
+                        )
+                        else None
+                    )
+                else:
+                    annotated_event = self._annotation_is_event_axis(
+                        step, self._checked_batch_rank(checked_batch_ranks, step)
+                    )
                 if annotated_event is not None:
                     if step.name in bound_vars:
                         raise CompileError(
@@ -4791,7 +4809,9 @@ class _ProgramsMixin:
                 matrix_spec = self._matrix_family_spec(step.morphism)
                 is_matrix_draw = (
                     matrix_spec is not None or step.morphism == "InverseWishart"
-                ) and self._checked_batch_rank(checked_batch_ranks, step) == 0
+                ) and (
+                    native or self._checked_batch_rank(checked_batch_ranks, step) == 0
+                )
                 if is_matrix_draw:
                     if axes_cod is not None:
                         raise CompileError(
@@ -7609,6 +7629,64 @@ class _ProgramsMixin:
                 )
             batch = found
         return batch
+
+    def _annotation_fixes_the_event(
+        self,
+        step: PlateDrawStep,
+        index: SetObject,
+        bound_vars: Mapping[str, AnySpace | None],
+    ) -> bool:
+        """Whether an annotation names a vector family's event in a native draw.
+
+        A vector family's draw annotated ``w : K`` with no axis-role
+        clause is one variate over ``K`` unless its arguments fix an
+        event of another size: ``Dirichlet(concentration=1.0)``
+        annotated ``: K`` is one point of the ``K``-simplex, while
+        ``Dirichlet(concentration=[1.0, 2.0, 3.0])`` annotated ``: Item``
+        is one three-simplex point per item. An argument fixes the event
+        when it is a list, whose length is the event's size, or a name
+        bound to a vector.
+
+        Parameters
+        ----------
+        step : PlateDrawStep
+            The annotated draw.
+        index : SetObject
+            The annotation's object.
+        bound_vars : Mapping[str, AnySpace | None]
+            The spaces of the names bound so far.
+
+        Returns
+        -------
+        bool
+            Whether the annotation is the draw's event axis.
+        """
+        record = self._distribution_families.get(step.morphism)
+        if (
+            record is None
+            or record.event_rank != 1
+            or get_inline_param_names(step.morphism, self._family_catalog) is None
+            or getattr(step, "axes", None) is not None
+            or not isinstance(step.index, TypeName)
+        ):
+            return False
+        sizes: set[int] = set()
+        for argument in step.args or ():
+            value = argument.value if isinstance(argument, DrawArgNamed) else argument
+            if isinstance(value, DrawArgList) and value.items:
+                sizes.add(len(value.items))
+            elif isinstance(value, DrawArgName):
+                space = bound_vars.get(value.text)
+                if isinstance(space, Euclidean) and space.plate_rows is None:
+                    if space.dim > 1:
+                        sizes.add(space.dim)
+                elif isinstance(space, ContinuousSpace) and not isinstance(
+                    space, Euclidean
+                ):
+                    dim = getattr(space, "dim", None)
+                    if isinstance(dim, int) and dim > 1:
+                        sizes.add(dim)
+        return not sizes or sizes == {int(index.size)}
 
     def _holds_batch_as_coordinates(self, draw: DrawStep) -> bool:
         """Whether a draw's family holds an argument batch as its coordinates.
