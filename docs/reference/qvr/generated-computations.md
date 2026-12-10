@@ -866,7 +866,8 @@ through `source`. For LogProb, the accepting log weight is zero.
 Parallel paths, distinct analyses of the same word, and epsilon
 cycles produce one membership result per word. A path contributes
 to membership only when its initial, arc, and final weights are all
-nonzero.
+nonzero in the relation's algebra. In LogProb, a log weight of
+negative infinity excludes a path, and a log weight of zero keeps it.
 
 For instance, if `prefer` accepts transcriptions and `read` maps
 those transcriptions to messages, the following recipe keeps the
@@ -878,8 +879,8 @@ relation restricted = join(perceive, expressible, 1, 0, keep_shared=true)
 ```
 
 The weights record retains the fields from `source`, and each
-query uses the supplied values to decide membership. Changing a
-positive value to zero can remove a word. Uses of a field inside
+query uses their current values to decide membership. Setting a
+field to the algebra's zero can remove a word. Uses of a field inside
 `support` contribute zero to path counts and derivatives. Uses of
 the same field outside `support` retain their ordinary meaning.
 Computing the deterministic acceptor can increase the number of

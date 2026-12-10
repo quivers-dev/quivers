@@ -253,6 +253,22 @@ def _construct_step(
     max_states: int,
     max_work: int,
 ) -> RationalRelation:
+    """Apply one checked operation within the cascade's construction limits.
+
+    Parameters
+    ----------
+    step : RelationCascadeStep
+        The operation and its tape arguments.
+    left, right : RationalRelation or None
+        The bound operands. A unary step has no right operand.
+    max_states, max_work : int
+        Limits on states, construction work, and stored records.
+
+    Returns
+    -------
+    RationalRelation
+        The bound result after checking its topology size.
+    """
     assert step.operation is not None
     _preflight_expanding_step(
         step.operation,
@@ -289,7 +305,19 @@ def _construct_step(
 def _support_dependencies(
     steps: tuple[RelationCascadeStep, ...],
 ) -> set[tuple[int, bool]]:
-    # The second coordinate asks for a topology of live paths only.
+    """Find which steps need weighted paths, live paths, or both.
+
+    Parameters
+    ----------
+    steps : tuple of RelationCascadeStep
+        The checked cascade in dependency order.
+
+    Returns
+    -------
+    set of pairs
+        Each step index paired with True below a support operation or
+        False elsewhere. A shared step may occur in both contexts.
+    """
     pending = [(len(steps) - 1, False)]
     reached: set[tuple[int, bool]] = set()
     while pending:
@@ -354,7 +382,13 @@ class RelationCascadeSpec(QiecModel):
 
     @property
     def has_support(self) -> bool:
-        """Whether a support operation makes topology depend on live weights."""
+        """Check whether topology depends on the current weights.
+
+        Returns
+        -------
+        bool
+            True if any step takes the support of its operand.
+        """
         return any(step.operation == "support" for step in self.steps)
 
     @dx.model_validator()
@@ -518,7 +552,24 @@ class RelationCascadeSpec(QiecModel):
         max_work: int,
         support_dead: frozenset[ParameterId] | None,
     ) -> RationalRelation:
-        """Construct support from live leaf occurrences before any numerical product."""
+        """Determine support before multiplying the primitive weights.
+
+        Parameters
+        ----------
+        parameters : RelationWeightBindings
+            Bindings for the primitive weight fields.
+        max_states, max_work : int
+            The state and work limits for each intermediate relation.
+        support_dead : frozenset of ParameterId or None
+            Zero fields in the live record when binding placeholders.
+            With None, read the zero pattern from the bindings directly.
+
+        Returns
+        -------
+        RationalRelation
+            The bound cascade. Each support step fixes membership while
+            uses of the same weights outside support remain differentiable.
+        """
         needed = _support_dependencies(self.steps)
         bound: dict[tuple[int, bool], RationalRelation] = {}
         normal: list[RationalRelation] = []

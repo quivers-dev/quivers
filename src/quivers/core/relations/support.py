@@ -17,7 +17,22 @@ _UNIT_SLOT = ("support_unit",)
 def _live_unit_relation(
     relation: RationalRelation, dead: frozenset[int], like: torch.Tensor
 ) -> RationalRelation:
-    """Replace the live occurrences of each primitive by unit occurrences."""
+    """Give each live arc and boundary unit weight.
+
+    Parameters
+    ----------
+    relation : RationalRelation
+        A bound primitive relation.
+    dead : frozenset of int
+        Slots whose weights equal the algebra's zero.
+    like : torch.Tensor
+        A reference for the weight tensor's dtype and device.
+
+    Returns
+    -------
+    RationalRelation
+        The primitive with zero-weight arcs and boundaries removed.
+    """
     topology = relation.topology
     live = topology.with_(
         arcs=tuple(
@@ -37,7 +52,27 @@ def _live_unit_relation(
 def _support_topology(
     topology: RelationTopology, *, max_states: int, max_work: int
 ) -> RelationTopology:
-    """Determinize the accepting walks of an already live one-tape topology."""
+    """Determinize the accepting walks of an already live one-tape topology.
+
+    Parameters
+    ----------
+    topology : RelationTopology
+        The operand after removing zero-weight arcs and boundaries.
+    max_states, max_work : int
+        Limits on states and on the work of traversing arcs and subsets.
+
+    Returns
+    -------
+    RelationTopology
+        The epsilon-free acceptor, with one slot for the unit weight.
+
+    Raises
+    ------
+    ValueError
+        The operand has more or fewer than one tape.
+    RelationLimitError
+        The input or subset construction exceeds a limit.
+    """
     _validate_limits(max_states, max_work)
     if len(topology.tapes) != 1:
         raise ValueError("support requires a one-tape relation")
@@ -48,6 +83,18 @@ def _support_topology(
         raise RelationLimitError("support exceeds max_work")
 
     def charge(amount: int) -> None:
+        """Count work against the construction limit.
+
+        Parameters
+        ----------
+        amount : int
+            The number of additional records or states visited.
+
+        Raises
+        ------
+        RelationLimitError
+            The cumulative work exceeds the limit.
+        """
         nonlocal work
         work += amount
         if work > max_work:
@@ -63,6 +110,18 @@ def _support_topology(
             outgoing[arc.source].append((label, arc.target))
 
     def closure(states: set[int]) -> frozenset[int]:
+        """Close a subset under epsilon transitions.
+
+        Parameters
+        ----------
+        states : set of int
+            The initial subset, extended in place.
+
+        Returns
+        -------
+        frozenset of int
+            All states reachable without reading a symbol.
+        """
         agenda = list(states)
         while agenda:
             state = agenda.pop()
@@ -124,10 +183,35 @@ def positive_support(
 ) -> RationalRelation:
     """Return a deterministic unit-weight acceptor of the relation's support.
 
-    The operand is one tape over Markov or LogProb. The result reads the
-    operand's weights once. It accepts a word exactly when some accepting
-    walk spells it with nonzero initial, arc, and final factors. A later
-    change to a weight requires rebuilding the support.
+    The result accepts a word exactly when some accepting walk spells it
+    with nonzero initial, arc, and final factors. The construction reads
+    the operand's weights once. Rebuild the support if the set of zero
+    weights changes.
+
+    Parameters
+    ----------
+    relation : RationalRelation
+        A one-tape relation over Markov or LogProb.
+    max_states : int
+        The state limit for the operand and the deterministic acceptor.
+    max_work : int
+        The work limit for reading the operand and constructing subsets.
+
+    Returns
+    -------
+    RationalRelation
+        An acceptor in the same algebra with one path of unit weight
+        for each word in the support. The tape and its orientation are
+        unchanged.
+
+    Raises
+    ------
+    TypeError
+        The relation uses another algebra.
+    ValueError
+        The relation has more or fewer than one tape or a limit is invalid.
+    RelationLimitError
+        The input or subset construction exceeds a limit.
     """
     _validate_limits(max_states, max_work)
     if len(relation.topology.tapes) != 1:
@@ -151,6 +235,22 @@ def positive_support(
 def _unit_relation(
     topology: RelationTopology, algebra: Semiring, like: torch.Tensor
 ) -> RationalRelation:
+    """Bind the single slot of a support topology.
+
+    Parameters
+    ----------
+    topology : RelationTopology
+        A topology whose arcs and boundaries all use slot zero.
+    algebra : Semiring
+        The operand's algebra.
+    like : torch.Tensor
+        A reference for the weight tensor's dtype and device.
+
+    Returns
+    -------
+    RationalRelation
+        A relation whose only weight is the multiplicative identity.
+    """
     return RationalRelation(topology, algebra.unit_like((1,), like), algebra=algebra)
 
 

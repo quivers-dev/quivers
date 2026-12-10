@@ -391,7 +391,13 @@ class FixedTransformedRelationRequest(QiecModel):
 
     @property
     def has_support(self) -> bool:
-        """Whether the plan's topology depends on the current weight zeros."""
+        """Check whether a change in the zero weights can invalidate the plan.
+
+        Returns
+        -------
+        bool
+            True if the transformation includes a support operation.
+        """
         relation = self.relation
         if isinstance(relation, RelationCascadeSpec):
             return relation.has_support

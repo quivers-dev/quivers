@@ -1855,6 +1855,7 @@ for high-degree graphs.
         - StaticMinimizationWork
         - minimize_static_acceptor
         - minimize_static_acceptor_with_work
+        - positive_support
         - project
         - regular_string_ep
         - ranked_output_candidates

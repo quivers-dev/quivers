@@ -1283,6 +1283,13 @@ class _Query:
 
     @cached_property
     def _has_support(self) -> bool:
+        """Check whether binding needs to inspect the current weights.
+
+        Returns
+        -------
+        bool
+            True if a support operation occurs in the recipe.
+        """
         relation = self.adapter.relation
         if isinstance(relation, RelationCascadeSpec):
             return relation.has_support
@@ -1294,6 +1301,19 @@ class _Query:
     def _support_dead(
         self, values: tuple[torch.Tensor, ...]
     ) -> frozenset[ParameterId] | None:
+        """Identify the zero weights that determine the support cache key.
+
+        Parameters
+        ----------
+        values : tuple of torch.Tensor
+            Scalar weights in the adapter's parameter order.
+
+        Returns
+        -------
+        frozenset of ParameterId or None
+            The fields equal to the algebra's zero, or None for a recipe
+            whose topology is independent of its weights.
+        """
         if not self._has_support:
             return None
         zero = self.layout.algebra.zero
@@ -2272,7 +2292,18 @@ class _Query:
 
     @lru_cache(maxsize=8)  # noqa: B019
     def _ranking_machine(self, states: int, work: int) -> _Machine | None:
-        """Cache the unobserved machine or its construction budget refusal."""
+        """Cache the result of attempting to build the unobserved machine.
+
+        Parameters
+        ----------
+        states, work : int
+            Limits on states and construction work.
+
+        Returns
+        -------
+        _Machine or None
+            The unobserved machine, or None if construction exceeded a limit.
+        """
         try:
             return self.machine(states, work)
         except ValueError as error:
@@ -2294,6 +2325,30 @@ class _Query:
         Constant optimization preserves the path sum but may merge paths.
         Ranking uses the authored occurrences. It closes no cycles, so
         only the state and work limits constrain plan construction.
+
+        Parameters
+        ----------
+        words : tuple
+            Each tape's observed symbols, or None for a free tape.
+        values : tuple of torch.Tensor
+            The primitive weights in the adapter's parameter order.
+        count : int
+            The maximum number of paths to return.
+        states, work : int
+            Limits on states and construction work for the observed recipe.
+        options : EngineOptions
+            The active relation engine settings.
+
+        Returns
+        -------
+        tuple of pairs
+            Each path's words and log weight, in descending weight order.
+            Distinct paths spelling the same words keep separate entries.
+
+        Raises
+        ------
+        OverflowError
+            A positive path's log weight is outside the input precision.
         """
         with _limits(self.name):
             evaluator = self.recipe_query(
