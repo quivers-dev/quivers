@@ -1,0 +1,64 @@
+import std.data as D
+import std.layers as L
+
+object Canonical : {f, o, l, w, e, d}
+object Observed : {f, o, l, w, e, d}
+
+relation spelling [algebra=markov, states=2]
+    input Canonical
+    output Observed
+    initial 0 [weight=one]
+    arc 0 -> 0 [labels=(0, 0), weight=copy]
+    arc 0 -> 0 [labels=(1, 1), weight=copy]
+    arc 0 -> 0 [labels=(2, 2), weight=copy]
+    arc 0 -> 0 [labels=(3, 3), weight=copy]
+    arc 0 -> 0 [labels=(4, 4), weight=copy]
+    arc 0 -> 0 [labels=(5, 5), weight=copy]
+    arc 0 -> 0 [labels=(2, eps), weight=delete]
+    arc 0 -> 0 [labels=(2, eps), weight=delete]
+    arc 0 -> 1 [labels=(eps, 2), weight=insert]
+    arc 1 -> 1 [labels=(0, 0), weight=copy]
+    arc 1 -> 1 [labels=(1, 1), weight=copy]
+    arc 1 -> 1 [labels=(2, 2), weight=copy]
+    arc 1 -> 1 [labels=(3, 3), weight=copy]
+    arc 1 -> 1 [labels=(4, 4), weight=copy]
+    arc 1 -> 1 [labels=(5, 5), weight=copy]
+    arc 1 -> 1 [labels=(2, eps), weight=delete]
+    arc 1 -> 1 [labels=(2, eps), weight=delete]
+    final 0 [weight=one]
+    final 1 [weight=one]
+
+define word(snapshot : L.Snapshot, uri : String, index : Int) : String !{} =
+    let record <- L.record_at(snapshot, uri)
+    let segmentation <- D.option_get_or(record, L.Null)
+    let tokenizations <- L.field(segmentation, "tokenizations")
+    let tokenization_list <- D.option_get_or(tokenizations, L.Null)
+    let first <- L.at(tokenization_list, 0)
+    let tokenization <- D.option_get_or(first, L.Null)
+    let tokens <- L.field(tokenization, "tokens")
+    let token_list <- D.option_get_or(tokens, L.Null)
+    let entry <- L.at(token_list, index)
+    let token <- D.option_get_or(entry, L.Null)
+    let content <- L.field(token, "text")
+    let value <- D.option_get_or(content, L.Null)
+    let text <- L.text(value)
+    D.option_get_or(text, "?")
+
+export define score(canonical : spelling.Tape0, observed : spelling.Tape1, weights : Real[Fin 4]) : Real * LogWeight * Real !{} =
+    let edit_counts : Int[Fin 17] = [0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1]
+    let pair <- spelling.pair_weight(canonical, observed, weights, 1024, 4096)
+    let conditional <- spelling.conditional_log_prob(canonical, observed, weights, 1024, 4096)
+    let edits <- spelling.expected_edit_count(canonical, observed, weights, 1024, 4096, edit_counts)
+    return (pair, conditional, edits)
+
+experiment spelling_channel
+    program score
+    data snapshot <- "study.layers.json"
+    let source <- word(snapshot, "at://did:web:example.org/pub.layers.segmentation.segmentation/parser", 6)
+    let target <- word(snapshot, "at://did:web:example.org/pub.layers.segmentation.segmentation/presented", 6)
+    let canonical = spelling.tape0(source)
+    let observed = spelling.tape1(target)
+    sweep deletion in [0.1, 0.2]
+    let weights = [1.0, 0.5, deletion, 0.15]
+    infer sample
+    seed 2

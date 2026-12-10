@@ -1,0 +1,31 @@
+object Letters : {a, n}
+
+relation mutation [algebra=markov, states=1]
+    input Letters
+    output Letters
+    initial 0 [weight=one]
+    arc 0 -> 0 [labels=(0, eps), weight=delete]
+    arc 0 -> 0 [labels=(1, eps), weight=delete]
+    arc 0 -> 0 [labels=(0, 0), weight=copy]
+    arc 0 -> 0 [labels=(1, 1), weight=copy]
+    arc 0 -> 0 [labels=(0, 1), weight=replace]
+    arc 0 -> 0 [labels=(1, 0), weight=replace]
+    final 0 [weight=one]
+
+family PairNames : Type = String[Fin 6]
+
+define alignment_scores(parents : PairNames, children : PairNames, deletion : Real, fidelity : Real) : LogWeight[Fin 6] !{} =
+    let keep = 1.0 - deletion
+    let weights = [1.0, deletion, keep * fidelity, keep * (1.0 - fidelity)]
+    let scores <- traverse([0, 1, 2, 3, 4, 5], i -> mutation.conditional_log_prob(mutation.tape0(parents[i]), mutation.tape1(children[i]), weights, 256, 512))
+    return scores
+
+export define likelihood(parents : PairNames, children : PairNames, deletion : Real, fidelity : Real, root_arcs : Real[Fin 3], count_factors : Real[Fin 6], mask : Bool[Fin 4, Fin 4]) : LogWeight * Real[Fin 4, Fin 4] !{} =
+    let scores <- alignment_scores(parents, children, deletion, fidelity)
+    let root_row = [0.0, root_arcs[0], root_arcs[1], root_arcs[2]]
+    let ana_row = [0.0, 0.0, weight_value(scores[0]) + count_factors[0], weight_value(scores[1]) + count_factors[1]]
+    let ann_row = [0.0, weight_value(scores[2]) + count_factors[2], 0.0, weight_value(scores[3]) + count_factors[3]]
+    let an_row = [0.0, weight_value(scores[4]) + count_factors[4], weight_value(scores[5]) + count_factors[5], 0.0]
+    let arcs = [root_row, ana_row, ann_row, an_row]
+    let total = directed_tree_log_partition(arcs, 0, mask)
+    return (total, arcs)

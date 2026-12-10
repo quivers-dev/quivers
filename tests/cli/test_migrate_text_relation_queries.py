@@ -7,7 +7,6 @@ the files in the tree or to source that compiles.
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -21,8 +20,9 @@ _ROOT = Path(__file__).resolve().parents[2]
 _FEATURE = next(
     feature for feature in release.FEATURES if feature.name == "text_relation_queries"
 )
-_RELEASED = "30aa1f0af"
-"""The released commit whose sources used the removed members."""
+_RELEASED = Path(__file__).resolve().parent / "fixtures" / "released-v0.84.0"
+"""The sources of release 0.84.0 that used the removed members, byte for byte,
+each at its repository path with the suffix ``.released``."""
 
 
 @pytest.mark.parametrize("example", _FEATURE.rewrites, ids=lambda item: item.name)
@@ -45,7 +45,7 @@ def test_a_file_without_released_queries_is_unchanged() -> None:
 
 
 def _released(path: str) -> bytes:
-    """A file's text at the released commit.
+    """A file's bytes in release 0.84.0.
 
     Parameters
     ----------
@@ -57,12 +57,7 @@ def _released(path: str) -> bytes:
     bytes
         Its released bytes.
     """
-    return subprocess.run(
-        ["git", "show", f"{_RELEASED}:{path}"],
-        cwd=_ROOT,
-        check=True,
-        capture_output=True,
-    ).stdout
+    return (_RELEASED / f"{path}.released").read_bytes()
 
 
 @pytest.mark.parametrize(
