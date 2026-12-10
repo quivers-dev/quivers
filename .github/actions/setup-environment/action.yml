@@ -97,8 +97,25 @@ runs:
       if: inputs.tools == 'languages'
       shell: bash
       run: |
-        sudo apt-get -o Acquire::Retries=5 update
-        sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends chezscheme jags
+        options=(-o Acquire::Retries=5)
+        sudo apt-get "${options[@]}" update
+        # some GitHub-hosted Ubuntu runners lack the Ubuntu archive in APT
+        if ! apt-cache show chezscheme >/dev/null 2>&1 || ! apt-cache show jags >/dev/null 2>&1; then
+          . /etc/os-release
+          test "$ID" = ubuntu
+          sources=$(mktemp -d "$RUNNER_TEMP/quivers-apt.XXXXXX")
+          cat > "$sources/ubuntu.sources" <<EOF
+        Types: deb
+        URIs: https://archive.ubuntu.com/ubuntu/
+        Suites: $VERSION_CODENAME $VERSION_CODENAME-updates $VERSION_CODENAME-security
+        Components: main universe
+        Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+        EOF
+          chmod a+rx "$sources"
+          options+=(-o Dir::Etc::sourcelist=/dev/null -o "Dir::Etc::sourceparts=$sources")
+          sudo apt-get "${options[@]}" update
+        fi
+        sudo apt-get "${options[@]}" install -y --no-install-recommends chezscheme jags
 
     - name: Install stanc
       if: inputs.tools == 'languages'
