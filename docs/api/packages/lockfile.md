@@ -9,4 +9,8 @@ their selection, and the content pins of the data packages ship.
 
 ::: quivers.packages.index
 
+::: quivers.packages.atindex
+
+::: quivers.packages.atrepo
+
 ::: quivers.packages.git

@@ -1,0 +1,322 @@
+"""The lairs transport of atproto package indexes.
+
+`PdsRepository` implements `quivers.packages.atrepo.RecordRepository` over
+lairs' XRPC clients. lairs (and httpx with it) comes with the ``layers``
+extra; `quivers.packages.atindex` imports this module at its top and
+reports the missing extra when an atproto index is opened without it.
+`quivers.packages.atindex` is the public surface.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator, Mapping
+
+import httpx
+from lairs.atproto import (
+    IdentityError,
+    IdentityResolver,
+    PdsClient,
+    RecordNotFoundError,
+    SessionStore,
+    authed_client,
+    login,
+)
+from lairs._types import JsonValue as WireJsonValue
+from lairs.author.publish import WriteClient, WriteError
+
+from quivers.packages.atrepo import (
+    IDENTIFIER_VARIABLE,
+    PASSWORD_VARIABLE,
+    JsonValue,
+    StoredRecord,
+    actor_of,
+)
+from quivers.packages.index import PackageIndexError
+
+
+def _wire(value: JsonValue) -> WireJsonValue:
+    """A record value in the shape lairs writes: every array a list.
+
+    Parameters
+    ----------
+    value : JsonValue
+        The value, whose arrays may be tuples.
+
+    Returns
+    -------
+    WireJsonValue
+        The same value with tuples rendered as lists.
+    """
+    if isinstance(value, list | tuple):
+        return [_wire(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _wire(item) for key, item in value.items()}
+    return value
+
+
+def _local(value: WireJsonValue) -> JsonValue:
+    """A record value lairs read, in the index's JSON type.
+
+    Parameters
+    ----------
+    value : WireJsonValue
+        The value as lairs returns it.
+
+    Returns
+    -------
+    JsonValue
+        The same value.
+    """
+    if isinstance(value, list):
+        return [_local(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _local(item) for key, item in value.items()}
+    return value
+
+
+def _rkey_of(uri: str) -> str:
+    return uri.rstrip("/").rsplit("/", 1)[-1]
+
+
+def _not_found(response: httpx.Response) -> bool:
+    if response.status_code == 404:
+        return True
+
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+
+    return isinstance(body, dict) and body.get("error") == "RecordNotFound"
+
+
+class PdsRepository:
+    """A repository on a PDS, reached through lairs' XRPC clients.
+
+    Parameters
+    ----------
+    did : str
+        The repository's DID.
+    endpoint : str
+        The PDS's base URL.
+    handle : str
+        The repository's handle, when known.
+    client : httpx.Client | None
+        The HTTP client reads and writes go through; writes need one that
+        carries an authenticated session (`lairs.atproto.authed_client`).
+    """
+
+    def __init__(
+        self,
+        did: str,
+        endpoint: str,
+        *,
+        handle: str = "",
+        client: httpx.Client | None = None,
+    ) -> None:
+        self._did = did
+        self._handle = handle
+        self.endpoint = endpoint.rstrip("/")
+        self.client = client if client is not None else httpx.Client()
+
+    @property
+    def did(self) -> str:
+        """The repository's DID."""
+        return self._did
+
+    @property
+    def handle(self) -> str:
+        """The repository's handle, or ``""``."""
+        return self._handle
+
+    def list_records(self, collection: str) -> Iterator[StoredRecord]:
+        """Every record of a collection, across pages.
+
+        Parameters
+        ----------
+        collection : str
+            The collection NSID.
+
+        Yields
+        ------
+        StoredRecord
+            Each record.
+
+        Raises
+        ------
+        PackageIndexError
+            If the PDS cannot be reached or refuses the listing.
+        """
+        reader = PdsClient(self.endpoint, client=self.client)
+        try:
+            for envelope in reader.list_records(self._did, collection):
+                yield StoredRecord(
+                    rkey=_rkey_of(envelope.uri),
+                    cid=envelope.cid,
+                    value=_local(envelope.value),
+                )
+
+        except httpx.HTTPError as error:
+            raise PackageIndexError(
+                f"listing at://{self._did}/{collection} on {self.endpoint}: {error}"
+            ) from error
+
+    def get_record(self, collection: str, rkey: str) -> StoredRecord | None:
+        """One record, or ``None`` when there is none.
+
+        Parameters
+        ----------
+        collection : str
+            The collection NSID.
+        rkey : str
+            The record key.
+
+        Returns
+        -------
+        StoredRecord | None
+            The record.
+        """
+        reader = PdsClient(self.endpoint, client=self.client)
+        try:
+            envelope = reader.get_record(self._did, collection, rkey)
+        except RecordNotFoundError:
+            return None
+        except httpx.HTTPStatusError as error:
+            if _not_found(error.response):
+                return None
+
+            raise PackageIndexError(
+                f"reading at://{self._did}/{collection}/{rkey}: {error}"
+            ) from error
+
+        except httpx.HTTPError as error:
+            raise PackageIndexError(
+                f"reading at://{self._did}/{collection}/{rkey}: {error}"
+            ) from error
+
+        return StoredRecord(rkey=rkey, cid=envelope.cid, value=_local(envelope.value))
+
+    def create_record(
+        self, collection: str, rkey: str, value: Mapping[str, JsonValue]
+    ) -> StoredRecord:
+        """Create a record at a key.
+
+        Parameters
+        ----------
+        collection : str
+            The collection NSID.
+        rkey : str
+            The record key.
+        value : Mapping[str, JsonValue]
+            The record value.
+
+        Returns
+        -------
+        StoredRecord
+            The created record.
+
+        Raises
+        ------
+        PackageIndexError
+            If the PDS refuses the write, or does not report the created
+            record's CID.
+        """
+        writer = WriteClient(self.endpoint, self._did, client=self.client)
+        where = f"at://{self._did}/{collection}/{rkey}"
+        record = {key: _wire(item) for key, item in value.items()}
+        try:
+            result = writer.create_record(collection, record, rkey=rkey)
+        except WriteError as error:
+            raise PackageIndexError(f"{where}: {error}") from error
+
+        if not result.cid:
+            raise PackageIndexError(f"{where}: the PDS did not report the record's CID")
+        return StoredRecord(rkey=rkey, cid=result.cid, value=dict(value))
+
+
+def open_repository(url: str) -> PdsRepository:
+    """Reach the repository an ``at://`` index URL names, for reading.
+
+    Parameters
+    ----------
+    url : str
+        The index URL.
+
+    Returns
+    -------
+    PdsRepository
+        The repository, on the PDS its DID document names.
+
+    Raises
+    ------
+    PackageIndexError
+        If the identity does not resolve.
+    """
+    actor = actor_of(url)
+    try:
+        with IdentityResolver() as resolver:
+            identity = resolver.resolve(actor)
+    except IdentityError as error:
+        raise PackageIndexError(f"{url}: {error}") from error
+    return PdsRepository(
+        identity.did, identity.pds_endpoint, handle=identity.handle or ""
+    )
+
+
+def open_owned_repository(url: str) -> PdsRepository:
+    """Reach the repository an index URL names, signed in as its owner.
+
+    The account is the one `IDENTIFIER_VARIABLE` and `PASSWORD_VARIABLE`
+    name (an app password), else the session ``lairs login`` saved.
+
+    Parameters
+    ----------
+    url : str
+        The index URL.
+
+    Returns
+    -------
+    PdsRepository
+        The repository, with a client that carries the session.
+
+    Raises
+    ------
+    PackageIndexError
+        If no account is signed in, or the account does not own the
+        repository the URL names.
+    """
+    actor = actor_of(url)
+    identifier = os.environ.get(IDENTIFIER_VARIABLE, "")
+    password = os.environ.get(PASSWORD_VARIABLE, "")
+    store: SessionStore | None = None
+    if identifier and password:
+        try:
+            session = login(identifier, password)
+        except (httpx.HTTPError, IdentityError) as error:
+            raise PackageIndexError(f"signing in as {identifier}: {error}") from error
+
+    else:
+        saved = SessionStore()
+        store = saved
+        session = saved.load()
+        if session is None:
+            raise PackageIndexError(
+                f"publishing to {url} needs a signed-in account: set "
+                f"{IDENTIFIER_VARIABLE} and {PASSWORD_VARIABLE} (an app password), "
+                "or run `lairs login`"
+            )
+    if actor not in (session.did, session.handle):
+        raise PackageIndexError(
+            f"{url} is not the signed-in account's repository ({session.did}); "
+            "an atproto index is written only by its owner"
+        )
+    return PdsRepository(
+        session.did,
+        session.pds_endpoint,
+        handle=session.handle or "",
+        client=authed_client(session, store=store),
+    )
+
+
+__all__ = ["PdsRepository", "open_owned_repository", "open_repository"]

@@ -72,7 +72,7 @@ from quivers.packages.manifest import (
     ManifestError,
     find_package_root,
 )
-from quivers.packages.index import PackageIndex
+from quivers.packages.atindex import open_index
 from quivers.packages.resolve import Edge, Resolution, Resolver
 from quivers.dsl.modules.loader import STANDARD_LIBRARY_ROOT
 from quivers.packages.sources import (
@@ -402,13 +402,20 @@ class Workspace:
                         f"qvr.lock pins {pinned.name} from the index {pinned.location}, "
                         "which it records no commit of",
                     )
-                index = PackageIndex.open(
+                index = open_index(
                     index_record.name,
                     index_record.url,
                     self.cache,
                     commit=index_record.commit,
                 )
                 entry = index.entry(pinned.name, pinned.version)
+                if pinned.commit and entry.commit != pinned.commit:
+                    raise PackageError(
+                        "package-lock-stale",
+                        f"qvr.lock pins {pinned.name} {pinned.version.render()} at "
+                        f"{pinned.commit[:12]}, but the index {pinned.location} now "
+                        f"lists it at {entry.commit[:12]}",
+                    )
                 package = self.sources.git(entry.url, entry.commit, source="index")
                 package = package.with_(
                     location=pinned.location, published=entry.modules

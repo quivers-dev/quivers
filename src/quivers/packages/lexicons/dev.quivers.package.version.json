@@ -1,0 +1,69 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.package.version",
+  "description": "One published version of a quivers package, in its publisher's repository. The record key is <name>:<version>.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["name", "version", "git", "commit", "createdAt"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "The package's name, [a-z_][a-z0-9_]*."
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "The version, MAJOR.MINOR.PATCH."
+          },
+          "git": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "The repository holding the version's source."
+          },
+          "commit": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "The commit of that repository the version is."
+          },
+          "dependencies": {
+            "type": "array",
+            "items": { "type": "ref", "ref": "#dependency" },
+            "description": "Its dependencies on other packages of the same index."
+          },
+          "modules": {
+            "type": "array",
+            "items": { "type": "ref", "ref": "#module" },
+            "description": "The content hashes of the modules it provides, which every build checks."
+          },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    },
+    "dependency": {
+      "type": "object",
+      "required": ["name", "minimum"],
+      "properties": {
+        "name": { "type": "string", "maxLength": 256 },
+        "minimum": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "The version it was built against."
+        }
+      }
+    },
+    "module": {
+      "type": "object",
+      "required": ["path", "core", "interface"],
+      "properties": {
+        "path": { "type": "string", "maxLength": 1024 },
+        "core": { "type": "string", "maxLength": 128 },
+        "interface": { "type": "string", "maxLength": 128 }
+      }
+    }
+  }
+}

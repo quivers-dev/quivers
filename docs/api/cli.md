@@ -110,7 +110,9 @@ the package containing the working directory, or the one `--package DIR` names.
 - `qvr publish INDEX --git URL [--rev REV]`: check and pin the package at a commit of its
   repository and commit its entry into `INDEX`, a working tree of a package index, refusing a
   version that is already listed or that understates its change from the newest listed one.
-  `--cache DIR` names the git cache.
+  When `INDEX` is `at://<did-or-handle>`, the entry becomes a record in that atproto repository
+  instead, signed in through `QVR_ATPROTO_IDENTIFIER` and `QVR_ATPROTO_APP_PASSWORD` or a saved
+  `lairs login` session. `--cache DIR` names the git cache.
 
 Each exits with 0 on success and 1 on a refusal, printing `qvr: <message>`.
 
