@@ -156,7 +156,16 @@ def test_null_reads_as_unit():
     assert _number("unit_and", None, 3) == 3
     with pytest.raises(ExecutionFailure) as error:
         _run("unit_and", 0, 3)
-    assert "argument $u does not read as Unit: 0 is not null" in str(error.value)
+    assert (
+        "argument 0 (u) does not inhabit Unit: $u does not read as Unit: 0 is not null"
+        in str(error.value)
+    )
+
+
+RECORD_TYPE = (
+    "{hyp : String, refs : Seq[{text : String, who : String}], score : Maybe[Real]}"
+)
+"""The checked type of a ``Recording``, as a refusal renders it."""
 
 
 @pytest.mark.parametrize(
@@ -165,40 +174,50 @@ def test_null_reads_as_unit():
         (
             "references",
             ({**RECORDING, "refs": [{"who": "t1"}]},),
-            "argument $r.refs[0] does not read as {text : String, who : String}: "
-            "missing text",
+            f"argument 0 (r) does not inhabit {RECORD_TYPE}: $r.refs[0] does not "
+            "read as {text : String, who : String}: missing text",
         ),
         (
             "references",
             ({**RECORDING, "extra": 1},),
-            "argument $r does not read as",
+            f"argument 0 (r) does not inhabit {RECORD_TYPE}: $r does not read as "
+            f"{RECORD_TYPE}: unknown extra",
         ),
         (
             "references",
             ({**RECORDING, "refs": {"who": "t1", "text": "a"}},),
-            "argument $r.refs does not read as Seq[{text : String, who : String}]: "
-            "a list is a JSON array",
+            f"argument 0 (r) does not inhabit {RECORD_TYPE}: $r.refs does not read "
+            "as Seq[{text : String, who : String}]: a list is a JSON array",
         ),
         (
             "score_or",
             ({**RECORDING, "score": "high"}, 0.5),
-            "argument $r.score does not read as Real: 'high' is not a number",
+            f"argument 0 (r) does not inhabit {RECORD_TYPE}: $r.score does not "
+            "read as Real: 'high' is not a number",
         ),
-        ("score_or", (RECORDING, None), "argument $fallback does not read as Real"),
+        (
+            "score_or",
+            (RECORDING, None),
+            "argument 1 (fallback) does not inhabit Real: $fallback does not read "
+            "as Real: null is not a number",
+        ),
         (
             "area",
             ({"Circle": [1]},),
-            "argument $s does not read as Shape: 'Circle' is not a constructor",
+            "argument 0 (s) does not inhabit Shape: $s does not read as Shape: "
+            "'Circle' is not a constructor",
         ),
         (
             "area",
             ({"Box": [1]},),
-            "argument $s.Box does not read as Shape: Box takes an array of 2 fields",
+            "argument 0 (s) does not inhabit Shape: $s.Box does not read as Shape: "
+            "Box takes an array of 2 fields",
         ),
         (
             "joined",
             ([["a", 1], ["c", "d"]],),
-            "argument $xs[0][1] does not read as String: 1 is not a string",
+            "argument 0 (xs) does not inhabit String[Fin 2, Fin 2]: $xs[0][1] does "
+            "not read as String: 1 is not a string",
         ),
         ("pick", ({"middle": 1},), "'middle' is not a label"),
     ],
