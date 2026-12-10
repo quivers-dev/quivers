@@ -39,8 +39,13 @@ from quivers.qiec.terms import (
 from quivers.qiec.types import RecordType, TypeExpr
 
 if TYPE_CHECKING:
+    from quivers._values import HeldValue
     from quivers.qiec import _text_relation
     from quivers.qiec.evaluator import RuntimeHandler
+    from quivers.qiec.identifiers import ComputationId, HandlerId
+    from quivers.qiec.module import NamedComputation
+    from quivers.qiec.terms import Computation, Local, Value
+    from quivers.qiec.types import StaticArgument
 else:
     # the runtime of relation queries loads the engine, and with it NumPy,
     # only when a batch runs
@@ -114,16 +119,17 @@ def _shared(first: object, other: object) -> bool:
 def batched_traversal(
     traversal: Traverse,
     extent: int,
-    computations: Mapping[object, object],
+    computations: Mapping[ComputationId, NamedComputation],
     instantiate: Callable[
-        [object, tuple[object, ...]], tuple[tuple[object, ...], object]
+        [NamedComputation, tuple[StaticArgument, ...]],
+        tuple[tuple[Local, ...], Computation],
     ],
-    handler_for: Callable[[object], RuntimeHandler],
-    value_at: Callable[[object, Mapping[object, object]], object],
-    run: Callable[[object, Mapping[object, object]], object],
-    environment: Mapping[object, object],
-    index: Callable[[int], object],
-) -> object | None:
+    handler_for: Callable[[HandlerId], RuntimeHandler],
+    value_at: Callable[[Value, Mapping[Local, HeldValue]], HeldValue],
+    run: Callable[[Computation, Mapping[Local, HeldValue]], HeldValue],
+    environment: Mapping[Local, HeldValue],
+    index: Callable[[int], HeldValue],
+) -> HeldValue | None:
     """The traversal's answers from one batched request, when it has that shape.
 
     Parameters
@@ -151,7 +157,7 @@ def batched_traversal(
 
     Returns
     -------
-    object or None
+    HeldValue or None
         The traversal's value (a tensor over the items, or the items'
         counts records), or ``None`` when the body is not one batchable
         relation query, the engine is switched off, or the items do not
@@ -163,35 +169,28 @@ def batched_traversal(
     callee = computations.get(body.callee)
     if callee is None:
         return None
-    try:
-        parameters, member = instantiate(callee, body.static_arguments)
-    except Exception:
+    if not (current_options().enabled and _BATCHING.get()):
         return None
-    slots = None
-    helper: object = None
+    parameters, member = instantiate(callee, body.static_arguments)
+    slots: tuple[Local, Call] | None = None
     if isinstance(member, Bind) and isinstance(member.first, Call):
         # a relation with indexed or constant weights reads its slots from
         # the weights record first
-        slots, helper, member = member.binder, member.first, member.then
-    after = None
+        slots, member = (member.binder, member.first), member.then
+    after: tuple[Local, Value] | None = None
     if (
         isinstance(member, Bind)
         and isinstance(member.first, Handle)
         and isinstance(member.then, Return)
     ):
         # the counts of the slots are rebuilt as the user's counts
-        after, member = member, member.first
+        after, member = (member.binder, member.then.value), member.first
     if not isinstance(member, Handle) or not isinstance(member.computation, Perform):
         return None
     request = member.computation.request
     if len(request.arguments) != 1 or not isinstance(request.arguments[0], TupleValue):
         return None
-    if not (current_options().enabled and _BATCHING.get()):
-        return None
-    try:
-        runtime = handler_for(member.handler)
-    except Exception:
-        return None
+    runtime = handler_for(member.handler)
     definition = runtime.definition
     adapter = definition.foreign
     if (
@@ -207,26 +206,26 @@ def batched_traversal(
     tapes = len(adapter.words)
     if len(items) != tapes + 2 or len(parameters) != tapes + 2:
         return None
-    weights: object = None
-    limits: object = None
-    observations: list[tuple[object, ...]] = []
-    scopes: list[dict[object, object]] = []
-    first: tuple[object, ...] = ()
-    shared_scope: dict[object, object] = {}
+    weights: HeldValue = None
+    limits: HeldValue = None
+    observations: list[tuple[HeldValue, ...]] = []
+    scopes: list[dict[Local, HeldValue]] = []
+    first: tuple[HeldValue, ...] = ()
+    shared_scope: dict[Local, HeldValue] = {}
     for position in range(extent):
-        scope = dict(environment)
+        scope: dict[Local, HeldValue] = dict(environment)
         scope[traversal.binder] = index(position)
         arguments = tuple(value_at(argument, scope) for argument in body.arguments)
         if position == 0:
             first = arguments[tapes:]
             shared_scope = dict(zip(parameters[tapes:], first, strict=True))
             if slots is not None:
-                shared_scope[slots] = run(helper, shared_scope)
+                shared_scope[slots[0]] = run(slots[1], shared_scope)
         elif not all(
             _shared(a, b) for a, b in zip(first, arguments[tapes:], strict=True)
         ):
             return None
-        member_scope = {
+        member_scope: dict[Local, HeldValue] = {
             **shared_scope,
             **dict(zip(parameters[:tapes], arguments[:tapes], strict=True)),
         }
@@ -241,22 +240,14 @@ def batched_traversal(
         (tuple(observations), weights, limits),
         single if isinstance(single, RecordType) else traversal.result_type,
     )
-    if adapter.operation == "expected_counts":
-        # a tensor of counts records is held as one record per item
-        labels = answers.labels  # type: ignore[attr-defined]
-        fields = answers.values  # type: ignore[attr-defined]
-        record = type(answers)
-        each: list[object] = [
-            record(labels=labels, values=tuple(field[position] for field in fields))
-            for position in range(extent)
-        ]
-    elif after is None:
+    if after is None and adapter.operation != "expected_counts":
         return answers
-    else:
-        each = list(answers.unbind(0))  # type: ignore[attr-defined]
+    # a tensor of counts records is held as one record per item
+    each = _text_relation.batch_items(answers, extent)
     if after is not None:
+        binder, result = after
         each = [
-            value_at(after.then.value, {**scope, after.binder: answer})
+            value_at(result, {**scope, binder: answer})
             for scope, answer in zip(scopes, each, strict=True)
         ]
         if adapter.operation != "expected_counts":

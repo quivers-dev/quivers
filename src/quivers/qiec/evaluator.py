@@ -33,6 +33,7 @@ import torch
 
 from quivers._positions import demand
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
+from quivers.qiec._traversal_batching import batched_traversal
 from quivers.qiec._models import QiecModel
 from quivers.qiec._pure_application import (
     _RecordLayouts,
@@ -4575,8 +4576,6 @@ class Evaluator:
                         value=_stacked([], current.result_type, self.numbers)
                     )
                     continue
-                from quivers.qiec._traversal_batching import batched_traversal
-
                 batched = batched_traversal(
                     current,
                     extent,
