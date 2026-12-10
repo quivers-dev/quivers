@@ -264,11 +264,41 @@ class _RecipeLeaves(ValueModel):
     constants: tuple[float, ...] = ()
 
 
+def _live_topology(
+    topology: RelationTopology, dead: frozenset[int]
+) -> RelationTopology:
+    """A topology without the arcs, starts, and stops of some weight slots.
+
+    Parameters
+    ----------
+    topology : RelationTopology
+        The topology.
+    dead : frozenset of int
+        The slots whose occurrences are left out.
+
+    Returns
+    -------
+    RelationTopology
+        The same states, tapes, and slots, with every arc and boundary
+        weighed by a slot in `dead` removed and the others in order.
+    """
+    return RelationTopology(
+        tapes=topology.tapes,
+        input_tapes=topology.input_tapes,
+        n_states=topology.n_states,
+        arcs=tuple(arc for arc in topology.arcs if arc.weight not in dead),
+        initial=tuple(item for item in topology.initial if item.weight not in dead),
+        final=tuple(item for item in topology.final if item.weight not in dead),
+        weight_names=topology.weight_names,
+    )
+
+
 def recipe_leaves(
     relation: object,
     owners: tuple[ParameterId, ...],
     constant_leaves: bool = False,
     determinize: bool = False,
+    dead: frozenset[int] = frozenset(),
 ) -> _RecipeLeaves:
     """Express an authored relation as an engine recipe over primitive leaves.
 
@@ -292,6 +322,11 @@ def recipe_leaves(
     determinize : bool
         Whether an acyclic constant primitive is also determinized and
         minimized (through ArcWeight), rather than only trimmed.
+    dead : frozenset of int
+        Weights fields whose value is the algebra's zero. A leaf keeps no
+        arc, start, or stop weighed by one of them, since no path of
+        positive weight takes it; the recipe then has the path law of the
+        relation at those values.
 
     Returns
     -------
@@ -337,6 +372,11 @@ def recipe_leaves(
             [field_of[identity] for identity in spec.weight_parameters],
             dtype=np.int64,
         )
+        if dead:
+            slots = frozenset(
+                slot for slot, field in enumerate(mapping.tolist()) if field in dead
+            )
+            machine, table = leaf_arrays(_live_topology(spec.topology, slots))
         leaves.append(machine)
         tables.append((table, mapping))
         return Leaf(index=len(leaves) - 1, inputs=spec.input_tapes)
@@ -798,12 +838,30 @@ class _Machine:
         """
         return leaf_arrays(self.topology)
 
+    @lru_cache(maxsize=8)  # noqa: B019
+    def live_arrays(self, dead: frozenset[int]) -> tuple[MachineArrays, LeafTables]:
+        """The result topology without the arcs of some slots, as an engine leaf.
+
+        Parameters
+        ----------
+        dead : frozenset of int
+            The slots whose weight is the algebra's zero.
+
+        Returns
+        -------
+        tuple
+            The leaf machine and its side tables, keeping no arc, start, or
+            stop weighed by a slot in `dead`, built once per set.
+        """
+        return leaf_arrays(_live_topology(self.topology, dead))
+
     @lru_cache(maxsize=1024)  # noqa: B019
     def observation(
         self,
         words: tuple[tuple[int, ...] | None, ...],
         closure: int | None,
         options: EngineOptions,
+        dead: frozenset[int] = frozenset(),
     ) -> ObservationQuery:
         """Compile one observation for the engine.
 
@@ -816,13 +874,17 @@ class _Machine:
             None bounds nothing, for a query that closes no cycle.
         options : EngineOptions
             The engine switches the compilation follows.
+        dead : frozenset of int
+            Slots whose weight is the algebra's zero, whose arcs the
+            compiled observation leaves out; only a query of the path law
+            may name any.
 
         Returns
         -------
         ObservationQuery
             The compiled observation.
         """
-        leaf, tables = self.arrays
+        leaf, tables = self.live_arrays(dead) if dead else self.arrays
         with _limits(self.name):
             return ObservationQuery(
                 leaf,
@@ -1584,6 +1646,23 @@ class _Query:
             return self.recipe
         return self._optimized(recipe_backend(options) == "arcweight")
 
+    @lru_cache(maxsize=8)  # noqa: B019
+    def _live_recipe(self, dead: frozenset[int]) -> _RecipeLeaves:
+        """The authored recipe without the arcs of zero-weight fields.
+
+        Parameters
+        ----------
+        dead : frozenset of int
+            The weights fields whose value is the algebra's zero.
+
+        Returns
+        -------
+        _RecipeLeaves
+            The recipe whose leaves keep no arc, start, or stop weighed by
+            a field in `dead`, built once per set.
+        """
+        return recipe_leaves(self.adapter.relation, self.adapter.owners, dead=dead)
+
     @lru_cache(maxsize=2)  # noqa: B019
     def _optimized(self, determinize: bool) -> _RecipeLeaves:
         """The recipe with its constant leaves optimized.
@@ -1629,6 +1708,7 @@ class _Query:
         work: int,
         closure: int | None,
         options: EngineOptions,
+        dead: frozenset[int] = frozenset(),
     ) -> RecipeQuery:
         """Compile one observation of the derived relation, observation first.
 
@@ -1643,13 +1723,17 @@ class _Query:
             nothing, for a query that closes no cycle.
         options : EngineOptions
             The engine switches.
+        dead : frozenset of int
+            Weights fields whose value is the algebra's zero, whose arcs
+            the compiled recipe leaves out; only a query of the path law
+            may name any.
 
         Returns
         -------
         RecipeQuery
             The compiled observation, cached across calls.
         """
-        recipe = self.recipe_in(options)
+        recipe = self._live_recipe(dead) if dead else self.recipe_in(options)
         assert recipe is not None
         with _limits_except_size(self.name):
             return RecipeQuery(
@@ -1715,7 +1799,18 @@ class _Query:
         log_slots = stacked if algebra is LOG_PROB else _markov_log_weights(stacked)
         # the best path closes no cycle, so the closure limit does not bound it
         bound = None if operation == "best" else closure
-        query = self.recipe_query(words, states, work, bound, options)
+        # a draw is taken from the plan of the fields that are not the
+        # algebra's zero, since no path of positive weight takes the others:
+        # the plan, and so the draw, is then that of the relation without
+        # their arcs
+        dead = (
+            frozenset(
+                torch.nonzero(torch.isneginf(log_slots.detach())).flatten().tolist()
+            )
+            if operation == "sample"
+            else frozenset()
+        )
+        query = self.recipe_query(words, states, work, bound, options, dead)
         with _limits_except_size(self.name):
             if operation in ("best", "sample"):
                 units = tuple(((slot, 1),) for slot in range(len(values)))
@@ -1817,7 +1912,18 @@ class _Query:
                 # the best path closes no cycle, so the closure limit does
                 # not bound it
                 bound = None if operation == "best" else closure
-                query = machine.observation(words, bound, options)
+                # a draw is taken without the arcs of zero-weight slots, as
+                # on the lazy plan
+                dead = (
+                    frozenset(
+                        torch.nonzero(torch.isneginf(machine.log_slots(values)))
+                        .flatten()
+                        .tolist()
+                    )
+                    if operation == "sample"
+                    else frozenset()
+                )
+                query = machine.observation(words, bound, options, dead)
                 weight, counts, symbols = self.plan_path(
                     query.evaluator,
                     machine.slots(values),
