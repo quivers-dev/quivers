@@ -8,6 +8,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 - **Plated matrix draws.** A plate of a matrix family's draws ([`PlateDraw`][quivers.continuous.plate.PlateDraw] over a Wishart, an inverse Wishart, an LKJ Cholesky factor, or another matrix-valued family) holds each row as a matrix: four `3 x 3` Cholesky factors are a `(4, 3, 3)` tensor, as the checked program types the site, and a body indexes it as `sigma[i, j, k]`. A flat `(4, 9)` value is scored the same way.
 
+- **A draw's batch axes.** A sampled value holds its batch axes in one order, which the checked program and the compiled runtime share: the annotation when it is the plate, then each `iid_over` axis the annotation does not name, then the `over` axes beyond the family's event rank. An annotation beside `iid_over` keeps its own reading: `let x : A <- sample Normal(loc=0.0, scale=1.0) [iid_over=I]` is an `A x I` array, and `let p : K <- sample Dirichlet(concentration=1.0) [iid_over=I]` one point of the `K`-simplex per element of `I`. An argument over the plate's rows is read one entry per row; an argument's own extra axes are the batch only of a draw nothing else plates.
+
 ## [0.79.3] - 2026-12-09
 
 ### Fixed

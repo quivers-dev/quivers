@@ -108,6 +108,49 @@ Here `x` is a `Real[3]` of independent normals, and `w` is a `2 x 3` array that 
 the 3-simplex per row of `c`, scored as the sum of the rows' densities. Arguments whose batches
 differ are refused at the draw, since they do not broadcast to one extent.
 
+### A draw's shape
+
+A sampled value holds its batch axes, then its event axes. The event axes are the variate's own:
+the `over` axes up to the family's event rank, else the axes the arguments, the morphism or the
+annotation fix. The batch axes read in a fixed order:
+
+1. the annotation, when it is the plate the draws repeat over rather than the variate's own axis;
+2. each `iid_over` axis the annotation does not already name;
+3. the `over` axes beyond the family's event rank, in the order written;
+4. the axes an argument carries beyond its parameter's rank, as [batched
+   parameters](#batched-parameters) describes, read only when nothing before them gives the draw
+   a batch.
+
+The first three take precedence over the fourth. When the annotation, `iid_over` or `over` gives
+the draw a batch, an argument whose leading axes are that batch's rows is read one entry per plate
+row: `observe time : n <- BernsteinHazard(..., log_rate=log_rate) [iid_over=n]` with `log_rate :
+Real[Fin n]` scores each row at its own rate.
+
+An annotation names a vector or matrix family's event axis when the step writes no `over` and
+the arguments fix no other event size, and it is the plate otherwise. An annotation that names an
+`over` or `iid_over` axis restates that axis, which the value holds once. The checked program
+and the compiled runtime read every draw in this order:
+
+```qvr
+object A : FinSet 2
+object I : FinSet 3
+object B : FinSet 4
+object K : FinSet 5
+object Val : Real 1
+
+program shaped : A -> Val
+    let x : A <- sample Normal(loc=0.0, scale=1.0) [over=[B, K], iid_over=I]
+    let p : K <- sample Dirichlet(concentration=1.0) [iid_over=I]
+    let total = x[1, 2, 3, 4] + p[2, 4]
+    return total
+export shaped
+```
+
+Here `x` is a `2 x 3 x 4 x 5` array of independent normals, its batch the annotation `A`, the
+`iid_over` axis `I` and the `over` axes `B` and `K`, since a scalar family has no event axis. The
+annotation `K` of `p` names the event of a `Dirichlet` whose arguments fix no other size, so `p`
+holds one point of the 5-simplex per element of `I`, a `3 x 5` array.
+
 ## Local finite-arrow composition
 
 A real-valued draw with one finite `iid_over=A` axis and one finite `over=B`

@@ -1299,6 +1299,16 @@ same marginals, and the plate chooses the product. The values may still be depen
 model when their parameters share a latent variable, such as a common scale, and they are
 independent given it. Pyro calls the same construction `plate` [@pyroTensorShapes].
 
+A draw's plate may have several axes. Its batch axes $B_1, \dots, B_m$ are read in a fixed order:
+the annotation when it is the plate rather than the variate's own axis, then each `iid_over` axis
+the annotation does not already name, then the `over` axes beyond the family's event rank. The
+draw is the product over $b \in B_1 \times \dots \times B_m$, and its value holds the batch axes
+before the event axes. An argument with more axes than its parameter's rank is read in one of two
+ways, by precedence. When any of these sources gives the draw a batch, the argument's leading axes
+are the plate's and $\theta_F(\bar a, b, \phi)$ reads its entry at the row $b$. Only when none
+does are the argument's extra axes themselves the batch, one variate per entry, as the torch
+runtime broadcasts them ([batched parameters](../reference/qvr/probabilistic-programs.md#batched-parameters)).
+
 ### 2.5 Observations over a plate {#25-plated-observations}
 
 An observation over a plate

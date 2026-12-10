@@ -89,6 +89,8 @@ from quivers.qiec.terms import (
     LogMass,
     NewInstance,
     Perform,
+    PlateAxis,
+    PlateShape,
     Resume,
     Return,
     SiteValue,
@@ -207,6 +209,11 @@ class _Lowering:
         The call, whose location every emitted step carries.
     plate : _Plate | None
         The traverse's axis, when the call runs once per item.
+    site_plates : dict[str, PlateShape]
+        The plate of each site the program's lowered calls draw, by the
+        site's name in the program; each site this call draws joins it.
+    families : Mapping[str, DistributionFamily]
+        The distribution families by name.
     """
 
     def __init__(
@@ -217,6 +224,7 @@ class _Lowering:
         program: str,
         step: CallStep,
         plate: _Plate | None,
+        site_plates: dict[str, PlateShape],
         families: Mapping[str, DistributionFamily] = FAMILIES,
     ) -> None:
         self.computations = computations
@@ -229,6 +237,7 @@ class _Lowering:
         self.floater = _LetFloater(occupied)
         self.steps: list[ProgramStep] = []
         self.sites: set[str] = set()
+        self.site_plates = site_plates
 
     def expression(self, value: Value) -> LetExprNode:
         """A value as the let expression the compiled runtime evaluates.
@@ -631,15 +640,22 @@ class _Lowering:
         self.sites.add(name)
         self.occupied.add(name)
         index: TypeName | None = None
+        batch: tuple[PlateAxis, ...] = ()
         if distribution.plate.batch:
             if self.plate is not None or len(distribution.plate.batch) != 1:
                 raise CallNotLowered(
                     f"draws {site.label!r} in `{owner.name}` over several plate "
                     f"axes, which a call lowers only one of"
                 )
-            index = TypeName(name=self._axis(distribution.plate.batch[0].size, owner))
+            axis = distribution.plate.batch[0]
+            index = TypeName(name=self._axis(axis.size, owner))
+            batch = (PlateAxis(name=index.name, size=axis.size),)
         elif self.plate is not None:
             index = TypeName(name=self.plate.axis)
+            batch = (PlateAxis(name=index.name, size=self.plate.size),)
+        # the site's plate as the program draws it: the annotation the
+        # draw is emitted with, then the checked event axes
+        self.site_plates[name] = PlateShape(batch=batch, event=distribution.plate.event)
         named: list[DrawArg] = []
         for parameter, value in distribution.arguments:
             read = replace_locals(value, env)
@@ -1159,6 +1175,7 @@ class CallLowering:
             None,
         )
         self.refusal: CompileError | None = None
+        self.site_plates: dict[str, PlateShape] = {}
         self.lambdas: dict[str, LetExprLambda] = {}
         self.bindings = _checked_bindings(self.checked_body)
         # the names a path of fields reads: the program's parameters and
@@ -1583,6 +1600,7 @@ class CallLowering:
             self.program,
             step,
             None,
+            self.site_plates,
             families=self.families,
         )
         arguments: list[Value] = []
@@ -1697,6 +1715,7 @@ class CallLowering:
             self.program,
             step,
             plate,
+            self.site_plates,
             families=self.families,
         )
         item_type: TypeExpr | None = None
@@ -1789,7 +1808,7 @@ def lower_calls(
     module: QiecModule,
     cards: dict[str, int],
     occupied: set[str],
-) -> tuple[tuple[ProgramStep, ...], CompileError | None]:
+) -> tuple[tuple[ProgramStep, ...], CompileError | None, dict[str, PlateShape]]:
     """Lower every call a program body makes to compiled runtime steps.
 
     Parameters
@@ -1807,14 +1826,16 @@ def lower_calls(
 
     Returns
     -------
-    tuple[tuple[ProgramStep, ...], CompileError | None]
-        The body with every lowerable call replaced by its steps, and
-        the located refusal of the first call that cannot be lowered,
-        which is kept in the body; ``None`` when every call lowers.
+    tuple[tuple[ProgramStep, ...], CompileError | None, dict[str, PlateShape]]
+        The body with every lowerable call replaced by its steps; the
+        located refusal of the first call that cannot be lowered, which
+        is kept in the body, or ``None`` when every call lowers; and the
+        checked plate of each site the lowered calls draw, by its name
+        in the program.
     """
     lowering = CallLowering(program, module, cards, occupied)
     lowered = lowering.body(steps)
-    return lowered, lowering.refusal
+    return lowered, lowering.refusal, lowering.site_plates
 
 
 __all__: list[str] = []

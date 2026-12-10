@@ -107,6 +107,7 @@ from quivers.dsl.lexical import LexicalError, expand_lexical
 from quivers.qiec import (
     ClosedInterpretationBinding,
     PackedBooleanInterpretationBinding,
+    PlateShape,
     QiecModule,
 )
 from quivers.qiec.bernoulli_completion import (
@@ -322,6 +323,7 @@ class Compiler(
         # The located refusal of the first call each program keeps
         # because it cannot be lowered to compiled runtime steps.
         self._call_refusals: dict[str, CompileError] = {}
+        self._lowered_site_plates: dict[str, dict[str, PlateShape]] = {}
         # Every ``program`` declaration of the module by name, parametric
         # or not: the scope model a program's sites are addressed through.
         self._program_decls: dict[str, ProgramDecl] = {}
