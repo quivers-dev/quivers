@@ -186,7 +186,7 @@ def test_a_traversal_reads_the_fields_of_each_item_and_of_a_bound_record() -> No
 
 def test_a_traversal_of_a_field_of_a_record_reads_its_items() -> None:
     source = DECLARATIONS + (
-        "record Bag {items : W[Fin 3], scale : Real}\n\n"
+        "record Bag {items : W[Fin Row], scale : Real}\n\n"
         "program fit(bag : Bag, y : Real[Fin Row]) : Row -> Out\n"
         "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let t <- traverse(bag.items, w -> pair(w.copy + a, w.stop * bag.scale))\n"
