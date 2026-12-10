@@ -2,7 +2,8 @@
 
 A fence written ```` ```qvr example ```` holds the steps of an ``example``:
 ``let`` bindings and ``expect`` lines that state an expected result of the
-module's code. Each such fence is a test of the module the document tangles
+module's code. An option block after ``example`` in the info string,
+```` ```qvr example [numbers=float64] ````, is the example's. Each such fence is a test of the module the document tangles
 to (`quivers.testing`), named after the document and the fence's line, and
 its steps keep their document lines, so a failure names the line of the
 expectation that failed.
@@ -47,9 +48,10 @@ def document_examples(text: str, label: str) -> tuple[TestDecl, ...]:
         if block.mode != "example":
             continue
         name = f"{label}:{block.line}"
+        options = f" {block.options}" if block.options else ""
         source = (
             "\n" * (block.line - 1)
-            + f'example "{name}" =\n'
+            + f'example "{name}"{options} =\n'
             + indent_body(_STEP_INDENT, block.body)
         )
         try:

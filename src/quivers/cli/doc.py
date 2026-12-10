@@ -60,7 +60,8 @@ def doc_markdown(docs: tuple[str, ...]) -> list[str]:
     list[str]
         The prose lines as written, and each ``example "title":`` block as
         a line naming the example followed by a ```` ```qvr example ````
-        fence of its dedented steps.
+        fence of its dedented steps, which carries the example's option
+        block when it has one.
     """
     out: list[str] = []
     position = 0
@@ -84,13 +85,14 @@ def doc_markdown(docs: tuple[str, ...]) -> list[str]:
         steps = [line for line in body if line.strip()]
         margin = min(len(line) - len(line.lstrip()) for line in steps) if steps else 0
         title = head.group("title")[1:-1]
+        options = head.group("options")
         if out and out[-1].strip():
             out.append("")
         out.extend(
             [
                 f"Example: {title}.",
                 "",
-                "```qvr example",
+                "```qvr example" + (f" {options}" if options else ""),
                 *(line[margin:] for line in body),
                 "```",
                 "",

@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import re
 
+from quivers._document_evidence import EXAMPLE_OPTIONS
 from quivers.dsl.ast_nodes.testing import (
     TestBinder,
     TestDecl,
@@ -36,9 +37,12 @@ TEST_KINDS: dict[str, TestKind] = {
 declares."""
 
 EXAMPLE_HEAD = re.compile(
-    r'^(?P<indent>\s*)example\s+(?P<title>"(?:[^"\\]|\\.)*")\s*:\s*$'
+    r'^(?P<indent>\s*)example\s+(?P<title>"(?:[^"\\]|\\.)*")'
+    rf"(?:\s*(?P<options>{EXAMPLE_OPTIONS}))?\s*:\s*$"
 )
-"""A doc-comment line opening an example block: ``example "title":``."""
+"""A doc-comment line opening an example block: ``example "title":``, or
+``example "title" [numbers=float64]:`` with the options of an ``example``
+declaration."""
 
 
 def _docs(t: _Tree, vid: str) -> tuple[str, ...]:
@@ -225,7 +229,8 @@ def doc_examples(
     A doc line ``example "title":`` opens an example; the doc lines after
     it that are indented more deeply are its body. The body is parsed as
     the body of an ``example`` declaration, so it has the same steps and
-    meaning.
+    meaning, and an option block written before the colon
+    (``example "title" [numbers=float64]:``) is that declaration's.
 
     Parameters
     ----------
@@ -280,7 +285,9 @@ def doc_examples(
                 f"line {line_number}: the doc-comment example {head.group('title')} "
                 "has no body; indent its steps under it"
             )
-        source = f"example {head.group('title')} =\n" + "\n".join(body) + "\n"
+        options = head.group("options")
+        header = f"example {head.group('title')}" + (f" {options}" if options else "")
+        source = f"{header} =\n" + "\n".join(body) + "\n"
         example = parse_example(source.encode("utf-8"), line_number)
         examples.append(example.with_(subject=subject, line=line_number))
     return tuple(examples)
