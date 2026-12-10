@@ -8806,7 +8806,6 @@ class _Elaborator(
                 path,
                 static_bindings,
             )
-        occupied = {local.name for local in context.locals}
         for position in range(count):
             item = self._collection_item(
                 source_expr,
@@ -8860,14 +8859,12 @@ class _Elaborator(
                     "traverse calls return inconsistent types",
                     code="qiec-primitive",
                 )
-            base = f"__traverse_{position}"
-            name = base
-            suffix = 0
-            while name in occupied:
-                suffix += 1
-                name = f"{base}_{suffix}"
-            occupied.add(name)
-            calls.append((Local(name=name, type=inferred.result), call))
+            # a name unique across the module: an item's call may itself
+            # traverse, binding its own locals while this traversal's
+            # earlier items are in scope
+            calls.append(
+                (self._shared_local("traverse", inferred.result, context), call)
+            )
 
         assert result_type is not None
         inner = tensor_shape(result_type)
