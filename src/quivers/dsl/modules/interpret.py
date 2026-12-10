@@ -640,7 +640,9 @@ def _interpret_module_language(
     if spellings is not None:
         runtime.append(spellings)
     checking_files, skolems = system.program("checking")
-    checking = [*skolems, *_assemble(graph, checking_files, phase_one, interfaces)]
+    # Signatures are registered before any computation body is lowered. Check
+    # each match before a linked caller can fail on the mismatched item.
+    checking = list(skolems)
     checks: list[CheckSite] = []
     for index, witness in enumerate(system.witnesses):
         line = next_line + index
@@ -651,6 +653,7 @@ def _interpret_module_language(
         checks.append(
             CheckSite(line=line, message=witness.message, location=witness.location)
         )
+    checking.extend(_assemble(graph, checking_files, phase_one, interfaces))
     return FlatProgram(
         module=Module(
             statements=tuple(runtime),
