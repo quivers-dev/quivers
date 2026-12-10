@@ -2029,30 +2029,31 @@ def run_named(
         declarations = _REGISTRIES.get(module) or declaration_registry(module)
     except Exception:
         declarations = None
-    try:
-        arguments = (
-            tuple(
-                typed_host_value(
-                    declarations,
-                    parameter.type,
-                    value,
-                    f"${parameter.name}",
-                    attachments.numbers,
+    if declarations is not None:
+        read: list[object] = []
+        for position, (parameter, value) in enumerate(
+            zip(specialized_parameters, arguments, strict=True)
+        ):
+            try:
+                read.append(
+                    typed_host_value(
+                        declarations,
+                        parameter.type,
+                        value,
+                        f"${parameter.name}",
+                        attachments.numbers,
+                    )
                 )
-                for parameter, value in zip(
-                    specialized_parameters, arguments, strict=True
+            except HostValueError as error:
+                _fail(
+                    "qiec-run-argument",
+                    f"argument {position} ({parameter.name}) does not inhabit "
+                    f"{_render_type(parameter.type)}: {error.path} does not read "
+                    f"as {error.expected}: {error.detail}",
+                    selected.name,
+                    selected.origin,
                 )
-            )
-            if declarations is not None
-            else arguments
-        )
-    except HostValueError as error:
-        _fail(
-            "qiec-run-argument",
-            f"argument {error.path} does not read as {error.expected}: {error.detail}",
-            selected.name,
-            selected.origin,
-        )
+        arguments = tuple(read)
     arguments = tuple(
         machine_value(parameter.type, value, attachments.numbers)
         for parameter, value in zip(specialized_parameters, arguments, strict=True)
@@ -3230,7 +3231,8 @@ def _render_type(type_: TypeExpr) -> str:
     -------
     str
         Source-like text: variable names, ``Head[args]`` applications,
-        ``A -> B`` functions, and ``Eq[l, r]`` equalities.
+        ``A -> B`` functions, ``Eq[l, r]`` equalities, and records and
+        variants by their rows.
     """
     if isinstance(type_, TypeVariable):
         return type_.name
@@ -3245,7 +3247,7 @@ def _render_type(type_: TypeExpr) -> str:
         return f"{_render_type(type_.parameter)} -> {_render_type(type_.result)}"
     if isinstance(type_, EqualityType):
         return f"Eq[{_render_static(type_.left)}, {_render_static(type_.right)}]"
-    return repr(type_)
+    return render_static(type_)
 
 
 def _render_static(argument: StaticArgument) -> str:

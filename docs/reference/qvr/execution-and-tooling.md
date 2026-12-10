@@ -123,8 +123,10 @@ parameter's checked type:
 A family's form is read off its constructors, never its name, so a family of one's own with the
 shape of a list or an option reads like `std.data.List` or `std.data.Option`. A ragged collection
 is a list of records, or a tensor of options (`(Option[Real])[Fin n]` with `null` where a value is
-missing). A value that does not read is refused with the path into it and the type expected there:
-`argument $r.refs[0] does not read as {text : String, who : String}: missing text`; an experiment
+missing). A value that does not read is refused with the argument's position, parameter, and
+checked type, then the path into it and the type expected there:
+`argument 0 (r) does not inhabit {hyp : String, refs : Seq[{text : String, who : String}], score :
+Maybe[Real]}: $r.refs[0] does not read as {text : String, who : String}: missing text`; an experiment
 refuses a data file at its `data` clause, `cannot bind 'r' from 'r.json': ...`.
 
 `--exact` runs a computation over the rationals instead of `float64`. A float argument is the

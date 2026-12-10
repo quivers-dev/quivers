@@ -20,6 +20,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Fixed
 
+- **An argument refusal names the argument and its type.** A `qvr run` or `run_named` argument that does not read at its checked type is refused as `argument N (name) does not inhabit T: PATH does not read as U: DETAIL`, with the position, the parameter, and the full checked type before the path into the value, and run diagnostics write record and variant types by their rows rather than as internal values.
 - **A fit sizes the open objects its program reaches.** Data bound to a program size exactly the `FinSet _` objects its checked entry reaches, in its own module or an imported one, and a datum sizes objects only through a parameter of that program, so a datum that shares a name with another module's parameter does not size that module's objects, and an open object of an imported module the program never uses is not asked for. An open object the program reaches that no datum sizes is refused at the experiment's `program` clause by name, and `Compiler.bind_data` takes the bound `entry`.
 
 ## [0.85.0] - 2026-12-10
