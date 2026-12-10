@@ -111,6 +111,16 @@ tests = ["tests/evidence"]
 reads = ["tests/evidence/*", "docs/examples/qiec/vowel-inventory.qvr"]
 jobs = 1
 
+# A fit of a composed relation keeps its peak memory flat over its steps and
+# draws. The test reads the peak resident size of its own process, so it runs
+# alone on its worker.
+[[gate]]
+name = "relation engine memory"
+marker = "slow"
+tests = ["tests/relation_engine/test_memory.py"]
+workers = 1
+jobs = 1
+
 # Every syntactic migration hop preserves every core hash of the corpus: each
 # hop of the chain, and each feature of the release hop on its own, over every
 # corpus file that is valid source at its revision.
