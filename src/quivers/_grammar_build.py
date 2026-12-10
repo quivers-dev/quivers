@@ -10,7 +10,9 @@ build fallback.
 
 from __future__ import annotations
 
-from quivers.qiec.digests import digest_bytes
+# the wheel build runs this module on its own, before quivers is importable,
+# so it hashes with the standard library rather than quivers.qiec.digests
+import hashlib
 import json
 import os
 import shlex
@@ -28,7 +30,7 @@ _NATIVE_LIBRARY_STEM = "qvr_grammar"
 
 
 def _packaged_grammar_dir() -> Path:
-    return Path(__file__).resolve().parent / "_grammar_data"
+    return Path(__file__).resolve().parent / "dsl" / "_grammar_data"
 
 
 def _development_grammar_dir() -> Path | None:
@@ -140,22 +142,21 @@ def _grammar_source_files(grammar_dir: Path) -> tuple[Path, ...]:
 def _grammar_source_digest(grammar_dir: Path) -> str:
     """Return a path-sensitive digest of generated parser inputs."""
 
-    return digest_bytes(
-        b"".join(
-            part
-            for source in _grammar_source_files(grammar_dir)
-            for part in (
-                source.relative_to(grammar_dir).as_posix().encode("utf-8"),
-                b"\0",
-                source.read_bytes(),
-                b"\0",
-            )
-        )
-    )
+    digest = hashlib.sha256()
+    for source in _grammar_source_files(grammar_dir):
+        digest.update(source.relative_to(grammar_dir).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(source.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
 
 
 def _file_digest(path: Path) -> str:
-    return digest_bytes(path.read_bytes())
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _compile_shared_lib_to(grammar_dir: Path, output: Path) -> None:
@@ -211,7 +212,7 @@ def _validate_native_manifest(
 def _bundled_shared_lib() -> Path | None:
     """Return the verified wheel-native parser, or ``None`` in source trees."""
 
-    native_dir = Path(__file__).resolve().parent / "_grammar_native"
+    native_dir = Path(__file__).resolve().parent / "dsl" / "_grammar_native"
     library = native_dir / f"{_NATIVE_LIBRARY_STEM}{_shared_lib_extension()}"
     manifest = native_dir / "manifest.json"
     if not library.exists() and not manifest.exists():

@@ -13,7 +13,7 @@ import quivers
 from quivers.cli.migrations import CHAIN, compose_migration, vcs_coverage_report
 from quivers.cli.migrations import _grammar as migration_grammar
 from quivers.dsl import loads, parse
-from quivers.dsl import _grammar_build as grammar_build
+from quivers import _grammar_build as grammar_build
 from quivers.dsl.pygments_lexer import QvrLexer
 from quivers.cli import check_file as check_one
 from quivers.dsl import Compiler

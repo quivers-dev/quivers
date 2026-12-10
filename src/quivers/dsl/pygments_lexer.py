@@ -1,7 +1,7 @@
 """Pygments lexer for the QVR domain-specific language.
 
 The lexer drives on the in-tree tree-sitter parser (compiled via
-`quivers.dsl._grammar_build`) so it always reflects
+`quivers._grammar_build`) so it always reflects
 the authoritative grammar; there is no regex approximation. When the
 shared library cannot be loaded, lexer construction raises with a
 typed diagnostic so the failure is visible at the rendering site
@@ -37,7 +37,7 @@ from pygments.token import (
     _TokenType,
 )
 
-from quivers.dsl._grammar_build import _parser_artifacts
+from quivers._grammar_build import _parser_artifacts
 from quivers.dsl._grammar_introspection import (
     BUILTIN_FUNCTIONS as _GRAMMAR_BUILTIN_FUNCTIONS,
     BUILTIN_TYPES as _GRAMMAR_BUILTIN_TYPES,
