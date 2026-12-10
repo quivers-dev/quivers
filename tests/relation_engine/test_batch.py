@@ -8,8 +8,10 @@ items whose tapes are unobserved, in both algebras, and compared with the
 single query on each item: values, and gradients of a weighted sum of the
 answers with respect to the weights fields. The batch is also permuted
 and given duplicate items. Each comparison is run with the default
-kernels (ArcWeight's when it is installed) and with the PyTorch kernels
-only, and the fault that permutes the gradient rows of a batch is caught.
+kernels (ArcWeight's when it is installed), with the PyTorch kernels
+only, and with each form of ArcWeight's observed kernel forced (the
+shared expansion, each observation pushed into the recipe, and neither),
+and the fault that permutes the gradient rows of a batch is caught.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import torch
 
 from quivers.core.relations.engine._faults import injected
 from quivers.core.relations.engine.arcweight_backend import arcweight_module
+from quivers.core.relations.engine.batch import ObservedKernel
 from quivers.core.relations.switches import engine_options
 from quivers.qiec._text_relation import _query_for
 from quivers.qiec.effects import HandlerDef
@@ -59,7 +62,18 @@ ITEMS = {
 }
 
 SETTINGS = ({}, {"backend": "numpy", "kernel": "torch"}) + (
-    ({"backend": "arcweight"},) if arcweight_module() else ()
+    (
+        {"backend": "arcweight"},
+        {"observed": "shared"},
+        {"observed": "pushed"},
+        {"observed": "plan"},
+    )
+    if arcweight_module()
+    else ()
+)
+
+needs_arcweight = pytest.mark.skipif(
+    arcweight_module() is None, reason="the optional arcweight package is not installed"
 )
 
 
@@ -125,7 +139,14 @@ def _outcome(function):
         return type(error).__name__
 
 
-def _compare(algebra: str, relation: str, member: str, order: list[int]) -> None:
+def _compare(
+    algebra: str,
+    relation: str,
+    member: str,
+    order: list[int],
+    limits: RuntimeRecord | None = None,
+) -> None:
+    limits = LIMITS if limits is None else limits
     handler = _handlers(algebra).get((relation, member))
     if handler is None:
         pytest.skip(f"{relation} has no {member} member")
@@ -145,7 +166,7 @@ def _compare(algebra: str, relation: str, member: str, order: list[int]) -> None
         singles.append(
             _outcome(
                 lambda observation=observation: query.evaluate(
-                    (*observation, record, LIMITS), handler.output_type
+                    (*observation, record, limits), handler.output_type
                 )
             )
         )
@@ -154,7 +175,7 @@ def _compare(algebra: str, relation: str, member: str, order: list[int]) -> None
         # a batch with a refused item is refused, naming an item
         batch = _outcome(
             lambda: query.evaluate_batch(
-                (observations, record, LIMITS), handler.output_type
+                (observations, record, limits), handler.output_type
             )
         )
         assert isinstance(batch, str), (relation, member, singles)
@@ -164,7 +185,7 @@ def _compare(algebra: str, relation: str, member: str, order: list[int]) -> None
     )  # (n, k)
     batch_record, batch_values = _record(adapter, algebra, tracked)
     answer = query.evaluate_batch(
-        (observations, batch_record, LIMITS), handler.output_type
+        (observations, batch_record, limits), handler.output_type
     )
     if member == "expected_counts":
         fields = sorted(adapter.fields)
@@ -255,3 +276,66 @@ def test_the_permuted_rows_fault_is_caught():
                 except AssertionError:
                     caught += 1
     assert caught > 0
+
+
+def _limits(closure: int, states: int, work: int) -> RuntimeRecord:
+    return RuntimeRecord(
+        labels=("closure", "states", "work"),
+        values=(torch.tensor(closure), torch.tensor(states), torch.tensor(work)),
+    )
+
+
+class _Forms:
+    """The forms the observed kernel evaluated, recorded around its method."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.forms: list[str] = []
+        self.refused = 0
+        original = ObservedKernel.evaluate
+
+        def evaluate(kernel, words, slots, semiring, pushed=None):
+            self.forms.append("shared" if pushed is None else "pushed")
+            result = original(kernel, words, slots, semiring, pushed)
+            self.refused += result is None
+            return result
+
+        monkeypatch.setattr(ObservedKernel, "evaluate", evaluate)
+
+
+# words long enough that the shared form's bound on the observed plan,
+# 4 * cells * (U_s + 1) <= states, fails at 4096 states for the edit machine
+LONG = [("ab" * 12, "ba" * 12), ("a" * 20, "b" * 21), ("ab", "ba")]
+
+
+@needs_arcweight
+@pytest.mark.parametrize("algebra", ["markov", "logprob"])
+def test_the_rule_serves_words_beyond_the_shared_bound_by_the_pushed_form(
+    algebra, monkeypatch
+):
+    monkeypatch.setitem(ITEMS, "edit", LONG)
+    forms = _Forms(monkeypatch)
+    _compare(algebra, "edit", "log_prob", [0, 1, 2])
+    # the long words are pushed and the short one shares the expansion
+    assert sorted(set(forms.forms)) == ["pushed", "shared"]
+    assert forms.refused == 0
+    forms.forms.clear()
+    with engine_options(observed="shared"):
+        _compare(algebra, "edit", "log_prob", [0, 1, 2])
+    assert set(forms.forms) == {"shared"}
+    forms.forms.clear()
+    with engine_options(observed="plan"):
+        _compare(algebra, "edit", "log_prob", [0, 1, 2])
+    assert forms.forms == []
+
+
+@needs_arcweight
+@pytest.mark.parametrize("algebra", ["markov", "logprob"])
+def test_an_item_the_pushed_form_refuses_takes_the_single_path(algebra, monkeypatch):
+    # the expansion fits these limits, so the pushed form is assigned, but
+    # the long word's plan does not: ArcWeight refuses it, and the batch is
+    # refused by the single query of that item, as each single query is
+    monkeypatch.setitem(ITEMS, "edit", LONG)
+    forms = _Forms(monkeypatch)
+    tight = _limits(64, 256, 65536)
+    _compare(algebra, "edit", "log_prob", [2, 0], tight)
+    assert "pushed" in forms.forms and forms.refused > 0

@@ -2640,9 +2640,12 @@ class _Query:
                 The item, or None for one the single path answers.
             """
             assert kernel is not None
-            if kernel.admits(observation, states, work, closure, options, slots):
+            form = kernel.form(observation, states, work, closure, options, slots)
+            if form is not None:
                 observed = tuple(w for w in observation if w is not None)
-                return BatchItem(query=None, words=observed, observed=True)
+                return BatchItem(
+                    query=None, words=observed, form=form, limits=(states, work)
+                )
             try:
                 if lazy:
                     query = self.recipe_query(

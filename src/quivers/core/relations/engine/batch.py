@@ -11,16 +11,22 @@ differentiably, as `fused.first_order` does.
 
 Items are grouped by the kernel that serves them, by this rule, in order:
 
-1. fully observed items of one relation that `ObservedKernel.admits`
-   (ArcWeight installed, float64 slots on the CPU, and a sufficient bound
-   showing the single query's plan would fit its limits): one
-   `arcweight.ObservedEvaluator`, shared by the group, `evaluate_many`;
+1. fully observed items of one relation to which `ObservedKernel.form`
+   assigns one of ArcWeight's direct evaluations (ArcWeight installed,
+   float64 slots on the CPU, and the relation's unobserved expansion
+   within the item's limits): the ``"shared"`` form, one
+   `arcweight.ObservedEvaluator` whose expansion every observation
+   shares, or the ``"pushed"`` form, one whose every observation is
+   compiled into the recipe under the item's limits, each by
+   `evaluate_many`;
 2. items whose plan ArcWeight compiled: `arcweight.evaluate_batch` over
    their cached plan evaluators;
 3. single-machine items served by the wavefront, grouped by lattice: one
    padded wavefront call, whose per-item gradients are the rows of its
    Jacobian;
-4. any other item: its own PyTorch evaluation and reverse pass.
+4. any other item: its own PyTorch evaluation and reverse pass, which
+   for an item of the first group that ArcWeight refused compiles its
+   single query, so the single path decides the refusal.
 
 The `batch` engine switch set to False evaluates the items one at a time
 through the single-query path; the tests compare both.
@@ -102,11 +108,14 @@ def _aw_gradient(
 class ObservedKernel:
     """ArcWeight's direct evaluation of fully observed words of one relation.
 
-    One `arcweight.ObservedEvaluator` per semiring is built on first use
-    and kept: the relation's expansion is shared by every observation. It
-    never decides a refusal: `admits` serves an item only when a
-    sufficient bound shows that the single query's plan fits the item's
-    limits, and every other item takes the single query's path.
+    Two forms, each an `arcweight.ObservedEvaluator` built on first use and
+    kept: the shared form expands the relation once and every observation
+    shares the expansion; the pushed form (`ObservedEvaluator.new_pushed`)
+    compiles each observation into the recipe, as the single query's
+    ArcWeight plan is compiled, under the item's limits. Neither decides a
+    refusal: `form` assigns the shared form only when a sufficient bound
+    shows that the single query's plan fits the item's limits, and an
+    item the pushed form refuses is answered by the single query's path.
 
     Parameters
     ----------
@@ -133,6 +142,9 @@ class ObservedKernel:
         self.slot_count = slot_count
         self._evaluators: dict[
             tuple[str, tuple[tuple[str, float | int], ...]], object
+        ] = {}
+        self._pushed: dict[
+            tuple[str, tuple[tuple[str, float | int], ...], int, int], object
         ] = {}
         self._plans: OrderedDict[tuple, object] = OrderedDict()
         self._bounds: dict[tuple[int, int], tuple[int, int, int] | None] = {}
@@ -189,7 +201,7 @@ class ObservedKernel:
     def _tapes(self) -> int:
         return recipe_shape(self.recipe, self.leaves).tapes
 
-    def admits(
+    def form(
         self,
         observation: tuple[tuple[int, ...] | None, ...],
         states: int | None,
@@ -197,19 +209,27 @@ class ObservedKernel:
         closure: int | None,
         options: EngineOptions,
         slots: torch.Tensor,
-    ) -> bool:
-        """Whether this kernel may serve an item.
+    ) -> str | None:
+        """The form of this kernel that serves an item, or None for none.
 
-        The rule: ArcWeight is installed, the `kernel` switch is not
-        ``"torch"`` and the backend not ``"numpy"``, the slots are float64
-        on the CPU, every tape is observed, and the bound holds: with
+        Either form needs ArcWeight installed, the `kernel` switch not
+        ``"torch"`` and the backend not ``"numpy"``, float64 slots on the
+        CPU, every tape observed, and the unobserved expansion within the
+        item's limits, with the largest cycle of its epsilon arcs within
+        the closure limit (every cycle of an observed plan is one of those
+        paired with a cell, so this bounds the plan's components). The
+        shared form also needs the bound on the observed plan: with
         ``cells`` the product of the word lengths plus one, ``U_s`` and
         ``U_a`` the states and arcs the unobserved expansion interns,
-        ``4 * cells * (U_s + 1) <= states`` and the same for arcs and
-        work (each state or arc of the observed plan is one of the
-        unobserved expansion's paired with a cell, plus the acceptors'),
-        and the largest cycle of the expansion's epsilon arcs is within
-        the closure limit.
+        ``4 * cells * (U_s + 1) <= states`` and the same for arcs and work
+        (each state or arc of the observed plan is one of the unobserved
+        expansion's paired with a cell, plus the acceptors'). The pushed
+        form compiles the observation under the item's own limits, which
+        ArcWeight checks as the single query's compilation does.
+
+        The `observed` switch chooses: ``"shared"`` or ``"pushed"`` that
+        form where it applies, ``"plan"`` neither, and None the shared
+        form where it applies and the pushed form otherwise.
 
         Parameters
         ----------
@@ -224,33 +244,49 @@ class ObservedKernel:
 
         Returns
         -------
-        bool
-            Whether the item is served by this kernel.
+        str or None
+            ``"shared"``, ``"pushed"``, or None when the item takes its
+            own plan.
+
+        Raises
+        ------
+        ValueError
+            If the `observed` switch names no form.
         """
+        choice = options.observed
+        if choice not in (None, "shared", "pushed", "plan"):
+            raise ValueError(f"unknown observed form {choice!r}")
         if (
-            options.kernel == "torch"
+            choice == "plan"
+            or options.kernel == "torch"
             or options.backend == "numpy"
             or slots.dtype != torch.float64
             or slots.device.type != "cpu"
             or any(word is None for word in observation)
             or arcweight_module() is None
         ):
-            return False
+            return None
         bound = self._unobserved(
             states if states is not None else 1 << 62,
             work if work is not None else 1 << 62,
         )
         if bound is None:
-            return False
+            return None
         visited, examined, largest = bound
+        if not (largest == 0 or (closure is not None and largest <= closure)):
+            return None
         cells = int(
             np.prod([len(word) + 1 for word in observation if word is not None])
         )
-        if states is not None and 4 * cells * (visited + 1) > states:
-            return False
-        if work is not None and 4 * cells * (examined + 1) > work:
-            return False
-        return largest == 0 or (closure is not None and largest <= closure)
+        shared = not (
+            (states is not None and 4 * cells * (visited + 1) > states)
+            or (work is not None and 4 * cells * (examined + 1) > work)
+        )
+        if choice == "shared":
+            return "shared" if shared else None
+        if choice == "pushed" or not shared:
+            return "pushed"
+        return "shared"
 
     def evaluator(self, semiring: str) -> object:
         """ArcWeight's evaluator of the relation in a semiring, built once."""
@@ -273,6 +309,50 @@ class ObservedKernel:
                     "ArcWeight's parameter layout differs from the leaves"
                 )
             self._evaluators[semiring, settings] = evaluator
+        return evaluator
+
+    def pushed_evaluator(self, semiring: str, states: int, work: int) -> object:
+        """ArcWeight's pushed evaluator of the relation under limits, built once.
+
+        Parameters
+        ----------
+        semiring : str
+            ``"log"`` or ``"real"``.
+        states, work : int
+            The items' construction limits, ArcWeight's budgets for each
+            observation's compilation.
+
+        Returns
+        -------
+        object
+            The `arcweight.ObservedEvaluator` that compiles each
+            observation into the recipe.
+
+        Raises
+        ------
+        AssertionError
+            If ArcWeight's parameter layout differs from the leaves'.
+        """
+        settings = arcweight_closure(current_options())
+        key = (semiring, settings, states, work)
+        evaluator = self._pushed.get(key)
+        if evaluator is None:
+            aw = arcweight_module()
+            assert aw is not None
+            inputs = [_machine(aw, leaf, "log") for leaf in self.leaves]
+            evaluator = aw.ObservedEvaluator.new_pushed(
+                inputs,
+                translate_recipe(aw, self.leaves, self.recipe),
+                semiring=semiring,
+                max_states=states,
+                max_work=work,
+                **dict(settings),
+            )
+            if int(evaluator.num_params) != len(self.parameters):  # type: ignore[attr-defined]
+                raise AssertionError(
+                    "ArcWeight's parameter layout differs from the leaves"
+                )
+            self._pushed[key] = evaluator
         return evaluator
 
     def usable(self, options: EngineOptions, slots: torch.Tensor) -> bool:
@@ -329,16 +409,40 @@ class ObservedKernel:
         words: Sequence[tuple[tuple[int, ...], ...]],
         slots: torch.Tensor,
         semiring: str,
+        pushed: tuple[int, ...] | None = None,
     ) -> tuple[np.ndarray, np.ndarray] | None:
-        """Values and slot gradients of fully observed items, or None on any refusal."""
+        """Values and slot gradients of fully observed items, or None on any refusal.
+
+        Parameters
+        ----------
+        words : sequence of tuple
+            One word per tape of each item.
+        slots : torch.Tensor
+            The slot weights.
+        semiring : str
+            ``"log"`` or ``"real"``.
+        pushed : tuple of int or None
+            The items' state and work limits for the pushed form; None for
+            the shared form.
+
+        Returns
+        -------
+        tuple of numpy.ndarray or None
+            The values and the gradient rows, or None when ArcWeight
+            refuses any item (a divergence, or a budget of the pushed
+            form).
+        """
         aw = arcweight_module()
         assert aw is not None
         weights = _aw_weights(slots.detach().numpy(), self.parameters, semiring)
         jobs = [([[s + 1 for s in word] for word in item], weights) for item in words]
+        evaluator = (
+            self.evaluator(semiring)
+            if pushed is None
+            else self.pushed_evaluator(semiring, pushed[0], pushed[1])
+        )
         try:
-            totals, log_totals, _, gradients, _ = self.evaluator(
-                semiring
-            ).evaluate_many(  # type: ignore[attr-defined]
+            totals, log_totals, _, gradients, _ = evaluator.evaluate_many(  # type: ignore[attr-defined]
                 jobs
             )
         except aw.ArcWeightError:  # type: ignore[attr-defined]
@@ -368,13 +472,17 @@ class BatchItem(ValueModel):
         observed kernel without a plan.
     words : tuple
         One word per observed tape.
-    observed : bool
-        Whether the observed kernel serves the item.
+    form : str or None
+        The observed kernel's form that serves the item (``"shared"`` or
+        ``"pushed"``, as `ObservedKernel.form` assigns), or None.
+    limits : tuple of int or None
+        The item's state and work limits, for the pushed form.
     """
 
     query: ObservationQuery | None = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     words: tuple[tuple[int, ...], ...]
-    observed: bool = False
+    form: str | None = None
+    limits: tuple[int, ...] | None = None
 
 
 def options_of(item: BatchItem) -> EngineOptions:
@@ -426,21 +534,50 @@ def _jacobian(values: torch.Tensor, inputs: torch.Tensor) -> torch.Tensor:
 
 
 def _kernel(
-    items: Sequence[BatchItem], observed: ObservedKernel | None, semiring: str
+    items: Sequence[BatchItem],
+    observed: ObservedKernel | None,
+    semiring: str,
+    single: Callable[[int], Callable[[torch.Tensor], torch.Tensor]] | None,
 ) -> Kernel:
-    """The batch kernel: every item's value and slot gradient, grouped by evaluator."""
+    """The batch kernel: every item's value and slot gradient, grouped by evaluator.
+
+    Parameters
+    ----------
+    items : sequence of BatchItem
+        The items, in order.
+    observed : ObservedKernel or None
+        The relation's observed kernel, for the items it serves.
+    semiring : str
+        ``"log"`` or ``"real"``.
+    single : callable or None
+        The differentiable single evaluation of item ``i``, for an item
+        with no compiled query that ArcWeight refused.
+
+    Returns
+    -------
+    callable
+        A function of the slots returning every item's value and its
+        gradient rows.
+    """
 
     def run(inputs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         count, size = len(items), len(inputs)
         values = torch.zeros(count, dtype=inputs.dtype)
         rows = torch.zeros(count, size, dtype=inputs.dtype)
         done = [False] * count
-        # 1. fully observed items through one ObservedEvaluator
-        chosen = [i for i, item in enumerate(items) if item.observed]
-        if chosen:
+        # 1. fully observed items through one ObservedEvaluator per form
+        # and, for the pushed form, per limits
+        forms: dict[tuple[int, ...] | None, list[int]] = {}
+        for i, item in enumerate(items):
+            if item.form == "shared":
+                forms.setdefault(None, []).append(i)
+            elif item.form == "pushed":
+                assert item.limits is not None
+                forms.setdefault(item.limits, []).append(i)
+        for pushed, chosen in forms.items():
             assert observed is not None
             result = observed.evaluate(
-                [items[i].words for i in chosen], inputs, semiring
+                [items[i].words for i in chosen], inputs, semiring, pushed
             )
             if result is not None:
                 index = torch.tensor(chosen, dtype=torch.long)
@@ -558,12 +695,17 @@ def _kernel(
             rows[index] = jacobian
             for i in members:
                 done[i] = True
-        # 4. every other item on its own
+        # 4. every other item on its own: an item of the first group that
+        # ArcWeight refused compiles its single query, which decides
         for i, item in enumerate(items):
             if done[i]:
                 continue
-            assert item.query is not None
-            value, gradient = eager_gradient(_single(item.query, semiring))(inputs)
+            if item.query is not None:
+                function = _single(item.query, semiring)
+            else:
+                assert single is not None
+                function = single(i)
+            value, gradient = eager_gradient(function)(inputs)
             values[i] = value
             rows[i] = gradient
         if "batch_rows" in _faults.ACTIVE and count > 1:
@@ -618,7 +760,7 @@ def batch_totals(
     semiring : str
         ``"log"`` (values ``ln Z_i``) or ``"real"`` (values ``Z_i``).
     observed : ObservedKernel or None
-        The relation's observed kernel, for items marked observed.
+        The relation's observed kernel, for items it serves.
     single : callable or None
         The differentiable single evaluation of item ``i``, for items with
         no compiled query (compiled on demand for a second derivative).
@@ -637,7 +779,7 @@ def batch_totals(
         assert single is not None
         return single(index)
 
-    kernel = _kernel(items, observed, semiring)
+    kernel = _kernel(items, observed, semiring, single)
     if not (torch.is_grad_enabled() and slots.requires_grad):
         values, rows = kernel(slots.detach())
         return values, rows

@@ -110,6 +110,13 @@ class EngineOptions(ValueModel):
         (`quivers.core.relations.engine.batch`): None or True, by the
         batch kernels; False, one item at a time through the single-query
         path.
+    observed : str or None
+        Which of ArcWeight's direct evaluations serves the fully observed
+        items of a batch (`quivers.core.relations.engine.batch`): None
+        applies the rule of `ObservedKernel.form`, ``"shared"`` one
+        expansion of the relation shared by every observation where its
+        bound applies, ``"pushed"`` each observation compiled into the
+        recipe, ``"plan"`` neither, so each item takes its own plan.
     constants : bool
         Whether a leaf of a recipe whose every weight is a constant is
         replaced, in the path sums of the recipe and their derivatives, by
@@ -131,6 +138,7 @@ class EngineOptions(ValueModel):
     fused: bool | None = None
     kernel: str | None = None
     batch: bool | None = None
+    observed: str | None = None
     constants: bool = True
 
 

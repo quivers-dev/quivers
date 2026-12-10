@@ -75,8 +75,15 @@ holds a word, the query evaluates the regular lattice of word positions and mach
 anti-diagonal steps instead of the general plan.
 [`batch_totals`][quivers.core.relations.engine.batch_totals] evaluates many compiled
 observations of one relation, given as [`BatchItem`][quivers.core.relations.engine.BatchItem]
-values, as one autograd node, and serves fully observed items through one
+values, as one autograd node, and serves fully observed items through an
 [`ObservedKernel`][quivers.core.relations.engine.ObservedKernel] when ArcWeight is installed.
+The kernel has two forms: the shared form expands the relation once, and every observation
+shares that expansion; the pushed form compiles each observation into the recipe under the
+item's limits, as the single query's plan is compiled.
+[`ObservedKernel.form`][quivers.core.relations.engine.ObservedKernel.form] assigns the forms,
+and the `observed` switch of [`EngineOptions`][quivers.core.relations.engine.EngineOptions]
+can force one form or neither. An item that ArcWeight refuses is answered by its single
+query, so the single query decides every refusal.
 
 ## Paths
 
