@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec.declarations import FamilyDecl
 from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.types import TypeApplication, TypeExpr
@@ -28,7 +28,7 @@ OPTION_FAMILY = "std.data:Option"
 """The canonical name of the `std.data` option family."""
 
 
-class StdFamily(dx.Model):
+class StdFamily(ValueModel):
     """A `std.data` family of one type parameter, read off its constructors.
 
     Parameters
