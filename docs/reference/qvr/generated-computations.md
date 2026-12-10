@@ -822,8 +822,10 @@ target refuses an entry that reaches a query with
 
 ## Authored sparse relation transformations
 
-A named transformation keeps the original typed relation
-specifications and parameter identities. This example projects the
+A tape transformation keeps the original typed relation specifications
+and parameter identities. A [relation instance](relation-declarations.qvr.md#separate-weights-for-reused-relations)
+keeps the tapes and changes the names and identities of live weights.
+This example projects the
 input tape and fixes the input word in a separate relation.
 
 <!-- compile: qiec -->

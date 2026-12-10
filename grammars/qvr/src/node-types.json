@@ -19747,6 +19747,10 @@
             "named": true
           },
           {
+            "type": "relation_instance_recipe",
+            "named": true
+          },
+          {
             "type": "relation_join_recipe",
             "named": true
           },
@@ -19806,6 +19810,10 @@
             "named": true
           },
           {
+            "type": "relation_instance_recipe",
+            "named": true
+          },
+          {
             "type": "relation_join_recipe",
             "named": true
           },
@@ -19841,6 +19849,10 @@
           },
           {
             "type": "relation_conditioning_recipe",
+            "named": true
+          },
+          {
+            "type": "relation_instance_recipe",
             "named": true
           },
           {
@@ -19960,6 +19972,10 @@
             "named": true
           },
           {
+            "type": "relation_instance_recipe",
+            "named": true
+          },
+          {
             "type": "relation_join_recipe",
             "named": true
           },
@@ -20008,6 +20024,10 @@
             "named": true
           },
           {
+            "type": "relation_instance_recipe",
+            "named": true
+          },
+          {
             "type": "relation_join_recipe",
             "named": true
           },
@@ -20052,6 +20072,10 @@
             "named": true
           },
           {
+            "type": "relation_instance_recipe",
+            "named": true
+          },
+          {
             "type": "relation_join_recipe",
             "named": true
           },
@@ -20087,6 +20111,10 @@
           },
           {
             "type": "relation_conditioning_recipe",
+            "named": true
+          },
+          {
+            "type": "relation_instance_recipe",
             "named": true
           },
           {
@@ -20141,6 +20169,10 @@
           },
           {
             "type": "relation_conditioning_recipe",
+            "named": true
+          },
+          {
+            "type": "relation_instance_recipe",
             "named": true
           },
           {
@@ -20622,6 +20654,64 @@
     }
   },
   {
+    "type": "relation_instance_recipe",
+    "named": true,
+    "fields": {
+      "namespace": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "source": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "relation_auto_intersection_recipe",
+            "named": true
+          },
+          {
+            "type": "relation_binary_recipe",
+            "named": true
+          },
+          {
+            "type": "relation_compose_recipe",
+            "named": true
+          },
+          {
+            "type": "relation_conditioning_recipe",
+            "named": true
+          },
+          {
+            "type": "relation_instance_recipe",
+            "named": true
+          },
+          {
+            "type": "relation_join_recipe",
+            "named": true
+          },
+          {
+            "type": "relation_projection_recipe",
+            "named": true
+          },
+          {
+            "type": "relation_unary_recipe",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "relation_join_recipe",
     "named": true,
     "fields": {
@@ -20657,6 +20747,10 @@
           },
           {
             "type": "relation_conditioning_recipe",
+            "named": true
+          },
+          {
+            "type": "relation_instance_recipe",
             "named": true
           },
           {
@@ -20705,6 +20799,10 @@
           },
           {
             "type": "relation_conditioning_recipe",
+            "named": true
+          },
+          {
+            "type": "relation_instance_recipe",
             "named": true
           },
           {
@@ -20823,6 +20921,10 @@
           },
           {
             "type": "relation_conditioning_recipe",
+            "named": true
+          },
+          {
+            "type": "relation_instance_recipe",
             "named": true
           },
           {
@@ -21179,6 +21281,10 @@
             "named": true
           },
           {
+            "type": "relation_instance_recipe",
+            "named": true
+          },
+          {
             "type": "relation_join_recipe",
             "named": true
           },
@@ -21235,6 +21341,10 @@
           },
           {
             "type": "relation_conditioning_recipe",
+            "named": true
+          },
+          {
+            "type": "relation_instance_recipe",
             "named": true
           },
           {
@@ -26664,6 +26774,10 @@
   },
   {
     "type": "instance",
+    "named": false
+  },
+  {
+    "type": "instantiate",
     "named": false
   },
   {

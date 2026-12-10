@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from functools import cache
 from graphlib import CycleError, TopologicalSorter
+import re
 from typing import Literal, cast
 
 import didactic.api as dx
@@ -274,44 +276,97 @@ def _operands(declaration: _Declaration) -> tuple[str, ...]:
     return declaration.source, declaration.other
 
 
+type _ScopedRelation = tuple[str, tuple[str, ...]]
+
+
+def _scoped_relation(
+    name: str, scope: tuple[str, ...], declarations: Mapping[str, _Declaration]
+) -> _ScopedRelation:
+    """Read an instance as its source under an extended weight scope."""
+    while isinstance(declaration := declarations[name], QiecRelationTransformDecl):
+        if declaration.operation != "instantiate":
+            break
+
+        assert declaration.namespace is not None
+        scope = (*scope, declaration.namespace)
+        name = declaration.source
+
+    return name, scope
+
+
+def _scoped_operands(
+    declaration: _Declaration,
+    scope: tuple[str, ...],
+    declarations: Mapping[str, _Declaration],
+) -> tuple[_ScopedRelation, ...]:
+    """Resolve each operand in the same weight scope as the operation."""
+    return tuple(
+        _scoped_relation(operand, scope, declarations)
+        for operand in _operands(declaration)
+    )
+
+
+def _scoped_field(name: str, scope: tuple[str, ...]) -> str:
+    """The name of a live weight field and its entries under a scope."""
+    return "_".join((*scope, name))
+
+
+def _scoped_slot(slot: WeightSlot, scope: tuple[str, ...]) -> WeightSlot:
+    """Rename a live slot's name and field, keeping its entry and axis order."""
+    if slot.field is None or not scope:
+        return slot
+
+    return slot.with_(
+        name=_scoped_field(slot.name, scope),
+        field=_scoped_field(slot.field, scope),
+    )
+
+
 def _cascade(
     root: str,
-    declarations: dict[str, _Declaration],
-    primitive: dict[str, RationalRelationSpec],
-    dependencies: dict[str, tuple[str, ...]],
+    declarations: Mapping[str, _Declaration],
+    primitive: Callable[[str, tuple[str, ...]], RationalRelationSpec],
 ) -> RelationCascadeSpec:
-    # Postorder following ordered operands makes the reachable wire independent
-    # of unrelated declarations and of source order for forward references.
-    pending = [(root, False)]
-    indices: dict[str, int] = {}
+    # postorder following ordered operands makes the reachable wire independent
+    # of unrelated declarations and of source order for forward references
+    pending = [(_scoped_relation(root, (), declarations), False)]
+    indices: dict[_ScopedRelation, int] = {}
     steps = []
     while pending:
-        name, expanded = pending.pop()
-        if name in indices:
+        key, expanded = pending.pop()
+        if key in indices:
             continue
+
+        name, scope = key
         declaration = declarations[name]
+        inputs = _scoped_operands(declaration, scope, declarations)
         if not expanded:
-            pending.append((name, True))
-            pending.extend((item, False) for item in reversed(dependencies[name]))
+            pending.append((key, True))
+            pending.extend((item, False) for item in reversed(inputs))
             continue
-        indices[name] = len(steps)
-        operands = tuple(indices[item] for item in dependencies[name])
+
+        indices[key] = len(steps)
+        operands = tuple(indices[item] for item in inputs)
+        step_name = "/".join((name, "weights", *scope)) if scope else name
         if isinstance(declaration, QiecRelationDecl):
-            step = RelationCascadeStep(name=name, primitive=primitive[name])
+            step = RelationCascadeStep(name=step_name, primitive=primitive(name, scope))
         elif isinstance(declaration, QiecRelationComposeDecl):
             step = RelationCascadeStep(
-                name=name, operation="compose", operands=operands
+                name=step_name, operation="compose", operands=operands
             )
         else:
+            assert declaration.operation != "instantiate"
             step = RelationCascadeStep(
-                name=name,
+                name=step_name,
                 operation=declaration.operation,
                 operands=operands,
                 positions=declaration.positions,
                 word=declaration.word,
                 keep_shared=declaration.keep_shared,
             )
+
         steps.append(step)
+
     return RelationCascadeSpec(steps=tuple(steps))
 
 
@@ -386,6 +441,16 @@ def authored_relation_specs(
                     declaration, f"duplicate authored relation {declaration.name!r}"
                 )
             declarations[declaration.name] = declaration
+
+        if isinstance(declaration, QiecRelationTransformDecl):
+            if declaration.operation == "instantiate" and not re.fullmatch(
+                r"[A-Za-z_][A-Za-z0-9_]*", declaration.namespace or ""
+            ):
+                raise diagnostic(
+                    declaration,
+                    f"weight namespace {declaration.namespace!r} requires a single identifier",
+                )
+
         if isinstance(declaration, QiecRelationDecl):
             try:
                 expanded = _expansion(
@@ -435,6 +500,35 @@ def authored_relation_specs(
             declarations[names[0]], f"cyclic authored relation: {' -> '.join(names)}"
         ) from error
 
+    origins = dict[str, tuple[str, ...]]((name, (name,)) for name in layouts)
+
+    @cache
+    def scoped_primitive(name: str, scope: tuple[str, ...]) -> RationalRelationSpec:
+        leaf = primitive[name]
+        if not scope:
+            return leaf
+
+        expanded = expansions[name]
+        for field in expanded.fields:
+            label = _scoped_field(field, scope)
+            origin = (*scope, field)
+            previous = origins.setdefault(label, origin)
+            if previous != origin:
+                raise ValueError(
+                    f"weight namespace collision for {label!r}: "
+                    f"{'.'.join(origin)!r} and {'.'.join(previous)!r}"
+                )
+
+        slots = tuple(
+            _scoped_slot(expanded.slots[name], scope) for name in leaf.weight_names
+        )
+        return leaf.with_(
+            weight_names=tuple(slot.name for slot in slots),
+            weight_parameters=tuple(
+                _slot_identity(module_name, slot, slot.name) for slot in slots
+            ),
+        )
+
     result: dict[str, AuthoredRelationSpec] = {}
     for name in order:
         declaration = declarations[name]
@@ -443,8 +537,11 @@ def authored_relation_specs(
             continue
         operands = dependencies[name]
         try:
-            if any(operand not in primitive for operand in operands):
-                result[name] = _cascade(name, declarations, primitive, dependencies)
+            if (
+                isinstance(declaration, QiecRelationTransformDecl)
+                and declaration.operation == "instantiate"
+            ) or any(operand not in primitive for operand in operands):
+                result[name] = _cascade(name, declarations, scoped_primitive)
                 continue
             source = primitive[operands[0]]
             if isinstance(declaration, QiecRelationComposeDecl):
@@ -498,16 +595,27 @@ class TextRelation:
         )
 
 
-def _reached(name: str, declarations: Mapping[str, _Declaration]) -> list[str]:
-    pending = [name]
-    seen: dict[str, None] = {}
+def _reached(
+    name: str, declarations: Mapping[str, _Declaration]
+) -> list[_ScopedRelation]:
+    """Read the primitive leaves and their weight scopes in lookup order."""
+    pending = [_scoped_relation(name, (), declarations)]
+    seen: dict[_ScopedRelation, None] = {}
+    leaves = []
     while pending:
-        item = pending.pop()
-        if item in seen:
+        key = pending.pop()
+        if key in seen:
             continue
-        seen[item] = None
-        pending.extend(_operands(declarations[item]))
-    return [item for item in seen if isinstance(declarations[item], QiecRelationDecl)]
+
+        seen[key] = None
+        item, scope = key
+        declaration = declarations[item]
+        if isinstance(declaration, QiecRelationDecl):
+            leaves.append(key)
+
+        pending.extend(_scoped_operands(declaration, scope, declarations))
+
+    return leaves
 
 
 def text_relations(
@@ -553,9 +661,21 @@ def text_relations(
         if all(alphabet is not None for alphabet in alphabets):
             fields: dict[str, WeightField] = {}
             slots: dict[str, WeightSlot] = {}
-            for primitive in _reached(name, reachable):
-                fields.update(expansions[primitive].fields)
-                slots.update(expansions[primitive].slots)
+            for primitive, scope in _reached(name, reachable):
+                expanded = expansions[primitive]
+                if not scope:
+                    fields.update(expanded.fields)
+                    slots.update(expanded.slots)
+                    continue
+
+                for field in expanded.fields.values():
+                    label = _scoped_field(field.name, scope)
+                    fields[label] = field.with_(name=label)
+
+                for slot in expanded.slots.values():
+                    scoped = _scoped_slot(slot, scope)
+                    slots[scoped.name] = scoped
+
             result[name] = TextRelation(
                 declaration=declaration,
                 spec=specs[name],

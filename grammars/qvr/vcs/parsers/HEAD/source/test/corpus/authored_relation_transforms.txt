@@ -94,3 +94,33 @@ relation named = union(trim, closure)
       (relation_binary_operation)
       (identifier)
       (identifier))))
+
+======================
+Relation weight instances
+======================
+
+relation left = instantiate(Reference, "left")
+relation both = join(left, instantiate(Reference, "right"), 0, 0)
+relation contextual = compose(instantiate, left)
+
+---
+
+(source_file
+  (relation_transform_decl
+    (identifier)
+    (relation_instance_recipe
+      (identifier)
+      (string)))
+  (relation_transform_decl
+    (identifier)
+    (relation_join_recipe
+      (identifier)
+      (relation_instance_recipe
+        (identifier)
+        (string))
+      (integer)
+      (integer)))
+  (relation_compose_decl
+    (identifier)
+    (identifier)
+    (identifier)))

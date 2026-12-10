@@ -127,6 +127,7 @@ NODE_PATTERNS = """\
 (relation_binary_operation) @keyword
 (relation_unary_recipe source: (identifier) @type)
 (relation_projection_recipe "project" @keyword source: (identifier) @type)
+(relation_instance_recipe "instantiate" @keyword source: (identifier) @type)
 (relation_conditioning_recipe "condition" @keyword source: (identifier) @type)
 (relation_auto_intersection_recipe "auto_intersect" @keyword source: (identifier) @type)
 (relation_binary_recipe source: (identifier) @type other: (identifier) @type)

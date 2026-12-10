@@ -2423,6 +2423,8 @@ class QiecRelationTransformDecl(Statement):
         The fixed word of a conditioning operation, including empty.
     keep_shared
         Whether a join retains the synchronized tape.
+    namespace
+        The prefix of the live weight fields for an instance.
     docs
         The attached source documentation comments.
     line, col
@@ -2443,12 +2445,14 @@ class QiecRelationTransformDecl(Statement):
         "concatenate",
         "intersect",
         "join",
+        "instantiate",
     ]
     source: str
     other: str | None = None
     positions: tuple[int, ...] = ()
     word: tuple[int, ...] | None = None
     keep_shared: bool = False
+    namespace: str | None = None
     nested: tuple[Statement, ...] = ()
     docs: tuple[str, ...] = ()
     line: int = 0
