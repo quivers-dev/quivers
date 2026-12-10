@@ -12,10 +12,12 @@ condensation. Every other backend is compared against this one.
 
 from __future__ import annotations
 
-import numpy as np
-from scipy.sparse import csr_matrix
-from scipy.sparse.csgraph import connected_components
+from typing import TYPE_CHECKING
 
+import numpy as np
+
+from quivers._lazy import lazy_module
+from quivers.core.relations._cyclic import _components
 from quivers.core.relations.engine.backend import (
     Leaf,
     Limits,
@@ -30,6 +32,11 @@ from quivers.core.relations.engine.interchange import (
     MachineArrays,
 )
 from quivers.core.relations.queries import RelationLimitError
+
+if TYPE_CHECKING:
+    import scipy.sparse as sparse
+else:
+    sparse = lazy_module("scipy.sparse")
 
 
 def _ranges(starts: IntArray, counts: IntArray) -> tuple[IntArray, IntArray]:
@@ -162,6 +169,35 @@ def _reached(
     return reached
 
 
+def _component_labels(
+    count: int, sources: IntArray, targets: IntArray
+) -> tuple[int, IntArray]:
+    """Label strongly connected components, using SciPy when installed."""
+    try:
+        matrix = sparse.csr_matrix
+    except ModuleNotFoundError as error:
+        if error.name != "scipy":
+            raise
+        outgoing: list[list[tuple[int, int]]] = [[] for _ in range(count)]
+        incoming: list[list[int]] = [[] for _ in range(count)]
+        for arc, (source, target) in enumerate(zip(sources, targets, strict=True)):
+            outgoing[source].append((int(target), arc))
+            incoming[target].append(int(source))
+        edges = [tuple(row) for row in outgoing]
+        labels = np.empty(count, dtype=np.int64)
+        number = 0
+        for members in _components(edges, incoming, set(range(count))):
+            labels[list(members)] = number
+            number += 1
+        return number, labels
+
+    graph = matrix((np.ones(len(sources)), (sources, targets)), shape=(count, count))
+    number, labels = sparse.csgraph.connected_components(
+        graph, directed=True, connection="strong"
+    )
+    return number, labels.astype(np.int64, copy=False)
+
+
 def components_in_order(
     count: int, sources: IntArray, targets: IntArray
 ) -> tuple[IntArray, np.ndarray]:
@@ -183,11 +219,7 @@ def components_in_order(
     """
     if count == 0:
         return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=bool)
-    graph = csr_matrix(
-        (np.ones(len(sources)), (sources, targets)), shape=(count, count)
-    )
-    number, labels = connected_components(graph, directed=True, connection="strong")
-    labels = labels.astype(np.int64)
+    number, labels = _component_labels(count, sources, targets)
     inner = labels[sources] == labels[targets]
     cyclic = np.zeros(number, dtype=bool)
     cyclic[labels[sources[inner]]] = True

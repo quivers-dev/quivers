@@ -40,8 +40,6 @@ from collections.abc import Callable, Sequence
 import didactic.api as dx
 import numpy as np
 import torch
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.core.relations.engine import _faults
@@ -62,6 +60,7 @@ from quivers.core.relations.switches import (
     current_options,
 )
 from quivers.core.relations.engine.queries import ObservationQuery, RecipeQuery
+from quivers.core.relations.engine.reference import _component_labels
 from quivers.core.relations.queries import RelationLimitError
 
 type Kernel = Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]]
@@ -184,14 +183,9 @@ class ObservedKernel:
         sources = np.repeat(np.arange(size), np.diff(machine.arc_offsets))
         epsilon = (machine.arc_labels == 0).all(axis=0)
         loops = sources[epsilon] == machine.arc_targets[epsilon]
-        graph = coo_matrix(
-            (
-                np.ones(int(epsilon.sum())),
-                (sources[epsilon], machine.arc_targets[epsilon]),
-            ),
-            shape=(size, size),
+        _, labels = _component_labels(
+            size, sources[epsilon], machine.arc_targets[epsilon]
         )
-        _, labels = connected_components(graph, directed=True, connection="strong")
         counts = np.bincount(labels, minlength=1)
         largest = int(counts.max()) if size else 0
         if largest == 1 and not loops.any():

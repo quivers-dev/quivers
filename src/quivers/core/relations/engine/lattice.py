@@ -30,8 +30,6 @@ from math import inf
 import didactic.api as dx
 import numpy as np
 import torch
-from scipy.sparse import csr_matrix
-from scipy.sparse.csgraph import connected_components
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel, opaque_by_value
 from quivers.core.relations.engine import _faults
@@ -47,6 +45,7 @@ from quivers.core.relations.engine.interchange import (
     MachineArrays,
     array_freezer,
 )
+from quivers.core.relations.engine.reference import _component_labels
 from quivers.core.relations.queries import (
     ProductiveEpsilonCycleError,
     RelationLimitError,
@@ -158,8 +157,7 @@ class LatticeMachine(ValueModel):
         size = self.leaf.num_states
         sources = self.leaf.arc_sources[arcs]
         targets = self.leaf.arc_targets[arcs]
-        graph = csr_matrix((np.ones(len(arcs)), (sources, targets)), shape=(size, size))
-        _, labels = connected_components(graph, directed=True, connection="strong")
+        _, labels = _component_labels(size, sources, targets)
         inner = labels[sources] == labels[targets]
         if not inner.any():
             return
