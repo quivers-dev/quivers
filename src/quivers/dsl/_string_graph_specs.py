@@ -10,7 +10,6 @@ from quivers.dsl._relation_specs import (
     AuthoredRelationSpec,
     _alphabet,
     _cascade,
-    _operands,
     relation_declarations,
 )
 from quivers.dsl.ast_nodes import (
@@ -86,7 +85,6 @@ def authored_string_graph_specs(
         for name in statement.names
     }
     declarations = relation_declarations(syntax.statements)
-    operands = {name: _operands(statement) for name, statement in declarations.items()}
     primitive = {
         name: relation
         for name, relation in relations.items()
@@ -122,8 +120,11 @@ def authored_string_graph_specs(
                         f"unknown authored factor relation {factor.relation!r}"
                     )
                 if not isinstance(relation, RationalRelationSpec | RelationCascadeSpec):
+                    # Shallow specs have unscoped primitive operands.
                     relation = _cascade(
-                        factor.relation, declarations, primitive, operands
+                        factor.relation,
+                        declarations,
+                        lambda name, _scope: primitive[name],
                     )
                 used[factor.relation] = relation
             graphs[declaration.name] = StringFactorGraphSpec(
