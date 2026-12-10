@@ -170,6 +170,12 @@ class CompiledPlan(Protocol):
 class StructuralPlan(ValueModel):
     """The trimmed machine of an observation with its provenance and components.
 
+    The weight of a plan arc or final state is the left fold, under the
+    semiring's product, of the sources its rows list: leaf by leaf in
+    order and, within a leaf, in the order listed, so a leaf's arcs come
+    in path order before its final weight. That is the canonical order of
+    ArcWeight's provenance, in which a weight it composes is multiplied.
+
     Parameters
     ----------
     machine : MachineArrays
@@ -189,10 +195,13 @@ class StructuralPlan(ValueModel):
         ``0`` for a leaf arc, ``1`` for a leaf final weight.
     arc_source_indices : numpy.ndarray
         The leaf arc index, or the leaf state for a final-weight source.
-    final_offsets : numpy.ndarray
+    final_source_offsets : numpy.ndarray
         ``S * n + 1`` CSR offsets over ``(state, leaf)`` pairs.
-    final_states : numpy.ndarray
-        The leaf states whose final weights multiply into a plan state's.
+    final_source_kinds : numpy.ndarray
+        ``0`` for a leaf arc, such as a failure arc a composition passed
+        before it reached a final state, ``1`` for a leaf final weight.
+    final_source_indices : numpy.ndarray
+        The leaf arc index, or the leaf state for a final-weight source.
     components : numpy.ndarray
         The component of each plan state, numbered in topological order.
     component_cyclic : numpy.ndarray
@@ -232,10 +241,13 @@ class StructuralPlan(ValueModel):
     arc_source_indices: IntArray = dx.field(
         opaque=True, extras=opaque_by_value(array_freezer(np.int64))
     )
-    final_offsets: IntArray = dx.field(
+    final_source_offsets: IntArray = dx.field(
         opaque=True, extras=opaque_by_value(array_freezer(np.int64))
     )
-    final_states: IntArray = dx.field(
+    final_source_kinds: np.ndarray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.uint8))
+    )
+    final_source_indices: IntArray = dx.field(
         opaque=True, extras=opaque_by_value(array_freezer(np.int64))
     )
     components: IntArray = dx.field(

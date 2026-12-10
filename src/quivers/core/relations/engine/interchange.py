@@ -29,7 +29,7 @@ from quivers._values import ValueModel, opaque_by_value
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.topology import RelationTopology
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 """The interchange schema version these arrays follow."""
 
 EPSILON_LABEL = 0

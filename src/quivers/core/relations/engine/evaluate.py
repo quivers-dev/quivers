@@ -580,9 +580,9 @@ class PlanEvaluator:
                 )
             )
             finals = _source_slots(
-                plan.final_offsets,
-                np.ones(len(plan.final_states), dtype=np.int64),
-                plan.final_states,
+                plan.final_source_offsets,
+                plan.final_source_kinds,
+                plan.final_source_indices,
                 plan.num_leaves,
                 self.size,
                 tables,
@@ -858,12 +858,21 @@ class PlanEvaluator:
         single: torch.Tensor,
         semiring: Semiring,
     ) -> torch.Tensor:
-        """The product of each row's slot weights; a padded entry weighs one."""
+        """The product of each row's slot weights; a padded entry weighs one.
+
+        The product is the left fold of a row in its listed order, the
+        canonical order of ArcWeight's provenance, in which a weight it
+        composes is multiplied. Padding trails each row and multiplies by
+        one exactly.
+        """
         if matrix is None:
             return slots.index_select(0, single)
         extended = torch.cat((slots, slots.new_full((1,), semiring.one)))
         picked = extended.index_select(0, matrix.reshape(-1)).reshape(matrix.shape)
-        return picked.sum(1) if semiring.name == "log" else picked.prod(1)
+        folded = picked[:, 0]
+        for column in range(1, picked.shape[1]):
+            folded = semiring.times(folded, picked[:, column])
+        return folded
 
     def _close(
         self, entry: torch.Tensor, matrix: torch.Tensor, semiring: Semiring

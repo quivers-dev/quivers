@@ -13,9 +13,12 @@ from __future__ import annotations
 
 from importlib import import_module
 from types import ModuleType
+from typing import Protocol
 
+import didactic.api as dx
 import numpy as np
 
+from quivers._values import ValueModel, opaque_by_value
 from quivers.core.relations.engine.backend import (
     Leaf,
     Limits,
@@ -24,7 +27,13 @@ from quivers.core.relations.engine.backend import (
     StructuralPlan,
 )
 from quivers.core.relations.switches import CompileOptions
-from quivers.core.relations.engine.interchange import EPSILON_LABEL, MachineArrays
+from quivers.core.relations.engine.interchange import (
+    EPSILON_LABEL,
+    SCHEMA_VERSION,
+    IntArray,
+    MachineArrays,
+    array_freezer,
+)
 from quivers.core.relations.engine.lazy import _join_layout, recipe_shape
 from quivers.core.relations.engine.reference import _reached, components_in_order
 from quivers.core.relations.queries import RelationLimitError
@@ -41,11 +50,211 @@ def arcweight_module() -> ModuleType | None:
     -------
     module or None
         The imported module.
+
+    Raises
+    ------
+    ImportError
+        If the installed ArcWeight writes another interchange schema than
+        the one Quivers' arrays follow.
     """
     try:
-        return import_module("arcweight")
+        module = import_module("arcweight")
     except ImportError:
         return None
+    if not hasattr(module, "ARRAY_SCHEMA_VERSION"):
+        raise ImportError(
+            "the installed arcweight declares no interchange schema; the "
+            f"ArcWeight backend reads schema {SCHEMA_VERSION}"
+        )
+    check_schema(int(module.ARRAY_SCHEMA_VERSION))
+    return module
+
+
+def check_schema(version: int) -> None:
+    """Refuse ArcWeight arrays of another interchange schema than Quivers'.
+
+    Parameters
+    ----------
+    version : int
+        The schema version ArcWeight declares.
+
+    Raises
+    ------
+    ImportError
+        If the version is not `SCHEMA_VERSION`, naming both.
+    """
+    if version != SCHEMA_VERSION:
+        raise ImportError(
+            f"the installed arcweight writes interchange schema {version}; the "
+            f"ArcWeight backend reads schema {SCHEMA_VERSION}"
+        )
+
+
+class ArcWeightProvenance(Protocol):
+    """The provenance arrays ArcWeight returns with a plan or a composition.
+
+    Rows are CSR offsets over ``(row, leaf)`` pairs, ``row * n + leaf``
+    for ``n`` leaves: an output arc's rows list the leaf arcs and leaf
+    final weights its weight multiplies, and an output state's rows list
+    the leaf arcs its final weight passed (the failure arcs a phi matcher
+    followed) and then the leaf final weights.
+    """
+
+    @property
+    def schema_version(self) -> int:
+        """The interchange schema of the arrays."""
+        ...
+
+    @property
+    def num_leaves(self) -> int:
+        """The number of leaves ``n``."""
+        ...
+
+    @property
+    def state_leaves(self) -> IntArray:
+        """The leaf state of each output state, row-major ``(S, n)``."""
+        ...
+
+    @property
+    def arc_source_offsets(self) -> IntArray:
+        """``A * n + 1`` offsets over the arcs' rows."""
+        ...
+
+    @property
+    def arc_source_kinds(self) -> np.ndarray:
+        """``0`` for a leaf arc, ``1`` for a leaf final weight."""
+        ...
+
+    @property
+    def arc_source_indices(self) -> IntArray:
+        """The leaf arc, or the leaf state of a final-weight source."""
+        ...
+
+    @property
+    def final_arc_offsets(self) -> IntArray:
+        """``S * n + 1`` offsets over the leaf arcs of the final weights."""
+        ...
+
+    @property
+    def final_arc_indices(self) -> IntArray:
+        """The leaf arcs a final weight passed, in path order."""
+        ...
+
+    @property
+    def final_offsets(self) -> IntArray:
+        """``S * n + 1`` offsets over the leaf final weights."""
+        ...
+
+    @property
+    def final_states(self) -> IntArray:
+        """The leaf states whose final weights a final weight multiplies."""
+        ...
+
+
+class SourceRows(ValueModel):
+    """The sources of each ``(row, leaf)`` pair of a plan, as CSR rows.
+
+    Parameters
+    ----------
+    offsets : numpy.ndarray
+        ``R * n + 1`` offsets over ``(row, leaf)`` pairs.
+    kinds : numpy.ndarray
+        ``0`` for a leaf arc, ``1`` for a leaf final weight.
+    indices : numpy.ndarray
+        The leaf arc, or the leaf state of a final-weight source.
+    """
+
+    offsets: IntArray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
+    )
+    kinds: np.ndarray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.uint8))
+    )
+    indices: IntArray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
+    )
+
+    def keep_leaves(self, leaves: int, kept: IntArray) -> SourceRows:
+        """The rows of some leaves only, renumbered in order.
+
+        Parameters
+        ----------
+        leaves : int
+            The number of leaves ``n`` the rows are over.
+        kept : numpy.ndarray
+            The leaves kept, in increasing order.
+
+        Returns
+        -------
+        SourceRows
+            The rows over the kept leaves, each in its listed order.
+        """
+        pairs = np.diff(self.offsets)
+        rows = len(pairs) // leaves
+        owner = np.repeat(np.arange(rows * leaves), pairs) % leaves
+        mask = np.isin(owner, kept)
+        counts = pairs.reshape(rows, leaves)[:, kept].reshape(-1)
+        return SourceRows(
+            offsets=np.concatenate(([0], np.cumsum(counts))).astype(np.int64),
+            kinds=self.kinds[mask],
+            indices=self.indices[mask],
+        )
+
+
+def provenance_sources(prov: ArcWeightProvenance) -> tuple[SourceRows, SourceRows]:
+    """Read ArcWeight's provenance as the source rows of arcs and final weights.
+
+    A final weight's row for a leaf lists the leaf arcs it passed, in path
+    order, and then the leaf's final weights, the order in which ArcWeight
+    multiplies them, so no factor of a phi composition is dropped.
+
+    Parameters
+    ----------
+    prov : ArcWeightProvenance
+        The provenance, in the interchange schema Quivers reads.
+
+    Returns
+    -------
+    tuple of SourceRows
+        The rows of the output arcs and of the output final weights.
+
+    Raises
+    ------
+    ImportError
+        If the provenance is in another interchange schema.
+    """
+    check_schema(int(prov.schema_version))
+    arcs = SourceRows(
+        offsets=np.asarray(prov.arc_source_offsets, dtype=np.int64),
+        kinds=np.asarray(prov.arc_source_kinds, dtype=np.uint8),
+        indices=np.asarray(prov.arc_source_indices, dtype=np.int64),
+    )
+    arc_offsets = np.asarray(prov.final_arc_offsets, dtype=np.int64)
+    arc_indices = np.asarray(prov.final_arc_indices, dtype=np.int64)
+    final_offsets = np.asarray(prov.final_offsets, dtype=np.int64)
+    final_states = np.asarray(prov.final_states, dtype=np.int64)
+    if len(arc_offsets) != len(final_offsets):
+        raise ValueError("final arc and final weight rows differ in number")
+    arc_counts, final_counts = np.diff(arc_offsets), np.diff(final_offsets)
+    rows = np.arange(len(arc_counts), dtype=np.int64)
+    offsets = np.concatenate(([0], np.cumsum(arc_counts + final_counts))).astype(
+        np.int64
+    )
+    kinds = np.empty(int(offsets[-1]), dtype=np.uint8)
+    indices = np.empty(int(offsets[-1]), dtype=np.int64)
+    # within a row, the passed arcs first and then the final weights
+    arc_rows = np.repeat(rows, arc_counts)
+    at = offsets[arc_rows] + np.arange(len(arc_indices)) - arc_offsets[arc_rows]
+    kinds[at], indices[at] = 0, arc_indices
+    final_rows = np.repeat(rows, final_counts)
+    at = (
+        offsets[final_rows]
+        + arc_counts[final_rows]
+        + np.arange(len(final_states))
+        - final_offsets[final_rows]
+    )
+    kinds[at], indices[at] = 1, final_states
+    return arcs, SourceRows(offsets=offsets, kinds=kinds, indices=indices)
 
 
 def _machine(
@@ -70,6 +279,7 @@ def _machine(
             arc_offsets=np.ascontiguousarray(arrays.arc_offsets, dtype=np.int64),
             arc_targets=np.ascontiguousarray(arrays.arc_targets, dtype=np.int64),
             arc_labels=np.ascontiguousarray(arrays.arc_labels, dtype=np.int64),
+            schema_version=arrays.schema_version,
         )
     )
 
@@ -93,12 +303,11 @@ def _acceptor(aw: ModuleType, word: tuple[int, ...]) -> object:
     )
 
 
-def _first_source(prov: object, leaf: int) -> np.ndarray:
+def _first_source(prov: ArcWeightProvenance, leaf: int) -> np.ndarray:
     """The first leaf-``leaf`` arc source of every output arc, ``-1`` when none."""
-    offsets = np.asarray(prov.arc_source_offsets)  # type: ignore[attr-defined]
-    indices = np.asarray(prov.arc_source_indices)  # type: ignore[attr-defined]
-    kinds = np.asarray(prov.arc_source_kinds)  # type: ignore[attr-defined]
-    leaves = int(prov.num_leaves)  # type: ignore[attr-defined]
+    arcs, _ = provenance_sources(prov)
+    offsets, indices, kinds = arcs.offsets, arcs.indices, arcs.kinds
+    leaves = int(prov.num_leaves)
     rows = offsets[leaf::leaves][: (len(offsets) - 1) // leaves]
     ends = offsets[leaf + 1 :: leaves]
     present = ends > rows
@@ -243,10 +452,13 @@ class ArcWeightBackend:
             ).astype(np.int64),
             arc_source_kinds=np.zeros(len(source_indices), dtype=np.uint8),
             arc_source_indices=source_indices.astype(np.int64),
-            final_offsets=np.concatenate(
+            final_source_offsets=np.concatenate(
                 ([0], np.cumsum(final_pairs.reshape(-1)))
             ).astype(np.int64),
-            final_states=state_leaves.reshape(-1)[final_pairs.reshape(-1).astype(bool)],
+            final_source_kinds=np.ones(int(final_pairs.sum()), dtype=np.uint8),
+            final_source_indices=state_leaves.reshape(-1)[
+                final_pairs.reshape(-1).astype(bool)
+            ],
             components=components,
             component_cyclic=cyclic,
             visited_states=visited,
@@ -329,20 +541,9 @@ class ArcWeightBackend:
         machine_leaves = np.flatnonzero(leaf_inputs < len(leaves))
         prov = plan.provenance
         total = int(prov.num_leaves)
-        arc_csr = _keep_leaves(
-            np.asarray(prov.arc_source_offsets, dtype=np.int64),
-            np.asarray(prov.arc_source_kinds, dtype=np.int64),
-            np.asarray(prov.arc_source_indices, dtype=np.int64),
-            total,
-            machine_leaves,
-        )
-        final_csr = _keep_leaves(
-            np.asarray(prov.final_offsets, dtype=np.int64),
-            np.ones(len(np.asarray(prov.final_states)), dtype=np.int64),
-            np.asarray(prov.final_states, dtype=np.int64),
-            total,
-            machine_leaves,
-        )
+        arc_csr, final_csr = provenance_sources(prov)
+        arc_csr = arc_csr.keep_leaves(total, machine_leaves)
+        final_csr = final_csr.keep_leaves(total, machine_leaves)
         count = len(np.asarray(arrays.arc_offsets)) - 1
         if count == 0:
             # no accepting path: one state, no arcs, not final
@@ -364,8 +565,9 @@ class ArcWeightBackend:
                 arc_source_offsets=np.zeros(1, dtype=np.int64),
                 arc_source_kinds=np.zeros(0, dtype=np.uint8),
                 arc_source_indices=empty,
-                final_offsets=np.zeros(len(machine_leaves) + 1, dtype=np.int64),
-                final_states=empty,
+                final_source_offsets=np.zeros(len(machine_leaves) + 1, dtype=np.int64),
+                final_source_kinds=np.zeros(0, dtype=np.uint8),
+                final_source_indices=empty,
                 components=np.zeros(1, dtype=np.int64),
                 component_cyclic=np.zeros(1, dtype=bool),
                 visited_states=int(plan.stats.visited_states),
@@ -394,11 +596,12 @@ class ArcWeightBackend:
             num_nodes=0,
             state_leaves=state_leaves,
             state_filters=np.zeros((count, 0), dtype=np.int64),
-            arc_source_offsets=arc_csr[0],
-            arc_source_kinds=arc_csr[1].astype(np.uint8),
-            arc_source_indices=arc_csr[2],
-            final_offsets=final_csr[0],
-            final_states=final_csr[2],
+            arc_source_offsets=arc_csr.offsets,
+            arc_source_kinds=arc_csr.kinds,
+            arc_source_indices=arc_csr.indices,
+            final_source_offsets=final_csr.offsets,
+            final_source_kinds=final_csr.kinds,
+            final_source_indices=final_csr.indices,
             components=np.asarray(plan.components, dtype=np.int64),
             component_cyclic=np.asarray(plan.component_cyclic, dtype=bool),
             visited_states=int(plan.stats.visited_states),
@@ -484,23 +687,6 @@ def translate_recipe(
                 )
 
     return translate(recipe)
-
-
-def _keep_leaves(
-    offsets: np.ndarray,
-    kinds: np.ndarray,
-    indices: np.ndarray,
-    leaves: int,
-    kept: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Restrict a ``(row, leaf)`` CSR to some leaves, renumbered in order."""
-    rows = (len(offsets) - 1) // leaves
-    counts = np.diff(offsets).reshape(rows, leaves)
-    owner = np.repeat(np.arange(rows * leaves), np.diff(offsets)) % leaves
-    mask = np.isin(owner, kept)
-    new_counts = counts[:, kept].reshape(-1)
-    new_offsets = np.concatenate(([0], np.cumsum(new_counts))).astype(np.int64)
-    return new_offsets, kinds[mask], indices[mask]
 
 
 __all__ = ["ArcWeightBackend"]
