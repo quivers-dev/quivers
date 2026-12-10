@@ -1161,18 +1161,13 @@ class CallLowering:
         self.refusal: CompileError | None = None
         self.lambdas: dict[str, LetExprLambda] = {}
         self.bindings = _checked_bindings(self.checked_body)
-        parameters = next(
-            (
-                item.parameters
-                for item in module.computations
-                if entry is not None and item.id == entry.computation
-            ),
-            (),
-        )
-        # every name a record may be bound to: the checked binders and
-        # the program's parameters
-        self.heads = frozenset(self.bindings) | frozenset(
-            local.name for local in parameters
+        # the names a path of fields reads: the program's parameters and
+        # binders whose checked type is a record; a path through any other
+        # name (an arrow's `f.dagger`) is that value's own operation
+        self.heads = frozenset(
+            name
+            for name, type_ in self.local_types.items()
+            if isinstance(type_, RecordType)
         )
         self.sampleables: dict[Local, Value] = {}
 
