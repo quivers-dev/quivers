@@ -32,12 +32,22 @@ build is refused when, for some $p$,
 * a pinned version fails to satisfy an indexed requirement on it, or
 * a visited version is not in its listing.
 
-Every requirement is a lower bound, so the selection is monotone: adding versions to a listing
-never changes a build (only a new requirement can), and the selection depends on the manifests,
-the listings, and the grants and handles that name atproto packages alone. A lockfile records
-those grants and handles, so a locked build is fixed even after an index repoints a name. A refusal is explained by the derivation PubGrub reports
+Every requirement is a lower bound. For a fresh build, a yanked candidate adds
+a requirement for the earliest available compatible release above it, if one
+exists. The solver visits that release's requirements as well. Selective
+updates add a requirement within the target's compatibility line, retaining
+unrelated locked selections when compatible. The lockfile records the
+resulting selections, grants, and handles for replay. A yank changes
+availability for new resolutions while leaving the version record and its CID
+available to locked builds. A refusal is explained by the derivation PubGrub reports
 [@pubgrub2018solver]. An incompatible pair of requirements has no common version.
 Each requirement edge lifts the incompatibility one step toward the root of the build.
+
+A feature selection projects a manifest to the dependencies and modules
+available to that build. An item declared in several features is available
+when the selection includes any of them. A package used as a dependency
+uses its default selection. The lockfile records the root's selected features
+so builds apply the same projection.
 
 ## Pins
 

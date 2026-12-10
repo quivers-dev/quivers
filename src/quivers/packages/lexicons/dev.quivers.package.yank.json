@@ -1,0 +1,20 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.package.yank",
+  "description": "The availability of a published version. The publisher writes this record under the version's record key.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["version", "yanked", "createdAt"],
+        "properties": {
+          "version": { "type": "ref", "ref": "com.atproto.repo.strongRef" },
+          "yanked": { "type": "boolean" },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

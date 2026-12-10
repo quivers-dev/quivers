@@ -23,6 +23,9 @@ SCHEME = "at://"
 COLLECTION = "dev.quivers.package.version"
 """The record collection (lexicon NSID) of published package versions."""
 
+YANK_COLLECTION = "dev.quivers.package.yank"
+"""The publisher's per-version availability records."""
+
 PACKAGE_COLLECTION = "dev.quivers.package.package"
 """The record collection of packages, one record per package per publisher."""
 

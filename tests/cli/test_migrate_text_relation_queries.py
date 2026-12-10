@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from quivers.cli.migrations import MigrationError, compose_migration
-from quivers.cli.migrations import v0_84_0_to_v0_85_0 as release
+from quivers.cli.migrations import v0_85_0_to_v0_86_0 as release
 from quivers.cli.migrations._features import Cut, RewriteExample
 from quivers.dsl import loads
 

@@ -338,8 +338,8 @@ experiment pathed
 def test_the_dotted_spelling_parses_at_the_released_grammar_and_migrates_unchanged() -> (
     None
 ):
-    """Each spelling parses at v0.85.0 and at the working grammar, unchanged."""
-    released = parse_validated_source("v0.85.0", PROBE.encode())
+    """Each spelling parses at v0.86.0 and at the working grammar, unchanged."""
+    released = parse_validated_source("v0.86.0", PROBE.encode())
     working = parse_validated_source("HEAD", PROBE.encode())
     assert tree_signature(released) == tree_signature(working)
-    assert compose_migration("v0.85.0", "HEAD")(PROBE.encode()) == PROBE.encode()
+    assert compose_migration("v0.86.0", "HEAD")(PROBE.encode()) == PROBE.encode()

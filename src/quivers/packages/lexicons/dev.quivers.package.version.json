@@ -35,6 +35,17 @@
             "maxLength": 128,
             "description": "The commit of that repository the version is."
           },
+          "subdir": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "Relative directory containing the package within its source repository."
+          },
+          "documentation": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "description": "An HTTPS link to the documentation for this version."
+          },
           "dependencies": {
             "type": "array",
             "items": { "type": "ref", "ref": "#dependency" },

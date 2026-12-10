@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 import tomllib
+from urllib.parse import urlsplit
 
 import didactic.api as dx
 
@@ -47,7 +48,7 @@ from quivers.packages.lockfile import (
     data_pin_lines,
     read_data_pin,
 )
-from quivers.packages.manifest import TomlValue
+from quivers.packages.manifest import ManifestError, TomlValue, package_subdir
 from quivers.packages.versions import Version, VersionError, parse_requirement
 
 
@@ -109,6 +110,24 @@ class IndexEntry(dx.Model):
     dependencies: tuple[IndexRequirement, ...] = ()
     modules: tuple[LockedModule, ...] = ()
     data: tuple[LockedData, ...] = ()
+    documentation: str = ""
+    subdir: str = ""
+
+
+def documentation_url(url: str) -> str:
+    """Validate an HTTPS documentation link that can be shown publicly."""
+    try:
+        parsed = urlsplit(url)
+    except ValueError as error:
+        raise PackageIndexError("documentation must be a public HTTPS URL") from error
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or any(char.isspace() for char in url)
+    ):
+        raise PackageIndexError("documentation must be a public HTTPS URL")
+    return url
 
 
 def entry_path(name: str, version: Version) -> str:
@@ -152,9 +171,12 @@ def render_entry(entry: IndexEntry) -> str:
         f"version = {_string(entry.version.render())}",
         f"git = {_string(entry.url)}",
         f"commit = {_string(entry.commit)}",
-        "",
-        "[dependencies]",
     ]
+    if entry.subdir:
+        lines.append(f"subdir = {_string(entry.subdir)}")
+    if entry.documentation:
+        lines.append(f"documentation = {_string(entry.documentation)}")
+    lines.extend(["", "[dependencies]"])
     for requirement in sorted(entry.dependencies, key=lambda item: item.name):
         lines.append(f"{requirement.name} = {_string(requirement.minimum.render())}")
     for module in sorted(entry.modules, key=lambda item: item.path):
@@ -247,11 +269,25 @@ def parse_entry(text: str, *, where: str) -> IndexEntry:
             data.append(read_data_pin(item, where))
         except LockfileError as error:
             raise PackageIndexError(str(error)) from error
+    try:
+        subdir = (
+            package_subdir(_text(package, "subdir", where))
+            if "subdir" in package
+            else ""
+        )
+    except ManifestError as error:
+        raise PackageIndexError(f"{where}: {error}") from error
     return IndexEntry(
         name=_text(package, "name", where),
         version=version,
         url=_text(package, "git", where),
         commit=_text(package, "commit", where),
+        documentation=(
+            documentation_url(_text(package, "documentation", where))
+            if "documentation" in package
+            else ""
+        ),
+        subdir=subdir,
         dependencies=tuple(requirements),
         modules=tuple(modules),
         data=tuple(sorted(data, key=lambda item: item.name)),

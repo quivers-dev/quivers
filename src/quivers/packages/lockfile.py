@@ -45,16 +45,15 @@ from quivers.packages.atnames import GrantStatus, grant_status
 from quivers.packages.manifest import LOCKFILE_NAME, TomlValue
 from quivers.packages.versions import Version, VersionError
 
-LOCK_FORMAT = 2
+LOCK_FORMAT = 3
 """The newest lockfile layout this module reads and writes.
 
-Layout 2 adds data pins and atproto packages. A lockfile with neither is
-written in layout 1, which every reader understands; one with either is
-written in layout 2, so a reader that predates them refuses it rather than
-skipping them.
+Layout 3 records feature choices and selective resolution. Layout 2
+records data and atproto pins. Lockfiles that need none of those fields
+use layout 1.
 """
 
-_READABLE_FORMATS = (1, 2)
+_READABLE_FORMATS = (1, 2, LOCK_FORMAT)
 
 type DataKind = Literal["file", "layers"]
 """How a locked data dependency was read."""
@@ -259,6 +258,10 @@ class Lockfile(dx.Model):
         The atproto index grants resolution read, by index and name.
     handles : tuple[LockedHandle, ...]
         The publisher handles resolution resolved, by handle.
+    features : tuple[str, ...] | None
+        The root package's selected features, if it declares features.
+    selective : bool
+        Whether the selected releases can exceed the largest declared minima.
     """
 
     root: str
@@ -268,6 +271,8 @@ class Lockfile(dx.Model):
     data: tuple[LockedData, ...] = ()
     grants: tuple[LockedGrant, ...] = ()
     handles: tuple[LockedHandle, ...] = ()
+    features: tuple[str, ...] | None = None
+    selective: bool = False
 
     def datum(self, name: str) -> LockedData | None:
         """The pin of one of the root package's data dependencies.
@@ -421,20 +426,26 @@ def render_lockfile(lock: Lockfile) -> str:
         Deterministic TOML: the same lockfile always renders to the same
         bytes.
     """
-    layout = (
-        LOCK_FORMAT
-        if lock.data
+    layout = 1
+    if (
+        lock.data
         or lock.grants
         or lock.handles
         or any(package.data or package.source == "atproto" for package in lock.packages)
-        else 1
-    )
+    ):
+        layout = 2
+    if lock.features is not None or lock.selective:
+        layout = LOCK_FORMAT
     lines = [
         "# Written by `qvr lock` from qvr.toml and the package indexes; do not edit.",
         f"lock-version = {layout}",
         f"root = {_string(lock.root)}",
         f"dependencies = {_strings(lock.dependencies)}",
     ]
+    if lock.selective:
+        lines.append("selective = true")
+    if lock.features is not None:
+        lines.append(f"features = {_strings(lock.features)}")
     for index in sorted(lock.indexes, key=lambda item: item.name):
         lines.extend(
             [
@@ -604,6 +615,12 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
             + ", ".join(str(item) for item in _READABLE_FORMATS)
             + "; run `qvr lock` to write the lockfile again"
         )
+    if version != LOCK_FORMAT and any(
+        key in document for key in ("features", "selective")
+    ):
+        raise LockfileError(
+            f"{where}: features and selective pins need lock-version {LOCK_FORMAT}"
+        )
     if version == 1 and (
         any(key in document for key in ("data", "grant", "handle"))
         or any(
@@ -697,6 +714,9 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
                 ),
             )
         )
+    selective = document.get("selective", False)
+    if not isinstance(selective, bool):
+        raise LockfileError(f"{where}: selective must be a boolean")
     return Lockfile(
         root=_field(document, "root", where),
         dependencies=_names(document, "dependencies", where),
@@ -707,6 +727,10 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
         ),
         grants=tuple(grants),
         handles=handles,
+        selective=selective,
+        features=_names(document, "features", where)
+        if "features" in document
+        else None,
     )
 
 

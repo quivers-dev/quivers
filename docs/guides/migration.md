@@ -157,20 +157,20 @@ source. Several releases may share one grammar, and then one parser serves them 
 `qvr migrate --check` lists every hop.
 
 The frozen 0.72.0 to 0.73.0 hop records the grammar changes between those
-releases. A release that keeps the grammar of the release before it, as 0.74.0
-and 0.79.0 through 0.83.0 do, has an identity hop that checks the source and
-preserves its bytes; 0.84.0 adds package data dependencies. Besides the
-forms the 0.85.0 grammar adds, the `v0.84.0` to `v0.85.0` hop rewrites calls
+releases. Releases 0.74.0, 0.79.0 through 0.83.0, and 0.85.0 each keep the
+grammar of the preceding release. Their identity hops check the source and
+preserve its bytes. Release 0.84.0 adds package data dependencies. Besides the
+forms the 0.86.0 grammar adds, the `v0.85.0` to `v0.86.0` hop rewrites calls
 of generated members whose signature changed: a text relation's `R.pair_weight(o..., w, states, work)` becomes
 `R.weight(o..., {n0 = w[0], ...}, {states = states, work = work, closure = 0})`
 over the relation's weight names. It also writes a space after a `.` that a string literal
-follows directly, as in the binder pattern `C(x."a")`, since the 0.85.0 grammar reads
+follows directly, as in the binder pattern `C(x."a")`, since the 0.86.0 grammar reads
 `x."a"` as one [quoted symbol name](../reference/qvr/finite-axes.md).
 
 The hop also keeps the event of an annotated draw
 whose arguments fix it: a released `let s : Dim <- sample Wishart(df=4.0,
 covariance_matrix=[[1.0, 0.5], [0.5, 1.25]])` drew one matrix over `Dim`, which the
-0.85.0 reading makes one matrix per element of `Dim`, so the hop writes
+0.86.0 reading makes one matrix per element of `Dim`, so the hop writes
 `[over=[Dim, Dim]]` on it (`[over=K]` for a vector family). A draw whose event
 depends on a binding the hop cannot read is refused with the option to write.
 

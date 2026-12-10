@@ -23,7 +23,7 @@ from quivers.cli.migrations import v0_72_0_to_v0_73_0 as release
 from quivers.cli.migrations import v0_76_0_to_v0_77_0 as arrow_release
 from quivers.cli.migrations import v0_77_0_to_v0_78_0 as tensor_release
 from quivers.cli.migrations import v0_83_0_to_v0_84_0 as data_release
-from quivers.cli.migrations import v0_84_0_to_v0_85_0 as working_release
+from quivers.cli.migrations import v0_85_0_to_v0_86_0 as working_release
 from quivers.cli.migrations._common import SchemaView, parse_validated_source
 from quivers.cli.migrations._features import (
     Cut,
@@ -403,20 +403,24 @@ def test_local_tensor_and_compound_postfix_require_the_new_grammar(
     parse_at(tensor_release.TARGET_REVISION, source.encode())
 
 
-def test_data_dependency_hop_is_the_released_edge_before_the_working_grammar() -> None:
+def test_data_dependency_hop_remains_a_registered_release_edge() -> None:
     edge = (data_release.SOURCE_REVISION, data_release.TARGET_REVISION)
-    assert edge == ("v0.83.0", "v0.84.0") == tuple(CHAIN[-4:-2])
-    assert CHAIN[-1] == "HEAD"
+    assert edge == ("v0.83.0", "v0.84.0")
+    assert edge in zip(CHAIN, CHAIN[1:])
     assert MIGRATORS[edge] is data_release.migrate
     assert COVERAGE[edge] == data_release.SOURCE_RULE_COVERAGE == frozenset()
     assert edge not in IDENTITY_PAIRS
-    # v0.85.0 extends the data dependency grammar, so its edge is a release
-    # hop, not an identity, and the working grammar is v0.85.0's
+
+
+def test_core_hop_follows_the_identity_registry_release() -> None:
     release = (working_release.SOURCE_REVISION, working_release.TARGET_REVISION)
-    assert release == ("v0.84.0", "v0.85.0") == tuple(CHAIN[-3:-1])
+    assert CHAIN[-4:] == ("v0.84.0", "v0.85.0", "v0.86.0", "HEAD")
+    assert release == ("v0.85.0", "v0.86.0")
     assert MIGRATORS[release] is working_release.migrate
+    assert COVERAGE[release] == working_release.SOURCE_RULE_COVERAGE
+    assert ("v0.84.0", "v0.85.0") in IDENTITY_PAIRS
     assert release not in IDENTITY_PAIRS
-    assert ("v0.85.0", "HEAD") in IDENTITY_PAIRS
+    assert ("v0.86.0", "HEAD") in IDENTITY_PAIRS
 
 
 @pytest.mark.parametrize(
