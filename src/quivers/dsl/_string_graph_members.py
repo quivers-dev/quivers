@@ -39,6 +39,7 @@ from quivers.dsl._text_relation_scores import (
     _field_type,
     _relations,
     _slot_record,
+    _split_relations,
     declare_query,
 )
 from quivers.dsl.ast_nodes import QiecStringGraphDecl
@@ -250,11 +251,10 @@ def _graphs(elaborator: _Elaborator) -> dict[str, _Graph]:
     generating = generating_string_graphs(source.syntax.statements)
     graphs: dict[str, _Graph] = {}
     if generating:
+        concrete, _ = _split_relations(source.syntax)
         specs = authored_string_graph_specs(
-            source.syntax,
-            authored_relation_specs(
-                source.syntax, source.module_name, source.file_path
-            ),
+            concrete,
+            authored_relation_specs(concrete, source.module_name, source.file_path),
             source.file_path,
         )
         relations = _relations(elaborator)

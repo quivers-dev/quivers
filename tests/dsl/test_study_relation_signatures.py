@@ -257,6 +257,32 @@ def test_symbolic_schema_checks_and_links_even_when_guard_emits_no_arcs() -> Non
     assert torch.as_tensor(value.values[0]).tolist() == [[0.0]]
 
 
+def test_linked_string_graph_uses_concrete_relations_alongside_abstract_schemas() -> (
+    None
+):
+    modules = {
+        "sigs": _SCHEMA_SIGNATURE,
+        "channel": _SCHEMA,
+        "symbols": "export object Sigma : {a}\nexport object Gamma : {a}\n",
+    }
+    source = """\
+import channel
+import symbols
+link StudyData = symbols
+
+string_graph recording
+    variable left : symbols.Sigma
+    variable right : symbols.Sigma
+    factor channel.edit(left, right)
+
+export define render() : String !{} =
+    recording.left.text(recording.left.word("a"))
+"""
+    program = loads(source, modules=modules)
+    assert program.qiec is not None
+    assert invoke_entry(program.qiec, "render").value == "a"
+
+
 @pytest.mark.parametrize(
     ("before", "after", "diagnostic"),
     (
