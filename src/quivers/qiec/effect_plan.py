@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from hashlib import sha256
+from quivers.qiec.digests import digest_bytes
 from typing import TYPE_CHECKING, Literal, cast
 
 import torch
@@ -2139,7 +2139,7 @@ class EffectPlan:
         else:
             stage = proof.stage
             tabulation_digest = _ranked_tabulation_digest(proof)
-            artifact_digest = sha256(artifact).hexdigest()
+            artifact_digest = digest_bytes(artifact)
         return EffectTargetRankedEvidence(
             source_digest=_module_digest(source),
             computation=self.computation,
@@ -2454,7 +2454,7 @@ class EffectPlan:
             refusals = (f"qiec:target-emission:{type(error).__name__}",)
             detail = str(error)
         else:
-            artifact_digest = sha256(artifact).hexdigest()
+            artifact_digest = digest_bytes(artifact)
             if program_preparation is None:
                 target_source, ordinary_discharge = source, self.discharge
             else:
@@ -3170,7 +3170,7 @@ def _verify_target_artifact(
         raise TypeError("target artifact must be immutable bytes")
     if observed.artifact_digest is None:
         raise ValueError("a refused target has no emitted artifact to verify")
-    if sha256(artifact).hexdigest() != observed.artifact_digest:
+    if digest_bytes(artifact) != observed.artifact_digest:
         raise ValueError("target artifact bytes differ from checked emission")
 
 
@@ -3187,9 +3187,9 @@ def _native_digest(data: object) -> str:
     str
         The SHA-256 digest of its canonical QIEC bytes.
     """
-    from quivers.qiec.serialization import dumps
+    from quivers.qiec.serialization import fingerprint
 
-    return sha256(dumps(data).encode("utf-8")).hexdigest()
+    return fingerprint(data)
 
 
 def _weighted_value_request_digest(request: WeightedValueRequest) -> str:
@@ -3504,7 +3504,7 @@ def _ranked_algebra_digest(algebra: FiniteAlgebra) -> str:
     FiniteLawUnsupported
         If the request does not name a finite algebra.
     """
-    from quivers.qiec.serialization import dumps
+    from quivers.qiec.serialization import fingerprint
 
     if not isinstance(algebra, FiniteAlgebra):
         raise FiniteLawUnsupported(
@@ -3517,7 +3517,7 @@ def _ranked_algebra_digest(algebra: FiniteAlgebra) -> str:
         algebra.zero,
         algebra.one,
     )
-    return sha256(dumps(data).encode("utf-8")).hexdigest()
+    return fingerprint(data)
 
 
 def _ranked_tabulation_digest(proof: RankedWeightedEliminationCheck) -> str:
@@ -3533,7 +3533,7 @@ def _ranked_tabulation_digest(proof: RankedWeightedEliminationCheck) -> str:
     str
         SHA-256 of the canonical exact answer, proof identities and counts.
     """
-    from quivers.qiec.serialization import dumps
+    from quivers.qiec.serialization import fingerprint
 
     addresses = proof.addresses
     tabulation = proof.tabulation
@@ -3567,7 +3567,7 @@ def _ranked_tabulation_digest(proof: RankedWeightedEliminationCheck) -> str:
         if dual is None
         else (dual.base.fingerprint, dual.primal, dual.tangent, dual.checks),
     )
-    return sha256(dumps(data).encode("utf-8")).hexdigest()
+    return fingerprint(data)
 
 
 def _ranked_answer_value(answer: FiniteValue) -> LiteralValue | TupleValue:

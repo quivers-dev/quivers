@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from hashlib import sha256
 
 import didactic.api as dx
 import torch
@@ -114,7 +113,7 @@ class RegularStringEPRequest(QiecModel):
         str
             The canonical foreign handler name for those static inputs.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
         static = (
             self.graph,
@@ -123,7 +122,7 @@ class RegularStringEPRequest(QiecModel):
             self.variable,
             self.words,
         )
-        identity = sha256(dumps(static).encode("utf-8")).hexdigest()
+        identity = fingerprint(static)
         return f"__string_graph_regular_ep_{identity}"
 
     @property

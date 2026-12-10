@@ -9,12 +9,12 @@ from __future__ import annotations
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
+from quivers.qiec.digests import digest_text
 
 import json
 import re
 from enum import Enum
 from functools import cached_property, total_ordering
-from hashlib import sha256
 from typing import Literal, Self
 
 import didactic.api as dx
@@ -165,7 +165,7 @@ class StableId(dx.Model):
             If a part has no canonical encoding.
         """
         payload = (QIEC_ABI, cls.namespace, *parts)
-        return cls(digest=sha256(_canonical_bytes(payload)).hexdigest())
+        return cls(digest=digest_text(_canonical_bytes(payload).decode("utf-8")))
 
     @classmethod
     def parse(cls, text: str) -> Self:

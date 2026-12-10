@@ -492,6 +492,15 @@ gives them [defaults](../../semantics/rows-and-functions.md#field-defaults).
 Each query elaborates to a checked computation that installs a foreign
 `Compute` handler, which every way of running checked code attaches:
 `qvr run`, `qvr test`, the REPL and kernel, experiments, and fits.
+
+A checked module declares a query or rendering, and checks it, when the module
+writes its name, in a define, a program, an experiment, or a test, or when a
+caller names it: `qvr run FILE spelling.best ...` and the REPL's
+`:run spelling.best` name the member they run, and [`loads`][quivers.dsl.loads]
+takes the members to declare as `members=("spelling.best",)`. The language
+server lists every member, and a prose reference may name any of them, used
+or not; one a module never names costs nothing to check. A string graph's
+members follow the same rule.
 A transpile target refuses an entry that reaches a query with
 `qiec:capability:text-relation-query:ENTRY`.
 

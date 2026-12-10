@@ -864,8 +864,25 @@ from quivers.qiec.string_graph_runtime import (
     TreeStringGraphRuntimeProvider,
     tree_string_graph_handler,
 )
+from quivers.qiec.digests import (
+    FRAGMENT_DIGITS,
+    PREFIX_DIGITS,
+    Algorithm,
+    BodyForm,
+    DigestDerivation,
+    NameRecord,
+    Rederivation,
+    Renamer,
+    Renaming,
+    digest_bytes,
+    digest_json,
+    digest_text,
+    recording_name,
+)
+from quivers.qiec.module_names import renamed
 from quivers.qiec.serialization import (
     JsonValue,
+    fingerprint,
     QIEC_WIRE_FORMAT,
     SerializationError,
     dumps,
@@ -2197,4 +2214,21 @@ __all__ += [
     "axis_coordinates",
     "coordinate_label",
     "labeled",
+]
+__all__ += [
+    "Algorithm",
+    "BodyForm",
+    "DigestDerivation",
+    "FRAGMENT_DIGITS",
+    "NameRecord",
+    "PREFIX_DIGITS",
+    "Rederivation",
+    "Renamer",
+    "Renaming",
+    "digest_bytes",
+    "digest_json",
+    "digest_text",
+    "fingerprint",
+    "recording_name",
+    "renamed",
 ]

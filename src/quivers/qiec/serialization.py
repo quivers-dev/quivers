@@ -17,6 +17,7 @@ from typing import cast
 import didactic.api as dx
 
 from quivers.qiec._json import JsonValue
+from quivers.qiec.digests import digest_text
 from quivers.qiec.coverage import (
     BranchPattern,
     BranchRefinement,
@@ -1262,6 +1263,29 @@ def dumps(value: object) -> str:
     )
 
 
+def fingerprint(value: object) -> str:
+    """The SHA-256 digest of a value's canonical serialization.
+
+    Parameters
+    ----------
+    value : object
+        A value `dumps` accepts.
+
+    Returns
+    -------
+    str
+        The 64-digit hex digest of ``dumps(value)``, made by
+        `quivers.qiec.digests.digest_text` so a recorded module name reaches
+        it.
+
+    Raises
+    ------
+    SerializationError
+        If the value may not cross the boundary.
+    """
+    return digest_text(dumps(value))
+
+
 def loads(text: str | bytes | bytearray) -> object:
     """Deserialize one canonical QIEC JSON document.
 
@@ -1322,6 +1346,7 @@ __all__ = [
     "QIEC_WIRE_FORMAT",
     "SerializationError",
     "dumps",
+    "fingerprint",
     "from_data",
     "loads",
     "to_data",

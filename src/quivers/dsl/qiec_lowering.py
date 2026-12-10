@@ -8,7 +8,7 @@ responsibilities.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Container, Iterator, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import NoReturn, cast
@@ -77,6 +77,8 @@ from quivers.qiec.scoped_elaboration import (
 )
 from quivers.qiec.types import render_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec.digests import NameRecord
+from quivers.qiec.module_names import renamed
 from quivers.dsl.meta.phase import GeneratedDeclaration, expand_meta
 from quivers.dsl.ast_nodes.notation import NameSpelling
 from quivers.dsl.notation.elaborate import expand_notation, name_spellings
@@ -149,6 +151,7 @@ from quivers.dsl.structure_terms import (
 )
 from quivers.qiec.structures import StructureDecl
 from quivers.dsl.program_elaboration import (
+    GAP_CODE,
     LATENT_WEIGHT_HEADS,
     ObjectInfo,
     _ArrowOperation,
@@ -378,6 +381,12 @@ class QvrQiecSource(ValueModel):
     spellings
         How the program's root module writes the names other modules
         declare, which generated printers write them as.
+    members
+        Generated members asked for from outside ``syntax``: an entry a
+        caller runs, and the dotted names the module's other statements
+        write. A relation or string-graph member is declared and checked
+        when its name is written in ``syntax`` or listed here, and not
+        otherwise.
     """
 
     syntax: surface.Module
@@ -394,6 +403,7 @@ class QvrQiecSource(ValueModel):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     spellings: tuple[NameSpelling, ...] = ()
+    members: tuple[str, ...] = ()
 
 
 class CheckedQvrQiec(QiecModel):
@@ -530,6 +540,45 @@ RESUME = "resume"
 _PRELUDE_EFFECTS: Mapping[str, EffectDef] = {
     effect.ref.name: effect for effect in BUILTIN_EFFECTS
 }
+
+
+def written_names(module: surface.Module) -> frozenset[str]:
+    """The dotted names a module writes anywhere in its statements.
+
+    Parameters
+    ----------
+    module : surface.Module
+        The module.
+
+    Returns
+    -------
+    frozenset of str
+        Every string of the syntax tree that holds a dot. A generated
+        member's name always does (`member_name`), so this covers every
+        member the module refers to; a string that happens to equal a
+        member's name generates that member too.
+    """
+    found: set[str] = set()
+    # each visited value is kept alive, so a later value cannot reuse its id
+    seen: dict[int, object] = {}
+    pending: list[object] = [module]
+    while pending:
+        value = pending.pop()
+        if type(value) is str:
+            if "." in value:
+                found.add(value)
+            continue
+        if id(value) in seen:
+            continue
+        seen[id(value)] = value
+        if isinstance(value, dx.Model):
+            pending.extend(getattr(value, name) for name in type(value).__field_specs__)
+        elif isinstance(value, tuple | list | frozenset):
+            pending.extend(value)
+        elif isinstance(value, dict):
+            pending.extend(value.keys())
+            pending.extend(value.values())
+    return frozenset(found)
 
 
 def _substitute_let(
@@ -1183,6 +1232,7 @@ def lower_qvr_to_qiec(
     target_version: str = QIEC_ABI,
     elaborate_programs: bool = True,
     families: FamilyCatalog | None = None,
+    members: Iterable[str] = (),
 ) -> QiecModule:
     """Check and lower the QIEC projection of one parsed QVR module.
 
@@ -1205,6 +1255,10 @@ def lower_qvr_to_qiec(
     families : FamilyCatalog or None
         Compilation-local custom distribution contracts and native bindings.
         Only the semantic contracts are retained in the checked module.
+    members : Iterable[str]
+        Generated relation and string-graph members to declare although
+        the module does not write their names, such as an entry a caller
+        runs.
 
     Returns
     -------
@@ -1234,6 +1288,7 @@ def lower_qvr_to_qiec(
         target_version=target_version,
         elaborate_programs=elaborate_programs,
         families=families,
+        members=members,
     ).module
 
 
@@ -1326,8 +1381,40 @@ def _lower_qvr_with_companions(
     target_version: str = QIEC_ABI,
     elaborate_programs: bool = True,
     families: FamilyCatalog | None = None,
+    members: Iterable[str] = (),
 ) -> CheckedQvrQiec:
-    """Run the checked lowering route once, retaining its source companions."""
+    """Run the checked lowering route once, retaining its source companions.
+
+    Parameters
+    ----------
+    module : surface.Module
+        The parsed module.
+    module_name : str or None
+        The name identities derive from; None takes it from `file_path`.
+    file_path : str
+        The path recorded on diagnostics.
+    source_version : str
+        The source protocol the module is written against.
+    target_version : str
+        The kernel ABI to lower to.
+    elaborate_programs : bool
+        Whether ``program`` declarations become computations.
+    families : FamilyCatalog or None
+        Compilation-local distribution contracts and native bindings.
+    members : Iterable[str]
+        Generated members to declare although the module does not write
+        their names.
+
+    Returns
+    -------
+    CheckedQvrQiec
+        The checked module with its source companions.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If the source is rejected.
+    """
     if module_name is None:
         module_name = _module_name(file_path)
     _refuse_module_statements(module, file_path)
@@ -1376,6 +1463,7 @@ def _lower_qvr_with_companions(
         distribution_families=families.definitions if families is not None else (),
         structures=structures.structures,
         spellings=spellings,
+        members=tuple(sorted({*members, *written_names(non_qiec_projection(module))})),
     )
     lowerer = _QvrQiecCompanionLowerer()
     try:
@@ -1391,6 +1479,127 @@ def _lower_qvr_with_companions(
             raise
         raise located from error
     return lowerer.result.with_(generated_declarations=expansion.generated)
+
+
+class LoweringGap(dx.Model):
+    """A program the checked lowering could not elaborate.
+
+    Parameters
+    ----------
+    message : str
+        The diagnostic's message.
+    file : str
+        The file it names.
+    line : int
+        Its line, or 0.
+    column : int
+        Its column.
+    program : str or None
+        The program, when the diagnostic names one.
+    """
+
+    message: str
+    file: str
+    line: int
+    column: int
+    program: str | None
+
+    def error(self) -> QiecDiagnosticError:
+        """The diagnostic the lowering raised.
+
+        Returns
+        -------
+        QiecDiagnosticError
+            The program gap, as the lowering reported it.
+        """
+        return QiecDiagnosticError(
+            self.message,
+            code=GAP_CODE,
+            file=self.file,
+            line=self.line,
+            column=self.column,
+            program=self.program,
+        )
+
+
+class PlaceholderLowering(QiecModel):
+    """A module lowered once, under a placeholder name, for every name.
+
+    Parameters
+    ----------
+    key : str
+        The hex digest the placeholder name was made from; a kept lowering
+        is stored under it.
+    program : str
+        The digest of the program source the lowering was made from.
+    checked : CheckedQvrQiec
+        The lowering under ``record.placeholder``; when ``gap`` is set, the
+        lowering of the declarations other than programs.
+    record : NameRecord
+        The digests that depend on the placeholder.
+    gap : LoweringGap or None
+        The program gap that stopped the full lowering, or None.
+    """
+
+    key: str
+    program: str
+    checked: CheckedQvrQiec = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    record: NameRecord
+    gap: LoweringGap | None = None
+
+    def named(self, module_name: str) -> tuple[CheckedQvrQiec, LoweringGap | None]:
+        """The lowering a module of this name makes.
+
+        Parameters
+        ----------
+        module_name : str
+            The module's name.
+
+        Returns
+        -------
+        tuple of CheckedQvrQiec and LoweringGap or None
+            The checked result, equal to lowering the module under that name,
+            and the program gap under that name, or None.
+
+        Raises
+        ------
+        ValueError
+            If the record missed a derivation, so that the placeholder still
+            shows in the renamed result.
+        """
+        renaming = self.record.renaming(module_name)
+        checked = renamed(self.checked, renaming)
+        gap = None if self.gap is None else renamed(self.gap, renaming)
+        return checked, gap
+
+
+def placeholder_name(key: str, serial: int) -> str:
+    """The module name a lowering keyed by ``key`` runs under.
+
+    Parameters
+    ----------
+    key : str
+        The lowering's key, a hex digest of everything it reads.
+    serial : int
+        The lowering's place among the lowerings of this process. A memo
+        keyed by a placeholder answers a later lowering under the same
+        placeholder without deriving its digests again, so each lowering
+        takes a placeholder of its own.
+
+    Returns
+    -------
+    str
+        ``unnamed_``, the key, ``_``, and the serial in hexadecimal, with
+        the sixteen hex digits spelled by the letters ``g`` to ``v``, so
+        the placeholder holds no run of hex digits and no input can spell
+        it without spelling a hash of itself.
+    """
+    return (
+        f"unnamed_{key.translate(_LETTERS)}_{format(serial, 'x').translate(_LETTERS)}"
+    )
+
+
+_LETTERS = str.maketrans("0123456789abcdef", "ghijklmnopqrstuv")
 
 
 def _checked_structure_layer(
@@ -2046,6 +2255,9 @@ class _Elaborator(
     def __init__(self, source: QvrQiecSource) -> None:
         self.source = source
         self.statements = source.syntax.statements
+        # the generated members to declare: the ones the syntax names and
+        # the ones asked for from outside it
+        self.demanded_members = written_names(source.syntax) | frozenset(source.members)
         self.index_sorts: dict[str, UserIndexSort] = {}
         self.families: dict[str, FamilyDecl] = {}
         self.constructors: dict[str, ConstructorDecl] = {}
@@ -2126,6 +2338,12 @@ class _Elaborator(
         # site literal or an integral literal standing for a real; the
         # kernel still checks the body against its declared type.
         self._expected_result: TypeExpr | None = None
+        # The handler clause whose body is being lowered, as it is written
+        # (``each.pick resumes 1``), and its grade: a traversal over a
+        # symbolic extent resumes a number of times only the data fixes,
+        # which only ``resumes omega`` allows.
+        self._resuming_clause: str | None = None
+        self._resuming_grade: ResumptionGrade | ResumptionInterval | None = None
         self._weighted_totals: list[
             tuple[surface.QiecWeightedTotal, tuple[ComputationId, ComputationId]]
         ] = []
@@ -2812,6 +3030,15 @@ class _Elaborator(
                         self._fail_kernel(clause, error, fallback="qiec-resumption")
                 else:
                     grade = ResumptionGrade(clause.grade)
+                written = (
+                    f"[{grade.minimum}, {grade.maximum}]"
+                    if isinstance(grade, ResumptionInterval)
+                    else grade.value
+                )
+                self._resuming_clause = (
+                    f"{declaration.name}.{clause.operation} resumes {written}"
+                )
+                self._resuming_grade = grade
                 # Inside the body, ``resume`` carries what the operation
                 # supplies and answers the handler's output, performing the
                 # handler's introduced row; the context has to know all
@@ -2845,6 +3072,8 @@ class _Elaborator(
                             clause.body, clause_scope, context, path
                         )
                 self._expected_result = None
+                self._resuming_clause = None
+                self._resuming_grade = None
                 clauses.append(
                     HandlerClauseDef(
                         operation=operation.id,
@@ -8927,8 +9156,9 @@ class _Elaborator(
         checked term has one call whatever the extent: a computation over
         ``[n : Nat]`` items or an open finite object is checked once and
         its size does not depend on the data it is run on. A body that
-        resumes a handler clause's continuation is refused: a symbolic
-        extent cannot say how many times it resumes.
+        resumes a handler clause's continuation resumes it once per item,
+        a number only the data fixes, so the clause must be declared
+        ``resumes omega``.
 
         Parameters
         ----------
@@ -8973,19 +9203,38 @@ class _Elaborator(
         )
         applied = substitute_let_expr(function.body, {function.param: item})
         assert isinstance(applied, surface.LetExprCall)
+        call_surface: surface.QiecComputation
         if applied.func == RESUME:
-            self._fail(
-                applied,
-                "traverse over a symbolic extent cannot resume a continuation; "
-                "the number of resumptions would depend on the data",
-                code="qiec-resumption",
+            # Outside a clause body there is no grade, and the resume below
+            # is refused as having no continuation.
+            if (
+                self._resuming_grade is not None
+                and self._resuming_grade is not ResumptionGrade.UNRESTRICTED
+            ):
+                self._fail(
+                    applied,
+                    f"traverse over a symbolic extent resumes once per item, "
+                    f"a number the data fixes, and the clause "
+                    f"{self._resuming_clause!r} does not allow it; declare the "
+                    f"clause 'resumes omega'",
+                    code="qiec-resumption",
+                )
+            if len(applied.args) != 1:
+                self._fail(
+                    applied,
+                    f"resume takes 1 argument here, got {len(applied.args)}",
+                    code="qiec-resumption",
+                )
+            call_surface = surface.QiecResumeComputation(
+                value=applied.args[0], line=applied.line, col=applied.col
             )
-        call_surface = surface.QiecCallComputation(
-            callee=applied.func,
-            arguments=applied.args,
-            line=applied.line,
-            col=applied.col,
-        )
+        else:
+            call_surface = surface.QiecCallComputation(
+                callee=applied.func,
+                arguments=applied.args,
+                line=applied.line,
+                col=applied.col,
+            )
         with self._lambda_definition_scope(function):
             call = self._lower_computation(
                 call_surface,
@@ -9271,6 +9520,8 @@ class _Elaborator(
 
 __all__ = [
     "CheckedQvrQiec",
+    "LoweringGap",
+    "PlaceholderLowering",
     "QIEC_STATEMENT_TYPES",
     "QVR_SOURCE_VERSION",
     "QvrQiecLowerer",
@@ -9278,5 +9529,7 @@ __all__ = [
     "has_qiec_surface",
     "lower_qvr_to_qiec",
     "non_qiec_projection",
+    "written_names",
+    "placeholder_name",
     "qiec_projection",
 ]

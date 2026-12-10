@@ -20,7 +20,8 @@ the beliefs, which need no forest, are served.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import partial
 from typing import TYPE_CHECKING, Literal
 
 import didactic.api as dx
@@ -1054,7 +1055,12 @@ def _slots_helper(
 def declare_string_graph_queries(
     elaborator: _Elaborator,
 ) -> tuple[NamedComputation, ...]:
-    """Declare and check the queries and renderings of every string graph.
+    """Declare and check the demanded queries and renderings of string graphs.
+
+    A member is declared when the module names it or a caller asks for it
+    (`_Elaborator.demanded_members`); a graph whose weights are not its
+    fields also gets the helper that reads its slots, when a demanded query
+    reads them.
 
     Parameters
     ----------
@@ -1079,45 +1085,58 @@ def declare_string_graph_queries(
         helper = None
         if source is not None:
             _, _, user_weights, user_counts, user_path = _user_records(graph, source)
-            if not graph.layout.flat:
-                layout = graph.layout
-                helper, body = _slots_helper(elaborator, name, graph, source)
-                bodies.append(body)
-        members: list[tuple[str, GraphQuery]] = []
+        # each member's name and how to build its descriptor, so a member
+        # that is not demanded costs nothing
+        candidates: list[tuple[str, Callable[[], GraphQuery]]] = []
         for index, variable in enumerate(graph.variables):
-            members.append(
+            candidates.append(
                 (
                     member_name(variable, "text"),
-                    _adapter(elaborator, name, graph, "text", index),
+                    partial(_adapter, elaborator, name, graph, "text", index),
                 )
             )
             if graph.cycle is None:
-                members.append(
+                candidates.append(
                     (
                         member_name(variable, "log_prob"),
-                        _adapter(elaborator, name, graph, "log_prob", index),
+                        partial(_adapter, elaborator, name, graph, "log_prob", index),
                     )
                 )
             if ranking is None:
                 continue
             if graph.cycle is None:
-                members.append(
+                candidates.append(
                     (
                         member_name(variable, "best"),
-                        _adapter(elaborator, name, graph, "rank", index, ranking),
+                        partial(
+                            _adapter, elaborator, name, graph, "rank", index, ranking
+                        ),
                     )
                 )
-            members.append(
+            candidates.append(
                 (
                     member_name(variable, "beliefs"),
-                    _belief_adapter(elaborator, name, graph, index, ranking),
+                    partial(_belief_adapter, elaborator, name, graph, index, ranking),
                 )
             )
         if graph.cycle is None:
-            members.extend(
-                (operation, _adapter(elaborator, name, graph, operation))
+            candidates.extend(
+                (operation, partial(_adapter, elaborator, name, graph, operation))
                 for operation in STRING_GRAPH_QUERIES
             )
+        members = [
+            (member, build())
+            for member, build in candidates
+            if member_name(name, *member.split(".")) in elaborator.demanded_members
+        ]
+        if (
+            source is not None
+            and not graph.layout.flat
+            and any(adapter.operation != "text" for _, adapter in members)
+        ):
+            layout = graph.layout
+            helper, body = _slots_helper(elaborator, name, graph, source)
+            bodies.append(body)
         for member, adapter in members:
             inputs, result = string_graph_query_types(adapter)
             operation = adapter.operation

@@ -955,7 +955,12 @@ def declare_query(
 def declare_text_relation_queries(
     elaborator: _Elaborator,
 ) -> tuple[NamedComputation, ...]:
-    """Declare and check the queries and renderings of every text relation.
+    """Declare and check the demanded queries and renderings of text relations.
+
+    A member is declared when the module names it or a caller asks for it
+    (`_Elaborator.demanded_members`); a relation whose weights are not its
+    fields also gets the helper that reads its slots, when a demanded query
+    reads them.
 
     Parameters
     ----------
@@ -995,24 +1000,36 @@ def declare_text_relation_queries(
             for index in range(len(alphabets))
         )
         layout = relation_layout(spec)
+        demanded = elaborator.demanded_members
+        renderings = [
+            index
+            for index in range(len(alphabets))
+            if member_name(name, f"text{index}") in demanded
+        ]
+        operations = [
+            operation
+            for operation in TEXT_RELATION_QUERIES
+            if member_name(name, operation) in demanded
+            and not (
+                operation == "log_prob" and layout.input_tapes == len(layout.tapes)
+            )
+            and not (
+                operation == "expected_arc_counts"
+                and not isinstance(spec, RationalRelationSpec)
+            )
+        ]
         helper = None
-        if not relation.flat:
+        if not relation.flat and operations:
             helper, body = _slots_helper(elaborator, name, relation, families)
             bodies.append(body)
-        for index in range(len(alphabets)):
+        for index in renderings:
             adapter = _adapter(elaborator, name, spec, alphabets, "text", index)
             bodies.append(
                 _query(
                     elaborator, name, declaration, adapter, families, relation, helper
                 )
             )
-        for operation in TEXT_RELATION_QUERIES:
-            if operation == "log_prob" and layout.input_tapes == len(layout.tapes):
-                continue
-            if operation == "expected_arc_counts" and not isinstance(
-                spec, RationalRelationSpec
-            ):
-                continue
+        for operation in operations:
             adapter = _adapter(elaborator, name, spec, alphabets, operation)
             bodies.append(
                 _query(

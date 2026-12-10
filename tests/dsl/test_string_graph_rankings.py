@@ -289,26 +289,22 @@ def _logged_top(k: int, first: str, work: int) -> list[tuple[str, float]]:
 
 def test_a_ranking_that_is_not_certain_within_work_is_refused():
     first = "aaaaaaaa"
-    # the least work that builds the machine and its normalizers: the
-    # normalizers are lazy compositions, which need less work than the
-    # materialized machine the ranking enumerates, so the bound is found on
-    # the ranking call itself
-    assert _logged_top(0, first, 1024) == []
+    # the least work that builds the ranking's machine and its normalizers:
+    # below it a construction limit is named, and at it the ranking itself
+    # runs out of paths. Which machines the normalizers build depends on
+    # the backend, so the search runs the ranking, not an empty one.
     work = 1
     while True:
-        try:
+        with pytest.raises(ExecutionFailure) as error:
             _logged_top(256, first, work)
-        except ExecutionFailure as error:
-            if "exceeds its limits" in str(error):
-                assert "raise `work`" in str(error)
-                work *= 2
-                continue
-        break
+        if "not certain within limit 'work'" in str(error.value):
+            break
+        assert "raise `work`" in str(error.value)
+        work *= 2
+    assert _logged_top(0, first, work) == []
     # near-uniform channels spread the law over 256 words, one path each, so
     # the full ranking needs 256 paths
     assert work < 256
-    with pytest.raises(ExecutionFailure, match="not certain within limit 'work'"):
-        _logged_top(256, first, work)
     assert len(_logged_top(256, first, 512)) == 256
 
 

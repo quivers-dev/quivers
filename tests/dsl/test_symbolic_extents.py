@@ -17,8 +17,12 @@ import torch
 from quivers.cli import main
 from quivers.dsl import loads
 from quivers.qiec.content_hash import module_hashes
-from quivers.qiec.entries import invoke_entry
-from quivers.qiec.module import _children
+from quivers._values import HeldValue
+from quivers.modeling import Model, VariationalMethod
+from quivers.qiec.entries import HostValue, invoke_entry, json_value
+from quivers.qiec.host_values import ExactJson
+from quivers.qiec.evaluator import RuntimeRecord
+from quivers.qiec.module import NamedComputation, QiecModule, _children
 from quivers.qiec.serialization import dumps
 from quivers.qiec.terms import Call, IndexFold, Traverse
 from quivers.transpile.qiec_ir import outcome_capability_diagnostics
@@ -79,47 +83,79 @@ def _nodes(term: object, kind: type) -> int:
     return found
 
 
-def _computation(module, name: str):
+def _computation(module: QiecModule, name: str) -> NamedComputation:
     return next(item for item in module.computations if item.name == name)
 
 
+def _checked(source: str, data: dict[str, torch.Tensor] | None = None) -> QiecModule:
+    module = loads(source, data=data).qiec
+    assert module is not None
+    return module
+
+
+def _value(
+    module: QiecModule,
+    name: str,
+    arguments: tuple[HostValue, ...] = (),
+    static: tuple[str, ...] = (),
+) -> HeldValue:
+    return invoke_entry(module, name, arguments, static_arguments=static).value
+
+
+def _tensor(
+    module: QiecModule,
+    name: str,
+    arguments: tuple[HostValue, ...] = (),
+    static: tuple[str, ...] = (),
+) -> torch.Tensor:
+    value = _value(module, name, arguments, static)
+    assert isinstance(value, torch.Tensor)
+    return value
+
+
+def _tuple(
+    module: QiecModule,
+    name: str,
+    arguments: tuple[HostValue, ...] = (),
+    static: tuple[str, ...] = (),
+) -> tuple[torch.Tensor, ...]:
+    value = _value(module, name, arguments, static)
+    assert isinstance(value, tuple)
+    assert all(isinstance(item, torch.Tensor) for item in value)
+    return tuple(item for item in value if isinstance(item, torch.Tensor))
+
+
 @pytest.fixture(scope="module")
-def generic():
-    return loads(GENERIC).qiec
+def generic() -> QiecModule:
+    return _checked(GENERIC)
 
 
 def test_the_symbolic_forms_answer_as_the_literal_forms(generic):
-    symbolic = invoke_entry(generic, "three", ()).value
-    literal = invoke_entry(generic, "literal", ()).value
+    symbolic = _tuple(generic, "three")
+    literal = _tuple(generic, "literal")
     assert len(symbolic) == len(literal) == 3
     for found, expected in zip(symbolic, literal, strict=True):
         assert float(found) == pytest.approx(float(expected), rel=1e-12)
     assert int(symbolic[1]) == 3
     empty = torch.zeros(0, dtype=torch.float64)
-    assert invoke_entry(generic, "none", (empty,)).value.shape == (0,)
+    assert _tensor(generic, "none", (empty,)).shape == (0,)
 
 
 @pytest.mark.parametrize("count", [1, 4, 25])
 def test_a_traversal_runs_its_body_at_every_index_in_order(generic, count):
     values = torch.arange(count, dtype=torch.float64) - 3.5
-    doubled = invoke_entry(
-        generic, "doubled", (values,), static_arguments=(f"n={count}",)
-    ).value
+    doubled = _tensor(generic, "doubled", (values,), (f"n={count}",))
     assert torch.equal(doubled, 2.0 * values)
-    squares = invoke_entry(
-        generic, "squares", (values,), static_arguments=(f"n={count}",)
-    ).value
+    squares = _tensor(generic, "squares", (values,), (f"n={count}",))
     assert torch.equal(squares, values * values)
     matrix = torch.stack([values, -values], dim=1)
-    swapped = invoke_entry(
-        generic, "rows", (matrix,), static_arguments=(f"n={count}",)
-    ).value
+    swapped = _tensor(generic, "rows", (matrix,), (f"n={count}",))
     assert torch.equal(swapped, torch.stack([-values, values], dim=1))
-    total = invoke_entry(generic, "total", (values,), static_arguments=(f"n={count}",))
+    total = _tensor(generic, "total", (values,), (f"n={count}",))
     expected = 0.0
     for value in (2.0 * values).tolist():
         expected = expected + value * expected + value
-    assert float(total.value) == pytest.approx(expected, rel=1e-12)
+    assert float(total) == pytest.approx(expected, rel=1e-12)
 
 
 def test_the_checked_body_is_one_call_whatever_the_extent(generic):
@@ -156,7 +192,7 @@ export program fit(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
 
 def test_a_module_bound_to_10_or_10000_rows_has_one_checked_traversal():
     modules = {
-        rows: loads(_PROGRAM.replace("ROWS", str(rows))).qiec for rows in (10, 10_000)
+        rows: _checked(_PROGRAM.replace("ROWS", str(rows))) for rows in (10, 10_000)
     }
     hashes = {
         rows: module_hashes(module).declaration("computation", "doubled").hash
@@ -254,20 +290,18 @@ def test_binding_data_specializes_the_checked_program_without_unrolling():
     source = _BODY_TRAVERSAL.replace("ROWS", "_")
     sizes = {}
     for count in (10, 300):
-        module = loads(source, data=_rows(count)).qiec
+        module = _checked(source, data=_rows(count))
         fit = _computation(module, "fit")
         assert _nodes(fit.body, Traverse) == 1
         assert fit.telescope == ()
         sizes[count] = len(dumps(module))
     assert abs(sizes[300] - sizes[10]) < 200
     # the literal size elaborates the traversal item by item
-    literal = loads(_BODY_TRAVERSAL.replace("ROWS", "10")).qiec
+    literal = _checked(_BODY_TRAVERSAL.replace("ROWS", "10"))
     assert _nodes(_computation(literal, "fit").body, Traverse) == 0
 
 
 def test_a_fit_of_an_open_program_answers_as_its_literal_form():
-    from quivers.modeling import Model, VariationalMethod
-
     draws = []
     for rows in ("_", "10"):
         fitted = Model(_BODY_TRAVERSAL.replace("ROWS", rows)).fit(
@@ -319,25 +353,25 @@ export define sides[n : Nat](vs : (<left : Int, right : String>)[Fin n]) : Strin
     return ss
 """
 
-_REFS = [
+_REFS: list[ExactJson] = [
     {"who": "a", "text": "x"},
     {"who": "b", "text": "y"},
     {"who": "c", "text": "z"},
 ]
 
 
-def _structured(name: str, argument: object, static: tuple[str, ...] = ()):
-    from quivers.qiec.entries import json_value
-
-    module = loads(_STRUCTURED).qiec
-    value = json_value(argument)
-    return invoke_entry(module, name, (value,), static_arguments=static).value
+def _structured(
+    name: str, argument: ExactJson, static: tuple[str, ...] = ()
+) -> HeldValue:
+    return _value(_checked(_STRUCTURED), name, (json_value(argument),), static)
 
 
-def _plain(value: object) -> object:
-    labels = getattr(value, "labels", None)
-    if labels is not None:
-        return {label: _plain(item) for label, item in zip(labels, value.values)}
+def _plain(value: HeldValue) -> HeldValue:
+    if isinstance(value, RuntimeRecord):
+        return {
+            label: _plain(item)
+            for label, item in zip(value.labels, value.values, strict=True)
+        }
     if isinstance(value, tuple):
         return [_plain(item) for item in value]
     if isinstance(value, torch.Tensor):
@@ -350,7 +384,9 @@ def test_collections_of_records_tuples_and_variants():
     assert _plain(_structured("tagged", _REFS, ("n=3",))) == tags
     assert _plain(_structured("tagged3", _REFS)) == tags
     assert _structured("joined", _REFS, ("n=3",)) == "abc"
-    assert int(_structured("count", _REFS, ("n=3",))) == 3
+    count = _structured("count", _REFS, ("n=3",))
+    assert isinstance(count, torch.Tensor)
+    assert int(count) == 3
     assert _plain(_structured("whos", _REFS, ("n=3",))) == ["a", "b", "c"]
     assert _structured("second", _REFS) == "y"
     assert _plain(_structured("seconds", [[1, "p"], [2, "q"]], ("n=2",))) == [
@@ -420,10 +456,10 @@ export define every3(xs : Int[Fin 3]) : Int !{} =
 
 
 def test_a_traversal_makes_its_requests_in_index_order():
-    module = loads(_EFFECTS).qiec
+    module = _checked(_EFFECTS)
     xs = torch.tensor([3, 1, 2])
-    symbolic = invoke_entry(module, "order", (xs,), static_arguments=("n=3",)).value
-    literal = invoke_entry(module, "order3", (xs,)).value
+    symbolic = _tuple(module, "order", (xs,), ("n=3",))
+    literal = _tuple(module, "order3", (xs,))
     # the writer sees 3, then 1, then 2
     assert int(symbolic[1]) == int(literal[1]) == 312
     assert torch.equal(symbolic[0], literal[0])
@@ -432,10 +468,10 @@ def test_a_traversal_makes_its_requests_in_index_order():
 def test_a_continuation_captured_in_a_traversal_resumes_the_rest_of_it():
     # every one of the 2^3 runs resumes the remaining items from the
     # results before its request; the sums are weighted by branch
-    module = loads(_EFFECTS).qiec
+    module = _checked(_EFFECTS)
     xs = torch.tensor([1, 2, 4])
-    symbolic = invoke_entry(module, "every", (xs,), static_arguments=("n=3",)).value
-    literal = invoke_entry(module, "every3", (xs,)).value
+    symbolic = _tensor(module, "every", (xs,), ("n=3",))
+    literal = _tensor(module, "every3", (xs,))
     assert int(symbolic) == int(literal)
     expected = 0
     for bits in range(8):
@@ -447,8 +483,7 @@ def test_a_continuation_captured_in_a_traversal_resumes_the_rest_of_it():
     assert int(symbolic) == expected
 
 
-def test_a_symbolic_traversal_does_not_resume_a_continuation():
-    source = """effect Pick
+_RESUMING = """effect Pick
     pick : Unit -> Real
 
 handler each[n : Nat] for Pick : Real -> Real with (options : Real[Fin n]) [coverage=total, forwards=none, implementation=authored]
@@ -457,12 +492,40 @@ handler each[n : Nat] for Pick : Real -> Real with (options : Real[Fin n]) [cove
     pick resumes omega =>
         let answers <- traverse(options, o -> resume(o))
         return sum(answers)
+
+export define squares[n : Nat](options : Real[Fin n]) : Real !{} =
+    with instance p : Pick in
+        handle p with each[n](options) in
+            let x <- perform p.pick()
+            return x * x
 """
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [([1.0, 2.0, 4.0], 21.0), ([1.0, 2.0, 3.0, 4.0], 30.0), ([5.0], 25.0)],
+)
+def test_an_omega_clause_resumes_once_per_item_of_a_symbolic_traversal(
+    options: list[float], expected: float
+) -> None:
+    module = _checked(_RESUMING)
+    handler = next(item for item in module.handlers if item.name == "each")
+    # one traversal, whatever the number of options it resumes for
+    assert _nodes(handler, Traverse) == 1
+    value = _tensor(module, "squares", (torch.tensor(options),), (f"n={len(options)}",))
+    assert float(value) == expected
+
+
+@pytest.mark.parametrize("grade", ["1", "aff", "0", "[2, 3]"])
+def test_a_symbolic_traversal_names_the_clause_that_cannot_resume_in_it(
+    grade: str,
+) -> None:
     with pytest.raises(Exception) as error:
-        _ = loads(source).qiec
+        _ = loads(_RESUMING.replace("resumes omega", f"resumes {grade}")).qiec
     message = str(error.value)
     assert "qiec-resumption" in message
     assert (
-        "traverse over a symbolic extent cannot resume a continuation; the number "
-        "of resumptions would depend on the data"
+        "traverse over a symbolic extent resumes once per item, a number the "
+        f"data fixes, and the clause 'each.pick resumes {grade}' does not "
+        "allow it; declare the clause 'resumes omega'"
     ) in message

@@ -668,6 +668,8 @@ nav:
     - Indexed Effect Core:
       - Overview: api/qiec/index.md
       - Identifiers: api/qiec/identifiers.md
+      - Digests: api/qiec/digests.md
+      - Module names: api/qiec/module_names.md
       - Qualified names: api/qiec/names.md
       - Kinds: api/qiec/kinds.md
       - Types: api/qiec/types.md

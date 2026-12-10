@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from hashlib import sha256
 
 import didactic.api as dx
 import torch
@@ -111,7 +110,7 @@ class FixedContextualEditRequest(QiecModel):
         str
             The hexadecimal SHA-256 digest of the canonical observation data.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
         owner = (
             self.channel,
@@ -121,7 +120,7 @@ class FixedContextualEditRequest(QiecModel):
             self.outputs,
             self.max_insertions,
         )
-        return sha256(dumps(owner).encode("utf-8")).hexdigest()
+        return fingerprint(owner)
 
     @property
     def result_type(self) -> TypeExpr:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
 
@@ -210,6 +211,9 @@ class Compiler(
         already produced a diagnostic.
     families : FamilyCatalog or None
         Immutable custom family contracts and native implementations.
+    members : Iterable[str]
+        Generated relation and string-graph members to declare although the
+        module does not write their names, such as the entry a caller runs.
     """
 
     def __init__(
@@ -220,8 +224,10 @@ class Compiler(
         file_path: str = "<source>",
         lower_qiec: bool = True,
         families: FamilyCatalog | None = None,
+        members: Iterable[str] = (),
     ) -> None:
         self._family_catalog = families
+        self._members = tuple(members)
         self._distribution_families = families if families is not None else FAMILIES
         _check_named_law_calls(module, self._distribution_families, file_path)
         try:
@@ -994,6 +1000,7 @@ class Compiler(
                 module_name=self._qiec_module_name,
                 file_path=self._qiec_file_path,
                 families=self._family_catalog,
+                members=self._members,
             )
         except QiecDiagnosticError as error:
             if error.code != GAP_CODE:
@@ -1004,6 +1011,7 @@ class Compiler(
                 file_path=self._qiec_file_path,
                 elaborate_programs=False,
                 families=self._family_catalog,
+                members=self._members,
             )
             return checked.with_(module=checked.module.with_(gap=error.message))
 

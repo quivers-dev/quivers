@@ -24,10 +24,22 @@ from quivers.modeling.model import (
     Model,
     ModelFit,
     ModelSchema,
+    DirectLowerings,
+    ProgramLowerings,
+    lower_once,
+    program_digest,
+    program_lowerings,
+    using_program_lowerings,
 )
 
 __all__ = [
     "HoleFilling",
+    "DirectLowerings",
+    "ProgramLowerings",
+    "lower_once",
+    "program_digest",
+    "program_lowerings",
+    "using_program_lowerings",
     "ModuleText",
     "ModuleFile",
     "ProgramSource",

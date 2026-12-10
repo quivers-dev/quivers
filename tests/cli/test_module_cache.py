@@ -19,7 +19,10 @@ from pathlib import Path
 
 import pytest
 
+import quivers.cli._project_cache as project
 import quivers.cli.run as run_command
+import quivers.experiments.plan as plan
+import quivers.modeling.model as model
 from quivers.cli import main
 from quivers.cli._module_cache import MODEL_NAMESPACE, NAMESPACE
 from quivers.incremental import ArtifactStore
@@ -116,8 +119,6 @@ def test_an_edit_to_any_file_the_check_read_checks_again(
 def test_another_engine_checks_again(tmp_path, capsys, checks, monkeypatch):
     module = _project(tmp_path)
     _score(module, capsys)
-    import quivers.cli._project_cache as project
-
     monkeypatch.setattr(project, "engine_identity", lambda: "0" * 64)
     assert "score = 0.75" in _score(module, capsys)
     assert checks == ["check", "check"]
@@ -255,25 +256,23 @@ def test_a_rerun_of_a_fit_with_a_fixed_observation_reads_its_stored_fit(
     assert _summary(outputs[0]) == _summary(outputs[1]) == _summary(outputs[2])
 
 
-def test_a_fit_reads_its_checked_modules_from_the_cache(tmp_path, capsys, monkeypatch):
-    import quivers.experiments.plan as plan
-    import quivers.modeling.model as model
-
+def test_a_fit_lowers_its_program_once_and_reads_it_from_the_cache(
+    tmp_path, capsys, monkeypatch
+):
     lowered: list[str] = []
     lower = model._lower_qvr_with_companions
 
-    def counting(*args: object, **kwargs: object) -> object:
-        lowered.append("model")
-        return lower(*args, **kwargs)  # type: ignore[arg-type]
+    def counting(*args, **kwargs):
+        lowered.append("program")
+        return lower(*args, **kwargs)
 
     monkeypatch.setattr(model, "_lower_qvr_with_companions", counting)
     compiled: list[str] = []
-    compiler = plan.Compiler
 
-    class Counting(compiler):  # type: ignore[misc, valid-type]
-        def __init__(self, *args: object, **kwargs: object) -> None:
+    class Counting(plan.Compiler):
+        def __init__(self, *args, **kwargs) -> None:
             compiled.append("plan")
-            super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+            super().__init__(*args, **kwargs)
 
     monkeypatch.setattr(plan, "Compiler", Counting)
     (tmp_path / ".qvr").mkdir()
@@ -285,13 +284,13 @@ def test_a_fit_reads_its_checked_modules_from_the_cache(tmp_path, capsys, monkey
         capsys.readouterr()
         assert main(["experiment", "run", f"{module}:fitted"]) == 0
         outputs.append(capsys.readouterr().out)
-    # the second fit checks neither the planned module nor the fit's
-    assert (lowered, compiled) == (["model"], ["plan"])
+    # the plan and the fit name one lowering; the second fit checks nothing
+    assert (lowered, compiled) == (["program"], [])
     store = ArtifactStore(tmp_path / ".qvr" / "cache")
-    assert _signed(store, NAMESPACE) == [True]
     assert _signed(store, MODEL_NAMESPACE) == [True]
+    assert _signed(store, NAMESPACE) == []
     assert _summary(outputs[0]) == _summary(outputs[1])
-    # a changed table checks both again
+    # a changed table lowers again, once
     (tmp_path / "vocab.tsv").write_text("piece\tp\np a\t0.5\n")
     assert main(["experiment", "run", f"{module}:fitted"]) == 0
-    assert (lowered, compiled) == (["model", "model"], ["plan", "plan"])
+    assert (lowered, compiled) == (["program", "program"], [])

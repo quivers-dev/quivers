@@ -218,3 +218,56 @@ def test_an_experiment_point_sees_a_reached_edit(
     assert _planned_hash(tmp_path / "edited", root, lib) != _planned_hash(
         tmp_path / "base", ROOT
     )
+
+
+def _planned_literate_hash(directory: Path, root: str, *blocks: str) -> str:
+    """The fit's point hash when the root module is a literate document.
+
+    Parameters
+    ----------
+    directory : Path
+        A fresh directory for the document, its library, and its data.
+    root : str
+        The root module's code, woven into the document's first block.
+    *blocks : str
+        The code of further blocks, each after a paragraph of prose.
+
+    Returns
+    -------
+    str
+        The hash of the first point of ``fit_first``.
+    """
+    directory.mkdir()
+    (directory / "y.json").write_text("[0.1, 0.2, 0.3, 0.4]\n")
+    (directory / "lib.qvr").write_text(LIB)
+    experiments = EXPERIMENTS.replace("{pin}", pin_of(directory / "y.json"))
+    document = "# A study\n\nThe programs.\n\n```qvr\n" + root + experiments + "```\n"
+    for block in blocks:
+        document += "\nMore code.\n\n```qvr\n" + block + "```\n"
+    path = directory / "main.qvr.md"
+    path.write_text(document)
+    return plan_experiment(path, "fit_first").points[0].hash
+
+
+ADDED_DEFINES = """\
+define widened(x : Real) : Real !{} =
+    return x * 2.0
+
+define widened_scale() : Real !{} =
+    let w <- widened(1.0)
+    return w
+"""
+
+
+def test_defines_added_to_a_literate_module_keep_an_unreaching_fit(
+    tmp_path: Path,
+) -> None:
+    assert _planned_literate_hash(
+        tmp_path / "edited", ROOT, ADDED_DEFINES
+    ) == _planned_literate_hash(tmp_path / "base", ROOT)
+
+
+def test_an_edit_a_literate_fit_reaches_changes_its_hash(tmp_path: Path) -> None:
+    assert _planned_literate_hash(
+        tmp_path / "edited", REACHED_ROOT, ADDED_DEFINES
+    ) != _planned_literate_hash(tmp_path / "base", ROOT, ADDED_DEFINES)

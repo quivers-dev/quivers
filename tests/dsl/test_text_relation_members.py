@@ -20,34 +20,11 @@ from quivers.cli.repl_session import ReplSession
 from quivers.dsl import loads, parse
 from quivers.dsl.qiec_tooling import qiec_binding_map
 from quivers.qiec import ExecutionFailure
+from quivers.qiec.module import QiecModule
 from quivers.qiec.entries import invoke_entry
 from quivers.transpile.qiec_ir import outcome_capability_diagnostics
 
-_RELATIONS = """import std.strings as S
-
-object Sigma : {a, b}
-
-relation edit [algebra=markov, states=1]
-    input Sigma
-    output Sigma
-    initial 0 [weight=one]
-    arc 0 -> 0 [labels=(0, 0), weight=copy]
-    arc 0 -> 0 [labels=(1, 1), weight=copy]
-    arc 0 -> 0 [labels=(0, 1), weight=sub]
-    arc 0 -> 0 [labels=(1, 0), weight=sub]
-    arc 0 -> 0 [labels=(0, eps), weight=del]
-    arc 0 -> 0 [labels=(1, eps), weight=del]
-    arc 0 -> 0 [labels=(eps, 0), weight=ins]
-    arc 0 -> 0 [labels=(eps, 1), weight=ins]
-    final 0 [weight=stop]
-
-relation twice = compose(edit, edit)
-relation heard = project(twice, (1))
-relation said = project(twice, (0))
-
-define weights(copy : Real, sub : Real, del : Real, ins : Real) : edit.Weights !{} =
-    return {one = 1.0, copy = copy, sub = sub, del = del, ins = ins, stop = 0.9}
-"""
+from tests.dsl._text_relation_sources import RELATIONS
 
 _QUERIES = """
 export define pair(x : String, y : String, copy : Real, sub : Real, del : Real, ins : Real) : Real !{} =
@@ -92,18 +69,20 @@ export define cramped(x : String) : Real !{} =
 
 
 @cache
-def _module():
-    return loads(_RELATIONS + _QUERIES).qiec
+def _module() -> QiecModule:
+    module = loads(RELATIONS + _QUERIES).qiec
+    assert module is not None
+    return module
 
 
 def _refusal(body: str) -> str:
     with pytest.raises(Exception) as error:
-        _ = loads(_RELATIONS + body).qiec
+        _ = loads(RELATIONS + body).qiec
     return str(error.value)
 
 
 def test_primitive_and_derived_relations_generate_the_same_members():
-    bindings = qiec_binding_map(parse(_RELATIONS))
+    bindings = qiec_binding_map(parse(RELATIONS))
     for relation, tapes, conditional in (
         ("edit", 2, True),
         ("twice", 2, True),
@@ -144,6 +123,7 @@ def _finite_difference(entry: str, arguments: tuple, at: int, step: float = 1e-6
     for sign in (1.0, -1.0):
         values[at] = arguments[at] + sign * step
         result = invoke_entry(module, entry, tuple(values)).value
+        assert isinstance(result, torch.Tensor)
         shifted.append(float(result))
     return (shifted[0] - shifted[1]) / (2 * step)
 
@@ -174,6 +154,7 @@ def test_derivatives_reach_the_weights_record(entry, words):
 def test_a_record_with_more_fields_is_accepted_and_a_missing_field_is_named():
     module = _module()
     derived = invoke_entry(module, "derived", ("ab", 0.6, 0.15, 0.05, 0.03)).value
+    assert isinstance(derived, torch.Tensor)
     assert torch.isfinite(derived)
     message = _refusal(
         """
@@ -324,13 +305,13 @@ def _project(tmp_path: Path, source: str, name: str = "model.qvr") -> Path:
 
 
 def test_qvr_run_attaches_the_query_handlers(tmp_path, capsys):
-    path = _project(tmp_path, _RELATIONS + _QUERIES)
+    path = _project(tmp_path, RELATIONS + _QUERIES)
     assert main(["run", str(path), "rendered", '"ab"', "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["value"] == "ab"
 
 
 def test_the_repl_attaches_the_query_handlers(tmp_path):
-    path = _project(tmp_path, _RELATIONS + _QUERIES)
+    path = _project(tmp_path, RELATIONS + _QUERIES)
     session = ReplSession()
     loaded = session.dispatch(f":load {path}")
     assert loaded.ok, loaded.diagnostics
@@ -341,10 +322,12 @@ def test_the_repl_attaches_the_query_handlers(tmp_path):
 
 def test_qvr_test_and_example_fences_attach_the_query_handlers(tmp_path, capsys):
     arguments = ("ab", "ab", 0.6, 0.15, 0.05, 0.03)
-    value = float(invoke_entry(_module(), "pair", arguments).value)
+    pair = invoke_entry(_module(), "pair", arguments).value
+    assert isinstance(pair, torch.Tensor)
+    value = float(pair)
     document = (
         "# Queries\n\n```qvr\n"
-        + _RELATIONS
+        + RELATIONS
         + _QUERIES
         + "```\n\n```qvr example\n"
         + 'expect rendered("abba") == "abba"\n'
@@ -359,5 +342,5 @@ def test_qvr_test_and_example_fences_attach_the_query_handlers(tmp_path, capsys)
     "experiment", ["simulated", "svi_fit", "nuts_fit", "pathfinder_fit"]
 )
 def test_experiments_and_fits_attach_the_query_handlers(tmp_path, capsys, experiment):
-    path = _project(tmp_path, _RELATIONS + _PROGRAM)
+    path = _project(tmp_path, RELATIONS + _PROGRAM)
     assert main(["experiment", "run", f"{path}:{experiment}"]) == 0, capsys.readouterr()

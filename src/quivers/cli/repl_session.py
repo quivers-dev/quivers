@@ -235,6 +235,10 @@ class ReplSession:
         self._qiec_module: QiecModule | None = None
         self._qiec_registry: KernelRegistry | None = None
         self._generated_declarations: tuple[GeneratedDeclaration, ...] = ()
+        # Generated relation and string-graph members the session has
+        # asked for, which the checked module declares beyond those its
+        # source names.
+        self._members: frozenset[str] = frozenset()
         self._env: dict[str, Any] = {}
         self._last_diags: tuple[Diagnostic, ...] = ()
         # ``None`` runs each entry under its own default runtime, the core
@@ -414,6 +418,8 @@ class ReplSession:
             )
         self._loaded_source = source.decode("utf-8", errors="replace")
         self._root_source_span = root_source_span
+        if p != self._loaded_path:
+            self._members = frozenset()
         return self._install_module(module, source_path=p)
 
     def reload(self) -> ReplResponse:
@@ -444,6 +450,7 @@ class ReplSession:
                 module,
                 module_name=qiec_module_name(source_path),
                 file_path=str(source_path) if source_path is not None else "<repl>",
+                members=self._members,
             )
         diags: list[Diagnostic] = [
             _violation_to_diag(v) for v in check_constraints(analysis.non_qiec_module)
@@ -562,6 +569,7 @@ class ReplSession:
             combined,
             module_name=qiec_module_name(self._loaded_path),
             file_path=str(self._loaded_path) if self._loaded_path else "<repl>",
+            members=self._members,
         )
         if (
             analysis.compile_error is not None
@@ -798,6 +806,15 @@ class ReplSession:
             lines = [render_entry(point) for point in entry_points(self._qiec_module)]
             return _resp("\n".join(lines) if lines else "(no entry points)")
         name = parts.pop(0)
+        demanded = self._demand_member(name)
+        if demanded is not None:
+            return demanded
+        checked = self._qiec_module
+        if checked is None:
+            return _err(
+                "no checked module loaded; use :load <FILE> first",
+                code="qiec-run-module",
+            )
         statics: list[str] = []
         data: list[str] = []
         sites: list[str] = []
@@ -830,7 +847,7 @@ class ReplSession:
                     values.append(json_value(json.loads(parts[index])))
                 index += 1
             run = invoke_entry(
-                self._qiec_module,
+                checked,
                 name,
                 tuple(values),
                 data=parse_bindings(data),
@@ -2201,6 +2218,8 @@ class ReplSession:
             every call in the body is expanded to its callee's signature;
             ``None`` when no checked module holds the computation.
         """
+        if self._demand_member(name) is not None:
+            return None
         module = self._qiec_module
         if module is None:
             return None
@@ -2211,6 +2230,37 @@ class ReplSession:
         except KeyError:
             return None
         return render_row(inferred.effects, self._qiec_registry.instance_names)
+
+    def _demand_member(self, name: str) -> ReplResponse | None:
+        """Check a generated member the loaded module does not name.
+
+        A text relation or string graph declares only the members its
+        module names, so a member asked for by name is checked here, by
+        checking the module again with it.
+
+        Parameters
+        ----------
+        name : str
+            The computation asked for.
+
+        Returns
+        -------
+        ReplResponse or None
+            The failure of checking the module with the member, or None
+            when the checked module holds the member, ``name`` is not a
+            generated member, or no module is checked.
+        """
+        module = self._qiec_module
+        if module is None or name in self._members:
+            return None
+        if any(item.name == name for item in module.computations):
+            return None
+        binding = self._qiec_binding_map().get(name)
+        if binding is None or binding.kind != "computation":
+            return None
+        self._members = self._members | {name}
+        installed = self._install_module(self._module, source_path=self._loaded_path)
+        return None if installed.ok else installed
 
     def _scratch_compiler(self) -> Compiler:
         """A fresh Compiler with the current module already elaborated.
