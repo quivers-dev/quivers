@@ -117,6 +117,16 @@ class EngineOptions(ValueModel):
         expansion of the relation shared by every observation where its
         bound applies, ``"pushed"`` each observation compiled into the
         recipe, ``"plan"`` neither, so each item takes its own plan.
+    evaluations : str or None
+        How often the caller evaluates the same compiled queries, which
+        `ObservedKernel.form` reads for an item beyond the shared form's
+        bound: ``"repeated"``, where an item's own plan, compiled once and
+        kept, is the cheaper evaluation, or ``"once"``, where compiling
+        each observation into the recipe for the call is. None leaves it
+        undeclared: an entry point that makes one call, such as
+        `BoundModel.trace`, declares ``"once"``, and otherwise the queries
+        are read as repeated, as a fit evaluates them at every step and a
+        fitted model's quantities at every draw.
     constants : bool
         Whether a leaf of a recipe whose every weight is a constant is
         replaced, in the path sums of the recipe and their derivatives, by
@@ -139,6 +149,7 @@ class EngineOptions(ValueModel):
     kernel: str | None = None
     batch: bool | None = None
     observed: str | None = None
+    evaluations: str | None = None
     constants: bool = True
 
 

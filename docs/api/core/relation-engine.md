@@ -80,8 +80,22 @@ values, as one autograd node, and serves fully observed items through an
 The kernel has two forms: the shared form expands the relation once, and every observation
 shares that expansion; the pushed form compiles each observation into the recipe under the
 item's limits, as the single query's plan is compiled.
-[`ObservedKernel.form`][quivers.core.relations.engine.ObservedKernel.form] assigns the forms,
-and the `observed` switch of [`EngineOptions`][quivers.core.relations.engine.EngineOptions]
+[`ObservedKernel.form`][quivers.core.relations.engine.ObservedKernel.form] assigns the forms
+by one rule. Where the shared form's bound holds, the item shares the expansion: it is compiled
+once for every observation and every call. Beyond the bound, the rule reads how often the
+caller evaluates the same queries, the `evaluations` switch of
+[`EngineOptions`][quivers.core.relations.engine.EngineOptions]. Under `"repeated"`, the item
+takes its own plan, which is compiled once per observation and kept. Under `"once"`, it takes
+the pushed form, which compiles the observation for the call and keeps nothing. Left
+undeclared, the queries are read as repeated, as a fit evaluates them at every step and a
+fitted model's quantities at every draw.
+[`BoundModel.trace`][quivers.modeling.model.BoundModel.trace], which makes one run, declares
+`"once"` unless its caller declared otherwise.
+
+On 64 edit pairs of length 50 beyond the bound, one forward and backward pass takes 95 ms
+the first time through the item's own plan and 42 ms through the pushed form. Repeated
+passes take 15 ms and 25 ms. So the plan route is cheaper from about the sixth evaluation
+on. Both routes give the same values and slot gradients, bit for bit. The `observed` switch
 can force one form or neither. An item that ArcWeight refuses is answered by its single
 query, so the single query decides every refusal.
 

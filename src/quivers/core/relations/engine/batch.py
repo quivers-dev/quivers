@@ -228,8 +228,16 @@ class ObservedKernel:
         ArcWeight checks as the single query's compilation does.
 
         The `observed` switch chooses: ``"shared"`` or ``"pushed"`` that
-        form where it applies, ``"plan"`` neither, and None the shared
-        form where it applies and the pushed form otherwise.
+        form where it applies, ``"plan"`` neither, and None the rule. The
+        rule gives the shared form where its bound holds, since it
+        compiles the relation's expansion once for every observation and
+        every call. Beyond the bound, the `evaluations` switch decides
+        between the two forms that compile per observation: the pushed
+        form compiles each observation into the recipe on every call and
+        keeps nothing, while an item's own plan is compiled once per
+        observation and kept, then evaluated alone. So ``"repeated"``
+        gives the item its own plan (None) and ``"once"`` the pushed form;
+        undeclared (None), the queries are read as repeated.
 
         Parameters
         ----------
@@ -251,11 +259,17 @@ class ObservedKernel:
         Raises
         ------
         ValueError
-            If the `observed` switch names no form.
+            If the `observed` switch names no form, or the `evaluations`
+            switch is none of None, ``"repeated"`` and ``"once"``.
         """
         choice = options.observed
         if choice not in (None, "shared", "pushed", "plan"):
             raise ValueError(f"unknown observed form {choice!r}")
+        if options.evaluations not in (None, "repeated", "once"):
+            raise ValueError(
+                f"unknown evaluations {options.evaluations!r}: "
+                "expected 'repeated' or 'once'"
+            )
         if (
             choice == "plan"
             or options.kernel == "torch"
@@ -284,9 +298,11 @@ class ObservedKernel:
         )
         if choice == "shared":
             return "shared" if shared else None
-        if choice == "pushed" or not shared:
+        if choice == "pushed":
             return "pushed"
-        return "shared"
+        if shared:
+            return "shared"
+        return "pushed" if options.evaluations == "once" else None
 
     def evaluator(self, semiring: str) -> object:
         """ArcWeight's evaluator of the relation in a semiring, built once."""

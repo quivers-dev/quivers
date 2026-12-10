@@ -73,6 +73,8 @@ SETTINGS = ({}, {"backend": "numpy", "kernel": "torch"}) + (
         {"observed": "shared"},
         {"observed": "pushed"},
         {"observed": "plan"},
+        {"evaluations": "once"},
+        {"evaluations": "repeated"},
     )
     if arcweight_module()
     else ()
@@ -313,18 +315,65 @@ class _Forms:
 LONG = [("ab" * 12, "ba" * 12), ("a" * 20, "b" * 21), ("ab", "ba")]
 
 
-@needs_arcweight
-@pytest.mark.parametrize("algebra", ["markov", "logprob"])
-def test_the_rule_serves_words_beyond_the_shared_bound_by_the_pushed_form(
-    algebra, monkeypatch
-):
+def _routes(algebra: str, monkeypatch: pytest.MonkeyPatch) -> set[str]:
+    """The observed forms the long edit words were evaluated by.
+
+    The words are evaluated one at a time (each a batch of one) and as one
+    batch, as `_compare` does.
+
+    Parameters
+    ----------
+    algebra : str
+        The handlers' algebra.
+    monkeypatch : pytest.MonkeyPatch
+        The fixture the spy and the items are set through.
+
+    Returns
+    -------
+    set of str
+        The forms, ``"shared"`` or ``"pushed"``, of the observed kernel's
+        calls; an item that took its own plan adds none.
+    """
     monkeypatch.setitem(ITEMS, "edit", LONG)
     forms = _Forms(monkeypatch)
     _compare(algebra, "edit", "log_prob", [0, 1, 2])
-    # the long words are pushed and the short one shares the expansion
-    assert sorted(set(forms.forms)) == ["pushed", "shared"]
     assert forms.refused == 0
-    forms.forms.clear()
+    return set(forms.forms)
+
+
+def _check_evaluations_routes(algebra: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check the rule's route beyond the shared bound under each declaration.
+
+    The short word shares the expansion under every declaration; the two
+    long words are pushed when the queries are evaluated once and take
+    their own plans when they are evaluated repeatedly or undeclared.
+
+    Parameters
+    ----------
+    algebra : str
+        The handlers' algebra.
+    monkeypatch : pytest.MonkeyPatch
+        The fixture the spy and the items are set through.
+
+    Raises
+    ------
+    AssertionError
+        If a declaration routes an item otherwise.
+    """
+    with engine_options(evaluations="once"):
+        assert _routes(algebra, monkeypatch) == {"pushed", "shared"}
+    for declared in ("repeated", None):
+        with engine_options(evaluations=declared):
+            assert _routes(algebra, monkeypatch) == {"shared"}, declared
+
+
+@needs_arcweight
+@pytest.mark.parametrize("algebra", ["markov", "logprob"])
+def test_the_rule_serves_words_beyond_the_shared_bound_by_the_declared_evaluations(
+    algebra, monkeypatch
+):
+    _check_evaluations_routes(algebra, monkeypatch)
+    forms = _Forms(monkeypatch)
     with engine_options(observed="shared"):
         _compare(algebra, "edit", "log_prob", [0, 1, 2])
     assert set(forms.forms) == {"shared"}
@@ -337,14 +386,86 @@ def test_the_rule_serves_words_beyond_the_shared_bound_by_the_pushed_form(
 @needs_arcweight
 @pytest.mark.parametrize("algebra", ["markov", "logprob"])
 def test_an_item_the_pushed_form_refuses_takes_the_single_path(algebra, monkeypatch):
-    # the expansion fits these limits, so the pushed form is assigned, but
-    # the long word's plan does not: ArcWeight refuses it, and the batch is
-    # refused by the single query of that item, as each single query is
+    # the expansion fits these limits, so a query evaluated once is
+    # assigned the pushed form, but the long word's plan does not: ArcWeight
+    # refuses it, and the batch is refused by the single query of that
+    # item, as each single query is
     monkeypatch.setitem(ITEMS, "edit", LONG)
     forms = _Forms(monkeypatch)
     tight = _limits(64, 256, 65536)
-    _compare(algebra, "edit", "log_prob", [2, 0], tight)
+    with engine_options(evaluations="once"):
+        _compare(algebra, "edit", "log_prob", [2, 0], tight)
     assert "pushed" in forms.forms and forms.refused > 0
+    # evaluated repeatedly, the item takes its own plan, whose compilation
+    # the same limits refuse, so the batch is refused the same way
+    forms.forms.clear()
+    with engine_options(evaluations="repeated"):
+        _compare(algebra, "edit", "log_prob", [2, 0], tight)
+    assert "pushed" not in forms.forms
+
+
+@needs_arcweight
+@pytest.mark.parametrize("algebra", ["markov", "logprob"])
+def test_a_rule_ignoring_the_declared_evaluations_is_caught(algebra, monkeypatch):
+    # the rule as it would be without the switch: beyond the bound, every
+    # item is pushed whatever the caller declared
+    original = ObservedKernel.form
+
+    def undeclared(kernel, observation, states, work, closure, options, slots):
+        return original(
+            kernel,
+            observation,
+            states,
+            work,
+            closure,
+            options.with_(evaluations="once"),
+            slots,
+        )
+
+    monkeypatch.setattr(ObservedKernel, "form", undeclared)
+    with pytest.raises(AssertionError):
+        _check_evaluations_routes(algebra, monkeypatch)
+
+
+@needs_arcweight
+@pytest.mark.parametrize("algebra", ["markov", "logprob"])
+@pytest.mark.parametrize("member", ["log_prob", "weight", "expected_counts"])
+def test_the_two_routes_beyond_the_bound_agree_bit_for_bit(algebra, member):
+    # the pushed evaluator compiles each observation into the recipe as an
+    # item's own plan is compiled, and ArcWeight evaluates both plans by the
+    # same steps in the same order, so values and slot gradients are the
+    # same floating-point numbers, not merely close
+    handler = _handlers(algebra)["edit", member]
+    adapter = handler.foreign
+    assert isinstance(adapter, TextRelationQuery)
+    query = _query_for(adapter, "edit")
+    observations = tuple(
+        tuple(_word(adapter, tape, text) for tape, text in enumerate(item))
+        for item in LONG
+    )
+    answers = []
+    for declared in ("once", "repeated"):
+        with engine_options(evaluations=declared):
+            record, values = _record(adapter, algebra, True)
+            answer = query.evaluate_batch(
+                (observations, record, LIMITS), handler.output_type
+            )
+            flat = (
+                torch.stack([answer.field(f) for f in sorted(adapter.fields)])  # type: ignore[attr-defined]
+                if member == "expected_counts"
+                else answer
+            )
+            assert isinstance(flat, torch.Tensor)
+            weights = torch.arange(1, flat.numel() + 1, dtype=flat.dtype)
+            gradient = torch.autograd.grad(
+                (flat.reshape(-1) * weights).sum(), values, allow_unused=True
+            )
+            answers.append((flat.detach(), gradient))
+    (once, once_gradient), (repeated, repeated_gradient) = answers
+    assert torch.equal(once, repeated), member
+    for left, right in zip(once_gradient, repeated_gradient, strict=True):
+        assert (left is None) == (right is None)
+        assert left is None or torch.equal(left, right), member
 
 
 class _Allocated(TorchDispatchMode):

@@ -5,11 +5,13 @@ import copy
 import pytest
 import torch
 
+from quivers.core.relations.switches import current_options, engine_options
 from quivers.dsl import CompileError, loads, module_to_source, parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.effects.checked_program import CheckedProgram
 from quivers.inference import MCMC, NUTSKernel
 from quivers.modeling import MCMCMethod, Model, VariationalMethod
+from quivers.modeling import model as model_module
 
 SOURCE = """object Row : FinSet _
 object Out : Real 1
@@ -117,6 +119,34 @@ export m
     typed = source.replace("program m :", "program m(external : Real[Fin 3]) :")
     bound = Model(typed).bind({"external": torch.ones(3)})
     torch.testing.assert_close(bound.trace().output, torch.tensor(3.0))
+
+
+@pytest.mark.parametrize(
+    "declared,expected", [(None, "once"), ("once", "once"), ("repeated", "repeated")]
+)
+def test_a_trace_declares_one_evaluation_unless_the_caller_declared(
+    declared, expected, monkeypatch
+):
+    source = """object One : FinSet 1
+object Out : Real 1
+program m(external : Real[Fin 3]) : One -> Out
+    let total = sum(external)
+    return total
+export m
+"""
+    bound = Model(source).bind({"external": torch.ones(3)})
+    seen: list[str | None] = []
+    original = model_module.trace
+
+    def spy(*arguments, **keywords):
+        seen.append(current_options().evaluations)
+        return original(*arguments, **keywords)
+
+    monkeypatch.setattr(model_module, "trace", spy)
+    with engine_options(evaluations=declared):
+        torch.testing.assert_close(bound.trace().output, torch.tensor(3.0))
+        assert current_options().evaluations == declared
+    assert seen == [expected]
 
 
 def test_declaration_conflicting_with_use_fails_at_compile_time():
