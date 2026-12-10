@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from quivers.dsl.literate.directives import (
         DIRECTIVE,
         ExperimentDirective,
+        WovenField,
         experiment_directives,
         weave_directives,
         woven_body,
@@ -51,6 +52,7 @@ __all__ = [
     "CUMULATIVE_MODES",
     "DIRECTIVE",
     "ExperimentDirective",
+    "WovenField",
     "FENCE",
     "FencedBlock",
     "INCLUDE",

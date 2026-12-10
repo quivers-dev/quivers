@@ -100,9 +100,12 @@ the result: a run's value, or each site's posterior mean and standard deviation.
 experiment writes one line per point, prefixed by its values.
 
 A woven result is *stale* when the experiment's hash is no longer the one it records: after its
-program, data, fixed values, method, or seed changed. `qvr weave --check` refuses a stale result,
-an unwoven directive, a directive naming no experiment, and a broken prose reference, each with its
-line and column, and writes nothing:
+program, data, fixed values, method, or seed changed. `qvr weave --check` refuses every stale
+result, unwoven directive, directive whose experiment does not plan, and broken prose reference,
+each with its line and column, and writes nothing. It checks each directive on its own, so a document
+with several stale results reports each of them. A stale result's diagnostic names its experiment
+and what changed: the program, whose hash the body records; a data file, whose pin it records; an
+experiment it reads whose own result is stale; or, when none of these changed, its settings.
 
 ```text
 qvr weave doc.qvr.md            # write every directive's result
