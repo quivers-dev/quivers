@@ -47,19 +47,23 @@ class Package(dx.Model):
     location : str
         For a path dependency, the directory relative to the root package;
         for a git dependency, the repository; for an indexed one, the
-        index's repository; empty for the root and the standard library.
+        index's repository; for an atproto one, the package's AT-URI in DID
+        form; empty for the root and the standard library.
     commit : str
-        The commit of its source, for ``git`` and ``index``.
+        The commit of its source, for ``git``, ``index``, and ``atproto``.
     revision : str
         For ``git``, the revision the depending manifest names.
     implicit : bool
         Whether every package depends on it without saying so (the
         standard library).
     published : tuple[LockedModule, ...]
-        For an indexed version, the module hashes its index entry
+        For an indexed or atproto version, the module hashes its entry
         publishes.
     published_data : tuple[LockedData, ...]
-        For an indexed version, the data pins its index entry publishes.
+        For an indexed or atproto version, the data pins its entry
+        publishes.
+    record : str
+        For an atproto version, the CID of its version record.
     """
 
     manifest: Manifest
@@ -71,6 +75,7 @@ class Package(dx.Model):
     implicit: bool = False
     published: tuple[LockedModule, ...] = ()
     published_data: tuple[LockedData, ...] = ()
+    record: str = ""
 
     @property
     def name(self) -> str:
@@ -145,6 +150,8 @@ class Package(dx.Model):
             return f"{text} (git {self.location} at {self.commit[:12]})"
         if self.source == "index":
             return f"{text} (index {self.location})"
+        if self.source == "atproto":
+            return f"{text} ({self.location})"
         if self.source == "builtin":
             return f"{text} (the standard library)"
         return text
@@ -284,7 +291,8 @@ class PackageSources:
         commit : str
             The commit.
         source : SourceKind
-            ``git`` for a git dependency, ``index`` for an indexed version.
+            ``git`` for a git dependency, ``index`` for an indexed version,
+            ``atproto`` for a version published as an atproto record.
         revision : str
             The revision the depending manifest names.
 

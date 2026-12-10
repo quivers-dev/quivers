@@ -59,7 +59,7 @@ class PackageIndexError(ValueError):
 
 
 class IndexRequirement(dx.Model):
-    """A dependency of an indexed version on another package of its index.
+    """A dependency of a published version on another package.
 
     Attributes
     ----------
@@ -67,10 +67,16 @@ class IndexRequirement(dx.Model):
         The package.
     minimum : Version
         The version it was built against.
+    package : str
+        For a version published as an atproto record, the depended-on
+        package's AT-URI in DID form
+        (`quivers.packages.atrepo.package_uri`); empty in a git index, whose
+        versions depend on packages of the same index.
     """
 
     name: str
     minimum: Version
+    package: str = ""
 
 
 class IndexEntry(dx.Model):

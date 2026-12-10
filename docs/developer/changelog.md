@@ -4,6 +4,21 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.83.0] - 2026-12-09
+
+### Added
+
+- **Packages on atproto.** A package published to atproto lives in its publisher's repository: a `dev.quivers.package.package` record keyed by its name is the package, and its identity is the publisher's DID and that name. A dependency may name a package by its publisher, `package = "@alice.example/worlds"`, and `qvr grant at://<index> @<publisher>/<name>` writes an index's `dev.quivers.index.entry` grant, with a status of `active`, `deprecated`, or `transferred`. Two dependencies that resolve to different publishers' packages of one name are refused, naming both.
+- **Locked grants, handles, and version records.** `qvr lock` records each grant it reads in `[[grant]]`, the DID of each handle in `[[handle]]`, and the CID of each atproto version record as its package's `record`. A locked build is unaffected by a repointed grant or a moved handle, and refuses a rewritten version record.
+
+### Changed
+
+- **Atproto indexes grant names.** An `at://` index is an account whose `dev.quivers.index.entry` records grant packages their names, and an `at://` URL in `[indexes]` names that account alone. `qvr publish at://...` writes into the signed-in account's repository, names its package by strong reference and each dependency by its package's AT-URI, and refuses a dependency that is not itself published to atproto.
+
+### Removed
+
+- **Repository listings as indexes.** `AnyIndex`, `open_index`, `listing_digest`, and `same_index` are gone; `AtprotoIndex` reads grants and `Publisher` reads a publisher's packages and versions.
+
 ## [0.82.0] - 2026-12-09
 
 ### Added

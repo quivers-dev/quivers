@@ -10,7 +10,7 @@ migrate dependents through a dependency lens. The
 | --- | --- |
 | [Manifests and versions](manifest.md) | `qvr.toml`, semantic versions, compatibility lines |
 | [Resolution](resolve.md) | package sources, minimal version selection, explanations |
-| [Lockfiles and indexes](lockfile.md) | `qvr.lock`, data pins, index repositories, the git cache |
+| [Lockfiles and indexes](lockfile.md) | `qvr.lock`, data pins, index repositories, atproto packages and grants, the git cache |
 | [Workspaces](workspace.md) | building packages, pins, and the package boundary |
 | [Interfaces and versions](bump.md) | semantic interfaces, interface diffs, releases |
 | [Dependency lenses](lenses.md) | lenses and the migration of dependents and run records |

@@ -1,4 +1,4 @@
-"""``qvr lock``, ``qvr build``, ``qvr bump``, ``qvr publish``, and dependency migration.
+"""``qvr lock``, ``qvr build``, ``qvr bump``, ``qvr publish``, ``qvr grant``, and dependency migration.
 
 Surface::
 
@@ -8,6 +8,8 @@ Surface::
     qvr bump --against v1.2.0 --write
     qvr publish INDEX --git URL --rev v1.3.0
     qvr publish at://alice.example --git URL --rev v1.3.0
+    qvr grant at://index.example @alice.example/worlds
+    qvr grant at://index.example @bob.example/worlds --status transferred
     qvr migrate --dependency worlds@1.0.0..2.0.0 runs/fit.json
 
 Each command works on the package containing the working directory, or the
@@ -26,6 +28,7 @@ from quivers.dsl.modules import ModuleError
 from quivers.dsl.parser import ParseError
 from quivers.packages.bump import BumpError
 from quivers.packages.git import GitCache, GitError
+from quivers.packages.atnames import grant_status
 from quivers.packages.atrepo import is_atproto_index
 from quivers.packages.index import PackageIndexError
 from quivers.packages.lenses import LensError
@@ -36,6 +39,7 @@ from quivers.packages.release import (
     ReleaseError,
     bump,
     previous_version,
+    grant,
     publish,
     publish_record,
 )
@@ -103,6 +107,13 @@ def lock_main(args: argparse.Namespace) -> int:
             + (f" at {package.commit[:12]}" if package.commit else "")
             + f"), {modules} module{'s' if modules != 1 else ''}"
         )
+    for granted in locked.grants:
+        note = "" if granted.status == "active" else f" ({granted.status})"
+        print(
+            f"locked grant {granted.name} by {granted.index}: {granted.package}{note}"
+        )
+    for handle in locked.handles:
+        print(f"locked handle {handle.handle}: {handle.did}")
     for owner, pins in (
         (locked.root, locked.data),
         *((package.name, package.data) for package in locked.packages),
@@ -239,6 +250,32 @@ def publish_main(args: argparse.Namespace) -> int:
     return 0
 
 
+def grant_main(args: argparse.Namespace) -> int:
+    """Run ``qvr grant``.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The parsed arguments.
+
+    Returns
+    -------
+    int
+        0 when the grant was written, 1 on a refusal, 2 on an unknown status.
+    """
+    try:
+        status = grant_status(str(args.status))
+    except ValueError as error:
+        print(f"qvr grant: --status: {error}", file=sys.stderr)
+        return 2
+    try:
+        granted, uri = grant(str(args.index), str(args.package), status=status)
+    except _FAILURES as error:
+        return _fail(error)
+    print(f"granted {granted.name} to {granted.package} ({granted.status}) at {uri}")
+    return 0
+
+
 def migrate_dependency_main(args: argparse.Namespace) -> int:
     """Run ``qvr migrate --dependency PKG@OLD..NEW [RECORDS...]``.
 
@@ -314,6 +351,7 @@ def main(args: argparse.Namespace) -> int:
         "build": build_main,
         "bump": bump_main,
         "publish": publish_main,
+        "grant": grant_main,
     }
     return commands[str(args.cmd)](args)
 

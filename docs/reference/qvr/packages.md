@@ -2,7 +2,8 @@
 
 The `qvr.toml` manifest names a package and declares its dependencies. The package owns the
 modules whose paths begin with that name. Dependencies can come from a directory, a git
-repository, or a package index, and the lockfile pins each module used in a build by
+repository, a package index, or a publisher's [atproto repository](#packages-on-atproto), and the
+lockfile pins each module used in a build by
 [content hash](../../semantics/content-identity.md).
 
 The public interface determines the version increment. A breaking change includes a
@@ -46,8 +47,8 @@ ewt = { layers = "at://did:plc:abc/pub.layers.corpus.corpus/ewt", path = "data/e
 | `package.source` | the directory below the package that module paths are relative to (`.` by default) |
 | `holes` | the package's [holes](linking-and-sites.md#holes), each with the module that fills it when no link does |
 | `links` | links this package's builds use, overriding every default |
-| `dependencies` | each dependency, from a `path`, a `git` repository at `rev` (a commit, a tag, or a branch), or an indexed `version` |
-| `indexes` | the package indexes indexed dependencies are looked up in |
+| `dependencies` | each dependency, from a `path`, a `git` repository at `rev` (a commit, a tag, or a branch), an indexed `version`, or a `version` of the atproto `package` `@<handle-or-did>/<name>` |
+| `indexes` | the package indexes indexed dependencies are looked up in: git repositories, or atproto accounts `at://<handle-or-did>` that grant names to packages |
 | `data` | the [data the package ships](#data-dependencies) beside its code: a file inside the package, or a Layers collection read from a Lairs dataset directory |
 
 A module of the package `discourse` is `discourse` or `discourse.*`, found below `source`:
@@ -132,10 +133,11 @@ So, because app depends on beta 3.x from 3.0.0, version solving failed.
 The same form explains a version the index does not list, a pinned version older than a
 requirement, and one package required from two sources.
 
-The lockfile records the root's dependencies, the commit of each index read, and for every other
-package its version, its source (a directory relative to the root, a repository and commit with
-the revision that named it, an index, or `builtin`), its dependencies, and, per module it
-provides, two hashes:
+The lockfile records the root's dependencies, the commit of each git index read, the
+[grants and handles](#packages-on-atproto) read on atproto, and for every other package its
+version, its source (a directory relative to the root, a repository and commit with the revision
+that named it, an index, an atproto package with the CID of its version record, or `builtin`), its
+dependencies, and, per module it provides, two hashes:
 
 ```toml
 [[package]]
@@ -158,8 +160,9 @@ Nothing about the machine (cache locations, absolute paths, times) enters the fi
 library is recorded by its version alone.
 
 Data dependencies are pinned too, the root's under `[[data]]` and a dependency's under
-`[[package.data]]`. A lockfile that pins data is written with `lock-version = 2`, so a `qvr` that
-predates data pins refuses it instead of skipping them; one without data keeps `lock-version = 1`:
+`[[package.data]]`. A lockfile that pins data or atproto packages is written with
+`lock-version = 2`, so a `qvr` that predates them refuses it instead of skipping them; one with
+neither keeps `lock-version = 1`:
 
 ```toml
 [[data]]
@@ -175,8 +178,9 @@ blake3 = "c05e..."
 
 ## Building
 
-`qvr build` resolves the manifest against the lockfile (the index and git commits it records, so a
-build whose commits are cached needs no network), refuses a lockfile the manifest has moved away
+`qvr build` resolves the manifest against the lockfile (the index and git commits, grants, and
+handles it records, so a build whose commits are cached needs no network beyond reading each
+atproto package's version record), refuses a lockfile the manifest has moved away
 from, recomputes every pinned module's hashes and refuses any that differ, reads every data
 dependency again and refuses any whose digest differs from its pin (`package-data-mismatch`), and
 checks every module of the package:
@@ -238,35 +242,99 @@ blake3 = "7c2e..."
 published is what dependents fetch), checks and pins its exposed modules and its
 [data](#data-dependencies), compares its interface with the newest version the index lists and
 refuses a version that understates the change, refuses a version already listed, and commits the
-entry in `INDEX`, a working tree of the index; pushing it is left to the publisher. A published
-package depends only on packages of its own index. `qvr lock` refuses an indexed version whose
+entry in `INDEX`, a working tree of the index; pushing it is left to the publisher. A version in a
+git index depends only on packages of that index. `qvr lock` refuses an indexed version whose
 modules do not hash to what its entry publishes, or whose data does not pin to what its entry
 publishes (`package-data-mismatch`).
 
-### Indexes on atproto
+## Packages on atproto
 
-An index can also be a publisher's atproto repository. A manifest names it by an `at://` URL with
-the publisher's DID or handle:
+A package can also be published to atproto, where its identity is its publisher's DID and its
+name. The publisher's repository holds one `dev.quivers.package.package` record per package, keyed
+by its name, and one `dev.quivers.package.version` record per version, keyed `<name>:<version>`:
+
+```text
+at://did:plc:alice/dev.quivers.package.package/worlds
+at://did:plc:alice/dev.quivers.package.version/worlds:1.2.0
+```
+
+A version record carries what a git index file carries (the source repository and commit, the
+module hashes, and the data pins), a strong reference (AT-URI and CID) to its package record, and
+each dependency by the depended-on package's AT-URI in DID form, so a version resolves from its
+publisher's repository alone. Only the publisher writes under its DID, and two publishers may each
+publish a `worlds`.
+
+An index is any atproto account that grants names to packages: one `dev.quivers.index.entry`
+record per name, keyed by the name, naming the package's AT-URI and a status. A grant gives a
+package its own name, since a package's name is the first segment of its module paths. Whether an
+index grants names on request or reviews each one is the index's policy. A manifest reaches an
+atproto package through an index, or names it directly by its publisher's handle or DID:
 
 ```toml
 [indexes]
-main = "at://did:plc:abc123"
+main = "at://index.example"
+
+[dependencies]
+grammar = { version = "1.4.0", index = "main" }
+worlds = { version = "1.2.0", package = "@alice.example/worlds" }
 ```
 
-Each published version is a record of the collection `dev.quivers.package.version` in that
-repository, keyed `<name>:<version>`, carrying what a git index file carries: the source
-repository and commit, the dependencies with their minimum versions, the module hashes, and the
-data pins. Resolution lists the collection. The lockfile records, as the index's commit, a digest
-of the listing (every record key with its CID). Published records are never rewritten. A locked
-build refuses a record that no longer names the commit or the data pins the lockfile records, and
-every build checks module hashes and data as it does for a git index.
+`qvr lock` reads each grant and resolves each handle once, records both, and locks each atproto
+package by its AT-URI in DID form and the CID of its version record:
 
-`qvr publish at://<did-or-handle> --git URL --rev REV` makes the same checks as publishing to a git
-index and creates the record in the signed-in account's repository. It signs in with the app
-password in `QVR_ATPROTO_IDENTIFIER` and `QVR_ATPROTO_APP_PASSWORD`, or uses the session `lairs
-login` saved, and refuses a repository the account does not own. Atproto indexes need the `layers`
-extra (`pip install 'quivers[layers]'`). The record schema ships as a lexicon in
-`quivers/packages/lexicons/`.
+```toml
+[[grant]]
+index = "at://index.example"
+name = "grammar"
+package = "at://did:plc:lab/dev.quivers.package.package/grammar"
+status = "active"
+
+[[handle]]
+handle = "alice.example"
+did = "did:plc:alice"
+
+[[package]]
+name = "worlds"
+version = "1.2.0"
+source = "atproto"
+location = "at://did:plc:alice/dev.quivers.package.package/worlds"
+commit = "aacdf44d47e3fcdd75cd8c17239e1cf15a3ac61d"
+record = "bafyreib2..."
+dependencies = ["std"]
+```
+
+`qvr build` resolves through the recorded grants and handles, so a name the index later repoints
+or a handle that moves to another account changes nothing until `qvr lock` runs again. A locked
+build refuses a version record whose CID differs from its pin, since a published version never
+changes, and every build checks module hashes and data as it does for a git index. Two
+requirements on one name that resolve to different packages are refused, naming both, as two
+sources of one package are:
+
+```text
+Because app depends on worlds 1.x from 1.0.0
+  and helper 0.1.0 depends on worlds 1.x from 1.0.0,
+  app is incompatible with helper 0.1.0 (worlds resolves to two packages, at://did:plc:alice/dev.quivers.package.package/worlds and at://did:plc:bob/dev.quivers.package.package/worlds, and a build has one package named worlds).
+So, because app depends on helper from path /work/helper, version solving failed.
+```
+
+A grant's status is `active`; `deprecated`, which resolution follows and `qvr lock` reports; or
+`transferred`, which marks a name the index has repointed at the package's new publisher. A
+package that moves to another DID is a new package, and builds locked against the old one keep
+resolving it.
+
+`qvr publish at://<did-or-handle> --git URL --rev REV` makes the checks of publishing to a git
+index against the versions the publisher has already published, and writes the version record
+(and, for a package's first version, its package record) in the signed-in account's repository. A
+version published this way depends only on atproto packages, through an atproto index or by
+reference, and records each by the AT-URI resolution found for it. `qvr grant
+at://<did-or-handle> @<publisher>/<name> [--status STATUS]` writes the index's grant of the
+package's name, replacing any grant of that name, and refuses a package its publisher has not
+published. Both sign in with the app password in `QVR_ATPROTO_IDENTIFIER` and
+`QVR_ATPROTO_APP_PASSWORD`, or use the session `lairs login` saved, and refuse a repository the
+account does not own. Atproto packages need the `layers` extra (`pip install 'quivers[layers]'`).
+The record schemas ship as lexicons in `quivers/packages/lexicons/`, and
+[`Publisher`][quivers.packages.atindex.Publisher] and
+[`AtprotoIndex`][quivers.packages.atindex.AtprotoIndex] read them from Python.
 
 ## Versions from interface diffs
 
