@@ -813,6 +813,8 @@ def _emit_relation_recipe(
         arguments.append(f"({', '.join(map(str, stmt.word))})")
     if stmt.keep_shared:
         arguments.append("keep_shared=true")
+    if stmt.namespace is not None:
+        arguments.append(_quote(stmt.namespace))
     return f"{stmt.operation}({', '.join(arguments)})"
 
 

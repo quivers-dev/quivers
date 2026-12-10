@@ -89,6 +89,43 @@ expect heard("atʃ", "itʃ") == 0.1 * 0.5 * 0.5 within 1e-12
 expect copies("atʃ") == [1.0, 0.0, 1.0] within 1e-12
 ```
 
+## Separate weights for reused relations
+
+`instantiate(R, "first")` prefixes each live weight field of `R` with `first_`.
+The namespace is a string containing a single identifier. Indexed weights keep the
+same axes, and numeric weights keep their values. A namespace can be applied to
+a primitive relation, a named derived relation, or an operand recipe.
+
+In this example, two instances of `copy_only` share a tape. Their separate live
+weights give the observed word tuple the product of the two copy weights.
+
+```qvr
+relation copy_only [algebra=markov]
+    input Sigma
+    output Sigma
+    state start, stop
+    initial start [weight=1.0]
+    for x in Sigma
+        arc start -> stop [labels=(x, x), weight=keep]
+    final stop [weight=1.0]
+
+relation paired = join(instantiate(copy_only, "first"), instantiate(copy_only, "second"), 0, 0, keep_shared=true)
+
+export define paired_mass(x : String) : Real !{} =
+    let lim <- S.limits()
+    paired.weight(paired.tape0(x), paired.tape1(x), paired.tape2(x), {first_keep = 0.5, second_keep = 0.25}, lim)
+```
+
+```qvr example
+expect paired_mass("a") == 0.125 within 1e-12
+```
+
+Reusing an instance name or applying the same namespace to the same live field
+shares that field. Nested instances prefix outer namespaces first, so an
+instance in namespace `outer` of one in namespace `inner` has a field named
+`outer_inner_keep`. Quivers refuses a generated label that coincides with an
+ordinary weight or with the label of a different namespace path.
+
 ## Relations read from tables
 
 `relation R [algebra=A] from "PATH"` reads a tab-separated (`.tsv`) or comma-separated (`.csv`)

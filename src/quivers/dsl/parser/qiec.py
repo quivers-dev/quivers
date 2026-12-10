@@ -2260,10 +2260,12 @@ type _RecipeOperation = Literal[
     "concatenate",
     "intersect",
     "join",
+    "instantiate",
 ]
 
 _RECIPE_OPERATIONS = {
     "relation_projection_recipe": "project",
+    "relation_instance_recipe": "instantiate",
     "relation_conditioning_recipe": "condition",
     "relation_auto_intersection_recipe": "auto_intersect",
     "relation_join_recipe": "join",
@@ -2311,6 +2313,7 @@ def _relation_recipe(
     word = t.field(recipe, "word")
     other = t.field(recipe, "other")
     keep = t.field(recipe, "keep_shared")
+    namespace = t.field(recipe, "namespace")
     source = _relation_operand(t, _required_field(t, recipe, "source"), owner, nested)
     return QiecRelationTransformDecl(
         name=owner,
@@ -2322,6 +2325,7 @@ def _relation_recipe(
         if word is None
         else tuple(int(t.text(item)) for item in t.fields(word, "symbols")),
         keep_shared=keep is not None and t.text(keep) == "true",
+        namespace=None if namespace is None else _relation_string(t, namespace),
         line=line,
         col=col,
     )

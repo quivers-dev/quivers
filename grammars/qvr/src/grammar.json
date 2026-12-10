@@ -8252,6 +8252,10 @@
               {
                 "type": "STRING",
                 "value": "compose"
+              },
+              {
+                "type": "STRING",
+                "value": "instantiate"
               }
             ]
           },
@@ -8265,6 +8269,10 @@
         {
           "type": "SYMBOL",
           "name": "relation_projection_recipe"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "relation_instance_recipe"
         },
         {
           "type": "SYMBOL",
@@ -8376,6 +8384,10 @@
               },
               {
                 "type": "SYMBOL",
+                "name": "relation_instance_recipe"
+              },
+              {
+                "type": "SYMBOL",
                 "name": "relation_conditioning_recipe"
               },
               {
@@ -8471,6 +8483,43 @@
         {
           "type": "SYMBOL",
           "name": "_relation_positions"
+        },
+        {
+          "type": "STRING",
+          "value": ")"
+        }
+      ]
+    },
+    "relation_instance_recipe": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "instantiate"
+        },
+        {
+          "type": "STRING",
+          "value": "("
+        },
+        {
+          "type": "FIELD",
+          "name": "source",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_relation_operand"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": ","
+        },
+        {
+          "type": "FIELD",
+          "name": "namespace",
+          "content": {
+            "type": "SYMBOL",
+            "name": "string"
+          }
         },
         {
           "type": "STRING",

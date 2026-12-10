@@ -478,6 +478,7 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("relation_compose_recipe", "left"),
         ("relation_compose_recipe", "right"),
         ("relation_conditioning_recipe", "source"),
+        ("relation_instance_recipe", "source"),
         ("relation_join_recipe", "other"),
         ("relation_join_recipe", "source"),
         ("relation_projection_recipe", "source"),

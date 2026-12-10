@@ -910,18 +910,29 @@ the shared tape with `keep_shared=true`. Operands may refer to
 other relation declarations. Forward references are allowed when
 their dependency graph is acyclic.
 
+`instantiate(R, "scope")` checks the tapes and operations of `R` as written.
+For each primitive leaf it assigns every live weight field the current namespace
+path and prefixes the field and its slot names with that path, joined by
+underscores. The canonical slot identities derive from the renamed slots, so
+two occurrences with the same path and field share a parameter. The index
+axes, constant slots, and arc-to-slot indices are preserved. Nested instances
+extend the path in outer-to-inner order. A visible label identifying different
+paths or an ordinary weight and a scoped weight is refused. The instance
+elaborates into the same sparse cascade operations over the scoped leaves.
+
 A relation $R$, primitive or derived, whose result tapes all have
 enumerated alphabets generates queries over observations. For each tape $k$ the nominal family `R.Tapek` has the
-constructors `R.tapek(text)`, `R.tapek_split(text)`, and `R.anyk`. With
-$C$ the carrier of the algebra (`Real` for Markov, `LogWeight` for
-LogProb), $W$ the closed record with one field of type $C$ per weight
-name of the primitive relations $R$ reaches (a tensor of $C$ with one
-`Fin` axis per index for an indexed weight; a numeric constant has no
-field),
-$B = \{\mathit{states} : \mathtt{Int}, \mathit{work} : \mathtt{Int}, \mathit{closure} : \mathtt{Int}\}$
-the bounds, and
+constructors `R.tapek(text)`, `R.tapek_split(text)`, and `R.anyk`. Let
+$C$ be the carrier of the algebra (`Real` for Markov, `LogWeight` for
+LogProb) and $W$ be the closed record with one field per live weight
+name of the primitive relations $R$ reaches. A scalar field has type $C$.
+An indexed weight is a tensor
+of $C$ over its declared index axes. A numeric constant has no field.
+
+Let $B = \{\mathit{states} : \mathtt{Int}, \mathit{work} : \mathtt{Int}, \mathit{closure} : \mathtt{Int}\}$
+be the bounds and
 $S = \{\mathit{tolerance} : \mathtt{Real}, \mathit{iterations} : \mathtt{Int}\}$
-the solve settings, each query $q$ has the type
+be the solve settings. Each query $q$ has the type
 
 $$
 q : [r : \mathtt{Row},\ l : \mathtt{Row},\ W \le r,\ B \le l,\ S \le^{?} l]\ (\texttt{R.Tape0}, \ldots, \texttt{R.Tape}n, \{\,|\,r\}, \{\,|\,l\}) \to T_q
