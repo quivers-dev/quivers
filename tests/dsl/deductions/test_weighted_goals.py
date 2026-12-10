@@ -156,8 +156,12 @@ define query(tokens : String[Fin 1]) : G.WeightedItems !{} =
 """
     )
     source = source.replace("SEMIRING", "Boolean")
+    # the argument is checked against the parameter, so the refusal names
+    # the constructor that builds the other deduction's family
     with pytest.raises(
-        QiecDiagnosticError, match=r"G\.WeightedItems.*H\.WeightedItems"
+        QiecDiagnosticError,
+        match=r"constructor 'H\.weighted_nil' builds H\.WeightedItems, "
+        r"but G\.WeightedItems is expected",
     ):
         loads(source)
 

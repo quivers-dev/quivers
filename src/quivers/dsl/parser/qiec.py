@@ -145,7 +145,11 @@ from quivers.dsl.ast_nodes.rows import (
     QiecVariantType,
 )
 from quivers.dsl.parser._helpers import _field_text, _required_field
-from quivers.dsl.parser.expressions import _QIEC_VALUE_WALKERS, _walk_let_arith
+from quivers.dsl.parser.expressions import (
+    _QIEC_VALUE_WALKERS,
+    _walk_let_arith,
+    _symbol_reference,
+)
 from quivers.dsl.parser.options import _walk_option_block
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.names import split_request_target
@@ -1957,6 +1961,13 @@ def _walk_pattern(t: _Tree, vid: str) -> QiecPattern:
         return _walk_pattern(t, _required_field(t, vid, "pattern"))
     if kind == "qiec_wildcard_pattern":
         return QiecWildcardPattern(line=line, col=col)
+    if kind == "qiec_symbol_pattern":
+        return QiecNamePattern(
+            name=_symbol_reference(_field_text(t, vid, "name")),
+            type_expr=None,
+            line=line,
+            col=col,
+        )
     if kind in ("qiec_name_pattern", "qiec_local_binding"):
         type_vid = t.field(vid, "type")
         return QiecNamePattern(

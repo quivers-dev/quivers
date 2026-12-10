@@ -86,6 +86,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -234,6 +238,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -355,6 +363,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -1117,6 +1129,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -2087,6 +2103,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -2337,6 +2357,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -2459,6 +2483,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -2578,6 +2606,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -3227,6 +3259,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -3752,6 +3788,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -4511,6 +4551,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -4646,6 +4690,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -4801,6 +4849,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -4943,6 +4995,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -5052,6 +5108,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -5204,6 +5264,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -5756,6 +5820,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -7640,6 +7708,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -7812,6 +7884,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -7930,6 +8006,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -8062,6 +8142,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -8210,6 +8294,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -8407,6 +8495,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -8595,6 +8687,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -8761,6 +8857,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -8880,6 +8980,10 @@
         },
         {
           "type": "let_string",
+          "named": true
+        },
+        {
+          "type": "let_symbol",
           "named": true
         },
         {
@@ -9023,6 +9127,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -9132,6 +9240,10 @@
         },
         {
           "type": "let_string",
+          "named": true
+        },
+        {
+          "type": "let_symbol",
           "named": true
         },
         {
@@ -9250,6 +9362,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -9358,6 +9474,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -9463,6 +9583,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -9598,6 +9722,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -9717,6 +9845,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -9852,6 +9984,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -9900,6 +10036,22 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "let_symbol",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "symbol_name",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -9986,6 +10138,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -10098,6 +10254,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -10216,6 +10376,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -10453,6 +10617,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -10768,6 +10936,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -13838,6 +14010,10 @@
             "named": true
           },
           {
+            "type": "qiec_symbol_pattern",
+            "named": true
+          },
+          {
             "type": "qiec_tuple_pattern",
             "named": true
           },
@@ -14442,6 +14618,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -14513,6 +14693,10 @@
           },
           {
             "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_symbol_pattern",
             "named": true
           },
           {
@@ -14682,6 +14866,10 @@
             "named": true
           },
           {
+            "type": "qiec_symbol_pattern",
+            "named": true
+          },
+          {
             "type": "qiec_tuple_pattern",
             "named": true
           },
@@ -14771,6 +14959,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -14966,6 +15158,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -15029,6 +15225,10 @@
           },
           {
             "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_symbol_pattern",
             "named": true
           },
           {
@@ -15141,6 +15341,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -15416,6 +15620,10 @@
             "named": true
           },
           {
+            "type": "qiec_symbol_pattern",
+            "named": true
+          },
+          {
             "type": "qiec_tuple_pattern",
             "named": true
           },
@@ -15535,6 +15743,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -15709,6 +15921,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -16152,6 +16368,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -16589,6 +16809,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -17400,6 +17624,10 @@
             "named": true
           },
           {
+            "type": "qiec_symbol_pattern",
+            "named": true
+          },
+          {
             "type": "qiec_tuple_pattern",
             "named": true
           },
@@ -17449,6 +17677,10 @@
           },
           {
             "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_symbol_pattern",
             "named": true
           },
           {
@@ -17746,6 +17978,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -17825,6 +18061,10 @@
           },
           {
             "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_symbol_pattern",
             "named": true
           },
           {
@@ -17977,6 +18217,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -18080,6 +18324,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -18226,6 +18474,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -18351,6 +18603,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -18702,6 +18958,22 @@
     }
   },
   {
+    "type": "qiec_symbol_pattern",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "symbol_name",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "qiec_tensor_type",
     "named": true,
     "fields": {
@@ -18805,6 +19077,10 @@
           },
           {
             "type": "qiec_record_pattern",
+            "named": true
+          },
+          {
+            "type": "qiec_symbol_pattern",
             "named": true
           },
           {
@@ -19191,6 +19467,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -21150,6 +21430,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -21471,6 +21755,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -21869,6 +22157,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -22321,6 +22613,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -23390,6 +23686,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -23609,6 +23909,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -24324,6 +24628,10 @@
             "named": true
           },
           {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
             "type": "let_tabulation",
             "named": true
           },
@@ -24427,6 +24735,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -24549,6 +24861,10 @@
           },
           {
             "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
             "named": true
           },
           {
@@ -26782,6 +27098,10 @@
   {
     "type": "sweep",
     "named": false
+  },
+  {
+    "type": "symbol_name",
+    "named": true
   },
   {
     "type": "syntax",

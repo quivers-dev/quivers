@@ -97,6 +97,11 @@ export define by_word(m : String, h : String) : LogWeight !{{}} =
 export define unheard(m : String) : LogWeight !{{}} =
     recording.message.log_prob({{message = recording.message.word(m), heard = recording.heard.any}}, {_WEIGHTS}, {_LIMITS})
 
+export define unheard_by_option(m : String) : LogWeight !{{}} =
+    let message <- recording.message.option(D.Some(m))
+    let heard <- recording.heard.option(D.None)
+    recording.message.log_prob({{message = message, heard = heard}}, {_WEIGHTS}, {_LIMITS})
+
 export define option_text(t : D.Option[String]) : String !{{}} =
     let word <- recording.heard.option(t)
     recording.heard.text(word)
@@ -202,6 +207,10 @@ def test_no_transcription_is_the_unobserved_word():
     assert isinstance(by_option, torch.Tensor) and isinstance(unheard, torch.Tensor)
     assert float(by_option) == float(unheard)
     assert float(by_option) != float(by_word)
+    # a literal option takes its element type from the parameter
+    literal = invoke_entry(module, "unheard_by_option", ("ab",)).value
+    assert isinstance(literal, torch.Tensor)
+    assert float(literal) == float(unheard)
 
 
 def test_an_option_renders_the_word_it_reads():

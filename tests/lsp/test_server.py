@@ -406,6 +406,64 @@ define when(value : Bool) : Bool !{} =
     assert kinds == ["keyword", "function"]
 
 
+def test_quoted_symbol_has_highlight_hover_and_definition(tmp_path: Path) -> None:
+    source = """object Sigma : {a, "𝄞", "tʃ"}
+object V : Sigma
+
+export define value() : Real !{} =
+    let t : Real[Sigma] = [1.0, 2.0, 4.0]
+    return t[V."tʃ"]
+"""
+    uri = (tmp_path / "symbols.qvr").as_uri()
+    server = build_server()
+    diagnostics = []
+    server.text_document_publish_diagnostics = diagnostics.append  # type: ignore[method-assign]
+    features = server.protocol.fm.features
+    features[lsp.TEXT_DOCUMENT_DID_OPEN](
+        lsp.DidOpenTextDocumentParams(
+            text_document=lsp.TextDocumentItem(
+                uri=uri, language_id="qvr", version=1, text=source
+            )
+        )
+    )
+    assert diagnostics[-1].diagnostics == []
+
+    document = lsp.TextDocumentIdentifier(uri=uri)
+    line, col = _find(source, 'V."tʃ"')
+    position = lsp.Position(line=line, character=col + 3)
+    hover = features[lsp.TEXT_DOCUMENT_HOVER](
+        lsp.HoverParams(text_document=document, position=position)
+    )
+    assert hover is not None
+    assert 'Sigma."tʃ" : Sigma' in hover.contents.value
+    assert "written through `V`" in hover.contents.value
+
+    (location,) = features[lsp.TEXT_DOCUMENT_DEFINITION](
+        lsp.DefinitionParams(text_document=document, position=position)
+    )
+    assert location.uri == uri
+    decl_line, decl_col = _find(source, '"tʃ"')
+    # the preceding musical symbol occupies two utf-16 code units
+    assert location.range.start == lsp.Position(line=decl_line, character=decl_col + 1)
+    assert location.range.end == lsp.Position(
+        line=decl_line, character=decl_col + 1 + len('"tʃ"')
+    )
+
+    tokens = features[lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL](
+        lsp.SemanticTokensParams(text_document=document)
+    )
+    token_line = token_col = 0
+    for by_line, by_col, width, kind, _ in batched(tokens.data, 5, strict=True):
+        token_line += by_line
+        token_col = by_col if by_line else token_col + by_col
+        if (token_line, token_col) == (line, col):
+            assert width == len('V."tʃ"')
+            assert SEMANTIC_TOKEN_TYPES[kind] == "keyword"
+            break
+    else:
+        raise AssertionError("the quoted symbol has no semantic token")
+
+
 def test_reindexed_ccg_index_map_has_outline_hover_and_completion() -> None:
     path = (
         Path(__file__).resolve().parents[2]

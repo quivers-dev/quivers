@@ -14385,6 +14385,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "qiec_symbol_pattern"
+        },
+        {
+          "type": "SYMBOL",
           "name": "qiec_constructor_pattern"
         },
         {
@@ -14437,6 +14441,14 @@
     "qiec_wildcard_pattern": {
       "type": "STRING",
       "value": "_"
+    },
+    "qiec_symbol_pattern": {
+      "type": "FIELD",
+      "name": "name",
+      "content": {
+        "type": "SYMBOL",
+        "name": "symbol_name"
+      }
     },
     "qiec_name_pattern": {
       "type": "SEQ",
@@ -31020,6 +31032,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "let_symbol"
+        },
+        {
+          "type": "SYMBOL",
           "name": "let_var"
         },
         {
@@ -31031,6 +31047,14 @@
           "name": "quotation"
         }
       ]
+    },
+    "let_symbol": {
+      "type": "FIELD",
+      "name": "name",
+      "content": {
+        "type": "SYMBOL",
+        "name": "symbol_name"
+      }
     },
     "let_tuple": {
       "type": "SEQ",
@@ -32316,6 +32340,51 @@
     "identifier": {
       "type": "PATTERN",
       "value": "[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*"
+    },
+    "symbol_name": {
+      "type": "TOKEN",
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "PATTERN",
+            "value": "[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*"
+          },
+          {
+            "type": "STRING",
+            "value": ".\""
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "PATTERN",
+                  "value": "[^\"\\\\\\n]"
+                },
+                {
+                  "type": "SEQ",
+                  "members": [
+                    {
+                      "type": "STRING",
+                      "value": "\\"
+                    },
+                    {
+                      "type": "PATTERN",
+                      "value": "."
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "\""
+          }
+        ]
+      }
     },
     "integer": {
       "type": "PATTERN",

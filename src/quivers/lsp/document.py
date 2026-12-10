@@ -65,7 +65,9 @@ from quivers.dsl.ast_nodes.qiec import (
 from quivers.dsl.constraints import check_constraints
 from quivers.dsl.literate.tangle import is_literate_path, tangle
 from quivers.dsl.modules import ModuleError, SourceMap, interpret, interpret_source
+from quivers.dsl._symbol_families import enumerated_root, enumerated_symbols
 from quivers.dsl.parser import (
+    FileNames,
     ParseTree,
     file_names,
     local_name_view,
@@ -89,7 +91,7 @@ from quivers.lsp.workspace import Workspace, file_of_uri
 from quivers.qiec import QiecModule
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.module import validate_module
-from quivers.qiec.names import source_spelling
+from quivers.qiec.names import source_spelling, split_member, unquote_member
 
 if TYPE_CHECKING:
     from quivers.dsl.meta.provenance import GeneratedDeclaration
@@ -108,6 +110,39 @@ type QiecLocalDecl = (
     QiecBinder | QiecValueParameter | QiecLocalBinding | QiecTypeName | ProgramParam
 )
 """A source binder whose identity is lexical rather than module-level."""
+
+
+class SymbolSite(dx.Model):
+    """A spelling of one symbol of an enumerated object in a document.
+
+    Parameters
+    ----------
+    line : int
+        The 0-based line.
+    start, end : int
+        The byte columns of the symbol as written: the member of
+        ``Sigma.a`` or ``Sigma."tʃ"``, or an element of the object's
+        ``{...}`` declaration.
+    owner : str
+        The object the spelling names it through, as written.
+    root : str
+        The enumerated object that declares it.
+    symbol : str
+        The symbol.
+    index : int
+        Its 0-based position among the object's symbols.
+    count : int
+        The number of the object's symbols.
+    """
+
+    line: int
+    start: int
+    end: int
+    owner: str
+    root: str
+    symbol: str
+    index: int
+    count: int
 
 
 class _ExperimentBinding(dx.Model):
@@ -242,6 +277,8 @@ class DocumentState:
         self._experiment_types: dict[tuple[int, int], str] = {}
         self._experiment_references: dict[int, tuple[tuple[int, str], ...]] = {}
         self._member_spans: dict[int, list[tuple[int, int]]] = {}
+        self._symbol_sites: dict[int, list[SymbolSite]] = {}
+        self._symbol_declarations: dict[tuple[str, str], SymbolSite] = {}
         self.result_hovers: dict[int, str] = {}
 
     def update(self, *, source: str, version: int) -> None:
@@ -260,6 +297,8 @@ class DocumentState:
         self._experiment_types = {}
         self._experiment_references = {}
         self._member_spans = {}
+        self._symbol_sites = {}
+        self._symbol_declarations = {}
         self.result_hovers = {}
         file = file_of_uri(self.uri)
         if (
@@ -303,6 +342,7 @@ class DocumentState:
                 self._member_spans.setdefault(occurrence.line - 1, []).append(
                     (end - len(suffix.encode("utf-8")), end)
                 )
+        self._index_symbols(tree, names, module)
         if module.experiments:
             self._experiments = _experiment_scopes(tree, module.experiments)
             references: dict[int, list[tuple[int, str]]] = {}
@@ -989,6 +1029,142 @@ class DocumentState:
                     return qualified
         return None
 
+    def _index_symbols(self, tree: ParseTree, names: FileNames, module: Module) -> None:
+        """Index every declared and referenced symbol of an enumerated object.
+
+        Parameters
+        ----------
+        tree : ParseTree
+            The document's parse.
+        names : FileNames
+            Its name occurrences.
+        module : Module
+            Its walked module, whose objects resolve the owners.
+        """
+        statements = module.statements
+        sites: list[SymbolSite] = []
+
+        def site(start: int, end: int, owner: str, symbol: str) -> None:
+            root = enumerated_root(statements, owner)
+            if root is None:
+                return
+            symbols = enumerated_symbols(statements, root)
+            if symbol not in symbols:
+                return
+            line, column = tree.line_col_at(start)
+            sites.append(
+                SymbolSite(
+                    line=line - 1,
+                    start=column,
+                    end=column + end - start,
+                    owner=owner,
+                    root=root,
+                    symbol=symbol,
+                    index=symbols.index(symbol),
+                    count=len(symbols),
+                )
+            )
+
+        for vid in tree.vertices:
+            kind = tree.kind(vid)
+            if kind == "symbol_name":
+                start, end = _byte_span(tree, vid)
+                text = tree.source[start:end].decode("utf-8")
+                owner, spelled = text.split('."', 1)
+                member = start + len(owner.encode("utf-8")) + 1
+                site(member, end, owner, unquote_member('"' + spelled))
+            elif kind == "object_decl":
+                value = tree.field(vid, "value")
+                if value is None or tree.kind(value) != "enum_set_literal":
+                    continue
+                for name in tree.fields(vid, "names"):
+                    first, last = _byte_span(tree, name)
+                    owner = tree.source[first:last].decode("utf-8")
+                    for element in tree.fields(value, "elements"):
+                        start, end = _byte_span(tree, element)
+                        spelled = tree.source[start:end].decode("utf-8")
+                        declared = len(sites)
+                        site(start, end, owner, unquote_member(spelled))
+                        if len(sites) > declared:
+                            entry = sites[-1]
+                            self._symbol_declarations.setdefault(
+                                (entry.root, entry.symbol), entry
+                            )
+        for occurrence in names.occurrences:
+            parts = split_member(occurrence.text)
+            if occurrence.role != "reference" or occurrence.local or parts is None:
+                continue
+            owner, member = parts
+            site(
+                occurrence.end - len(member.encode("utf-8")),
+                occurrence.end,
+                owner,
+                member,
+            )
+        for entry in sites:
+            self._symbol_sites.setdefault(entry.line, []).append(entry)
+
+    def symbol_at(self, line: int, col: int) -> SymbolSite | None:
+        """The symbol of an enumerated object spelled at a position.
+
+        Parameters
+        ----------
+        line : int
+            The 0-based line.
+        col : int
+            The 0-based character column.
+
+        Returns
+        -------
+        SymbolSite or None
+            The site covering the position: a reference ``Sigma.a`` or
+            ``Sigma."tʃ"`` (its member part) or an element of the object's
+            declaration; None elsewhere.
+        """
+        sites = self._symbol_sites.get(line)
+        if not sites:
+            return None
+        byte_col = len(self.source.splitlines()[line][:col].encode("utf-8"))
+        return next(
+            (entry for entry in sites if entry.start <= byte_col < entry.end), None
+        )
+
+    def symbol_declaration(self, root: str, symbol: str) -> SymbolSite | None:
+        """Where an enumerated object declares one of its symbols.
+
+        Parameters
+        ----------
+        root : str
+            The enumerated object.
+        symbol : str
+            The symbol.
+
+        Returns
+        -------
+        SymbolSite or None
+            The element of the object's ``{...}`` declaration, or None when
+            the document does not declare it.
+        """
+        return self._symbol_declarations.get((root, symbol))
+
+    def character_column(self, line: int, byte_col: int) -> int:
+        """The character column of a byte column of a line.
+
+        Parameters
+        ----------
+        line : int
+            The 0-based line.
+        byte_col : int
+            A byte offset into the line's UTF-8 encoding.
+
+        Returns
+        -------
+        int
+            The number of characters before it.
+        """
+        text = self.source.splitlines()[line]
+        return len(text.encode("utf-8")[:byte_col].decode("utf-8"))
+
     def is_member_at(self, line: int, col: int) -> bool:
         """Return whether this position selects a value's member."""
         spans = self._member_spans.get(line)
@@ -1334,6 +1510,25 @@ def _top_level_statement_at(
             break
         current = statement
     return current
+
+
+def _byte_span(tree: ParseTree, vid: str) -> tuple[int, int]:
+    """The source bytes a vertex spans.
+
+    Parameters
+    ----------
+    tree : ParseTree
+        The parse.
+    vid : str
+        A vertex.
+
+    Returns
+    -------
+    tuple of int
+        Its start and end byte offsets.
+    """
+    consts = tree.consts(vid)
+    return int(consts["start-byte"]), int(consts["end-byte"])
 
 
 def _is_ident_char(c: str) -> bool:

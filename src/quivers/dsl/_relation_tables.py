@@ -34,7 +34,9 @@ import re
 
 from quivers.dsl._relation_expansion import (
     ExpandedRelation,
+    RelationArc,
     RelationExpansionError,
+    RelationMark,
     WeightField,
     WeightSlot,
     constant_slot,
@@ -182,9 +184,15 @@ class _Weights:
                         "name (a letter or underscore, then letters, digits, or "
                         "underscores)"
                     )
-                where = (table.declaration.line, table.declaration.col)
-                self.fields.setdefault(cell, WeightField(cell, (), where))
-                self.slots.setdefault(cell, WeightSlot(cell, cell))
+                self.fields.setdefault(
+                    cell,
+                    WeightField(
+                        name=cell,
+                        line=table.declaration.line,
+                        col=table.declaration.col,
+                    ),
+                )
+                self.slots.setdefault(cell, WeightSlot(name=cell, field=cell))
                 self.names.append(cell)
             return
         column = _names(value, "weight", table)[0]
@@ -229,7 +237,7 @@ class _Weights:
 
     def constant(self, value: float) -> str:
         name = constant_slot(value)
-        self.slots.setdefault(name, WeightSlot(name, None, constant=value))
+        self.slots.setdefault(name, WeightSlot(name=name, field=None, constant=value))
         return name
 
 
@@ -284,9 +292,9 @@ def _entries(
     cells = [table.cells(column) for column in columns]
     unit = weights.constant(weights.unit)
     children: dict[tuple[int, tuple[int | None, ...]], int] = {}
-    arcs: list[tuple[int, int, tuple[int | None, ...], str]] = []
+    arcs: list[RelationArc] = []
     finals: dict[int, int] = {}
-    final: list[tuple[int, str]] = []
+    final: list[RelationMark] = []
     states = 1
     for row in range(len(table.rows)):
         number = row + 2
@@ -331,17 +339,19 @@ def _entries(
                 child = states
                 states += 1
                 children[key] = child
-                arcs.append((state, child, labels, unit))
+                arcs.append(
+                    RelationArc(source=state, target=child, labels=labels, slot=unit)
+                )
             state = child
         if state in finals:
             raise table.error(f"row {number} repeats the entry of row {finals[state]}")
         finals[state] = number
-        final.append((state, weights.names[row]))
+        final.append(RelationMark(state=state, slot=weights.names[row]))
     return ExpandedRelation(
         n_states=states,
         state_names=tuple(map(str, range(states))),
         arcs=tuple(arcs),
-        initial=((0, unit),),
+        initial=(RelationMark(state=0, slot=unit),),
         final=tuple(final),
         slots=weights.slots,
         fields=weights.fields,
@@ -384,11 +394,11 @@ def _arcs(
         _names(options["initial"], "initial", table) if "initial" in options else ()
     )
     final_names = _names(options["final"], "final", table) if "final" in options else ()
-    initial = [(state(name, 0), unit) for name in initial_names]
+    initial = [RelationMark(state=state(name, 0), slot=unit) for name in initial_names]
     if not initial:
         raise table.error("needs initial=STATE, naming its initial state")
-    arcs: list[tuple[int, int, tuple[int | None, ...], str]] = []
-    final: list[tuple[int, str]] = []
+    arcs: list[RelationArc] = []
+    final: list[RelationMark] = []
     finals: dict[int, int] = {}
     for row, (source, target) in enumerate(zip(sources, targets, strict=True)):
         number = row + 2
@@ -400,7 +410,7 @@ def _arcs(
                     f"(row {finals[origin]})"
                 )
             finals[origin] = number
-            final.append((origin, weights.names[row]))
+            final.append(RelationMark(state=origin, slot=weights.names[row]))
             continue
         word: list[int | None] = []
         for tape in range(tapes):
@@ -414,7 +424,14 @@ def _arcs(
                     f"{cell!r} is not in {declaration.tapes[tape].alphabet!r}"
                 )
             word.append(tables[tape][cell])
-        arcs.append((origin, state(target, number), tuple(word), weights.names[row]))
+        arcs.append(
+            RelationArc(
+                source=origin,
+                target=state(target, number),
+                labels=tuple(word),
+                slot=weights.names[row],
+            )
+        )
     for name in final_names:
         index = state(name, 0)
         if index in finals:
@@ -422,7 +439,7 @@ def _arcs(
                 f"{name!r} is named final and has a final weight in row {finals[index]}"
             )
         finals[index] = 0
-        final.append((index, unit))
+        final.append(RelationMark(state=index, slot=unit))
     _check_trim(numbers, first_row, initial, arcs, final, table)
     return ExpandedRelation(
         n_states=len(numbers),
@@ -438,16 +455,16 @@ def _arcs(
 def _check_trim(
     numbers: dict[str, int],
     first_row: dict[str, int],
-    initial: list[tuple[int, str]],
-    arcs: list[tuple[int, int, tuple[int | None, ...], str]],
-    final: list[tuple[int, str]],
+    initial: list[RelationMark],
+    arcs: list[RelationArc],
+    final: list[RelationMark],
     table: _Table,
 ) -> None:
     forward: dict[int, list[int]] = {}
     backward: dict[int, list[int]] = {}
-    for source, target, _, _ in arcs:
-        forward.setdefault(source, []).append(target)
-        backward.setdefault(target, []).append(source)
+    for arc in arcs:
+        forward.setdefault(arc.source, []).append(arc.target)
+        backward.setdefault(arc.target, []).append(arc.source)
 
     def closure(start: list[int], edges: dict[int, list[int]]) -> set[int]:
         seen = set(start)
@@ -459,8 +476,8 @@ def _check_trim(
                     pending.append(item)
         return seen
 
-    reached = closure([state for state, _ in initial], forward)
-    useful = closure([state for state, _ in final], backward)
+    reached = closure([mark.state for mark in initial], forward)
+    useful = closure([mark.state for mark in final], backward)
     for name, index in numbers.items():
         where = (
             "named in the clause"

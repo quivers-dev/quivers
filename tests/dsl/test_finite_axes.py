@@ -301,3 +301,63 @@ export irt
 def test_a_program_over_finite_axes_loads_as_its_checked_computation() -> None:
     program = loads(PROGRAM)
     assert isinstance(program.morphism, CheckedProgram)
+
+
+_PLACE = (
+    "family Place : Type\n"
+    "    constructor Here : Place\n"
+    "    constructor There : Place\n\n"
+)
+
+
+def test_a_list_literal_takes_the_finite_axes_it_is_checked_against() -> None:
+    module = _module(
+        _PLACE + WORLD + "define there() : Real !{} =\n"
+        "    let t : Real[Place] = [1.0, 2.0]\n"
+        "    return t[There]\n\n"
+        "define corner() : Real !{} =\n"
+        "    let t : Real[Place, Fin 3] = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]\n"
+        "    return t[There, 2]\n\n"
+        "define world() : Real[World] !{} =\n"
+        "    return [0.0, 10.0, 1.0, 11.0]\n"
+    )
+    assert _run(module, "there").item() == 2.0
+    assert _run(module, "corner").item() == 6.0
+    tabulated = _module(
+        WORLD + "define table() : Real[World] !{} =\n"
+        "    return for w : World. select(w.knows, 1.0, 0.0) + select(w.linguist, 10.0, 0.0)\n"
+    )
+    # the literal lists the entries in the type's element order, as a
+    # tabulation lays them out
+    assert _run(module, "world").tolist() == _run(tabulated, "table").tolist()
+    world = _result(module, "world")
+    shape = tensor_shape(world)
+    assert shape is not None and isinstance(shape[1][0], AxisExtent)
+
+
+@pytest.mark.parametrize("entries", ["[1.0]", "[1.0, 2.0, 3.0]"])
+def test_a_list_literal_of_another_length_is_refused_with_the_type(entries) -> None:
+    with pytest.raises(
+        QiecDiagnosticError,
+        match=r"list literal has \d entries where Real\[Place\] is expected",
+    ):
+        _module(
+            _PLACE + "define there() : Real !{} =\n"
+            f"    let t : Real[Place] = {entries}\n"
+            "    return t[There]\n"
+        )
+
+
+def test_an_unannotated_list_literal_stays_positional() -> None:
+    with pytest.raises(
+        QiecDiagnosticError,
+        match=r"argument 0: expected Real\[Place\], got Real\[Fin 2\]",
+    ):
+        _module(
+            _PLACE + "define pick(t : Real[Place]) : Real !{} =\n"
+            "    return t[There]\n\n"
+            "define there() : Real !{} =\n"
+            "    let t = [1.0, 2.0]\n"
+            "    let x <- pick(t)\n"
+            "    return x\n"
+        )

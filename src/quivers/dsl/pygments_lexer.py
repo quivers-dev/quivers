@@ -123,6 +123,8 @@ def _node_kind_to_pygments_token(
         return Number.Float
     if kind == "signed_number":
         return Number
+    if kind == "symbol_name":
+        return Name.Constant
     if kind == "string":
         return String
     if kind == "identifier":

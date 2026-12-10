@@ -31,6 +31,8 @@ MODULE_SEPARATOR = ":"
 
 _SEGMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _MODAL_CATEGORY_SYMBOLS = frozenset({"◇", "□"})
+_QUOTED_ESCAPE = re.compile(r"\\(.)")
+"""An escaped character of a quoted member."""
 
 
 def member_name(parent: str, *members: str) -> str:
@@ -64,6 +66,89 @@ def member_name(parent: str, *members: str) -> str:
                 f"member {member!r} of {parent!r} is not an identifier segment"
             )
     return MEMBER_SEPARATOR.join((parent, *members))
+
+
+def quoted_member_name(parent: str, member: str) -> str:
+    """The name of a member that may not be an identifier, such as a symbol.
+
+    A member that is an identifier segment is named as `member_name` names
+    it; any other is written as a QVR string literal, double-quoted with a
+    backslash before each ``"`` and ``\\``, so ``Sigma.a`` and
+    ``Sigma."tʃ"`` name the symbols ``a`` and ``tʃ`` as a program writes
+    them.
+
+    Parameters
+    ----------
+    parent : str
+        The generating declaration's name.
+    member : str
+        The member, nonempty.
+
+    Returns
+    -------
+    str
+        ``parent.member`` or ``parent."member"``.
+
+    Raises
+    ------
+    ValueError
+        If the parent or the member is empty.
+    """
+    if not member:
+        raise ValueError(f"a member of {parent!r} is nonempty")
+    if _SEGMENT.fullmatch(member):
+        return member_name(parent, member)
+    if not parent:
+        raise ValueError("a generated name needs a non-empty parent name")
+    quoted = member.replace("\\", "\\\\").replace('"', '\\"')
+    return f'{parent}{MEMBER_SEPARATOR}"{quoted}"'
+
+
+def split_member(name: str) -> tuple[str, str] | None:
+    """Split a member name into its parent and its last member's spelling.
+
+    A quoted member, as `quoted_member_name` writes it, may itself hold a
+    ``.``, so the parent ends where the quoted member begins.
+
+    Parameters
+    ----------
+    name : str
+        A plain or member name.
+
+    Returns
+    -------
+    tuple of str, or None
+        The parent and the member as spelled (quotes kept), or None for a
+        name without a parent.
+    """
+    if name.endswith('"'):
+        start = name.find(f'{MEMBER_SEPARATOR}"')
+        if start <= 0:
+            return None
+        return name[:start], name[start + 1 :]
+    parent, separator, member = name.rpartition(MEMBER_SEPARATOR)
+    if not separator or not parent:
+        return None
+    return parent, member
+
+
+def unquote_member(spelling: str) -> str:
+    """The member a spelling names, as `quoted_member_name` writes it.
+
+    Parameters
+    ----------
+    spelling : str
+        An identifier segment, or a double-quoted member with a backslash
+        before each ``"`` and ``\\``.
+
+    Returns
+    -------
+    str
+        The member: the segment itself, or the quoted text unescaped.
+    """
+    if len(spelling) >= 2 and spelling.startswith('"') and spelling.endswith('"'):
+        return _QUOTED_ESCAPE.sub(lambda match: match.group(1), spelling[1:-1])
+    return spelling
 
 
 def member_prefix(parent: str) -> str:
@@ -544,6 +629,9 @@ __all__ = [
     "is_member_of",
     "local_segment",
     "member_name",
+    "quoted_member_name",
+    "split_member",
+    "unquote_member",
     "member_path",
     "member_prefix",
     "module_qualified",

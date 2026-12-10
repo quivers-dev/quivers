@@ -42,6 +42,7 @@ from quivers.dsl.ast_nodes.axes import (
     QiecFinType,
     QiecTensorType,
 )
+from quivers.dsl._symbol_families import enumerated_object
 from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl.let_expr_traversal import substitute_let_expr
 from quivers.qiec._models import QiecModel
@@ -399,6 +400,8 @@ class _AxisElaboration:
         """
         if name in self.index_sorts or name in {"Bool", "Unit"}:
             return True
+        if enumerated_object(self, name) is not None:
+            return True
         if name in self.families:
             family = self.families[name]
             return not (*family.parameters, *family.indices)
@@ -470,10 +473,15 @@ class _AxisElaboration:
         axis: AxisType | None = None
         if isinstance(authored, surface.QiecTypeName):
             name = authored.name
-            if any(
-                isinstance(binder, IndexBinder) and binder.name == name
-                for binder in scope
-            ) or isinstance((static_bindings or {}).get(name), _INDEX_TERMS):
+            # an enumerated object is the type of its symbols even where
+            # its size is also an extent in scope, as in a program header
+            if enumerated_object(self, name) is None and (
+                any(
+                    isinstance(binder, IndexBinder) and binder.name == name
+                    for binder in scope
+                )
+                or isinstance((static_bindings or {}).get(name), _INDEX_TERMS)
+            ):
                 self._fail(
                     authored,
                     f"{name!r} is an extent; a positional axis of {name} positions "

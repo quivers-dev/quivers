@@ -206,6 +206,9 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("relation_state_binder", "name"),
         ("relation_state_ref", "indices"),
         ("relation_state_ref", "name"),
+        # A string graph's fixed word names symbols of its variable's
+        # alphabet, read against that variable, not module scope.
+        ("string_graph_observation", "symbols"),
         # The mapped source sort resolves this constructor.
         ("qiec_index_map_clause", "constructor"),
         # A quotation's tokens are object-language names, read by the

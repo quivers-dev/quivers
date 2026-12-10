@@ -43,6 +43,11 @@ from quivers.dsl._effect_law_declarations import (
     _check_local_effect_theories,
     _authored_implicit_derivatives,
 )
+from quivers.dsl._symbol_families import (
+    enumerated_object,
+    symbol_family,
+    unknown_symbol,
+)
 from quivers.dsl._site_estimator_declarations import _authored_site_estimators
 from quivers.dsl.compiler._deduction_presentation import deduction_guard_names
 from quivers.qiec._deduction_guards import _check_guard_body
@@ -237,6 +242,7 @@ from quivers.qiec import (
     IndexConstructor,
     IndexSum,
     add_indices,
+    AxisExtent,
     IndexLiteral,
     IndexTerm,
     IndexSort,
@@ -4082,11 +4088,14 @@ class _Elaborator(
                     | VariantType,
                 ):
                     return bound
-                self._fail(
-                    authored,
-                    f"static binder {authored.name!r} is not a type",
-                    code="qiec-kind",
-                )
+                # an enumerated object whose size is bound as an extent is
+                # still the type of its symbols
+                if enumerated_object(self, authored.name) is None:
+                    self._fail(
+                        authored,
+                        f"static binder {authored.name!r} is not a type",
+                        code="qiec-kind",
+                    )
             binder = next(
                 (
                     item
@@ -4107,7 +4116,9 @@ class _Elaborator(
             }.get(authored.name)
             if primitive is not None:
                 return primitive
-            family = self.families.get(authored.name)
+            family = self.families.get(authored.name) or symbol_family(
+                self, authored.name
+            )
             if family is not None and not (*family.parameters, *family.indices):
                 return TypeApplication(constructor=family.type_constructor)
             if authored.name in BUILTIN_TYPE_CONSTRUCTORS:
@@ -4803,6 +4814,9 @@ class _Elaborator(
                         path,
                         expected,
                     )
+                missing = unknown_symbol(self, authored.name)
+                if missing is not None:
+                    self._fail(authored, missing, code="qiec-kind")
                 self._fail(authored, f"unbound local {authored.name!r}")
             return Var(local=local)
         if isinstance(authored, surface.LetExprLiteral):
@@ -5979,7 +5993,12 @@ class _Elaborator(
             )
         entry_type = types[0] if types else entry_hint
         inner = tensor_shape(entry_type)
-        if inner is None:
+        if expected_split is not None and isinstance(expected_split[1][0], AxisExtent):
+            # a literal over a finite type lists its entries in the type's
+            # element order, and has the expected type
+            assert expected is not None
+            result_type = expected
+        elif inner is None:
             result_type = tensor_type(
                 entry_type, (IndexLiteral(value=len(items), sort=NAT),)
             )
@@ -8906,18 +8925,15 @@ class _Elaborator(
                     argument_path,
                 )
             else:
-                parameter = (
-                    substitute_type(signature.parameters[position], substitution)
-                    if static_arguments and position < len(signature.parameters)
-                    else None
-                )
+                # each argument is checked against its declared parameter
+                # type, under the call's static arguments
                 lowered = self._lower_value(
                     value,
                     scope,
                     context,
                     static_bindings,
                     argument_path,
-                    parameter if isinstance(parameter, FunctionType) else None,
+                    substitute_type(signature.parameters[position], substitution),
                 )
                 if not bind_arguments:
                     arguments.append(lowered)

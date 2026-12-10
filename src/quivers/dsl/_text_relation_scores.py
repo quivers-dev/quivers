@@ -21,6 +21,7 @@ from quivers.dsl._relation_specs import (
     text_relations,
 )
 from quivers.dsl._std_data import StdFamily, std_list
+from quivers.dsl._symbol_families import symbol_family
 from quivers.dsl.program_elaboration import RANDOM_INSTANCE
 from quivers.qiec._symbol_codes import ambiguous_spelling, render_spelling
 from quivers.qiec._text_relation_contract import (
@@ -33,6 +34,7 @@ from quivers.qiec._text_relation_contract import (
     tape_symbols_types,
     weight_fields,
 )
+from quivers.qiec.axes import canonical_axis_order, canonical_dimensions
 from quivers.qiec.builtins import COMPUTE_APPLY, COMPUTE_EFFECT
 from quivers.qiec.canonical import sampleable_type, site_type, tensor_type
 from quivers.qiec.checking import ComputationSignature
@@ -83,6 +85,8 @@ from quivers.qiec.terms import (
     Var,
 )
 from quivers.qiec.types import (
+    AxisExtent,
+    IndexTerm,
     INT,
     REAL,
     STRING,
@@ -218,7 +222,9 @@ def declare_text_relation_words(elaborator: _Elaborator) -> None:
                 elaborator.registry.register_constructor(constructor)
             families.append(TypeApplication(constructor=family.type_constructor))
         adapter = _adapter(elaborator, name, spec, alphabets, "weight")
-        weights, counts, path = _user_records(relation, adapter, tuple(families))
+        weights, counts, path = _user_records(
+            elaborator, relation, adapter, tuple(families)
+        )
         for member, record in (
             ("Weights", weights),
             ("Counts", counts),
@@ -287,16 +293,77 @@ def _adapter(
     )
 
 
-def _field_type(field: WeightField, scalar: TypeExpr) -> TypeExpr:
-    """The record type of one weights field: a scalar or a tensor over its axes."""
-    if not field.axes:
+def field_dimensions(
+    elaborator: _Elaborator, field: WeightField
+) -> tuple[IndexTerm, ...]:
+    """The dimensions of an indexed weights field, in written axis order.
+
+    An axis over an enumerated object ranges over the object's symbols as
+    a finite type, and an axis over a range of integers is positional.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator, which declares the family of each object an axis
+        ranges over.
+    field : WeightField
+        The field.
+
+    Returns
+    -------
+    tuple of IndexTerm
+        One dimension per written axis.
+    """
+    dimensions: list[IndexTerm] = []
+    for axis in field.axes:
+        if axis.symbols is None:
+            dimensions.append(IndexLiteral(value=axis.size, sort=NAT))
+            continue
+        family = symbol_family(elaborator, axis.label)
+        assert family is not None
+        dimensions.append(
+            AxisExtent(
+                value=axis.size,
+                sort=NAT,
+                axis=TypeApplication(constructor=family.type_constructor),
+                label=axis.label,
+            )
+        )
+    return tuple(dimensions)
+
+
+def _field_type(
+    elaborator: _Elaborator,
+    field: WeightField,
+    scalar: TypeExpr,
+    selected: int = 0,
+) -> TypeExpr:
+    """The type of one weights field, or of what remains after selections.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    field : WeightField
+        The field.
+    scalar : TypeExpr
+        The type of one entry.
+    selected : int
+        The number of leading axes, in canonical order, already selected.
+
+    Returns
+    -------
+    TypeExpr
+        The scalar, or a tensor over the remaining axes in canonical order.
+    """
+    dimensions = canonical_dimensions(field_dimensions(elaborator, field))[selected:]
+    if not dimensions:
         return scalar
-    return tensor_type(
-        scalar, tuple(IndexLiteral(value=size, sort=NAT) for size in field.shape)
-    )
+    return tensor_type(scalar, dimensions)
 
 
 def _user_records(
+    elaborator: _Elaborator,
     relation: TextRelation,
     adapter: TextRelationQuery,
     families: tuple[TypeExpr, ...],
@@ -309,6 +376,8 @@ def _user_records(
 
     Parameters
     ----------
+    elaborator : _Elaborator
+        The elaborator.
     relation : TextRelation
         The relation and its weights layout.
     adapter : TextRelationQuery
@@ -329,7 +398,10 @@ def _user_records(
     weights = RecordType(
         row=TypeRow(
             fields=tuple(
-                RowField(label=name, type=_field_type(relation.fields[name], carrier))
+                RowField(
+                    label=name,
+                    type=_field_type(elaborator, relation.fields[name], carrier),
+                )
                 for name in names
             )
         )
@@ -337,7 +409,10 @@ def _user_records(
     counts = RecordType(
         row=TypeRow(
             fields=tuple(
-                RowField(label=name, type=_field_type(relation.fields[name], REAL))
+                RowField(
+                    label=name,
+                    type=_field_type(elaborator, relation.fields[name], REAL),
+                )
                 for name in names
             )
         )
@@ -358,6 +433,7 @@ def _user_records(
 
 
 def _slot_record(
+    elaborator: _Elaborator,
     relation: TextRelation,
     weights: Value,
     slots: TypeExpr,
@@ -367,6 +443,8 @@ def _slot_record(
 
     Parameters
     ----------
+    elaborator : _Elaborator
+        The elaborator.
     relation : TextRelation
         The relation and its weights layout.
     weights : Value
@@ -396,24 +474,29 @@ def _slot_record(
             value = FieldProjection(
                 record=weights,
                 label=slot.field,
-                result_type=_field_type(field, carrier),
+                result_type=_field_type(elaborator, field, carrier),
             )
-            for depth, index in enumerate(slot.position):
-                rest = WeightField(slot.field, field.axes[depth + 1 :])
+            # the field's axes are laid out in canonical order
+            order = canonical_axis_order(field_dimensions(elaborator, field))
+            for depth, axis in enumerate(order):
                 value = Gather(
                     value=value,
-                    index=LiteralValue(value=index, type=INT),
-                    result_type=_field_type(rest, carrier),
+                    index=LiteralValue(value=slot.position[axis], type=INT),
+                    result_type=_field_type(elaborator, field, carrier, depth + 1),
                 )
         entries.append(RecordFieldValue(label=row_field.label, value=value))
     return RecordValue(fields=tuple(entries), result_type=slots)
 
 
-def _user_counts(relation: TextRelation, counts: Value, result: RecordType) -> Value:
+def _user_counts(
+    elaborator: _Elaborator, relation: TextRelation, counts: Value, result: RecordType
+) -> Value:
     """Rebuild the user's counts record from the slots' counts.
 
     Parameters
     ----------
+    elaborator : _Elaborator
+        The elaborator.
     relation : TextRelation
         The relation and its weights layout.
     counts : Value
@@ -433,29 +516,28 @@ def _user_counts(relation: TextRelation, counts: Value, result: RecordType) -> V
         if slot.field is not None
     }
 
-    def entry(name: str, prefix: tuple[int, ...], shape: tuple[int, ...]) -> Value:
-        if not shape:
-            slot = by_entry.get((name, prefix))
+    def entry(name: str, prefix: tuple[int, ...]) -> Value:
+        """The counts of one field below a prefix of canonical positions."""
+        field = relation.fields[name]
+        order = canonical_axis_order(field_dimensions(elaborator, field))
+        if len(prefix) == len(order):
+            # the slot is named by its positions in written axis order
+            written = [0] * len(prefix)
+            for canonical, axis in enumerate(order):
+                written[axis] = prefix[canonical]
+            slot = by_entry.get((name, tuple(written)))
             if slot is None:
                 return LiteralValue(value=0.0, type=REAL)
             return FieldProjection(record=counts, label=slot, result_type=REAL)
+        size = field.shape[order[len(prefix)]]
         return TensorValue(
-            items=tuple(
-                entry(name, (*prefix, index), shape[1:]) for index in range(shape[0])
-            ),
-            result_type=tensor_type(
-                REAL, tuple(IndexLiteral(value=size, sort=NAT) for size in shape)
-            ),
+            items=tuple(entry(name, (*prefix, index)) for index in range(size)),
+            result_type=_field_type(elaborator, field, REAL, len(prefix)),
         )
 
     return RecordValue(
         fields=tuple(
-            RecordFieldValue(
-                label=row_field.label,
-                value=entry(
-                    row_field.label, (), relation.fields[row_field.label].shape
-                ),
-            )
+            RecordFieldValue(label=row_field.label, value=entry(row_field.label, ()))
             for row_field in result.row.fields
         ),
         result_type=result,
@@ -463,6 +545,7 @@ def _user_counts(relation: TextRelation, counts: Value, result: RecordType) -> V
 
 
 def _user_result(
+    elaborator: _Elaborator,
     relation: TextRelation,
     operation: str,
     answer: Value,
@@ -491,7 +574,7 @@ def _user_result(
     """
     assert isinstance(user_result, RecordType) and isinstance(result, RecordType)
     if operation == "expected_counts":
-        return _user_counts(relation, answer, user_result)
+        return _user_counts(elaborator, relation, answer, user_result)
     slot_types = {row_field.label: row_field.type for row_field in result.row.fields}
     user_types = {
         row_field.label: row_field.type for row_field in user_result.row.fields
@@ -506,7 +589,7 @@ def _user_result(
             RecordFieldValue(
                 label=label,
                 value=(
-                    _user_counts(relation, counts, user_counts)
+                    _user_counts(elaborator, relation, counts, user_counts)
                     if label == "counts"
                     else FieldProjection(
                         record=answer, label=label, result_type=slot_types[label]
@@ -551,7 +634,7 @@ def _slots_helper(
     declaration = relation.declaration
     adapter = _adapter(elaborator, name, relation.spec, relation.alphabets, "weight")
     slot_weights = query_types(adapter, families)[0][len(families)]
-    user_weights = _user_records(relation, adapter, families)[0]
+    user_weights = _user_records(elaborator, relation, adapter, families)[0]
     computation_name = member_name(name, "__slots")
     path = ("text_relation_queries", name, "__slots")
     if computation_name in elaborator.computation_signatures:
@@ -582,7 +665,9 @@ def _slots_helper(
 
     weights = Local(name="weights", type=user_weights)
     body = Return(
-        value=_slot_record(relation, Var(local=weights), slot_weights, constant)
+        value=_slot_record(
+            elaborator, relation, Var(local=weights), slot_weights, constant
+        )
     )
     return signature, elaborator._checked_computation(
         signature, (weights,), body, declaration, path
@@ -688,7 +773,9 @@ def _query(
     # indexed or constant weights reads its slots from the user's record
     # and rebuilds its counts from the slots' counts
     layout = None if relation.flat or adapter.tape is not None else relation
-    user_weights, user_counts, user_path = _user_records(relation, adapter, families)
+    user_weights, user_counts, user_path = _user_records(
+        elaborator, relation, adapter, families
+    )
     user_result = {
         "expected_counts": user_counts,
         "best": user_path,
@@ -1034,7 +1121,12 @@ def declare_query(
             first=body,
             then=Return(
                 value=_user_result(
-                    layout, operation, Var(local=answer), result, user_result
+                    elaborator,
+                    layout,
+                    operation,
+                    Var(local=answer),
+                    result,
+                    user_result,
                 )
             ),
         )
