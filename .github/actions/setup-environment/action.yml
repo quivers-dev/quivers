@@ -91,7 +91,21 @@ runs:
     # generator release that produced the checked-in files.
     - name: Install the tree-sitter generator
       shell: bash
-      run: npm install --global tree-sitter-cli@0.26.7
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        version=0.26.7
+        if npm install --global "tree-sitter-cli@$version" && tree-sitter --version; then
+          exit 0
+        fi
+
+        # retry the same pinned binary via the GitHub releases API
+        gh release download "v$version" --repo tree-sitter/tree-sitter \
+          --pattern tree-sitter-linux-x64.gz --output "$RUNNER_TEMP/tree-sitter.gz" --clobber
+        gzip -df "$RUNNER_TEMP/tree-sitter.gz"
+        chmod +x "$RUNNER_TEMP/tree-sitter"
+        "$RUNNER_TEMP/tree-sitter" --version
+        printf '%s\n' "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
     - name: Install Chez Scheme and JAGS
       if: inputs.tools == 'languages'
@@ -122,9 +136,13 @@ runs:
       shell: bash
       env:
         STANC_VERSION: ${{ inputs.stanc-version }}
+        GH_TOKEN: ${{ github.token }}
       run: |
-        curl -fsSL --retry 5 -o "$RUNNER_TEMP/stanc" \
-          "https://github.com/stan-dev/stanc3/releases/download/${STANC_VERSION}/linux-stanc"
+        if ! curl -fsSL --retry 5 -o "$RUNNER_TEMP/stanc" \
+          "https://github.com/stan-dev/stanc3/releases/download/${STANC_VERSION}/linux-stanc"; then
+          gh release download "$STANC_VERSION" --repo stan-dev/stanc3 \
+            --pattern linux-stanc --output "$RUNNER_TEMP/stanc" --clobber
+        fi
         sudo install -m 0755 "$RUNNER_TEMP/stanc" /usr/local/bin/stanc
         stanc --version
 
