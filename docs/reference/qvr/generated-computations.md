@@ -716,6 +716,59 @@ factor. A variable in no factor contributes weight one to every word, so
 the graph has no finite weight unless that variable has a word, and a
 query refuses an observation that leaves it unobserved.
 
+### Ranked words and pruned beliefs
+
+A module that imports `std.data` gets two more members per variable,
+each returning a `std.data` list of `G.v.Ranked` records, which hold a
+word's `log_prob` and its `word`:
+
+| Query | Result | Value |
+| --- | --- | --- |
+| `G.v.best(k, obs, w, lim)` | `List[G.v.Ranked]` | the `k` most probable words of `v` given the other observations, best first, each with its exact conditional log probability |
+| `G.v.beliefs(cand, obs, w, blim)` | `List[G.v.Ranked]` | the candidate words of `v`, in candidate order, with their beliefs under beam-pruned sum-product messages over the candidate words of every variable |
+
+`G.v.best` enumerates the paths of `v`'s component with `v` unobserved,
+in decreasing weight, and scores each new word they spell exactly, as
+`G.v.log_prob` does. It stops once it holds `k` words and the `k`-th is at
+least as probable as all the paths not yet enumerated together, since
+those bound every word not yet seen; fewer than `k` words come back only
+when the law has fewer. Words of equal probability keep the order of
+their first paths. A ranking that is not certain within `work`
+enumerated paths is refused, naming `work`. The paths are enumerated by
+the k-best search of the component's machine, so a component whose
+machine passes through a cycle under the observations (a channel that
+deletes, for instance) refuses `G.v.best`: ranking words there needs
+n-best strings ([Mohri and Riley 2002](https://doi.org/10.21437/ICSLP.2002-401)),
+which ArcWeight does not yet provide.
+
+`G.v.beliefs` is the graph's pruned runtime, the schedule
+[`PrunedStringBPConfig`](../../api/qiec/serialization.md#quivers.qiec.string_solvers.PrunedStringBPConfig)
+runs from Python, and it needs no forest: a graph with a cycle refuses
+its exact queries but serves its beliefs and renderings. The record
+`G.Candidates` has a list of `G.v.Word` per variable without a fixed
+word, empty by default. An unobserved variable's support is its
+candidates, and one without candidates is refused; an observed
+variable's support is its word, and candidates given for it must include
+that word. Each factor's table is its relation's weight at every tuple of
+its variables' candidates, so the weights record and the `states`,
+`work`, and `closure` limits mean what they mean for `G.weight`. The
+limits record `blim` adds the schedule's settings to those of `Limits`:
+
+| Field | Meaning |
+| --- | --- |
+| `beam` | the words each message keeps, at least one |
+| `entries` | the most entries the factor tables may hold together |
+| `iterations` | the most synchronous sweeps, default as in `Limits` |
+| `tolerance` | the residual at which the messages have converged, default as in `Limits` |
+| `damping` | the fraction of the old message mixed into each update, in `[0, 1)`, default `0.0` |
+
+Beliefs that do not converge within `iterations` sweeps, and a beam that
+empties a support, are refused, the latter with the schedule's
+diagnostic. On a forest whose beam keeps every candidate, the beliefs
+are the exact conditional law of `v` restricted to its candidates.
+Without `std.data`, each of these members is refused where it is called,
+naming the import.
+
 Each query elaborates to a checked computation that installs a foreign
 `Compute` handler, attached wherever checked code runs. A transpile
 target refuses an entry that reaches a query with
