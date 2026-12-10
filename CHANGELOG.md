@@ -6,6 +6,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Added
 
+- `std.math` provides nine real constants through pure computations such as `pi()`, `ln2()` and `euler_gamma()`.
 - A package can declare its Quivers runtime requirement with `quivers = ">=0.86"` in `[package]`. Both registries record the constraint, and resolution checks it for each selected release.
 - Publishers can request a short name with `qvr request-grant`. Index maintainers can run `qvr notify-grants` to receive pending reviews by email and public Bluesky mention. Each recipient has a separate delivery history.
 
