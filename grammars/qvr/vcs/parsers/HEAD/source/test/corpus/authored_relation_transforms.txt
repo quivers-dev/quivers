@@ -6,6 +6,7 @@ relation keep = project(base, (0, 2))
 relation empty = condition(base, 0, ())
 relation identical = auto_intersect(base, 0, 2)
 relation reverse = invert(base)
+relation recognized = support(support)
 relation together = union(base, base)
 relation synced = join(base, cover, 1, 0, keep_shared=true)
 define alignment : Real = pair_weight(synced)
@@ -31,6 +32,11 @@ define alignment : Real = pair_weight(synced)
       (identifier)
       (integer)
       (integer)))
+  (relation_transform_decl
+    (identifier)
+    (relation_unary_recipe
+      (relation_unary_operation)
+      (identifier)))
   (relation_transform_decl
     (identifier)
     (relation_unary_recipe

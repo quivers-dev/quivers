@@ -196,6 +196,7 @@
   "static"
   "string_graph"
   "structure"
+  "support"
   "sweep"
   "syntax"
   "template"

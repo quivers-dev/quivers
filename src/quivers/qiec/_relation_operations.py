@@ -18,6 +18,7 @@ from quivers.core.relations import (
     intersect,
     invert,
     join,
+    positive_support,
     project,
     trim,
     union,
@@ -27,7 +28,7 @@ from quivers.core.relations.topology import _validate_tape_words
 from quivers.qiec.relations import RationalRelationSpec
 
 type _UnaryOperation = Literal[
-    "project", "condition", "invert", "trim", "closure", "auto_intersect"
+    "project", "condition", "invert", "trim", "closure", "auto_intersect", "support"
 ]
 type _BinaryOperation = Literal["compose", "union", "concatenate", "intersect", "join"]
 _UNARY_OPERATIONS = (
@@ -37,6 +38,7 @@ _UNARY_OPERATIONS = (
     "trim",
     "closure",
     "auto_intersect",
+    "support",
 )
 
 
@@ -159,6 +161,11 @@ def _unary_layout[Tape](
         return source
     if positions:
         raise ValueError("this transformed relation operation takes no tape positions")
+    if operation == "support":
+        if count != 1:
+            raise ValueError("support requires a one-tape relation")
+        if source.algebra not in (MARKOV, LOG_PROB):
+            raise TypeError("support requires the Markov or LogProb algebra")
     if operation == "invert":
         split = source.input_tapes
         return _RelationInterface(
@@ -303,6 +310,8 @@ def _apply_unary(
             return trim(source)
         case "closure":
             return closure(source)
+        case "support":
+            return positive_support(source, max_states=max_states, max_work=max_work)
         case "auto_intersect":
             first, second = positions
             return auto_intersect(

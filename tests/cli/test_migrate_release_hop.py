@@ -423,6 +423,19 @@ def test_core_hop_follows_the_identity_registry_release() -> None:
     assert ("v0.86.0", "HEAD") in IDENTITY_PAIRS
 
 
+def test_positive_support_preserves_released_names_and_adds_a_recipe() -> None:
+    feature = next(f for f in working_release.FEATURES if f.name == "positive_support")
+    for probe in feature.probes:
+        before = parse_at(working_release.SOURCE_REVISION, probe.source)
+        after = parse_at(working_release.TARGET_REVISION, probe.source)
+        assert tree_signature(before) == tree_signature(after)
+        assert working_release.migrate(probe.source) == probe.source
+    source = b"relation accepted = support(language)\n"
+    with pytest.raises(MigrationError, match=r"v0\.85\.0"):
+        parse_at(working_release.SOURCE_REVISION, source)
+    parse_at(working_release.TARGET_REVISION, source)
+
+
 @pytest.mark.parametrize(
     "probe",
     [probe for feature in data_release.FEATURES for probe in feature.probes],

@@ -8256,6 +8256,10 @@
               {
                 "type": "STRING",
                 "value": "instantiate"
+              },
+              {
+                "type": "STRING",
+                "value": "support"
               }
             ]
           },
@@ -8454,6 +8458,10 @@
         {
           "type": "STRING",
           "value": "closure"
+        },
+        {
+          "type": "STRING",
+          "value": "support"
         }
       ]
     },

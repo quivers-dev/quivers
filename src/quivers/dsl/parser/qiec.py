@@ -2256,6 +2256,7 @@ type _RecipeOperation = Literal[
     "project",
     "condition",
     "auto_intersect",
+    "support",
     "union",
     "concatenate",
     "intersect",
