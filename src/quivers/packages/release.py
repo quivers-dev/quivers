@@ -27,11 +27,13 @@ from quivers.packages.atindex import (
     AtprotoIndex,
     Grant,
     Publisher,
+    record_key,
     connect_owned_repository,
 )
 from quivers.packages.atnames import (
     SCHEME,
     GrantStatus,
+    COLLECTION,
     package_uri,
     parse_package_reference,
 )
@@ -328,6 +330,7 @@ def _publishable_entry(
     listed: str,
     documentation: str = "",
     subdir: str = "",
+    verify_remote: bool = False,
 ) -> IndexEntry:
     """Check a package version against where it is published and build its entry.
 
@@ -368,6 +371,16 @@ def _publishable_entry(
     """
     subdir = package_subdir(subdir)
     commit = cache.resolve(url, revision)
+    if verify_remote:
+        mirror = cache.fetch(url)
+        refs = run_git(
+            ["for-each-ref", "--contains", commit, "--count=1", "--format=%(refname)"],
+            cwd=mirror,
+        )
+        if not refs:
+            raise ReleaseError(
+                f"no advertised ref of {url} contains {commit}. Push the source first."
+            )
     directory = package_directory(cache.checkout(url, commit), subdir)
     manifest = read_manifest(directory).select_features()
     docs = (
@@ -557,6 +570,7 @@ def publish(
     *,
     documentation: str = "",
     subdir: str = "",
+    dry_run: bool = False,
 ) -> IndexEntry:
     """Add a package version to an index.
 
@@ -578,6 +592,13 @@ def publish(
         The commit, tag, or branch to publish.
     cache : GitCache
         The project cache.
+
+    documentation : str
+        A version-specific HTTPS documentation URL, if provided.
+    subdir : str
+        The package's directory within the repository, empty for its root.
+    dry_run : bool
+        Validate the release and the remote ref without writing its entry.
 
     Returns
     -------
@@ -620,7 +641,10 @@ def publish(
         listed="the index already lists",
         documentation=documentation,
         subdir=subdir,
+        verify_remote=dry_run,
     )
+    if dry_run:
+        return entry
     target = index_checkout / entry_path(entry.name, entry.version)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(render_entry(entry), encoding="utf-8")
@@ -656,6 +680,7 @@ def publish_record(
     repository: RecordRepository | None = None,
     documentation: str = "",
     subdir: str = "",
+    dry_run: bool = False,
 ) -> tuple[IndexEntry, str]:
     """Publish a package version as a record in its publisher's repository.
 
@@ -683,6 +708,13 @@ def publish_record(
     repository : RecordRepository | None
         The repository to write; the signed-in account's
         (`quivers.packages.atindex.connect_owned_repository`) when ``None``.
+
+    documentation : str
+        A version-specific HTTPS documentation URL, if provided.
+    subdir : str
+        The package's directory within the repository, empty for its root.
+    dry_run : bool
+        Validate the release and the remote ref without writing its entry.
 
     Returns
     -------
@@ -716,7 +748,13 @@ def publish_record(
         listed=f"{SCHEME}{publisher.did} already publishes",
         documentation=documentation,
         subdir=subdir,
+        verify_remote=dry_run,
     )
+    if dry_run:
+        return (
+            entry,
+            f"{SCHEME}{publisher.did}/{COLLECTION}/{record_key(entry.name, entry.version)}",
+        )
     return entry, publisher.publish(entry).uri
 
 

@@ -18,6 +18,7 @@ from lairs.atproto import (
     IdentityResolver,
     PdsClient,
     RecordNotFoundError,
+    Session,
     SessionStore,
     authed_client,
     login,
@@ -324,29 +325,13 @@ def open_owned_repository(url: str | None = None) -> PdsRepository:
         repository the URL names.
     """
     actor = actor_of(url) if url is not None else None
-    identifier = os.environ.get(IDENTIFIER_VARIABLE, "")
-    password = os.environ.get(PASSWORD_VARIABLE, "")
-    store: SessionStore | None = None
-    if bool(identifier) != bool(password):
+    session, store = _configured_session()
+    if session is None:
         raise PackageIndexError(
-            f"set both {IDENTIFIER_VARIABLE} and {PASSWORD_VARIABLE}, or neither to use qvr login"
+            f"writing to {url or 'an atproto repository'} needs a signed-in account. "
+            f"Set {IDENTIFIER_VARIABLE} and {PASSWORD_VARIABLE} (an app password), "
+            "or run qvr login."
         )
-    if identifier and password:
-        try:
-            session = login(identifier, password)
-        except (httpx.HTTPError, IdentityError) as error:
-            raise PackageIndexError(f"signing in as {identifier}: {error}") from error
-
-    else:
-        saved = SessionStore()
-        store = saved
-        session = saved.load()
-        if session is None:
-            raise PackageIndexError(
-                f"writing to {url or 'an atproto repository'} needs a signed-in account: set "
-                f"{IDENTIFIER_VARIABLE} and {PASSWORD_VARIABLE} (an app password), "
-                "or run `qvr login`"
-            )
     if actor is not None and actor not in (session.did, session.handle):
         raise PackageIndexError(
             f"{url} is not the signed-in account's repository ({session.did}); "
@@ -358,6 +343,50 @@ def open_owned_repository(url: str | None = None) -> PdsRepository:
         handle=session.handle or "",
         client=authed_client(session, store=store),
     )
+
+
+def _configured_session() -> tuple[Session | None, SessionStore | None]:
+    identifier = os.environ.get(IDENTIFIER_VARIABLE, "")
+    password = os.environ.get(PASSWORD_VARIABLE, "")
+    if bool(identifier) != bool(password):
+        raise PackageIndexError(
+            f"set both {IDENTIFIER_VARIABLE} and {PASSWORD_VARIABLE}, or neither to use qvr login"
+        )
+    if identifier and password:
+        try:
+            return login(identifier, password), None
+        except (httpx.HTTPError, IdentityError) as error:
+            raise PackageIndexError(f"signing in as {identifier}: {error}") from error
+    store = SessionStore()
+    try:
+        return store.load(), store
+    except (OSError, ValueError) as error:
+        raise PackageIndexError(
+            "could not read the stored atproto session. Run qvr login."
+        ) from error
+
+
+def login_identity() -> tuple[str, str, str, str]:
+    """Return the active handle, DID, PDS, and source of credentials."""
+    session, store = _configured_session()
+    if session is None:
+        raise PackageIndexError("no publisher is signed in. Run qvr login.")
+    return (
+        session.handle or "",
+        session.did,
+        session.pds_endpoint,
+        ("saved session" if store is not None else "environment"),
+    )
+
+
+def delete_login() -> bool:
+    """Remove the shared saved atproto session."""
+    try:
+        return SessionStore().delete()
+    except OSError as error:
+        raise PackageIndexError(
+            "could not remove the stored atproto session"
+        ) from error
 
 
 def save_login(identifier: str, password: str) -> str:

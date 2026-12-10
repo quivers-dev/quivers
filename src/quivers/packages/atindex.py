@@ -137,6 +137,24 @@ def save_publisher_login(identifier: str, password: str) -> str:
     return save_login(identifier, password)
 
 
+def publisher_identity() -> tuple[str, str, str, str]:
+    """Return the authenticated handle, DID, PDS, and credential source."""
+    if _open_owned_repository is None:
+        raise PackageIndexError(_TRANSPORT_MESSAGE) from _TRANSPORT_UNAVAILABLE
+    from quivers.packages._atproto_transport import login_identity
+
+    return login_identity()
+
+
+def remove_publisher_login() -> bool:
+    """Remove the stored publisher session."""
+    if _open_owned_repository is None:
+        raise PackageIndexError(_TRANSPORT_MESSAGE) from _TRANSPORT_UNAVAILABLE
+    from quivers.packages._atproto_transport import delete_login
+
+    return delete_login()
+
+
 def record_key(name: str, version: Version) -> str:
     """The record key of a published version.
 
