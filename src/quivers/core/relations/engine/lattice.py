@@ -30,7 +30,7 @@ import torch
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 
-from quivers._values import OPAQUE_BY_VALUE, ValueModel
+from quivers._values import OPAQUE_BY_VALUE, ValueModel, opaque_by_value
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.evaluate import (
     LOG,
@@ -42,7 +42,7 @@ from quivers.core.relations.engine.interchange import (
     EPSILON_LABEL,
     IntArray,
     MachineArrays,
-    array_field_extras,
+    array_freezer,
 )
 from quivers.core.relations.queries import (
     ProductiveEpsilonCycleError,
@@ -70,8 +70,12 @@ class LatticeMachine(ValueModel):
     """
 
     leaf: MachineArrays = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    arc_slot: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
-    final_slot: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    arc_slot: IntArray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
+    )
+    final_slot: IntArray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
+    )
     observed: tuple[int, ...]
     alphabets: tuple[int, ...]
 

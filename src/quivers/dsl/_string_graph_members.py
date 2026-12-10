@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Literal
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl._relation_expansion import WeightField, WeightSlot
 from quivers.dsl._relation_specs import (
     TextRelation,
@@ -111,7 +111,7 @@ _RANKINGS = ("best", "beliefs")
 """The members of a variable that return a list of ranked words."""
 
 
-class _Graph(dx.Model):
+class _Graph(ValueModel):
     """A string graph that generates members, with what they are built from.
 
     Parameters
@@ -148,7 +148,7 @@ class _Graph(dx.Model):
         return tuple(name for name, _, _, _ in self.spec.variables)
 
 
-class _Ranking(dx.Model):
+class _Ranking(ValueModel):
     """The list family that rankings return, read off its constructors.
 
     Parameters
