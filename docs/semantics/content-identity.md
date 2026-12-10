@@ -227,8 +227,15 @@ of the interpretation bindings it runs with, the digest of the source hashes of 
 entry reaches, the entry's free names (its site labels, the names of parameters bound by name at run time, and
 returned names, which key the values of the stored result), the data by parameter position, the
 fixed sites by ordinal, the inference method and every option of the fit, the seeds, and the
-engine identity (the quivers version, the kernel ABI, the hash format, the torch and Python
-versions, and the platform). Renaming a computation, a family, a handler, a local, a domain
+engine identity ([`engine_identity`][quivers.incremental.engine.engine_identity]: the quivers
+version, the kernel ABI, the hash format, the grammar revision, the content of every file of the
+installed package, the numerical backends the engine can load, the Python version, and the
+platform). The package's files are its modules and package data: every file under its directory
+except hidden entries, where filesystems keep their own metadata (the AppleDouble `._*` files of a
+non-Apple volume), and bytecode caches. Each is read by content, so a file touched without change
+keeps every stored fit and a one-byte edit misses them. The backends are torch, NumPy, and
+ArcWeight, named by its version and the content of its installed files, or as absent, read
+through the same function the relation engine chooses its backend with. Renaming a computation, a family, a handler, a local, a domain
 parameter, or the program itself, reordering declarations, and
 editing comments or formatting leave the key unchanged, and the stored fit is returned exactly as
 it was saved.
