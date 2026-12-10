@@ -77,6 +77,16 @@ def _shared(first: object, other: object) -> bool:
 
     Records compare field by field, a tensor by identity (the same live
     parameter), anything else by equality.
+
+    Parameters
+    ----------
+    first, other : object
+        The runtime values of two items.
+
+    Returns
+    -------
+    bool
+        Whether the items share the value.
     """
     if first is other:
         return True

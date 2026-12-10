@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 import struct
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from functools import cached_property, lru_cache
@@ -189,7 +189,22 @@ _BATCHED = frozenset(
 
 
 def _item_prefix(index: int, batched: bool, name: str) -> str:
-    """The prefix naming an item in a refusal of a batch; empty for a single call."""
+    """The prefix naming an item in a refusal of a batch; empty for a single call.
+
+    Parameters
+    ----------
+    index : int
+        The item's position in the batch.
+    batched : bool
+        Whether the item belongs to a batch.
+    name : str
+        The relation named in diagnostics.
+
+    Returns
+    -------
+    str
+        The prefix of the refusal's message.
+    """
     return f"item {index} of a batched query of {name!r}: " if batched else ""
 
 
@@ -280,6 +295,18 @@ def recipe_leaves(
     extra: list[float] = []
 
     def primitive(spec: RationalRelationSpec) -> Recipe:
+        """The leaf of one primitive occurrence, recorded with its slot map.
+
+        Parameters
+        ----------
+        spec : RationalRelationSpec
+            The primitive.
+
+        Returns
+        -------
+        Recipe
+            The leaf naming the recorded machine.
+        """
         machine, table = leaf_arrays(spec.topology)
         if constant_leaves and spec.constants and None not in spec.constants:
             logprob = relation_layout(spec).algebra is LOG_PROB
@@ -311,6 +338,26 @@ def recipe_leaves(
         word: tuple[int, ...] | None = None,
         keep_shared: bool = False,
     ) -> Recipe:
+        """The recipe of an operation over walked operands.
+
+        Parameters
+        ----------
+        name : str
+            The operation.
+        operands : tuple
+            The authored operands.
+        tapes : tuple of int
+            The tape positions the operation reads.
+        word : tuple of int or None
+            The word an operation fixes, if any.
+        keep_shared : bool
+            Whether a join keeps its shared tapes.
+
+        Returns
+        -------
+        Recipe
+            The operation node.
+        """
         return Operation(
             name=name,
             operands=tuple(walk(operand) for operand in operands),
@@ -320,6 +367,20 @@ def recipe_leaves(
         )
 
     def step(cascade: RelationCascadeSpec, index: int) -> Recipe:
+        """The recipe of one step of a cascade, its operands first.
+
+        Parameters
+        ----------
+        cascade : RelationCascadeSpec
+            The cascade.
+        index : int
+            The step's position.
+
+        Returns
+        -------
+        Recipe
+            The step's recipe.
+        """
         item = cascade.steps[index]
         if item.primitive is not None:
             return walk(item.primitive)
@@ -333,6 +394,23 @@ def recipe_leaves(
         )
 
     def walk(node: object) -> Recipe:
+        """The recipe of an authored relation node.
+
+        Parameters
+        ----------
+        node : object
+            A primitive, a cascade, a composition, or a transform.
+
+        Returns
+        -------
+        Recipe
+            The node's recipe.
+
+        Raises
+        ------
+        TypeError
+            If the node is not an authored relation.
+        """
         if isinstance(node, RationalRelationSpec):
             return primitive(node)
         if isinstance(node, RelationCascadeSpec):
@@ -464,6 +542,11 @@ def _limits_except_size(relation: str) -> Iterator[None]:
     ------
     None
         Control.
+
+    Raises
+    ------
+    ValueError
+        If the block meets a productive epsilon cycle it may not close.
     """
     try:
         yield
@@ -631,8 +714,14 @@ class _Machine:
         )
 
     @cached_property
-    def arrays(self):
-        """The result topology as an engine leaf with its weight-slot tables."""
+    def arrays(self) -> tuple[MachineArrays, LeafTables]:
+        """The result topology as an engine leaf with its weight-slot tables.
+
+        Returns
+        -------
+        tuple
+            The leaf machine and its side tables.
+        """
         return leaf_arrays(self.topology)
 
     @lru_cache(maxsize=1024)  # noqa: B019
@@ -849,6 +938,21 @@ def _best(walks: _PathWalks, log_slots: list[float]) -> _Path:
     choice: dict[int, int] = {}
 
     def candidate(state: int, index: int) -> tuple[float, int] | None:
+        """The best completion through one way on from a state.
+
+        Parameters
+        ----------
+        state : int
+            The state.
+        index : int
+            The way on: an arc, or the final weight.
+
+        Returns
+        -------
+        tuple or None
+            The log weight and length of the completion, or None where
+            no positive completion is known.
+        """
         arc_id, target, slot = options[state][index]
         weight = log_slots[slot]
         if weight == -inf:
@@ -861,6 +965,23 @@ def _best(walks: _PathWalks, log_slots: list[float]) -> _Path:
         return weight + rest, length + 1
 
     def relax(state: int) -> bool:
+        """Choose a state's best way on from its successors' values.
+
+        Parameters
+        ----------
+        state : int
+            The state.
+
+        Returns
+        -------
+        bool
+            Whether the state's value changed.
+
+        Raises
+        ------
+        ValueError
+            If the best weight overflows the evaluation precision.
+        """
         best: tuple[float, int] | None = None
         selected = -1
         for index in range(len(options[state])):
@@ -1376,6 +1497,11 @@ class _Query:
         None for a primitive relation (served by its own leaf and the
         wavefront) and for a recipe with an auto-intersection, whose delay
         certificate needs the materialized operand.
+
+        Returns
+        -------
+        _RecipeLeaves or None
+            The recipe, or None.
         """
         relation = self.adapter.relation
         if isinstance(relation, RationalRelationSpec):
@@ -1413,7 +1539,18 @@ class _Query:
 
     @lru_cache(maxsize=2)  # noqa: B019
     def _optimized(self, determinize: bool) -> _RecipeLeaves:
-        """The recipe with its constant leaves optimized."""
+        """The recipe with its constant leaves optimized.
+
+        Parameters
+        ----------
+        determinize : bool
+            Whether acyclic constant leaves are determinized and minimized.
+
+        Returns
+        -------
+        _RecipeLeaves
+            The optimized recipe.
+        """
         return recipe_leaves(
             self.adapter.relation, self.adapter.owners, True, determinize
         )
@@ -1421,7 +1558,18 @@ class _Query:
     @staticmethod
     @lru_cache(maxsize=64)
     def _extra(recipe: _RecipeLeaves) -> tuple[torch.Tensor, ...]:
-        """The values of a recipe's slots after the fields, as tensors."""
+        """The values of a recipe's slots after the fields, as tensors.
+
+        Parameters
+        ----------
+        recipe : _RecipeLeaves
+            The recipe.
+
+        Returns
+        -------
+        tuple of torch.Tensor
+            The value of each slot after the fields.
+        """
         return tuple(
             torch.tensor(value, dtype=torch.float64) for value in recipe.constants
         )
@@ -1608,6 +1756,12 @@ class _Query:
         -------
         object
             The query's value.
+
+        Raises
+        ------
+        ValueError
+            If a conditional or path-law query's observation has no
+            accepting path of positive weight.
         """
         operation = self.adapter.operation
         tracked = torch.is_grad_enabled() and any(v.requires_grad for v in values)
@@ -1706,7 +1860,20 @@ class _Query:
         return self._evaluate_in_scope(argument, result_type)
 
     def _evaluate_in_scope(self, argument: object, result_type: TypeExpr) -> object:
-        """Evaluate the selected query under the settings already in force."""
+        """Evaluate the selected query under the settings already in force.
+
+        Parameters
+        ----------
+        argument : object
+            The observations, weights record, limits, and a sampling draw.
+        result_type : TypeExpr
+            The checked result type.
+
+        Returns
+        -------
+        object
+            The query's value.
+        """
         adapter = self.adapter
         options = current_options()
         if (
@@ -1744,6 +1911,12 @@ class _Query:
         -------
         object
             The query's value.
+
+        Raises
+        ------
+        ValueError
+            If an observation, the limits, or the weights are refused, or
+            the observation has no law to answer from.
         """
         adapter = self.adapter
         assert isinstance(argument, tuple)
@@ -1874,7 +2047,18 @@ class _Query:
 
     @lru_cache(maxsize=4)  # noqa: B019
     def _recipe_kernel(self, recipe: _RecipeLeaves) -> ObservedKernel:
-        """The observed kernel of one recipe, built once."""
+        """The observed kernel of one recipe, built once.
+
+        Parameters
+        ----------
+        recipe : _RecipeLeaves
+            The recipe.
+
+        Returns
+        -------
+        ObservedKernel
+            Its kernel for fully observed words.
+        """
         return ObservedKernel(
             recipe.leaves,
             recipe.tables,
@@ -1884,7 +2068,18 @@ class _Query:
 
     @lru_cache(maxsize=8)  # noqa: B019
     def machine_kernel(self, states: int, work: int) -> ObservedKernel:
-        """ArcWeight's direct evaluation of fully observed words of the machine."""
+        """ArcWeight's direct evaluation of fully observed words of the machine.
+
+        Parameters
+        ----------
+        states, work : int
+            The construction limits of the machine.
+
+        Returns
+        -------
+        ObservedKernel
+            The machine's kernel for fully observed words.
+        """
         leaf, tables = self.machine(states, work).arrays
         count = int(
             max(tables.arc_slot.max(initial=-1), tables.final_slot.max(initial=-1))
@@ -1901,7 +2096,31 @@ class _Query:
         limits: object,
         batched: bool = True,
     ) -> torch.Tensor:
-        """One item of a batch through the single-query path, as a tensor."""
+        """One item of a batch through the single-query path, as a tensor.
+
+        Parameters
+        ----------
+        index : int
+            The item's position in the batch.
+        observation : object
+            The item's word (or the unobserved value) per tape.
+        record : object
+            The weights record.
+        limits : object
+            The limits record.
+        batched : bool
+            Whether a refusal names the item.
+
+        Returns
+        -------
+        torch.Tensor
+            The item's answer; counts stacked in field order.
+
+        Raises
+        ------
+        ValueError, ArithmeticError, RelationLimitError
+            The single query's refusal, naming the item in a batch.
+        """
         assert isinstance(observation, tuple)
         try:
             value = self._evaluate_single((*observation, record, limits), _ENCODED)
@@ -1946,6 +2165,11 @@ class _Query:
         -------
         object
             The answers, in item order.
+
+        Raises
+        ------
+        ValueError
+            If the operation has no batched form, or an item is refused.
         """
         assert isinstance(argument, tuple) and len(argument) == 3
         observations, record, limits = argument
@@ -1977,7 +2201,29 @@ class _Query:
         limits: object,
         batched: bool = True,
     ) -> list[torch.Tensor]:
-        """The answers of a batch, one tensor per item (counts in field order)."""
+        """The answers of a batch, one tensor per item (counts in field order).
+
+        Parameters
+        ----------
+        observations : tuple
+            The items' words (or the unobserved value) per tape.
+        record : object
+            The weights record the items share.
+        limits : object
+            The limits record the items share.
+        batched : bool
+            Whether a refusal names the item.
+
+        Returns
+        -------
+        list of torch.Tensor
+            One answer per item.
+
+        Raises
+        ------
+        ValueError
+            If an item's observation is refused.
+        """
         operation = self.adapter.operation
         arity = len(self.adapter.words)
         words: list[tuple[tuple[int, ...] | None, ...]] = []
@@ -2037,7 +2283,35 @@ class _Query:
         options: EngineOptions,
         batched: bool = True,
     ) -> list[torch.Tensor]:
-        """The answers of a batch on the batch kernels, one per item."""
+        """The answers of a batch on the batch kernels, one per item.
+
+        Parameters
+        ----------
+        words : list
+            The decoded observation of each item.
+        observations : tuple
+            The items as given, for the single path.
+        values : tuple of torch.Tensor
+            The live field values.
+        record, limits : object
+            The weights and limits records, for the single path.
+        states, work, closure : int
+            The limits.
+        options : EngineOptions
+            The engine switches.
+        batched : bool
+            Whether a refusal names the item.
+
+        Returns
+        -------
+        list of torch.Tensor
+            One answer per item.
+
+        Raises
+        ------
+        ValueError
+            If an item's input observation has no conditional law.
+        """
         operation = self.adapter.operation
         algebra = self.layout.algebra
         lazy = options.compile.lazy and self.recipe is not None
@@ -2051,6 +2325,18 @@ class _Query:
             kernel = self.recipe_kernel(options)
 
             def slots_of(theta: torch.Tensor) -> torch.Tensor:
+                """The slots at field values: a lazy recipe's slots are its fields.
+
+                Parameters
+                ----------
+                theta : torch.Tensor
+                    The field values.
+
+                Returns
+                -------
+                torch.Tensor
+                    The slot values.
+                """
                 return theta
 
             real_slots = stacked
@@ -2071,6 +2357,20 @@ class _Query:
         def compile_item(
             observation: tuple[tuple[int, ...] | None, ...], slots: torch.Tensor
         ) -> BatchItem | None:
+            """The batch item of one observation, or None if it does not compile.
+
+            Parameters
+            ----------
+            observation : tuple
+                The item's words, None where unobserved.
+            slots : torch.Tensor
+                The slot values the kernel's admission reads.
+
+            Returns
+            -------
+            BatchItem or None
+                The item, or None for one the single path answers.
+            """
             assert kernel is not None
             if kernel.admits(observation, states, work, closure, options, slots):
                 observed = tuple(w for w in observation if w is not None)
@@ -2087,8 +2387,37 @@ class _Query:
                 return None
             return BatchItem(query=query, words=query.words)
 
-        def single(observation: tuple[tuple[int, ...] | None, ...], semiring: str):
+        def single(
+            observation: tuple[tuple[int, ...] | None, ...], semiring: str
+        ) -> Callable[[torch.Tensor], torch.Tensor]:
+            """The path sum of one observation as a function of the slots.
+
+            Parameters
+            ----------
+            observation : tuple
+                The item's words, None where unobserved.
+            semiring : str
+                ``"log"`` or ``"real"``.
+
+            Returns
+            -------
+            Callable
+                The path sum at given slot values.
+            """
+
             def evaluate(inputs: torch.Tensor) -> torch.Tensor:
+                """The observation's path sum at slot values.
+
+                Parameters
+                ----------
+                inputs : torch.Tensor
+                    The slot values.
+
+                Returns
+                -------
+                torch.Tensor
+                    The path sum in the semiring.
+                """
                 if lazy:
                     query = self.recipe_query(
                         observation, states, work, closure, options
@@ -2107,7 +2436,23 @@ class _Query:
             slots: torch.Tensor,
             semiring: str,
         ) -> tuple[list[torch.Tensor | None], torch.Tensor]:
-            """Path sums of the items that compile; None for the others."""
+            """Path sums of the items that compile; None for the others.
+
+            Parameters
+            ----------
+            batch : list
+                The items' observations.
+            slots : torch.Tensor
+                The slot values.
+            semiring : str
+                ``"log"`` or ``"real"``.
+
+            Returns
+            -------
+            tuple
+                Each item's path sum or None, and the rows the kernel
+                returns per item.
+            """
             items = [compile_item(observation, slots) for observation in batch]
             kept = [i for i, item in enumerate(items) if item is not None]
             result: list[torch.Tensor | None] = [None] * len(batch)
@@ -2132,6 +2477,18 @@ class _Query:
         def fill(
             answers: list[torch.Tensor | None],
         ) -> list[torch.Tensor]:
+            """Answer on the single path every item the batch left out.
+
+            Parameters
+            ----------
+            answers : list
+                The batch answers, None where an item did not compile.
+
+            Returns
+            -------
+            list of torch.Tensor
+                Every item's answer.
+            """
             return [
                 answer
                 if answer is not None
@@ -2376,11 +2733,35 @@ def text_relation_batch_handler(
     result = definition.output_type
 
     def evaluate(argument: object, _context: ClauseContext) -> object:
-        """Evaluate the batch at the checked runtime arguments."""
+        """Evaluate the batch at the checked runtime arguments.
+
+        Parameters
+        ----------
+        argument : object
+            The observations, weights, and limits.
+        _context : ClauseContext
+            The current handler context, unused by the batch.
+
+        Returns
+        -------
+        object
+            The answers in item order.
+        """
         return query.evaluate_batch(argument, result)
 
     def valid(value: object) -> bool:
-        """Check the result's runtime representation against its type."""
+        """Check the result's runtime representation against its type.
+
+        Parameters
+        ----------
+        value : object
+            The result.
+
+        Returns
+        -------
+        bool
+            Whether the value represents the result type.
+        """
         if isinstance(result, RecordType):
             return isinstance(value, RuntimeRecord)
         if isinstance(value, tuple):
