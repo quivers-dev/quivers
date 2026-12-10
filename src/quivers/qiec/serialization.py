@@ -16,6 +16,7 @@ from typing import cast
 
 import didactic.api as dx
 
+from quivers.qiec._json import JsonValue
 from quivers.qiec.coverage import (
     BranchPattern,
     BranchRefinement,
@@ -274,6 +275,8 @@ from quivers.qiec.foreign import (
     DeductionLinearGoal,
     DeductionBooleanChart,
     TextRelationQuery,
+    StringGraphQuery,
+    StringGraphBeliefQuery,
     DeductionBooleanOutcomes,
     DeductionOutcomeGrouping,
     DeductionOutcomeLaw,
@@ -408,7 +411,7 @@ from quivers.stochastic.planning import (
 )
 
 from quivers.qiec.kinds import DataRowKind
-from quivers.qiec.rows import RowCombination, RowContainment
+from quivers.qiec.rows import RowCombination, RowContainment, RowOptional
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.terms import (
     Apply,
@@ -419,6 +422,7 @@ from quivers.qiec.terms import (
     Lambda,
     LetRec,
     RecordConcat,
+    RecordDefaults,
     RecordFieldValue,
     RecordRestriction,
     RecordValue,
@@ -454,11 +458,6 @@ from quivers.qiec.structures import (
 
 QIEC_WIRE_FORMAT = "qiec-json/v3"
 """The format tag every encoded document carries, checked on decoding."""
-
-type JsonValue = (
-    None | bool | int | float | str | list[JsonValue] | dict[str, JsonValue]
-)
-"""A JSON document as ``json.loads`` returns it and ``json.dumps`` accepts it."""
 
 
 class SerializationError(ValueError):
@@ -632,6 +631,8 @@ _NODE_CLASSES = (
     IndexMapClause,
     DeductionBooleanChart,
     TextRelationQuery,
+    StringGraphQuery,
+    StringGraphBeliefQuery,
     DeductionBooleanOutcomes,
     _TermGuard,
     DeductionOutcomeGrouping,
@@ -748,11 +749,13 @@ _NODE_CLASSES = (
     VariantType,
     RowContainment,
     RowCombination,
+    RowOptional,
     RecordFieldValue,
     RecordValue,
     FieldProjection,
     RecordRestriction,
     RecordConcat,
+    RecordDefaults,
     VariantInjection,
     VariantEmbed,
     Lambda,

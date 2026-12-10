@@ -917,13 +917,19 @@ $C$ the carrier of the algebra (`Real` for Markov, `LogWeight` for
 LogProb), $W$ the closed record with one field of type $C$ per weight
 name of the primitive relations $R$ reaches (a tensor of $C$ with one
 `Fin` axis per index for an indexed weight; a numeric constant has no
-field), and
-$L = \{\mathit{states} : \mathtt{Int}, \mathit{work} : \mathtt{Int}, \mathit{closure} : \mathtt{Int}\}$,
-each query $q$ has the type
+field),
+$B = \{\mathit{states} : \mathtt{Int}, \mathit{work} : \mathtt{Int}, \mathit{closure} : \mathtt{Int}\}$
+the bounds, and
+$S = \{\mathit{tolerance} : \mathtt{Real}, \mathit{iterations} : \mathtt{Int}\}$
+the solve settings, each query $q$ has the type
 
 $$
-q : [r : \mathtt{Row},\ W \le r]\ (\texttt{R.Tape0}, \ldots, \texttt{R.Tape}n, \{\,|\,r\}, L) \to T_q
+q : [r : \mathtt{Row},\ l : \mathtt{Row},\ W \le r,\ B \le l,\ S \le^{?} l]\ (\texttt{R.Tape0}, \ldots, \texttt{R.Tape}n, \{\,|\,r\}, \{\,|\,l\}) \to T_q
 $$
+
+where $S \le^{?} l$ holds when every field of $S$ that $l$ has is at its
+type in $S$; the request receives the limits completed with the engine's
+default for each solve setting $l$ omits.
 
 with $T_q$ equal to $C$ for `weight`, `LogWeight` for `log_prob`,
 `R.Counts` for `expected_counts`, `Real[Fin A]` for `expected_arc_counts`
@@ -947,6 +953,27 @@ occurrences. A variable can hold a fixed word, including the empty
 word. Each factor names a primitive or derived relation and lists
 one distinct variable per tape. A typed score binding can name this
 graph as the operand of a tree query.
+
+When every variable of a graph $G$ has an enumerated alphabet, $G$
+generates queries of the same shape as a relation's, with one record
+$O$ of observations in place of the words:
+
+$$
+q : [r : \mathtt{Row},\ l : \mathtt{Row},\ W \le r,\ B \le l,\ S \le^{?} l]\ (O, \{\,|\,r\}, \{\,|\,l\}) \to T_q,
+$$
+
+where $O$ has a field of type `G.v.Word` for each variable $v$ without a
+fixed word, defaulting to the unobserved word. With $Z(e)$ as below,
+`weight` is $Z(e)$, `v.log_prob` is $\log Z(e) - \log Z(e \setminus v)$
+where $e \setminus v$ leaves $v$ unobserved, and `expected_counts`,
+`entropy`, `best`, and `sample` are taken under the law on joint
+accepting paths of the factors that weighs a path by the product of its
+factors' weights. Each connected component is the relation obtained by
+joining its factors in source order on the one variable each shares
+with the factors before it, keeping that tape, so on a forest these
+queries are the relation queries of the components: $Z$ is the product of
+the components' weights, and the counts and entropy are sums. A graph
+with a cycle has no such join, and its queries are refused.
 
 When a typed score binding names an authored relation, its identity fixes
 the ordered topology, scalar algebra, and weight identities. The host

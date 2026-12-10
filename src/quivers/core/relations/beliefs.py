@@ -11,7 +11,8 @@ from typing import Literal
 
 import torch
 
-from quivers.core.algebras import LOG_PROB, MARKOV
+from quivers.core.algebras import LOG_PROB, MARKOV, Semiring
+from quivers.core.objects import StringSet
 from quivers.core.relations import FixedStringQuery, RationalRelation, _weight_snapshot
 from quivers.core.relations.graph import StringFactorGraph
 from quivers.core.relations.projection import (
@@ -108,23 +109,43 @@ class _FactorTable:
         table = torch.stack(
             [query._plan.evaluate(weights, algebra) for query in self.queries]
         ).reshape(self.shape)
-        if not table.is_floating_point():
-            raise TypeError(
-                "finite string messages require floating-point factor weights"
-            )
-        if not bool(algebra.contains(table).all()):
-            raise OverflowError(
-                "a string factor table is outside the evaluation precision"
-            )
-        if algebra is MARKOV:
-            positive = table > 0
-            safe = torch.where(positive, table, torch.ones_like(table))
-            table = torch.where(positive, safe.log(), -torch.inf)
-        if not bool(LOG_PROB.contains(table).all()):
-            raise OverflowError(
-                "a string factor table is outside the evaluation precision"
-            )
-        return table
+        return log_factor_table(table, algebra)
+
+
+def log_factor_table(table: torch.Tensor, algebra: Semiring) -> torch.Tensor:
+    """Check a factor table's weights and read them in log space.
+
+    Parameters
+    ----------
+    table : torch.Tensor
+        The factor's weights over the product of its variables' supports.
+    algebra : Semiring
+        The algebra of the weights: Markov or LogProb.
+
+    Returns
+    -------
+    torch.Tensor
+        The log weights, with negative infinity where a Markov weight is
+        zero.
+
+    Raises
+    ------
+    TypeError
+        If the weights are not floating point.
+    OverflowError
+        If a weight is outside the evaluation precision.
+    """
+    if not table.is_floating_point():
+        raise TypeError("finite string messages require floating-point factor weights")
+    if not bool(algebra.contains(table).all()):
+        raise OverflowError("a string factor table is outside the evaluation precision")
+    if algebra is MARKOV:
+        positive = table > 0
+        safe = torch.where(positive, table, torch.ones_like(table))
+        table = torch.where(positive, safe.log(), -torch.inf)
+    if not bool(LOG_PROB.contains(table).all()):
+        raise OverflowError("a string factor table is outside the evaluation precision")
+    return table
 
 
 class _EmptyStringSupport(ValueError):
@@ -242,7 +263,236 @@ def _damp_on_support(
     )
 
 
-class FiniteStringBeliefPlan:
+class FiniteStringBeliefSchedule:
+    """The pruned message schedule on explicit finite supports.
+
+    The schedule knows each factor's scope, in tape order, and each
+    variable's ordered candidates; it runs over factor tables of log
+    weights computed by its caller, one per factor, whose axes follow the
+    scope and the candidates.
+
+    Parameters
+    ----------
+    scopes : tuple of tuple of str
+        Each factor's variables, in its tape order.
+    supports : Mapping of str to tuple of words
+        Each variable's ordered candidate words.
+    tapes : Mapping of str to StringSet
+        Each variable's alphabet.
+
+    Raises
+    ------
+    ValueError
+        If a scope names a variable without a support, or a support is
+        empty or repeats a word.
+    """
+
+    def __init__(
+        self,
+        scopes: tuple[tuple[str, ...], ...],
+        supports: Mapping[str, tuple[_Word, ...]],
+        tapes: Mapping[str, StringSet],
+    ) -> None:
+        for name, words in supports.items():
+            if not words or len(words) != len(set(words)):
+                raise ValueError(f"finite support for {name!r} requires distinct words")
+        occurrences: dict[str, list[_Occurrence]] = {name: [] for name in supports}
+        for index, scope in enumerate(scopes):
+            for axis, name in enumerate(scope):
+                if name not in occurrences:
+                    raise ValueError(
+                        f"factor {index} names {name!r}, which has no support"
+                    )
+                occurrences[name].append((index, axis))
+        self._scopes = scopes
+        self._shapes = tuple(
+            tuple(len(supports[name]) for name in scope) for scope in scopes
+        )
+        self._supports = MappingProxyType(dict(supports))
+        self._tapes = dict(tapes)
+        self._occurrences = occurrences
+
+    @property
+    def supports(self) -> Mapping[str, tuple[_Word, ...]]:
+        """The word order along each variable's finite axis."""
+        return self._supports
+
+    def _uniform(self, like: torch.Tensor) -> _Messages:
+        return tuple(
+            tuple(like.new_full((size,), -log(size)) for size in shape)
+            for shape in self._shapes
+        )
+
+    def _variables(
+        self, messages: _Messages, like: torch.Tensor
+    ) -> tuple[dict[str, torch.Tensor], dict[_Occurrence, torch.Tensor]]:
+        beliefs = {}
+        cavities = {}
+        for name, incidence in self._occurrences.items():
+            unit = like.new_zeros(len(self._supports[name]))
+            prefixes = [unit]
+            for f, axis in incidence:
+                prefixes.append(prefixes[-1] + messages[f][axis])
+            beliefs[name] = _normalized(prefixes[-1])
+            suffix = unit
+            for i, (f, axis) in reversed(tuple(enumerate(incidence))):
+                cavities[f, axis] = _normalized(prefixes[i] + suffix)
+                suffix = suffix + messages[f][axis]
+        return beliefs, cavities
+
+    def _run_pruned(
+        self,
+        tables: tuple[torch.Tensor, ...],
+        messages: _Messages,
+        *,
+        beam: int,
+        max_sweeps: int,
+        tolerance: float | None,
+        damping: float,
+    ) -> PrunedStringBeliefResult:
+        like = tables[0]
+        sweeps = 0
+        truncated = False
+        records: tuple[tuple[StringCandidateMessage, ...], ...] = ()
+        while True:
+            try:
+                beliefs, cavities = self._variables(messages, like)
+                proposals, current = self._pruned_proposals(tables, cavities, beam)
+            except _EmptyStringSupport as error:
+                return PrunedStringBeliefResult(
+                    None,
+                    "empty_support",
+                    sweeps,
+                    None,
+                    messages,
+                    records,
+                    truncated,
+                    diagnostic=str(error),
+                )
+            records = current
+            truncated = truncated or any(
+                record.status == "truncated" for group in records for record in group
+            )
+            residual = _message_residual(messages, proposals)
+            converged = tolerance is not None and residual <= tolerance
+            if sweeps and (converged or sweeps == max_sweeps):
+                return PrunedStringBeliefResult(
+                    MappingProxyType(beliefs),
+                    "converged" if converged else "limit",
+                    sweeps,
+                    residual,
+                    messages,
+                    records,
+                    truncated,
+                )
+            messages = tuple(
+                tuple(
+                    _damp_on_support(old, new, damping)
+                    for old, new in zip(old_group, new_group, strict=True)
+                )
+                for old_group, new_group in zip(messages, proposals, strict=True)
+            )
+            sweeps += 1
+
+    def _pruned_proposals(
+        self,
+        tables: tuple[torch.Tensor, ...],
+        cavities: dict[_Occurrence, torch.Tensor],
+        beam: int,
+    ) -> tuple[_Messages, tuple[tuple[StringCandidateMessage, ...], ...]]:
+        proposals = []
+        records = []
+        for factor_id, (values, scope) in enumerate(
+            zip(tables, self._scopes, strict=True)
+        ):
+            incoming = tuple(cavities[factor_id, axis] for axis in range(values.ndim))
+            projected = []
+            local = []
+            for name, raw in zip(scope, _outgoing(values, incoming), strict=True):
+                if bool(torch.isneginf(raw).all()):
+                    raise _EmptyStringSupport(
+                        f"factor {factor_id} has no positive proposal for {name!r}"
+                    )
+                selected, record = _restrict_candidates(
+                    self._tapes[name],
+                    self._supports[name],
+                    raw,
+                    raw.new_full((), -torch.inf),
+                    beam,
+                )
+                rows = torch.tensor(selected, dtype=torch.long, device=raw.device)
+                projected.append(
+                    raw.new_full(raw.shape, -torch.inf).index_copy(
+                        0, rows, record.normalized_log_weights()
+                    )
+                )
+                local.append(record)
+            proposals.append(tuple(projected))
+            records.append(tuple(local))
+        return tuple(proposals), tuple(records)
+
+    def run_pruned_tables(
+        self,
+        tables: tuple[torch.Tensor, ...],
+        *,
+        beam: int,
+        max_sweeps: int,
+        tolerance: float | None = 1e-9,
+        damping: float = 0.0,
+    ) -> PrunedStringBeliefResult:
+        """Run bounded top-weight messages over given factor tables.
+
+        Parameters
+        ----------
+        tables : tuple of torch.Tensor
+            Each factor's log weights over its scope's candidates, as
+            `log_factor_table` reads them.
+        beam : int
+            Positive limit on the words each message keeps.
+        max_sweeps : int
+            Positive number of permitted synchronous updates.
+        tolerance : float or None
+            Threshold for the pruned residual, or None for fixed sweeps.
+        damping : float
+            Old-message mixing fraction after restriction to the new support.
+
+        Returns
+        -------
+        PrunedStringBeliefResult
+            The approximate beliefs and measured diagnostics.
+
+        Raises
+        ------
+        ValueError
+            If the settings are invalid, a table's shape differs from its
+            scope's supports, or the tables disagree on dtype or device.
+        """
+        _validate_pruned_settings(beam, max_sweeps, tolerance, damping)
+        if len(tables) != len(self._shapes) or any(
+            tuple(table.shape) != shape
+            for table, shape in zip(tables, self._shapes, strict=True)
+        ):
+            raise ValueError(
+                "string factor tables require their scopes' support shapes"
+            )
+        like = tables[0]
+        if any(
+            table.dtype != like.dtype or table.device != like.device for table in tables
+        ):
+            raise ValueError(
+                "string factor tables require a common weight dtype and device"
+            )
+        return self._run_pruned(
+            tables,
+            self._uniform(like),
+            beam=beam,
+            max_sweeps=max_sweeps,
+            tolerance=tolerance,
+            damping=damping,
+        )
+
+
+class FiniteStringBeliefPlan(FiniteStringBeliefSchedule):
     """Compile factor scores on explicit supports for loopy sum-product.
 
     This is a finite model supplied by the caller. The gate on entries
@@ -293,23 +543,16 @@ class FiniteStringBeliefPlan:
                     )
                 words = (variable.observed,)
             actual[name] = words
-        self._supports = MappingProxyType(actual)
-        self._tapes = {
-            name: variable.tape for name, variable in graph._variables.items()
-        }
-        shapes = tuple(
-            tuple(len(actual[name]) for name in factor.variables)
-            for factor in graph._factors
+        super().__init__(
+            tuple(factor.variables for factor in graph._factors),
+            actual,
+            {name: variable.tape for name, variable in graph._variables.items()},
         )
+        shapes = self._shapes
         if sum(prod(shape) for shape in shapes) > max_entries:
             raise RelationLimitError("finite string belief plan exceeds max_entries")
-        occurrences: dict[str, list[_Occurrence]] = {name: [] for name in actual}
         factors = []
-        for index, (factor, shape) in enumerate(
-            zip(graph._factors, shapes, strict=True)
-        ):
-            for axis, name in enumerate(factor.variables):
-                occurrences[name].append((index, axis))
+        for factor, shape in zip(graph._factors, shapes, strict=True):
             queries = []
             for words in product(*(actual[name] for name in factor.variables)):
                 plan = factor.relation.query(
@@ -325,30 +568,7 @@ class FiniteStringBeliefPlan:
                 _FactorTable(factor.variables, factor.relation, shape, tuple(queries))
             )
         self._tables = tuple(factors)
-        self._occurrences = occurrences
         self._ep_families: tuple[int, dict[str, NgramFamily]] | None = None
-
-    @property
-    def supports(self) -> Mapping[str, tuple[_Word, ...]]:
-        """The word order along each variable's finite axis."""
-        return self._supports
-
-    def _variables(
-        self, messages: _Messages, like: torch.Tensor
-    ) -> tuple[dict[str, torch.Tensor], dict[_Occurrence, torch.Tensor]]:
-        beliefs = {}
-        cavities = {}
-        for name, incidence in self._occurrences.items():
-            unit = like.new_zeros(len(self._supports[name]))
-            prefixes = [unit]
-            for f, axis in incidence:
-                prefixes.append(prefixes[-1] + messages[f][axis])
-            beliefs[name] = _normalized(prefixes[-1])
-            suffix = unit
-            for i, (f, axis) in reversed(tuple(enumerate(incidence))):
-                cavities[f, axis] = _normalized(prefixes[i] + suffix)
-                suffix = suffix + messages[f][axis]
-        return beliefs, cavities
 
     def _start(
         self, weights: tuple[torch.Tensor, ...] | None = None
@@ -368,11 +588,7 @@ class FiniteStringBeliefPlan:
             raise ValueError(
                 "string factor tables require a common weight dtype and device"
             )
-        messages: _Messages = tuple(
-            tuple(like.new_full((size,), -log(size)) for size in factor.shape)
-            for factor in self._tables
-        )
-        return tables, messages
+        return tables, self._uniform(like)
 
     def run(
         self, *, max_sweeps: int, tolerance: float | None = 1e-9, damping: float = 0.0
@@ -458,99 +674,6 @@ class FiniteStringBeliefPlan:
             tolerance=tolerance,
             damping=damping,
         )
-
-    def _run_pruned(
-        self,
-        tables: tuple[torch.Tensor, ...],
-        messages: _Messages,
-        *,
-        beam: int,
-        max_sweeps: int,
-        tolerance: float | None,
-        damping: float,
-    ) -> PrunedStringBeliefResult:
-        like = tables[0]
-        sweeps = 0
-        truncated = False
-        records: tuple[tuple[StringCandidateMessage, ...], ...] = ()
-        while True:
-            try:
-                beliefs, cavities = self._variables(messages, like)
-                proposals, current = self._pruned_proposals(tables, cavities, beam)
-            except _EmptyStringSupport as error:
-                return PrunedStringBeliefResult(
-                    None,
-                    "empty_support",
-                    sweeps,
-                    None,
-                    messages,
-                    records,
-                    truncated,
-                    diagnostic=str(error),
-                )
-            records = current
-            truncated = truncated or any(
-                record.status == "truncated" for group in records for record in group
-            )
-            residual = _message_residual(messages, proposals)
-            converged = tolerance is not None and residual <= tolerance
-            if sweeps and (converged or sweeps == max_sweeps):
-                return PrunedStringBeliefResult(
-                    MappingProxyType(beliefs),
-                    "converged" if converged else "limit",
-                    sweeps,
-                    residual,
-                    messages,
-                    records,
-                    truncated,
-                )
-            messages = tuple(
-                tuple(
-                    _damp_on_support(old, new, damping)
-                    for old, new in zip(old_group, new_group, strict=True)
-                )
-                for old_group, new_group in zip(messages, proposals, strict=True)
-            )
-            sweeps += 1
-
-    def _pruned_proposals(
-        self,
-        tables: tuple[torch.Tensor, ...],
-        cavities: dict[_Occurrence, torch.Tensor],
-        beam: int,
-    ) -> tuple[_Messages, tuple[tuple[StringCandidateMessage, ...], ...]]:
-        proposals = []
-        records = []
-        for factor_id, (values, factor) in enumerate(
-            zip(tables, self._tables, strict=True)
-        ):
-            incoming = tuple(cavities[factor_id, axis] for axis in range(values.ndim))
-            projected = []
-            local = []
-            for name, raw in zip(
-                factor.variables, _outgoing(values, incoming), strict=True
-            ):
-                if bool(torch.isneginf(raw).all()):
-                    raise _EmptyStringSupport(
-                        f"factor {factor_id} has no positive proposal for {name!r}"
-                    )
-                selected, record = _restrict_candidates(
-                    self._tapes[name],
-                    self._supports[name],
-                    raw,
-                    raw.new_full((), -torch.inf),
-                    beam,
-                )
-                rows = torch.tensor(selected, dtype=torch.long, device=raw.device)
-                projected.append(
-                    raw.new_full(raw.shape, -torch.inf).index_copy(
-                        0, rows, record.normalized_log_weights()
-                    )
-                )
-                local.append(record)
-            proposals.append(tuple(projected))
-            records.append(tuple(local))
-        return tuple(proposals), tuple(records)
 
     def expectation_propagation(
         self,
@@ -716,8 +839,10 @@ class FiniteStringBeliefPlan:
 
 __all__ = [
     "FiniteStringBeliefPlan",
+    "FiniteStringBeliefSchedule",
     "StringBeliefResult",
     "PrunedStringBeliefResult",
     "StringEPResult",
     "StringSiteProjection",
+    "log_factor_table",
 ]

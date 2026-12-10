@@ -104,6 +104,10 @@ from quivers.dsl._deduction_interpretations import (
 )
 from quivers.dsl._scoped_interpretations import declare_scoped_types
 from quivers.dsl._relation_scores import declare_relation_scores, lower_relation_scores
+from quivers.dsl._string_graph_members import (
+    declare_string_graph_queries,
+    declare_string_graph_words,
+)
 from quivers.dsl._text_relation_scores import (
     declare_text_relation_queries,
     declare_text_relation_words,
@@ -2048,6 +2052,9 @@ class _Elaborator(
         # generated constructors refused where they are applied, with the
         # declared property that refuses them
         self.refused_constructors: dict[ConstructorId, str] = {}
+        # generated computations refused where they are called, with the
+        # reason the declaration gives none
+        self.refused_computations: dict[str, str] = {}
         # Each family's lowered constructors with their written names, and
         # the families whose constructors are being lowered.
         self._family_constructors: dict[
@@ -2187,6 +2194,7 @@ class _Elaborator(
         scoped_interpretations = declare_scoped_types(self)
         self._declare_records()
         declare_text_relation_words(self)
+        declare_string_graph_words(self)
         self._declare_computation_signatures()
         interpretations = declare_interpretations(self, scoped_interpretations)
         relation_routes = declare_relation_scores(self)
@@ -2199,6 +2207,7 @@ class _Elaborator(
         structural = self._declare_structural_computations()
         relation_scores = lower_relation_scores(self, relation_routes)
         text_relation_queries = declare_text_relation_queries(self)
+        string_graph_queries = declare_string_graph_queries(self)
         programs = self._declare_programs()
         computations = self._declare_computations()
         bodies = (
@@ -2208,6 +2217,7 @@ class _Elaborator(
             *structural,
             *relation_scores,
             *text_relation_queries,
+            *string_graph_queries,
             *interpretations,
             *programs,
             *computations,
@@ -8485,7 +8495,9 @@ class _Elaborator(
         if signature is None:
             self._fail(
                 authored,
-                f"unknown computation {authored.callee!r}",
+                self.refused_computations.get(
+                    authored.callee, f"unknown computation {authored.callee!r}"
+                ),
                 code="qiec-route",
             )
         if len(authored.arguments) != len(signature.parameters):
@@ -8609,7 +8621,13 @@ class _Elaborator(
             )
         call, saved, first = parts
         if call.callee not in self.computation_signatures:
-            self._fail(call, f"unknown computation {call.callee!r}", code="qiec-route")
+            self._fail(
+                call,
+                self.refused_computations.get(
+                    call.callee, f"unknown computation {call.callee!r}"
+                ),
+                code="qiec-route",
+            )
         if not isinstance(saved, _ATOMIC_LET_EXPRESSIONS):
             self._fail(
                 saved,

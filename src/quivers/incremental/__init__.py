@@ -26,6 +26,7 @@ from quivers.incremental.fits import (
     FitKey,
     FitKind,
     KeyedDigest,
+    entry_source_digest,
     program_source_digest,
     value_digest,
 )
@@ -35,6 +36,8 @@ from quivers.incremental.identity import (
     SourceHash,
     StatementHash,
     check_source,
+    entry_statements,
+    entry_statements_digest,
     head_grammar,
     identify,
     source_hash,
@@ -128,6 +131,8 @@ __all__ = [
     "check_migration_invariance",
     "check_source",
     "corpus_files",
+    "entry_statements",
+    "entry_statements_digest",
     "default_cache_directory",
     "default_hops",
     "engine_identity",
@@ -139,6 +144,7 @@ __all__ = [
     "specialization_key",
     "statement_hashes",
     "statements_digest",
+    "entry_source_digest",
     "program_source_digest",
     "value_digest",
 ]

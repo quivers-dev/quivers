@@ -2490,11 +2490,22 @@ class QiecRelationScoreDecl(Statement):
 
 
 class QiecStringGraphVariable(dx.Model):
-    """One nominal string variable with an optional observed word."""
+    """One nominal string variable with an optional observed word.
+
+    Parameters
+    ----------
+    name
+        The variable.
+    alphabet
+        The object its words are over.
+    observed
+        The word the declaration fixes, each symbol an index into the
+        alphabet or a symbol name, or None for a variable without one.
+    """
 
     name: str
     alphabet: str
-    observed: tuple[int, ...] | None = None
+    observed: tuple[int | str, ...] | None = None
 
 
 class QiecStringGraphFactor(dx.Model):

@@ -84,6 +84,7 @@ from quivers.qiec.substitution import (
     substitute_predicate,
     substitute_row,
     substitute_type,
+    substitute_value,
 )
 from quivers.qiec.terms import (
     Apply,
@@ -97,6 +98,7 @@ from quivers.qiec.terms import (
     Local,
     Projection,
     RecordConcat,
+    RecordDefaults,
     RecordFieldValue,
     RecordRestriction,
     RecordValue,
@@ -843,9 +845,14 @@ class _RowElaboration:
         The first ``record`` declaration of each name, in source order.
     _record_sources : dict[str, QiecRecordDecl]
         The declaration each lowered or lowering record name came from.
+    _record_defaults : dict[str, RecordValue]
+        The record of field defaults of each lowered record declaration
+        that gives any, over the declaration's binders, and of each
+        generated record that gives any.
     """
 
     record_types: dict[str, tuple[Telescope, RecordType]]
+    _record_defaults: dict[str, RecordValue]
     _record_declarations: dict[str, QiecRecordDecl]
     _record_sources: dict[str, QiecRecordDecl]
     _case_macros: dict[str, LetExprCaseValue]
@@ -864,6 +871,7 @@ class _RowElaboration:
             if isinstance(item, QiecRecordDecl):
                 self._record_declarations.setdefault(item.name, item)
         self._record_sources = {}
+        self._record_defaults = {}
         self._case_macros = {}
         self._arrow_row_path = ("rows",)
         self._anf_serial = 0
@@ -1147,14 +1155,162 @@ class _RowElaboration:
                 code="qiec-row",
             )
         self._record_sources[declaration.name] = declaration
+        authored = declaration.type
+        defaulted = tuple(
+            field for field in authored.fields if field.default is not None
+        )
         saved_path = self._arrow_row_path
         try:
             telescope = self._lower_telescope(declaration.binders)
             self._arrow_row_path = ("records", declaration.name)
-            record = self._lower_type(declaration.type, telescope)
+            record = cast(
+                RecordType,
+                self._lower_type(
+                    authored.with_(
+                        fields=tuple(
+                            field.with_(default=None) for field in authored.fields
+                        )
+                    ),
+                    telescope,
+                ),
+            )
         finally:
             self._arrow_row_path = saved_path
-        self.record_types[declaration.name] = (telescope, cast(RecordType, record))
+        self.record_types[declaration.name] = (telescope, record)
+        if defaulted:
+            self._record_defaults[declaration.name] = self._lowered_defaults(
+                declaration, defaulted, telescope, record
+            )
+
+    def _lowered_defaults(
+        self: _Elaborator,
+        declaration: QiecRecordDecl,
+        defaulted: tuple[QiecRowField, ...],
+        telescope: Telescope,
+        record: RecordType,
+    ) -> RecordValue:
+        """Lower the defaults a ``record`` declaration gives its fields.
+
+        Parameters
+        ----------
+        declaration : QiecRecordDecl
+            The declaration.
+        defaulted : tuple[QiecRowField, ...]
+            Its fields that give a default.
+        telescope : Telescope
+            The declaration's binders, which a default may mention.
+        record : RecordType
+            The type the declaration names.
+
+        Returns
+        -------
+        RecordValue
+            The record of the defaults, at the defaulted fields' types.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a default reads a local or does not have its field's type.
+        """
+        fields: list[RecordFieldValue] = []
+        types: list[RowField] = []
+        for field in defaulted:
+            assert field.default is not None
+            type_ = record.row.lookup(field.label)
+            assert type_ is not None
+            value = self._lower_value(
+                field.default,
+                telescope,
+                CheckContext(),
+                None,
+                ("records", declaration.name, "defaults", field.label),
+                type_,
+            )
+            try:
+                actual = infer_value(value, self.registry, CheckContext())
+            except KernelError as error:
+                self._fail(
+                    field,
+                    f"the default of field {field.label!r} of record type "
+                    f"{declaration.name!r} is not a closed value: {error}",
+                    code="qiec-row",
+                )
+            if actual != type_:
+                self._fail(
+                    field,
+                    f"the default of field {field.label!r} of record type "
+                    f"{declaration.name!r} has type {render_static(actual)}, "
+                    f"expected {render_static(type_)}",
+                    code="qiec-row",
+                )
+            fields.append(RecordFieldValue(label=field.label, value=value))
+            types.append(RowField(label=field.label, type=type_))
+        return RecordValue(
+            fields=tuple(fields),
+            result_type=RecordType(row=TypeRow(fields=tuple(types))),
+        )
+
+    def _defaults_at(
+        self: _Elaborator, expected: RecordType, authored: object
+    ) -> RecordValue | None:
+        """The field defaults a record value at a record type may rely on.
+
+        A ``record`` declaration's defaults apply wherever its type is
+        expected, at any instance of its binders, since a declaration names
+        a type rather than introducing one. A generated record, such as the
+        observations of a string graph, gives its defaults the same way.
+
+        Parameters
+        ----------
+        expected : RecordType
+            The type the position calls for.
+        authored : object
+            The source node to blame.
+
+        Returns
+        -------
+        RecordValue or None
+            The defaults, instantiated at ``expected``, or None when no
+            declaration that gives defaults names the type.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If declarations naming the type give different defaults.
+        """
+        for name, declaration in self._record_declarations.items():
+            # lowering a declaration records its defaults
+            if any(field.default is not None for field in declaration.type.fields):
+                self._record_named(name)
+        found: list[tuple[RecordValue, str]] = []
+        for name in self._record_defaults:
+            declared = self.record_types.get(name)
+            if declared is None:
+                continue
+            telescope, record = declared
+            solved: dict[str, StaticArgument] = {}
+            if not match_static(
+                record, expected, frozenset(binder.name for binder in telescope), solved
+            ):
+                continue
+            if any(binder.name not in solved for binder in telescope):
+                continue
+            substitution = instantiate_telescope(
+                telescope, tuple(solved[binder.name] for binder in telescope)
+            )
+            defaults = substitute_value(self._record_defaults[name], substitution)
+            assert isinstance(defaults, RecordValue)
+            if all(defaults != other for other, _ in found):
+                found.append((defaults, name))
+        if len(found) > 1:
+            self._fail(
+                authored,
+                f"record types {', '.join(sorted(name for _, name in found))} name "
+                f"{render_static(expected)} with different field defaults; "
+                "annotate the value with every field",
+                code="qiec-row",
+            )
+        return found[0][0] if found else None
 
     def _lower_type_row(
         self: _Elaborator,
@@ -1190,6 +1346,15 @@ class _RowElaboration:
             If a label repeats, or the tail is not a row binder in scope.
         """
         static_bindings = self._with_instance(static_bindings)
+        for field in fields:
+            if field.default is not None:
+                self._fail(
+                    field,
+                    f"field {field.label!r} gives a default outside a record "
+                    "declaration; a default belongs to a field of `record NAME "
+                    "{...}`",
+                    code="qiec-row",
+                )
         lowered = [
             RowField(
                 label=field.label,
@@ -2568,8 +2733,18 @@ class _RowElaboration:
                 declared, binders, solved
             ):
                 continue
+            # a parameter of a closed record type that mentions no binder is
+            # known before the binders are solved, so a record value written
+            # there is completed with the defaults of its type
+            ground = (
+                declared
+                if isinstance(declared, RecordType)
+                and declared.row.closed
+                and _solved_type(declared, binders, {})
+                else None
+            )
             value = self._lower_value(
-                argument, scope, context, static_bindings, (*path, position)
+                argument, scope, context, static_bindings, (*path, position), ground
             )
             actual = self._value_type(value, context, argument)
             if not match_static(declared, actual, binders, solved):
@@ -2698,7 +2873,61 @@ class _RowElaboration:
                 and entails_containment(actual.row, expected.row, context.rows)
             ):
                 return VariantEmbed(variant=lowered, result_type=expected)
+        if isinstance(expected, RecordType) and expected.row.closed:
+            return self._completed_record(lowered, expected, context, authored)
         return lowered
+
+    def _completed_record(
+        self: _Elaborator,
+        lowered: Value,
+        expected: RecordType,
+        context: CheckContext,
+        authored: object,
+    ) -> Value:
+        """Complete a record that omits fields its expected type defaults.
+
+        Parameters
+        ----------
+        lowered : Value
+            The lowered value.
+        expected : RecordType
+            The closed record type the position calls for.
+        context : CheckContext
+            Value bindings in scope.
+        authored : object
+            The source node to blame.
+
+        Returns
+        -------
+        Value
+            The value itself, unless it is a closed record whose fields are
+            some of the expected type's, at their types, and every field it
+            omits has a default; then the record completed with the
+            defaults.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If declarations naming the type give different defaults.
+        """
+        actual = infer_value(lowered, self.registry, context)
+        if (
+            not isinstance(actual, RecordType)
+            or actual == expected
+            or not actual.row.closed
+            or any(
+                expected.row.lookup(field.label) != field.type
+                for field in actual.row.fields
+            )
+        ):
+            return lowered
+        defaults = self._defaults_at(expected, authored)
+        if defaults is None:
+            return lowered
+        omitted = set(expected.row.labels) - set(actual.row.labels)
+        if not omitted <= {field.label for field in defaults.fields}:
+            return lowered
+        return RecordDefaults(record=lowered, defaults=defaults, result_type=expected)
 
     def _lower_row_value(
         self: _Elaborator,

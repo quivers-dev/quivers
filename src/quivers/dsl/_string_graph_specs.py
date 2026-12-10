@@ -24,6 +24,55 @@ from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.string_graphs import StringFactorGraphSpec
 
 
+def _fixed_word(
+    variable: str,
+    word: tuple[int | str, ...] | None,
+    symbols: tuple[str, ...] | None,
+) -> tuple[int, ...] | None:
+    """Read a variable's fixed word as symbol indices.
+
+    Parameters
+    ----------
+    variable : str
+        The variable.
+    word : tuple or None
+        Its fixed word, each symbol an index or a name, or None.
+    symbols : tuple of str or None
+        The names of its alphabet's symbols, or None for an alphabet that
+        names none.
+
+    Returns
+    -------
+    tuple of int or None
+        The word's symbol indices, or None.
+
+    Raises
+    ------
+    ValueError
+        If a name is not a symbol of the alphabet, or the alphabet names
+        no symbols.
+    """
+    if word is None:
+        return None
+    indices = []
+    for symbol in word:
+        if isinstance(symbol, int):
+            indices.append(symbol)
+            continue
+        if symbols is None:
+            raise ValueError(
+                f"variable {variable!r} names the symbol {symbol!r}, but its "
+                "alphabet names no symbols; write the symbol's index"
+            )
+        if symbol not in symbols:
+            raise ValueError(
+                f"variable {variable!r} names {symbol!r}, which is not a symbol "
+                f"of its alphabet ({', '.join(symbols)})"
+            )
+        indices.append(symbols.index(symbol))
+    return tuple(indices)
+
+
 def authored_string_graph_specs(
     syntax: Module,
     relations: Mapping[str, AuthoredRelationSpec],
@@ -54,13 +103,13 @@ def authored_string_graph_specs(
                 )
             variables = []
             for variable in declaration.variables:
-                alphabet, _ = _alphabet(variable.alphabet, objects)
+                alphabet, symbols = _alphabet(variable.alphabet, objects)
                 variables.append(
                     (
                         variable.name,
                         alphabet.name,
                         alphabet.cardinality,
-                        variable.observed,
+                        _fixed_word(variable.name, variable.observed, symbols),
                     )
                 )
             used: dict[str, RationalRelationSpec | RelationCascadeSpec] = {}

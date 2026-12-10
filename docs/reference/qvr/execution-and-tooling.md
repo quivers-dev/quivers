@@ -146,7 +146,15 @@ Inside a project (a directory with `qvr.toml`, `.qvr`, or `.git`, or with `$QVR_
 `qvr run FILE` keeps the checked module in the project cache. A later run of the same file reads it
 instead of checking the module graph again, as long as the file, every module it imports, every
 table a relation reads, and the package's manifest and lockfile are unchanged and the same version
-of Quivers runs it; any change checks again.
+of Quivers runs it; any change checks again. A fit keeps its checked modules the same way.
+
+A kept module is stored as a Python pickle, which runs code when it is read, so each entry is
+signed with a key kept in the user's own configuration directory (`$XDG_CONFIG_HOME/quivers/cache-key`,
+by default `~/.config/quivers/cache-key`, made on first use and readable by its owner alone). An
+entry is read only when its signature is that key's: an unsigned entry, or one signed with another
+key, such as a cache shipped inside someone else's project, is never loaded; it is removed and the
+module checked again. A key file that cannot be read or does not hold a key stops the run with
+`qiec-run-cache`, naming the file.
 
 ### Program data and sites
 

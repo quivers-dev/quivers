@@ -1759,7 +1759,12 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         for variable in stmt.variables:
             observed = ""
             if variable.observed is not None:
-                word = ", ".join(map(str, variable.observed))
+                # a name is written quoted, which reads as the same symbol
+                # whether or not the name is an identifier
+                word = ", ".join(
+                    str(symbol) if isinstance(symbol, int) else _quote(symbol)
+                    for symbol in variable.observed
+                )
                 observed = f" [observed=({word})]"
             lines.append(
                 f"{pad}variable {variable.name} : {variable.alphabet}{observed}"
@@ -1930,12 +1935,15 @@ def _emit_row_entries(fields: tuple[QiecRowField, ...], tail: str | None) -> str
     Returns
     -------
     str
-        ``l : T, m | r``.
+        ``l : T, m | r``, with `` = EXPR`` after an entry that has a default.
     """
     entries = ", ".join(
-        field.label
-        if field.type is None
-        else f"{field.label} : {_emit_qiec_type(field.type)}"
+        (
+            field.label
+            if field.type is None
+            else f"{field.label} : {_emit_qiec_type(field.type)}"
+        )
+        + ("" if field.default is None else f" = {_emit_let_expr(field.default)}")
         for field in fields
     )
     if tail is None:

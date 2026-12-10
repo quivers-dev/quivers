@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from collections import OrderedDict
+from fractions import Fraction
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -302,6 +303,13 @@ class _Codec:
             return value
         if type(value) is float:
             return {"kind": "float", "value": value.hex()}
+        if type(value) is Fraction:
+            # an exact number keeps its exact value
+            return {
+                "kind": "fraction",
+                "numerator": str(value.numerator),
+                "denominator": str(value.denominator),
+            }
         if isinstance(value, torch.Tensor):
             key = str(len(self.tensors))
             self.tensors[key] = value.detach().clone()
@@ -487,6 +495,8 @@ class _Codec:
         kind = node.get("kind")
         if kind == "float":
             return float.fromhex(node["value"])
+        if kind == "fraction":
+            return Fraction(int(node["numerator"]), int(node["denominator"]))
         if kind == "tensor":
             return self.tensors[node["key"]].requires_grad_(node["requires_grad"])
         if kind == "qiec_closure":

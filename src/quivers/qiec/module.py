@@ -29,6 +29,8 @@ from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
     DeductionBooleanChart,
+    StringGraphBeliefQuery,
+    StringGraphQuery,
     TextRelationQuery,
     DeductionBooleanOutcomes,
     DeductionOutcomeGrouping,
@@ -915,6 +917,10 @@ def validate_module(module: QiecModule) -> KernelRegistry:
                 from quivers.qiec._text_relation_contract import validate_text_relation
 
                 validate_text_relation(handler, handler.foreign, registry)
+            elif isinstance(handler.foreign, StringGraphQuery | StringGraphBeliefQuery):
+                from quivers.qiec._string_graph_contract import validate_string_graph
+
+                validate_string_graph(handler, handler.foreign, registry)
             elif isinstance(handler.foreign, DeductionBooleanChart):
                 from quivers.qiec._boolean_chart import validate_boolean_chart
 

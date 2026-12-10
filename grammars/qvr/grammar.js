@@ -958,7 +958,13 @@ module.exports = grammar({
       $._newline,
     ),
 
-    string_graph_observation: $ => parenthesizedList($, field('symbols', $.integer)),
+    /* A fixed word's symbols, each an index into the variable's alphabet
+     * or, for an enumerated alphabet, a symbol name: ``(0, 1)``, ``(a, b)``,
+     * or ``("ʃ", a)``. */
+    string_graph_observation: $ => parenthesizedList(
+      $,
+      field('symbols', choice($.integer, $.identifier, $.string)),
+    ),
 
     string_graph_factor: $ => seq(
       'factor', field('relation', $.identifier),
@@ -1086,7 +1092,9 @@ module.exports = grammar({
     ),
 
     /* Records and variants share one row syntax: entries ``label : T``,
-     * where a bare label carries ``Unit``, and an optional tail ``| r``. */
+     * where a bare label carries ``Unit``, and an optional tail ``| r``. A
+     * field of a ``record`` declaration may give a default, ``label : T =
+     * EXPR``, which a record value at that type may omit. */
     qiec_record_type: $ => seq('{', optional($._qiec_row), '}'),
     qiec_variant_type: $ => seq('<', optional($._qiec_row), '>'),
 
@@ -1102,6 +1110,7 @@ module.exports = grammar({
     qiec_row_field: $ => seq(
       field('label', $.identifier),
       optional(seq(':', field('type', $._qiec_type_expr))),
+      optional(seq('=', field('default', $._let_arith))),
     ),
 
     /* A non-arrow, non-product type factor. Declaration signatures use this

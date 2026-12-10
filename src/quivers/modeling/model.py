@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
+from fractions import Fraction
 from pathlib import Path
 from typing import Protocol, Literal, cast
 
@@ -298,6 +299,7 @@ type ExternalValue = (
     | bool
     | int
     | float
+    | Fraction
     | str
     | torch.Tensor
     | dx.Model
@@ -484,8 +486,8 @@ class Model:
             else None
         )
         if current is not None and key is not None:
-            kept = read_payload(current[0], MODEL_NAMESPACE, key)
-            if isinstance(kept, CheckedQvrQiec):
+            kept = read_payload(current[0], MODEL_NAMESPACE, key, CheckedQvrQiec)
+            if kept is not None:
                 return kept
         artifacts = _lower_qvr_with_companions(
             self.syntax,

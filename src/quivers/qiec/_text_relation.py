@@ -17,6 +17,7 @@ import struct
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from fractions import Fraction
 from functools import cached_property, lru_cache
 from hashlib import blake2b
 from math import inf, isfinite
@@ -85,6 +86,7 @@ from quivers.qiec.evaluator import (
     RuntimeRecord,
 )
 from quivers.qiec.foreign import TextRelationQuery
+from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.numbers import host_index
 from quivers.qiec.relation_cascades import RelationCascadeSpec
 from quivers.qiec.relation_composition import ComposedRelationSpec
@@ -163,7 +165,16 @@ def _solve_settings(record: object) -> Iterator[None]:
     closure = current_options().closure
     tolerance, iterations = closure.tolerance, closure.iterations
     if "tolerance" in fields:
-        tolerance = float(torch.as_tensor(fields["tolerance"]).detach())
+        given = fields["tolerance"]
+        # a setting, not arithmetic: an exact tolerance is read as the
+        # nearest float, which is what the solver compares against
+        if isinstance(given, RationalTensor):
+            exact = given.exact()
+            if not isinstance(exact, Fraction):
+                raise ValueError(f"limit 'tolerance' must be a scalar, got {exact}")
+            tolerance = float(exact)
+        else:
+            tolerance = float(torch.as_tensor(given).detach())
         if not (math.isfinite(tolerance) and tolerance > 0):
             raise ValueError(
                 f"limit 'tolerance' must be positive and finite, got {tolerance}"
@@ -435,6 +446,70 @@ def recipe_leaves(
         recipe=recipe,
         constants=tuple(float(value) for value in extra),
     )
+
+
+def decode_word(
+    value: object,
+    words: tuple[ConstructorId, ConstructorId, ConstructorId],
+    table: dict[str, int],
+    place: str,
+    owner: str,
+    alphabet: str,
+) -> tuple[int, ...] | None:
+    """Read one observation as symbol indices.
+
+    Parameters
+    ----------
+    value : object
+        The runtime observation.
+    words : tuple of ConstructorId
+        The text, split, and unobserved constructors of its family.
+    table : dict
+        Each symbol name's index.
+    place : str
+        What the observation is of, as a refusal names it.
+    owner : str
+        The tape or variable and its declaration, as a refusal names them.
+    alphabet : str
+        The alphabet's name.
+
+    Returns
+    -------
+    tuple of int or None
+        The symbols, or None for an unobserved word.
+
+    Raises
+    ------
+    TypeError
+        If the value is not an observation of this family.
+    ValueError
+        If the text holds a symbol outside the alphabet.
+    """
+    text_id, split_id, any_id = words
+    if not isinstance(value, RuntimeConstructor) or value.constructor not in words:
+        raise TypeError(f"received a value that is not an observation of {place}")
+    if value.constructor == any_id:
+        return None
+    (text,) = value.fields
+    assert isinstance(text, str)
+    if value.constructor == split_id:
+        pieces = text.split()
+        for piece in pieces:
+            if piece not in table:
+                raise ValueError(
+                    f"{owner} has a symbol outside {alphabet!r}: {piece!r}"
+                )
+        return tuple(table[piece] for piece in pieces)
+    assert value.constructor == text_id
+    # a parse, not the longest symbol first: over a uniquely decodable
+    # alphabet such as {a, ab, bb}, "abb" is "a bb"
+    symbols = decode(text, table)
+    if isinstance(symbols, int):
+        raise ValueError(
+            f"{owner} has a symbol outside {alphabet!r}: {text[symbols]!r} "
+            f"at position {symbols}"
+        )
+    return symbols
 
 
 def _read_record(value: object, labels: tuple[str, ...]) -> dict[str, object]:
@@ -886,7 +961,7 @@ def _seeded(seed: torch.Tensor) -> torch.Generator:
     torch.Generator
         A CPU generator.
     """
-    digest = blake2b(struct.pack("<d", float(seed)), digest_size=8).digest()
+    digest = blake2b(struct.pack("<d", float(seed.detach())), digest_size=8).digest()
     return torch.Generator().manual_seed(int.from_bytes(digest, "little") >> 1)
 
 
@@ -1118,39 +1193,14 @@ class _Query:
         ValueError
             If the text holds a symbol outside the tape's alphabet.
         """
-        text_id, split_id, any_id = self.adapter.words[tape]
-        if not isinstance(value, RuntimeConstructor) or value.constructor not in (
-            text_id,
-            split_id,
-            any_id,
-        ):
-            raise TypeError(
-                f"received a value that is not an observation of tape {tape}"
-            )
-        if value.constructor == any_id:
-            return None
-        (text,) = value.fields
-        assert isinstance(text, str)
-        table = self.symbols[tape]
-        alphabet = self.layout.tapes[tape].alphabet.name
-        if value.constructor == split_id:
-            pieces = text.split()
-            for piece in pieces:
-                if piece not in table:
-                    raise ValueError(
-                        f"tape {tape} of {self.name!r} has a symbol outside "
-                        f"{alphabet!r}: {piece!r}"
-                    )
-            return tuple(table[piece] for piece in pieces)
-        # a parse, not the longest symbol first: over a uniquely decodable
-        # alphabet such as {a, ab, bb}, "abb" is "a bb"
-        symbols = decode(text, table)
-        if isinstance(symbols, int):
-            raise ValueError(
-                f"tape {tape} of {self.name!r} has a symbol outside "
-                f"{alphabet!r}: {text[symbols]!r} at position {symbols}"
-            )
-        return symbols
+        return decode_word(
+            value,
+            self.adapter.words[tape],
+            self.symbols[tape],
+            f"tape {tape}",
+            f"tape {tape} of {self.name!r}",
+            self.layout.tapes[tape].alphabet.name,
+        )
 
     def fields(self, record: object) -> tuple[torch.Tensor, ...]:
         """Read and check the weights record.
@@ -2023,6 +2073,66 @@ class _Query:
             )
         weight, counts, symbols = self.walk_path(machine, walks, path, values)
         return self.path_record(weight, counts, symbols, result_type)
+
+    def ranked_paths(
+        self, argument: tuple[object, ...], count: int
+    ) -> tuple[tuple[tuple[tuple[int, ...], ...], torch.Tensor], ...]:
+        """The highest-weight paths under the observations, best first.
+
+        Parameters
+        ----------
+        argument : tuple
+            The observations, weights record, and limits, as the weight
+            query takes them.
+        count : int
+            The most paths to return.
+
+        Returns
+        -------
+        tuple of pairs
+            Each path's word on every tape, as symbol indices, with its log
+            weight, in decreasing weight; fewer than ``count`` when the
+            observations admit fewer paths.
+
+        Raises
+        ------
+        ValueError
+            If the paths under the observations pass through a cycle.
+        """
+        arity = len(self.adapter.words)
+        words = tuple(
+            self.decode(tape, value) for tape, value in enumerate(argument[:arity])
+        )
+        values = self.fields(argument[arity])
+        with _solve_settings(argument[arity + 1]):
+            states, work, closure = self.limits(argument[arity + 1])
+            machine = self.machine(states, work)
+            walks = machine.walks(words, closure)
+            if walks._cyclic:
+                raise ValueError(
+                    f"the paths of {self.name!r} under these observations pass "
+                    "through a cycle; ranking words over a cyclic machine needs "
+                    "n-best strings (Mohri and Riley 2002), which ArcWeight does "
+                    "not yet provide"
+                )
+            log_slots = machine.log_slots(values)
+            with _limits(self.name):
+                paths = walks.k_best(count, log_slots, LOG_PROB)
+        topology = machine.topology
+        return tuple(
+            (
+                tuple(
+                    tuple(
+                        label
+                        for arc in path.arc_ids
+                        if (label := topology.arcs[arc].labels[tape]) is not None
+                    )
+                    for tape in range(arity)
+                ),
+                path.weight,
+            )
+            for path in paths
+        )
 
     def recipe_kernel(self, options: EngineOptions) -> ObservedKernel | None:
         """ArcWeight's direct evaluation of fully observed words of the recipe.

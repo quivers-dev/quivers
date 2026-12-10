@@ -12,6 +12,7 @@ the execution of a module reaches when it installs a relation handler.
 from __future__ import annotations
 
 from quivers.core.algebras import LOG_PROB
+from quivers.core.relations.switches import ClosureOptions
 from quivers.qiec._relation_operations import _RelationInterface
 from quivers.qiec.builtins import COMPUTE, COMPUTE_APPLY
 from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
@@ -19,6 +20,7 @@ from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.contracts import ParameterId
 from quivers.qiec.effects import EMPTY_ROW, HandlerDef, ResumptionGrade
 from quivers.qiec.foreign import TextRelationQuery
+from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.kinds import NAT
 from quivers.qiec.relation_cascades import RelationCascadeSpec, RelationCascadeStep
 from quivers.qiec.relation_composition import ComposedRelationSpec
@@ -41,7 +43,7 @@ from quivers.qiec.types import (
     product_type,
 )
 
-LIMITS_TYPE = RecordType(
+LIMIT_BOUNDS_TYPE = RecordType(
     row=TypeRow(
         fields=(
             RowField(label="states", type=INT),
@@ -50,7 +52,30 @@ LIMITS_TYPE = RecordType(
         )
     )
 )
-"""The record of query limits that `std.strings.Limits` names."""
+"""The fields every limits record has: the bounds on machine size and work."""
+
+LIMIT_SOLVE_DEFAULTS: tuple[tuple[str, TypeExpr, float | int], ...] = (
+    ("iterations", INT, ClosureOptions().iterations),
+    ("tolerance", REAL, ClosureOptions().tolerance),
+)
+"""The fields a limits record may omit, each with its type and default.
+
+The defaults are the engine's own iterative-solve settings, so a record
+without them solves as the engine does by default."""
+
+LIMITS_TYPE = RecordType(
+    row=TypeRow(
+        fields=(
+            *LIMIT_BOUNDS_TYPE.row.fields,
+            *(
+                RowField(label=label, type=type_)
+                for label, type_, _ in LIMIT_SOLVE_DEFAULTS
+            ),
+        )
+    )
+)
+"""The record of query limits that `std.strings.Limits` names, as a query
+request receives it: the bounds and the iterative-solve settings."""
 
 
 def relation_layout(relation: object) -> _RelationInterface:
@@ -349,6 +374,62 @@ def first_order_type(type_: TypeExpr) -> TypeExpr:
     return type_
 
 
+def word_family(
+    words: tuple[ConstructorId, ConstructorId, ConstructorId], registry: KernelRegistry
+) -> TypeApplication:
+    """Return the nominal observation family of a tape or variable.
+
+    Parameters
+    ----------
+    words : tuple of ConstructorId
+        The text, split, and unobserved constructors.
+    registry : KernelRegistry
+        The module's resolved declarations.
+
+    Returns
+    -------
+    TypeApplication
+        The family's type.
+
+    Raises
+    ------
+    KernelError
+        If the constructors are not exactly a closed family of two text
+        readings and one unobserved word.
+    """
+    text, split, unobserved = words
+    constructors = [registry.constructors.get(item) for item in (text, split)]
+    absent = registry.constructors.get(unobserved)
+    family = (
+        None
+        if constructors[0] is None
+        else registry.families.get(constructors[0].family)
+    )
+    if (
+        family is None
+        or absent is None
+        or not family.closed
+        or set(family.constructors) != {text, split, unobserved}
+        or family.parameters
+        or family.indices
+        or any(
+            constructor is None
+            or constructor.family != family.id
+            or constructor.telescope
+            or constructor.result_indices
+            or tuple(field.type for field in constructor.fields) != (STRING,)
+            for constructor in constructors
+        )
+        or absent.family != family.id
+        or absent.fields
+        or absent.telescope
+    ):
+        raise KernelError(
+            "a word of a tape or variable requires a nominal observation family"
+        )
+    return TypeApplication(constructor=family.type_constructor)
+
+
 def validate_text_relation(
     definition: HandlerDef, adapter: TextRelationQuery, registry: KernelRegistry
 ) -> None:
@@ -369,39 +450,8 @@ def validate_text_relation(
         The declared handler does not preserve its nominal tape and Compute
         types.
     """
-    words: list[TypeExpr] = []
-    for text, split, unobserved in adapter.words:
-        constructors = [registry.constructors.get(item) for item in (text, split)]
-        absent = registry.constructors.get(unobserved)
-        family = (
-            None
-            if constructors[0] is None
-            else registry.families.get(constructors[0].family)
-        )
-        if (
-            family is None
-            or absent is None
-            or not family.closed
-            or set(family.constructors) != {text, split, unobserved}
-            or family.parameters
-            or family.indices
-            or any(
-                constructor is None
-                or constructor.family != family.id
-                or constructor.telescope
-                or constructor.result_indices
-                or tuple(field.type for field in constructor.fields) != (STRING,)
-                for constructor in constructors
-            )
-            or absent.family != family.id
-            or absent.fields
-            or absent.telescope
-        ):
-            raise KernelError(
-                "a text relation tape requires a nominal observation family"
-            )
-        words.append(TypeApplication(constructor=family.type_constructor))
-    inputs, result = query_types(adapter, tuple(words))
+    words = tuple(word_family(item, registry) for item in adapter.words)
+    inputs, result = query_types(adapter, words)
     if definition.effect != COMPUTE.with_(arguments=(product_type(*inputs), result)):
         # a first-order module encodes every record of the contract
         inputs = tuple(first_order_type(item) for item in inputs)
@@ -431,6 +481,8 @@ def validate_text_relation(
 
 __all__ = [
     "LIMITS_TYPE",
+    "LIMIT_BOUNDS_TYPE",
+    "LIMIT_SOLVE_DEFAULTS",
     "as_cascade",
     "carrier_type",
     "first_order_type",
@@ -440,4 +492,5 @@ __all__ = [
     "slot_constants",
     "validate_text_relation",
     "weight_fields",
+    "word_family",
 ]

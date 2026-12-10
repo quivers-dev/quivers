@@ -1005,6 +1005,32 @@ class RecordConcat(QiecModel):
     tag: Literal["record_concat"] = "record_concat"
 
 
+class RecordDefaults(QiecModel):
+    """A record completed with defaults for the fields it lacks.
+
+    Parameters
+    ----------
+    record
+        The record. Its row must contain every label of the result that
+        ``defaults`` does not give, and may have each label ``defaults``
+        gives, at the default's type.
+    defaults
+        A record of the fields that may be absent, each with the value it
+        takes when ``record`` lacks it.
+    result_type
+        The closed record type of the result: the fields ``record`` must
+        have, and those of ``defaults``, each read from ``record`` when it
+        has the label and from ``defaults`` otherwise.
+    tag
+        The serialization discriminator; always ``"record_defaults"``.
+    """
+
+    record: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    defaults: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["record_defaults"] = "record_defaults"
+
+
 class VariantInjection(QiecModel):
     """A variant value: one label with its payload.
 
@@ -1150,6 +1176,7 @@ type Value = (
     | FieldProjection
     | RecordRestriction
     | RecordConcat
+    | RecordDefaults
     | VariantInjection
     | VariantEmbed
     | Lambda
@@ -1843,6 +1870,7 @@ __all__ = [
     "PrimitiveApplication",
     "Projection",
     "RecordConcat",
+    "RecordDefaults",
     "RecordFieldValue",
     "RecordRestriction",
     "RecordValue",

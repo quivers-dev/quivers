@@ -77,6 +77,7 @@ from quivers.qiec.terms import (
     IndexFold,
     Traverse,
     RecordConcat,
+    RecordDefaults,
     RecordRestriction,
     RecordValue,
     RecursiveBinding,
@@ -3494,6 +3495,18 @@ class Evaluator:
             labels = _row_labels(value.result_type)
             return RuntimeRecord(
                 labels=labels, values=tuple(record.field(label) for label in labels)
+            )
+        if isinstance(value, RecordDefaults):
+            record = self._record(value.record, environment)
+            defaults = self._record(value.defaults, environment)
+            present = set(record.labels)
+            labels = _row_labels(value.result_type)
+            return RuntimeRecord(
+                labels=labels,
+                values=tuple(
+                    record.field(label) if label in present else defaults.field(label)
+                    for label in labels
+                ),
             )
         if isinstance(value, RecordConcat):
             left = self._record(value.left, environment)

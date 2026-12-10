@@ -62,6 +62,7 @@ from quivers.dsl.modules import (
     load_file_graph,
     module_display,
 )
+from quivers.dsl.modules.sites import site_ties
 from quivers.dsl.parser import parse
 from quivers.experiments._lockfile import (
     RelationTable,
@@ -82,7 +83,7 @@ from quivers.experiments.methods import (
     experiment_method,
     experiment_methods,
 )
-from quivers.incremental.fits import program_source_digest
+from quivers.incremental.fits import entry_source_digest, program_source_digest
 from quivers.modeling.model import Model
 from quivers.modeling.source import ProgramSource
 from quivers.packages.workspace import load_package_file
@@ -1040,7 +1041,7 @@ def _checked_module(
         write_checked(
             current[0],
             key,
-            CheckedTarget(module=module, root=module_name, ties=None),  # type: ignore[arg-type]
+            CheckedTarget(module=module, root=module_name, ties=site_ties(flat.module)),
             checked_files(flat, path),
             path,
         )
@@ -1689,7 +1690,7 @@ def _plan(
                         model.schema.packed_interpretations,
                     ),
                 ),
-                program_source_digest(model.source),
+                entry_source_digest(model.source, entry_name),
             ],
         )
     else:
