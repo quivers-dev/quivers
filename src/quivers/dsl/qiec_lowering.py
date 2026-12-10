@@ -2338,6 +2338,12 @@ class _Elaborator(
         # site literal or an integral literal standing for a real; the
         # kernel still checks the body against its declared type.
         self._expected_result: TypeExpr | None = None
+        # The handler clause whose body is being lowered, as it is written
+        # (``each.pick resumes 1``), and its grade: a traversal over a
+        # symbolic extent resumes a number of times only the data fixes,
+        # which only ``resumes omega`` allows.
+        self._resuming_clause: str | None = None
+        self._resuming_grade: ResumptionGrade | ResumptionInterval | None = None
         self._weighted_totals: list[
             tuple[surface.QiecWeightedTotal, tuple[ComputationId, ComputationId]]
         ] = []
@@ -3024,6 +3030,15 @@ class _Elaborator(
                         self._fail_kernel(clause, error, fallback="qiec-resumption")
                 else:
                     grade = ResumptionGrade(clause.grade)
+                written = (
+                    f"[{grade.minimum}, {grade.maximum}]"
+                    if isinstance(grade, ResumptionInterval)
+                    else grade.value
+                )
+                self._resuming_clause = (
+                    f"{declaration.name}.{clause.operation} resumes {written}"
+                )
+                self._resuming_grade = grade
                 # Inside the body, ``resume`` carries what the operation
                 # supplies and answers the handler's output, performing the
                 # handler's introduced row; the context has to know all
@@ -3057,6 +3072,8 @@ class _Elaborator(
                             clause.body, clause_scope, context, path
                         )
                 self._expected_result = None
+                self._resuming_clause = None
+                self._resuming_grade = None
                 clauses.append(
                     HandlerClauseDef(
                         operation=operation.id,
@@ -9139,8 +9156,9 @@ class _Elaborator(
         checked term has one call whatever the extent: a computation over
         ``[n : Nat]`` items or an open finite object is checked once and
         its size does not depend on the data it is run on. A body that
-        resumes a handler clause's continuation is refused: a symbolic
-        extent cannot say how many times it resumes.
+        resumes a handler clause's continuation resumes it once per item,
+        a number only the data fixes, so the clause must be declared
+        ``resumes omega``.
 
         Parameters
         ----------
@@ -9185,19 +9203,38 @@ class _Elaborator(
         )
         applied = substitute_let_expr(function.body, {function.param: item})
         assert isinstance(applied, surface.LetExprCall)
+        call_surface: surface.QiecComputation
         if applied.func == RESUME:
-            self._fail(
-                applied,
-                "traverse over a symbolic extent cannot resume a continuation; "
-                "the number of resumptions would depend on the data",
-                code="qiec-resumption",
+            # Outside a clause body there is no grade, and the resume below
+            # is refused as having no continuation.
+            if (
+                self._resuming_grade is not None
+                and self._resuming_grade is not ResumptionGrade.UNRESTRICTED
+            ):
+                self._fail(
+                    applied,
+                    f"traverse over a symbolic extent resumes once per item, "
+                    f"a number the data fixes, and the clause "
+                    f"{self._resuming_clause!r} does not allow it; declare the "
+                    f"clause 'resumes omega'",
+                    code="qiec-resumption",
+                )
+            if len(applied.args) != 1:
+                self._fail(
+                    applied,
+                    f"resume takes 1 argument here, got {len(applied.args)}",
+                    code="qiec-resumption",
+                )
+            call_surface = surface.QiecResumeComputation(
+                value=applied.args[0], line=applied.line, col=applied.col
             )
-        call_surface = surface.QiecCallComputation(
-            callee=applied.func,
-            arguments=applied.args,
-            line=applied.line,
-            col=applied.col,
-        )
+        else:
+            call_surface = surface.QiecCallComputation(
+                callee=applied.func,
+                arguments=applied.args,
+                line=applied.line,
+                col=applied.col,
+            )
         with self._lambda_definition_scope(function):
             call = self._lower_computation(
                 call_surface,
