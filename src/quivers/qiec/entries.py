@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import weakref
+from fractions import Fraction
 from collections.abc import Mapping, Sequence
 from typing import Literal, NoReturn, cast
 
@@ -54,6 +55,7 @@ from quivers.qiec.evaluator import (
     RuntimeVariant,
 )
 from quivers.qiec.holes import HoleError, refuse_holes
+from quivers.qiec.host_values import ExactJson
 from quivers.qiec.numbers import NumberDomain, host_value
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.kinds import IndexBinder
@@ -66,7 +68,6 @@ from quivers.qiec.program_runtime import (
     static_arguments_for,
 )
 from quivers.qiec.programs import ProgramEntry
-from quivers.qiec.serialization import JsonValue
 from quivers.qiec.substitution import StaticSubstitution, substitute_type
 from quivers.qiec.types import (
     IndexTerm,
@@ -79,9 +80,11 @@ type EntryKind = Literal["computation", "program"]
 """How an entry point is declared: with ``define`` or with ``program``."""
 
 type HostValue = (
-    bool
+    None
+    | bool
     | int
     | float
+    | Fraction
     | str
     | torch.Tensor
     | RuntimeClosure
@@ -92,7 +95,9 @@ type HostValue = (
     | Mapping[str, "HostValue"]
 )
 """A value the reference machine takes or returns: a scalar, a tensor, a
-family value, or a tuple or record of such values.
+family value, or a tuple or record of such values. ``None`` reads as Unit
+and as an option's empty case, and a `fractions.Fraction` is an exact
+number.
 
 A family value (`RuntimeConstructor`) is the result of evaluating a
 constructor. Functions such as ``deduction_item`` also build these values
@@ -988,13 +993,14 @@ def parse_bindings(items: Sequence[str]) -> dict[str, HostValue]:
     return bindings
 
 
-def json_value(value: JsonValue) -> HostValue:
+def json_value(value: ExactJson) -> HostValue:
     """Read a parsed JSON value as a host value.
 
     Parameters
     ----------
-    value : JsonValue
-        The parsed JSON.
+    value : ExactJson
+        The parsed JSON, whose exact numbers may be fractions (as a stored
+        run's value reads back).
 
     Returns
     -------

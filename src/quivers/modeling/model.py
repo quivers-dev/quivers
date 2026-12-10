@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
+from fractions import Fraction
 from pathlib import Path
 from typing import Protocol, Literal, cast
 
@@ -297,6 +298,7 @@ type ExternalValue = (
     | bool
     | int
     | float
+    | Fraction
     | str
     | torch.Tensor
     | dx.Model
