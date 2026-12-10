@@ -7,7 +7,7 @@ every recipe kind the lazy compiler expands: compose, join (keeping and
 dropping the shared tape), intersect, union, concatenate, closure,
 project, invert, condition, and trim. For a random observation of each
 recipe, the path sum of the lazy plan (fields as slots) must equal the
-dense oracle's path sum over the phase 1 materialization of the same
+dense oracle's path sum over the eager materialization of the same
 recipe, in the real and log semirings, and a refusal must be the same
 refusal on both sides. Derivatives of the lazy plan pass gradcheck.
 """

@@ -3,7 +3,7 @@
 A fit scores every observation before one backward pass, so whatever a
 query call leaves in the autograd graph is held once per call. The
 channel here is `compose(compose(perceive, spell), prefer)`, the shape of
-the noisy-channel fit that ran out of memory on the phase 1 evaluator.
+a noisy-channel fit.
 The tests require that a `log_prob` call leaves a constant number of
 autograd nodes, that repeated calls on the same words reuse their
 compiled plans, and that a fit's peak resident memory does not grow with

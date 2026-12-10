@@ -63,7 +63,7 @@ _SETTINGS = [
         id="arcweight",
         marks=pytest.mark.skipif(
             importlib.util.find_spec("arcweight") is None,
-            reason="ArcWeight is not installed (required from phase 5)",
+            reason="ArcWeight is not installed",
         ),
     ),
 ]

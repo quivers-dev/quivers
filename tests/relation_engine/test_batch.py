@@ -1,7 +1,7 @@
 """A batched relation query equals the single queries on its items.
 
 Every batchable member (`weight`, `log_prob`, `expected_counts`,
-`expected_arc_counts`, `entropy`) of every relation of the phase 1 query
+`expected_arc_counts`, `entropy`) of every relation of the fixed-word query
 grid (a cyclic edit transducer, an acyclic machine, and every recipe
 kind) is evaluated over a batch that mixes fully observed items with
 items whose tapes are unobserved, in both algebras, and compared with the

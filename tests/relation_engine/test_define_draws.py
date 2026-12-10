@@ -7,7 +7,7 @@ handles the instance with the core provider's `draw` kind, so the run's
 seed drives every draw: the same seed draws the same paths, another seed
 other paths, and an unseeded run continues the reference generator. A
 program calling the same `define` keeps its own handlers, and its draws
-are pinned for each path sampler: the phase 1 sampler, which draws
+are pinned for each path sampler: the fixed-word sampler, which draws
 forward through the observation graph, and the engine's `PathSampler`,
 which draws backward through the compiled plan. Each run's seed fixes
 its draws under either sampler.
@@ -100,9 +100,7 @@ experiment through_program
 """
 
 _SAMPLER_DRAWS = {
-    # the program's draws at seeds 7, 8 and 11 under the phase 1 sampler,
-    # recorded before a define could be run directly; the program path
-    # must not move
+    # the program's draws at seeds 7, 8 and 11 under the fixed-word sampler
     False: {7: 4.105607259375001, 8: 4.287459726562501, 11: 0.3918659765625001},
     # the same draws under the engine's sampler
     True: {7: 0.7335847265625002, 8: 0.5716612968750002, 11: 0.8275983890625003},
@@ -110,7 +108,7 @@ _SAMPLER_DRAWS = {
 """The pinned draws, keyed by whether the relation engine is on."""
 
 
-@pytest.fixture(params=[False, True], ids=["phase1", "engine"])
+@pytest.fixture(params=[False, True], ids=["fixed_word", "engine"])
 def program_draws(request):
     """The pinned draws of one sampler, with the engine set to use it."""
     with engine_options(enabled=request.param):

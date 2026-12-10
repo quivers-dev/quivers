@@ -1,7 +1,7 @@
-"""Every engine switch gives the same member results as the phase 1 evaluator.
+"""Every engine switch gives the same member results as the fixed-word evaluator.
 
-Each case of the phase 1 query grid is run through the generated QVR
-members with the engine off (the phase 1 observation graph), and with
+Each case of the fixed-word query grid is run through the generated QVR
+members with the engine off (the fixed-word observation graph), and with
 the engine on under each combination of its switches: the wavefront on
 and off, and each closure solver per component and over the whole plan.
 """
@@ -17,7 +17,7 @@ from quivers.core.relations.engine.options import engine_options
 from tests.qiec.test_text_relation_queries import _CASES, _best, _run
 
 MEMBERS = ("weight", "log_prob", "counts", "arc_counts", "entropy")
-"""The members whose values the phase 1 evaluator defines.
+"""The members whose values the fixed-word evaluator defines.
 
 `best` follows the engine's documented tie rule, so its switches are
 compared with each other and with lazy composition off; `sample` is
@@ -68,7 +68,7 @@ def _evaluate(algebra, name, member, observed):
 
 
 @pytest.mark.parametrize("algebra,name,member,observed", list(_member_cases()))
-def test_every_switch_agrees_with_the_phase_one_evaluator(
+def test_every_switch_agrees_with_the_fixed_word_evaluator(
     algebra, name, member, observed
 ):
     with engine_options(enabled=False):

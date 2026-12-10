@@ -26,7 +26,7 @@ class EngineOptions(ValueModel):
     Parameters
     ----------
     enabled : bool
-        Whether the engine evaluates the queries; off, the phase 1
+        Whether the engine evaluates the queries; off, the fixed-word
         observation graph does.
     wavefront : bool
         Whether a regular lattice is evaluated by anti-diagonal steps
