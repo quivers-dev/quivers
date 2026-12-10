@@ -365,10 +365,13 @@ def test_nuts_recovers_the_initial_state_and_the_trajectory() -> None:
     # least 200 (checked) a posterior mean's Monte Carlo sd is at most
     # 0.071 posterior sd, so 4.5 of them is 0.32 sd; a posterior sd
     # estimate's relative sd is about 0.05, so 4.5 of those, rounded, 0.25.
-    # The chain length is set from the floor: NUTS keeps about 0.2 effective
-    # draws per draw on the least efficient site here (s@0, 199 of 1000), so
-    # 2 chains of 1000 draws give an expected effective size near 400, twice
-    # the floor, rather than one at the floor.
+    # The floor is what makes those tolerances hold, through the Monte Carlo
+    # standard error, so it stays fixed and the run is sized to clear it: the
+    # means of clearing it are draws. NUTS keeps about 0.2 effective draws per
+    # draw on the least efficient site here (s@0, 199 of 1000), so 2 chains of
+    # 1000 draws give an expected effective size near 400, twice the floor,
+    # rather than one at the floor, where the check would pass or fail by the
+    # seed.
     generator = torch.Generator().manual_seed(8)
     o = 1.5 * torch.randn(1, STEPS, 1, generator=generator)
     model = _program(AR)
