@@ -1,0 +1,90 @@
+"""Released text relation queries migrate to the record-typed members.
+
+Every rewrite and refusal the feature declares is checked through the
+whole release hop, the released files that used the queries migrate either to
+the files in the tree or to source that compiles.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from quivers.cli.migrations import MigrationError
+from quivers.cli.migrations import v0_79_0_to_v0_80_0 as release
+from quivers.cli.migrations._features import Cut, RewriteExample
+from quivers.dsl import loads
+
+_ROOT = Path(__file__).resolve().parents[2]
+_FEATURE = next(
+    feature for feature in release.FEATURES if feature.name == "text_relation_queries"
+)
+_RELEASED = "30aa1f0af"
+"""The released commit whose sources used the removed members."""
+
+
+@pytest.mark.parametrize("example", _FEATURE.rewrites, ids=lambda item: item.name)
+def test_every_rewrite_migrates_exactly(example: RewriteExample) -> None:
+    assert release.migrate(example.source) == example.expected
+
+
+@pytest.mark.parametrize("cut", _FEATURE.cuts, ids=lambda item: item.name)
+def test_every_refusal_names_its_location_and_replacement(cut: Cut) -> None:
+    with pytest.raises(MigrationError) as error:
+        release.migrate(cut.source)
+    message = str(error.value)
+    assert message.startswith(f"line {cut.line}, column {cut.column}:")
+    assert cut.replacement in message
+
+
+def test_a_file_without_released_queries_is_unchanged() -> None:
+    source = b"define score(w : Real) : Real !{} =\n    return w\n"
+    assert release.migrate(source) == source
+
+
+def _released(path: str) -> bytes:
+    """A file's text at the released commit.
+
+    Parameters
+    ----------
+    path : str
+        The path from the repository root.
+
+    Returns
+    -------
+    bytes
+        Its released bytes.
+    """
+    return subprocess.run(
+        ["git", "show", f"{_RELEASED}:{path}"],
+        cwd=_ROOT,
+        check=True,
+        capture_output=True,
+    ).stdout
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tests/experiments/fixtures/layers-spelling.qvr",
+        "docs/examples/qiec/noisy-deletion-channel.qvr",
+    ],
+)
+def test_released_sources_migrate_to_the_sources_in_the_tree(path: str) -> None:
+    assert release.migrate(_released(path)) == (_ROOT / path).read_bytes()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/examples/qiec/name-phylogeny.qvr",
+        "demos/noisy-parser/noisy_parser.qvr",
+    ],
+)
+def test_released_sources_migrate_to_sources_that_compile(path: str) -> None:
+    migrated = release.migrate(_released(path))
+    assert b"pair_weight" not in migrated
+    assert b"conditional_log_prob" not in migrated
+    loads(migrated.decode("utf-8"))
