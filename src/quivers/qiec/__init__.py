@@ -1342,7 +1342,7 @@ if TYPE_CHECKING:
         rewrite,
         substitute_locals,
     )
-    from quivers.qiec.types import AxisExtent, AxisType, render_axis
+    from quivers.qiec.types import AbstractAxisExtent, AxisExtent, AxisType, render_axis
     from quivers.qiec.axis_data import (
         align_axes,
         AxisDataError,
@@ -2499,6 +2499,7 @@ __all__ += [
     "tagged_digest",
 ]
 __all__ += [
+    "AbstractAxisExtent",
     "AxisExtent",
     "AxisType",
     "render_axis",
