@@ -14,7 +14,7 @@ it names.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from quivers.dsl.ast_nodes import Statement
 from quivers.dsl.ast_nodes.declarations import (
@@ -160,8 +160,9 @@ def symbol_family(elaborator: _Elaborator, name: str) -> FamilyDecl | None:
         for item in elaborator.source.syntax.statements
         if isinstance(item, ObjectDecl) and root in item.names
     )
-    concrete = isinstance(statement.init, TypeEnumSet)
-    symbols = statement.init.elements if concrete else ()
+    init = statement.init
+    concrete = isinstance(init, TypeEnumSet)
+    symbols = cast(tuple[str, ...], init.elements) if concrete else ()
     if len(set(symbols)) != len(symbols):
         repeated = next(item for item in symbols if symbols.count(item) > 1)
         elaborator._fail(
