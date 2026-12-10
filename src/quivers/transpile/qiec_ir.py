@@ -4148,7 +4148,8 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
         | fo.DeductionLinearGoal
         | fo.DeductionBooleanChart
         | fo.TextRelationQuery
-        | fo.StringGraphQuery,
+        | fo.StringGraphQuery
+        | fo.StringGraphBeliefQuery,
         (
             *computed_weights,
             *_guarded_deduction_bodies(module),
@@ -4221,7 +4222,9 @@ def outcome_capability_diagnostics(
             "has no checked runtime for sparse text relations",
         ),
         (
-            _outcome_dependents(module, fo.StringGraphQuery),
+            _outcome_dependents(
+                module, fo.StringGraphQuery | fo.StringGraphBeliefQuery
+            ),
             "string-graph-query",
             "has no checked runtime for string graph queries",
         ),

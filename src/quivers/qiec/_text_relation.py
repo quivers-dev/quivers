@@ -2110,6 +2110,66 @@ class _Query:
             )
         return self.path_record(machine, walks, path, values, result_type)
 
+    def ranked_paths(
+        self, argument: tuple[object, ...], count: int
+    ) -> tuple[tuple[tuple[tuple[int, ...], ...], torch.Tensor], ...]:
+        """The highest-weight paths under the observations, best first.
+
+        Parameters
+        ----------
+        argument : tuple
+            The observations, weights record, and limits, as the weight
+            query takes them.
+        count : int
+            The most paths to return.
+
+        Returns
+        -------
+        tuple of pairs
+            Each path's word on every tape, as symbol indices, with its log
+            weight, in decreasing weight; fewer than ``count`` when the
+            observations admit fewer paths.
+
+        Raises
+        ------
+        ValueError
+            If the paths under the observations pass through a cycle.
+        """
+        arity = len(self.adapter.words)
+        words = tuple(
+            self.decode(tape, value) for tape, value in enumerate(argument[:arity])
+        )
+        values = self.fields(argument[arity])
+        with _solve_settings(argument[arity + 1]):
+            states, work, closure = self.limits(argument[arity + 1])
+            machine = self.machine(states, work)
+            walks = machine.walks(words, closure)
+            if walks._cyclic:
+                raise ValueError(
+                    f"the paths of {self.name!r} under these observations pass "
+                    "through a cycle; ranking words over a cyclic machine needs "
+                    "n-best strings (Mohri and Riley 2002), which ArcWeight does "
+                    "not yet provide"
+                )
+            log_slots = machine.log_slots(values)
+            with _limits(self.name):
+                paths = walks.k_best(count, log_slots, LOG_PROB)
+        topology = machine.topology
+        return tuple(
+            (
+                tuple(
+                    tuple(
+                        label
+                        for arc in path.arc_ids
+                        if (label := topology.arcs[arc].labels[tape]) is not None
+                    )
+                    for tape in range(arity)
+                ),
+                path.weight,
+            )
+            for path in paths
+        )
+
     def recipe_kernel(self, options: EngineOptions) -> ObservedKernel | None:
         """ArcWeight's direct evaluation of fully observed words of the recipe.
 

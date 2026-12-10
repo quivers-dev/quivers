@@ -12,15 +12,25 @@ one path of each component.
 
 from __future__ import annotations
 
+import math
 import struct
+import sys
 from collections import OrderedDict
 from hashlib import blake2b
+from itertools import product
 
 import torch
 
 from quivers.core.algebras import LOG_PROB, MARKOV, Semiring
+from quivers.core.objects import FinSet, StringSet
+from quivers.core.relations.beliefs import (
+    FiniteStringBeliefSchedule,
+    log_factor_table,
+)
 from quivers.core.relations.paths import _conditional_log_ratio
 from quivers.qiec._text_relation import (
+    LIMIT_BOUNDS_TYPE,
+    LIMIT_SOLVE_DEFAULTS,
     LIMITS_TYPE,
     _build_record,
     _query_for,
@@ -43,8 +53,11 @@ from quivers.qiec.evaluator import (
     RuntimeHandler,
     RuntimeRecord,
 )
-from quivers.qiec.foreign import StringGraphQuery
+from quivers.qiec.foreign import StringGraphBeliefQuery, StringGraphQuery
+from quivers.qiec.identifiers import ConstructorId
+from quivers.qiec.numbers import host_index
 from quivers.qiec.types import (
+    INT,
     REAL,
     STRING,
     RecordType,
@@ -55,19 +68,130 @@ from quivers.qiec.types import (
     product_type,
 )
 
-_GRAPHS: OrderedDict[tuple[StringGraphQuery, str], _GraphQuery] = OrderedDict()
+type GraphQuery = StringGraphQuery | StringGraphBeliefQuery
+"""A foreign descriptor of a generated string graph query."""
+
+_GRAPHS: OrderedDict[tuple[GraphQuery, str], _GraphQuery | _BeliefQuery] = OrderedDict()
 _GRAPH_CACHE_SIZE = 64
 """The graph query runtimes kept across runs, most recently used last."""
 
+BELIEF_SOLVE_DEFAULTS: tuple[tuple[str, TypeExpr, float | int], ...] = (
+    *LIMIT_SOLVE_DEFAULTS,
+    ("damping", REAL, 0.0),
+)
+"""The settings a belief query's limits may omit, each with its type and default.
+
+Besides the iterative-solve settings of every query, the fraction of the
+previous message mixed into each update, which is none by default."""
+
+BELIEF_BOUNDS_TYPE = RecordType(
+    row=TypeRow(
+        fields=(
+            *LIMIT_BOUNDS_TYPE.row.fields,
+            RowField(label="beam", type=INT),
+            RowField(label="entries", type=INT),
+        )
+    )
+)
+"""The fields every belief query's limits have: the bounds of each relation
+query, the words each message keeps, and the factor table entries."""
+
+BELIEF_LIMITS_TYPE = RecordType(
+    row=TypeRow(
+        fields=(
+            *BELIEF_BOUNDS_TYPE.row.fields,
+            *(
+                RowField(label=label, type=type_)
+                for label, type_, _ in BELIEF_SOLVE_DEFAULTS
+            ),
+        )
+    )
+)
+"""The limits a belief request receives: its bounds and every setting."""
+
+_BELIEF_LABELS = tuple(sorted(BELIEF_LIMITS_TYPE.row.labels))
+_EPSILON = sys.float_info.epsilon
+_QUERY_LABELS = tuple(sorted(LIMITS_TYPE.row.labels))
+
+
+def _carrier(adapter: GraphQuery) -> TypeExpr:
+    """The scalar carrier of a graph's weights.
+
+    Parameters
+    ----------
+    adapter : GraphQuery
+        The descriptor of the graph.
+
+    Returns
+    -------
+    TypeExpr
+        `LogWeight` for LogProb factors and `Real` for Markov ones.
+    """
+    if isinstance(adapter, StringGraphQuery):
+        return carrier_type(adapter.components[0].relation)
+    return carrier_type(adapter.factors[0].relation)
+
+
+def ranked_type(word: TypeApplication) -> RecordType:
+    """Return the record of one ranked word of a variable.
+
+    Parameters
+    ----------
+    word : TypeApplication
+        The variable's observation family.
+
+    Returns
+    -------
+    RecordType
+        The word and its conditional log probability.
+    """
+    return RecordType(
+        row=TypeRow(
+            fields=(
+                RowField(label="log_prob", type=LOG_WEIGHT),
+                RowField(label="word", type=word),
+            )
+        )
+    )
+
+
+def string_graph_candidates_type(adapter: StringGraphBeliefQuery) -> RecordType:
+    """Return the record of candidate words a belief query reads.
+
+    Parameters
+    ----------
+    adapter : StringGraphBeliefQuery
+        The descriptor of the graph.
+
+    Returns
+    -------
+    RecordType
+        One field per variable without a fixed word, a list of its words.
+    """
+    return RecordType(
+        row=TypeRow(
+            fields=tuple(
+                RowField(label=name, type=adapter.ranked_list.with_(arguments=(word,)))
+                for name, word, fixed in zip(
+                    adapter.variables,
+                    adapter.word_types,
+                    adapter.observed,
+                    strict=True,
+                )
+                if fixed is None
+            )
+        )
+    )
+
 
 def string_graph_record_types(
-    adapter: StringGraphQuery,
+    adapter: GraphQuery,
 ) -> tuple[RecordType, RecordType, RecordType, RecordType, RecordType]:
     """Return the record types a graph's queries read and return.
 
     Parameters
     ----------
-    adapter : StringGraphQuery
+    adapter : GraphQuery
         The descriptor of the graph.
 
     Returns
@@ -77,7 +201,7 @@ def string_graph_record_types(
         the weights, the counts, the words (one field per variable), and
         the path (its weight, counts, and words).
     """
-    carrier = carrier_type(adapter.components[0].relation)
+    carrier = _carrier(adapter)
     observations = RecordType(
         row=TypeRow(
             fields=tuple(
@@ -125,13 +249,13 @@ def string_graph_record_types(
 
 
 def string_graph_query_types(
-    adapter: StringGraphQuery,
+    adapter: GraphQuery,
 ) -> tuple[tuple[TypeExpr, ...], TypeExpr]:
     """Return a graph request's argument types and result type.
 
     Parameters
     ----------
-    adapter : StringGraphQuery
+    adapter : GraphQuery
         The descriptor of the graph and operation.
 
     Returns
@@ -139,15 +263,26 @@ def string_graph_query_types(
     tuple
         The argument types in order and the result type.
     """
+    observations, weights, counts, _, path = string_graph_record_types(adapter)
+    if isinstance(adapter, StringGraphBeliefQuery):
+        candidates = string_graph_candidates_type(adapter)
+        return (
+            candidates,
+            observations,
+            weights,
+            BELIEF_LIMITS_TYPE,
+        ), adapter.ranked_list
     if adapter.operation == "text":
         assert adapter.variable is not None
         return (adapter.word_types[adapter.variable],), STRING
-    observations, weights, counts, _, path = string_graph_record_types(adapter)
     inputs: tuple[TypeExpr, ...] = (observations, weights, LIMITS_TYPE)
     if adapter.operation == "sample":
         return (*inputs, REAL), path
+    if adapter.operation == "rank":
+        assert adapter.ranked_list is not None
+        return (INT, *inputs), adapter.ranked_list
     results: dict[str, TypeExpr] = {
-        "weight": carrier_type(adapter.components[0].relation),
+        "weight": _carrier(adapter),
         "log_prob": LOG_WEIGHT,
         "expected_counts": counts,
         "best": path,
@@ -179,31 +314,90 @@ def _component_seed(seed: torch.Tensor, component: int) -> torch.Tensor:
     return torch.tensor(value, dtype=torch.float64)
 
 
-class _GraphQuery:
-    """Decode a graph's observations and combine its components' queries.
+def _ranked_list(
+    items: list[object],
+    result_type: TypeExpr,
+    ranked: tuple[ConstructorId, ConstructorId],
+) -> RuntimeConstructor:
+    """Build the list a ranking or belief query returns.
 
     Parameters
     ----------
-    adapter : StringGraphQuery
-        The graph, its components, and the operation.
+    items : list
+        The ranked records, first to last.
+    result_type : TypeExpr
+        The list type the handler answers.
+    ranked : tuple of ConstructorId
+        The list's empty and extending constructors.
+
+    Returns
+    -------
+    RuntimeConstructor
+        The list.
+    """
+    assert isinstance(result_type, TypeApplication)
+    empty, extend = ranked
+    value = RuntimeConstructor(
+        constructor=empty,
+        static_arguments=result_type.arguments,
+        fields=(),
+        result_type=result_type,
+    )
+    for item in reversed(items):
+        value = RuntimeConstructor(
+            constructor=extend,
+            static_arguments=result_type.arguments,
+            fields=(item, value),
+            result_type=result_type,
+        )
+    return value
+
+
+def _list_items(
+    value: object, ranked: tuple[ConstructorId, ConstructorId]
+) -> list[object]:
+    """Read the elements of a list value.
+
+    Parameters
+    ----------
+    value : object
+        The runtime list.
+    ranked : tuple of ConstructorId
+        The list's empty and extending constructors.
+
+    Returns
+    -------
+    list
+        Its elements, first to last.
+    """
+    empty, extend = ranked
+    items: list[object] = []
+    while True:
+        assert isinstance(value, RuntimeConstructor)
+        if value.constructor == empty:
+            return items
+        assert value.constructor == extend
+        head, value = value.fields
+        items.append(head)
+
+
+class _GraphReader:
+    """Read the observations of a graph's variables.
+
+    Parameters
+    ----------
+    adapter : GraphQuery
+        The graph's descriptor.
     name : str
         The graph named in diagnostics.
     """
 
-    def __init__(self, adapter: StringGraphQuery, name: str) -> None:
-        self.adapter = adapter
+    def __init__(self, adapter: GraphQuery, name: str) -> None:
+        self.reader = adapter
         self.name = name
-        self.algebra: Semiring = relation_layout(adapter.components[0].relation).algebra
         self.tables = tuple(
             {symbol: index for index, symbol in enumerate(alphabet)}
             for alphabet in adapter.alphabets
-        )
-        operation = {"log_prob": "weight", "text": "weight"}.get(
-            adapter.operation, adapter.operation
-        )
-        self.components: tuple[_Query, ...] = tuple(
-            _query_for(component.with_(operation=operation), name)
-            for component in adapter.components
         )
         self.labels = tuple(
             sorted(
@@ -211,17 +405,6 @@ class _GraphQuery:
                 for name, fixed in zip(adapter.variables, adapter.observed, strict=True)
                 if fixed is None
             )
-        )
-        self.tapes: tuple[tuple[int, ...], ...] = tuple(
-            tuple(
-                next(
-                    variable
-                    for variable, place in enumerate(adapter.placement)
-                    if place == (component, tape)
-                )
-                for tape in range(len(query.words))
-            )
-            for component, query in enumerate(adapter.components)
         )
 
     def decode(self, variable: int, value: object) -> tuple[int, ...] | None:
@@ -239,14 +422,14 @@ class _GraphQuery:
         tuple of int or None
             The symbols, or None for an unobserved variable.
         """
-        name = self.adapter.variables[variable]
+        name = self.reader.variables[variable]
         return decode_word(
             value,
-            self.adapter.words[variable],
+            self.reader.words[variable],
             self.tables[variable],
             f"variable {name!r}",
             f"variable {name!r} of {self.name!r}",
-            self.adapter.alphabet_names[variable],
+            self.reader.alphabet_names[variable],
         )
 
     def observations(self, record: object) -> list[tuple[int, ...] | None]:
@@ -266,7 +449,7 @@ class _GraphQuery:
         return [
             fixed if fixed is not None else self.decode(index, given[name])
             for index, (name, fixed) in enumerate(
-                zip(self.adapter.variables, self.adapter.observed, strict=True)
+                zip(self.reader.variables, self.reader.observed, strict=True)
             )
         ]
 
@@ -285,21 +468,66 @@ class _GraphQuery:
         object
             The runtime observation.
         """
-        _, split_id, any_id = self.adapter.words[variable]
+        _, split_id, any_id = self.reader.words[variable]
         if symbols is None:
             return RuntimeConstructor(
                 constructor=any_id,
                 static_arguments=(),
                 fields=(),
-                result_type=self.adapter.word_types[variable],
+                result_type=self.reader.word_types[variable],
             )
-        alphabet = self.adapter.alphabets[variable]
+        alphabet = self.reader.alphabets[variable]
         return RuntimeConstructor(
             constructor=split_id,
             static_arguments=(),
             fields=(" ".join(alphabet[symbol] for symbol in symbols),),
-            result_type=self.adapter.word_types[variable],
+            result_type=self.reader.word_types[variable],
         )
+
+
+class _GraphQuery(_GraphReader):
+    """Decode a graph's observations and combine its components' queries.
+
+    Parameters
+    ----------
+    adapter : StringGraphQuery
+        The graph, its components, and the operation.
+    name : str
+        The graph named in diagnostics.
+    """
+
+    def __init__(self, adapter: StringGraphQuery, name: str) -> None:
+        super().__init__(adapter, name)
+        self.adapter = adapter
+        operation = {"log_prob": "weight", "text": "weight", "rank": "weight"}.get(
+            adapter.operation, adapter.operation
+        )
+        self.components: tuple[_Query, ...] = tuple(
+            _query_for(component.with_(operation=operation), name)
+            for component in adapter.components
+        )
+        self.tapes: tuple[tuple[int, ...], ...] = tuple(
+            tuple(
+                next(
+                    variable
+                    for variable, place in enumerate(adapter.placement)
+                    if place == (component, tape)
+                )
+                for tape in range(len(query.words))
+            )
+            for component, query in enumerate(adapter.components)
+        )
+
+    @property
+    def algebra(self) -> Semiring:
+        """The algebra of the graph's weights, which a rendering never reads.
+
+        Returns
+        -------
+        Semiring
+            Markov or LogProb.
+        """
+        return relation_layout(self.adapter.components[0].relation).algebra
 
     def _require_law(self, words: list[tuple[int, ...] | None]) -> None:
         """Refuse a graph with an unobserved variable in no factor.
@@ -443,6 +671,8 @@ class _GraphQuery:
                 )
             alphabet = adapter.alphabets[adapter.variable]
             return "".join(alphabet[symbol] for symbol in symbols)
+        if adapter.operation == "rank":
+            return self._rank(argument, result_type)
         words = self.observations(argument[0])
         self._require_law(words)
         weights = _read_record(argument[1], adapter.fields)
@@ -545,10 +775,37 @@ class _GraphQuery:
         carrier = carrier_type(self.adapter.components[component].relation)
         mass = self._call(component, unobserved, weights, limits, carrier)
         assert isinstance(mass, torch.Tensor)
-        normalizers = [
-            (index, other) for index, other in enumerate(masses) if index != component
-        ]
-        for index, other in [(component, mass), *normalizers]:
+        self._require_normalizers(
+            name,
+            component,
+            [
+                (index, mass if index == component else other)
+                for index, other in enumerate(masses)
+            ],
+        )
+        return _conditional_log_ratio(masses[component], mass, self.algebra)
+
+    def _require_normalizers(
+        self, name: str, component: int, masses: list[tuple[int, torch.Tensor]]
+    ) -> None:
+        """Refuse a conditional law of a variable whose normalizers vanish.
+
+        Parameters
+        ----------
+        name : str
+            The variable.
+        component : int
+            Its component.
+        masses : list of pairs
+            Each component and its weight, the variable's own component
+            with the variable unobserved.
+
+        Raises
+        ------
+        ValueError
+            If a component's weight is not positive and finite.
+        """
+        for index, other in masses:
             if not bool(torch.isfinite(other)) or (
                 self.algebra is MARKOV and float(other.detach()) <= 0
             ):
@@ -561,7 +818,129 @@ class _GraphQuery:
                     f"{which} of {self.name!r} have no positive finite weight, "
                     f"so variable {name!r} has no conditional law"
                 )
-        return _conditional_log_ratio(masses[component], mass, self.algebra)
+
+    def _rank(self, argument: tuple[object, ...], result_type: TypeExpr) -> object:
+        """The most probable words of one variable given the other observations.
+
+        Paths of the variable's component, with the variable unobserved, are
+        enumerated in decreasing weight, and each new word they spell on its
+        tape is scored exactly by the component's weight with that word.
+        The ranking stops once it holds the requested number of words and the
+        last of them is at least as probable as all the paths not yet
+        enumerated together, which bounds every word not yet seen, or once
+        the paths are exhausted.
+
+        Parameters
+        ----------
+        argument : tuple
+            The count, observations, weights record, and limits.
+        result_type : TypeExpr
+            The list type the handler answers.
+
+        Returns
+        -------
+        object
+            The words with their conditional log probabilities, best first,
+            ties in the order their first paths were enumerated.
+
+        Raises
+        ------
+        ValueError
+            If the count is negative, the variable has no conditional law,
+            its machine is cyclic under the observations, or the words are
+            not certain within `work` enumerated paths.
+        """
+        adapter = self.adapter
+        variable = adapter.variable
+        assert variable is not None and adapter.ranked is not None
+        name = adapter.variables[variable]
+        count = host_index(argument[0], "the count of words")
+        if count < 0:
+            raise ValueError(
+                f"the count of words of variable {name!r} of {self.name!r} must be "
+                f"nonnegative, got {count}"
+            )
+        words = self.observations(argument[1])
+        weights = _read_record(argument[2], adapter.fields)
+        limits = argument[3]
+        place = adapter.placement[variable]
+        if place is None:
+            raise ValueError(
+                f"variable {name!r} of {self.name!r} is in no factor, so its "
+                "words have no law"
+            )
+        component, tape = place
+        unobserved = list(words)
+        unobserved[variable] = None
+        self._require_law(unobserved)
+        carrier = _carrier(adapter)
+        totals = [
+            self._call(index, unobserved, weights, limits, carrier)
+            for index in range(len(self.components))
+        ]
+        masses = [total for total in totals if isinstance(total, torch.Tensor)]
+        assert len(masses) == len(totals)
+        self._require_normalizers(name, component, list(enumerate(masses)))
+        mass = masses[component]
+        log_mass = float(mass.detach())
+        if self.algebra is MARKOV:
+            log_mass = math.log(log_mass)
+        query = self.components[component]
+        fields = query.public_fields
+        reading = (
+            *(self.word(item, unobserved[item]) for item in self.tapes[component]),
+            RuntimeRecord(
+                labels=fields, values=tuple(weights[label] for label in fields)
+            ),
+            limits,
+        )
+        _, work, _ = _Query.limits(limits)
+        scores: dict[tuple[int, ...], torch.Tensor] = {}
+        ranked: list[tuple[int, ...]] = []
+        requested = min(max(count, 1), work)
+        while count:
+            paths = query.ranked_paths(reading, requested) if requested else ()
+            enumerated = math.fsum(
+                math.exp(float(weight.detach()) - log_mass) for _, weight in paths
+            )
+            for spelled, _ in paths:
+                word = spelled[tape]
+                if word not in scores:
+                    observed = list(unobserved)
+                    observed[variable] = word
+                    score = self._call(component, observed, weights, limits, carrier)
+                    assert isinstance(score, torch.Tensor)
+                    scores[word] = _conditional_log_ratio(score, mass, self.algebra)
+            # a stable sort keeps ties in the order of their first paths
+            ranked = sorted(scores, key=lambda item: -float(scores[item].detach()))
+            if requested and len(paths) < requested:
+                break
+            if len(ranked) >= count:
+                last = math.exp(float(scores[ranked[count - 1]].detach()))
+                # the unenumerated mass, with the rounding of its sum
+                bound = 1.0 - enumerated + 4 * (len(paths) + 2) * _EPSILON
+                if last >= bound:
+                    break
+            if requested >= work:
+                raise ValueError(
+                    f"the {count} most probable words of variable {name!r} of "
+                    f"{self.name!r} are not certain within limit 'work' = {work} "
+                    "enumerated paths"
+                )
+            requested = min(2 * requested, work)
+        element = (
+            result_type.arguments[0]
+            if isinstance(result_type, TypeApplication)
+            else None
+        )
+        encoded = not isinstance(element, RecordType)
+        items = [
+            _build_record(
+                {"log_prob": scores[word], "word": self.word(variable, word)}, encoded
+            )
+            for word in ranked[:count]
+        ]
+        return _ranked_list(items, result_type, adapter.ranked)
 
     def _counts(
         self, answers: list[object], weights: dict[str, object]
@@ -654,25 +1033,244 @@ class _GraphQuery:
         )
 
 
-def _graph_for(adapter: StringGraphQuery, name: str) -> _GraphQuery:
+class _BeliefQuery(_GraphReader):
+    """Tabulate a graph's factors on candidate words and run pruned messages.
+
+    Parameters
+    ----------
+    adapter : StringGraphBeliefQuery
+        The graph, its factors, and the queried variable.
+    name : str
+        The graph named in diagnostics.
+    """
+
+    def __init__(self, adapter: StringGraphBeliefQuery, name: str) -> None:
+        super().__init__(adapter, name)
+        self.adapter = adapter
+        self.algebra: Semiring = relation_layout(adapter.factors[0].relation).algebra
+        self.factors: tuple[_Query, ...] = tuple(
+            _query_for(factor, name) for factor in adapter.factors
+        )
+        self.tapes = {
+            variable: StringSet(
+                alphabet=FinSet(name=alphabet, cardinality=len(symbols))
+            )
+            for variable, alphabet, symbols in zip(
+                adapter.variables,
+                adapter.alphabet_names,
+                adapter.alphabets,
+                strict=True,
+            )
+        }
+
+    def supports(
+        self, candidates: object, words: list[tuple[int, ...] | None]
+    ) -> dict[str, tuple[tuple[int, ...], ...]]:
+        """Read each variable's candidate words.
+
+        An observed variable's support is its word; candidates given for it
+        must include that word.
+
+        Parameters
+        ----------
+        candidates : object
+            The candidates record, or its first-order encoding.
+        words : list
+            Each variable's observation, or None where it is unobserved.
+
+        Returns
+        -------
+        dict
+            Each variable's ordered candidates, by name.
+
+        Raises
+        ------
+        ValueError
+            If a candidate is not a word, repeats a word, or omits the
+            variable's observation, or an unobserved variable has none.
+        """
+        adapter = self.adapter
+        given = _read_record(candidates, self.labels)
+        supports: dict[str, tuple[tuple[int, ...], ...]] = {}
+        for index, (name, word) in enumerate(
+            zip(adapter.variables, words, strict=True)
+        ):
+            listed: list[tuple[int, ...]] = []
+            for item in (
+                _list_items(given[name], adapter.ranked) if name in given else ()
+            ):
+                symbols = self.decode(index, item)
+                if symbols is None:
+                    raise ValueError(
+                        f"a candidate of variable {name!r} of {self.name!r} is "
+                        "unobserved; a candidate is a word"
+                    )
+                if symbols in listed:
+                    raise ValueError(
+                        f"the candidates of variable {name!r} of {self.name!r} "
+                        "repeat a word"
+                    )
+                listed.append(symbols)
+            if word is not None:
+                if listed and word not in listed:
+                    raise ValueError(
+                        f"the candidates of variable {name!r} of {self.name!r} "
+                        "exclude its observation"
+                    )
+                supports[name] = (word,)
+            elif not listed:
+                raise ValueError(
+                    f"variable {name!r} of {self.name!r} is unobserved and has no "
+                    "candidates"
+                )
+            else:
+                supports[name] = tuple(listed)
+        return supports
+
+    def evaluate(self, argument: object, result_type: TypeExpr) -> object:
+        """Evaluate the beliefs at the checked runtime arguments.
+
+        Parameters
+        ----------
+        argument : object
+            The candidates, observations, weights record, and limits.
+        result_type : TypeExpr
+            The list type the handler answers.
+
+        Returns
+        -------
+        object
+            Each candidate of the variable with its approximate posterior
+            log probability, in candidate order.
+
+        Raises
+        ------
+        ValueError
+            If a setting is out of range, the tables exceed `entries`, the
+            schedule empties a support, or it does not converge within
+            `iterations` sweeps.
+        """
+        adapter = self.adapter
+        assert isinstance(argument, tuple)
+        candidates, observations, weights_record, limits = argument
+        words = self.observations(observations)
+        supports = self.supports(candidates, words)
+        weights = _read_record(weights_record, adapter.fields)
+        settings = _read_record(limits, _BELIEF_LABELS)
+        beam = host_index(settings["beam"], "limit 'beam'")
+        entries = host_index(settings["entries"], "limit 'entries'")
+        iterations = host_index(settings["iterations"], "limit 'iterations'")
+        tolerance = float(torch.as_tensor(settings["tolerance"]).detach())
+        damping = float(torch.as_tensor(settings["damping"]).detach())
+        for label, value, valid in (
+            ("beam", beam, beam >= 1),
+            ("entries", entries, entries >= 0),
+            ("iterations", iterations, iterations >= 1),
+            ("tolerance", tolerance, math.isfinite(tolerance) and tolerance > 0),
+            ("damping", damping, 0 <= damping < 1),
+        ):
+            if not valid:
+                raise ValueError(f"limit {label!r} is out of range, got {value}")
+        names = adapter.variables
+        scopes = tuple(tuple(names[item] for item in scope) for scope in adapter.scopes)
+        size = sum(math.prod(len(supports[item]) for item in scope) for scope in scopes)
+        if size > entries:
+            raise ValueError(
+                f"the factor tables of {self.name!r} have {size} entries, more "
+                f"than limit 'entries' = {entries}"
+            )
+        query_limits = RuntimeRecord(
+            labels=_QUERY_LABELS,
+            values=tuple(settings[label] for label in _QUERY_LABELS),
+        )
+        carrier = _carrier(adapter)
+        tables = []
+        for factor, scope, indices in zip(
+            self.factors, scopes, adapter.scopes, strict=True
+        ):
+            fields = factor.public_fields
+            record = RuntimeRecord(
+                labels=fields, values=tuple(weights[label] for label in fields)
+            )
+            values = []
+            for combination in product(*(supports[item] for item in scope)):
+                value = factor.evaluate(
+                    (
+                        *(
+                            self.word(item, word)
+                            for item, word in zip(indices, combination, strict=True)
+                        ),
+                        record,
+                        query_limits,
+                    ),
+                    carrier,
+                )
+                assert isinstance(value, torch.Tensor)
+                values.append(value)
+            table = torch.stack(values).reshape(
+                tuple(len(supports[item]) for item in scope)
+            )
+            tables.append(log_factor_table(table, self.algebra))
+        schedule = FiniteStringBeliefSchedule(scopes, supports, self.tapes)
+        result = schedule.run_pruned_tables(
+            tuple(tables),
+            beam=beam,
+            max_sweeps=iterations,
+            tolerance=tolerance,
+            damping=damping,
+        )
+        name = names[adapter.variable]
+        if result.log_marginals is None:
+            raise ValueError(
+                f"the pruned beliefs of variable {name!r} of {self.name!r} have no "
+                f"support: {result.diagnostic}"
+            )
+        if result.status != "converged":
+            raise ValueError(
+                f"the pruned beliefs of variable {name!r} of {self.name!r} did not "
+                f"converge to limit 'tolerance' = {tolerance} within limit "
+                f"'iterations' = {iterations} sweeps"
+            )
+        beliefs = result.log_marginals[name]
+        element = (
+            result_type.arguments[0]
+            if isinstance(result_type, TypeApplication)
+            else None
+        )
+        encoded = not isinstance(element, RecordType)
+        items = [
+            _build_record(
+                {"log_prob": beliefs[index], "word": self.word(adapter.variable, word)},
+                encoded,
+            )
+            for index, word in enumerate(supports[name])
+        ]
+        return _ranked_list(items, result_type, adapter.ranked)
+
+
+def _graph_for(adapter: GraphQuery, name: str) -> _GraphQuery | _BeliefQuery:
     """The shared runtime of a graph query, created on first use.
 
     Parameters
     ----------
-    adapter : StringGraphQuery
+    adapter : GraphQuery
         The query descriptor.
     name : str
         The graph named in diagnostics.
 
     Returns
     -------
-    _GraphQuery
+    _GraphQuery or _BeliefQuery
         The runtime.
     """
     key = (adapter, name)
     query = _GRAPHS.get(key)
     if query is None:
-        query = _GraphQuery(adapter, name)
+        query = (
+            _BeliefQuery(adapter, name)
+            if isinstance(adapter, StringGraphBeliefQuery)
+            else _GraphQuery(adapter, name)
+        )
         _GRAPHS[key] = query
         if len(_GRAPHS) > _GRAPH_CACHE_SIZE:
             _GRAPHS.popitem(last=False)
@@ -681,16 +1279,14 @@ def _graph_for(adapter: StringGraphQuery, name: str) -> _GraphQuery:
     return query
 
 
-def string_graph_handler(
-    definition: HandlerDef, adapter: StringGraphQuery
-) -> RuntimeHandler:
+def string_graph_handler(definition: HandlerDef, adapter: GraphQuery) -> RuntimeHandler:
     """Serve a generated string graph query on the reference machine.
 
     Parameters
     ----------
     definition : HandlerDef
         The checked foreign handler to implement.
-    adapter : StringGraphQuery
+    adapter : GraphQuery
         The descriptor attached to the checked handler.
 
     Returns
@@ -698,10 +1294,13 @@ def string_graph_handler(
     RuntimeHandler
         A linear string graph query attachment.
     """
-    suffix = 3 if adapter.variable is not None else 2
-    name = definition.name.rsplit(".", suffix)[0]
+    per_variable = isinstance(adapter, StringGraphBeliefQuery) or (
+        adapter.variable is not None
+    )
+    name = definition.name.rsplit(".", 3 if per_variable else 2)[0]
     query = _graph_for(adapter, name)
     result = definition.output_type
+    listed = adapter.operation in ("rank", "beliefs")
 
     def evaluate(argument: object, _context: ClauseContext) -> object:
         """Evaluate the query at the checked runtime arguments.
@@ -733,6 +1332,8 @@ def string_graph_handler(
         bool
             Whether the candidate has the shape of the result type.
         """
+        if listed:
+            return isinstance(value, RuntimeConstructor) and value.result_type == result
         if isinstance(result, RecordType):
             return isinstance(value, RuntimeRecord) and value.labels == (
                 result.row.labels
@@ -758,8 +1359,49 @@ def string_graph_handler(
     return runtime.with_(definition=definition)
 
 
+def _validate_ranked(
+    ranked: tuple[ConstructorId, ConstructorId],
+    ranked_list: TypeApplication,
+    registry: KernelRegistry,
+) -> None:
+    """Check that a ranking's list type has the constructors it builds with.
+
+    Parameters
+    ----------
+    ranked : tuple of ConstructorId
+        The empty and the extending constructor.
+    ranked_list : TypeApplication
+        The list type.
+    registry : KernelRegistry
+        The module's resolved declarations.
+
+    Raises
+    ------
+    KernelError
+        The family is not a list of the ranked records with those
+        constructors.
+    """
+    try:
+        family = registry.family_for_type(ranked_list)
+    except (KeyError, ValueError, TypeError) as error:
+        raise KernelError("a ranking requires its declared list family") from error
+    empty, extend = ranked
+    declared = {
+        item.id: item
+        for item in registry.constructors.values()
+        if item.family == family.id
+    }
+    if (
+        set(declared) != {empty, extend}
+        or declared[empty].fields
+        or len(declared[extend].fields) != 2
+        or len(ranked_list.arguments) != 1
+    ):
+        raise KernelError("a ranking requires a list family of its ranked records")
+
+
 def validate_string_graph(
-    definition: HandlerDef, adapter: StringGraphQuery, registry: KernelRegistry
+    definition: HandlerDef, adapter: GraphQuery, registry: KernelRegistry
 ) -> None:
     """Recheck that the portable handler has the exact declared graph contract.
 
@@ -767,7 +1409,7 @@ def validate_string_graph(
     ----------
     definition : HandlerDef
         The enclosing module's checked handler.
-    adapter : StringGraphQuery
+    adapter : GraphQuery
         The handler's portable graph semantics.
     registry : KernelRegistry
         The module's resolved declarations.
@@ -775,20 +1417,28 @@ def validate_string_graph(
     Raises
     ------
     KernelError
-        The declared handler does not preserve its nominal word and
-        Compute types.
+        The declared handler does not preserve its nominal word, list,
+        and Compute types.
     """
     for words, word_type in zip(adapter.words, adapter.word_types, strict=True):
         if word_family(words, registry) != word_type:
             raise KernelError(
                 "a string graph variable requires its nominal observation family"
             )
-    for component in adapter.components:
+    relations = (
+        adapter.factors
+        if isinstance(adapter, StringGraphBeliefQuery)
+        else adapter.components
+    )
+    for relation in relations:
         if (
-            relation_layout(component.relation).algebra
-            is not relation_layout(adapter.components[0].relation).algebra
+            relation_layout(relation.relation).algebra
+            is not relation_layout(relations[0].relation).algebra
         ):
-            raise KernelError("string graph components require one shared algebra")
+            raise KernelError("string graph factors require one shared algebra")
+    if adapter.ranked is not None:
+        assert adapter.ranked_list is not None
+        _validate_ranked(adapter.ranked, adapter.ranked_list, registry)
     inputs, result = string_graph_query_types(adapter)
     if definition.effect != COMPUTE.with_(arguments=(product_type(*inputs), result)):
         # a first-order module encodes every record of the contract
@@ -818,6 +1468,12 @@ def validate_string_graph(
 
 
 __all__ = [
+    "BELIEF_BOUNDS_TYPE",
+    "BELIEF_LIMITS_TYPE",
+    "BELIEF_SOLVE_DEFAULTS",
+    "GraphQuery",
+    "ranked_type",
+    "string_graph_candidates_type",
     "string_graph_handler",
     "string_graph_query_types",
     "string_graph_record_types",

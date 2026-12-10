@@ -83,6 +83,7 @@ from quivers.qiec.relation_capped_path_law import CappedRelationPathLaw
 from quivers.qiec.relation_path_law import RelationPathLaw
 from quivers.qiec.structured_sampleables import FiniteSampleable
 from quivers.qiec.foreign import (
+    StringGraphBeliefQuery,
     StringGraphQuery,
     DeductionLinearGoal,
     DeductionBooleanChart,
@@ -768,7 +769,7 @@ class CoreRuntimeProvider(QiecModel):
             )
         if isinstance(semantics, TextRelationQuery):
             return text_relation_handler(definition, semantics)
-        if isinstance(semantics, StringGraphQuery):
+        if isinstance(semantics, StringGraphQuery | StringGraphBeliefQuery):
             return string_graph_handler(definition, semantics)
         if isinstance(semantics, DeductionBooleanChart):
             return boolean_chart_handler(
