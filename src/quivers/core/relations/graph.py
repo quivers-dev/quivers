@@ -115,13 +115,16 @@ class _TreeBounds:
         if len(word) > self.max_work:
             raise RelationLimitError("observed variable exceeds max_work")
         topology = RelationTopology(
-            (variable.tape,),
-            0,
-            len(word) + 1,
-            tuple(Arc(i, i + 1, (symbol,), 0) for i, symbol in enumerate(word)),
-            (Boundary(0, 0),),
-            (Boundary(len(word), 0),),
-            ("unit",),
+            tapes=(variable.tape,),
+            input_tapes=0,
+            n_states=len(word) + 1,
+            arcs=tuple(
+                Arc(source=i, target=i + 1, labels=(symbol,), weight=0)
+                for i, symbol in enumerate(word)
+            ),
+            initial=(Boundary(state=0, weight=0),),
+            final=(Boundary(state=len(word), weight=0),),
+            weight_names=("unit",),
         )
         return RationalRelation(
             topology, _IndicatorWeights(anchor), algebra=anchor.algebra

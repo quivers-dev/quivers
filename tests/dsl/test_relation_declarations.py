@@ -583,7 +583,7 @@ _ENGINE_SWITCHES = (
 def test_a_schema_relation_answers_alike_with_the_engine_on_and_off(
     algebra, observation, words
 ):
-    from quivers.core.relations.engine.options import engine_options
+    from quivers.core.relations.switches import engine_options
 
     module = _module(algebra)
     values = _values(algebra)

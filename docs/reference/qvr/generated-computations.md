@@ -454,11 +454,18 @@ An expected count includes the initial and final weights, so a path's
 weight is the product of each field raised to its count, and the counts
 are the sufficient statistics of the path law. Derivatives flow from
 every query's result to the fields of the weights record, including
-through the counts. Among paths of maximum weight, `best` chooses one
-with the fewest arcs, then the earlier choice at each state, stopping
-before any arc and arcs in source order. A cycle whose weight exceeds
-one leaves no path of maximum weight and is refused. `sample` draws a
-uniform seed at the site named by the query, such as
+through the counts. `best` returns the first path in a total order on
+what a path's record shows. A path ranks first when, in turn, (i) its
+weight is larger, computed exactly from the numbers the floating-point
+weights denote; (ii) it uses fewer weights in all, counting every weight
+name, constant weights included; (iii) its words come first, tape by
+tape, a shorter word first and words of one length in symbol order; and
+(iv) its uses come first weight by weight in name order, fewer uses
+first. Paths that tie on all four have equal records, so the order does
+not depend on how a derived relation is built or evaluated. A cycle
+whose weight exceeds one leaves no path of maximum weight and is
+refused. `sample`
+draws a uniform seed at the site named by the query, such as
 `spelling.sample`, so a seeded run draws the same paths and a fit sees
 the draw.
 
@@ -468,16 +475,37 @@ the arcs examined. An unobserved tape can turn an arc that emits only on
 that tape into an epsilon cycle, such as an insertion loop of an edit
 transducer when its output is unobserved. `closure` bounds the size of
 each such cycle that the query closes, and a `closure` of zero refuses a
-cycle, naming the limit to raise. A sampled path through a cycle is
-bounded by `work`. A draw and a path entropy leave out every arc, start, and stop whose
-weight is the algebra's zero, a weight of `0.0` in a `markov` relation, since no path of
-positive weight takes it, so such arcs add nothing to the cycles `closure` bounds. A path sum
-and the expected counts keep them, since their derivatives in a weight at zero run through
-them.
+cycle, naming the limit to raise. `best` closes no cycle, so `closure`
+does not bound it. A sampled path through a cycle is bounded by `work`.
+A draw and a path entropy leave out every arc, start, and stop whose
+weight is the algebra's zero, a weight of `0.0` in a `markov` relation,
+since no path of positive weight takes it, so such arcs add nothing to
+the cycles `closure` bounds. A path sum and the expected counts keep
+them, since their derivatives in a weight at zero run through them.
+A cycle larger than `closure` is solved iteratively, to the relative
+`tolerance` within `iterations` sweeps; a call that does not converge is
+refused, naming both.
+
+The limits argument, like the weights argument, may be any record with
+at least `states`, `work`, and `closure`. A record that has `tolerance`
+or `iterations` must have it at type `Real` or `Int`, and each one it
+omits is the engine's default, `1e-13` and `100000`; the call settles
+this when it is checked, so the query always receives all five. A value
+written at type `S.Limits` may omit both, since the record declaration
+gives them [defaults](../../semantics/rows-and-functions.md#field-defaults).
 
 Each query elaborates to a checked computation that installs a foreign
 `Compute` handler, which every way of running checked code attaches:
 `qvr run`, `qvr test`, the REPL and kernel, experiments, and fits.
+
+A checked module declares a query or rendering, and checks it, when the module
+writes its name, in a define, a program, an experiment, or a test, or when a
+caller names it: `qvr run FILE spelling.best ...` and the REPL's
+`:run spelling.best` name the member they run, and [`loads`][quivers.dsl.loads]
+takes the members to declare as `members=("spelling.best",)`. The language
+server lists every member, and a prose reference may name any of them, used
+or not; one a module never names costs nothing to check. A string graph's
+members follow the same rule.
 A transpile target refuses an entry that reaches a query with
 `qiec:capability:text-relation-query:ENTRY`.
 
@@ -604,7 +632,10 @@ relation edit [algebra=markov, states=2]
 ```
 
 A variable without an observation ranges over the words on its tape.
-The expression `[observed=()]` fixes the empty word. When different
+The expression `[observed=()]` fixes the empty word. Each symbol of a
+fixed word is an index into the variable's alphabet or, for an
+enumerated alphabet, a symbol name, written bare or quoted:
+`[observed=(a, "ʃ")]`. When different
 factors name the same relation, they share its weights and still
 contribute at separate graph positions.
 
@@ -613,6 +644,157 @@ contribute at separate graph positions.
 and sparse work limits. Include a word if you also want its separate score. An authored score fixes the named graph's variables,
 observations, factor order, and relation topology. The runtime binds concrete parameter values
 and verifies the forest precondition before running the tree query.
+
+## String graph queries over text
+
+When every variable of a string graph has an enumerated alphabet, the
+graph generates queries whose observations are one record over its
+variables. The graph below is a message with a prior and two
+transcriptions of it through one channel:
+
+<!-- compile: qiec -->
+```qvr
+import std.strings as S
+
+object Sigma : {a, b}
+
+relation prior [algebra=markov, states=1]
+    input Sigma
+    initial 0 [weight=one]
+    arc 0 -> 0 [labels=(0), weight=pa]
+    arc 0 -> 0 [labels=(1), weight=pb]
+    final 0 [weight=stop]
+
+relation channel [algebra=markov, states=1]
+    input Sigma
+    output Sigma
+    initial 0 [weight=one]
+    arc 0 -> 0 [labels=(0, 0), weight=keep]
+    arc 0 -> 0 [labels=(1, 1), weight=keep]
+    arc 0 -> 0 [labels=(0, 1), weight=change]
+    arc 0 -> 0 [labels=(1, 0), weight=change]
+    final 0 [weight=one]
+
+string_graph recording
+    variable message : Sigma
+    variable first : Sigma
+    variable second : Sigma
+    factor prior(message)
+    factor channel(message, first)
+    factor channel(message, second)
+
+define weights() : recording.Weights !{} =
+    return {one = 1.0, pa = 0.3, pb = 0.2, stop = 0.5, keep = 0.8, change = 0.1}
+
+export define evidence(t1 : String, t2 : String) : Real !{} =
+    let w <- weights()
+    let limits <- S.limits()
+    recording.weight({first = recording.first.word(t1), second = recording.second.word(t2)}, w, limits)
+
+export define posterior(m : String, t1 : String) : LogWeight !{} =
+    let w <- weights()
+    let limits <- S.limits()
+    recording.message.log_prob({message = recording.message.word(m), first = recording.first.word(t1)}, w, limits)
+
+export define heard(t1 : String) : String !{random} =
+    let w <- weights()
+    let limits <- S.limits()
+    let path <- recording.sample({first = recording.first.word(t1)}, w, limits)
+    recording.message.text(path.words.message)
+```
+
+For each variable `v`, the family `G.v.Word` holds its observations,
+with the constructors `G.v.word(text)`, `G.v.split(text)`, and `G.v.any`,
+which read text as `R.tapeK`, `R.tapeK_split`, and `R.anyK` do for a
+relation, and `G.v.text(word)` renders a word. The graph generates five
+records. `G.Observations` has one field per variable without a fixed
+word, each of type `G.v.Word` with the default `G.v.any`, so a variable
+the record omits is unobserved. `G.Words` has a field per variable.
+`G.Weights` and `G.Counts` have the fields of every factor relation,
+with a shared name once, as for a derived relation, and `G.Path` holds a
+path's `weight`, its `counts`, and its `words`. Every query takes the
+observations, a weights record, and the limits:
+
+| Query | Result | Value |
+| --- | --- | --- |
+| `G.weight(obs, w, lim)` | `Real` or `LogWeight` | the sum, over every assignment of words to the unobserved variables, of the product of the factors' weights |
+| `G.v.log_prob(obs, w, lim)` | `LogWeight` | the log of that weight divided by the weight with `v` unobserved: the conditional law of `v`'s word given the other observations |
+| `G.expected_counts(obs, w, lim)` | `G.Counts` | the expected number of uses of each weight under the posterior |
+| `G.best(obs, w, lim)` | `G.Path` | a joint path of maximum weight, with a word for every variable |
+| `G.sample(obs, w, lim)` | `G.Path !{random}` | a joint path drawn from the posterior; its word of a variable is a draw from that variable's posterior marginal |
+| `G.entropy(obs, w, lim)` | `Real` | the entropy of the posterior over joint paths, in nats |
+
+The queries are exact on forests. Each connected component of the graph
+is a derived relation over its variables: its factors join in source
+order, each on the one variable it shares with the factors before it,
+keeping that variable's tape. The components are independent given the
+observations, so their weights multiply and their counts and entropies
+add, and each component is evaluated as the relation queries above
+evaluate a derived relation, under the same limits. A factor that shares
+two variables with the factors before it closes a cycle, which no join
+on one tape expresses: the graph still declares its variables and
+factors, and each query of it is refused where it is called, naming the
+factor. A variable in no factor contributes weight one to every word, so
+the graph has no finite weight unless that variable has a word, and a
+query refuses an observation that leaves it unobserved.
+
+### Ranked words and pruned beliefs
+
+A module that imports `std.data` gets two more members per variable,
+each returning a `std.data` list of `G.v.Ranked` records, which hold a
+word's `log_prob` and its `word`:
+
+| Query | Result | Value |
+| --- | --- | --- |
+| `G.v.best(k, obs, w, lim)` | `List[G.v.Ranked]` | the `k` most probable words of `v` given the other observations, best first, each with its exact conditional log probability |
+| `G.v.beliefs(cand, obs, w, blim)` | `List[G.v.Ranked]` | the candidate words of `v`, in candidate order, with their beliefs under beam-pruned sum-product messages over the candidate words of every variable |
+
+`G.v.best` enumerates the paths of `v`'s component with `v` unobserved,
+in decreasing weight, and scores each new word they spell exactly, as
+`G.v.log_prob` does. It stops once it holds `k` words and the `k`-th is at
+least as probable as all the paths not yet enumerated together, since
+those bound every word not yet seen; fewer than `k` words come back only
+when the law has fewer. Words of equal probability keep the order of
+their first paths. A ranking that is not certain within `work`
+enumerated paths is refused, naming `work`. The paths are enumerated by
+the k-best search of the component's machine, so a component whose
+machine passes through a cycle under the observations (a channel that
+deletes, for instance) refuses `G.v.best`: ranking words there needs
+n-best strings ([Mohri and Riley 2002](https://doi.org/10.21437/ICSLP.2002-401)),
+which ArcWeight does not yet provide.
+
+`G.v.beliefs` is the graph's pruned runtime, the schedule
+[`PrunedStringBPConfig`](../../api/qiec/serialization.md#quivers.qiec.string_solvers.PrunedStringBPConfig)
+runs from Python, and it needs no forest: a graph with a cycle refuses
+its exact queries but serves its beliefs and renderings. The record
+`G.Candidates` has a list of `G.v.Word` per variable without a fixed
+word, empty by default. An unobserved variable's support is its
+candidates, and one without candidates is refused; an observed
+variable's support is its word, and candidates given for it must include
+that word. Each factor's table is its relation's weight at every tuple of
+its variables' candidates, so the weights record and the `states`,
+`work`, and `closure` limits mean what they mean for `G.weight`. The
+limits record `blim` adds the schedule's settings to those of `Limits`:
+
+| Field | Meaning |
+| --- | --- |
+| `beam` | the words each message keeps, at least one |
+| `entries` | the most entries the factor tables may hold together |
+| `iterations` | the most synchronous sweeps, default as in `Limits` |
+| `tolerance` | the residual at which the messages have converged, default as in `Limits` |
+| `damping` | the fraction of the old message mixed into each update, in `[0, 1)`, default `0.0` |
+
+Beliefs that do not converge within `iterations` sweeps, and a beam that
+empties a support, are refused, the latter with the schedule's
+diagnostic. On a forest whose beam keeps every candidate, the beliefs
+are the exact conditional law of `v` restricted to its candidates.
+Without `std.data`, each of these members is refused where it is called,
+naming the import.
+
+Each query elaborates to a checked computation that installs a foreign
+`Compute` handler, attached wherever checked code runs. A transpile
+target refuses an entry that reaches a query with
+`qiec:capability:string-graph-query:ENTRY`.
 
 ## Authored sparse relation transformations
 

@@ -186,11 +186,23 @@ GRAMMAR_ASSETS: dict[str, GrammarAsset] = {
         parser_c_sha256="11ab7e66fbc718df6f989473d097511fdc4920daeeab03f55bebc69e7e1c171f",
         compiled_inputs_sha256="09805f5bead1a3c6871f1985d85d8d7a31fe58ddf6d87e80a9293fae9465c340",
     ),
+    "v0.84.0": GrammarAsset(
+        grammar_json_sha256="8e19ed08cef35bcd13285ff6718a1f0b359f8ef42a5b8f87f6c6aae9e30ec4f9",
+        node_types_sha256="023f626ab2421428b5177d65c6fd56ff9c21ec04fbec4ce57776135ede076e54",
+        parser_c_sha256="3bb984eee9222f30abfb235c817accb5921e649b7b7a9b66e20c4aea4245706c",
+        compiled_inputs_sha256="3f66c2bde623e644c8c928d0dc073353e78c07270f8d5039e1fe265e0dc67b41",
+    ),
+    "v0.85.0": GrammarAsset(
+        grammar_json_sha256="6999491e27b3fa2516ff8408c034221d6bc3e9215fd2fa1a498a830e611c3b0b",
+        node_types_sha256="6fc8de916d2862b59663d8815c5501be085c78d5f0feba2eaff68754cd9cd639",
+        parser_c_sha256="b81816879468e85e93c5b6b87e534c0912b910754b7078677aa4982de3d2d5ca",
+        compiled_inputs_sha256="7dddc70ddc856f6240d55ca488f023b5a3e8513d8007f87badbc2d345d76f0eb",
+    ),
     "HEAD": GrammarAsset(
-        grammar_json_sha256="e3eaa82529fb5d67c17563b1f5224da78753845d40e0d0873a6b78f2bc5d50e0",
-        node_types_sha256="de9dfd427a1df25d9009615710f1e2ec7a3285c23dc25a01fa6d1fbe9e1fbe11",
-        parser_c_sha256="3a3dbfa767c00eb06ece0311f51bb6960d9726e7b30727e786407fe4454f43c5",
-        compiled_inputs_sha256="c0969dc6abc1778d0eef96c3e1be4cbb9d06a565ef6db6437dff7d1c807ec17c",
+        grammar_json_sha256="6999491e27b3fa2516ff8408c034221d6bc3e9215fd2fa1a498a830e611c3b0b",
+        node_types_sha256="6fc8de916d2862b59663d8815c5501be085c78d5f0feba2eaff68754cd9cd639",
+        parser_c_sha256="b81816879468e85e93c5b6b87e534c0912b910754b7078677aa4982de3d2d5ca",
+        compiled_inputs_sha256="7dddc70ddc856f6240d55ca488f023b5a3e8513d8007f87badbc2d345d76f0eb",
     ),
 }
 
@@ -232,6 +244,12 @@ REVISION_SNAPSHOTS: dict[str, str] = {
     "v0.77.0": "v0.77.0",
     "v0.78.0": "v0.78.0",
     "v0.79.0": "v0.78.0",
+    "v0.80.0": "v0.78.0",
+    "v0.81.0": "v0.78.0",
+    "v0.82.0": "v0.78.0",
+    "v0.83.0": "v0.78.0",
+    "v0.84.0": "v0.84.0",
+    "v0.85.0": "v0.85.0",
     "HEAD": "HEAD",
 }
 
@@ -273,7 +291,13 @@ SCHEMA_COMMITS: dict[str, str] = {
     "v0.77.0": "91a0e3fa64139f3b908cbb501be48e97af48d930f48787f7525131d48b33ccf2",
     "v0.78.0": "5850b5dcc5c5ea8ac2f9ab72275968bf2c97649c8ad13d921ae3d65d5134a8d3",
     "v0.79.0": "5850b5dcc5c5ea8ac2f9ab72275968bf2c97649c8ad13d921ae3d65d5134a8d3",
-    "HEAD": "5850b5dcc5c5ea8ac2f9ab72275968bf2c97649c8ad13d921ae3d65d5134a8d3",
+    "v0.80.0": "5850b5dcc5c5ea8ac2f9ab72275968bf2c97649c8ad13d921ae3d65d5134a8d3",
+    "v0.81.0": "5850b5dcc5c5ea8ac2f9ab72275968bf2c97649c8ad13d921ae3d65d5134a8d3",
+    "v0.82.0": "5850b5dcc5c5ea8ac2f9ab72275968bf2c97649c8ad13d921ae3d65d5134a8d3",
+    "v0.83.0": "5850b5dcc5c5ea8ac2f9ab72275968bf2c97649c8ad13d921ae3d65d5134a8d3",
+    "v0.84.0": "5850b5dcc5c5ea8ac2f9ab72275968bf2c97649c8ad13d921ae3d65d5134a8d3",
+    "v0.85.0": "d2cb2448890b2e703d89a459edd6c0e5d3948228097e00dbb1d2d1a9697125bb",
+    "HEAD": "d2cb2448890b2e703d89a459edd6c0e5d3948228097e00dbb1d2d1a9697125bb",
 }
 
 

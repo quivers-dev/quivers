@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from hashlib import sha256
 import re
 from typing import Literal, cast
 
@@ -282,9 +281,9 @@ def _module_digest(module: QiecModule) -> str:
     str
         The SHA-256 hexadecimal digest of the canonical QIEC encoding.
     """
-    from quivers.qiec.serialization import dumps
+    from quivers.qiec.serialization import fingerprint
 
-    return sha256(dumps(module).encode()).hexdigest()
+    return fingerprint(module)
 
 
 def _obligation_key(obligation: EffectLawObligation) -> tuple[str, str, str, str]:

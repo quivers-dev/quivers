@@ -16,7 +16,7 @@ from functools import cache
 import pytest
 import torch
 
-from quivers.core.relations.engine.options import engine_options
+from quivers.core.relations.switches import CompileOptions, engine_options
 from quivers.dsl import loads
 from quivers.qiec.entries import invoke_entry
 from quivers.qiec.evaluator import RuntimeRecord
@@ -271,6 +271,32 @@ def test_a_channel_with_zero_arcs_draws_what_one_without_them_draws(seed: int) -
     """
     closure = _smallest_closure("draw")
     assert _draw("via_dense", closure, seed) == _draw("via_sparse", closure, seed)
+
+
+@pytest.mark.parametrize("seed", (0, 3, 11))
+def test_a_materialized_channel_with_zero_arcs_draws_what_one_without_them_draws(
+    seed: int,
+) -> None:
+    """Without the lazy plan, a seeded draw is the same from either channel.
+
+    The composed relation is then materialized before it is observed, and
+    the draw is taken from that machine without its zero-weight arcs.
+
+    Parameters
+    ----------
+    seed : int
+        The run's seed.
+    """
+    with engine_options(compile=CompileOptions(lazy=False)):
+        # the materialized machine has its own components, so its least
+        # closure is found on the sparse channel, and the dense one runs at
+        # it too
+        closure = 1
+        while _refused("draw", "via_sparse", closure):
+            closure *= 2
+        dense = _draw("via_dense", closure, seed)
+        sparse = _draw("via_sparse", closure, seed)
+    assert dense == sparse
 
 
 @pytest.mark.parametrize("engine", (True, False))

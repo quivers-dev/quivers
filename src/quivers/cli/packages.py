@@ -1,4 +1,4 @@
-"""``qvr lock``, ``qvr build``, ``qvr bump``, ``qvr publish``, and dependency migration.
+"""``qvr lock``, ``qvr build``, ``qvr bump``, ``qvr publish``, ``qvr grant``, and dependency migration.
 
 Surface::
 
@@ -7,6 +7,9 @@ Surface::
     qvr bump --against v1.2.0     # classify the interface change, check the version
     qvr bump --against v1.2.0 --write
     qvr publish INDEX --git URL --rev v1.3.0
+    qvr publish at://alice.example --git URL --rev v1.3.0
+    qvr grant at://index.example @alice.example/worlds
+    qvr grant at://index.example @bob.example/worlds --status transferred
     qvr migrate --dependency worlds@1.0.0..2.0.0 runs/fit.json
 
 Each command works on the package containing the working directory, or the
@@ -25,12 +28,21 @@ from quivers.dsl.modules import ModuleError
 from quivers.dsl.parser import ParseError
 from quivers.packages.bump import BumpError
 from quivers.packages.git import GitCache, GitError
+from quivers.packages.atnames import grant_status
+from quivers.packages.atrepo import is_atproto_index
 from quivers.packages.index import PackageIndexError
 from quivers.packages.lenses import LensError
 from quivers.packages.lockfile import LockfileError
 from quivers.packages.manifest import ManifestError, find_package_root
 from quivers.packages.migration import DependencyMigrationError, DependencyMigrator
-from quivers.packages.release import ReleaseError, bump, previous_version, publish
+from quivers.packages.release import (
+    ReleaseError,
+    bump,
+    previous_version,
+    grant,
+    publish,
+    publish_record,
+)
 from quivers.packages.resolve import ResolutionError
 from quivers.packages.versions import Version, VersionError
 from quivers.packages.workspace import PackageError, Workspace
@@ -95,6 +107,26 @@ def lock_main(args: argparse.Namespace) -> int:
             + (f" at {package.commit[:12]}" if package.commit else "")
             + f"), {modules} module{'s' if modules != 1 else ''}"
         )
+    for granted in locked.grants:
+        note = "" if granted.status == "active" else f" ({granted.status})"
+        print(
+            f"locked grant {granted.name} by {granted.index}: {granted.package}{note}"
+        )
+    for handle in locked.handles:
+        print(f"locked handle {handle.handle}: {handle.did}")
+    for owner, pins in (
+        (locked.root, locked.data),
+        *((package.name, package.data) for package in locked.packages),
+    ):
+        for datum in pins:
+            what = (
+                f"{datum.uri}, {datum.records} records"
+                if datum.source == "layers"
+                else datum.location
+            )
+            print(
+                f"locked data {owner}.{datum.name} ({what}) blake3:{datum.blake3[:12]}"
+            )
     print(f"wrote {workspace.root / 'qvr.lock'}")
     return 0
 
@@ -188,9 +220,8 @@ def publish_main(args: argparse.Namespace) -> int:
     Returns
     -------
     int
-        0 when the entry was committed, 1 on a refusal.
+        0 when the entry was committed (or its record created), 1 on a refusal.
     """
-    index = Path(args.index)
     if args.cache:
         cache = GitCache(Path(args.cache))
     else:
@@ -200,14 +231,48 @@ def publish_main(args: argparse.Namespace) -> int:
             if package is not None
             else GitCache(Path.home() / ".cache" / "quivers" / "packages")
         )
+    target = str(args.index)
     try:
-        entry = publish(index, str(args.git), str(args.rev), cache)
+        if is_atproto_index(target):
+            entry, uri = publish_record(target, str(args.git), str(args.rev), cache)
+            destination = uri
+
+        else:
+            entry = publish(Path(target), str(args.git), str(args.rev), cache)
+            destination = target
+
     except _FAILURES as error:
         return _fail(error)
     print(
         f"published {entry.name} {entry.version.render()} ({entry.url} at "
-        f"{entry.commit[:12]}) to {index}"
+        f"{entry.commit[:12]}) to {destination}"
     )
+    return 0
+
+
+def grant_main(args: argparse.Namespace) -> int:
+    """Run ``qvr grant``.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The parsed arguments.
+
+    Returns
+    -------
+    int
+        0 when the grant was written, 1 on a refusal, 2 on an unknown status.
+    """
+    try:
+        status = grant_status(str(args.status))
+    except ValueError as error:
+        print(f"qvr grant: --status: {error}", file=sys.stderr)
+        return 2
+    try:
+        granted, uri = grant(str(args.index), str(args.package), status=status)
+    except _FAILURES as error:
+        return _fail(error)
+    print(f"granted {granted.name} to {granted.package} ({granted.status}) at {uri}")
     return 0
 
 
@@ -286,6 +351,7 @@ def main(args: argparse.Namespace) -> int:
         "build": build_main,
         "bump": bump_main,
         "publish": publish_main,
+        "grant": grant_main,
     }
     return commands[str(args.cmd)](args)
 

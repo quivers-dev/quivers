@@ -98,6 +98,7 @@ from quivers.qiec.rows import (
     EMPTY_ROW_THEORY,
     RowCombination,
     RowContainment,
+    RowOptional,
     RowPredicate,
     RowTheory,
     entails,
@@ -114,6 +115,7 @@ from quivers.qiec.terms import (
     IndexFold,
     Traverse,
     RecordConcat,
+    RecordDefaults,
     RecordRestriction,
     RecordValue,
     VariantCase,
@@ -3242,6 +3244,7 @@ def infer_value(
         | FieldProjection
         | RecordRestriction
         | RecordConcat
+        | RecordDefaults
         | VariantInjection
         | VariantEmbed
         | Lambda,
@@ -4423,6 +4426,8 @@ def _predicate_rows(predicate: RowPredicate) -> tuple[TypeRow, ...]:
     """
     if isinstance(predicate, RowContainment):
         return (predicate.smaller, predicate.larger)
+    if isinstance(predicate, RowOptional):
+        return (predicate.optional, predicate.larger)
     return (predicate.left, predicate.right, predicate.result)
 
 
@@ -4616,6 +4621,7 @@ def _infer_row_or_function_value(
     | FieldProjection
     | RecordRestriction
     | RecordConcat
+    | RecordDefaults
     | VariantInjection
     | VariantEmbed
     | Lambda,
@@ -4626,7 +4632,7 @@ def _infer_row_or_function_value(
 
     Parameters
     ----------
-    value : RecordValue or FieldProjection or RecordRestriction or RecordConcat or VariantInjection or VariantEmbed or Lambda
+    value : RecordValue or FieldProjection or RecordRestriction or RecordConcat or RecordDefaults or VariantInjection or VariantEmbed or Lambda
         The value.
     registry : KernelRegistry
         Declarations types are resolved against.
@@ -4691,6 +4697,44 @@ def _infer_row_or_function_value(
         kept = _record_row(value.result_type, "a restriction")
         _require_entailed(
             RowContainment(smaller=kept, larger=source), context, "a restriction"
+        )
+        return value.result_type
+    if isinstance(value, RecordDefaults):
+        source = _record_row(
+            infer_value(value.record, registry, context), "a defaulted value"
+        )
+        defaults = _record_row(
+            infer_value(value.defaults, registry, context), "the defaults"
+        )
+        result = _record_row(value.result_type, "a defaulted record")
+        if not defaults.closed or not result.closed:
+            raise KernelError(
+                "a record completed with defaults has closed defaults and a "
+                f"closed result, not {render_type_row(defaults)} and "
+                f"{render_type_row(result)}",
+                "qiec-row",
+            )
+        for field in defaults.fields:
+            if result.lookup(field.label) != field.type:
+                raise KernelError(
+                    f"the default {field.label!r} : {render_static(field.type)} is "
+                    f"not a field of {render_static(value.result_type)}",
+                    "qiec-row",
+                )
+        required = TypeRow(
+            fields=tuple(
+                field for field in result.fields if field.label not in defaults.labels
+            )
+        )
+        _require_entailed(
+            RowContainment(smaller=required, larger=source),
+            context,
+            "a record completed with defaults",
+        )
+        _require_entailed(
+            RowOptional(optional=defaults, larger=source),
+            context,
+            "a record completed with defaults",
         )
         return value.result_type
     if isinstance(value, RecordConcat):

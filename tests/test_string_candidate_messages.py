@@ -41,13 +41,16 @@ class _GeometricWeights(nn.Module):
 def _geometric():
     source = _GeometricWeights()
     topology = RelationTopology(
-        (_TAPE,),
-        0,
-        1,
-        (Arc(0, 0, (0,), 0), Arc(0, 0, (1,), 0)),
-        (Boundary(0, 2),),
-        (Boundary(0, 1),),
-        ("repeat", "stop", "unit"),
+        tapes=(_TAPE,),
+        input_tapes=0,
+        n_states=1,
+        arcs=(
+            Arc(source=0, target=0, labels=(0,), weight=0),
+            Arc(source=0, target=0, labels=(1,), weight=0),
+        ),
+        initial=(Boundary(state=0, weight=2),),
+        final=(Boundary(state=0, weight=1),),
+        weight_names=("repeat", "stop", "unit"),
     )
     return RationalRelation(topology, source, algebra=LOG_PROB), source
 
@@ -97,13 +100,13 @@ def test_direct_complement_retains_tiny_positive_mass():
 
 def test_full_support_zero_beam_and_resource_refusal_are_distinct():
     topology = RelationTopology(
-        (_TAPE,),
-        0,
-        2,
-        (Arc(0, 1, (1,), 0),),
-        (Boundary(0, 0),),
-        (Boundary(1, 0),),
-        ("unit",),
+        tapes=(_TAPE,),
+        input_tapes=0,
+        n_states=2,
+        arcs=(Arc(source=0, target=1, labels=(1,), weight=0),),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=1, weight=0),),
+        weight_names=("unit",),
     )
     relation = RationalRelation(topology, torch.zeros(1), algebra=LOG_PROB)
     plan = StringCandidatePlan(relation, ((0,), (1,)), max_states=64, max_work=192)

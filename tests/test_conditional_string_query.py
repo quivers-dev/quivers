@@ -32,13 +32,16 @@ def test_conditional_output_mass_uses_exact_insertion_closure_and_live_weights(a
             return self.slots.log() if algebra is LOG_PROB else self.slots
 
     topology = RelationTopology(
-        (_INPUT, _OUTPUT),
-        1,
-        2,
-        (Arc(0, 0, (None, 1), 0), Arc(0, 1, (0, 0), 1)),
-        (Boundary(0, 2),),
-        (Boundary(1, 2),),
-        ("insert", "consume", "unit"),
+        tapes=(_INPUT, _OUTPUT),
+        input_tapes=1,
+        n_states=2,
+        arcs=(
+            Arc(source=0, target=0, labels=(None, 1), weight=0),
+            Arc(source=0, target=1, labels=(0, 0), weight=1),
+        ),
+        initial=(Boundary(state=0, weight=2),),
+        final=(Boundary(state=1, weight=2),),
+        weight_names=("insert", "consume", "unit"),
     )
     source = Source()
     relation = RationalRelation(topology, source, algebra=algebra)
@@ -76,17 +79,17 @@ def test_conditional_output_mass_uses_exact_insertion_closure_and_live_weights(a
 
 def test_all_input_tapes_are_conditioned_in_their_original_order():
     topology = RelationTopology(
-        (_INPUT, _SHARED, _OUTPUT),
-        2,
-        3,
-        (
-            Arc(0, 1, (0, None, 1), 0),
-            Arc(1, 2, (None, 1, None), 1),
-            Arc(0, 2, (0, 1, 0), 1),
+        tapes=(_INPUT, _SHARED, _OUTPUT),
+        input_tapes=2,
+        n_states=3,
+        arcs=(
+            Arc(source=0, target=1, labels=(0, None, 1), weight=0),
+            Arc(source=1, target=2, labels=(None, 1, None), weight=1),
+            Arc(source=0, target=2, labels=(0, 1, 0), weight=1),
         ),
-        (Boundary(0, 2),),
-        (Boundary(2, 2),),
-        ("step", "finish", "unit"),
+        initial=(Boundary(state=0, weight=2),),
+        final=(Boundary(state=2, weight=2),),
+        weight_names=("step", "finish", "unit"),
     )
     relation = RationalRelation(
         topology, torch.tensor([0.5, 0.25, 1.0], dtype=torch.float64), algebra=MARKOV

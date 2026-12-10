@@ -21,11 +21,12 @@ import json
 from pathlib import Path
 import weakref
 from types import MappingProxyType
-from typing import Literal, NoReturn, Protocol, cast
+from typing import TYPE_CHECKING, Literal, NoReturn, Protocol, cast
 
 import didactic.api as dx
 import torch
 
+from quivers._lazy import lazy_module
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.evaluator import (
@@ -67,7 +68,22 @@ from quivers.qiec.canonical import (
 )
 from quivers.qiec.contracts import ContractNotMet, FailurePolicy
 from quivers.qiec.effects import HandlerDef, ResumptionGrade
+from quivers.qiec._boolean_chart import boolean_chart_handler
+from quivers.qiec._boolean_deduction_outcomes import deduction_boolean_outcomes_handler
+from quivers.qiec.deduction_outcomes import (
+    deduction_outcomes_handler,
+    deduction_proofs_handler,
+    outcome_grouping_handler,
+    outcome_law_handler,
+)
+from quivers.qiec.host_values import HostValueError, typed_host_value
+from quivers.qiec.linear_deduction import linear_goal_handler
+from quivers.qiec.relation_capped_path_law import CappedRelationPathLaw
+from quivers.qiec.relation_path_law import RelationPathLaw
+from quivers.qiec.structured_sampleables import FiniteSampleable
 from quivers.qiec.foreign import (
+    StringGraphBeliefQuery,
+    StringGraphQuery,
     DeductionLinearGoal,
     DeductionBooleanChart,
     TextRelationQuery,
@@ -146,6 +162,15 @@ from quivers.qiec.types import (
     VariantType,
     product_type,
 )
+
+if TYPE_CHECKING:
+    from quivers.qiec import _string_graph_queries, _text_relation
+else:
+    # the query runtimes of relations and string graphs load the relation
+    # engine, and with it NumPy, when a handler is installed for a run;
+    # importing and checking a module reads only their contracts
+    _string_graph_queries = lazy_module("quivers.qiec._string_graph_queries")
+    _text_relation = lazy_module("quivers.qiec._text_relation")
 
 
 type TraceObserver = Callable[["ExecutionTraceEvent"], None]
@@ -709,20 +734,16 @@ class CoreRuntimeProvider(QiecModel):
                 "Random",
             )
         if isinstance(semantics, DeductionLinearGoal):
-            from quivers.qiec.linear_deduction import linear_goal_handler
-
             return linear_goal_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
             )
         if isinstance(semantics, TextRelationQuery):
-            from quivers.qiec._text_relation import text_relation_handler
-
-            return text_relation_handler(definition, semantics)
+            return _text_relation.text_relation_handler(definition, semantics)
+        if isinstance(semantics, StringGraphQuery | StringGraphBeliefQuery):
+            return _string_graph_queries.string_graph_handler(definition, semantics)
         if isinstance(semantics, DeductionBooleanChart):
-            from quivers.qiec._boolean_chart import boolean_chart_handler
-
             return boolean_chart_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
@@ -730,26 +751,18 @@ class CoreRuntimeProvider(QiecModel):
                 module.constructors,
             )
         if isinstance(semantics, DeductionBooleanOutcomes):
-            from quivers.qiec._boolean_deduction_outcomes import (
-                deduction_boolean_outcomes_handler,
-            )
-
             return deduction_boolean_outcomes_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
             )
         if isinstance(semantics, DeductionOutcomes):
-            from quivers.qiec.deduction_outcomes import deduction_outcomes_handler
-
             return deduction_outcomes_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
             )
         if isinstance(semantics, DeductionOutcomeGrouping):
-            from quivers.qiec.deduction_outcomes import outcome_grouping_handler
-
             return outcome_grouping_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
@@ -757,8 +770,6 @@ class CoreRuntimeProvider(QiecModel):
                 module=module,
             )
         if isinstance(semantics, DeductionOutcomeLaw):
-            from quivers.qiec.deduction_outcomes import outcome_law_handler
-
             return outcome_law_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
@@ -766,8 +777,6 @@ class CoreRuntimeProvider(QiecModel):
                 _registry_of(module),
             )
         if isinstance(semantics, DeductionProofs):
-            from quivers.qiec.deduction_outcomes import deduction_proofs_handler
-
             return deduction_proofs_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
@@ -2013,8 +2022,6 @@ def run_named(
             selected.origin,
         )
 
-    from quivers.qiec.host_values import HostValueError, typed_host_value
-
     # the arguments are read against the module's declarations before the
     # module is validated (below, where a failure is `qiec-run-module`), so
     # an argument's refusal still comes first
@@ -2022,30 +2029,31 @@ def run_named(
         declarations = _REGISTRIES.get(module) or declaration_registry(module)
     except Exception:
         declarations = None
-    try:
-        arguments = (
-            tuple(
-                typed_host_value(
-                    declarations,
-                    parameter.type,
-                    value,
-                    f"${parameter.name}",
-                    attachments.numbers,
+    if declarations is not None:
+        read: list[object] = []
+        for position, (parameter, value) in enumerate(
+            zip(specialized_parameters, arguments, strict=True)
+        ):
+            try:
+                read.append(
+                    typed_host_value(
+                        declarations,
+                        parameter.type,
+                        value,
+                        f"${parameter.name}",
+                        attachments.numbers,
+                    )
                 )
-                for parameter, value in zip(
-                    specialized_parameters, arguments, strict=True
+            except HostValueError as error:
+                _fail(
+                    "qiec-run-argument",
+                    f"argument {position} ({parameter.name}) does not inhabit "
+                    f"{_render_type(parameter.type)}: {error.path} does not read "
+                    f"as {error.expected}: {error.detail}",
+                    selected.name,
+                    selected.origin,
                 )
-            )
-            if declarations is not None
-            else arguments
-        )
-    except HostValueError as error:
-        _fail(
-            "qiec-run-argument",
-            f"argument {error.path} does not read as {error.expected}: {error.detail}",
-            selected.name,
-            selected.origin,
-        )
+        arguments = tuple(read)
     arguments = tuple(
         machine_value(parameter.type, value, attachments.numbers)
         for parameter, value in zip(specialized_parameters, arguments, strict=True)
@@ -2908,10 +2916,6 @@ def _core_validator(type_: TypeExpr) -> RuntimeValidator | None:
         return lambda value: isinstance(value, str)
     if isinstance(type_, TypeApplication):
         if type_.constructor == SAMPLEABLE_CONSTRUCTOR:
-            from quivers.qiec.relation_capped_path_law import CappedRelationPathLaw
-            from quivers.qiec.relation_path_law import RelationPathLaw
-            from quivers.qiec.structured_sampleables import FiniteSampleable
-
             return lambda value: (
                 value.element == type_.arguments[0]
                 if isinstance(
@@ -3227,7 +3231,8 @@ def _render_type(type_: TypeExpr) -> str:
     -------
     str
         Source-like text: variable names, ``Head[args]`` applications,
-        ``A -> B`` functions, and ``Eq[l, r]`` equalities.
+        ``A -> B`` functions, ``Eq[l, r]`` equalities, and records and
+        variants by their rows.
     """
     if isinstance(type_, TypeVariable):
         return type_.name
@@ -3242,7 +3247,7 @@ def _render_type(type_: TypeExpr) -> str:
         return f"{_render_type(type_.parameter)} -> {_render_type(type_.result)}"
     if isinstance(type_, EqualityType):
         return f"Eq[{_render_static(type_.left)}, {_render_static(type_.right)}]"
-    return repr(type_)
+    return render_static(type_)
 
 
 def _render_static(argument: StaticArgument) -> str:
@@ -3263,8 +3268,6 @@ def _render_static(argument: StaticArgument) -> str:
     ):
         return _render_type(argument)
     if isinstance(argument, IndexSum):
-        from quivers.qiec.types import render_static
-
         return render_static(argument)
     if isinstance(argument, IndexConstructor):
         if not argument.arguments:

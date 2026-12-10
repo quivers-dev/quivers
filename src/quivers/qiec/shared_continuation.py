@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from hashlib import sha256
 from math import isfinite
 from typing import cast
 
@@ -18,7 +17,7 @@ from quivers.qiec.identifiers import (
 from quivers.qiec.laws import _validate_limit
 from quivers.qiec.module import NamedComputation, QiecModule, validate_module
 from quivers.qiec.primitives import PRIMITIVES
-from quivers.qiec.serialization import dumps
+from quivers.qiec.serialization import fingerprint
 from quivers.qiec.state_specialization import _Companion, _LocalNames, _relocate
 from quivers.qiec.terms import (
     Bind,
@@ -408,7 +407,7 @@ def specialize_shared_fork(
     validate_module(output)
     return SharedForkPlan(
         module=output,
-        source_digest=sha256(dumps(module).encode("utf-8")).hexdigest(),
+        source_digest=fingerprint(module),
         computation=owner.id,
         handler=handler.id,
         instance=install.instance,

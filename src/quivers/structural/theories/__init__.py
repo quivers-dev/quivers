@@ -16,45 +16,48 @@ Keeping the two apart is what lets the kernel import
   judgments.
 """
 
-from __future__ import annotations
+from typing import TYPE_CHECKING
 
-from quivers.structural.theories.judgments import (
-    LOOKUP,
-    VARIABLE,
-    Atom,
-    ContextPattern,
-    ContextValue,
-    Derivation,
-    Goal,
-    JudgmentArgument,
-    JudgmentError,
-    JudgmentFailure,
-    JudgmentForm,
-    JudgmentRule,
-    JudgmentSystem,
-    VariablePattern,
-    build_atom,
-    check_modes,
-    probability_weights,
-    rule_from_text,
-)
-from quivers.structural.theories.nbe import (
-    OPAQUE_TYPE,
-    FunctionStructure,
-    MonadStructure,
-    NormalizationError,
-    Normalizer,
-    Pending,
-    ProductStructure,
-    Residual,
-    Returned,
-    SemanticFunction,
-    SemanticPair,
-    TypeDirectedStructure,
-    attach_types,
-    recognize,
-)
-from quivers.structural.theories.theory import SignatureTheory
+from quivers._lazy import lazy_package
+
+if TYPE_CHECKING:
+    from quivers.structural.theories.judgments import (
+        LOOKUP,
+        VARIABLE,
+        Atom,
+        ContextPattern,
+        ContextValue,
+        Derivation,
+        Goal,
+        JudgmentArgument,
+        JudgmentError,
+        JudgmentFailure,
+        JudgmentForm,
+        JudgmentRule,
+        JudgmentSystem,
+        VariablePattern,
+        build_atom,
+        check_modes,
+        probability_weights,
+        rule_from_text,
+    )
+    from quivers.structural.theories.nbe import (
+        OPAQUE_TYPE,
+        FunctionStructure,
+        MonadStructure,
+        NormalizationError,
+        Normalizer,
+        Pending,
+        ProductStructure,
+        Residual,
+        Returned,
+        SemanticFunction,
+        SemanticPair,
+        TypeDirectedStructure,
+        attach_types,
+        recognize,
+    )
+    from quivers.structural.theories.theory import SignatureTheory
 
 __all__ = [
     "LOOKUP",
@@ -91,3 +94,5 @@ __all__ = [
     "recognize",
     "SignatureTheory",
 ]
+
+__getattr__, __dir__ = lazy_package(__name__)

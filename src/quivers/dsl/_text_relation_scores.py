@@ -22,8 +22,9 @@ from quivers.dsl._relation_specs import (
 )
 from quivers.dsl.program_elaboration import RANDOM_INSTANCE
 from quivers.qiec._symbol_codes import ambiguous_spelling, render_spelling
-from quivers.qiec._text_relation import (
-    LIMITS_TYPE,
+from quivers.qiec._text_relation_contract import (
+    LIMIT_BOUNDS_TYPE,
+    LIMIT_SOLVE_DEFAULTS,
     carrier_type,
     query_types,
     record_types,
@@ -45,13 +46,17 @@ from quivers.qiec.effects import (
     SiteProvenance,
     instantiate_effect,
 )
-from quivers.qiec.foreign import TextRelationQuery
+from quivers.qiec.foreign import (
+    StringGraphBeliefQuery,
+    StringGraphQuery,
+    TextRelationQuery,
+)
 from quivers.qiec.identifiers import ComputationId, ConstructorId, FamilyId, HandlerId
 from quivers.qiec.kinds import DATA_ROW, NAT, TypeBinder
 from quivers.qiec.module import NamedComputation, NamedEffectInstance
 from quivers.qiec.names import member_name
 from quivers.qiec.relations import RationalRelationSpec
-from quivers.qiec.rows import RowContainment
+from quivers.qiec.rows import RowContainment, RowOptional, RowPredicate
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -63,6 +68,7 @@ from quivers.qiec.terms import (
     LiteralValue,
     Local,
     Perform,
+    RecordDefaults,
     RecordFieldValue,
     RecordRestriction,
     RecordValue,
@@ -92,6 +98,7 @@ if TYPE_CHECKING:
 
 
 _ROW = "r"
+_LIMITS_ROW = "l"
 
 
 def _relations(elaborator: _Elaborator) -> dict[str, TextRelation]:
@@ -660,16 +667,8 @@ def _query(
     NamedComputation
         The checked computation.
     """
-    source = elaborator.source
     operation = adapter.operation
     member = operation if adapter.tape is None else f"text{adapter.tape}"
-    computation_name = member_name(name, member)
-    if computation_name in elaborator.computation_signatures:
-        elaborator._fail(
-            declaration,
-            f"duplicate computation {computation_name!r}",
-            code="qiec-relation-declaration",
-        )
     inputs, result = query_types(adapter, families)
     # the request carries one scalar per weight slot; a relation with
     # indexed or constant weights reads its slots from the user's record
@@ -681,7 +680,111 @@ def _query(
         "best": user_path,
         "sample": user_path,
     }.get(operation, result)
-    path = ("text_relation_queries", name, member)
+    return declare_query(
+        elaborator,
+        declaration,
+        member_name(name, member),
+        ("text_relation_queries", name, member),
+        adapter,
+        inputs,
+        result,
+        observations=(
+            tuple(f"word{index}" for index in range(len(families)))
+            if adapter.tape is None
+            else ("word",)
+        ),
+        rendering=adapter.tape is not None,
+        layout=layout,
+        user_weights=user_weights,
+        user_result=user_result,
+        slots_helper=slots_helper,
+    )
+
+
+def declare_query(
+    elaborator: _Elaborator,
+    declaration: object,
+    computation_name: str,
+    path: tuple[str | int, ...],
+    adapter: TextRelationQuery | StringGraphQuery | StringGraphBeliefQuery,
+    inputs: tuple[TypeExpr, ...],
+    result: TypeExpr,
+    *,
+    observations: tuple[str, ...],
+    rendering: bool,
+    layout: TextRelation | None,
+    user_weights: RecordType,
+    user_result: TypeExpr,
+    slots_helper: ComputationSignature | None,
+    bounds: RecordType = LIMIT_BOUNDS_TYPE,
+    settings: tuple[tuple[str, TypeExpr, float | int], ...] = LIMIT_SOLVE_DEFAULTS,
+) -> NamedComputation:
+    """Declare and check a computation that serves one foreign query.
+
+    A query takes its leading arguments (its observations, and a count or
+    candidates where it has them), then any record with at least the
+    weights fields, cut down to them, then any record with at least the
+    limit bounds, completed with the default of each setting it omits; a
+    sample also draws its seed. A rendering takes one word and nothing
+    else.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    declaration : object
+        The generating declaration, for diagnostics.
+    computation_name : str
+        The computation's name.
+    path : tuple
+        The structural path of the computation.
+    adapter : TextRelationQuery or StringGraphQuery
+        The foreign descriptor of the request.
+    inputs : tuple of TypeExpr
+        The request's argument types.
+    result : TypeExpr
+        The request's result type.
+    observations : tuple of str
+        The names of the leading parameters, before the weights.
+    rendering : bool
+        Whether the computation renders a word rather than querying.
+    layout : TextRelation or None
+        The weights layout whose slots the request reads, or None when the
+        request reads the user's fields.
+    user_weights : RecordType
+        The weights record the user passes.
+    user_result : TypeExpr
+        The result type the user reads.
+    slots_helper : ComputationSignature or None
+        The computation that reads the slot record from the user's weights,
+        when ``layout`` is given.
+    bounds : RecordType
+        The fields every limits record of the query has.
+    settings : tuple
+        The fields a limits record may omit, each with its type and
+        default; the request receives the bounds and every setting.
+
+    Returns
+    -------
+    NamedComputation
+        The checked computation.
+    """
+    source = elaborator.source
+    limits_type = RecordType(
+        row=TypeRow(
+            fields=(
+                *bounds.row.fields,
+                *(RowField(label=label, type=type_) for label, type_, _ in settings),
+            )
+        )
+    )
+    operation = adapter.operation
+    if computation_name in elaborator.computation_signatures:
+        elaborator._fail(
+            declaration,
+            f"duplicate computation {computation_name!r}",
+            code="qiec-relation-declaration",
+        )
     effect = COMPUTE_EFFECT.apply((product_type(*inputs), result))
     instance = NamedEffectInstance(
         name=member_name(computation_name, "compute"),
@@ -709,38 +812,67 @@ def _query(
     if instance.name in elaborator.instances or handler.name in elaborator.handlers:
         elaborator._fail(
             declaration,
-            f"relation query {computation_name!r} conflicts with an attachment",
+            f"generated query {computation_name!r} conflicts with an attachment",
             code="qiec-relation-declaration",
         )
     elaborator.instances[instance.name] = instance
     elaborator.handlers[handler.name] = handler
     elaborator.registry.register_handler(handler)
 
+    count = len(observations)
     telescope: tuple[TypeBinder, ...] = ()
-    predicates: tuple[RowContainment, ...] = ()
-    if adapter.tape is None:
+    predicates: tuple[RowPredicate, ...] = ()
+    if not rendering:
         # any record with at least the weights fields is accepted and cut
         # down to exactly the weights record before the request
-        weights = inputs[len(families)] if layout is None else user_weights
+        weights = inputs[count] if layout is None else user_weights
         assert isinstance(weights, RecordType)
         row = TypeVariable(name=_ROW, kind=DATA_ROW)
-        telescope = (TypeBinder(name=_ROW, kind=DATA_ROW),)
-        predicates = (RowContainment(smaller=weights.row, larger=TypeRow(tail=row)),)
+        # any record with at least the bounds is accepted, and completed
+        # with the default of each solve setting it omits
+        limits_row = TypeRow(tail=TypeVariable(name=_LIMITS_ROW, kind=DATA_ROW))
+        solve = TypeRow(
+            fields=tuple(
+                RowField(label=label, type=type_) for label, type_, _ in settings
+            )
+        )
+        telescope = (
+            TypeBinder(name=_ROW, kind=DATA_ROW),
+            TypeBinder(name=_LIMITS_ROW, kind=DATA_ROW),
+        )
+        predicates = (
+            RowContainment(smaller=weights.row, larger=TypeRow(tail=row)),
+            RowContainment(smaller=bounds.row, larger=limits_row),
+            RowOptional(optional=solve, larger=limits_row),
+        )
         open_weights = RecordType(row=TypeRow(tail=row))
         parameters = (
             *(
-                Local(name=f"word{index}", type=word)
-                for index, word in enumerate(families)
+                Local(name=label, type=word)
+                for label, word in zip(observations, inputs[:count], strict=True)
             ),
             Local(name="weights", type=open_weights),
-            Local(name="limits", type=LIMITS_TYPE),
+            Local(name="limits", type=RecordType(row=limits_row)),
         )
         arguments: list[Value] = [Var(local=local) for local in parameters]
-        arguments[len(families)] = RecordRestriction(
-            record=Var(local=parameters[len(families)]), result_type=weights
+        arguments[count] = RecordRestriction(
+            record=Var(local=parameters[count]), result_type=weights
+        )
+        arguments[count + 1] = RecordDefaults(
+            record=Var(local=parameters[count + 1]),
+            defaults=RecordValue(
+                fields=tuple(
+                    RecordFieldValue(
+                        label=label, value=LiteralValue(value=value, type=type_)
+                    )
+                    for label, type_, value in settings
+                ),
+                result_type=RecordType(row=solve),
+            ),
+            result_type=limits_type,
         )
     else:
-        parameters = (Local(name="word", type=inputs[0]),)
+        parameters = (Local(name=observations[0], type=inputs[0]),)
         arguments = [Var(local=parameters[0])]
     effects = EMPTY_ROW
     seed: tuple[Local, EffectRequest] | None = None
@@ -753,8 +885,8 @@ def _query(
     slots: Local | None = None
     if layout is not None:
         assert slots_helper is not None
-        slots = Local(name="slots", type=inputs[len(families)])
-        arguments[len(families)] = Var(local=slots)
+        slots = Local(name="slots", type=inputs[count])
+        arguments[count] = Var(local=slots)
     signature = ComputationSignature(
         id=ComputationId.derive(source.module_name, "computation", computation_name),
         name=computation_name,
@@ -803,7 +935,7 @@ def _query(
                 static_arguments=(),
                 arguments=(
                     RecordRestriction(
-                        record=Var(local=parameters[len(families)]),
+                        record=Var(local=parameters[count]),
                         result_type=user_weights,
                     ),
                 ),
@@ -823,7 +955,12 @@ def _query(
 def declare_text_relation_queries(
     elaborator: _Elaborator,
 ) -> tuple[NamedComputation, ...]:
-    """Declare and check the queries and renderings of every text relation.
+    """Declare and check the demanded queries and renderings of text relations.
+
+    A member is declared when the module names it or a caller asks for it
+    (`_Elaborator.demanded_members`); a relation whose weights are not its
+    fields also gets the helper that reads its slots, when a demanded query
+    reads them.
 
     Parameters
     ----------
@@ -839,7 +976,7 @@ def declare_text_relation_queries(
     if not relations:
         return ()
     if elaborator.effects.setdefault("Compute", COMPUTE_EFFECT) != COMPUTE_EFFECT:
-        first = next(iter(relations.values()))[0]
+        first = next(iter(relations.values())).declaration
         elaborator._fail(
             first,
             "text relation queries require the prelude Compute interface",
@@ -863,24 +1000,36 @@ def declare_text_relation_queries(
             for index in range(len(alphabets))
         )
         layout = relation_layout(spec)
+        demanded = elaborator.demanded_members
+        renderings = [
+            index
+            for index in range(len(alphabets))
+            if member_name(name, f"text{index}") in demanded
+        ]
+        operations = [
+            operation
+            for operation in TEXT_RELATION_QUERIES
+            if member_name(name, operation) in demanded
+            and not (
+                operation == "log_prob" and layout.input_tapes == len(layout.tapes)
+            )
+            and not (
+                operation == "expected_arc_counts"
+                and not isinstance(spec, RationalRelationSpec)
+            )
+        ]
         helper = None
-        if not relation.flat:
+        if not relation.flat and operations:
             helper, body = _slots_helper(elaborator, name, relation, families)
             bodies.append(body)
-        for index in range(len(alphabets)):
+        for index in renderings:
             adapter = _adapter(elaborator, name, spec, alphabets, "text", index)
             bodies.append(
                 _query(
                     elaborator, name, declaration, adapter, families, relation, helper
                 )
             )
-        for operation in TEXT_RELATION_QUERIES:
-            if operation == "log_prob" and layout.input_tapes == len(layout.tapes):
-                continue
-            if operation == "expected_arc_counts" and not isinstance(
-                spec, RationalRelationSpec
-            ):
-                continue
+        for operation in operations:
             adapter = _adapter(elaborator, name, spec, alphabets, operation)
             bodies.append(
                 _query(

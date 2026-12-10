@@ -56,13 +56,16 @@ _B = StringSet(alphabet=FinSet(name="B", cardinality=2))
 def _prior(algebra, tied=_TIED, unit=_UNIT):
     return RationalRelationSpec.of(
         RelationTopology(
-            (_A,),
-            0,
-            2,
-            (Arc(0, 1, (0,), 0), Arc(0, 1, (1,), 1)),
-            (Boundary(0, 1),),
-            (Boundary(1, 1),),
-            ("zero", "unit"),
+            tapes=(_A,),
+            input_tapes=0,
+            n_states=2,
+            arcs=(
+                Arc(source=0, target=1, labels=(0,), weight=0),
+                Arc(source=0, target=1, labels=(1,), weight=1),
+            ),
+            initial=(Boundary(state=0, weight=1),),
+            final=(Boundary(state=1, weight=1),),
+            weight_names=("zero", "unit"),
         ),
         algebra,
         (tied, unit),
@@ -70,16 +73,16 @@ def _prior(algebra, tied=_TIED, unit=_UNIT):
 
 
 def _coupling(algebra):
-    repeated = Arc(0, 1, (0, 1), 0)
+    repeated = Arc(source=0, target=1, labels=(0, 1), weight=0)
     return RationalRelationSpec.of(
         RelationTopology(
-            (_A, _B),
-            1,
-            2,
-            (repeated, repeated, Arc(0, 1, (1, 1), 1)),
-            (Boundary(0, 1),),
-            (Boundary(1, 1),),
-            ("tied", "unit"),
+            tapes=(_A, _B),
+            input_tapes=1,
+            n_states=2,
+            arcs=(repeated, repeated, Arc(source=0, target=1, labels=(1, 1), weight=1)),
+            initial=(Boundary(state=0, weight=1),),
+            final=(Boundary(state=1, weight=1),),
+            weight_names=("tied", "unit"),
         ),
         algebra,
         (_TIED, _UNIT),

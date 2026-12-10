@@ -17,11 +17,20 @@ and a floating entry as the shortest decimal that rounds to it, so the float
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import torch
 
 from quivers.core.algebras import RealAlgebra, _GOLAN, _UNITAL_TESTS
 from quivers.core.laws import Proved
+from quivers._lazy import lazy_module
 from quivers.core.exact import RationalTensor, entries_of, exact_scalar
+
+if TYPE_CHECKING:
+    import numpy as np
+else:
+    # a floating tensor becomes an object array of fractions only on demand
+    np = lazy_module("numpy")
 
 
 def as_rational(t: torch.Tensor) -> RationalTensor:
@@ -46,8 +55,6 @@ def as_rational(t: torch.Tensor) -> RationalTensor:
     if isinstance(t, RationalTensor):
         return t
     if t.is_floating_point():
-        import numpy as np
-
         host = t.detach().cpu().to(torch.float64)
         entries = np.empty(host.numel(), dtype=object)
         entries[:] = [exact_scalar(float(item)) for item in host.reshape(-1).tolist()]

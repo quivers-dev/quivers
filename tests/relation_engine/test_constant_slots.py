@@ -12,7 +12,7 @@ import pytest
 
 from quivers.core.algebras import MARKOV
 from quivers.dsl import loads
-from quivers.qiec._text_relation import slot_constants, weight_fields
+from quivers.qiec._text_relation_contract import slot_constants, weight_fields
 from quivers.qiec.entries import invoke_entry
 from quivers.qiec.contracts import ParameterId
 from quivers.qiec.relations import RationalRelationSpec
@@ -103,9 +103,9 @@ def _spec(constants):
         tapes=(StringSet(alphabet=FinSet(name="Sigma", cardinality=2)),),
         input_tapes=1,
         n_states=1,
-        arcs=(Arc(0, 0, (0,), 0),),
-        initial=(Boundary(0, 1),),
-        final=(Boundary(0, 1),),
+        arcs=(Arc(source=0, target=0, labels=(0,), weight=0),),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=0, weight=1),),
         weight_names=("w", "=1.0"),
     )
     identities = (

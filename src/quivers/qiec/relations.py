@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
 from functools import cached_property
 from math import isfinite
 from typing import Literal, cast
@@ -39,7 +38,7 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
 from quivers.qiec.kinds import NAT
 from quivers.qiec.contracts import ParameterId
-from quivers.qiec.foreign import KERNEL_ALGEBRAS
+from quivers.qiec._kernel_algebras import KERNEL_ALGEBRAS
 from quivers.qiec.types import REAL, AxisExtent, IndexLiteral, TypeExpr
 
 
@@ -417,9 +416,16 @@ class RationalRelationSpec(QiecModel):
             ),
             input_tapes=self.input_tapes,
             n_states=self.n_states,
-            arcs=tuple(Arc(*record) for record in self.arcs),
-            initial=tuple(Boundary(*record) for record in self.initial),
-            final=tuple(Boundary(*record) for record in self.final),
+            arcs=tuple(
+                Arc(source=source, target=target, labels=labels, weight=weight)
+                for source, target, labels, weight in self.arcs
+            ),
+            initial=tuple(
+                Boundary(state=state, weight=weight) for state, weight in self.initial
+            ),
+            final=tuple(
+                Boundary(state=state, weight=weight) for state, weight in self.final
+            ),
             weight_names=self.weight_names,
         )
 
@@ -843,11 +849,9 @@ class ConditionedRelation(QiecModel):
                 "conditional output likelihood requires input and output tapes"
             )
         epsilon = (None,) * (len(topology.tapes) - split)
-        erased = replace(
-            topology,
+        erased = topology.with_(
             arcs=tuple(
-                replace(arc, labels=arc.labels[:split] + epsilon)
-                for arc in topology.arcs
+                arc.with_(labels=arc.labels[:split] + epsilon) for arc in topology.arcs
             ),
         )
         return _compile_paths(
@@ -888,8 +892,9 @@ class FixedRelationRequest(QiecModel):
     words. The `path_entropy` operation returns the conditional
     entropy of the accepting paths in nats. For `best_path_weight`,
     the highest-weight positive path supplies its original scalar
-    weight. This objective requires an acyclic productive graph.
-    The wire contains the
+    weight; a cyclic productive graph is ranked when the request grants
+    closure, and a cycle whose weight exceeds one, which leaves no path of
+    maximum weight, is refused. The wire contains the
     request and stable relation specification. The provider binds
     its live scalar parameters.
 
@@ -937,10 +942,6 @@ class FixedRelationRequest(QiecModel):
             self.max_work,
             self.max_closure_size,
         )
-        if self.operation == "best_path_weight" and self.max_closure_size is not None:
-            raise ValueError(
-                "best path weight requires an acyclic query without closure"
-            )
         topology = self.relation.topology
         if self.operation == "conditional_log_prob" and not (
             0 < topology.input_tapes < len(topology.tapes)

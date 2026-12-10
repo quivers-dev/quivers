@@ -1,6 +1,5 @@
 """Enumerative forward-KL and proximal-optimality tests on sparse languages."""
 
-from dataclasses import replace
 from itertools import product
 from math import log
 
@@ -29,17 +28,17 @@ _POLICY = dict(max_states=200, max_work=1200, max_iterations=2500)
 
 def _language(first=0.0, second=0.0):
     topology = RelationTopology(
-        (_TAPE,),
-        0,
-        3,
-        tuple(
-            Arc(state, state + 1, (symbol,), symbol)
+        tapes=(_TAPE,),
+        input_tapes=0,
+        n_states=3,
+        arcs=tuple(
+            Arc(source=state, target=state + 1, labels=(symbol,), weight=symbol)
             for state in range(2)
             for symbol in range(2)
         ),
-        (Boundary(0, 2),),
-        tuple(Boundary(state, 2) for state in range(3)),
-        ("a", "b", "unit"),
+        initial=(Boundary(state=0, weight=2),),
+        final=tuple(Boundary(state=state, weight=2) for state in range(3)),
+        weight_names=("a", "b", "unit"),
     )
     weights = nn.Parameter(torch.tensor([first, second, 0], dtype=torch.float64))
     return RationalRelation(topology, weights, algebra=LOG_PROB), weights
@@ -152,13 +151,15 @@ def test_fixed_step_matches_global_covariance_bound_and_counts_moment_evaluation
 def test_backtracking_counts_rejected_sparse_moment_trials():
     length = 8
     topology = RelationTopology(
-        (_TAPE,),
-        0,
-        length + 1,
-        tuple(Arc(i, i + 1, (0,), 0) for i in range(length)),
-        (Boundary(0, 0),),
-        (Boundary(0, 0), Boundary(length, 1)),
-        ("unit", "odds"),
+        tapes=(_TAPE,),
+        input_tapes=0,
+        n_states=length + 1,
+        arcs=tuple(
+            Arc(source=i, target=i + 1, labels=(0,), weight=0) for i in range(length)
+        ),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=0, weight=0), Boundary(state=length, weight=1)),
+        weight_names=("unit", "odds"),
     )
     base = RationalRelation(
         topology, torch.zeros(2, dtype=torch.float64), algebra=LOG_PROB
@@ -233,7 +234,9 @@ def test_resource_failure_and_nonacyclic_base_are_separate():
             tolerance=3e-7,
             **(_POLICY | dict(max_states=1)),
         )
-    topology = replace(base.topology, arcs=(*base.topology.arcs, Arc(2, 2, (0,), 0)))
+    topology = base.topology.with_(
+        arcs=(*base.topology.arcs, Arc(source=2, target=2, labels=(0,), weight=0))
+    )
     cyclic = RationalRelation(topology, base.module(), algebra=LOG_PROB)
     with pytest.raises(ValueError, match="acyclic productive base support"):
         penalized_regular_ngram_projection(
@@ -260,21 +263,26 @@ def test_unpenalized_fit_recovers_representable_tilt_and_scale():
 def test_representable_four_word_tilt_meets_a_tight_iteration_budget():
     base, weights = _language()
     unit = RationalRelation(
-        replace(base.topology, final=(Boundary(2, 2),)), weights, algebra=LOG_PROB
+        base.topology.with_(final=(Boundary(state=2, weight=2),)),
+        weights,
+        algebra=LOG_PROB,
     )
     words = tuple(product(range(2), repeat=2))
     topology = RelationTopology(
-        (_TAPE,),
-        0,
-        6,
-        tuple(
+        tapes=(_TAPE,),
+        input_tapes=0,
+        n_states=6,
+        arcs=tuple(
             arc
             for state, word in enumerate(words, 1)
-            for arc in (Arc(0, state, word[:1], 0), Arc(state, 5, word[1:], state))
+            for arc in (
+                Arc(source=0, target=state, labels=word[:1], weight=0),
+                Arc(source=state, target=5, labels=word[1:], weight=state),
+            )
         ),
-        (Boundary(0, 0),),
-        (Boundary(5, 0),),
-        ("unit", "aa", "ab", "ba", "bb"),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=5, weight=0),),
+        weight_names=("unit", "aa", "ab", "ba", "bb"),
     )
     scores = weights.new_tensor([0.0, 0.8, -0.2, 0.4, -0.5])
     likelihood = RationalRelation(topology, scores, algebra=LOG_PROB)
@@ -339,21 +347,21 @@ def _suffix_frontier_fixture():
     tape = StringSet(alphabet=FinSet(name="PrefixAndSuffix", cardinality=4))
     suffix_length = 4
     topology = RelationTopology(
-        (tape,),
-        0,
-        suffix_length + 2,
-        (
-            Arc(0, 1, (0,), 0),
-            Arc(0, 1, (1,), 1),
+        tapes=(tape,),
+        input_tapes=0,
+        n_states=suffix_length + 2,
+        arcs=(
+            Arc(source=0, target=1, labels=(0,), weight=0),
+            Arc(source=0, target=1, labels=(1,), weight=1),
             *(
-                Arc(state, state + 1, (symbol,), 0)
+                Arc(source=state, target=state + 1, labels=(symbol,), weight=0)
                 for state in range(1, suffix_length + 1)
                 for symbol in (2, 3)
             ),
         ),
-        (Boundary(0, 0),),
-        (Boundary(suffix_length + 1, 0),),
-        ("unit", "first-one"),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=suffix_length + 1, weight=0),),
+        weight_names=("unit", "first-one"),
     )
     base = RationalRelation(
         topology, torch.zeros(2, dtype=torch.float64), algebra=LOG_PROB
@@ -469,13 +477,17 @@ def test_full_frontier_check_can_grow_a_child_of_a_zero_parent(
 ):
     tape = StringSet(alphabet=FinSet(name="Three", cardinality=3))
     topology = RelationTopology(
-        (tape,),
-        0,
-        3,
-        (Arc(0, 1, (0,), 0), Arc(1, 2, (1,), 1), Arc(1, 2, (2,), 0)),
-        (Boundary(0, 0),),
-        (Boundary(2, 0),),
-        ("unit", "target"),
+        tapes=(tape,),
+        input_tapes=0,
+        n_states=3,
+        arcs=(
+            Arc(source=0, target=1, labels=(0,), weight=0),
+            Arc(source=1, target=2, labels=(1,), weight=1),
+            Arc(source=1, target=2, labels=(2,), weight=0),
+        ),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=2, weight=0),),
+        weight_names=("unit", "target"),
     )
     base = RationalRelation(
         topology, torch.zeros(2, dtype=torch.float64), algebra=LOG_PROB

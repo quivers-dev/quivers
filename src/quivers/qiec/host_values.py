@@ -38,11 +38,11 @@ from typing import cast
 
 import torch
 
+from quivers.qiec._json import JsonValue
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl
 from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord, RuntimeVariant
 from quivers.qiec.numbers import NumberDomain, machine_value, number_kind
-from quivers.qiec.serialization import JsonValue
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
 from quivers.qiec.types import (
     RecordType,
@@ -82,6 +82,18 @@ _MACHINE = (RuntimeRecord, RuntimeConstructor, RuntimeVariant, torch.Tensor)
 
 
 def _json(value: object) -> str:
+    """Name a host value in a refusal.
+
+    Parameters
+    ----------
+    value : object
+        The value that did not read.
+
+    Returns
+    -------
+    str
+        ``null``, ``an object``, ``an array``, or the value's repr.
+    """
     if value is None:
         return "null"
     if isinstance(value, Mapping):
@@ -89,6 +101,29 @@ def _json(value: object) -> str:
     if isinstance(value, list | tuple):
         return "an array"
     return repr(value)
+
+
+def _tensor_reads_as(item: torch.Tensor, kind: str) -> bool:
+    """Whether a tensor's entries are numbers of a kind.
+
+    Parameters
+    ----------
+    item : torch.Tensor
+        The tensor, which may carry a gradient.
+    kind : str
+        ``truth``, ``integer``, or ``real``.
+
+    Returns
+    -------
+    bool
+        Whether its dtype holds that kind: Booleans for a truth, integers
+        for an integer, and integers or floating point for a real.
+    """
+    if item.dtype == torch.bool or item.is_complex():
+        return kind == "truth" and item.dtype == torch.bool
+    if kind == "integer":
+        return not item.is_floating_point()
+    return kind == "real"
 
 
 def _number(
@@ -99,14 +134,59 @@ def _number(
     expected: str,
     numbers: NumberDomain | None,
 ) -> object:
-    """Check a number, or an array of numbers, and convert it."""
+    """Check a number, or an array of numbers, and convert it.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The number type, or a tensor type of numbers.
+    kind : str
+        The type's number kind: ``truth``, ``integer``, or ``real``.
+    value : object
+        The host value: a number, an array of numbers, or a tensor, whose
+        entries may carry a gradient.
+    path : str
+        The value's path, for refusals.
+    expected : str
+        The type as a refusal names it.
+    numbers : NumberDomain or None
+        The run's number domain, or None to keep the value as given.
+
+    Returns
+    -------
+    object
+        The value, or its machine form in the number domain.
+
+    Raises
+    ------
+    HostValueError
+        If an entry is not a number of the kind.
+    """
 
     def check(item: object, where: str) -> None:
+        """Refuse an entry, or an entry of an array, of another kind.
+
+        Parameters
+        ----------
+        item : object
+            The entry.
+        where : str
+            Its path.
+
+        Raises
+        ------
+        HostValueError
+            If the entry is not a number of the kind.
+        """
         if isinstance(item, list | tuple):
             for index, entry in enumerate(item):
                 check(entry, f"{where}[{index}]")
             return
-        if kind == "truth":
+        if isinstance(item, torch.Tensor):
+            # an entry computed by the machine keeps its graph; its dtype
+            # is its kind
+            valid = _tensor_reads_as(item, kind)
+        elif kind == "truth":
             valid = isinstance(item, bool)
         elif kind == "integer":
             # an exact run gives whole numbers as fractions
@@ -134,7 +214,23 @@ def _number(
 def _family_shape(
     registry: KernelRegistry, type_: TypeApplication
 ) -> tuple[str, tuple[ConstructorDecl, ...]] | None:
-    """The JSON reading of a family: list-shaped, option-shaped, or tagged."""
+    """The JSON reading of a family: list-shaped, option-shaped, or tagged.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The module's declarations.
+    type_ : TypeApplication
+        The family type.
+
+    Returns
+    -------
+    tuple or None
+        The reading and the constructors it uses (the empty and extending
+        constructors of a list, the empty and full ones of an option, every
+        constructor of a tagged family), or None when the type is not a
+        declared family.
+    """
     try:
         family = registry.family_for_type(type_)
     except KeyError, ValueError, TypeError:
@@ -164,12 +260,26 @@ def _family_shape(
 
 
 def _construct(
-    registry: KernelRegistry,
     type_: TypeApplication,
     constructor: ConstructorDecl,
     fields: list[object],
-    path: str,
 ) -> RuntimeConstructor:
+    """Build a family value from its constructor and read fields.
+
+    Parameters
+    ----------
+    type_ : TypeApplication
+        The family type, whose arguments are the value's static arguments.
+    constructor : ConstructorDecl
+        The constructor.
+    fields : list
+        The fields, each already read at its type.
+
+    Returns
+    -------
+    RuntimeConstructor
+        The value.
+    """
     statics = tuple(type_.arguments)
     return RuntimeConstructor(
         constructor=constructor.id,
@@ -185,6 +295,29 @@ def _field_types(
     type_: TypeApplication,
     path: str,
 ) -> tuple[TypeExpr, ...]:
+    """The field types of a constructor at a family type's arguments.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The module's declarations.
+    constructor : ConstructorDecl
+        The constructor.
+    type_ : TypeApplication
+        The family type.
+    path : str
+        The value's path, for refusals.
+
+    Returns
+    -------
+    tuple of TypeExpr
+        Each field's type with the family's parameters substituted.
+
+    Raises
+    ------
+    HostValueError
+        If the family is indexed, which has no JSON form.
+    """
     family = registry.family_for_type(type_)
     if family.indices or constructor.telescope:
         raise HostValueError(
@@ -329,6 +462,35 @@ def _tensor(
     expected: str,
     numbers: NumberDomain | None,
 ) -> object:
+    """Read a tensor given as nested arrays of its entries.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The module's declarations.
+    element : TypeExpr
+        The entry type.
+    rank : int
+        The number of axes still to read.
+    value : object
+        The host value at this depth.
+    path : str
+        The value's path, for refusals.
+    expected : str
+        The tensor type as a refusal names it.
+    numbers : NumberDomain or None
+        The run's number domain, or None to keep entries as given.
+
+    Returns
+    -------
+    object
+        The entry, or nested tuples of entries.
+
+    Raises
+    ------
+    HostValueError
+        If an axis is not an array or an entry does not read.
+    """
     if rank == 0:
         return typed_host_value(registry, element, value, path, numbers)
     if not isinstance(value, list | tuple):
@@ -350,31 +512,60 @@ def _family(
     expected: str,
     numbers: NumberDomain | None,
 ) -> object:
+    """Read a family value in its family's JSON form.
+
+    A list is a JSON array, an option is null or its payload, and any
+    other family is an object with one key, a constructor, whose value is
+    the array of its fields.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The module's declarations.
+    type_ : TypeApplication
+        The family type.
+    reading : tuple
+        The family's reading and constructors (`_family_shape`).
+    value : object
+        The host value.
+    path : str
+        The value's path, for refusals.
+    expected : str
+        The type as a refusal names it.
+    numbers : NumberDomain or None
+        The run's number domain.
+
+    Returns
+    -------
+    object
+        The family value.
+
+    Raises
+    ------
+    HostValueError
+        If the value is not in the family's form or a field does not read.
+    """
     kind, constructors = reading
     if kind == "list":
         empty, cons = constructors
         if not isinstance(value, list | tuple):
             raise HostValueError(path, expected, "a list is a JSON array")
         element = _field_types(registry, cons, type_, path)[0]
-        result: object = _construct(registry, type_, empty, [], path)
+        result: object = _construct(type_, empty, [])
         items = [
             typed_host_value(registry, element, item, f"{path}[{index}]", numbers)
             for index, item in enumerate(value)
         ]
         for item in reversed(items):
-            result = _construct(registry, type_, cons, [item, result], path)
+            result = _construct(type_, cons, [item, result])
         return result
     if kind == "option":
         empty, some = constructors
         if value is None:
-            return _construct(registry, type_, empty, [], path)
+            return _construct(type_, empty, [])
         (payload,) = _field_types(registry, some, type_, path)
         return _construct(
-            registry,
-            type_,
-            some,
-            [typed_host_value(registry, payload, value, path, numbers)],
-            path,
+            type_, some, [typed_host_value(registry, payload, value, path, numbers)]
         )
     by_name = {item.name.rpartition(".")[2]: item for item in constructors}
     if not isinstance(value, Mapping) or len(value) != 1:
@@ -394,14 +585,12 @@ def _family(
             f"{path}.{name}", expected, f"{name} takes an array of {len(types)} fields"
         )
     return _construct(
-        registry,
         type_,
         constructor,
         [
             typed_host_value(registry, item, field, f"{path}.{name}[{index}]", numbers)
             for index, (item, field) in enumerate(zip(types, fields, strict=True))
         ],
-        path,
     )
 
 

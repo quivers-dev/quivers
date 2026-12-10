@@ -24,13 +24,13 @@ def test_materialized_composition_reuses_only_the_last_exact_budget_and_no_weigh
     left, right = (
         RationalRelation(
             RelationTopology(
-                tapes,
-                1,
-                2,
-                (Arc(0, 1, (0, 0), 0),),
-                (Boundary(0, 1),),
-                (Boundary(1, 1),),
-                ("shared", "unit"),
+                tapes=tapes,
+                input_tapes=1,
+                n_states=2,
+                arcs=(Arc(source=0, target=1, labels=(0, 0), weight=0),),
+                initial=(Boundary(state=0, weight=1),),
+                final=(Boundary(state=1, weight=1),),
+                weight_names=("shared", "unit"),
             ),
             shared,
             algebra=MARKOV,

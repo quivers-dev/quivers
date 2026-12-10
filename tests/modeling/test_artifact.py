@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -27,6 +28,7 @@ from quivers.modeling import (
     load_fit,
     save_fit,
 )
+from quivers.incremental.fits import value_digest
 from quivers.modeling._artifact_codec import _Codec, _module_state, _restore_module
 
 SOURCE = """object Row : FinSet _
@@ -392,6 +394,16 @@ def test_safe_codec_preserves_numpy_dtype_and_exact_values(values):
     restored = codec.decode(codec.encode(values))
     assert values.dtype == restored.dtype
     np.testing.assert_array_equal(values, restored)
+
+
+def test_safe_codec_keeps_an_exact_number_exact():
+    codec = _Codec()
+    value = Fraction(2**70 + 1, 3)
+    restored = codec.decode(codec.encode((value, 0.5)))
+    assert restored == (value, 0.5) and type(restored[0]) is Fraction
+    # the digest tells the exact number from the nearest float
+    assert value_digest(Fraction(1, 3)) != value_digest(1 / 3)
+    assert value_digest(Fraction(1, 3)) == value_digest(Fraction(2, 6))
 
 
 class _CustomGuide(AutoNormalGuide):

@@ -25,6 +25,10 @@ CASES: dict[str, tuple[str, str]] = {
         "record Tagged[A : Type] {tag : Int, value : A}\n",
         "record Tagged[A : Type] {tag : Int, value : A}",
     ),
+    "record-field-defaults": (
+        "record Limits {states : Int, tolerance : Real = 1e-13, iterations : Int = 10 * 10}\n",
+        "record Limits {states : Int, tolerance : Real = 1e-13, iterations : Int = 10 * 10}",
+    ),
     "extension-restriction-concatenation": (
         "define f() : Real !{} =\n"
         "    let w = {a = 1.0, b = 2.0}\n"

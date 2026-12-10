@@ -31,8 +31,9 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 | --- | --- |
 | `program E` | the entry the experiment runs: a `program` or a `define` of the module, or `M.e` of an imported module `M` |
 | `data x <- "PATH"` | bind the file's value to `x` |
-| `data x <- experiment E` | bind the value of the run experiment `E` to `x` |
+| `data x <- experiment E` | bind the value of the run experiment `E` to `x`; `E` is an experiment of the module, or `M.e` of an imported module `M` |
 | `data x <- experiment E [select=S]` | bind the projection `S` of the fit experiment `E` to `x` |
+| `data x <- dependency "NAME"` | bind the value of the package's [data dependency](#package-data) `NAME` to `x` |
 | `fix x = V` | `x` takes the literal value `V` |
 | `let x = EXPR` | bind the value of an expression before running the entry |
 | `let x <- E(...)` | bind the result of a computation before running the entry |
@@ -53,8 +54,8 @@ The right-hand side of `let x = EXPR` can be a value expression. Paths are relat
 the module's directory.
 
 The clause words `program`, `data`, `fix`, `infer`, `seed`, `sweep`, `reference`, and `tolerance`
-are keywords only at the start of a clause, so `data`, `seed`, and the others remain ordinary names
-everywhere else:
+are keywords only at the start of a clause, and `dependency` only after `<-` in a `data` clause, so
+`data`, `seed`, `dependency`, and the others remain ordinary names everywhere else:
 
 ```qvr
 define data(seed : Int) : Int !{} =
@@ -91,9 +92,48 @@ numbers; a file with one column is that column's list. A program parameter of a 
 [named axes](finite-axes.md) is given its data by label, as `qvr run` gives it.
 [`register_reader`][quivers.experiments.data.register_reader] adds a reader for another suffix.
 
+### Package data
+
+A `data` clause can read an entry of the `[data]` table of the module's package, the nearest
+`qvr.toml` at or above the module, instead of a file beside it:
+
+```toml
+[data]
+responses = { path = "data/y.json" }
+```
+
+```qvr
+object Obs : FinSet 4
+
+export program regression(scale : Real) : Obs -> Obs
+    let a <- sample Normal(loc=0.0, scale=scale)
+    observe y : Obs <- Normal(loc=a, scale=0.5)
+    return a
+
+experiment fit_responses
+    program regression
+    data y <- dependency "responses"
+    fix scale = 1.0
+    infer sample
+    seed 7
+```
+
+`qvr lock` pins the entry's content (see [data dependencies](packages.md#data-dependencies)), so the
+clause writes no pin of its own. The clause binds what a file binding of the same content binds: a
+file entry is read by the reader its suffix selects, and a Layers collection is its portable
+snapshot, bound as a `std.layers.Snapshot`. A point's hash is the one a file binding of the same
+content gives it, so moving data into the package's `[data]` table keeps every cached run.
+
+`qvr experiment lock` records the entry's name and the pin `qvr.lock` holds for it. Planning refuses
+a clause whose entry the manifest does not declare, that `qvr.lock` does not pin as the manifest
+declares it, or whose `qvr.lock` pin differs from the one `qvr.experiments.lock` records; after
+`qvr lock` pins changed data, `qvr experiment lock --update` accepts the new pin. Running refuses
+content that no longer has its pin. A run's record names the entry beside the data's location, its
+portable inputs pin the files the content is read from, and an exported crate carries the content.
+
 ### Layers snapshots
 
-Install `quivers[layers]` to bind a [portable Layers snapshot](../../api/experiments/layers.md).
+Install `quivers[layers]` to bind a [portable Layers snapshot](../../api/layers.md).
 A `data` clause with the `.layers.json` suffix binds a `std.layers.Snapshot`. The
 reader checks the file against its content pin and validates its records with Lairs.
 The installed Layers lexicon tree must match the hash in the snapshot.
@@ -269,11 +309,50 @@ that the entry does not take, such as `n` in `fitted`, only indexes the upstream
 upstream sweep the reading experiment does not repeat, or repeats over other values, is refused,
 and so are experiments that read one another.
 
+An upstream may be an experiment of another module. `data recordings <- experiment
+Study.recordings` reads the experiment `recordings` of the module the reader imports as `Study`,
+and with `import studies.example.study` and no alias, `studies.example.study.recordings` names
+the same experiment. The upstream is planned at its own file, exactly as `qvr experiment run
+studies/example/study.qvr:recordings` plans it: its points have the same hashes, so the reader
+reads the records that run stored; its data clauses, including `dependency` clauses, resolve
+against its own file and package; and `qvr experiment lock` writes its pins to its own module's
+lockfile. An experiment is identified by its module and its name, so the reader may declare an
+experiment `recordings` of its own. A qualifier that names no import, an import of a hole (whose
+module a link chooses, and which declares no experiments), and a module without the experiment
+are refused at the clause.
+
+<!-- compile: file studies/example/study.qvr -->
+```qvr
+export define levels(k : Int) : Real[Fin 3] !{} =
+    let v = k * 1.0
+    return [v, v + 1.0, v + 2.0]
+
+experiment recordings
+    program levels
+    fix k = 2
+    infer sample
+    seed 1
+```
+
+<!-- compile: file simulations/reader.qvr -->
+```qvr
+import studies.example.study as Study
+
+export define echo(ys : Real[Fin 3]) : Real[Fin 3] !{} =
+    return ys
+
+experiment echoed
+    program echo
+    data ys <- experiment Study.recordings
+    infer sample
+    seed 4
+```
+
 Running an experiment reads its upstream's stored records, and runs the upstream first when a
 record is absent; `qvr experiment run` prints each upstream point it reads, with whether it was
 stored or computed. The upstream point's hash enters the reading point's hash, so a change
 anywhere upstream runs the reading point again, and its record names each upstream point and
-record it read.
+record it read, with the module that declares it.
 
 ## Inference methods
 

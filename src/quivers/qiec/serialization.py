@@ -16,6 +16,8 @@ from typing import cast
 
 import didactic.api as dx
 
+from quivers.qiec._json import JsonValue
+from quivers.qiec.digests import digest_text
 from quivers.qiec.coverage import (
     BranchPattern,
     BranchRefinement,
@@ -274,6 +276,8 @@ from quivers.qiec.foreign import (
     DeductionLinearGoal,
     DeductionBooleanChart,
     TextRelationQuery,
+    StringGraphQuery,
+    StringGraphBeliefQuery,
     DeductionBooleanOutcomes,
     DeductionOutcomeGrouping,
     DeductionOutcomeLaw,
@@ -408,7 +412,7 @@ from quivers.stochastic.planning import (
 )
 
 from quivers.qiec.kinds import DataRowKind
-from quivers.qiec.rows import RowCombination, RowContainment
+from quivers.qiec.rows import RowCombination, RowContainment, RowOptional
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.terms import (
     Apply,
@@ -419,6 +423,7 @@ from quivers.qiec.terms import (
     Lambda,
     LetRec,
     RecordConcat,
+    RecordDefaults,
     RecordFieldValue,
     RecordRestriction,
     RecordValue,
@@ -454,11 +459,6 @@ from quivers.qiec.structures import (
 
 QIEC_WIRE_FORMAT = "qiec-json/v3"
 """The format tag every encoded document carries, checked on decoding."""
-
-type JsonValue = (
-    None | bool | int | float | str | list[JsonValue] | dict[str, JsonValue]
-)
-"""A JSON document as ``json.loads`` returns it and ``json.dumps`` accepts it."""
 
 
 class SerializationError(ValueError):
@@ -632,6 +632,8 @@ _NODE_CLASSES = (
     IndexMapClause,
     DeductionBooleanChart,
     TextRelationQuery,
+    StringGraphQuery,
+    StringGraphBeliefQuery,
     DeductionBooleanOutcomes,
     _TermGuard,
     DeductionOutcomeGrouping,
@@ -748,11 +750,13 @@ _NODE_CLASSES = (
     VariantType,
     RowContainment,
     RowCombination,
+    RowOptional,
     RecordFieldValue,
     RecordValue,
     FieldProjection,
     RecordRestriction,
     RecordConcat,
+    RecordDefaults,
     VariantInjection,
     VariantEmbed,
     Lambda,
@@ -1259,6 +1263,29 @@ def dumps(value: object) -> str:
     )
 
 
+def fingerprint(value: object) -> str:
+    """The SHA-256 digest of a value's canonical serialization.
+
+    Parameters
+    ----------
+    value : object
+        A value `dumps` accepts.
+
+    Returns
+    -------
+    str
+        The 64-digit hex digest of ``dumps(value)``, made by
+        `quivers.qiec.digests.digest_text` so a recorded module name reaches
+        it.
+
+    Raises
+    ------
+    SerializationError
+        If the value may not cross the boundary.
+    """
+    return digest_text(dumps(value))
+
+
 def loads(text: str | bytes | bytearray) -> object:
     """Deserialize one canonical QIEC JSON document.
 
@@ -1319,6 +1346,7 @@ __all__ = [
     "QIEC_WIRE_FORMAT",
     "SerializationError",
     "dumps",
+    "fingerprint",
     "from_data",
     "loads",
     "to_data",

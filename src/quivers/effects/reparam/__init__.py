@@ -16,18 +16,21 @@ and [Bernardo and Smith 1994](https://doi.org/10.1002/9780470316870)
 for the conjugate pairs.
 """
 
-from __future__ import annotations
+from typing import TYPE_CHECKING
 
-from quivers.effects.reparam.base import (
-    Reparam,
-    ReparamOrchestrator,
-    SiteRequest,
-    reparam,
-)
-from quivers.effects.reparam.conjugate import ConjugateReparam
-from quivers.effects.reparam.loc_scale import LocScaleReparam
-from quivers.effects.reparam.neutra import NeuTraDraw, NeuTraReparam
-from quivers.effects.reparam.transform import TransformReparam
+from quivers._lazy import lazy_package
+
+if TYPE_CHECKING:
+    from quivers.effects.reparam.base import (
+        Reparam,
+        ReparamOrchestrator,
+        SiteRequest,
+        reparam,
+    )
+    from quivers.effects.reparam.conjugate import ConjugateReparam
+    from quivers.effects.reparam.loc_scale import LocScaleReparam
+    from quivers.effects.reparam.neutra import NeuTraDraw, NeuTraReparam
+    from quivers.effects.reparam.transform import TransformReparam
 
 __all__ = [
     "Reparam",
@@ -40,3 +43,5 @@ __all__ = [
     "NeuTraDraw",
     "ConjugateReparam",
 ]
+
+__getattr__, __dir__ = lazy_package(__name__)

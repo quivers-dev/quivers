@@ -28,6 +28,7 @@ from quivers.dsl._relation_expansion import (
     expand_relation,
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec._relation_layout import relation_layout
 from quivers.qiec._relation_operations import _UnaryOperation
 from quivers.qiec.contracts import ParameterId
 from quivers.qiec.relation_cascades import RelationCascadeSpec, RelationCascadeStep
@@ -195,13 +196,17 @@ def _specification(
         input_tapes=count,
         n_states=expanded.n_states,
         arcs=tuple(
-            Arc(source, target, labels, positions[slot])
+            Arc(source=source, target=target, labels=labels, weight=positions[slot])
             for source, target, labels, slot in expanded.arcs
         ),
         initial=tuple(
-            Boundary(state, positions[slot]) for state, slot in expanded.initial
+            Boundary(state=state, weight=positions[slot])
+            for state, slot in expanded.initial
         ),
-        final=tuple(Boundary(state, positions[slot]) for state, slot in expanded.final),
+        final=tuple(
+            Boundary(state=state, weight=positions[slot])
+            for state, slot in expanded.final
+        ),
         weight_names=slots,
     )
     algebra = MARKOV if declaration.algebra == "markov" else LOG_PROB
@@ -527,8 +532,6 @@ def text_relations(
         Each qualifying relation with its specification, the symbol names
         of each tape, and its weights layout, in source order.
     """
-    from quivers.qiec._text_relation import relation_layout
-
     declarations = relation_declarations(syntax.statements, lifted=False)
     if not declarations:
         return {}

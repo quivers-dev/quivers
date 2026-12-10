@@ -22,19 +22,19 @@ from quivers.core.relations import (
 def _ambiguous():
     tape = StringSet(alphabet=FinSet(name="AB and unused symbols", cardinality=1 << 30))
     topology = RelationTopology(
-        (tape,),
-        0,
-        1 << 26,
-        (
-            Arc(0, 1, (0,), 0),
-            Arc(0, 2, (None,), 1),
-            Arc(2, 1, (0,), 2),
-            Arc(1, 3, (1,), 3),
-            Arc(3, 4, (0,), 3),
+        tapes=(tape,),
+        input_tapes=0,
+        n_states=1 << 26,
+        arcs=(
+            Arc(source=0, target=1, labels=(0,), weight=0),
+            Arc(source=0, target=2, labels=(None,), weight=1),
+            Arc(source=2, target=1, labels=(0,), weight=2),
+            Arc(source=1, target=3, labels=(1,), weight=3),
+            Arc(source=3, target=4, labels=(0,), weight=3),
         ),
-        (Boundary(0, 4),),
-        (Boundary(1, 4), Boundary(4, 4)),
-        ("direct", "enter", "emit", "repeat", "zero"),
+        initial=(Boundary(state=0, weight=4),),
+        final=(Boundary(state=1, weight=4), Boundary(state=4, weight=4)),
+        weight_names=("direct", "enter", "emit", "repeat", "zero"),
     )
     weights = nn.Parameter(
         torch.tensor([-0.25, -0.5, -0.125, -0.375, 0], dtype=torch.float64)
@@ -79,13 +79,13 @@ def test_matching_feature_occurrences_weight_each_ambiguous_word_once():
 def test_convergent_geometric_message_checked_by_existing_star():
     tape = StringSet(alphabet=FinSet(name="Single", cardinality=1))
     topology = RelationTopology(
-        (tape,),
-        0,
-        1,
-        (Arc(0, 0, (0,), 0),),
-        (Boundary(0, 1),),
-        (Boundary(0, 2),),
-        ("continue", "unit", "stop"),
+        tapes=(tape,),
+        input_tapes=0,
+        n_states=1,
+        arcs=(Arc(source=0, target=0, labels=(0,), weight=0),),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=0, weight=2),),
+        weight_names=("continue", "unit", "stop"),
     )
     base = RationalRelation(
         topology,

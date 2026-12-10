@@ -1,7 +1,6 @@
 """Check cyclic minimization by exact reachable linear spans."""
 
 from collections import deque
-from dataclasses import replace
 from fractions import Fraction
 from random import Random
 
@@ -23,16 +22,16 @@ from quivers.core.relations import (
 def _machine(size, arcs, initial, final, values, *, alphabet_size=4):
     tape = StringSet(alphabet=FinSet(name="Alphabet", cardinality=alphabet_size))
     topology = RelationTopology(
-        (tape,),
-        0,
-        size,
-        tuple(
-            Arc(source, target, (symbol,), slot)
+        tapes=(tape,),
+        input_tapes=0,
+        n_states=size,
+        arcs=tuple(
+            Arc(source=source, target=target, labels=(symbol,), weight=slot)
             for source, target, symbol, slot in arcs
         ),
-        tuple(Boundary(state, slot) for state, slot in initial),
-        tuple(Boundary(state, slot) for state, slot in final),
-        tuple(f"w{i}" for i in range(len(values))),
+        initial=tuple(Boundary(state=state, weight=slot) for state, slot in initial),
+        final=tuple(Boundary(state=state, weight=slot) for state, slot in final),
+        weight_names=tuple(f"w{i}" for i in range(len(values))),
     )
     return RationalRelation(
         topology, torch.tensor(values, dtype=torch.float64), algebra=MARKOV
@@ -268,8 +267,11 @@ def test_cyclic_minimizer_refuses_unrepresentable_gauge_and_unsupported_inputs()
     with pytest.raises(ValueError, match="exactly representable"):
         minimize_static_acceptor_with_work(source)
 
-    for extra in (Arc(0, 1, (0,), 0), Arc(0, 1, (None,), 0)):
-        topology = replace(source.topology, arcs=(*source.topology.arcs, extra))
+    for extra in (
+        Arc(source=0, target=1, labels=(0,), weight=0),
+        Arc(source=0, target=1, labels=(None,), weight=0),
+    ):
+        topology = source.topology.with_(arcs=(*source.topology.arcs, extra))
         with pytest.raises(ValueError, match="epsilon-free deterministic"):
             minimize_static_acceptor_with_work(
                 RationalRelation(topology, source.module(), algebra=MARKOV)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from functools import cached_property
-from hashlib import sha256
 
 import didactic.api as dx
 
@@ -128,10 +127,10 @@ class FixedBackoffRelationRequest(QiecModel):
             A portable digest of the original specification, ordered
             failure arcs and fixed word. Limits are invocation settings.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
         owner = (self.relation, self.failures, self.word)
-        digest = sha256(dumps(owner).encode("utf-8")).hexdigest()
+        digest = fingerprint(owner)
         return f"{_BACKOFF_HANDLER_PREFIX}{digest}"
 
     @property

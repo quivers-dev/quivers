@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
 
@@ -211,6 +212,9 @@ class Compiler(
         already produced a diagnostic.
     families : FamilyCatalog or None
         Immutable custom family contracts and native implementations.
+    members : Iterable[str]
+        Generated relation and string-graph members to declare although the
+        module does not write their names, such as the entry a caller runs.
     """
 
     def __init__(
@@ -221,8 +225,10 @@ class Compiler(
         file_path: str = "<source>",
         lower_qiec: bool = True,
         families: FamilyCatalog | None = None,
+        members: Iterable[str] = (),
     ) -> None:
         self._family_catalog = families
+        self._members = tuple(members)
         self._distribution_families = families if families is not None else FAMILIES
         _check_named_law_calls(module, self._distribution_families, file_path)
         try:
@@ -996,6 +1002,7 @@ class Compiler(
                 module_name=self._qiec_module_name,
                 file_path=self._qiec_file_path,
                 families=self._family_catalog,
+                members=self._members,
             )
         except QiecDiagnosticError as error:
             if error.code != GAP_CODE:
@@ -1006,6 +1013,7 @@ class Compiler(
                 file_path=self._qiec_file_path,
                 elaborate_programs=False,
                 families=self._family_catalog,
+                members=self._members,
             )
             return checked.with_(module=checked.module.with_(gap=error.message))
 
@@ -1068,9 +1076,28 @@ class Compiler(
         CompileError
             On semantic errors.
         """
-        for stmt in self._module.statements:
+        # data bound to one entry size exactly the open objects it reaches;
+        # an open object it does not reach, and every declaration that
+        # depends on one, is not part of this binding's runtime
+        deferred = (
+            self._inferred_dependency_projection()
+            if getattr(self, "_data_entry", None) is not None
+            else frozenset()
+        )
+        self._deferred_statements = tuple(
+            statement
+            for index, statement in enumerate(self._module.statements)
+            if index in deferred
+        )
+        compiled = []
+        for index, stmt in enumerate(self._module.statements):
+            if index in deferred:
+                if isinstance(stmt, ProgramDecl):
+                    self._program_decls[stmt.name] = stmt
+                continue
             self._compile_statement(stmt)
-        self._finish_object_languages(tuple(self._module.statements))
+            compiled.append(stmt)
+        self._finish_object_languages(tuple(compiled))
         self._finish_theories()
         self._finish_semirings()
         qiec_module = self.qiec_module
@@ -1195,6 +1222,7 @@ class Compiler(
 
         source = self._qiec_source if self._qiec_source is not None else self._module
         data = getattr(self, "_data_bindings", {})
+        entry = getattr(self, "_data_entry", None)
         checked = (
             self.qiec_module
             if self._qiec_source is not None
@@ -1204,11 +1232,15 @@ class Compiler(
         )
         reused = (source, checked) if checked is not None else None
         extents = data_object_extents(
-            source, data, checked_source=reused, families=self._family_catalog
+            source,
+            data,
+            entry_name=entry,
+            checked_source=reused,
+            families=self._family_catalog,
         )
         written = with_data_object_extents(source, extents)
         resolved = _specialize_program_parameters(
-            written, data, families=self._family_catalog
+            written, data, entry_name=entry, families=self._family_catalog
         )
         if resolved is source:
             return

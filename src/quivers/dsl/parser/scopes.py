@@ -198,6 +198,9 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("relation_indexed_weight", "indices"),
         ("relation_label", "<child>"),
         ("relation_offset", "base"),
+        # a string graph's fixed word names symbols of its variable's
+        # alphabet, which no module scope binds either
+        ("string_graph_observation", "symbols"),
         ("relation_schema_binder", "name"),
         ("relation_state", "name"),
         ("relation_state_binder", "name"),

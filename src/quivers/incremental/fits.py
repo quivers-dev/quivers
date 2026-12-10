@@ -33,6 +33,7 @@ could stand for it.
 
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -43,7 +44,7 @@ import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.incremental.engine import engine_identity
-from quivers.incremental.identity import statements_digest
+from quivers.incremental.identity import entry_statements_digest, statements_digest
 from quivers.incremental.store import ArtifactStore
 from quivers.inference import PriorMode
 from quivers.modeling._artifact_codec import ArtifactFactory, _Codec
@@ -112,6 +113,64 @@ def program_source_digest(source: ProgramSource) -> str:
     )
 
 
+def entry_source_digest(source: ProgramSource, entry: str) -> str:
+    """The digest that identifies the source a model's entry depends on.
+
+    Parameters
+    ----------
+    source : ProgramSource
+        The root module and the modules it imports.
+    entry : str
+        The entry's flat-program name.
+
+    Returns
+    -------
+    str
+        The digest of the source statements the entry reaches, in the root
+        and in every imported module
+        ([`entry_statements_digest`][quivers.incremental.identity.entry_statements_digest]),
+        and of the hole fillings: invariant under comments, formatting,
+        renaming, and any edit to a statement the entry does not reach, and
+        changed by any other edit to a statement it reaches.
+
+    Raises
+    ------
+    IdentityError
+        If the entry or a reference of a reached statement does not
+        resolve.
+    """
+    return _entry_source_digest(source.to_json(), entry)
+
+
+@functools.lru_cache(maxsize=64)
+def _entry_source_digest(source: str, entry: str) -> str:
+    """`entry_source_digest` of a source in its canonical JSON text.
+
+    Parameters
+    ----------
+    source : str
+        The source, as `ProgramSource.to_json` writes it.
+    entry : str
+        The entry's flat-program name.
+
+    Returns
+    -------
+    str
+        The digest.
+    """
+    program = ProgramSource.from_json(source)
+    return tagged_digest(
+        "entry-source",
+        cast(
+            CoreJson,
+            {
+                "statements": entry_statements_digest(program.graph(), entry),
+                "links": [[item.hole, item.module] for item in program.links],
+            },
+        ),
+    )
+
+
 class FitCacheError(ValueError):
     """A fit or run has no content identity, so it cannot be cached."""
 
@@ -144,8 +203,8 @@ class FitKey(dx.Model):
         The digest of the checked interpretation bindings the entry runs with,
         in the module's content context.
     source : str
-        For a fit, the digest of the program source's modules
-        (`program_source_digest`), which covers what the checked core does
+        For a fit, the digest of the source statements the entry reaches
+        (`entry_source_digest`), which covers what the checked core does
         not record; empty for a run,
         which the reference machine executes from the checked core alone.
     names : tuple[str, ...]
@@ -486,7 +545,7 @@ class FitCache:
             kind="fit",
             entry=entry.hash,
             companions=companions,
-            source=program_source_digest(model.source),
+            source=entry_source_digest(model.source, model.entry),
             names=entry.names,
             data=tuple(
                 KeyedDigest(position=position, digest=digest)
@@ -866,6 +925,7 @@ __all__ = [
     "ExternalValue",
     "FitKind",
     "KeyedDigest",
+    "entry_source_digest",
     "program_source_digest",
     "value_digest",
 ]

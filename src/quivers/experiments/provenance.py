@@ -28,8 +28,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
+from quivers.experiments._dependencies import dependency_content, resolve_dependency
 from quivers.experiments.errors import ExperimentError
-from quivers.qiec.content_hash import CoreJson, tagged_digest
+from quivers.qiec.content_hash import CoreJson, content_digest, tagged_digest
 from quivers.qiec.serialization import JsonValue
 
 PROV_NAMESPACE = "https://quivers.dev/ns/experiment#"
@@ -219,6 +220,13 @@ def prov_document(record: JsonValue) -> dict[str, JsonValue]:
                 if select is not None
                 else {}
             ),
+            # a record names the declaring module of an upstream; a record
+            # without one read an experiment of its own module
+            **(
+                {"qvr:module": _text(item.get("module"), "upstream module")}
+                if "module" in item
+                else {}
+            ),
         }
         # the value read is the result the upstream point's bundle generated
         derived[f"_:upstream{index}_from_result"] = {
@@ -350,6 +358,51 @@ def _copy(source: Path, crate: Path, relative: str) -> str:
     return relative
 
 
+def _write_dependency(
+    crate: Path, *, file: str, name: str, dependency: str, digest: str
+) -> str:
+    """Write a package data dependency's content into a crate.
+
+    Parameters
+    ----------
+    crate : Path
+        The crate's directory.
+    file : str
+        The module file declaring the experiment.
+    name : str
+        The parameter the data is given to.
+    dependency : str
+        The ``[data]`` entry of the module's package.
+    digest : str
+        The content digest the run record names.
+
+    Returns
+    -------
+    str
+        The content's path in the crate, under ``data/``.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-record`` if the content ``qvr.lock`` pins is
+        not the content the run read, or as `resolve_dependency` if the
+        dependency cannot be resolved or read.
+    """
+    resolved = resolve_dependency(file, name, dependency, line=0, column=0)
+    content = dependency_content(file, name, dependency, line=0, column=0)
+    if content_digest(content) != digest:
+        raise ExperimentError(
+            "experiment-record",
+            f"data {name}: dependency {dependency!r} has content "
+            f"blake3:{content_digest(content)}, not the blake3:{digest} the run read",
+        )
+    relative = f"data/{resolved.content}"
+    target = crate / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(content)
+    return relative
+
+
 def _crate_path(written: str, kind: str) -> str:
     path = Path(written)
     if path.is_absolute() or ".." in path.parts:
@@ -464,10 +517,22 @@ def write_crate(
         for data in _list(inputs.get("data"), "data"):
             item = _object(data, "data")
             written = _text(item.get("path"), "data path")
-            relative = _crate_path(written, "data")
             name = _text(item.get("name"), "data name")
+            if "dependency" in item:
+                dependency = _text(item["dependency"], "data dependency")
+                relative = _write_dependency(
+                    crate,
+                    file=str(file),
+                    name=name,
+                    dependency=dependency,
+                    digest=_text(item.get("digest"), "data digest"),
+                )
+                written = f'dependency "{dependency}"'
+            else:
+                relative = _crate_path(written, "data")
+                if relative not in files:
+                    _copy(base / written, crate, relative)
             if relative not in files:
-                _copy(base / written, crate, relative)
                 files[relative] = {
                     "@id": relative,
                     "@type": "File",

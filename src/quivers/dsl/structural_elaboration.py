@@ -51,7 +51,7 @@ from quivers.qiec.identifiers import ComputationId, FamilyId
 from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
 from quivers.qiec.module import NamedComputation, NamedEffectInstance
 from quivers.qiec.names import member_name
-from quivers.qiec.structural_runtime import structural_handler_definition
+from quivers.structural.runtime import structural_handler_definition
 from quivers.structural.families import (
     SignatureFamilies,
     SignatureFamilyError,

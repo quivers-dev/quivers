@@ -13,6 +13,8 @@ as its canonical JSON text, which is what an experiment's hash reads.
 
 from __future__ import annotations
 
+from typing import Literal
+
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes.qiec import (
@@ -47,44 +49,78 @@ class ContentPin(dx.Model):
         return f"@{self.algorithm}:{self.digest}"
 
 
-class ExperimentData(dx.Model):
-    """``data NAME <- "PATH" @blake3:...``: a parameter read from a file.
+class ExperimentDataSource(dx.TaggedUnion, discriminator="kind"):
+    """Where an experiment's data clause reads its value from.
+
+    Three shapes: `ExperimentDataFile`, a file beside the module whose
+    content hash the clause or ``qvr.experiments.lock`` pins;
+    `ExperimentDataDependency`, an entry of the package's ``[data]`` table,
+    whose content hash ``qvr.lock`` pins; and `ExperimentDataExperiment`,
+    the result of another experiment, identified by the hash of the point
+    it reads rather than by a pin.
+    """
+
+
+class ExperimentDataFile(ExperimentDataSource):
+    """``"PATH" @blake3:...``: a file read beside the module.
 
     Parameters
     ----------
-    name
-        The program parameter (or site) the file's value is given to.
     path
         The file, relative to the module's directory.
     pin
         The pinned content hash, or None when the clause pins none.
-    line
-        The 1-based source line.
-    col
-        The 0-based source column.
     """
 
-    name: str
     path: str
     pin: ContentPin | None = None
-    line: int = 0
-    col: int = 0
+    kind: Literal["file"] = "file"
 
 
-class ExperimentUpstream(dx.Model):
-    """``data NAME <- experiment OTHER [select=S]``: another experiment's result.
+class ExperimentDataDependency(ExperimentDataSource):
+    """``dependency "NAME"``: an entry of the package's ``[data]`` table.
 
     Parameters
     ----------
     name
-        The program parameter (or site, or experiment local) the result is
-        given to.
+        The name the ``[data]`` table of the experiment's package gives the
+        data.
+    """
+
+    name: str
+    kind: Literal["dependency"] = "dependency"
+
+
+class ExperimentDataExperiment(ExperimentDataSource):
+    """``experiment OTHER [select=S]``: another experiment's result.
+
+    Parameters
+    ----------
     experiment
-        The experiment of the same module whose result it is.
+        The experiment whose result it is: a name of the reader's module, or
+        ``M.NAME`` for the experiment ``NAME`` of the module the reader
+        imports as ``M``.
     select
         The projection of a fit, in its canonical spelling (``mean``,
         ``mean(SITE)``, ``draws(K)``, or ``draws(K, SITE)``), or None for
         the value of a run.
+    """
+
+    experiment: str
+    select: str | None = None
+    kind: Literal["experiment"] = "experiment"
+
+
+class ExperimentData(dx.Model):
+    """``data NAME <- SOURCE``: a parameter read from data.
+
+    Parameters
+    ----------
+    name
+        The program parameter (or site) the data's value is given to.
+    source
+        Where the value is read from: a file, a package data dependency, or
+        another experiment's result.
     line
         The 1-based source line.
     col
@@ -92,8 +128,7 @@ class ExperimentUpstream(dx.Model):
     """
 
     name: str
-    experiment: str
-    select: str | None = None
+    source: ExperimentDataSource
     line: int = 0
     col: int = 0
 
@@ -246,10 +281,9 @@ class ExperimentDecl(dx.Model):
     program_line
         The line of the ``program`` clause.
     data
-        Its data clauses that read files, in source order.
-    upstreams
-        Its data clauses that read other experiments' results, in source
-        order.
+        Its data clauses, in source order: those that read content (a file
+        or a package data dependency) and those that read another
+        experiment's result.
     fixed
         Its ``fix`` clauses, in source order.
     infer
@@ -284,7 +318,6 @@ class ExperimentDecl(dx.Model):
     infer: ExperimentInfer
     seed: int
     data: tuple[ExperimentData, ...] = ()
-    upstreams: tuple[ExperimentUpstream, ...] = ()
     fixed: tuple[ExperimentValue, ...] = ()
     sweeps: tuple[ExperimentSweep, ...] = ()
     bindings: tuple[ExperimentBinding, ...] = ()
@@ -296,10 +329,44 @@ class ExperimentDecl(dx.Model):
     line: int = 0
     col: int = 0
 
+    def content_data(self) -> tuple[ExperimentData, ...]:
+        """The data clauses that read content: a file or a data dependency.
+
+        Returns
+        -------
+        tuple[ExperimentData, ...]
+            Those clauses, in source order; each is pinned by a content hash.
+        """
+        return tuple(
+            item
+            for item in self.data
+            if not isinstance(item.source, ExperimentDataExperiment)
+        )
+
+    def upstream_data(
+        self,
+    ) -> tuple[tuple[ExperimentData, ExperimentDataExperiment], ...]:
+        """The data clauses that read another experiment's result.
+
+        Returns
+        -------
+        tuple[tuple[ExperimentData, ExperimentDataExperiment], ...]
+            Each such clause with its source, in source order.
+        """
+        return tuple(
+            (item, item.source)
+            for item in self.data
+            if isinstance(item.source, ExperimentDataExperiment)
+        )
+
 
 __all__ = [
     "ContentPin",
     "ExperimentData",
+    "ExperimentDataDependency",
+    "ExperimentDataExperiment",
+    "ExperimentDataFile",
+    "ExperimentDataSource",
     "ExperimentDecl",
     "ExperimentHandler",
     "ExperimentInfer",
@@ -307,6 +374,5 @@ __all__ = [
     "ExperimentBinding",
     "ExperimentReference",
     "ExperimentSweep",
-    "ExperimentUpstream",
     "ExperimentValue",
 ]

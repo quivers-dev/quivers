@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from hashlib import sha256
 from typing import Literal
 
 import didactic.api as dx
@@ -135,10 +134,10 @@ class PairedAlignmentMapRequest(QiecModel):
         str
             A canonical name binding the graph, ordered decomposition and layout.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
         identity = self.graph, self.solver, self.word_capacity, self.arc_capacity
-        return "__paired_alignment_map_" + sha256(dumps(identity).encode()).hexdigest()
+        return "__paired_alignment_map_" + fingerprint(identity)
 
     @property
     def result_type(self) -> TypeExpr:

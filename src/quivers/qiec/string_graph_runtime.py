@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from hashlib import sha256
 
 import torch
 
@@ -66,9 +65,9 @@ def _tree_string_graph_handler(
     """
     identity = ("string_graph", name, operation)
     if graph is not None:
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
-        fingerprint = sha256(dumps(graph).encode("utf-8")).hexdigest()
+        fingerprint = fingerprint(graph)
         identity = (*identity, "authored_graph", fingerprint)
     effect = COMPUTE.with_(arguments=(UNIT, result))
     return HandlerDef(

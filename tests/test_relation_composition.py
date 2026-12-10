@@ -53,17 +53,21 @@ def _topology(machine, tapes):
         ),
         arcs=tuple(
             Arc(
-                arc.source,
-                arc.target,
-                tuple(_IDS[label] for label in arc.labels),
-                slots[arc.weight],
+                source=arc.source,
+                target=arc.target,
+                labels=tuple(_IDS[label] for label in arc.labels),
+                weight=slots[arc.weight],
             )
             for arc in machine.arcs
         ),
         initial=tuple(
-            Boundary(mark.state, slots[mark.weight]) for mark in machine.initial
+            Boundary(state=mark.state, weight=slots[mark.weight])
+            for mark in machine.initial
         ),
-        final=tuple(Boundary(mark.state, slots[mark.weight]) for mark in machine.final),
+        final=tuple(
+            Boundary(state=mark.state, weight=slots[mark.weight])
+            for mark in machine.final
+        ),
         weight_names=names,
     )
 
@@ -309,24 +313,27 @@ def test_parallel_paths_and_original_parameter_derivatives_survive_composition(a
 def test_composition_work_counts_indexed_matches_and_honors_budgets():
     alphabet_size = 2500
     shared = StringSet(alphabet=FinSet(name="large", cardinality=alphabet_size))
-    initial, final = (Boundary(0, 0),), (Boundary(1, 0),)
+    initial, final = (Boundary(state=0, weight=0),), (Boundary(state=1, weight=0),)
     left = RelationTopology(
-        (_INPUT, shared),
-        1,
-        1 << 32,
-        tuple(Arc(0, 1, (0, x), 0) for x in range(alphabet_size)),
-        initial,
-        final,
-        ("unit",),
+        tapes=(_INPUT, shared),
+        input_tapes=1,
+        n_states=1 << 32,
+        arcs=tuple(
+            Arc(source=0, target=1, labels=(0, x), weight=0)
+            for x in range(alphabet_size)
+        ),
+        initial=initial,
+        final=final,
+        weight_names=("unit",),
     )
     right = RelationTopology(
-        (shared, _OUTPUT),
-        1,
-        1 << 32,
-        (Arc(0, 1, (alphabet_size - 1, 0), 0),),
-        initial,
-        final,
-        ("unit",),
+        tapes=(shared, _OUTPUT),
+        input_tapes=1,
+        n_states=1 << 32,
+        arcs=(Arc(source=0, target=1, labels=(alphabet_size - 1, 0), weight=0),),
+        initial=initial,
+        final=final,
+        weight_names=("unit",),
     )
     relation = ComposedRelation(
         RationalRelation(left, torch.ones(1)), RationalRelation(right, torch.ones(1))
@@ -355,22 +362,22 @@ def test_composition_refuses_mismatched_types_laws_and_productive_hidden_cycles(
             return False
 
     left = RelationTopology(
-        (_INPUT, _SHARED),
-        1,
-        1,
-        (Arc(0, 0, (None, 0), 1),),
-        (Boundary(0, 0),),
-        (Boundary(0, 0),),
-        ("unit", "zero"),
+        tapes=(_INPUT, _SHARED),
+        input_tapes=1,
+        n_states=1,
+        arcs=(Arc(source=0, target=0, labels=(None, 0), weight=1),),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=0, weight=0),),
+        weight_names=("unit", "zero"),
     )
     right = RelationTopology(
-        (_SHARED, _OUTPUT),
-        1,
-        1,
-        (Arc(0, 0, (0, None), 1),),
-        (Boundary(0, 0),),
-        (Boundary(0, 0),),
-        ("unit", "zero"),
+        tapes=(_SHARED, _OUTPUT),
+        input_tapes=1,
+        n_states=1,
+        arcs=(Arc(source=0, target=0, labels=(0, None), weight=1),),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=0, weight=0),),
+        weight_names=("unit", "zero"),
     )
     w = torch.tensor([1.0, 0.0])
     left_relation = RationalRelation(left, w)
@@ -390,24 +397,30 @@ def test_composition_refuses_mismatched_types_laws_and_productive_hidden_cycles(
 
 
 def test_nonproductive_hidden_cycle_does_not_block_an_empty_path():
-    initial = final = (Boundary(0, 0),)
+    initial = final = (Boundary(state=0, weight=0),)
     left = RelationTopology(
-        (_INPUT, _SHARED),
-        1,
-        2,
-        (Arc(0, 1, (None, 0), 0), Arc(1, 1, (None, 0), 0)),
-        initial,
-        final,
-        ("unit",),
+        tapes=(_INPUT, _SHARED),
+        input_tapes=1,
+        n_states=2,
+        arcs=(
+            Arc(source=0, target=1, labels=(None, 0), weight=0),
+            Arc(source=1, target=1, labels=(None, 0), weight=0),
+        ),
+        initial=initial,
+        final=final,
+        weight_names=("unit",),
     )
     right = RelationTopology(
-        (_SHARED, _OUTPUT),
-        1,
-        2,
-        (Arc(0, 1, (0, None), 0), Arc(1, 1, (0, None), 0)),
-        initial,
-        final,
-        ("unit",),
+        tapes=(_SHARED, _OUTPUT),
+        input_tapes=1,
+        n_states=2,
+        arcs=(
+            Arc(source=0, target=1, labels=(0, None), weight=0),
+            Arc(source=1, target=1, labels=(0, None), weight=0),
+        ),
+        initial=initial,
+        final=final,
+        weight_names=("unit",),
     )
     composition = ComposedRelation(
         RationalRelation(left, torch.ones(1)),

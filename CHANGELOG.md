@@ -6,13 +6,100 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Added
 
-- **Relation engine in Python.** `quivers.core.relations.engine` exports the structural backends (`NumpyBackend`, `ArcWeightBackend`), the interchange schema with its label and weight conversions, compiled observation and recipe queries, the batched entry point `batch_totals`, and the engine switches (`EngineOptions`, `engine_options`), documented on the relation engine reference page.
+- **Upstream experiments of other modules.** `data x <- experiment Study.recordings` reads the experiment `recordings` of the module the reader imports as `Study`, and an unaliased import's path qualifies the name the same way. The upstream is planned at its own file, as a direct run of it is, so its point hashes, its data and `dependency` clauses, and its pins are its own module's, and `qvr experiment lock` writes its pins to its own module's lockfile. Experiments are identified by module and name (`ExperimentRef`, `upstream_experiment`); a qualifier naming no import, a hole, or a module without the experiment is refused at the clause. `PlannedUpstream` carries the upstream's `module` and `file`, and a record's upstream entries and PROV account name the module.
+- **Row match structures.** `RecordStructure` and `VariantStructure`, the matching structures of records and variants over closed rows, are exported from `quivers.dsl.patterns`, and `structure_of` returns them for those types.
+- **Experiment module providers.** An experiment plan reads its checked module from the `ExperimentModules` provider installed with `using_experiment_modules`, as a fit reads its lowering from a program-lowerings provider. The default, `DirectExperimentModules`, checks the program on each plan; `qvr` commands install one that keeps the module in the project cache.
 
 ### Changed
 
+- **Breaking: an upstream data clause is a data source.** `data x <- experiment E` is an `ExperimentData` whose source is `ExperimentDataExperiment`, the third alternative of `ExperimentDataSource` beside files and dependencies, so the emitter keeps the authored order of every data clause. `ExperimentUpstream` and `ExperimentDecl.upstreams` are gone; `ExperimentDecl.content_data()` and `ExperimentDecl.upstream_data()` select the clauses by source.
+- **`qvr weave --check` reports every problem and what changed.** Each `{experiment}` directive is checked on its own, so a planning failure or stale result in one does not hide another, and every diagnostic names its experiment. A stale result names the hash inputs that changed, from what its body records: its program, a data file, an experiment it reads whose own result is stale, or otherwise its settings. `DocumentProblem` carries `experiment` and `changed`; `stale_inputs` returns them as `StaleInputs`, and `ExperimentDirective.recorded` reads a woven body's fields, each a `WovenField`.
+- **A weave computes only stale and missing results.** `qvr weave` leaves a directive whose woven result records the experiment's current hash as it is, without running or reading its experiment, so a weave with an empty store computes only what `--check` reports; `--rerun` rewrites every directive.
+- **Each package imports alone.** A package binds the names it re-exports when they are first used, so `import quivers` loads no subpackage, and importing one module of a package loads that module and what it imports rather than the whole package. `quivers.continuous`, `quivers.effects`, `quivers.inference`, `quivers.dsl`, and `quivers.modeling` each import in a fresh interpreter, and no import cycle runs between two of them. Importing a module no longer depends on which module was imported first, and a program built in Python runs on the reference machine without importing `quivers.effects` first.
+- **Breaking: the structural runtime is in `quivers.structural`.** The module `quivers.qiec.structural_runtime` is `quivers.structural.runtime`, and `FiniteDecoderSupport`, `PreparedDecoderSupport`, `StructuralRuntimeProvider`, `run_structural`, `structural_handler_definition`, `structural_runtime_configuration`, `structural_runtime_provider`, `host_arguments`, `host_result`, `module_families`, and `prepared_support` are imported from `quivers.structural` instead of `quivers.qiec`.
 - **Plated matrix draws.** A plate of a matrix family's draws ([`PlateDraw`][quivers.continuous.plate.PlateDraw] over a Wishart, an inverse Wishart, an LKJ Cholesky factor, or another matrix-valued family) holds each row as a matrix: four `3 x 3` Cholesky factors are a `(4, 3, 3)` tensor, as the checked program types the site, and a body indexes it as `sigma[i, j, k]`. A flat `(4, 9)` value is scored the same way.
-
 - **A draw's batch axes.** A sampled value holds its batch axes in one order, which the checked program and the compiled runtime share: the annotation when it is the plate, then each `iid_over` axis the annotation does not name, then the `over` axes beyond the family's event rank. An annotation beside `iid_over` keeps its own reading: `let x : A <- sample Normal(loc=0.0, scale=1.0) [iid_over=I]` is an `A x I` array, and `let p : K <- sample Dirichlet(concentration=1.0) [iid_over=I]` one point of the `K`-simplex per element of `I`. An argument over the plate's rows is read one entry per row; an argument's own extra axes are the batch only of a draw nothing else plates.
+
+### Fixed
+
+- **A best path weight ranks a cyclic observation.** A [`FixedRelationRequest`][quivers.qiec.relations.FixedRelationRequest] with operation `best_path_weight` takes `max_closure_size`, so a productive cycle is ranked as [`FixedStringQuery.best_path_weight`][quivers.core.relations.FixedStringQuery.best_path_weight] ranks it; without closure permission a cycle is refused as for every other operation, and a cycle whose weight exceeds one leaves no path of maximum weight and is refused.
+- **An argument refusal names the argument and its type.** A `qvr run` or `run_named` argument that does not read at its checked type is refused as `argument N (name) does not inhabit T: PATH does not read as U: DETAIL`, with the position, the parameter, and the full checked type before the path into the value, and run diagnostics write record and variant types by their rows rather than as internal values.
+- **A fit sizes the open objects its program reaches.** Data bound to a program size exactly the `FinSet _` objects its checked entry reaches, in its own module or an imported one, and a datum sizes objects only through a parameter of that program, so a datum that shares a name with another module's parameter does not size that module's objects, and an open object of an imported module the program never uses is not asked for. An open object the program reaches that no datum sizes is refused at the experiment's `program` clause by name, and `Compiler.bind_data` takes the bound `entry`.
+
+## [0.85.0] - 2026-12-10
+
+### Added
+
+- **String graph queries.** A string graph whose variables have enumerated alphabets generates `weight`, `expected_counts`, `best`, `sample`, and `entropy` over one record of observations, `G.Observations`, in which an omitted variable is unobserved, and for each variable `v` a word family `G.v.Word` with `G.v.word`, `G.v.split`, `G.v.any`, `G.v.text`, and the conditional `G.v.log_prob`. Each connected component evaluates as the relation that joins its factors on their shared variables, so the queries are exact on forests; a query of a graph with a cycle is refused where it is called, naming the factor that closes it. A transpile target refuses an entry that reaches one with `qiec:capability:string-graph-query:ENTRY`.
+- **Ranked words and pruned beliefs of string graph variables.** A module that imports `std.data` gets, for each string graph variable `v`, `G.v.best(k, obs, w, lim)`, the `k` most probable words of `v` with their exact conditional log probabilities, certified against the mass of the paths not yet enumerated and bounded by `work`, and `G.v.beliefs(cand, obs, w, lim)`, beam-pruned sum-product beliefs over candidate words given in `G.Candidates`, with the limits `beam`, `entries`, `iterations`, `tolerance`, and `damping`. Both return a `std.data` list of `G.v.Ranked` records. Beliefs and renderings are served on graphs with cycles; `G.v.best` refuses a component whose machine is cyclic under the observations, which needs n-best strings that ArcWeight does not yet provide.
+- **Checked modules kept between runs.** `qvr run FILE` and a fit keep their checked modules in the project cache, keyed by the root file and the engine and checked against the digest of every other file the check read, so a run of an unchanged module does not check it again. Each entry is signed with a key in the user's configuration directory (`$XDG_CONFIG_HOME/quivers/cache-key`); an unsigned entry or one signed with another key, such as a cache inside someone else's project, is never loaded and is rebuilt.
+- **Fixed words by symbol name.** A string graph variable's `[observed=(...)]` word may name the symbols of an enumerated alphabet, bare or quoted, as well as give their indices.
+- **Relation engine in Python.** `quivers.core.relations.engine` exports the structural backends (`NumpyBackend`, `ArcWeightBackend`), the interchange schema with its label and weight conversions, compiled observation and recipe queries, the batched entry point `batch_totals`, and the engine switches (`EngineOptions`, `engine_options`), documented on the relation engine reference page.
+- **Ranked and sampled paths on compiled plans.** `PathRanking` returns the best path, the `k` best paths, or the best path of each of the `k` best distinct words of a compiled plan, under an exact total order on weight, uses, and words; `PathSampler` draws paths in proportion to their weights. A relation's `best` and `sample` queries run on the engine.
+
+### Changed
+
+- **Breaking: text relation queries take records.** A relation over single-character alphabets generates `R.weight`, `R.log_prob`, and `R.expected_arc_counts`, each taking one observation per tape, a weights record with a field per weight name, and a `std.strings` `Limits` record, in place of `R.pair_weight`, `R.conditional_log_prob`, and `R.expected_edit_count`, which took a weights vector in slot order and two bounds. `qvr migrate` rewrites each call in released source: a weights vector `w` becomes the record of its entries by slot (`{one = w[0], copy = w[1], ...}`, the weights of the initial marks, the arcs, and the final marks in order, each name at its first use), a weights list gives its entries directly, the bounds become `{states = S, work = K, closure = 0}`, and an expected edit count bound by `let x <- R.expected_edit_count(..., E)` becomes the bound arc counts followed by `let x = sum(counts * E)`. It refuses, at the call, a relation declared in another module, a weights list of another length than the relation's weights, and an expected edit count inside an expression.
+- **Fit hashes cover what the entry reaches.** A fit's source digest, in its cache key and in an experiment's point hash, covers only the statements its entry reaches, in the root and in imported modules, so removing another program or adding an unrelated declaration keeps a fit's hash. Fit hashes of earlier releases do not match these, so each stored fit is computed again on its next run.
+- **Breaking: Relation topologies are typed immutable models.** `Arc`, `Boundary`, and `RelationTopology` are didactic models with keyword-only construction, equality, hashing, and immutable updates through `with_`, which validates the updated record. An arc's states, weight slot, and labels, a boundary's state and weight slot, and a topology's tables, tapes, state count, weight names, and symbols are checked on construction and on every update; an invalid field raises `didactic.ValidationError`. Tables and labels are tuples.
+- **Fixed-word path ranking.** `FixedStringQuery.best_path`, `best_path_weight`, and `k_best_paths`, and the fixed path-rank requests of QVR, rank cyclic observations as well as acyclic ones. Among paths of equal weight, fewer arcs rank first, then fewer uses of each weight slot in slot order, then the earlier initial mark and arc occurrence IDs. A cycle whose weight exceeds one leaves no path of maximum weight and is refused. A path-rank request's `max_rank_work` bounds the weight-slot reads plus the `ranking_work` of its graph: the relaxations and comparisons that order each state's ways on, and the queue entries of the first `k` paths, so the search work grows with `k` and the path length rather than with a state's out-degree.
+- **`best` tie rule.** Among paths of maximum weight, `best` chooses by fewest weight uses, then words, then uses weight by weight, so the result is the same for every way a derived relation is built. Weights are compared exactly. `best` is not bounded by the `closure` limit, since it closes no cycle.
+- **Resuming once per item of a data-sized traversal.** In a handler clause declared `resumes omega`, `traverse(xs, x -> resume(x))` may run over a tensor whose extent is a static binder (`Real[Fin n]`), resuming once per item; it is checked once, whatever the extent. A clause of any other grade is refused with `qiec-resumption`, and the message names the clause and its grade.
+- **Relation members are checked when they are used.** A text relation or string graph declares, and checks, the queries and renderings the module writes or a caller names, and no others: `qvr run FILE R.best` and the REPL's `:run R.best` name the member they run, and `loads`, `load`, `Compiler`, and `lower_qvr_to_qiec` take `members`, the generated members to declare beyond those the module writes. The language server still lists every member, and a prose reference may name any of them.
+- **A fit checks its program once.** An experiment that fits a program checks it once, under a placeholder module name, and both the experiment plan and the fit give that lowering their own name by re-deriving every identity the name entered, so the hashes in experiment records and lockfiles are those of checking the module under each name. The lowering is kept in the project cache without the module name in its key. Every digest the checked core is built from (identities, value fingerprints, content hashes) is made by `quivers.qiec.digests`, and `quivers.qiec.serialization.fingerprint` is the digest of a value's canonical serialization.
+
+## [0.84.0] - 2026-12-09
+
+### Added
+
+- **Experiment data from package data dependencies.** `data x <- dependency "NAME"` binds the content `qvr.lock` pins for the `[data]` entry `NAME` of the experiment's package: a file entry by its suffix's reader, a Layers collection as its portable snapshot. The point hash equals that of a file binding of the same content. `qvr.experiments.lock` records the entry and its pin, and planning refuses an undeclared entry, an entry `qvr.lock` does not pin, or a pin that disagrees with `qvr.lock`. `dependency` is a keyword only after `<-` in a `data` clause.
+
+## [0.83.0] - 2026-12-09
+
+### Added
+
+- **Packages on atproto.** A package published to atproto lives in its publisher's repository: a `dev.quivers.package.package` record keyed by its name is the package, and its identity is the publisher's DID and that name. A dependency may name a package by its publisher, `package = "@alice.example/worlds"`, and `qvr grant at://<index> @<publisher>/<name>` writes an index's `dev.quivers.index.entry` grant, with a status of `active`, `deprecated`, or `transferred`. Two dependencies that resolve to different publishers' packages of one name are refused, naming both.
+- **Locked grants, handles, and version records.** `qvr lock` records each grant it reads in `[[grant]]`, the DID of each handle in `[[handle]]`, and the CID of each atproto version record as its package's `record`. A locked build is unaffected by a repointed grant or a moved handle, and refuses a rewritten version record.
+
+### Changed
+
+- **Atproto indexes grant names.** An `at://` index is an account whose `dev.quivers.index.entry` records grant packages their names, and an `at://` URL in `[indexes]` names that account alone. `qvr publish at://...` writes into the signed-in account's repository, names its package by strong reference and each dependency by its package's AT-URI, and refuses a dependency that is not itself published to atproto.
+
+### Removed
+
+- **Repository listings as indexes.** `AnyIndex`, `open_index`, `listing_digest`, and `same_index` are gone; `AtprotoIndex` reads grants and `Publisher` reads a publisher's packages and versions.
+
+## [0.82.0] - 2026-12-09
+
+### Added
+
+- **Published data pins.** A git index entry and an atproto version record carry the pins of the version's `[data]` table, which `qvr publish` computes at the published commit. `qvr lock` refuses a dependency whose data does not pin to what its index publishes, and a locked build refuses an index that publishes other pins than the lockfile records.
+
+## [0.81.0] - 2026-12-09
+
+### Added
+
+- **Package indexes on atproto.** An index can be a publisher's atproto repository, named `at://<did-or-handle>` in `[indexes]`. `qvr publish at://...` writes each version as a `dev.quivers.package.version` record keyed `<name>:<version>`, and resolution lists those records. Git indexes work as before. Needs the `layers` extra.
+
+### Fixed
+
+- **Locked index entries.** A locked build refuses an index entry that no longer names the commit the lockfile pins.
+
+## [0.80.0] - 2026-12-09
+
+### Added
+
+- **Data dependencies.** A package's `qvr.toml` can declare a `[data]` table of files and Layers collections (an AT-URI and a local Lairs dataset directory). `qvr lock` pins each by its BLAKE3 digest in `qvr.lock`, `qvr build` refuses data whose content moved under its pin, and `Workspace.data` reads it verified.
+
+### Changed
+
+- **Layers snapshots.** `LayersSnapshot` and its token views live in the new `quivers.layers` package, which experiments and packages both build on. `quivers.experiments` still exports them; the `quivers.experiments.layers` module is gone.
+
+## [0.79.4] - 2026-12-09
+
+### Fixed
+
+- **Dense tensor evaluation.** The Torch evaluator batches last-axis reductions on higher-rank tensors and arithmetic expressions over bound tensors. Pointwise selection with matching integer index tensors uses one indexing operation and preserves checked bounds diagnostics.
 
 ## [0.79.3] - 2026-12-09
 

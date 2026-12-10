@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from hashlib import sha256
 
 import didactic.api as dx
 import torch
@@ -134,10 +133,10 @@ class PrunedStringGraphRequest(QiecModel):
         str
             A name derived from the exact graph, ordered supports, and query variable.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
         payload = (self.graph, self.config.supports, self.variable)
-        digest = sha256(dumps(payload).encode("utf-8")).hexdigest()
+        digest = fingerprint(payload)
         return f"__string_graph_pruned_{digest}"
 
     @property

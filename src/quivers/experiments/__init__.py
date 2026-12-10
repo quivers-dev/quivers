@@ -11,90 +11,102 @@ compares a run against stored reference results within pinned tolerances.
 
 from __future__ import annotations
 
-from quivers._document_evidence import RunRef
-from quivers.experiments.check import (
-    REFERENCE_FORMAT,
-    CheckReport,
-    Comparison,
-    PointCheck,
-    Statistic,
-    check_experiment,
-    reference_data,
-    write_reference,
-)
-from quivers.experiments.data import (
-    PIN_ALGORITHM,
-    DataReader,
-    check_pin,
-    file_digest,
-    read_pinned,
-    register_reader,
-    render_pin,
-)
-from quivers.experiments.errors import ExperimentError, ExperimentErrorCode
-from quivers.experiments.layers import (
-    LayersSnapshot,
-    LayersSnapshotError,
-    TokenAlignment,
-    TokenAxis,
-    TokenCoordinate,
-    TokenizationView,
-    TokenSpace,
-    UnresolvedLayersReference,
-)
-from quivers.experiments.layers_export import write_derived_layers
-from quivers.experiments.methods import (
-    ExperimentMethod,
-    FitBuilder,
-    MethodKind,
-    MethodOption,
-    OptionValue,
-    RunBuilder,
-    RunSettings,
-    experiment_method,
-    experiment_methods,
-    register_method,
-)
-from quivers.experiments.plan import (
-    EXPERIMENT_FORMAT,
-    WRAPPER_MEMBER,
-    ExperimentPlan,
-    ExperimentPoint,
-    PlannedData,
-    PlannedReport,
-    PlannedUpstream,
-    PointValue,
-    SourceFile,
-    declared_experiments,
-    experiment_hash,
-    lock_experiment,
-    plan_experiment,
-    point_hash,
-    read_files,
-    selected_site,
-    swhid,
-)
-from quivers.experiments.provenance import (
-    COMPUTATIONAL_WORKFLOW_PROFILE,
-    CRATE_PROFILES,
-    FORMAL_PARAMETER_PROFILE,
-    PROV_NAMESPACE,
-    RO_CRATE_CONTEXT,
-    RUN_NAMESPACE,
-    outputs_digest,
-    prov_document,
-    write_crate,
-)
-from quivers.experiments.records import read_run
-from quivers.experiments.runner import (
-    RECORD_FORMAT,
-    RECORD_NAMESPACE,
-    PointRun,
-    read_data,
-    record_key,
-    run_experiment,
-    stored_records,
-)
+from typing import TYPE_CHECKING
+
+from quivers._lazy import lazy_package
+
+if TYPE_CHECKING:
+    from quivers._document_evidence import RunRef
+    from quivers.experiments.check import (
+        REFERENCE_FORMAT,
+        CheckReport,
+        Comparison,
+        PointCheck,
+        Statistic,
+        check_experiment,
+        reference_data,
+        write_reference,
+    )
+    from quivers.experiments.data import (
+        PIN_ALGORITHM,
+        DataReader,
+        check_pin,
+        decode_data,
+        file_digest,
+        read_pinned,
+        register_reader,
+        render_pin,
+    )
+    from quivers.experiments.errors import ExperimentError, ExperimentErrorCode
+    from quivers.layers import (
+        LayersSnapshot,
+        LayersSnapshotError,
+        TokenAlignment,
+        TokenAxis,
+        TokenCoordinate,
+        TokenizationView,
+        TokenSpace,
+        UnresolvedLayersReference,
+    )
+    from quivers.experiments.layers_export import write_derived_layers
+    from quivers.experiments.methods import (
+        ExperimentMethod,
+        FitBuilder,
+        MethodKind,
+        MethodOption,
+        OptionValue,
+        RunBuilder,
+        RunSettings,
+        experiment_method,
+        experiment_methods,
+        register_method,
+    )
+    from quivers.experiments.plan import (
+        EXPERIMENT_FORMAT,
+        DirectExperimentModules,
+        ExperimentModules,
+        WRAPPER_MEMBER,
+        ExperimentPlan,
+        ExperimentPoint,
+        ExperimentRef,
+        PlannedData,
+        PlannedReport,
+        PlannedUpstream,
+        PointValue,
+        SourceFile,
+        declared_experiments,
+        experiment_hash,
+        lock_experiment,
+        plan_experiment,
+        point_hash,
+        read_files,
+        selected_site,
+        read_planned_bytes,
+        swhid,
+        upstream_experiment,
+        using_experiment_modules,
+    )
+    from quivers.experiments.provenance import (
+        COMPUTATIONAL_WORKFLOW_PROFILE,
+        CRATE_PROFILES,
+        FORMAL_PARAMETER_PROFILE,
+        PROV_NAMESPACE,
+        RO_CRATE_CONTEXT,
+        RUN_NAMESPACE,
+        outputs_digest,
+        prov_document,
+        write_crate,
+    )
+    from quivers.experiments.records import read_run
+    from quivers.experiments.runner import (
+        RECORD_FORMAT,
+        RECORD_NAMESPACE,
+        PointRun,
+        read_data,
+        record_key,
+        run_experiment,
+        stored_records,
+    )
 
 __all__ = [
     "RunRef",
@@ -122,6 +134,8 @@ __all__ = [
     "ExperimentError",
     "ExperimentErrorCode",
     "ExperimentMethod",
+    "DirectExperimentModules",
+    "ExperimentModules",
     "ExperimentPlan",
     "ExperimentPoint",
     "LayersSnapshot",
@@ -140,6 +154,8 @@ __all__ = [
     "PlannedData",
     "PlannedReport",
     "PlannedUpstream",
+    "ExperimentRef",
+    "upstream_experiment",
     "PointRun",
     "PointValue",
     "RECORD_FORMAT",
@@ -149,6 +165,7 @@ __all__ = [
     "SourceFile",
     "WRAPPER_MEMBER",
     "check_pin",
+    "decode_data",
     "declared_experiments",
     "experiment_hash",
     "experiment_method",
@@ -159,6 +176,7 @@ __all__ = [
     "read_files",
     "selected_site",
     "point_hash",
+    "read_planned_bytes",
     "read_data",
     "read_pinned",
     "record_key",
@@ -168,4 +186,7 @@ __all__ = [
     "run_experiment",
     "stored_records",
     "swhid",
+    "using_experiment_modules",
 ]
+
+__getattr__, __dir__ = lazy_package(__name__)

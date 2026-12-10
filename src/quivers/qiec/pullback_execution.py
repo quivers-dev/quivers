@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from hashlib import sha256
+from quivers.qiec.digests import digest_bytes
 from typing import Literal
 
 from quivers.qiec.checking import KernelError
@@ -85,7 +85,7 @@ class PullbackTargetArtifact:
         str
             The hexadecimal digest of the artifact.
         """
-        return sha256(self.code).hexdigest()
+        return digest_bytes(self.code)
 
 
 @dataclass(frozen=True, slots=True)

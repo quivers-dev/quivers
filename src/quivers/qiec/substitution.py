@@ -18,7 +18,7 @@ from quivers.qiec.effects import (
 )
 from quivers.qiec.evidence import BranchGiven, EqualityEvidence, Reflexivity
 from quivers.qiec.identifiers import RowVariableId, StaticVariableId
-from quivers.qiec.rows import RowCombination, RowContainment, RowPredicate
+from quivers.qiec.rows import RowCombination, RowContainment, RowOptional, RowPredicate
 from quivers.qiec.terms import (
     HoleValue,
     Apply,
@@ -26,6 +26,7 @@ from quivers.qiec.terms import (
     Lambda,
     LetRec,
     RecordConcat,
+    RecordDefaults,
     RecordFieldValue,
     RecordRestriction,
     RecordValue,
@@ -484,6 +485,11 @@ def substitute_predicate(
     if isinstance(predicate, RowContainment):
         return RowContainment(
             smaller=substitute_type_row(predicate.smaller, substitution),
+            larger=substitute_type_row(predicate.larger, substitution),
+        )
+    if isinstance(predicate, RowOptional):
+        return RowOptional(
+            optional=substitute_type_row(predicate.optional, substitution),
             larger=substitute_type_row(predicate.larger, substitution),
         )
     return RowCombination(
@@ -1003,6 +1009,12 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
     if isinstance(value, RecordRestriction):
         return RecordRestriction(
             record=substitute_value(value.record, substitution),
+            result_type=substitute_type(value.result_type, substitution),
+        )
+    if isinstance(value, RecordDefaults):
+        return RecordDefaults(
+            record=substitute_value(value.record, substitution),
+            defaults=substitute_value(value.defaults, substitution),
             result_type=substitute_type(value.result_type, substitution),
         )
     if isinstance(value, RecordConcat):

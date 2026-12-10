@@ -24,7 +24,8 @@ CPU on this machine.
 root file's path and bytes, the `--root` directories, and the engine identity, and checked on each
 read against the digest of every other file the check read: imported modules, relation tables, and
 the package's manifest and lockfile. A run of an unchanged module reads it instead of checking the
-module graph. Measured on a study module with eight text relations (62 generated queries), load
+module graph. Each entry is a pickle signed with HMAC-SHA256 under a key in the user's configuration
+directory, and an entry whose signature is not that key's is removed without being unpickled. Measured on a study module with eight text relations (62 generated queries), load
 average 3.4 to 4:
 
 | Run of `mass("ab")` | Wall s | CPU s |

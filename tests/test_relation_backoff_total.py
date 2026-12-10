@@ -58,13 +58,16 @@ def test_persistent_defaults_match_explicit_word_scores_and_original_gradients(a
     initial = (0, 3)
     final = {0: 3, 2: 3}
     topology = RelationTopology(
-        (tape,),
-        0,
-        3,
-        tuple(Arc(q, r, (a,), slot) for (q, a), (r, slot) in explicit.items()),
-        (Boundary(*initial),),
-        tuple(Boundary(q, slot) for q, slot in final.items()),
-        ("zero", "fallback", "shared", "unit"),
+        tapes=(tape,),
+        input_tapes=0,
+        n_states=3,
+        arcs=tuple(
+            Arc(source=q, target=r, labels=(a,), weight=slot)
+            for (q, a), (r, slot) in explicit.items()
+        ),
+        initial=(Boundary(state=initial[0], weight=initial[1]),),
+        final=tuple(Boundary(state=q, weight=slot) for q, slot in final.items()),
+        weight_names=("zero", "fallback", "shared", "unit"),
     )
     values = tuple(map(Fraction, (0, 0.5, 0.25, 1)))
     raw = torch.tensor([float(value) for value in values], dtype=torch.float64)
@@ -106,13 +109,16 @@ def test_small_dags_match_exhaustive_rational_word_sums():
         initial = (0, rng.randrange(len(values)))
         final = {q: rng.randrange(len(values)) for q in range(n) if rng.random() < 0.55}
         topology = RelationTopology(
-            (tape,),
-            0,
-            n,
-            tuple(Arc(q, r, (a,), slot) for (q, a), (r, slot) in ordinary.items()),
-            (Boundary(*initial),),
-            tuple(Boundary(q, slot) for q, slot in final.items()),
-            ("zero", "half", "quarter", "one"),
+            tapes=(tape,),
+            input_tapes=0,
+            n_states=n,
+            arcs=tuple(
+                Arc(source=q, target=r, labels=(a,), weight=slot)
+                for (q, a), (r, slot) in ordinary.items()
+            ),
+            initial=(Boundary(state=initial[0], weight=initial[1]),),
+            final=tuple(Boundary(state=q, weight=slot) for q, slot in final.items()),
+            weight_names=("zero", "half", "quarter", "one"),
         )
         relation = RationalRelation(
             topology,
@@ -136,23 +142,31 @@ def test_aggregation_does_not_expand_all_effective_transitions():
     tape = StringSet(alphabet=FinSet(name="Sparse", cardinality=1 << 30))
     terminal = branches + 1
     topology = RelationTopology(
-        (tape,),
-        0,
-        branches + 2,
-        (
-            *(Arc(0, state, (state - 1,), 0) for state in range(1, branches + 1)),
+        tapes=(tape,),
+        input_tapes=0,
+        n_states=branches + 2,
+        arcs=(
             *(
-                Arc(branches, terminal, (branches + symbol,), 0)
+                Arc(source=0, target=state, labels=(state - 1,), weight=0)
+                for state in range(1, branches + 1)
+            ),
+            *(
+                Arc(
+                    source=branches,
+                    target=terminal,
+                    labels=(branches + symbol,),
+                    weight=0,
+                )
                 for symbol in range(symbols)
             ),
             *(
-                Arc(state, terminal, (branches + state,), 0)
+                Arc(source=state, target=terminal, labels=(branches + state,), weight=0)
                 for state in range(1, branches)
             ),
         ),
-        (Boundary(0, 0),),
-        (Boundary(terminal, 0),),
-        ("one",),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=terminal, weight=0),),
+        weight_names=("one",),
     )
     relation = RationalRelation(
         topology, torch.ones(1, dtype=torch.int64), algebra=COUNTING
@@ -168,13 +182,13 @@ def test_aggregation_does_not_expand_all_effective_transitions():
 def test_cycles_in_the_combined_backoff_graph_are_refused():
     tape = StringSet(alphabet=FinSet(name="Two", cardinality=2))
     topology = RelationTopology(
-        (tape,),
-        0,
-        2,
-        (Arc(1, 0, (0,), 0),),
-        (Boundary(0, 0),),
-        (Boundary(1, 0),),
-        ("unit",),
+        tapes=(tape,),
+        input_tapes=0,
+        n_states=2,
+        arcs=(Arc(source=1, target=0, labels=(0,), weight=0),),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=1, weight=0),),
+        weight_names=("unit",),
     )
     model = RationalRelation(topology, torch.ones(1), algebra=MARKOV)
     with pytest.raises(ValueError, match="acyclic ordinary and failure"):

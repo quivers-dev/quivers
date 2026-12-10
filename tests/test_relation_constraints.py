@@ -30,9 +30,15 @@ from tests.test_relation_composition import (
 
 
 def test_conditioning_a_tape_keeps_the_original_weight_and_gradient():
-    marks = (Boundary(0, 1),)
+    marks = (Boundary(state=0, weight=1),)
     topology = RelationTopology(
-        (_INPUT, _OUTPUT), 1, 1, (Arc(0, 0, (0, 1), 0),), marks, marks, ("arc", "unit")
+        tapes=(_INPUT, _OUTPUT),
+        input_tapes=1,
+        n_states=1,
+        arcs=(Arc(source=0, target=0, labels=(0, 1), weight=0),),
+        initial=marks,
+        final=marks,
+        weight_names=("arc", "unit"),
     )
     slots = nn.Parameter(torch.tensor([0.5, 1.0], dtype=torch.float64))
     relation = RationalRelation(topology, slots)

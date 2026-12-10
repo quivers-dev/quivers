@@ -68,11 +68,12 @@ import json
 import math
 from typing import Literal, cast
 
-import blake3
+
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
+from quivers.qiec.digests import digest_bytes, digest_json
 from quivers.qiec.effects import (
     ArgumentDef,
     EffectDef,
@@ -223,7 +224,24 @@ def content_digest(data: bytes) -> str:
         The 64-character lowercase hexadecimal BLAKE3 digest, the hash
         function panproto addresses its objects with.
     """
-    return blake3.blake3(data).hexdigest()
+    return digest_bytes(data, algorithm="blake3")
+
+
+def _head(kind: str) -> str:
+    """The text a content hash digests before its canonical form.
+
+    Parameters
+    ----------
+    kind : str
+        What the form is.
+
+    Returns
+    -------
+    str
+        ``CONTENT_HASH_FORMAT``, ``QIEC_ABI``, and ``kind``, each followed by
+        a NUL character.
+    """
+    return f"{CONTENT_HASH_FORMAT}\x00{QIEC_ABI}\x00{kind}\x00"
 
 
 def canonical_json(form: CoreJson) -> str:
@@ -281,16 +299,7 @@ def tagged_digest(kind: str, form: CoreJson) -> str:
     ContentHashError
         If the form cannot be serialized.
     """
-    return content_digest(
-        b"\x00".join(
-            (
-                CONTENT_HASH_FORMAT.encode(),
-                QIEC_ABI.encode(),
-                kind.encode(),
-                canonical_json(form).encode("utf-8"),
-            )
-        )
-    )
+    return digest_json(canonical_json(form), head=_head(kind), algorithm="blake3")
 
 
 class DeclarationHash(dx.Model):
@@ -1803,16 +1812,7 @@ class _ModuleHasher:
         """
         order = component if len(component) == 1 else self._canonical_order(component)
         text, encoder = self._serialize(order)
-        digest = content_digest(
-            b"\x00".join(
-                (
-                    CONTENT_HASH_FORMAT.encode(),
-                    QIEC_ABI.encode(),
-                    b"unit",
-                    text.encode("utf-8"),
-                )
-            )
-        )
+        digest = digest_json(text, head=_head("unit"), algorithm="blake3")
         free = sorted(encoder.free.items(), key=lambda item: item[1])
         return _Unit(
             hash=digest,

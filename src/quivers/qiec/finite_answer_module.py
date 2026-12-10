@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from hashlib import sha256
 from itertools import product
 from math import prod
 
@@ -51,7 +50,7 @@ from quivers.qiec.laws import (
     _values,
 )
 from quivers.qiec.module import NamedComputation, QiecModule, validate_module
-from quivers.qiec.serialization import dumps
+from quivers.qiec.serialization import fingerprint
 from quivers.qiec.types import TypeExpr
 
 
@@ -491,17 +490,15 @@ def _answer_tables(
         scalar.proof,
         signature.answer_type,
         a,
-        sha256(
-            dumps(
-                (
-                    "finite-answer-module-v1",
-                    scalar.proof.fingerprint,
-                    answer_module.addition,
-                    answer_module.zero,
-                    answer_module.action,
-                )
-            ).encode("utf-8")
-        ).hexdigest(),
+        fingerprint(
+            (
+                "finite-answer-module-v1",
+                scalar.proof.fingerprint,
+                answer_module.addition,
+                answer_module.zero,
+                answer_module.action,
+            )
+        ),
         total_checks,
     )
     return (

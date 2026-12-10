@@ -18,14 +18,14 @@ schema a structural backend reads is applied here and nowhere else:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from functools import partial
 
 import didactic.api as dx
 import numpy as np
 import numpy.typing as npt
 
-from quivers._values import OpaquePolicy, ValueModel, opaque_by_value
+from quivers._values import ValueModel, opaque_by_value
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.topology import RelationTopology
 
@@ -72,12 +72,11 @@ def frozen_array(array: npt.ArrayLike, dtype: type[np.generic]) -> np.ndarray:
     return result
 
 
-def array_field_extras(
-    dtype: type[np.generic],
-) -> Mapping[str, OpaquePolicy | Callable[[np.ndarray], np.ndarray]]:
-    """Field extras for a model field holding a NumPy array of one element type.
+def array_freezer(dtype: type[np.generic]) -> Callable[[npt.ArrayLike], np.ndarray]:
+    """The freezer of a model field holding a NumPy array of one element type.
 
-    A field declared ``dx.field(opaque=True, extras=array_field_extras(dtype))``
+    A field declared
+    ``dx.field(opaque=True, extras=opaque_by_value(array_freezer(dtype)))``
     holds a read-only, contiguous array of `dtype`: a value given as any
     array-like is converted (copied unless it is already such an array that
     owns its data), and the field enters the model's equality and hash by its
@@ -90,10 +89,10 @@ def array_field_extras(
 
     Returns
     -------
-    Mapping
-        The field extras.
+    Callable
+        The conversion of a value to the field's frozen array.
     """
-    return opaque_by_value(partial(frozen_array, dtype=dtype))
+    return partial(frozen_array, dtype=dtype)
 
 
 class MachineArrays(ValueModel):
@@ -124,14 +123,20 @@ class MachineArrays(ValueModel):
 
     num_tapes: int
     start: int
-    arc_offsets: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
-    arc_targets: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
-    arc_labels: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    arc_offsets: IntArray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
+    )
+    arc_targets: IntArray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
+    )
+    arc_labels: IntArray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
+    )
     arc_weights: FloatArray = dx.field(
-        opaque=True, extras=array_field_extras(np.float64)
+        opaque=True, extras=opaque_by_value(array_freezer(np.float64))
     )
     final_weights: FloatArray = dx.field(
-        opaque=True, extras=array_field_extras(np.float64)
+        opaque=True, extras=opaque_by_value(array_freezer(np.float64))
     )
     encoding: str = "boolean"
     schema_version: int = SCHEMA_VERSION
@@ -213,9 +218,15 @@ class LeafTables(ValueModel):
         when the state is not final.
     """
 
-    arc_origin: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
-    arc_slot: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
-    final_slot: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    arc_origin: IntArray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
+    )
+    arc_slot: IntArray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
+    )
+    final_slot: IntArray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
+    )
 
     def global_slots(self, mapping: IntArray) -> tuple[IntArray, IntArray]:
         """The global slot of each arc and each state's final weight.

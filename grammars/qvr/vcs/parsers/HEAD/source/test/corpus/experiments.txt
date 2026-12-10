@@ -115,6 +115,33 @@ experiment draw
       (identifier))))
 
 ==================
+Experiment data from a package data dependency
+==================
+
+experiment fit_trials
+    program M.model
+    data trials <- dependency "trials"
+    data dependency <- "dependency.json" @blake3:00ff
+    infer sample
+
+---
+
+(source_file
+  (experiment_decl
+    (identifier)
+    (experiment_program
+      (identifier))
+    (experiment_data
+      (identifier)
+      (string))
+    (experiment_data
+      (identifier)
+      (string)
+      (content_pin))
+    (experiment_infer
+      (identifier))))
+
+==================
 Clause words stay names outside experiments
 ==================
 

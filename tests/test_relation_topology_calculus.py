@@ -1,6 +1,5 @@
 """Exact relation oracles for unobserved product topology and tape operations."""
 
-from dataclasses import replace
 from fractions import Fraction
 
 import pytest
@@ -105,24 +104,24 @@ def test_sparse_topology_cascades_and_projection_match_independent_tables():
 
 def test_trim_keeps_zero_weight_parallel_occurrences_and_original_source():
     topology = RelationTopology(
-        (_INPUT, _OUTPUT),
-        1,
-        1 << 32,
-        (
-            Arc(0, 1, (0, 0), 0),
-            Arc(0, 1, (0, 0), 0),
-            Arc(0, 2, (None, None), 1),
-            Arc(2, 2, (None, None), 1),
-            Arc(3, 1, (None, None), 1),
+        tapes=(_INPUT, _OUTPUT),
+        input_tapes=1,
+        n_states=1 << 32,
+        arcs=(
+            Arc(source=0, target=1, labels=(0, 0), weight=0),
+            Arc(source=0, target=1, labels=(0, 0), weight=0),
+            Arc(source=0, target=2, labels=(None, None), weight=1),
+            Arc(source=2, target=2, labels=(None, None), weight=1),
+            Arc(source=3, target=1, labels=(None, None), weight=1),
         ),
-        (Boundary(0, 1),),
-        (Boundary(1, 1),),
-        ("edge", "unit"),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=1, weight=1),),
+        weight_names=("edge", "unit"),
     )
     slots = nn.Parameter(torch.tensor([0.0, 1.0], dtype=torch.float64))
     relation = RationalRelation(topology, slots)
     trimmed = trim(relation)
-    assert trimmed.topology == replace(topology, arcs=topology.arcs[:2])
+    assert trimmed.topology == topology.with_(arcs=topology.arcs[:2])
     assert trimmed.module() is relation.module()
     score = trimmed.weight(((0,), (0,)))
     (gradient,) = torch.autograd.grad(score, slots)
@@ -131,24 +130,24 @@ def test_trim_keeps_zero_weight_parallel_occurrences_and_original_source():
 
 
 def _hidden_repeat():
-    marks = (Boundary(0, 1),)
+    marks = (Boundary(state=0, weight=1),)
     left = RelationTopology(
-        (_INPUT, _SHARED),
-        1,
-        1,
-        (Arc(0, 0, (None, 0), 0),),
-        marks,
-        marks,
-        ("loop", "unit"),
+        tapes=(_INPUT, _SHARED),
+        input_tapes=1,
+        n_states=1,
+        arcs=(Arc(source=0, target=0, labels=(None, 0), weight=0),),
+        initial=marks,
+        final=marks,
+        weight_names=("loop", "unit"),
     )
     right = RelationTopology(
-        (_SHARED, _OUTPUT),
-        1,
-        1,
-        (Arc(0, 0, (0, None), 0),),
-        marks,
-        marks,
-        ("loop", "unit"),
+        tapes=(_SHARED, _OUTPUT),
+        input_tapes=1,
+        n_states=1,
+        arcs=(Arc(source=0, target=0, labels=(0, None), weight=0),),
+        initial=marks,
+        final=marks,
+        weight_names=("loop", "unit"),
     )
     return left, right
 

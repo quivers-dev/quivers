@@ -42,9 +42,12 @@ from quivers import __version__
 from quivers._document_evidence import RunRef, literate_code_digest
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.diagnostics.convergence import summary
+from quivers.dsl._data_inference import UnsizedObjectError
 from quivers.experiments._lockfile import update_command
 from quivers.experiments._preparation import PreparationRun, prepare_values
-from quivers.experiments.data import checked_data_reader, read_pinned, read_pinned_bytes
+from quivers.experiments._data_sources import CHECKED_READERS
+from quivers.experiments._dependencies import dependency_files
+from quivers.experiments.data import decode_data
 from quivers.experiments.errors import ExperimentError
 from quivers.experiments.methods import experiment_method
 from quivers.experiments.plan import (
@@ -54,6 +57,7 @@ from quivers.experiments.plan import (
     PlannedUpstream,
     read_files,
     selected_site,
+    read_planned_bytes,
 )
 from quivers.experiments.records import retain_run
 from quivers.incremental.engine import engine_identity
@@ -61,6 +65,8 @@ from quivers.incremental.fits import ExternalValue, FitCache
 from quivers.incremental.store import ArtifactStore
 from quivers.inference import MCMCResult
 from quivers.modeling.model import ModelFit
+from quivers.learning.executor import run_plan
+from quivers.learning.qvr import check_qvr_plan
 from quivers.qiec.content_hash import content_digest, tagged_digest
 from quivers.qiec.entries import HostValue, entry_point, invoke_entry, json_value
 from quivers.qiec.evaluator import RuntimeRecord
@@ -74,15 +80,14 @@ from quivers.qiec.host_values import (
 )
 from quivers.qiec.module import declaration_registry
 from quivers.qiec.serialization import JsonValue
+from quivers.qiec.axes import product_components
 from quivers.qiec.types import (
     BOOL,
     INT,
     REAL,
     STRING,
     RecordType,
-    TypeApplication,
     TypeExpr,
-    product_type,
 )
 
 RECORD_FORMAT = "qvr-experiment-record/v1"
@@ -201,35 +206,26 @@ type _DataValue = JsonValue | HostValue
 
 
 def _read_input(plan: ExperimentPlan, item: PlannedData) -> _DataValue:
-    path = Path(item.path)
     remedy = None if item.inline_pin else f"run {update_command(plan.file, plan.name)}"
+    digest, payload = read_planned_bytes(plan.file, item, remedy=remedy)
     if item.reader_identity is None:
-        _, json_data = read_pinned(
-            path,
-            item.pin,
+        return decode_data(
+            payload,
+            item.reader,
+            shown=item.written,
             origin=plan.file,
             line=item.line,
             column=item.column,
-            remedy=remedy,
         )
-        return json_data
-    digest, payload = read_pinned_bytes(
-        path,
-        item.pin,
-        origin=plan.file,
-        line=item.line,
-        column=item.column,
-        remedy=remedy,
-    )
     try:
-        reader = checked_data_reader(path)
+        reader = CHECKED_READERS.get(item.reader)
         if reader is None or reader.identity() != item.reader_identity:
             raise ValueError("the typed reader or its schema changed after planning")
         return reader.decode(payload, digest, plan.module)
     except (OSError, ValueError) as error:
         raise ExperimentError(
             "experiment-data-read",
-            f"data file {path} does not read: {error}",
+            f"data {item.written} does not read: {error}",
             file=plan.file,
             line=item.line,
             column=item.column,
@@ -473,14 +469,12 @@ def _carrier(type_: TypeExpr) -> JsonValue:
             "family": "Record",
             "fields": {field.label: _carrier(field.type) for field in type_.row.fields},
         }
-    if isinstance(type_, TypeApplication) and type_.constructor.name.startswith(
-        "Product"
-    ):
-        if type_.constructor == product_type(*type_.arguments).constructor:
-            return {
-                "family": "Product",
-                "fields": [_carrier(item) for item in type_.arguments],
-            }
+    components = product_components(type_)
+    if components is not None:
+        return {
+            "family": "Product",
+            "fields": [_carrier(item) for item in components],
+        }
     return {"family": "QIEC"}
 
 
@@ -656,6 +650,23 @@ def _report_draws(
     }
 
 
+def _objects(names: tuple[str, ...]) -> str:
+    """Name open objects in a refusal.
+
+    Parameters
+    ----------
+    names : tuple[str, ...]
+        The objects.
+
+    Returns
+    -------
+    str
+        ``object 'A'`` or ``objects 'A', 'B'``.
+    """
+    listed = ", ".join(repr(name) for name in names)
+    return f"object {listed}" if len(names) == 1 else f"objects {listed}"
+
+
 def _fit_outputs(
     plan: ExperimentPlan,
     given: Mapping[str, HostValue],
@@ -681,15 +692,26 @@ def _fit_outputs(
             for name, value in given.items()
         },
     )
-    fit = cache.fit(
-        plan.model,
-        data,
-        method=fit_method,
-        seed=plan.seed,
-        lineage=lineage,
-        refresh=refresh,
-        retain=True,
-    )
+    try:
+        fit = cache.fit(
+            plan.model,
+            data,
+            method=fit_method,
+            seed=plan.seed,
+            lineage=lineage,
+            refresh=refresh,
+            retain=True,
+        )
+    except UnsizedObjectError as error:
+        raise ExperimentError(
+            "experiment-data-read",
+            f"no datum of {plan.program} determines the size of the open "
+            f"{_objects(error.objects)} it reaches; supply data whose shape or "
+            "index range determines it, or replace `FinSet _` with an explicit "
+            "size",
+            file=plan.file,
+            line=plan.program_line,
+        ) from error
     if not isinstance(fit, ModelFit):
         raise ExperimentError(
             "experiment-method", f"{plan.method} did not return a posterior fit"
@@ -775,13 +797,20 @@ def _portable_inputs(plan: ExperimentPlan) -> dict[str, JsonValue]:
             else sha256(payload).hexdigest()
         )
     for item in plan.data:
-        _, payload = read_pinned_bytes(
-            Path(item.path),
-            item.pin,
-            origin=plan.file,
-            line=item.line,
-            column=item.column,
-        )
+        if item.dependency:
+            read_planned_bytes(plan.file, item)
+            for path in dependency_files(
+                plan.file,
+                item.name,
+                item.dependency,
+                line=item.line,
+                column=item.column,
+            ):
+                pins[relpath(path, module.parent)] = sha256(
+                    path.read_bytes()
+                ).hexdigest()
+            continue
+        _, payload = read_planned_bytes(plan.file, item)
         pins[relpath(item.path, module.parent)] = sha256(payload).hexdigest()
     return pins
 
@@ -822,7 +851,10 @@ def _record(
             "data": [
                 {
                     "name": item.name,
-                    "path": item.written,
+                    "path": item.written
+                    if not item.dependency
+                    else _relative(item.path, base),
+                    **({"dependency": item.dependency} if item.dependency else {}),
                     "algorithm": item.pin.algorithm if item.pin else "",
                     "digest": item.pin.digest if item.pin else "",
                     **(
@@ -984,18 +1016,12 @@ def run_experiment(
     data = read_data(plan)
     # the files of the experiments this one reads are checked against their
     # pins too, since a stored record of this one stands on them
-    for item in {
-        (item.path, item.line, item.column): item
+    for file, item in {
+        (item.path, item.line, item.column): (file, item)
         for source in plan.upstream_plans
-        for item in read_files(source)
+        for file, item in read_files(source)
     }.values():
-        read_pinned_bytes(
-            Path(item.path),
-            item.pin,
-            origin=plan.file,
-            line=item.line,
-            column=item.column,
-        )
+        read_planned_bytes(file, item)
     provenance = {
         item.name: tagged_digest(
             "experiment-data-input",
@@ -1081,10 +1107,8 @@ def run_experiment(
             *(run.key for run in preparation),
         )
         learning_log: list[str] = []
+        complete = True
         if plan.kind == "learn":
-            from quivers.learning import run_plan
-            from quivers.learning.qvr import check_qvr_plan
-
             checked = check_qvr_plan(plan, given, artifacts, identity)
             try:
                 outputs, hit = run_plan(
@@ -1109,6 +1133,7 @@ def run_experiment(
             learning_log.append(
                 f"learn {outputs['key']}: {'reused' if hit else 'computed'}"
             )
+            complete = outputs["complete"] is True
         elif plan.kind == "fit":
             outputs = _fit_outputs(
                 plan, given, cache, lineage=lineage, refresh=refresh_fit
@@ -1141,6 +1166,7 @@ def run_experiment(
             [
                 {
                     "name": item.name,
+                    "module": item.module,
                     "experiment": item.experiment,
                     "select": item.select,
                     "hash": run.point.hash,
@@ -1150,7 +1176,7 @@ def run_experiment(
             ],
         )
         retain_run(artifacts, record)
-        if plan.kind != "learn" or outputs["complete"]:
+        if complete:
             artifacts.put(
                 RECORD_NAMESPACE,
                 key,

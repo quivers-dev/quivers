@@ -225,8 +225,13 @@ class Registry:
         value: float = 1.0,
         sources: dict[str, str] | None = None,
         modules: tuple[str, ...] = (),
+        data: dict[str, str] | None = None,
     ) -> IndexEntry:
-        """Commit a version of a package to its repository and list it."""
+        """Commit a version of a package to its repository and list it.
+
+        Each ``data`` item is a file ``data/<name>.csv`` with the given
+        content, declared in the manifest's ``[data]`` table as ``<name>``.
+        """
         working = self.root / f"{name}-src"
         bare = self.root / f"{name}.git"
         dependencies = "".join(
@@ -234,13 +239,25 @@ class Registry:
             for dep, minimum in (requires or {}).items()
         )
         indexes = f'main = "{self.index_location()}"\n' if requires else ""
+        table = "".join(
+            f'{label} = {{ path = "data/{label}.csv" }}\n' for label in data or {}
+        )
         write_package(
             working,
             package_manifest(
-                name, version, dependencies, indexes, modules=tuple(modules or ())
+                name,
+                version,
+                dependencies,
+                indexes,
+                modules=tuple(modules or ()),
+                extra=f"[data]\n{table}" if table else "",
             ),
             sources or {f"{name}.lib": LIBRARY.format(value=value)},
         )
+        for label, content in (data or {}).items():
+            path = working / "data" / f"{label}.csv"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
         commit = commit_all(working, f"{name} {version}", tag=f"v{version}")
         if bare.exists():
             push(working, bare)
@@ -270,6 +287,7 @@ class Registry:
         value: float = 1.0,
         sources: dict[str, str] | None = None,
         modules: tuple[str, ...] = (),
+        data: dict[str, str] | None = None,
     ) -> IndexEntry:
         """Release a version and publish it through `publish`, with its pins."""
         if not self.index_bare.exists():
@@ -281,7 +299,7 @@ class Registry:
                 str(self.index_bare),
                 str(self.index_work),
             )
-        released = self.release(name, version, requires, value, sources, modules)
+        released = self.release(name, version, requires, value, sources, modules, data)
         self.entries.remove(released)
         entry = publish(
             self.index_work,
@@ -306,3 +324,63 @@ class Registry:
             bare_clone(self.index_work, self.index_bare)
         self.index_url = self.index_location()
         return self.index_url
+
+
+DATA_FIXTURE = (
+    Path(__file__).parents[1]
+    / "experiments"
+    / "fixtures"
+    / "reading-times.layers-records.json"
+)
+"""Layers records of a reading-time corpus, as a Lairs repository saves them."""
+
+DATA_CORPUS = "at://did:web:example.org/pub.layers.corpus.corpus/reading-demo"
+"""The corpus record of `DATA_FIXTURE`."""
+
+DATA_NORMS = "word,rt\nthe,312\ncat,401\n"
+"""The content of the ``data/norms.csv`` file `data_app` ships."""
+
+
+def data_manifest(data: str, dependencies: str = "") -> str:
+    """The manifest of package ``app`` with a ``[data]`` table.
+
+    Parameters
+    ----------
+    data : str
+        The body of the ``[data]`` table.
+    dependencies : str
+        The body of the ``[dependencies]`` table.
+
+    Returns
+    -------
+    str
+        The manifest text.
+    """
+    return package_manifest("app", "0.1.0", dependencies, extra=f"[data]\n{data}")
+
+
+def data_app(tmp_path: Path, data: str, dependencies: str = "") -> Path:
+    """Write package ``app`` with a ``[data]`` table and a ``data/norms.csv`` file.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        The directory the package is written under, as ``app``.
+    data : str
+        The body of the ``[data]`` table.
+    dependencies : str
+        The body of the ``[dependencies]`` table.
+
+    Returns
+    -------
+    Path
+        The package's directory.
+    """
+    root = write_package(
+        tmp_path / "app",
+        data_manifest(data, dependencies),
+        {"app.lib": LIBRARY.format(value=0.0)},
+    )
+    (root / "data").mkdir(exist_ok=True)
+    (root / "data" / "norms.csv").write_text(DATA_NORMS, encoding="utf-8")
+    return root

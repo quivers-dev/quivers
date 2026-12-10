@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from fractions import Fraction
 from functools import cached_property
-from hashlib import sha256
 from typing import TYPE_CHECKING
 
 import didactic.api as dx
@@ -264,14 +263,14 @@ def _certificate_handler(request: _CertificateRequest, prefix: str) -> str:
     str
         A stable handler name that a compiled source module may request.
     """
-    from quivers.qiec.serialization import dumps
+    from quivers.qiec.serialization import fingerprint
 
     identity = (
         request.observation.relation,
         request.observation.words,
         _encode(Fraction(*request.absolute_log_tolerance)),
     )
-    return f"{prefix}{sha256(dumps(identity).encode()).hexdigest()}"
+    return f"{prefix}{fingerprint(identity)}"
 
 
 def _certificate_result_type() -> TypeExpr:

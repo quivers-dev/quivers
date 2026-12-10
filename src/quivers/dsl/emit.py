@@ -205,7 +205,13 @@ from quivers.dsl.ast_nodes.notation import (
     QiecQuotationPattern,
 )
 from quivers.structural.patterns import PatternSyntax
-from quivers.dsl.ast_nodes.experiments import ExperimentDecl
+from quivers.dsl.ast_nodes.experiments import (
+    ExperimentDataDependency,
+    ExperimentDataExperiment,
+    ExperimentDataFile,
+    ExperimentDataSource,
+    ExperimentDecl,
+)
 from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet
 from quivers.dsl.ast_nodes.lexical import AtomFeatures, CategoryBinder
 from quivers.dsl.ast_nodes.objects import (
@@ -410,6 +416,36 @@ def _emit_experiment_string(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _emit_data_source(source: ExperimentDataSource) -> str:
+    """The source a data clause reads, as it is written after ``<-``.
+
+    Parameters
+    ----------
+    source : ExperimentDataSource
+        The clause's source.
+
+    Returns
+    -------
+    str
+        ``dependency "NAME"``, ``experiment NAME`` with its ``select``
+        option when it has one, or the file's path followed by its pin.
+
+    Raises
+    ------
+    EmitError
+        If the source is none of a file, a dependency, and an experiment.
+    """
+    if isinstance(source, ExperimentDataExperiment):
+        select = "" if source.select is None else f" [select={source.select}]"
+        return f"experiment {source.experiment}{select}"
+    if isinstance(source, ExperimentDataDependency):
+        return f"dependency {_emit_experiment_string(source.name)}"
+    if isinstance(source, ExperimentDataFile):
+        pin = "" if source.pin is None else " " + source.pin.render()
+        return _emit_experiment_string(source.path) + pin
+    raise EmitError(f"emit: no surface for the data source {source!r}")
+
+
 def _emit_experiment_value(text: str) -> str:
     """The literal an experiment writes for a value kept as JSON text."""
     value = json.loads(text)
@@ -445,15 +481,7 @@ def _emit_experiment(experiment: ExperimentDecl) -> str:
     lines = [*_doc_lines(experiment.docs, 0), f"experiment {experiment.name}"]
     lines.append(f"{pad}program {experiment.program}")
     for data in experiment.data:
-        pin = "" if data.pin is None else " " + data.pin.render()
-        lines.append(
-            f"{pad}data {data.name} <- {_emit_experiment_string(data.path)}{pin}"
-        )
-    for upstream in experiment.upstreams:
-        select = "" if upstream.select is None else f" [select={upstream.select}]"
-        lines.append(
-            f"{pad}data {upstream.name} <- experiment {upstream.experiment}{select}"
-        )
+        lines.append(f"{pad}data {data.name} <- {_emit_data_source(data.source)}")
     for fixed in experiment.fixed:
         lines.append(f"{pad}fix {fixed.name} = {_emit_experiment_value(fixed.value)}")
     options = ", ".join(
@@ -677,15 +705,16 @@ def _emit_relation_binder(binder: QiecRelationBinder, separator: str) -> str:
     return f"{binder.name}{separator}{text}"
 
 
-_GUARD_PRECEDENCE = {
-    "relation_guard_or": 1,
-    "relation_guard_and": 2,
-    "relation_guard_not": 3,
+_GUARD_PRECEDENCE: dict[type[QiecRelationGuard], int] = {
+    QiecRelationGuardAny: 1,
+    QiecRelationGuardAll: 2,
+    QiecRelationGuardNot: 3,
 }
+"""How tightly each connective binds; a comparison or membership binds tightest."""
 
 
 def _emit_relation_guard(guard: QiecRelationGuard, required: int = 0) -> str:
-    precedence = _GUARD_PRECEDENCE.get(guard.kind, 4)
+    precedence = _GUARD_PRECEDENCE.get(type(guard), 4)
     if isinstance(guard, QiecRelationGuardAny | QiecRelationGuardAll):
         operator = "||" if isinstance(guard, QiecRelationGuardAny) else "&&"
         text = (
@@ -750,7 +779,7 @@ def _emit_relation_item(item: QiecRelationItem, indent: int) -> list[str]:
 
 def _emit_relation_recipe(
     stmt: QiecRelationComposeDecl | QiecRelationTransformDecl,
-    lifted: Mapping[str, Statement],
+    lifted: Mapping[str, QiecRelationComposeDecl | QiecRelationTransformDecl],
 ) -> str:
     """Render a recipe, writing each lifted operand back as its recipe.
 
@@ -758,7 +787,7 @@ def _emit_relation_recipe(
     ----------
     stmt : QiecRelationComposeDecl | QiecRelationTransformDecl
         The recipe.
-    lifted : Mapping[str, Statement]
+    lifted : Mapping[str, QiecRelationComposeDecl | QiecRelationTransformDecl]
         The recipes its declaration lifted from nested operands, by name.
 
     Returns
@@ -769,9 +798,7 @@ def _emit_relation_recipe(
 
     def operand(name: str) -> str:
         nested = lifted.get(name)
-        if isinstance(nested, QiecRelationComposeDecl | QiecRelationTransformDecl):
-            return _emit_relation_recipe(nested, lifted)
-        return name
+        return name if nested is None else _emit_relation_recipe(nested, lifted)
 
     if isinstance(stmt, QiecRelationComposeDecl):
         return f"compose({operand(stmt.left)}, {operand(stmt.right)})"
@@ -1749,7 +1776,11 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
     if isinstance(stmt, QiecRelationDecl):
         return _emit_relation_decl(stmt, indent)
     if isinstance(stmt, QiecRelationComposeDecl | QiecRelationTransformDecl):
-        lifted = {item.name: item for item in stmt.nested}
+        lifted = {
+            item.name: item
+            for item in stmt.nested
+            if isinstance(item, QiecRelationComposeDecl | QiecRelationTransformDecl)
+        }
         text = f"relation {stmt.name} = {_emit_relation_recipe(stmt, lifted)}"
         return _with_docs(stmt.docs, indent, text)
     if isinstance(stmt, QiecStringGraphDecl):
@@ -1759,7 +1790,12 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         for variable in stmt.variables:
             observed = ""
             if variable.observed is not None:
-                word = ", ".join(map(str, variable.observed))
+                # a name is written quoted, which reads as the same symbol
+                # whether or not the name is an identifier
+                word = ", ".join(
+                    str(symbol) if isinstance(symbol, int) else _quote(symbol)
+                    for symbol in variable.observed
+                )
                 observed = f" [observed=({word})]"
             lines.append(
                 f"{pad}variable {variable.name} : {variable.alphabet}{observed}"
@@ -1930,12 +1966,15 @@ def _emit_row_entries(fields: tuple[QiecRowField, ...], tail: str | None) -> str
     Returns
     -------
     str
-        ``l : T, m | r``.
+        ``l : T, m | r``, with `` = EXPR`` after an entry that has a default.
     """
     entries = ", ".join(
-        field.label
-        if field.type is None
-        else f"{field.label} : {_emit_qiec_type(field.type)}"
+        (
+            field.label
+            if field.type is None
+            else f"{field.label} : {_emit_qiec_type(field.type)}"
+        )
+        + ("" if field.default is None else f" = {_emit_let_expr(field.default)}")
         for field in fields
     )
     if tail is None:

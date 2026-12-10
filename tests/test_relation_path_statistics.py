@@ -77,13 +77,17 @@ def test_entropy_cost_and_derivatives_match_complete_paths(algebra):
 
 def test_log_probabilities_near_minus_one_thousand_keep_entropy_over_duplicate_paths():
     topology = RelationTopology(
-        (_INPUT,),
-        0,
-        2,
-        (Arc(0, 1, (0,), 0), Arc(0, 1, (0,), 0), Arc(0, 1, (0,), 2)),
-        (Boundary(0, 1),),
-        (Boundary(1, 1),),
-        ("shared", "unit", "zero"),
+        tapes=(_INPUT,),
+        input_tapes=0,
+        n_states=2,
+        arcs=(
+            Arc(source=0, target=1, labels=(0,), weight=0),
+            Arc(source=0, target=1, labels=(0,), weight=0),
+            Arc(source=0, target=1, labels=(0,), weight=2),
+        ),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=1, weight=1),),
+        weight_names=("shared", "unit", "zero"),
     )
     weights = nn.Parameter(torch.tensor([-1000, 0, -torch.inf], dtype=torch.float64))
     relation = RationalRelation(topology, weights, algebra=LOG_PROB)
@@ -98,13 +102,13 @@ def test_log_probabilities_near_minus_one_thousand_keep_entropy_over_duplicate_p
 
 def test_empty_path_counts_explicit_boundary_costs_and_has_zero_entropy():
     topology = RelationTopology(
-        (_INPUT,),
-        1,
-        1,
-        (),
-        (Boundary(0, 0),),
-        (Boundary(0, 0),),
-        ("tiny",),
+        tapes=(_INPUT,),
+        input_tapes=1,
+        n_states=1,
+        arcs=(),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=0, weight=0),),
+        weight_names=("tiny",),
     )
     weights = nn.Parameter(torch.tensor([1e-200], dtype=torch.float64))
     relation = RationalRelation(topology, weights, algebra=MARKOV)
@@ -141,13 +145,13 @@ def test_zero_support_and_invalid_costs_are_refused():
 
 def test_repeated_original_arc_counts_once_at_each_observed_offset():
     topology = RelationTopology(
-        (_INPUT,),
-        0,
-        1,
-        (Arc(0, 0, (0,), 0),),
-        (Boundary(0, 1),),
-        (Boundary(0, 1),),
-        ("repeat", "unit"),
+        tapes=(_INPUT,),
+        input_tapes=0,
+        n_states=1,
+        arcs=(Arc(source=0, target=0, labels=(0,), weight=0),),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=0, weight=1),),
+        weight_names=("repeat", "unit"),
     )
     weights = torch.tensor([0.5, 1.0], dtype=torch.float64)
     source = RationalRelation(topology, weights, algebra=MARKOV)
@@ -161,13 +165,13 @@ def test_repeated_original_arc_counts_once_at_each_observed_offset():
 
 def test_productive_epsilon_cycle_requires_closure_permission():
     topology = RelationTopology(
-        (_INPUT,),
-        0,
-        1,
-        (Arc(0, 0, (None,), 0),),
-        (Boundary(0, 1),),
-        (Boundary(0, 1),),
-        ("repeat", "unit"),
+        tapes=(_INPUT,),
+        input_tapes=0,
+        n_states=1,
+        arcs=(Arc(source=0, target=0, labels=(None,), weight=0),),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=0, weight=1),),
+        weight_names=("repeat", "unit"),
     )
     weights = torch.tensor([0.5, 1.0], dtype=torch.float64)
     source = RationalRelation(topology, weights, algebra=MARKOV)

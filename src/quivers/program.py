@@ -31,7 +31,7 @@ from quivers.qiec.entries import (
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.execution import ExecutionDiagnostic, ExecutionFailure
 from quivers.qiec.module import QiecModule
-from quivers.qiec.structural_runtime import (
+from quivers.structural.runtime import (
     host_arguments,
     host_result,
     structural_runtime_configuration,

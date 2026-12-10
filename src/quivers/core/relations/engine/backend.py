@@ -16,11 +16,17 @@ from typing import Protocol
 import didactic.api as dx
 import numpy as np
 
-from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
+from quivers._values import (
+    OPAQUE_BY_IDENTITY,
+    OPAQUE_BY_VALUE,
+    ValueModel,
+    opaque_by_value,
+)
+from quivers.core.relations.switches import CompileOptions
 from quivers.core.relations.engine.interchange import (
     IntArray,
     MachineArrays,
-    array_field_extras,
+    array_freezer,
 )
 
 type Word = tuple[int, ...]
@@ -92,29 +98,6 @@ class Limits(ValueModel):
 
     max_states: int | None
     max_work: int | None
-
-
-class CompileOptions(ValueModel):
-    """Internal switches of a structural compilation, each compared by the tests.
-
-    Parameters
-    ----------
-    filter : str
-        The composition filter: ``"sequence"`` (default) or ``"match"``.
-    lookahead : bool
-        Whether composition blocks moves to states that cannot read a
-        common next symbol.
-    lazy : bool
-        Whether a composition is expanded from the observation, or
-        materialized before the observation is joined.
-    nway : bool
-        Whether a chain of compositions is expanded jointly.
-    """
-
-    filter: str = "sequence"
-    lookahead: bool = True
-    lazy: bool = True
-    nway: bool = True
 
 
 class PlanTotals(Protocol):
@@ -234,22 +217,32 @@ class StructuralPlan(ValueModel):
     machine: MachineArrays = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     num_leaves: int
     num_nodes: int
-    state_leaves: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
-    state_filters: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    state_leaves: IntArray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
+    )
+    state_filters: IntArray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
+    )
     arc_source_offsets: IntArray = dx.field(
-        opaque=True, extras=array_field_extras(np.int64)
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
     )
     arc_source_kinds: np.ndarray = dx.field(
-        opaque=True, extras=array_field_extras(np.uint8)
+        opaque=True, extras=opaque_by_value(array_freezer(np.uint8))
     )
     arc_source_indices: IntArray = dx.field(
-        opaque=True, extras=array_field_extras(np.int64)
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
     )
-    final_offsets: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
-    final_states: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
-    components: IntArray = dx.field(opaque=True, extras=array_field_extras(np.int64))
+    final_offsets: IntArray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
+    )
+    final_states: IntArray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
+    )
+    components: IntArray = dx.field(
+        opaque=True, extras=opaque_by_value(array_freezer(np.int64))
+    )
     component_cyclic: np.ndarray = dx.field(
-        opaque=True, extras=array_field_extras(np.bool_)
+        opaque=True, extras=opaque_by_value(array_freezer(np.bool_))
     )
     visited_states: int
     examined_arcs: int
@@ -303,7 +296,6 @@ class StructuralBackend(Protocol):
 
 
 __all__ = [
-    "CompileOptions",
     "CompiledPlan",
     "CompiledPlanEvaluator",
     "Leaf",

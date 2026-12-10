@@ -8,6 +8,7 @@ other QVR declarations in the same source module with their compiler.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
@@ -18,8 +19,12 @@ import didactic.api as dx
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.dsl._relation_specs import text_relation_members, text_relations
+from quivers.dsl._string_graph_members import (
+    generating_string_graphs,
+    string_graph_members,
+)
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.qiec._text_relation import relation_layout
+from quivers.qiec._relation_layout import relation_layout
 from quivers.dsl.ast_nodes import LetExprLambda, Module, ProgramDecl, Statement
 from quivers.dsl.ast_nodes.program_steps import CallStep, MarginalizeStep
 from quivers.dsl.ast_nodes.qiec import (
@@ -67,7 +72,7 @@ from quivers.dsl.compiler import Compiler, CompileError
 from quivers.dsl._data_inference import has_inferred_objects
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.emit import module_to_source, static_argument_to_source
-from quivers.dsl.meta.phase import GeneratedDeclaration
+from quivers.dsl.meta.provenance import GeneratedDeclaration
 from quivers.dsl.meta.provenance import MetaProvenance
 from quivers.dsl.qiec_lowering import (
     QIEC_STATEMENT_TYPES,
@@ -298,6 +303,7 @@ def analyze_module(
     module_name: str,
     file_path: str | None = None,
     compile_categorical: bool = True,
+    members: Iterable[str] = (),
 ) -> ToolingAnalysis:
     """Run the QIEC lowerer and existing compiler without conflating them.
 
@@ -319,6 +325,9 @@ def analyze_module(
         Also compile ordinary declarations. A caller with an independently
         established family-shape error may disable this pass while retaining
         QIEC diagnostics from the shared analyzer.
+    members : Iterable[str]
+        Generated relation and string-graph members to declare beyond those
+        the module names, such as a member a tool is asked to run.
 
     Returns
     -------
@@ -338,6 +347,7 @@ def analyze_module(
             module,
             module_name=module_name,
             file_path=file_path or "<source>",
+            members=members,
         )
         qiec_module = compiler.qiec_module
         if qiec_module is not None and qiec_module.gap:
@@ -543,6 +553,7 @@ def qiec_bindings(
         generating = text_relations(module, "source", "<source>", read_tables=False)
     except QiecDiagnosticError:
         generating = {}
+    graphs = generating_string_graphs(module.statements)
     for statement, provenance in declarations:
         if isinstance(statement, QiecIndexDecl):
             out.append(
@@ -685,6 +696,17 @@ def qiec_bindings(
                     provenance=provenance,
                 )
             )
+            if statement.name in graphs:
+                out.extend(
+                    QiecBinding(
+                        name=member_name(statement.name, *name.split(".")),
+                        kind=kind,
+                        declaration=statement,
+                        owner=statement,
+                        provenance=provenance,
+                    )
+                    for name, kind in string_graph_members(graphs[statement.name])
+                )
         elif isinstance(
             statement,
             QiecComputationDecl

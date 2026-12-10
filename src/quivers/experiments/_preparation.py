@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from io import BytesIO
 import json
-from pathlib import Path
 import pickle
 from collections.abc import Mapping
 from typing import cast
@@ -18,6 +17,7 @@ from quivers.dsl._row_elaboration import match_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import QvrQiecSource, _Elaborator
 from quivers.dsl.row_inference import InferenceError, _Inference
+from quivers.experiments._dependencies import content_path
 from quivers.experiments.data import checked_data_reader
 from quivers.experiments.errors import ExperimentError
 from quivers.incremental.fits import FitCacheError, value_digest
@@ -305,9 +305,8 @@ def check_experiment_bindings(
     open_extents = frozenset(binder.name for binder in target.telescope)
     solved: dict[str, StaticArgument] = {}
     source_types = {}
-    base = Path(file).resolve().parent
-    for item in experiment.data:
-        reader = checked_data_reader((base / item.path).resolve())
+    for item in experiment.content_data():
+        reader = checked_data_reader(content_path(file, item))
         if reader is None:
             continue
         try:
@@ -333,7 +332,7 @@ def check_experiment_bindings(
                 column=item.col,
             )
         source_types[item.name] = type_
-    for upstream in experiment.upstreams:
+    for upstream, source in experiment.upstream_data():
         type_ = (upstream_types or {}).get(upstream.name)
         if type_ is None:
             continue
@@ -343,7 +342,7 @@ def check_experiment_bindings(
         ):
             raise ExperimentError(
                 "experiment-upstream",
-                f"data {upstream.name} <- experiment {upstream.experiment} binds "
+                f"data {upstream.name} <- experiment {source.experiment} binds "
                 f"{render_static(type_)}, but the entry expects "
                 f"{render_static(expected)}",
                 file=file,
@@ -360,7 +359,6 @@ def check_experiment_bindings(
             item.name
             for item in (
                 *experiment.data,
-                *experiment.upstreams,
                 *experiment.fixed,
                 *experiment.sweeps,
             )

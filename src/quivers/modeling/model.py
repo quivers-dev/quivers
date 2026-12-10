@@ -1,7 +1,10 @@
 """Compile, bind, and inspect QVR models through checked input metadata."""
 
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import nullcontext
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
+from itertools import count
+from fractions import Fraction
 from pathlib import Path
 from typing import Protocol, Literal, cast
 
@@ -12,7 +15,15 @@ from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.continuous import ContinuousSpace, MonadicProgram
 from quivers.dsl import Compiler, CompileError, Module, check_signature_laws
 from quivers.dsl.modules import FlatProgram
-from quivers.dsl.qiec_lowering import CheckedQvrQiec, _lower_qvr_with_companions
+from quivers.dsl.program_elaboration import GAP_CODE
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import (
+    CheckedQvrQiec,
+    LoweringGap,
+    PlaceholderLowering,
+    _lower_qvr_with_companions,
+    placeholder_name,
+)
 from quivers.dsl._scoped_interpretations import selected_scoped_interpretations
 from quivers.family_catalog import FamilyCatalog
 from quivers.dsl.ast_nodes import (
@@ -68,10 +79,19 @@ from quivers.modeling._replay import (
 )
 from quivers.modeling.refit import RefitRecipe, SnapshotPolicy
 from quivers.modeling.source import ProgramSource
+from quivers.qiec.digests import digest_text, recording_name
 
 # Pathfinder draws report variational provenance.
 from quivers.inference.pathfinder import draw_provenance
 from quivers.inference.units import UnitLogLikelihood
+from quivers.dsl.program_templates import static_program_parameters
+from quivers.effects.observation_scoring import observation_scoring
+from quivers.inference.prior import _ancestral_program
+from quivers.inference.prior import _prior_mode
+from quivers.inference._posterior import sample_count
+from quivers.inference.prior import prior_draws
+from quivers.inference.predictive import posterior_expectations
+from quivers.inference._posterior import constrained_draws
 
 
 def _labeled_data_tensors(
@@ -298,6 +318,7 @@ type ExternalValue = (
     | bool
     | int
     | float
+    | Fraction
     | str
     | torch.Tensor
     | dx.Model
@@ -365,6 +386,177 @@ class FitStore(Protocol):
         ...
 
 
+_LOWERINGS = count()
+
+
+def lower_once(
+    module: Module, *, key: str, program: str, file_path: str
+) -> PlaceholderLowering:
+    """Lower a module once so that it can be given any name afterwards.
+
+    Parameters
+    ----------
+    module : Module
+        The parsed, flattened module.
+    key : str
+        A hex digest naming the lowering, from which its placeholder name is
+        made; a kept lowering is stored under it.
+    program : str
+        The digest of the program source the module interprets.
+    file_path : str
+        The root module's file, which relative table paths are read against.
+
+    Returns
+    -------
+    PlaceholderLowering
+        The lowering under the placeholder and the record of its
+        name-dependent digests; when a program falls in a gap of the
+        elaboration, the lowering of the other declarations and the gap.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If the module fails to lower other than by a program gap.
+    """
+    placeholder = placeholder_name(key, next(_LOWERINGS))
+    with recording_name(placeholder) as records:
+        gap: LoweringGap | None = None
+        try:
+            checked = _lower_qvr_with_companions(
+                module, module_name=placeholder, file_path=file_path
+            )
+        except QiecDiagnosticError as error:
+            if error.code != GAP_CODE:
+                raise
+            gap = LoweringGap(
+                message=error.message,
+                file=error.file,
+                line=error.line,
+                column=error.column,
+                program=error.program,
+            )
+            checked = _lower_qvr_with_companions(
+                module,
+                module_name=placeholder,
+                file_path=file_path,
+                elaborate_programs=False,
+            )
+    return PlaceholderLowering(
+        key=key, program=program, checked=checked, record=records[0], gap=gap
+    )
+
+
+def program_digest(source: ProgramSource) -> str:
+    """The digest of a program source, which its lowerings record.
+
+    Parameters
+    ----------
+    source : ProgramSource
+        The program source.
+
+    Returns
+    -------
+    str
+        The digest of the source's serialization.
+    """
+    return digest_text(source.to_json())
+
+
+class ProgramLowerings(Protocol):
+    """Where the lowering of a program comes from."""
+
+    def lowering(self, source: ProgramSource, flat: FlatProgram) -> PlaceholderLowering:
+        """The lowering of a program, made once for every module name.
+
+        Parameters
+        ----------
+        source : ProgramSource
+            The program source.
+        flat : FlatProgram
+            The program it interprets to.
+
+        Returns
+        -------
+        PlaceholderLowering
+            The lowering, which `PlaceholderLowering.named` gives each name.
+        """
+        ...
+
+
+class DirectLowerings:
+    """Lowerings made on each request and kept nowhere."""
+
+    def lowering(self, source: ProgramSource, flat: FlatProgram) -> PlaceholderLowering:
+        """Lower the program.
+
+        Parameters
+        ----------
+        source : ProgramSource
+            The program source.
+        flat : FlatProgram
+            The program it interprets to.
+
+        Returns
+        -------
+        PlaceholderLowering
+            The lowering, keyed by the digest of the source.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the program fails to lower other than by a program gap.
+        """
+        program = program_digest(source)
+        return lower_once(
+            flat.module,
+            key=program,
+            program=program,
+            file_path=source.root_file or "<source>",
+        )
+
+
+_PROGRAM_LOWERINGS: ContextVar[ProgramLowerings] = ContextVar(
+    "program_lowerings", default=DirectLowerings()
+)
+
+
+def program_lowerings() -> ProgramLowerings:
+    """The lowerings programs are read from in the current context.
+
+    Returns
+    -------
+    ProgramLowerings
+        The lowerings installed by `using_program_lowerings`, or
+        `DirectLowerings` when none is.
+    """
+    return _PROGRAM_LOWERINGS.get()
+
+
+@contextmanager
+def using_program_lowerings(lowerings: ProgramLowerings) -> Iterator[None]:
+    """Read program lowerings from ``lowerings`` within the block.
+
+    A command that runs inside a project installs lowerings kept in the
+    project's store, so a fit and its experiment plan share one lowering
+    across runs.
+
+    Parameters
+    ----------
+    lowerings : ProgramLowerings
+        The lowerings to use.
+
+    Yields
+    ------
+    None
+        Control, with ``lowerings`` installed.
+    """
+    token = _PROGRAM_LOWERINGS.set(lowerings)
+    try:
+        yield
+    finally:
+        _PROGRAM_LOWERINGS.reset(token)
+
+
 class Model:
     """A reusable QVR program whose finite dimensions specialize at data binding.
 
@@ -382,6 +574,15 @@ class Model:
         only program when none is exported.
     families : FamilyCatalog or None
         Immutable native family definitions for this model's compilation.
+    lowering : PlaceholderLowering or None
+        The program's lowering, when the caller already made it (an
+        experiment plan does); it must be the lowering of this source.
+
+    Raises
+    ------
+    ValueError
+        If ``lowering`` was made from another program, or is given with
+        native families, which the shared lowering does not check.
     """
 
     def __init__(
@@ -390,6 +591,7 @@ class Model:
         *,
         entry: str | None = None,
         families: FamilyCatalog | None = None,
+        lowering: PlaceholderLowering | None = None,
     ) -> None:
         self.families = families
         self.source = (
@@ -421,7 +623,7 @@ class Model:
         # do not depend on where the file is; the file only anchors the
         # relative paths of the root's table-backed relations
         self._file_path = self.source.root_file or "<source>"
-        artifacts = self._checked_artifacts(families)
+        artifacts = self._checked_artifacts(families, lowering)
         checked = artifacts.module
         if self.flat.laws:
             check_signature_laws(self.flat, checked)
@@ -445,59 +647,60 @@ class Model:
             artifacts.packed_interpretations,
         )
 
-    def _checked_artifacts(self, families: FamilyCatalog | None) -> CheckedQvrQiec:
-        """Check the program, or read it from the project cache when kept.
+    def _checked_artifacts(
+        self,
+        families: FamilyCatalog | None,
+        lowering: PlaceholderLowering | None,
+    ) -> CheckedQvrQiec:
+        """Check the program once, under the name ``source``.
 
-        Inside a command run in a project, the checked module a fit is
-        compiled from is kept under its program source, the contents of
-        the relation tables it reads, and the engine identity, so a later
-        fit of the same program does not check it again. A program with
-        native families of its own is always checked.
+        The program is lowered once under a placeholder name and kept in the
+        project cache under its sources, the contents of the relation tables
+        it reads, and the engine identity, so a later fit of the same program
+        does not check it again and an experiment plan that names the module
+        after its file reads the same lowering. A program with native
+        families of its own is checked directly.
 
         Parameters
         ----------
         families : FamilyCatalog or None
             Native family definitions.
+        lowering : PlaceholderLowering or None
+            The program's lowering, when the caller made it.
 
         Returns
         -------
         CheckedQvrQiec
             The checked module and its companions.
-        """
-        from quivers.cli._module_cache import (
-            MODEL_NAMESPACE,
-            model_key,
-            read_payload,
-            table_files,
-            write_payload,
-        )
-        from quivers.cli._project_cache import current_store
 
-        current = current_store() if families is None else None
-        key = (
-            model_key(
-                self.source.to_json(),
-                table_files(self.flat, self.source.root_file),
-                current[1],
+        Raises
+        ------
+        ValueError
+            If ``lowering`` was made from another program, or is given with
+            native families.
+        QiecDiagnosticError
+            If the program does not lower, a program gap included.
+        """
+        if families is not None:
+            if lowering is not None:
+                raise ValueError(
+                    "a model with native families is checked with them, not "
+                    "from a shared lowering"
+                )
+            return _lower_qvr_with_companions(
+                self.syntax,
+                module_name="source",
+                file_path=self._file_path,
+                families=families,
             )
-            if current is not None
-            else None
-        )
-        if current is not None and key is not None:
-            kept = read_payload(current[0], MODEL_NAMESPACE, key)
-            if isinstance(kept, CheckedQvrQiec):
-                return kept
-        artifacts = _lower_qvr_with_companions(
-            self.syntax,
-            module_name="source",
-            file_path=self._file_path,
-            families=families,
-        )
-        if current is not None and key is not None:
-            write_payload(
-                current[0], MODEL_NAMESPACE, key, artifacts, f"model {self.entry}"
-            )
-        return artifacts
+        if lowering is None:
+            lowering = program_lowerings().lowering(self.source, self.flat)
+        elif lowering.program != program_digest(self.source):
+            raise ValueError("the lowering given was made from another program")
+        checked, gap = lowering.named("source")
+        if gap is not None:
+            raise gap.error()
+        return checked
 
     @classmethod
     def from_file(
@@ -694,7 +897,6 @@ class Model:
             for statement in self.syntax.statements
             if isinstance(statement, ProgramDecl) and statement.name == self.entry
         )
-        from quivers.dsl.program_templates import static_program_parameters
 
         static_names = {
             name
@@ -715,7 +917,7 @@ class Model:
             )
             if self.families is self._checked_families:
                 compiler._reuse_checked_source(*self._checked_source)
-            compiler.bind_data({**values, **arguments})
+            compiler.bind_data({**values, **arguments}, entry=self.entry)
             module = compiler.compile()
             qiec = compiler.qiec_module
             if qiec is None:
@@ -946,15 +1148,11 @@ class BoundModel(ValueModel):
         TypeError
             If mode "yes" is requested from a solver not returning ModelFit.
         """
-        from quivers.effects.observation_scoring import observation_scoring
-        from quivers.inference.prior import _ancestral_program, _prior_mode
 
         mode = _prior_mode(sample_prior)
         if snapshot_policy not in {"clone", "reference"}:
             raise ValueError("snapshot_policy must be 'clone' or 'reference'")
         if mode == "yes":
-            from quivers.inference._posterior import sample_count
-
             sample_count(num_prior_samples)
             _ancestral_program(self.require_tensor_program())
         with observation_scoring(mode != "only"):
@@ -1008,7 +1206,6 @@ class BoundModel(ValueModel):
         PriorDraws or MCMCResult
             Independent constrained draws or genuine factor-conditioned chains.
         """
-        from quivers.inference.prior import prior_draws
 
         return prior_draws(
             self.require_tensor_program(),
@@ -1320,7 +1517,6 @@ class ModelFit(ValueModel):
             If binding, latent geometry, selected sites, or response moments
             violate the existing checked prediction contract.
         """
-        from quivers.inference.predictive import posterior_expectations
 
         bound = (
             self.model
@@ -1490,7 +1686,6 @@ class ModelFit(ValueModel):
         ValueError
             If num_samples is not positive.
         """
-        from quivers.inference._posterior import constrained_draws
 
         return constrained_draws(
             self.posterior,
@@ -1740,6 +1935,12 @@ class ModelFit(ValueModel):
 
 
 __all__ = [
+    "DirectLowerings",
+    "ProgramLowerings",
+    "lower_once",
+    "program_digest",
+    "program_lowerings",
+    "using_program_lowerings",
     "ArrayLike",
     "BoundModel",
     "ExternalValue",

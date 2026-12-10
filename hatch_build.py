@@ -27,9 +27,7 @@ class CustomBuildHook(BuildHookInterface):
 
         root = Path(self.root)
         grammar_dir = root / "grammars" / "qvr"
-        support = runpy.run_path(
-            str(root / "src" / "quivers" / "dsl" / "_grammar_build.py")
-        )
+        support = runpy.run_path(str(root / "src" / "quivers" / "_grammar_build.py"))
         extension = support["_shared_lib_extension"]()
 
         output_root = Path(

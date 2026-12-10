@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from fractions import Fraction
 from functools import cached_property
-from hashlib import sha256
 from typing import Literal, cast
 
 import didactic.api as dx
@@ -142,7 +141,7 @@ class CertifiedPrunedStringGraphRequest(QiecModel):
         str
             A foreign handler name with a stable certificate identity.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
         config = self.query.config
         identity = (
@@ -153,10 +152,7 @@ class CertifiedPrunedStringGraphRequest(QiecModel):
             config.damping,
             _encode(Fraction(*self.total_variation_tolerance)),
         )
-        return (
-            "__pruned_string_belief_certificate_"
-            + sha256(dumps(identity).encode()).hexdigest()
-        )
+        return "__pruned_string_belief_certificate_" + fingerprint(identity)
 
     @property
     def result_type(self) -> TypeExpr:

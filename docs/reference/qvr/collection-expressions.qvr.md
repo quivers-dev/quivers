@@ -151,11 +151,13 @@ the rest of the traversal with it: resuming runs the remaining items, and a clau
 more than once (`resumes omega`) runs them once per resumption, each run starting from the results
 of the items before the request.
 
-A `fold` over a symbolic extent keeps one accumulator type (its initial value's), and a
-`traverse` over one cannot `resume` a handler clause's continuation, since the number of
-resumptions would depend on the data; each is refused, with `qiec-primitive` and
-`qiec-resumption`. A data-sized traversal or fold runs on the reference machine; a transpile
-target refuses it with the capability `symbolic-traverse`.
+A `fold` over a symbolic extent keeps one accumulator type (its initial value's), and refuses
+another with `qiec-primitive`. A `traverse` over one may `resume` a handler clause's
+continuation once per item, as `traverse(options, o -> resume(o))` does; since the number of
+resumptions is then fixed only by the data, the clause has to be declared `resumes omega`, and a
+clause of any other grade is refused with `qiec-resumption`, naming the clause and its grade. A
+data-sized traversal or fold runs on the reference machine; a transpile target refuses it with
+the capability `symbolic-traverse`.
 
 The lambda's callee receives no static arguments. When the callee has a static
 [telescope](types-and-indexed-families.md#kinds-and-binders), wrap the specialized call in a helper

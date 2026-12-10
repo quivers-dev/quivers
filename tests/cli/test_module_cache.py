@@ -5,18 +5,26 @@ checking the graph again. The entry is keyed by the root file's path and
 bytes, the ``--root`` directories, and the engine identity, and it lists
 every other file the check read with its digest: an edit to the root, to
 an imported module, or to a relation's table, and another engine, each
-check again; a corrupt entry is discarded.
+check again; a corrupt entry is discarded. Entries are signed with a key
+in the user's configuration directory: an unsigned entry, or one signed
+with another user's key, is never unpickled and is rebuilt.
 """
 
 from __future__ import annotations
 
+import pickle
+import stat
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+import quivers.cli._project_cache as project
 import quivers.cli.run as run_command
+import quivers.experiments.plan as plan
+import quivers.modeling.model as model
 from quivers.cli import main
-from quivers.cli._module_cache import NAMESPACE
+from quivers.cli._module_cache import MODEL_NAMESPACE, NAMESPACE
 from quivers.incremental import ArtifactStore
 
 ROOT = """import std.strings as S
@@ -111,8 +119,6 @@ def test_an_edit_to_any_file_the_check_read_checks_again(
 def test_another_engine_checks_again(tmp_path, capsys, checks, monkeypatch):
     module = _project(tmp_path)
     _score(module, capsys)
-    import quivers.cli._project_cache as project
-
     monkeypatch.setattr(project, "engine_identity", lambda: "0" * 64)
     assert "score = 0.75" in _score(module, capsys)
     assert checks == ["check", "check"]
@@ -130,6 +136,72 @@ def test_a_corrupt_entry_is_discarded(tmp_path, capsys, checks):
     assert checks == ["check", "check"]
     assert "score = 0.75" in _score(module, capsys)
     assert checks == ["check", "check"]
+
+
+class _Planted:
+    """A pickle that touches a file when it is unpickled."""
+
+    def __init__(self, marker: Path) -> None:
+        self.marker = marker
+
+    def __reduce__(self) -> tuple[Callable[..., None], tuple[Path]]:
+        return Path.touch, (self.marker,)
+
+
+def _signed(store: ArtifactStore, namespace: str) -> list[bool]:
+    signed = []
+    for entry in store.entries(namespace):
+        payload = store.get(namespace, entry.key)
+        assert payload is not None
+        signed.append(payload.startswith(b"qvr-signed-1\n"))
+    return signed
+
+
+def test_an_unsigned_entry_is_never_unpickled_and_is_rebuilt(tmp_path, capsys, checks):
+    module = _project(tmp_path)
+    _score(module, capsys)
+    store = ArtifactStore(tmp_path / ".qvr" / "cache")
+    (entry,) = store.entries(NAMESPACE)
+    marker = tmp_path / "unpickled"
+    store.put(NAMESPACE, entry.key, pickle.dumps(_Planted(marker)), label="planted")
+    assert "score = 0.75" in _score(module, capsys)
+    assert checks == ["check", "check"]
+    assert not marker.exists()
+    assert _signed(store, NAMESPACE) == [True]
+    assert "score = 0.75" in _score(module, capsys)
+    assert checks == ["check", "check"]
+
+
+def test_an_entry_signed_with_another_key_is_rebuilt(
+    tmp_path, capsys, checks, monkeypatch
+):
+    module = _project(tmp_path)
+    mine = tmp_path / "mine"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(mine))
+    _score(module, capsys)
+    key = mine / "quivers" / "cache-key"
+    assert len(key.read_bytes()) == 32
+    assert stat.S_IMODE(key.stat().st_mode) == 0o600
+    # another user's cache, as in a project copied from elsewhere
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "theirs"))
+    assert "score = 0.75" in _score(module, capsys)
+    assert checks == ["check", "check"]
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(mine))
+    assert "score = 0.75" in _score(module, capsys)
+    assert checks == ["check", "check", "check"]
+    assert "score = 0.75" in _score(module, capsys)
+    assert checks == ["check", "check", "check"]
+
+
+def test_a_malformed_signing_key_is_reported(tmp_path, capsys, monkeypatch):
+    module = _project(tmp_path)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    key = tmp_path / "config" / "quivers" / "cache-key"
+    key.parent.mkdir(parents=True)
+    key.write_bytes(b"short")
+    capsys.readouterr()
+    assert main(["run", str(module), "score", '"pa"']) != 0
+    assert "holds 5 bytes, not 32" in capsys.readouterr().err
 
 
 FIT = """import std.strings as S
@@ -184,25 +256,23 @@ def test_a_rerun_of_a_fit_with_a_fixed_observation_reads_its_stored_fit(
     assert _summary(outputs[0]) == _summary(outputs[1]) == _summary(outputs[2])
 
 
-def test_a_fit_reads_its_checked_modules_from_the_cache(tmp_path, capsys, monkeypatch):
-    import quivers.experiments.plan as plan
-    import quivers.modeling.model as model
-
+def test_a_fit_lowers_its_program_once_and_reads_it_from_the_cache(
+    tmp_path, capsys, monkeypatch
+):
     lowered: list[str] = []
     lower = model._lower_qvr_with_companions
 
-    def counting(*args: object, **kwargs: object) -> object:
-        lowered.append("model")
-        return lower(*args, **kwargs)  # type: ignore[arg-type]
+    def counting(*args, **kwargs):
+        lowered.append("program")
+        return lower(*args, **kwargs)
 
     monkeypatch.setattr(model, "_lower_qvr_with_companions", counting)
     compiled: list[str] = []
-    compiler = plan.Compiler
 
-    class Counting(compiler):  # type: ignore[misc, valid-type]
-        def __init__(self, *args: object, **kwargs: object) -> None:
+    class Counting(plan.Compiler):
+        def __init__(self, *args, **kwargs) -> None:
             compiled.append("plan")
-            super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+            super().__init__(*args, **kwargs)
 
     monkeypatch.setattr(plan, "Compiler", Counting)
     (tmp_path / ".qvr").mkdir()
@@ -214,10 +284,13 @@ def test_a_fit_reads_its_checked_modules_from_the_cache(tmp_path, capsys, monkey
         capsys.readouterr()
         assert main(["experiment", "run", f"{module}:fitted"]) == 0
         outputs.append(capsys.readouterr().out)
-    # the second fit checks neither the planned module nor the fit's
-    assert (lowered, compiled) == (["model"], ["plan"])
+    # the plan and the fit name one lowering; the second fit checks nothing
+    assert (lowered, compiled) == (["program"], [])
+    store = ArtifactStore(tmp_path / ".qvr" / "cache")
+    assert _signed(store, MODEL_NAMESPACE) == [True]
+    assert _signed(store, NAMESPACE) == []
     assert _summary(outputs[0]) == _summary(outputs[1])
-    # a changed table checks both again
+    # a changed table lowers again, once
     (tmp_path / "vocab.tsv").write_text("piece\tp\np a\t0.5\n")
     assert main(["experiment", "run", f"{module}:fitted"]) == 0
-    assert (lowered, compiled) == (["model", "model"], ["plan", "plan"])
+    assert (lowered, compiled) == (["program", "program"], [])

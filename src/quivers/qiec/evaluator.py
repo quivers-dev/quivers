@@ -33,6 +33,7 @@ import torch
 
 from quivers._positions import demand
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
+from quivers.qiec._traversal_batching import batched_traversal
 from quivers.qiec._models import QiecModel
 from quivers.qiec._pure_application import (
     _RecordLayouts,
@@ -42,8 +43,10 @@ from quivers.qiec._pure_application import (
 )
 from quivers.qiec._tensor_contraction import dense_contraction
 from quivers.qiec._tensor_operands import (
+    dense_axis_reduction,
+    dense_floating_tensor,
+    dense_pointwise_gather,
     dense_row_gather_operands,
-    dense_row_reduction_operand,
 )
 from quivers.qiec.effects import (
     EMPTY_ROW,
@@ -77,6 +80,7 @@ from quivers.qiec.terms import (
     IndexFold,
     Traverse,
     RecordConcat,
+    RecordDefaults,
     RecordRestriction,
     RecordValue,
     RecursiveBinding,
@@ -3426,11 +3430,18 @@ class Evaluator:
                     matrix, columns = row_gather
                     _require_indices(columns, matrix.shape[1], "gather")
                     return matrix.gather(1, columns.unsqueeze(1)).squeeze(1)
-                row_reduction = dense_row_reduction_operand(value, environment)
+                gathered = dense_pointwise_gather(value, environment)
+                if gathered is not None:
+                    return gathered
+                row_reduction = dense_axis_reduction(value)
                 if row_reduction is not None:
-                    operator, matrix = row_reduction
+                    operator, source, shape = row_reduction
                     try:
-                        return _reduce(operator, matrix, self.numbers, dim=-1)
+                        operand = dense_floating_tensor(
+                            self._value(source, environment), shape
+                        )
+                        if operand is not None:
+                            return _reduce(operator, operand, self.numbers, dim=-1)
                     except NotImplementedError:
                         pass
         if isinstance(value, Reduction):
@@ -3494,6 +3505,18 @@ class Evaluator:
             labels = _row_labels(value.result_type)
             return RuntimeRecord(
                 labels=labels, values=tuple(record.field(label) for label in labels)
+            )
+        if isinstance(value, RecordDefaults):
+            record = self._record(value.record, environment)
+            defaults = self._record(value.defaults, environment)
+            present = set(record.labels)
+            labels = _row_labels(value.result_type)
+            return RuntimeRecord(
+                labels=labels,
+                values=tuple(
+                    record.field(label) if label in present else defaults.field(label)
+                    for label in labels
+                ),
             )
         if isinstance(value, RecordConcat):
             left = self._record(value.left, environment)
@@ -4553,8 +4576,6 @@ class Evaluator:
                         value=_stacked([], current.result_type, self.numbers)
                     )
                     continue
-                from quivers.qiec._traversal_batching import batched_traversal
-
                 batched = batched_traversal(
                     current,
                     extent,

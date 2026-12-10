@@ -17,7 +17,9 @@ from fractions import Fraction
 from functools import cache
 
 import pytest
+import torch
 
+from quivers._values import HeldValue
 from quivers.cli import main
 from quivers.dsl import loads
 from quivers.qiec.entries import invoke_entry, json_value
@@ -101,6 +103,12 @@ export define same_strings(xs : String[Fin 2, Fin 2]) : String[Fin 2, Fin 2] !{}
 
 export define same_scores(xs : Seq[Maybe[Real]]) : Seq[Maybe[Real]] !{} =
     return xs
+
+export define total(xs : Real[Fin 2]) : Real !{} =
+    return xs[0] + xs[1]
+
+export define count(ns : Int[Fin 2]) : Int !{} =
+    return ns[0] + ns[1]
 """
 
 RECORDING = {
@@ -117,21 +125,27 @@ def _module() -> QiecModule:
     return module
 
 
-def _run(name: str, *arguments: object) -> object:
+def _run(name: str, *arguments: JsonValue) -> HeldValue:
     values = tuple(json_value(json.loads(json.dumps(item))) for item in arguments)
     return invoke_entry(_module(), name, values).value
 
 
+def _number(name: str, *arguments: JsonValue) -> float:
+    value = _run(name, *arguments)
+    assert isinstance(value, torch.Tensor | int | float)
+    return float(value)
+
+
 def test_records_lists_and_options_read_from_json():
-    assert int(_run("references", RECORDING)) == 2
-    assert int(_run("references", {**RECORDING, "refs": []})) == 0
-    assert float(_run("score_or", RECORDING, 0.5)) == 0.5
-    assert float(_run("score_or", {**RECORDING, "score": 0.25}, 0.5)) == 0.25
+    assert _number("references", RECORDING) == 2
+    assert _number("references", {**RECORDING, "refs": []}) == 0
+    assert _number("score_or", RECORDING, 0.5) == 0.5
+    assert _number("score_or", {**RECORDING, "score": 0.25}, 0.5) == 0.25
 
 
 def test_families_strings_variants_and_products_read_from_json():
-    assert int(_run("area", {"Box": [2, 3]})) == 6
-    assert int(_run("area", {"Dot": []})) == 0
+    assert _number("area", {"Box": [2, 3]}) == 6
+    assert _number("area", {"Dot": []}) == 0
     assert _run("joined", [["a", "b"], ["c", "d"]]) == "abcd"
     assert _run("pick", {"left": 3}) == "3"
     assert _run("pick", {"right": "x"}) == "x"
@@ -139,10 +153,19 @@ def test_families_strings_variants_and_products_read_from_json():
 
 
 def test_null_reads_as_unit():
-    assert int(_run("unit_and", None, 3)) == 3
+    assert _number("unit_and", None, 3) == 3
     with pytest.raises(ExecutionFailure) as error:
         _run("unit_and", 0, 3)
-    assert "argument $u does not read as Unit: 0 is not null" in str(error.value)
+    assert (
+        "argument 0 (u) does not inhabit Unit: $u does not read as Unit: 0 is not null"
+        in str(error.value)
+    )
+
+
+RECORD_TYPE = (
+    "{hyp : String, refs : Seq[{text : String, who : String}], score : Maybe[Real]}"
+)
+"""The checked type of a ``Recording``, as a refusal renders it."""
 
 
 @pytest.mark.parametrize(
@@ -151,40 +174,50 @@ def test_null_reads_as_unit():
         (
             "references",
             ({**RECORDING, "refs": [{"who": "t1"}]},),
-            "argument $r.refs[0] does not read as {text : String, who : String}: "
-            "missing text",
+            f"argument 0 (r) does not inhabit {RECORD_TYPE}: $r.refs[0] does not "
+            "read as {text : String, who : String}: missing text",
         ),
         (
             "references",
             ({**RECORDING, "extra": 1},),
-            "argument $r does not read as",
+            f"argument 0 (r) does not inhabit {RECORD_TYPE}: $r does not read as "
+            f"{RECORD_TYPE}: unknown extra",
         ),
         (
             "references",
             ({**RECORDING, "refs": {"who": "t1", "text": "a"}},),
-            "argument $r.refs does not read as Seq[{text : String, who : String}]: "
-            "a list is a JSON array",
+            f"argument 0 (r) does not inhabit {RECORD_TYPE}: $r.refs does not read "
+            "as Seq[{text : String, who : String}]: a list is a JSON array",
         ),
         (
             "score_or",
             ({**RECORDING, "score": "high"}, 0.5),
-            "argument $r.score does not read as Real: 'high' is not a number",
+            f"argument 0 (r) does not inhabit {RECORD_TYPE}: $r.score does not "
+            "read as Real: 'high' is not a number",
         ),
-        ("score_or", (RECORDING, None), "argument $fallback does not read as Real"),
+        (
+            "score_or",
+            (RECORDING, None),
+            "argument 1 (fallback) does not inhabit Real: $fallback does not read "
+            "as Real: null is not a number",
+        ),
         (
             "area",
             ({"Circle": [1]},),
-            "argument $s does not read as Shape: 'Circle' is not a constructor",
+            "argument 0 (s) does not inhabit Shape: $s does not read as Shape: "
+            "'Circle' is not a constructor",
         ),
         (
             "area",
             ({"Box": [1]},),
-            "argument $s.Box does not read as Shape: Box takes an array of 2 fields",
+            "argument 0 (s) does not inhabit Shape: $s.Box does not read as Shape: "
+            "Box takes an array of 2 fields",
         ),
         (
             "joined",
             ([["a", 1], ["c", "d"]],),
-            "argument $xs[0][1] does not read as String: 1 is not a string",
+            "argument 0 (xs) does not inhabit String[Fin 2, Fin 2]: $xs[0][1] does "
+            "not read as String: 1 is not a string",
         ),
         ("pick", ({"middle": 1},), "'middle' is not a label"),
     ],
@@ -254,3 +287,19 @@ def test_a_stored_value_of_another_form_is_refused_with_its_path():
         stored_host_value(registry, first.result.result_type, stored)
     with pytest.raises(HostValueError, match="the run stopped before"):
         stored_host_value(registry, REAL, {"hole": "?h", "type": "Real"})
+
+
+def test_tensor_entries_read_by_their_dtype_and_keep_their_graph():
+    module = _module()
+    x = torch.tensor(0.25, dtype=torch.float64, requires_grad=True)
+    y = torch.tensor(0.5, dtype=torch.float64)
+    value = invoke_entry(module, "total", ((x * 2.0, y),)).value
+    assert isinstance(value, torch.Tensor)
+    value.backward()
+    assert x.grad is not None and float(x.grad) == 2.0
+    count = invoke_entry(module, "count", ((torch.tensor(1), torch.tensor(2)),))
+    assert isinstance(count.value, torch.Tensor) and int(count.value) == 3
+    with pytest.raises(ExecutionFailure, match=r"\$xs\[1\].*is not a number"):
+        invoke_entry(module, "total", ((y, torch.tensor(True)),))
+    with pytest.raises(ExecutionFailure, match=r"\$ns\[1\].*is not an integer"):
+        invoke_entry(module, "count", ((torch.tensor(1), torch.tensor(1.5)),))

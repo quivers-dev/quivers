@@ -15,32 +15,41 @@ reads the entry and uses it only when every listed file still has its
 digest; otherwise, and for an entry that does not read, it checks again
 and replaces the entry.
 
-The entry holds the checked module as Python's pickle, which only this
-library writes, in the project's own cache directory, with the store's
-digest of the payload checked on every read: a cache is as trusted as the
-sources beside it.
+The entry holds the checked module as Python's pickle, which runs code
+when it is read, so every entry is signed with a key kept in the user's
+own configuration directory (`quivers.incremental._signing`) and read only
+when the signature is the key's: an unsigned entry, or one signed with
+another key (a cache shipped inside someone else's project), is ignored,
+removed, and rebuilt, and never unpickled.
 """
 
 from __future__ import annotations
 
 import pickle
 from collections.abc import Iterable
-from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
+import didactic.api as dx
+
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
+from quivers.dsl.ast_nodes.qiec import QiecRelationDecl
+from quivers.dsl.compiler import Compiler
+from quivers.dsl.modules import FlatProgram
+from quivers.dsl.modules.sites import SiteTies, site_ties
+from quivers.incremental._signing import sign, verified
+from quivers.incremental.store import ArtifactStore, StoreError
+from quivers.dsl.qiec_lowering import PlaceholderLowering
+from quivers.modeling.model import lower_once, program_digest
+from quivers.modeling.source import ProgramSource
 from quivers.qiec.content_hash import content_digest, tagged_digest
-
-if TYPE_CHECKING:
-    from quivers.dsl.modules.sites import SiteTies
-    from quivers.qiec.module import QiecModule
+from quivers.qiec.execution import trust_validated
+from quivers.qiec.module import QiecModule
 
 NAMESPACE = "checked-module"
 """The store namespace of checked modules."""
 
 
-@dataclass(frozen=True, slots=True)
-class CheckedTarget:
+class CheckedTarget(ValueModel):
     """A checked module with what a run reads beside it.
 
     Parameters
@@ -53,13 +62,120 @@ class CheckedTarget:
         The program's declared site sharing.
     """
 
-    module: QiecModule
+    module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     root: str
-    ties: SiteTies
+    ties: SiteTies = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+
+
+class _CheckedEntry(ValueModel):
+    """A stored checked module with the digests of the files its check read.
+
+    Parameters
+    ----------
+    files : tuple
+        Each file the check read with the digest of its bytes, or None for
+        a file that could not be read.
+    target : CheckedTarget
+        The checked module.
+    """
+
+    files: tuple[tuple[str, str | None], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    target: CheckedTarget = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+
+
+def _load[T](store: ArtifactStore, namespace: str, key: str, kind: type[T]) -> T | None:
+    """Unpickle an entry signed with the user's key.
+
+    Parameters
+    ----------
+    store : ArtifactStore
+        The project's store.
+    namespace : str
+        The namespace.
+    key : str
+        The key.
+    kind : type
+        The class the entry holds.
+
+    Returns
+    -------
+    T or None
+        The entry's value, or None when there is no entry or the entry is
+        corrupt, unsigned, signed with another key, does not unpickle, or
+        holds another class; such an entry is removed, so it is rebuilt.
+
+    Raises
+    ------
+    StoreError
+        If the user's signing key cannot be read or made.
+    """
+    try:
+        entry = store.get(namespace, key)
+    except StoreError:
+        # a payload that does not match its digest is discarded
+        store.remove(namespace, key)
+        return None
+    if entry is None:
+        return None
+    payload = verified(entry)
+    if payload is None:
+        store.remove(namespace, key)
+        return None
+    try:
+        value = pickle.loads(payload)
+    except (
+        pickle.UnpicklingError,
+        EOFError,
+        AttributeError,
+        ImportError,
+        IndexError,
+        TypeError,
+        ValueError,
+    ):
+        # a signed entry whose classes have changed since it was written
+        store.remove(namespace, key)
+        return None
+    if not isinstance(value, kind):
+        store.remove(namespace, key)
+        return None
+    return value
+
+
+def _store(
+    store: ArtifactStore, namespace: str, key: str, value: dx.Model, label: str
+) -> None:
+    """Pickle, sign, and keep an entry.
+
+    Parameters
+    ----------
+    store : ArtifactStore
+        The project's store.
+    namespace : str
+        The namespace.
+    key : str
+        The key.
+    value : dx.Model
+        The value.
+    label : str
+        The entry's label.
+
+    Raises
+    ------
+    StoreError
+        If the user's signing key cannot be read or made.
+    """
+    payload = pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
+    store.put(namespace, key, sign(payload), label=label)
 
 
 def module_key(
-    path: Path, roots: Iterable[Path] | None, engine: str, command: str
+    path: Path,
+    roots: Iterable[str | Path] | None,
+    engine: str,
+    command: str,
+    members: tuple[str, ...] = (),
 ) -> str | None:
     """The store key of a module file's checked module.
 
@@ -67,12 +183,15 @@ def module_key(
     ----------
     path : Path
         The root module's file.
-    roots : Iterable[Path] or None
+    roots : Iterable[str | Path] or None
         The ``--root`` directories, or ``None`` when none is given.
     engine : str
         The engine identity.
     command : str
         The command, since commands check a module with their own options.
+    members : tuple of str
+        The generated members the command asks for beyond those the module
+        writes (`quivers.dsl.Compiler`'s ``members``).
 
     Returns
     -------
@@ -88,6 +207,7 @@ def module_key(
         {
             "engine": engine,
             "command": command,
+            "members": [member for member in sorted(members)],
             "file": str(path.resolve()),
             "text": content_digest(text),
             "roots": None
@@ -104,7 +224,7 @@ def _digest(path: str) -> str | None:
         return None
 
 
-def read_checked(store: object, key: str) -> CheckedTarget | None:
+def read_checked(store: ArtifactStore, key: str) -> CheckedTarget | None:
     """A stored checked module whose files are unchanged.
 
     Parameters
@@ -117,37 +237,28 @@ def read_checked(store: object, key: str) -> CheckedTarget | None:
     Returns
     -------
     CheckedTarget or None
-        The stored module, or ``None`` when there is no entry, a file it
-        read has changed or gone, or the entry does not read (which is
-        then removed).
-    """
-    from quivers.incremental.store import ArtifactStore
+        The stored module, or None when there is no entry, a file it read
+        has changed or gone, or the entry is not one this user signed or
+        does not read (which is then removed).
 
-    assert isinstance(store, ArtifactStore)
-    try:
-        payload = store.get(NAMESPACE, key)
-        if payload is None:
-            return None
-        entry = pickle.loads(payload)
-        files = entry["files"]
-        target = CheckedTarget(
-            module=entry["module"], root=entry["root"], ties=entry["ties"]
-        )
-    except Exception:
-        # a corrupt entry (the store raises on a digest mismatch) is
-        # discarded and the module checked again; never trusted
-        store.remove(NAMESPACE, key)
+    Raises
+    ------
+    StoreError
+        If the user's signing key cannot be read or made.
+    """
+    entry = _load(store, NAMESPACE, key, _CheckedEntry)
+    if entry is None:
         return None
+    target = entry.target
+    files = entry.files
     for path, digest in files:
         if _digest(path) != digest:
             return None
-    from quivers.qiec.execution import trust_validated
-
     trust_validated(target.module)
     return target
 
 
-def checked_files(flat: object, path: Path) -> list[str]:
+def checked_files(flat: FlatProgram, path: Path) -> list[str]:
     """Every file other than the root that a module graph's check read.
 
     Parameters
@@ -163,10 +274,6 @@ def checked_files(flat: object, path: Path) -> list[str]:
         Absolute paths: each module's file, each relation table, and the
         manifest and lockfile of the package the root belongs to.
     """
-    from quivers.dsl.ast_nodes.qiec import QiecRelationDecl
-    from quivers.dsl.modules import FlatProgram
-
-    assert isinstance(flat, FlatProgram)
     root = path.resolve()
     files: set[Path] = set()
     for span in flat.source_map.spans:
@@ -188,9 +295,13 @@ def checked_files(flat: object, path: Path) -> list[str]:
 
 
 def write_checked(
-    store: object, key: str, target: CheckedTarget, files: list[str], path: Path
+    store: ArtifactStore,
+    key: str,
+    target: CheckedTarget,
+    files: list[str],
+    path: Path,
 ) -> None:
-    """Keep a checked module in the store.
+    """Keep a checked module in the store, signed with the user's key.
 
     Parameters
     ----------
@@ -204,25 +315,25 @@ def write_checked(
         The files the check read (`checked_files`).
     path : Path
         The root module's file, which labels the entry.
-    """
-    from quivers.incremental.store import ArtifactStore
 
-    assert isinstance(store, ArtifactStore)
-    digests = [(item, _digest(item)) for item in files]
-    payload = pickle.dumps(
-        {
-            "files": digests,
-            "module": target.module,
-            "root": target.root,
-            "ties": target.ties,
-        },
-        protocol=pickle.HIGHEST_PROTOCOL,
+    Raises
+    ------
+    StoreError
+        If the user's signing key cannot be read or made.
+    """
+    digests = tuple((item, _digest(item)) for item in files)
+    _store(
+        store,
+        NAMESPACE,
+        key,
+        _CheckedEntry(files=digests, target=target),
+        f"checked {path.name}",
     )
-    store.put(NAMESPACE, key, payload, label=f"checked {path.name}")
 
 
 MODEL_NAMESPACE = "checked-model"
-"""The store namespace of the checked modules fits are compiled from."""
+"""The store namespace of program lowerings: each program checked once under
+a placeholder name, which a fit and its experiment plan both name."""
 
 
 def model_key(source_json: str, table_files: list[str], engine: str) -> str:
@@ -253,7 +364,7 @@ def model_key(source_json: str, table_files: list[str], engine: str) -> str:
     )
 
 
-def table_files(flat: object, root_file: str | None) -> list[str]:
+def table_files(flat: FlatProgram, root_file: str | None) -> list[str]:
     """The relation tables a flat program reads, as absolute paths.
 
     Parameters
@@ -270,10 +381,6 @@ def table_files(flat: object, root_file: str | None) -> list[str]:
         The tables, sorted; a relative path of a root not read from a file
         is left as written.
     """
-    from quivers.dsl.ast_nodes.qiec import QiecRelationDecl
-    from quivers.dsl.modules import FlatProgram
-
-    assert isinstance(flat, FlatProgram)
     found: set[str] = set()
     for statement in flat.module.statements:
         source = getattr(statement, "source", None)
@@ -285,8 +392,10 @@ def table_files(flat: object, root_file: str | None) -> list[str]:
     return sorted(found)
 
 
-def read_payload(store: object, namespace: str, key: str) -> object | None:
-    """A pickled entry of the store, or ``None``; an unreadable one is removed.
+def read_payload[T](
+    store: ArtifactStore, namespace: str, key: str, kind: type[T]
+) -> T | None:
+    """An entry of the store signed with the user's key, or None.
 
     Parameters
     ----------
@@ -296,27 +405,28 @@ def read_payload(store: object, namespace: str, key: str) -> object | None:
         The namespace.
     key : str
         The key.
+    kind : type
+        The class the entry holds.
 
     Returns
     -------
-    object or None
-        The entry's value.
-    """
-    from quivers.incremental.store import ArtifactStore
+    T or None
+        The entry's value, or None when there is none or it is not one
+        this user signed, does not read, or holds another class (which is
+        then removed).
 
-    assert isinstance(store, ArtifactStore)
-    try:
-        payload = store.get(namespace, key)
-        return None if payload is None else pickle.loads(payload)
-    except Exception:
-        store.remove(namespace, key)
-        return None
+    Raises
+    ------
+    StoreError
+        If the user's signing key cannot be read or made.
+    """
+    return _load(store, namespace, key, kind)
 
 
 def write_payload(
-    store: object, namespace: str, key: str, value: object, label: str
+    store: ArtifactStore, namespace: str, key: str, value: dx.Model, label: str
 ) -> None:
-    """Keep a pickled entry in the store.
+    """Keep an entry in the store, signed with the user's key.
 
     Parameters
     ----------
@@ -326,24 +436,155 @@ def write_payload(
         The namespace.
     key : str
         The key.
-    value : object
+    value : dx.Model
         The value.
     label : str
         The entry's label.
-    """
-    from quivers.incremental.store import ArtifactStore
 
-    assert isinstance(store, ArtifactStore)
-    store.put(
-        namespace,
-        key,
-        pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL),
-        label=label,
-    )
+    Raises
+    ------
+    StoreError
+        If the user's signing key cannot be read or made.
+    """
+    _store(store, namespace, key, value, label)
+
+
+class StoredExperimentModules:
+    """Experiments' checked modules kept in a project's store and signed.
+
+    A module is keyed by the experiment's file and every module it imports,
+    the search roots, the engine, and the experiment selected, so a later
+    plan of the same experiment reads it instead of checking again.
+
+    Parameters
+    ----------
+    store : ArtifactStore
+        The project's store.
+    engine : str
+        The engine identity.
+    """
+
+    def __init__(self, store: ArtifactStore, engine: str) -> None:
+        self.store = store
+        self.engine = engine
+
+    def checked(
+        self,
+        flat: FlatProgram,
+        path: Path,
+        roots: tuple[str | Path, ...] | None,
+        name: str | None,
+        module_name: str,
+        file: str,
+    ) -> QiecModule | None:
+        """The experiment's kept module, checked and kept when there is none.
+
+        Parameters
+        ----------
+        flat : FlatProgram
+            The interpreted program, with the experiment's wrapper.
+        path : Path
+            The experiment's file.
+        roots : tuple[str | Path, ...] or None
+            The module search roots.
+        name : str or None
+            The experiment selected.
+        module_name : str
+            The module's name.
+        file : str
+            The file, for diagnostics.
+
+        Returns
+        -------
+        QiecModule or None
+            The checked module, or ``None`` when the program lowers to none.
+
+        Raises
+        ------
+        StoreError
+            If the user's signing key cannot be read or made.
+        """
+        key = module_key(path, roots, self.engine, f"experiment {name or ''}")
+        if key is not None:
+            kept = read_checked(self.store, key)
+            if kept is not None:
+                return kept.module
+        module = Compiler(
+            flat.module, module_name=module_name, file_path=file
+        ).qiec_module
+        if key is not None and module is not None:
+            write_checked(
+                self.store,
+                key,
+                CheckedTarget(
+                    module=module, root=module_name, ties=site_ties(flat.module)
+                ),
+                checked_files(flat, path),
+                path,
+            )
+        return module
+
+
+class StoredLowerings:
+    """Program lowerings kept in a project's store and signed.
+
+    A lowering is keyed by the program's sources, the contents of the tables
+    they read, and the engine, with no module name, so a fit and its
+    experiment plan read one lowering, and a later run reads it again.
+
+    Parameters
+    ----------
+    store : ArtifactStore
+        The project's store.
+    engine : str
+        The engine identity.
+    """
+
+    def __init__(self, store: ArtifactStore, engine: str) -> None:
+        self.store = store
+        self.engine = engine
+
+    def lowering(self, source: ProgramSource, flat: FlatProgram) -> PlaceholderLowering:
+        """The program's kept lowering, made and kept when there is none.
+
+        Parameters
+        ----------
+        source : ProgramSource
+            The program source.
+        flat : FlatProgram
+            The program it interprets to.
+
+        Returns
+        -------
+        PlaceholderLowering
+            The lowering, which `PlaceholderLowering.named` gives each name.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the program fails to lower other than by a program gap.
+        StoreError
+            If the user's signing key cannot be read or made.
+        """
+        source_json = source.to_json()
+        key = model_key(source_json, table_files(flat, source.root_file), self.engine)
+        kept = read_payload(self.store, MODEL_NAMESPACE, key, PlaceholderLowering)
+        if kept is not None:
+            return kept
+        made = lower_once(
+            flat.module,
+            key=key,
+            program=program_digest(source),
+            file_path=source.root_file or "<source>",
+        )
+        write_payload(self.store, MODEL_NAMESPACE, key, made, "program lowering")
+        return made
 
 
 __all__ = [
     "MODEL_NAMESPACE",
+    "StoredExperimentModules",
+    "StoredLowerings",
     "model_key",
     "read_payload",
     "table_files",

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from functools import partial
-from hashlib import sha256
 from math import isfinite
 
 import didactic.api as dx
@@ -116,9 +115,9 @@ class FixedRelationFeatureObservation(QiecModel):
             A canonical name derived from the original topology, words
             and feature data.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
-        digest = sha256(dumps(self).encode("utf-8")).hexdigest()
+        digest = fingerprint(self)
         return f"__relation_feature_moments_{digest}"
 
     @property
@@ -504,7 +503,7 @@ class FixedComposedArcFeatureMomentRequest(QiecModel):
         str
             The name binding the operands, outer words and original features.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
         owner = (
             self.request.relation,
@@ -513,7 +512,7 @@ class FixedComposedArcFeatureMomentRequest(QiecModel):
             self.left_arc_logs,
             self.right_arc_logs,
         )
-        digest = sha256(dumps(owner).encode("utf-8")).hexdigest()
+        digest = fingerprint(owner)
         return f"__composed_relation_feature_moments_{digest}"
 
     @property

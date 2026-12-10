@@ -17,7 +17,7 @@ import pytest
 import torch
 
 import quivers.qiec._text_relation as text_relation
-from quivers.core.relations.engine.options import engine_options
+from quivers.core.relations.switches import engine_options
 from quivers.dsl import loads
 from quivers.qiec._traversal_batching import traversal_batching
 from quivers.qiec.entries import invoke_entry, json_value

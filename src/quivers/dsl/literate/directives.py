@@ -34,6 +34,21 @@ DIRECTIVE = re.compile(
 _FIELD = re.compile(r"^:(?P<key>[a-z]+):[ \t]*(?P<value>\S*)[ \t]*$", re.M)
 
 
+class WovenField(dx.Model):
+    """One ``:key: value`` field a woven directive's body records.
+
+    Parameters
+    ----------
+    key : str
+        The field's key, such as ``hash``, ``program``, or ``data``.
+    value : str
+        Its value.
+    """
+
+    key: str
+    value: str
+
+
 class ExperimentDirective(dx.Model):
     """One ``{experiment}`` directive of a document.
 
@@ -55,6 +70,9 @@ class ExperimentDirective(dx.Model):
         The body with the indentation removed.
     recorded_hash : str
         The ``:hash:`` the body records, or empty for an unwoven directive.
+    recorded_fields : tuple[WovenField, ...]
+        Every ``:key: value`` field the body records, in order; a key such
+        as ``data`` may occur more than once.
     """
 
     experiment: str
@@ -65,6 +83,22 @@ class ExperimentDirective(dx.Model):
     end: int
     body: str
     recorded_hash: str = ""
+    recorded_fields: tuple[WovenField, ...] = ()
+
+    def recorded(self, key: str) -> tuple[str, ...]:
+        """The values the body records under one key.
+
+        Parameters
+        ----------
+        key : str
+            The field's key, such as ``program`` or ``data``.
+
+        Returns
+        -------
+        tuple[str, ...]
+            Its values in body order; empty when the body records none.
+        """
+        return tuple(item.value for item in self.recorded_fields if item.key == key)
 
 
 def experiment_directives(text: str) -> tuple[ExperimentDirective, ...]:
@@ -83,9 +117,11 @@ def experiment_directives(text: str) -> tuple[ExperimentDirective, ...]:
     found: list[ExperimentDirective] = []
     for match in DIRECTIVE.finditer(text):
         body = dedent(match.group("indent"), match.group("body"))
-        fields = {
-            item.group("key"): item.group("value") for item in _FIELD.finditer(body)
-        }
+        recorded = tuple(
+            WovenField(key=item.group("key"), value=item.group("value"))
+            for item in _FIELD.finditer(body)
+        )
+        fields = {item.key: item.value for item in recorded}
         name_start = match.start("name")
         found.append(
             ExperimentDirective(
@@ -97,6 +133,7 @@ def experiment_directives(text: str) -> tuple[ExperimentDirective, ...]:
                 end=match.end("body"),
                 body=body,
                 recorded_hash=fields.get("hash", ""),
+                recorded_fields=recorded,
             )
         )
     return tuple(found)
@@ -153,6 +190,7 @@ def weave_directives(text: str, bodies: dict[int, str]) -> str:
 __all__ = [
     "DIRECTIVE",
     "ExperimentDirective",
+    "WovenField",
     "experiment_directives",
     "weave_directives",
     "woven_body",

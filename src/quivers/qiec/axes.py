@@ -196,7 +196,15 @@ def product_components(type_: TypeExpr) -> tuple[TypeExpr, ...] | None:
     Returns
     -------
     tuple[TypeExpr, ...] or None
-        The component types, or ``None`` when the type is not a product.
+        The component types, or ``None`` when the type is not a product of
+        two or more components.
+
+    Raises
+    ------
+    TypeError
+        If the type applies a product constructor to an argument that is
+        not a type: every binder of a product's telescope is a type binder,
+        so such an application is malformed.
     """
     if not isinstance(type_, TypeApplication):
         return None
@@ -205,10 +213,9 @@ def product_components(type_: TypeExpr) -> tuple[TypeExpr, ...] | None:
         "builtin", _PRODUCT_PREFIX, arity
     ):
         return None
-    components = tuple(
-        argument
-        for argument in type_.arguments
-        if isinstance(
+    components: list[TypeExpr] = []
+    for position, argument in enumerate(type_.arguments):
+        if not isinstance(
             argument,
             TypeVariable
             | TypeApplication
@@ -216,9 +223,13 @@ def product_components(type_: TypeExpr) -> tuple[TypeExpr, ...] | None:
             | EqualityType
             | RecordType
             | VariantType,
-        )
-    )
-    return components if len(components) == arity else None
+        ):
+            raise TypeError(
+                f"component {position} of {type_.constructor.name} is not a type: "
+                f"{argument!r}"
+            )
+        components.append(argument)
+    return tuple(components)
 
 
 def family_of(type_: TypeApplication, registry: Declarations) -> FamilyDecl | None:

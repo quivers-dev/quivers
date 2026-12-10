@@ -540,6 +540,7 @@ nav:
       - Encoders: api/structural/encoder.md
       - Decoders: api/structural/decoder.md
       - Loss registry: api/structural/losses.md
+      - Structural runtime: api/structural/runtime.md
       - Shapes: api/structural/shapes.md
     - CLI: api/cli.md
     - Inference:
@@ -584,6 +585,7 @@ nav:
       - Engine identity: api/incremental/engine.md
       - Source identity: api/incremental/identity.md
       - Migration hash gate: api/incremental/migration_gate.md
+    - Layers Snapshots: api/layers.md
     - Packages:
       - Overview: api/packages/index.md
       - Manifests and versions: api/packages/manifest.md
@@ -597,7 +599,6 @@ nav:
       - Plans and hashes: api/experiments/plan.md
       - Runs and records: api/experiments/runner.md
       - Pinned data: api/experiments/data.md
-      - Layers snapshots: api/experiments/layers.md
       - Finite learning: api/learning.md
       - Inference methods: api/experiments/methods.md
       - Reference checks: api/experiments/check.md
@@ -668,6 +669,8 @@ nav:
     - Indexed Effect Core:
       - Overview: api/qiec/index.md
       - Identifiers: api/qiec/identifiers.md
+      - Digests: api/qiec/digests.md
+      - Module names: api/qiec/module_names.md
       - Qualified names: api/qiec/names.md
       - Kinds: api/qiec/kinds.md
       - Types: api/qiec/types.md
@@ -697,7 +700,6 @@ nav:
       - Execution: api/qiec/execution.md
       - Programs: api/qiec/programs.md
       - Program runtime: api/qiec/program_runtime.md
-      - Structural runtime: api/qiec/structural_runtime.md
       - Entry points: api/qiec/entries.md
       - Content hashes: api/qiec/content_hash.md
       - Finite axes: api/qiec/axes.md

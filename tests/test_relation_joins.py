@@ -1,6 +1,5 @@
 """Exact table oracles for one synchronized tape in a multi-tape product."""
 
-from dataclasses import replace
 from fractions import Fraction
 from typing import cast
 
@@ -53,7 +52,7 @@ def test_single_tape_join_preserves_nonmatching_tapes_and_counts_path_pairs():
         )
     )
     left_topology, right_topology = (
-        replace(_topology(obj, tapes), input_tapes=2)
+        _topology(obj, tapes).with_(input_tapes=2)
         for obj, tapes in (
             (left, (_INPUT, _SHARED, another)),
             (right, (another, _SHARED, _OUTPUT)),
@@ -144,13 +143,16 @@ def test_single_tape_join_preserves_nonmatching_tapes_and_counts_path_pairs():
 def test_total_weight_sums_all_words_with_live_parallel_slot_derivatives():
     tape = (_INPUT,)
     topology = RelationTopology(
-        tape,
-        1,
-        1,
-        (Arc(0, 0, (0,), 0), Arc(0, 0, (1,), 0)),
-        (Boundary(0, 1),),
-        (Boundary(0, 2),),
-        ("step", "unit", "stop"),
+        tapes=tape,
+        input_tapes=1,
+        n_states=1,
+        arcs=(
+            Arc(source=0, target=0, labels=(0,), weight=0),
+            Arc(source=0, target=0, labels=(1,), weight=0),
+        ),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=0, weight=2),),
+        weight_names=("step", "unit", "stop"),
     )
     slots = nn.Parameter(torch.tensor([0.25, 1.0, 0.5], dtype=torch.float64))
     language = RationalRelation(topology, slots, algebra=MARKOV)

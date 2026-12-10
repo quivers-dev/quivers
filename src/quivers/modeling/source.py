@@ -37,6 +37,7 @@ from quivers.dsl.modules import (
     SourceModule,
     interpret_source,
     load_file_graph,
+    load_source_graph,
     module_display,
     module_error,
 )
@@ -230,6 +231,42 @@ class ProgramSource(dx.Model):
         """
         return cls.of_graph(load_file_graph(path, roots=roots, links=links), links)
 
+    def graph(self) -> ModuleGraph:
+        """Load and check the source's module graph.
+
+        Returns
+        -------
+        ModuleGraph
+            The graph rooted at the root module, with the other modules
+            read from the source and the fillings applied.
+
+        Raises
+        ------
+        ModuleError
+            If the graph does not load or resolve.
+        """
+        return load_source_graph(
+            self.root,
+            label=self.root_file or self.module_path,
+            module_path=self.module_path,
+            loader=self._loader(),
+            links={item.hole: item.module for item in self.links},
+        )
+
+    def _loader(self) -> MappingLoader:
+        """The loader of the source's other modules.
+
+        Returns
+        -------
+        MappingLoader
+            Each module's text by path, labelled with its file when read
+            from one.
+        """
+        return MappingLoader(
+            {item.path: item.text for item in self.modules},
+            labels={item.path: item.file for item in self.files},
+        )
+
     def program(self) -> FlatProgram:
         """Interpret the source's module graph as one flat program, and check it.
 
@@ -254,10 +291,7 @@ class ProgramSource(dx.Model):
             self.root,
             label=self.root_file or self.module_path,
             module_path=self.module_path,
-            loader=MappingLoader(
-                {item.path: item.text for item in self.modules},
-                labels={item.path: item.file for item in self.files},
-            ),
+            loader=self._loader(),
             links={item.hole: item.module for item in self.links},
         )
         if flat.unfilled:

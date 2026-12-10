@@ -224,8 +224,10 @@ built-in addition, subtraction, multiplication and greater-than comparison.
 The continuation returns without handling another request. The
 [QIEC runtime contract](../../api/qiec/effects.md) describes the checks.
 
-In a clause of grade `omega`, `traverse(xs, x -> resume(x))` resumes once per entry of a tensor of
-statically known extent and binds the tensor of the answers.
+In a clause of grade `omega`, `traverse(xs, x -> resume(x))` resumes once per entry of a tensor and
+binds the tensor of the answers. The extent may be a static binder, as in `Real[Fin n]`, so the
+number of resumptions is fixed only by the data the handler is given
+([collection expressions](collection-expressions.qvr.md#effect-aware-traverse)).
 
 The checker records each clause's grade, and the
 [reference machine](../../developer/qiec.md#reference-evaluator), the library's interpreter for

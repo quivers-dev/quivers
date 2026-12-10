@@ -32,7 +32,7 @@ from quivers.program import Program
 from quivers.qiec import QiecModule, dumps, loads as load_qiec
 from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.module import validate_module
-from quivers.qiec.structural_runtime import run_structural
+from quivers.structural.runtime import run_structural
 from quivers.structural import Term, bound_var, make_term
 from quivers.structural.decoder import Decoder
 from quivers.structural.encoder import Encoder

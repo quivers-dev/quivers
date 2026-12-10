@@ -7,9 +7,10 @@ each alternative's fields, and how a test on the value is lowered to the
 core. A [`MatchStructure`][quivers.dsl.patterns.structures.MatchStructure]
 answers those questions for one type.
 
-Structures come from providers. The built-in providers cover declared
-families (generically, from their constructors), ``Bool``, ``Unit``,
-tuples, and the literal domains ``Int`` and ``String``. A feature that adds
+Structures come from providers. The built-in providers cover records and
+variants over closed rows, declared families (generically, from their
+constructors), ``Bool``, ``Unit``, tuples, and the literal domains ``Int``
+and ``String``. A feature that adds
 value types registers its own provider with
 [`register_structure_provider`][quivers.dsl.patterns.structures.register_structure_provider];
 patterns over its types then resolve, are covered, and compile through
@@ -41,16 +42,26 @@ from quivers.qiec.substitution import (
     instantiate_telescope,
     substitute_type,
 )
-from quivers.qiec.terms import Computation, Local, Projection, Value
+from quivers.qiec.terms import (
+    Computation,
+    FieldProjection,
+    Local,
+    Projection,
+    Value,
+    VariantBranch,
+    VariantCase,
+)
+from quivers.qiec.axes import product_components
 from quivers.qiec.types import (
     BOOL,
     INT,
     STRING,
     UNIT,
+    RecordType,
     StaticArgument,
     TypeApplication,
     TypeExpr,
-    product_type,
+    VariantType,
 )
 
 
@@ -570,10 +581,18 @@ class FiniteStructure(ValueModel):
         -------
         tuple[TypeExpr, ...]
             The component types of a tuple, else the empty tuple.
+
+        Raises
+        ------
+        TypeError
+            If a tuple alternative belongs to a type that is not a product.
         """
-        if alternative.arity == 0 or not isinstance(self.type, TypeApplication):
+        if alternative.arity == 0:
             return ()
-        return tuple(cast(TypeExpr, argument) for argument in self.type.arguments)
+        components = product_components(self.type)
+        if components is None:
+            raise TypeError(f"a tuple alternative of the non-product {self.type!r}")
+        return components
 
     def project(self, value: Value, alternative: Alternative, position: int) -> Value:
         """Read a tuple component.
@@ -757,6 +776,327 @@ class LiteralStructure(ValueModel):
         raise TypeError("a literal test is lowered by the elaborator")
 
 
+def _scrutinee_key(scrutinee: Value) -> str:
+    """A short stable key naming the locals a variant switch binds.
+
+    Parameters
+    ----------
+    scrutinee : Value
+        The value switched on.
+
+    Returns
+    -------
+    str
+        Hex digits derived from the value's content.
+    """
+    return str(StaticScopeId.derive("variant-switch", scrutinee))[-10:]
+
+
+class RecordStructure(ValueModel):
+    """The matching structure of a record type over a closed row.
+
+    A record has one alternative whose fields are its labels, in canonical
+    order; a record pattern reads them by projection.
+
+    Parameters
+    ----------
+    type
+        The record type.
+    """
+
+    type: RecordType = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    @property
+    def lowering(self) -> Lowering:
+        """A record is read by projection and needs no test.
+
+        Returns
+        -------
+        Lowering
+            Always ``"product"``.
+        """
+        return "product"
+
+    def alternatives(self) -> tuple[Alternative, ...]:
+        """The record's one alternative.
+
+        Returns
+        -------
+        tuple[Alternative, ...]
+            An alternative labelled by the row's labels.
+        """
+        labels = self.type.row.labels
+        return (
+            Alternative(
+                key="record",
+                name="record",
+                arity=len(labels),
+                form="record",
+                labels=labels,
+            ),
+        )
+
+    def possible(self, alternative: Alternative) -> bool:
+        """Every record value is built by the one alternative.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            The alternative.
+
+        Returns
+        -------
+        bool
+            Always True.
+        """
+        return True
+
+    def skolems(
+        self, alternative: Alternative, scope: StaticScopeId
+    ) -> tuple[StaticArgument, ...]:
+        """A record brings no static binder into scope.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            The alternative.
+        scope : StaticScopeId
+            Unused.
+
+        Returns
+        -------
+        tuple[StaticArgument, ...]
+            Always empty.
+        """
+        return ()
+
+    def field_types(
+        self, alternative: Alternative, statics: tuple[StaticArgument, ...]
+    ) -> tuple[TypeExpr, ...]:
+        """The field types, in canonical label order.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            The alternative.
+        statics : tuple[StaticArgument, ...]
+            Unused.
+
+        Returns
+        -------
+        tuple[TypeExpr, ...]
+            One type per label.
+        """
+        return tuple(field.type for field in self.type.row.fields)
+
+    def project(self, value: Value, alternative: Alternative, position: int) -> Value:
+        """Read one field.
+
+        Parameters
+        ----------
+        value : Value
+            A record of this type.
+        alternative : Alternative
+            The alternative.
+        position : int
+            The field's position in canonical order.
+
+        Returns
+        -------
+        Value
+            The projection.
+        """
+        field = self.type.row.fields[position]
+        return FieldProjection(record=value, label=field.label, result_type=field.type)
+
+    def switch(
+        self,
+        scrutinee: Value,
+        branches: tuple[tuple[Alternative, BranchBody], ...],
+    ) -> tuple[Computation, TypeExpr]:
+        """A record needs no test.
+
+        Parameters
+        ----------
+        scrutinee : Value
+            Unused.
+        branches : tuple[tuple[Alternative, BranchBody], ...]
+            Unused.
+
+        Returns
+        -------
+        tuple[Computation, TypeExpr]
+            Never returns.
+
+        Raises
+        ------
+        TypeError
+            Always.
+        """
+        raise TypeError("a record is read by projection, not tested")
+
+
+class VariantStructure(ValueModel):
+    """The matching structure of a variant type over a closed row.
+
+    Each label is an alternative with one field, its payload, or with
+    none when the payload is ``Unit``; a test is a core variant case.
+
+    Parameters
+    ----------
+    type
+        The variant type.
+    """
+
+    type: VariantType = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    @property
+    def lowering(self) -> Lowering:
+        """A variant is tested by its own switch.
+
+        Returns
+        -------
+        Lowering
+            Always ``"custom"``.
+        """
+        return "custom"
+
+    def alternatives(self) -> tuple[Alternative, ...]:
+        """One alternative per label.
+
+        Returns
+        -------
+        tuple[Alternative, ...]
+            The alternatives, in canonical label order.
+        """
+        return tuple(
+            Alternative(
+                key=field.label,
+                name=field.label,
+                arity=0 if field.type == UNIT else 1,
+                form="name" if field.type == UNIT else "constructor",
+            )
+            for field in self.type.row.fields
+        )
+
+    def possible(self, alternative: Alternative) -> bool:
+        """Every label of a variant type can be chosen.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            The alternative.
+
+        Returns
+        -------
+        bool
+            Always True.
+        """
+        return True
+
+    def skolems(
+        self, alternative: Alternative, scope: StaticScopeId
+    ) -> tuple[StaticArgument, ...]:
+        """A variant brings no static binder into scope.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            The alternative.
+        scope : StaticScopeId
+            Unused.
+
+        Returns
+        -------
+        tuple[StaticArgument, ...]
+            Always empty.
+        """
+        return ()
+
+    def field_types(
+        self, alternative: Alternative, statics: tuple[StaticArgument, ...]
+    ) -> tuple[TypeExpr, ...]:
+        """The payload type of an alternative, if it has one.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            The alternative.
+        statics : tuple[StaticArgument, ...]
+            Unused.
+
+        Returns
+        -------
+        tuple[TypeExpr, ...]
+            The payload type, or nothing for a ``Unit`` payload.
+        """
+        payload = cast(TypeExpr, self.type.row.lookup(alternative.key))
+        return () if payload == UNIT else (payload,)
+
+    def project(self, value: Value, alternative: Alternative, position: int) -> Value:
+        """A variant's payload is bound by a test.
+
+        Parameters
+        ----------
+        value : Value
+            Unused.
+        alternative : Alternative
+            Unused.
+        position : int
+            Unused.
+
+        Returns
+        -------
+        Value
+            Never returns.
+
+        Raises
+        ------
+        TypeError
+            Always.
+        """
+        raise TypeError("a variant's payload is bound by a case, not projected")
+
+    def switch(
+        self,
+        scrutinee: Value,
+        branches: tuple[tuple[Alternative, BranchBody], ...],
+    ) -> tuple[Computation, TypeExpr]:
+        """Lower a test on a variant to a core variant case.
+
+        Parameters
+        ----------
+        scrutinee : Value
+            The variant tested.
+        branches : tuple[tuple[Alternative, BranchBody], ...]
+            For every alternative, the function lowering its arm.
+
+        Returns
+        -------
+        tuple[Computation, TypeExpr]
+            The case and the type its arms produce.
+        """
+        key = _scrutinee_key(scrutinee)
+        lowered: list[VariantBranch] = []
+        result: TypeExpr | None = None
+        for alternative, body in branches:
+            payload = cast(TypeExpr, self.type.row.lookup(alternative.key))
+            binder = Local(name=f"__{alternative.key}_{key}", type=payload)
+            computation, branch_type = body(() if payload == UNIT else (binder,))
+            result = branch_type if result is None else result
+            lowered.append(
+                VariantBranch(label=alternative.key, binder=binder, body=computation)
+            )
+        if result is None:
+            raise TypeError("a variant test needs an arm")
+        return (
+            VariantCase(
+                scrutinee=scrutinee, branches=tuple(lowered), result_type=result
+            ),
+            result,
+        )
+
+
 type StructureProvider = Callable[
     [
         TypeExpr,
@@ -862,13 +1202,18 @@ def structure_of(
     -------
     MatchStructure
         The first registered provider's answer, else the built-in one:
-        a declared family, ``Bool``, ``Unit``, a tuple, ``Int`` or
-        ``String`` as a literal domain, or an opaque type.
+        a record or variant over a closed row, a declared family, ``Bool``,
+        ``Unit``, a tuple, ``Int`` or ``String`` as a literal domain, or an
+        opaque type.
     """
     for provider in _PROVIDERS:
         provided = provider(type_, registry, bindings)
         if provided is not None:
             return provided
+    if isinstance(type_, RecordType) and type_.row.closed:
+        return RecordStructure(type=type_)
+    if isinstance(type_, VariantType) and type_.row.closed:
+        return VariantStructure(type=type_)
     if type_ == BOOL:
         return FiniteStructure(type=type_, lowering="boolean", choices=(TRUE, FALSE))
     if type_ == UNIT:
@@ -910,10 +1255,7 @@ def _is_product(type_: TypeApplication) -> bool:
     bool
         True when its constructor is the product of its arity.
     """
-    if len(type_.arguments) < 2:
-        return False
-    components = tuple(cast(TypeExpr, argument) for argument in type_.arguments)
-    return type_.constructor == product_type(*components).constructor
+    return product_components(type_) is not None
 
 
 def _family_of(type_: TypeApplication, registry: KernelRegistry) -> FamilyDecl | None:
@@ -942,6 +1284,8 @@ def _family_of(type_: TypeApplication, registry: KernelRegistry) -> FamilyDecl |
 
 
 __all__ = [
+    "RecordStructure",
+    "VariantStructure",
     "Alternative",
     "BranchBody",
     "FALSE",

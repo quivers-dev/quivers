@@ -70,6 +70,7 @@ from quivers.inference.mcmc.kernel import (
 )
 from quivers.inference.registry import LatentRegistry, _require_one_run
 from quivers.inference.trace import trace
+from quivers.effects.observation_scoring import observation_scoring
 
 
 ResamplingScheme = Literal["multinomial", "systematic", "stratified", "residual"]
@@ -794,7 +795,6 @@ class SMC:
         """
         positions: list[torch.Tensor] = []
         gibbs: list[dict[str, torch.Tensor]] = []
-        from quivers.effects.observation_scoring import observation_scoring
 
         for _ in range(self.num_particles):
             with observation_scoring(False):

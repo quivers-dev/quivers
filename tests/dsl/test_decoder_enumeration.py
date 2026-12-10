@@ -19,8 +19,8 @@ from quivers.qiec import (
     dumps,
     loads,
     run_named,
-    structural_runtime_configuration,
 )
+from quivers.structural import structural_runtime_configuration
 from quivers.qiec.program_runtime import run_program
 
 from tests.dsl.test_authored_decoder_law import _ENCODE_SOURCE

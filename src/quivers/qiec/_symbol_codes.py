@@ -123,7 +123,18 @@ def decode(text: str, table: Mapping[str, int]) -> tuple[int, ...] | int:
 
 
 def render_spelling(spelling: Sequence[str]) -> str:
-    """Show a word's symbols, each quoted, separated by spaces."""
+    """Show a word's symbols, each quoted, separated by spaces.
+
+    Parameters
+    ----------
+    spelling : Sequence of str
+        The symbols.
+
+    Returns
+    -------
+    str
+        The quoted symbols.
+    """
     return " ".join(f'"{symbol}"' for symbol in spelling)
 
 

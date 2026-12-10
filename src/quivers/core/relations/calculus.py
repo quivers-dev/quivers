@@ -351,7 +351,7 @@ def _materialize_product(
     ) -> None:
         work.demand()
         work.arcs += 1
-        arcs.append(Arc(source, target, labels, slot))
+        arcs.append(Arc(source=source, target=target, labels=labels, weight=slot))
         if arc_origins is not None:
             arc_origins.append((side, arc))
 
@@ -361,14 +361,16 @@ def _materialize_product(
 
     for l_mark, r_mark in product(left.initial, right.initial):
         state = state_id((l_mark.state, r_mark.state, _Filter.MATCH))
-        initial.append(Boundary(state, boundary_slot(l_mark.weight, r_mark.weight)))
+        initial.append(
+            Boundary(state=state, weight=boundary_slot(l_mark.weight, r_mark.weight))
+        )
         if boundary_origins is not None:
             boundary_origins[state] = l_mark.state, r_mark.state
     for source, (l_state, r_state, phase) in states:
         l_final = left._final_slots.get(l_state)
         r_final = right._final_slots.get(r_state)
         if l_final is not None and r_final is not None:
-            final.append(Boundary(source, boundary_slot(l_final, r_final)))
+            final.append(Boundary(state=source, weight=boundary_slot(l_final, r_final)))
             if boundary_origins is not None:
                 boundary_origins[source] = l_state, r_state
         l_group = left_index.get((l_state, EPSILON))
@@ -434,13 +436,13 @@ def _materialize_product(
     )
     tapes = left.tapes, right.tapes
     topology = RelationTopology(
-        tuple(tapes[side][tape] for side, tape in layout.visible),
-        layout.input_tapes,
-        n_states,
-        tuple(arcs),
-        tuple(initial),
-        tuple(final),
-        names,
+        tapes=tuple(tapes[side][tape] for side, tape in layout.visible),
+        input_tapes=layout.input_tapes,
+        n_states=n_states,
+        arcs=tuple(arcs),
+        initial=tuple(initial),
+        final=tuple(final),
+        weight_names=names,
     )
     return topology, tuple(boundary_slots)
 

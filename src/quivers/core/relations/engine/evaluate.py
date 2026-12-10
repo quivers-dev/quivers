@@ -24,6 +24,7 @@ import numpy as np
 import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
+from quivers.core.relations.switches import ClosureOptions
 from quivers.core.algebras import DivergentClosureError
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.backend import StructuralPlan
@@ -466,35 +467,6 @@ def sparse_star_apply(
     return _SparseStar.apply(entry, weights, sources, targets, tolerance, iterations)
 
 
-class ClosureOptions(ValueModel):
-    """How a cyclic component is closed; each choice is compared by the tests.
-
-    Parameters
-    ----------
-    solver : str
-        ``"exact"`` (Floyd-Warshall-Kleene), ``"dense"`` (LU), or
-        ``"iterative"``.
-    per_component : bool
-        Whether each component is closed alone, or the whole plan as one.
-    tolerance : float
-        The relative tolerance of the iterative solve.
-    iterations : int
-        The iteration limit of the iterative solve.
-    implicit : bool
-        Whether the iterative solve is differentiated by an adjoint solve.
-    exact_order : int
-        The largest component closed by the dense solver; a larger one is
-        solved sparsely by iteration with an adjoint derivative.
-    """
-
-    solver: str = "exact"
-    per_component: bool = True
-    tolerance: float = 1e-13
-    iterations: int = 100_000
-    implicit: bool = True
-    exact_order: int = 64
-
-
 class _Level(ValueModel):
     """One level of a plan: components that depend only on lower levels.
 
@@ -784,6 +756,54 @@ class PlanEvaluator:
         torch.Tensor
             The sum of the weights of the accepting paths.
         """
+        alpha = self.state_totals(slots, semiring, arc_marks)
+        final = self._gather(slots, self.final_slots, self.final_slot, semiring)
+        if final_marks is not None:
+            final = semiring.times(final, semiring.lift(final_marks))
+        return semiring.sum(
+            semiring.times(alpha.index_select(0, self.final_state), final), 0
+        )
+
+    def final_weights(self, slots: torch.Tensor, semiring: Semiring) -> torch.Tensor:
+        """The final weight of every final plan state, in `final_state` order.
+
+        Parameters
+        ----------
+        slots : torch.Tensor
+            The weight of each slot in the semiring.
+        semiring : Semiring
+            The semiring.
+
+        Returns
+        -------
+        torch.Tensor
+            One weight per state of `final_state`.
+        """
+        return self._gather(slots, self.final_slots, self.final_slot, semiring)
+
+    def state_totals(
+        self,
+        slots: torch.Tensor,
+        semiring: Semiring,
+        arc_marks: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """The sum of the weights of the paths from the start to every state.
+
+        Parameters
+        ----------
+        slots : torch.Tensor
+            The weight of each slot in the semiring.
+        semiring : Semiring
+            The semiring.
+        arc_marks : torch.Tensor or None
+            Log factors on arcs, for derivatives.
+
+        Returns
+        -------
+        torch.Tensor
+            One forward weight per plan state; the start state's counts the
+            empty path.
+        """
         weights = self.arc_weights(slots, arc_marks, semiring)
         alpha = slots.new_full((self.size,), semiring.zero)
         levels = self.levels
@@ -829,12 +849,7 @@ class PlanEvaluator:
                 updated = torch.cat((updated, members.reshape(-1)))
                 values = torch.cat((values, closed.reshape(-1)))
             alpha = alpha.index_put((updated,), values)
-        final = self._gather(slots, self.final_slots, self.final_slot, semiring)
-        if final_marks is not None:
-            final = semiring.times(final, semiring.lift(final_marks))
-        return semiring.sum(
-            semiring.times(alpha.index_select(0, self.final_state), final), 0
-        )
+        return alpha
 
     @staticmethod
     def _gather(
@@ -951,7 +966,6 @@ Transform = Callable[[torch.Tensor], torch.Tensor]
 __all__ = [
     "LOG",
     "REAL",
-    "ClosureOptions",
     "PlanEvaluator",
     "Semiring",
 ]

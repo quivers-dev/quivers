@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.ast_nodes.rows import (
     LetExprCaseBranch,
@@ -39,19 +38,11 @@ from quivers.dsl.ast_nodes.rows import (
 )
 from quivers.dsl.let_expr_traversal import substitute_let_expr
 from quivers.dsl.row_inference import InferenceError, principal_type
-from quivers.dsl.patterns.structures import (
-    Alternative,
-    BranchBody,
-    Lowering,
-    MatchStructure,
-    register_structure_provider,
-)
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.checking import (
     CheckContext,
     ComputationSignature,
     KernelError,
-    KernelRegistry,
     infer_computation,
     infer_value,
 )
@@ -59,9 +50,7 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.effects import EMPTY_ROW, render_row
 from quivers.qiec.identifiers import (
     ComputationId,
-    ConstructorId,
     EffectInstanceId,
-    StaticScopeId,
 )
 from quivers.qiec.kinds import DATA_ROW, Telescope, TypeBinder
 from quivers.qiec.module import NamedComputation
@@ -84,6 +73,7 @@ from quivers.qiec.substitution import (
     substitute_predicate,
     substitute_row,
     substitute_type,
+    substitute_value,
 )
 from quivers.qiec.terms import (
     Apply,
@@ -97,6 +87,7 @@ from quivers.qiec.terms import (
     Local,
     Projection,
     RecordConcat,
+    RecordDefaults,
     RecordFieldValue,
     RecordRestriction,
     RecordValue,
@@ -112,6 +103,7 @@ from quivers.qiec.terms import (
     VariantRest,
     VariantSplit,
 )
+from quivers.qiec.axes import product_components
 from quivers.qiec.types import (
     UNIT,
     AxisExtent,
@@ -273,27 +265,6 @@ def function_domain(parameters: tuple[TypeExpr, ...]) -> TypeExpr:
     return product_type(*parameters)
 
 
-def _product_components(type_: TypeExpr) -> tuple[TypeExpr, ...] | None:
-    """The components of a built-in product type.
-
-    Parameters
-    ----------
-    type_ : TypeExpr
-        A type.
-
-    Returns
-    -------
-    tuple[TypeExpr, ...] or None
-        Its components, or None when it is not a product of two or more.
-    """
-    if not isinstance(type_, TypeApplication) or len(type_.arguments) < 2:
-        return None
-    components = tuple(cast(TypeExpr, argument) for argument in type_.arguments)
-    if type_.constructor != product_type(*components).constructor:
-        return None
-    return components
-
-
 def match_static(
     pattern: TypeExpr | TypeRow,
     actual: TypeExpr | TypeRow,
@@ -453,359 +424,6 @@ def _match_index(
     return pattern == actual
 
 
-def _scrutinee_key(scrutinee: Value) -> str:
-    """A short stable key naming the locals a variant switch binds.
-
-    Parameters
-    ----------
-    scrutinee : Value
-        The value switched on.
-
-    Returns
-    -------
-    str
-        Hex digits derived from the value's content.
-    """
-    return str(StaticScopeId.derive("variant-switch", scrutinee))[-10:]
-
-
-class RecordStructure(ValueModel):
-    """The matching structure of a record type over a closed row.
-
-    A record has one alternative whose fields are its labels, in canonical
-    order; a record pattern reads them by projection.
-
-    Parameters
-    ----------
-    type
-        The record type.
-    """
-
-    type: RecordType = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-
-    @property
-    def lowering(self) -> Lowering:
-        """A record is read by projection and needs no test.
-
-        Returns
-        -------
-        Lowering
-            Always ``"product"``.
-        """
-        return "product"
-
-    def alternatives(self) -> tuple[Alternative, ...]:
-        """The record's one alternative.
-
-        Returns
-        -------
-        tuple[Alternative, ...]
-            An alternative labelled by the row's labels.
-        """
-        labels = self.type.row.labels
-        return (
-            Alternative(
-                key="record",
-                name="record",
-                arity=len(labels),
-                form="record",
-                labels=labels,
-            ),
-        )
-
-    def possible(self, alternative: Alternative) -> bool:
-        """Every record value is built by the one alternative.
-
-        Parameters
-        ----------
-        alternative : Alternative
-            The alternative.
-
-        Returns
-        -------
-        bool
-            Always True.
-        """
-        return True
-
-    def skolems(
-        self, alternative: Alternative, scope: StaticScopeId
-    ) -> tuple[StaticArgument, ...]:
-        """A record brings no static binder into scope.
-
-        Parameters
-        ----------
-        alternative : Alternative
-            The alternative.
-        scope : StaticScopeId
-            Unused.
-
-        Returns
-        -------
-        tuple[StaticArgument, ...]
-            Always empty.
-        """
-        return ()
-
-    def field_types(
-        self, alternative: Alternative, statics: tuple[StaticArgument, ...]
-    ) -> tuple[TypeExpr, ...]:
-        """The field types, in canonical label order.
-
-        Parameters
-        ----------
-        alternative : Alternative
-            The alternative.
-        statics : tuple[StaticArgument, ...]
-            Unused.
-
-        Returns
-        -------
-        tuple[TypeExpr, ...]
-            One type per label.
-        """
-        return tuple(field.type for field in self.type.row.fields)
-
-    def project(self, value: Value, alternative: Alternative, position: int) -> Value:
-        """Read one field.
-
-        Parameters
-        ----------
-        value : Value
-            A record of this type.
-        alternative : Alternative
-            The alternative.
-        position : int
-            The field's position in canonical order.
-
-        Returns
-        -------
-        Value
-            The projection.
-        """
-        field = self.type.row.fields[position]
-        return FieldProjection(record=value, label=field.label, result_type=field.type)
-
-    def switch(
-        self,
-        scrutinee: Value,
-        branches: tuple[tuple[Alternative, BranchBody], ...],
-    ) -> tuple[Computation, TypeExpr]:
-        """A record needs no test.
-
-        Parameters
-        ----------
-        scrutinee : Value
-            Unused.
-        branches : tuple[tuple[Alternative, BranchBody], ...]
-            Unused.
-
-        Returns
-        -------
-        tuple[Computation, TypeExpr]
-            Never returns.
-
-        Raises
-        ------
-        TypeError
-            Always.
-        """
-        raise TypeError("a record is read by projection, not tested")
-
-
-class VariantStructure(ValueModel):
-    """The matching structure of a variant type over a closed row.
-
-    Each label is an alternative with one field, its payload, or with
-    none when the payload is ``Unit``; a test is a core variant case.
-
-    Parameters
-    ----------
-    type
-        The variant type.
-    """
-
-    type: VariantType = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-
-    @property
-    def lowering(self) -> Lowering:
-        """A variant is tested by its own switch.
-
-        Returns
-        -------
-        Lowering
-            Always ``"custom"``.
-        """
-        return "custom"
-
-    def alternatives(self) -> tuple[Alternative, ...]:
-        """One alternative per label.
-
-        Returns
-        -------
-        tuple[Alternative, ...]
-            The alternatives, in canonical label order.
-        """
-        return tuple(
-            Alternative(
-                key=field.label,
-                name=field.label,
-                arity=0 if field.type == UNIT else 1,
-                form="name" if field.type == UNIT else "constructor",
-            )
-            for field in self.type.row.fields
-        )
-
-    def possible(self, alternative: Alternative) -> bool:
-        """Every label of a variant type can be chosen.
-
-        Parameters
-        ----------
-        alternative : Alternative
-            The alternative.
-
-        Returns
-        -------
-        bool
-            Always True.
-        """
-        return True
-
-    def skolems(
-        self, alternative: Alternative, scope: StaticScopeId
-    ) -> tuple[StaticArgument, ...]:
-        """A variant brings no static binder into scope.
-
-        Parameters
-        ----------
-        alternative : Alternative
-            The alternative.
-        scope : StaticScopeId
-            Unused.
-
-        Returns
-        -------
-        tuple[StaticArgument, ...]
-            Always empty.
-        """
-        return ()
-
-    def field_types(
-        self, alternative: Alternative, statics: tuple[StaticArgument, ...]
-    ) -> tuple[TypeExpr, ...]:
-        """The payload type of an alternative, if it has one.
-
-        Parameters
-        ----------
-        alternative : Alternative
-            The alternative.
-        statics : tuple[StaticArgument, ...]
-            Unused.
-
-        Returns
-        -------
-        tuple[TypeExpr, ...]
-            The payload type, or nothing for a ``Unit`` payload.
-        """
-        payload = cast(TypeExpr, self.type.row.lookup(alternative.key))
-        return () if payload == UNIT else (payload,)
-
-    def project(self, value: Value, alternative: Alternative, position: int) -> Value:
-        """A variant's payload is bound by a test.
-
-        Parameters
-        ----------
-        value : Value
-            Unused.
-        alternative : Alternative
-            Unused.
-        position : int
-            Unused.
-
-        Returns
-        -------
-        Value
-            Never returns.
-
-        Raises
-        ------
-        TypeError
-            Always.
-        """
-        raise TypeError("a variant's payload is bound by a case, not projected")
-
-    def switch(
-        self,
-        scrutinee: Value,
-        branches: tuple[tuple[Alternative, BranchBody], ...],
-    ) -> tuple[Computation, TypeExpr]:
-        """Lower a test on a variant to a core variant case.
-
-        Parameters
-        ----------
-        scrutinee : Value
-            The variant tested.
-        branches : tuple[tuple[Alternative, BranchBody], ...]
-            For every alternative, the function lowering its arm.
-
-        Returns
-        -------
-        tuple[Computation, TypeExpr]
-            The case and the type its arms produce.
-        """
-        key = _scrutinee_key(scrutinee)
-        lowered: list[VariantBranch] = []
-        result: TypeExpr | None = None
-        for alternative, body in branches:
-            payload = cast(TypeExpr, self.type.row.lookup(alternative.key))
-            binder = Local(name=f"__{alternative.key}_{key}", type=payload)
-            computation, branch_type = body(() if payload == UNIT else (binder,))
-            result = branch_type if result is None else result
-            lowered.append(
-                VariantBranch(label=alternative.key, binder=binder, body=computation)
-            )
-        if result is None:
-            raise TypeError("a variant test needs an arm")
-        return (
-            VariantCase(
-                scrutinee=scrutinee, branches=tuple(lowered), result_type=result
-            ),
-            result,
-        )
-
-
-def _row_structure(
-    type_: TypeExpr,
-    registry: KernelRegistry,
-    bindings: dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]],
-) -> MatchStructure | None:
-    """Describe a record or variant type over a closed row.
-
-    Parameters
-    ----------
-    type_ : TypeExpr
-        The type a pattern is checked against.
-    registry : KernelRegistry
-        Unused: a row type declares its own alternatives.
-    bindings : dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]]
-        Unused.
-
-    Returns
-    -------
-    MatchStructure or None
-        The record or variant structure, or None for any other type and
-        for a row with a tail, whose alternatives are not all known.
-    """
-    if isinstance(type_, RecordType) and type_.row.closed:
-        return RecordStructure(type=type_)
-    if isinstance(type_, VariantType) and type_.row.closed:
-        return VariantStructure(type=type_)
-    return None
-
-
-register_structure_provider(_row_structure)
-
-
 def _arrow_rows(type_: TypeExpr, names: Mapping[EffectInstanceId, str]) -> str:
     """The effect rows of a type's arrows, in the surface spelling.
 
@@ -843,9 +461,14 @@ class _RowElaboration:
         The first ``record`` declaration of each name, in source order.
     _record_sources : dict[str, QiecRecordDecl]
         The declaration each lowered or lowering record name came from.
+    _record_defaults : dict[str, RecordValue]
+        The record of field defaults of each lowered record declaration
+        that gives any, over the declaration's binders, and of each
+        generated record that gives any.
     """
 
     record_types: dict[str, tuple[Telescope, RecordType]]
+    _record_defaults: dict[str, RecordValue]
     _record_declarations: dict[str, QiecRecordDecl]
     _record_sources: dict[str, QiecRecordDecl]
     _case_macros: dict[str, LetExprCaseValue]
@@ -864,6 +487,7 @@ class _RowElaboration:
             if isinstance(item, QiecRecordDecl):
                 self._record_declarations.setdefault(item.name, item)
         self._record_sources = {}
+        self._record_defaults = {}
         self._case_macros = {}
         self._arrow_row_path = ("rows",)
         self._anf_serial = 0
@@ -1147,14 +771,162 @@ class _RowElaboration:
                 code="qiec-row",
             )
         self._record_sources[declaration.name] = declaration
+        authored = declaration.type
+        defaulted = tuple(
+            field for field in authored.fields if field.default is not None
+        )
         saved_path = self._arrow_row_path
         try:
             telescope = self._lower_telescope(declaration.binders)
             self._arrow_row_path = ("records", declaration.name)
-            record = self._lower_type(declaration.type, telescope)
+            record = cast(
+                RecordType,
+                self._lower_type(
+                    authored.with_(
+                        fields=tuple(
+                            field.with_(default=None) for field in authored.fields
+                        )
+                    ),
+                    telescope,
+                ),
+            )
         finally:
             self._arrow_row_path = saved_path
-        self.record_types[declaration.name] = (telescope, cast(RecordType, record))
+        self.record_types[declaration.name] = (telescope, record)
+        if defaulted:
+            self._record_defaults[declaration.name] = self._lowered_defaults(
+                declaration, defaulted, telescope, record
+            )
+
+    def _lowered_defaults(
+        self: _Elaborator,
+        declaration: QiecRecordDecl,
+        defaulted: tuple[QiecRowField, ...],
+        telescope: Telescope,
+        record: RecordType,
+    ) -> RecordValue:
+        """Lower the defaults a ``record`` declaration gives its fields.
+
+        Parameters
+        ----------
+        declaration : QiecRecordDecl
+            The declaration.
+        defaulted : tuple[QiecRowField, ...]
+            Its fields that give a default.
+        telescope : Telescope
+            The declaration's binders, which a default may mention.
+        record : RecordType
+            The type the declaration names.
+
+        Returns
+        -------
+        RecordValue
+            The record of the defaults, at the defaulted fields' types.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a default reads a local or does not have its field's type.
+        """
+        fields: list[RecordFieldValue] = []
+        types: list[RowField] = []
+        for field in defaulted:
+            assert field.default is not None
+            type_ = record.row.lookup(field.label)
+            assert type_ is not None
+            value = self._lower_value(
+                field.default,
+                telescope,
+                CheckContext(),
+                None,
+                ("records", declaration.name, "defaults", field.label),
+                type_,
+            )
+            try:
+                actual = infer_value(value, self.registry, CheckContext())
+            except KernelError as error:
+                self._fail(
+                    field,
+                    f"the default of field {field.label!r} of record type "
+                    f"{declaration.name!r} is not a closed value: {error}",
+                    code="qiec-row",
+                )
+            if actual != type_:
+                self._fail(
+                    field,
+                    f"the default of field {field.label!r} of record type "
+                    f"{declaration.name!r} has type {render_static(actual)}, "
+                    f"expected {render_static(type_)}",
+                    code="qiec-row",
+                )
+            fields.append(RecordFieldValue(label=field.label, value=value))
+            types.append(RowField(label=field.label, type=type_))
+        return RecordValue(
+            fields=tuple(fields),
+            result_type=RecordType(row=TypeRow(fields=tuple(types))),
+        )
+
+    def _defaults_at(
+        self: _Elaborator, expected: RecordType, authored: object
+    ) -> RecordValue | None:
+        """The field defaults a record value at a record type may rely on.
+
+        A ``record`` declaration's defaults apply wherever its type is
+        expected, at any instance of its binders, since a declaration names
+        a type rather than introducing one. A generated record, such as the
+        observations of a string graph, gives its defaults the same way.
+
+        Parameters
+        ----------
+        expected : RecordType
+            The type the position calls for.
+        authored : object
+            The source node to blame.
+
+        Returns
+        -------
+        RecordValue or None
+            The defaults, instantiated at ``expected``, or None when no
+            declaration that gives defaults names the type.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If declarations naming the type give different defaults.
+        """
+        for name, declaration in self._record_declarations.items():
+            # lowering a declaration records its defaults
+            if any(field.default is not None for field in declaration.type.fields):
+                self._record_named(name)
+        found: list[tuple[RecordValue, str]] = []
+        for name in self._record_defaults:
+            declared = self.record_types.get(name)
+            if declared is None:
+                continue
+            telescope, record = declared
+            solved: dict[str, StaticArgument] = {}
+            if not match_static(
+                record, expected, frozenset(binder.name for binder in telescope), solved
+            ):
+                continue
+            if any(binder.name not in solved for binder in telescope):
+                continue
+            substitution = instantiate_telescope(
+                telescope, tuple(solved[binder.name] for binder in telescope)
+            )
+            defaults = substitute_value(self._record_defaults[name], substitution)
+            assert isinstance(defaults, RecordValue)
+            if all(defaults != other for other, _ in found):
+                found.append((defaults, name))
+        if len(found) > 1:
+            self._fail(
+                authored,
+                f"record types {', '.join(sorted(name for _, name in found))} name "
+                f"{render_static(expected)} with different field defaults; "
+                "annotate the value with every field",
+                code="qiec-row",
+            )
+        return found[0][0] if found else None
 
     def _lower_type_row(
         self: _Elaborator,
@@ -1190,6 +962,15 @@ class _RowElaboration:
             If a label repeats, or the tail is not a row binder in scope.
         """
         static_bindings = self._with_instance(static_bindings)
+        for field in fields:
+            if field.default is not None:
+                self._fail(
+                    field,
+                    f"field {field.label!r} gives a default outside a record "
+                    "declaration; a default belongs to a field of `record NAME "
+                    "{...}`",
+                    code="qiec-row",
+                )
         lowered = [
             RowField(
                 label=field.label,
@@ -1650,7 +1431,7 @@ class _RowElaboration:
         types = (
             (function_type.parameter,)
             if len(names) == 1
-            else _product_components(function_type.parameter) or ()
+            else product_components(function_type.parameter) or ()
         )
         if len(names) == 1:
             argument = Local(name=names[0], type=function_type.parameter)
@@ -2253,7 +2034,7 @@ class _RowElaboration:
                     code="qiec-function",
                 )
         else:
-            components = _product_components(parameter)
+            components = product_components(parameter)
             if components is None or len(components) != len(written):
                 self._fail(
                     authored,
@@ -2463,7 +2244,7 @@ class _RowElaboration:
             and isinstance(scheme.type, FunctionType)
         ):
             parameter = scheme.type.parameter
-            components = _product_components(parameter)
+            components = product_components(parameter)
             if len(authored.arguments) == 1:
                 expectations = (parameter,)
             elif components is not None and len(components) == len(authored.arguments):
@@ -2568,8 +2349,18 @@ class _RowElaboration:
                 declared, binders, solved
             ):
                 continue
+            # a parameter of a closed record type that mentions no binder is
+            # known before the binders are solved, so a record value written
+            # there is completed with the defaults of its type
+            ground = (
+                declared
+                if isinstance(declared, RecordType)
+                and declared.row.closed
+                and _solved_type(declared, binders, {})
+                else None
+            )
             value = self._lower_value(
-                argument, scope, context, static_bindings, (*path, position)
+                argument, scope, context, static_bindings, (*path, position), ground
             )
             actual = self._value_type(value, context, argument)
             if not match_static(declared, actual, binders, solved):
@@ -2698,7 +2489,61 @@ class _RowElaboration:
                 and entails_containment(actual.row, expected.row, context.rows)
             ):
                 return VariantEmbed(variant=lowered, result_type=expected)
+        if isinstance(expected, RecordType) and expected.row.closed:
+            return self._completed_record(lowered, expected, context, authored)
         return lowered
+
+    def _completed_record(
+        self: _Elaborator,
+        lowered: Value,
+        expected: RecordType,
+        context: CheckContext,
+        authored: object,
+    ) -> Value:
+        """Complete a record that omits fields its expected type defaults.
+
+        Parameters
+        ----------
+        lowered : Value
+            The lowered value.
+        expected : RecordType
+            The closed record type the position calls for.
+        context : CheckContext
+            Value bindings in scope.
+        authored : object
+            The source node to blame.
+
+        Returns
+        -------
+        Value
+            The value itself, unless it is a closed record whose fields are
+            some of the expected type's, at their types, and every field it
+            omits has a default; then the record completed with the
+            defaults.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If declarations naming the type give different defaults.
+        """
+        actual = infer_value(lowered, self.registry, context)
+        if (
+            not isinstance(actual, RecordType)
+            or actual == expected
+            or not actual.row.closed
+            or any(
+                expected.row.lookup(field.label) != field.type
+                for field in actual.row.fields
+            )
+        ):
+            return lowered
+        defaults = self._defaults_at(expected, authored)
+        if defaults is None:
+            return lowered
+        omitted = set(expected.row.labels) - set(actual.row.labels)
+        if not omitted <= {field.label for field in defaults.fields}:
+            return lowered
+        return RecordDefaults(record=lowered, defaults=defaults, result_type=expected)
 
     def _lower_row_value(
         self: _Elaborator,
@@ -4657,8 +4502,6 @@ def _solved_row(row: TypeRow, solved: Mapping[str, StaticArgument]) -> TypeRow |
 
 
 __all__ = [
-    "RecordStructure",
-    "VariantStructure",
     "function_domain",
     "match_static",
 ]

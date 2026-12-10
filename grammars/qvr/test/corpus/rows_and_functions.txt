@@ -402,3 +402,35 @@ where
             (identifier))
           (let_var
             (identifier)))))))
+
+==================
+Record field defaults
+==================
+
+record Limits {states : Int, tolerance : Real = 1e-13, iterations : Int = 10 * 10}
+
+---
+
+(source_file
+  (record_decl
+    (identifier)
+    (qiec_record_type
+      (qiec_row_field
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_row_field
+        (identifier)
+        (qiec_type_name
+          (identifier))
+        (let_literal
+          (float)))
+      (qiec_row_field
+        (identifier)
+        (qiec_type_name
+          (identifier))
+        (let_binop
+          (let_literal
+            (integer))
+          (let_literal
+            (integer)))))))

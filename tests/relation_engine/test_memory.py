@@ -3,7 +3,7 @@
 A fit scores every observation before one backward pass, so whatever a
 query call leaves in the autograd graph is held once per call. The
 channel here is `compose(compose(perceive, spell), prefer)`, the shape of
-the noisy-channel fit that ran out of memory on the phase 1 evaluator.
+a noisy-channel fit.
 The tests require that a `log_prob` call leaves a constant number of
 autograd nodes, that repeated calls on the same words reuse their
 compiled plans, and that a fit's peak resident memory does not grow with
@@ -161,6 +161,7 @@ def _plan_count(query_class) -> int:
 
 
 def _peak_rss(tmp_path: Path, steps: int, draws: int) -> int:
+    """The peak resident memory, in kilobytes, of a process that runs one fit."""
     (tmp_path / ".qvr").mkdir(exist_ok=True)
     path = tmp_path / f"fit{steps}_{draws}.qvr"
     path.write_text(_SOURCE.replace("STEPS", str(steps)).replace("DRAWS", str(draws)))
@@ -180,7 +181,9 @@ def _peak_rss(tmp_path: Path, steps: int, draws: int) -> int:
         check=False,
     )
     assert done.returncode == 0, done.stderr[-2000:]
-    return int(done.stdout.strip().splitlines()[-1])
+    peak = int(done.stdout.strip().splitlines()[-1])
+    # getrusage reports the peak in kilobytes on Linux and in bytes on macOS
+    return peak // 1024 if sys.platform == "darwin" else peak
 
 
 @pytest.mark.slow
