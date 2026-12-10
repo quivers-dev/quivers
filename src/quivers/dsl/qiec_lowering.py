@@ -117,6 +117,7 @@ from quivers.dsl._string_graph_members import (
     declare_string_graph_words,
 )
 from quivers.dsl._text_relation_scores import (
+    check_relation_contracts,
     declare_text_relation_queries,
     declare_text_relation_words,
 )
@@ -322,6 +323,7 @@ QIEC_STATEMENT_TYPES = (
     QiecRecordDecl,
     surface.QiecInterpretationDecl,
     surface.QiecRelationDecl,
+    surface.RelationSpec,
     surface.QiecRelationComposeDecl,
     surface.QiecRelationTransformDecl,
     surface.QiecRelationScoreDecl,
@@ -2450,6 +2452,7 @@ class _Elaborator(
         self.declare_data_layer()
         scoped_interpretations = declare_scoped_types(self)
         self._declare_records()
+        check_relation_contracts(self)
         declare_text_relation_words(self)
         declare_string_graph_words(self)
         self._declare_computation_signatures()

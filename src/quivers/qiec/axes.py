@@ -63,6 +63,7 @@ from quivers.qiec.types import (
     BOOL,
     UNIT,
     AxisExtent,
+    AbstractAxisExtent,
     AxisType,
     EqualityType,
     FunctionType,
@@ -905,7 +906,7 @@ def named_extents(root: object) -> Iterator[ShapeIndex]:
             if named_dimensions(node.dimensions):
                 yield node
             stack.extend(node.dimensions)
-        elif isinstance(node, AxisExtent):
+        elif isinstance(node, AxisExtent | AbstractAxisExtent):
             stack.append(node.axis)
         elif isinstance(node, QiecModel):
             stack.extend(getattr(node, name) for name in type(node).__field_specs__)
@@ -933,11 +934,13 @@ def check_axes(root: object, registry: Declarations) -> None:
     """
     for shape in named_extents(root):
         for dimension in shape.dimensions:
-            if isinstance(dimension, AxisExtent):
+            if isinstance(dimension, AxisExtent | AbstractAxisExtent):
                 check_axis_extent(dimension, registry)
 
 
-def check_axis_extent(extent: AxisExtent, registry: Declarations) -> None:
+def check_axis_extent(
+    extent: AxisExtent | AbstractAxisExtent, registry: Declarations
+) -> None:
     """Check that a named extent is its axis's cardinality.
 
     Parameters
@@ -952,6 +955,13 @@ def check_axis_extent(extent: AxisExtent, registry: Declarations) -> None:
     FiniteAxisError
         If the axis is not finite, or the extent is not its cardinality.
     """
+    if isinstance(extent, AbstractAxisExtent):
+        family = family_of(extent.axis, registry)
+        if family is None or family.closed or family.parameters or family.indices:
+            raise FiniteAxisError(
+                f"axis {render_axis(extent.axis)} is not an abstract alphabet"
+            )
+        return
     count = axis_cardinality(extent.axis, registry)
     if count != extent.value:
         raise FiniteAxisError(
@@ -974,7 +984,7 @@ def _axis_key(dimension: IndexTerm) -> tuple[int, str]:
         Named axes first, by their rendering; positional axes after them,
         all with one key so a stable sort keeps their written order.
     """
-    if isinstance(dimension, AxisExtent):
+    if isinstance(dimension, AxisExtent | AbstractAxisExtent):
         return (0, render_axis(dimension.axis))
     return (1, "")
 
@@ -1048,7 +1058,7 @@ def axis_name(dimension: IndexTerm) -> str:
         The name a named axis is written with, else the rendering of its
         type, or ``Fin n`` for a positional one.
     """
-    if isinstance(dimension, AxisExtent):
+    if isinstance(dimension, AxisExtent | AbstractAxisExtent):
         if dimension.label is not None:
             return dimension.label
         return render_axis(dimension.axis)
@@ -1082,7 +1092,9 @@ def tensor_axes(
         if counts[name] > 1:
             seen[name] = seen.get(name, 0) + 1
             name = f"{name}#{seen[name]}"
-        if isinstance(dimension, AxisExtent):
+        if isinstance(dimension, AbstractAxisExtent):
+            axes.append(TensorAxis(name=name, extent=None, coordinates=(), named=True))
+        elif isinstance(dimension, AxisExtent):
             axes.append(
                 TensorAxis(
                     name=name,
@@ -1122,7 +1134,10 @@ def named_dimensions(dimensions: tuple[IndexTerm, ...]) -> bool:
     bool
         True when one is an `AxisExtent`.
     """
-    return any(isinstance(dimension, AxisExtent) for dimension in dimensions)
+    return any(
+        isinstance(dimension, AxisExtent | AbstractAxisExtent)
+        for dimension in dimensions
+    )
 
 
 def positional_dimension(dimension: IndexTerm) -> IndexTerm:

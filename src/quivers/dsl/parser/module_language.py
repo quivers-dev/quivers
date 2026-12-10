@@ -9,9 +9,11 @@ item, of a signature.
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Literal, cast
 
 from quivers.dsl.ast_nodes import ExportDecl, ExprIdent, Statement
 from quivers.dsl.ast_nodes.module_language import (
+    AlphabetSpec,
     DeductionSpec,
     ImplicitDecl,
     ModuleApplication,
@@ -22,10 +24,12 @@ from quivers.dsl.ast_nodes.module_language import (
     ModuleSeal,
     QiecComputationSpec,
     QiecFamilySpec,
+    RelationSpec,
     SharingConstraint,
     SignatureDecl,
     SignatureExpr,
 )
+from quivers.dsl.ast_nodes.rows import QiecRecordType
 from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_type as _walk_object_type
@@ -35,6 +39,7 @@ from quivers.dsl.parser.qiec import (
     _walk_effect_row,
     _walk_index_telescope_field,
     _walk_kind,
+    _walk_relation_tape,
     _walk_telescope_field,
     _walk_type,
     _walk_value_parameter,
@@ -45,6 +50,8 @@ MODULE_LANGUAGE_KINDS = frozenset(
         "signature_decl",
         "module_decl",
         "implicit_decl",
+        "alphabet_spec",
+        "relation_spec",
         "family_spec",
         "computation_spec",
         "deduction_spec",
@@ -246,6 +253,29 @@ def walk_module_language_statement(
             declaration=_walk_module_decl(
                 t, _required_field(t, vid, "declaration"), walk_statement
             ),
+            line=line,
+            col=col,
+        )
+    if kind == "relation_spec":
+        weights = t.field(vid, "weights")
+        return RelationSpec(
+            name=_field_text(t, vid, "name"),
+            algebra=cast(Literal["markov", "logprob"], _field_text(t, vid, "algebra")),
+            tapes=tuple(
+                _walk_relation_tape(t, tape) for tape in t.fields(vid, "tapes")
+            ),
+            weights=QiecRecordType()
+            if weights is None
+            else cast(QiecRecordType, _walk_type(t, weights)),
+            docs=_docs(t, vid),
+            line=line,
+            col=col,
+        )
+    if kind == "alphabet_spec":
+        return AlphabetSpec(
+            name=_field_text(t, vid, "name"),
+            uniquely_decodable=t.field(vid, "decoding") is not None,
+            docs=_docs(t, vid),
             line=line,
             col=col,
         )

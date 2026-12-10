@@ -1,5 +1,46 @@
 [
   {
+    "type": "alphabet_decoding_spec",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "alphabet_spec",
+    "named": true,
+    "fields": {
+      "decoding": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "alphabet_decoding_spec",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "antiquotation",
     "named": true,
     "fields": {
@@ -21069,6 +21110,62 @@
     "fields": {}
   },
   {
+    "type": "relation_spec",
+    "named": true,
+    "fields": {
+      "algebra": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "relation_algebra",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "tapes": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "relation_tape_decl",
+            "named": true
+          }
+        ]
+      },
+      "weights": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_record_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "relation_state",
     "named": true,
     "fields": {
@@ -23060,6 +23157,10 @@
         "required": false,
         "types": [
           {
+            "type": "alphabet_spec",
+            "named": true
+          },
+          {
             "type": "bundle_decl",
             "named": true
           },
@@ -23257,6 +23358,10 @@
           },
           {
             "type": "relation_decl",
+            "named": true
+          },
+          {
+            "type": "relation_spec",
             "named": true
           },
           {
@@ -26392,6 +26497,10 @@
     "named": false
   },
   {
+    "type": "alphabet",
+    "named": false
+  },
+  {
     "type": "arc",
     "named": false
   },
@@ -26554,6 +26663,10 @@
   },
   {
     "type": "decoder",
+    "named": false
+  },
+  {
+    "type": "decoding",
     "named": false
   },
   {
@@ -27286,6 +27399,10 @@
     "named": false
   },
   {
+    "type": "unique",
+    "named": false
+  },
+  {
     "type": "unknown",
     "named": false
   },
@@ -27319,6 +27436,10 @@
   },
   {
     "type": "weight",
+    "named": false
+  },
+  {
+    "type": "weights",
     "named": false
   },
   {

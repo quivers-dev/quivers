@@ -342,7 +342,13 @@ class ShapeIndex(QiecModel):
 
 
 type IndexTerm = (
-    IndexVariable | IndexLiteral | AxisExtent | IndexConstructor | IndexSum | ShapeIndex
+    IndexVariable
+    | IndexLiteral
+    | AxisExtent
+    | AbstractAxisExtent
+    | IndexConstructor
+    | IndexSum
+    | ShapeIndex
 )
 """A static index: a variable, a literal, a constructor application, or a shape."""
 
@@ -739,6 +745,35 @@ class AxisExtent(IndexLiteral):
             raise ValueError("an axis extent is an integer cardinality")
 
 
+class AbstractAxisExtent(QiecModel):
+    """A dimension over a declared alphabet whose cardinality is hidden.
+
+    The checking program can compare the nominal axis and canonicalize forms
+    over it before linking. The linked program elaborates the same authored
+    types with a concrete extent and coordinates.
+
+    Parameters
+    ----------
+    axis
+        The opaque alphabet type ranged over.
+    label
+        The axis's source name when it differs from the alphabet's name.
+    sort
+        The kind of the extent, always Nat.
+    tag
+        The serialization discriminator.
+    """
+
+    axis: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    label: str | None = None
+    sort: NatSort = dx.field(default=NAT, opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["abstract_axis_extent"] = "abstract_axis_extent"
+
+    def _local_key(self) -> tuple[tuple[Hashable, ...], tuple[ValueModel, ...]]:
+        """Key the nominal axis independently of how it was written."""
+        return self._comparison_key(self.axis, self.tag)
+
+
 class EffectVariable(QiecModel):
     """A variable standing for an effect interface application.
 
@@ -957,7 +992,14 @@ def validate_static_argument(term: StaticArgument) -> None:
         If an application is ill-kinded, or an index constructor is
         applied at the wrong arity.
     """
-    if isinstance(term, TypeVariable | EffectVariable | IndexVariable | IndexLiteral):
+    if isinstance(
+        term,
+        TypeVariable
+        | EffectVariable
+        | IndexVariable
+        | IndexLiteral
+        | AbstractAxisExtent,
+    ):
         return
     if isinstance(term, TypeApplication):
         check_static_arguments(term.constructor.telescope, term.arguments)
@@ -988,6 +1030,7 @@ def validate_static_argument(term: StaticArgument) -> None:
         index_nodes = (
             IndexVariable,
             IndexLiteral,
+            AbstractAxisExtent,
             IndexConstructor,
             IndexSum,
             ShapeIndex,
@@ -1090,7 +1133,7 @@ def check_static_arguments(
         elif isinstance(binder, IndexBinder):
             if not isinstance(
                 argument,
-                (IndexVariable, IndexConstructor, ShapeIndex),
+                (IndexVariable, AbstractAxisExtent, IndexConstructor, ShapeIndex),
             ) and not hasattr(argument, "sort"):
                 raise TypeError(f"{binder.name!r} expects an index argument")
             actual_sort = index_sort(argument)  # type: ignore[arg-type]
@@ -1132,7 +1175,7 @@ def render_static(term: StaticArgument) -> str:
     """
     if isinstance(term, TypeVariable | EffectVariable | IndexVariable):
         return term.name
-    if isinstance(term, AxisExtent):
+    if isinstance(term, AxisExtent | AbstractAxisExtent):
         return render_axis(term.axis)
     if isinstance(term, IndexLiteral):
         return str(term.value)
@@ -1248,7 +1291,7 @@ def _render_dimension(dimension: IndexTerm) -> str:
         The axis's type for a named dimension, ``Fin n`` for a positional
         one.
     """
-    if isinstance(dimension, AxisExtent):
+    if isinstance(dimension, AxisExtent | AbstractAxisExtent):
         return render_axis(dimension.axis)
     return f"Fin {render_static(dimension)}"
 
@@ -1312,6 +1355,7 @@ __all__ = [
     "shift_index",
     "IndexLiteral",
     "AxisExtent",
+    "AbstractAxisExtent",
     "AxisType",
     "IndexTerm",
     "IndexVariable",

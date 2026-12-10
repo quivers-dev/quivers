@@ -70,6 +70,7 @@ if TYPE_CHECKING:
         SyntaxDecl,
         Statement,
         ObjectDecl,
+        TypeAbstractAlphabet,
         TypeEnumSet,
         TypeFreeMonoid,
         TypeFreeResiduated,
@@ -128,6 +129,8 @@ if TYPE_CHECKING:
     )
     from quivers.dsl.ast_nodes.module_language import (
         MODULE_LANGUAGE_STATEMENT_TYPES,
+        AlphabetSpec,
+        RelationSpec,
         DeductionSpec,
         ImplicitDecl,
         ModuleApplication,
@@ -551,6 +554,8 @@ __all__ = [
     "ShareDecl",
     "MODULE_STATEMENT_TYPES",
     "MODULE_LANGUAGE_STATEMENT_TYPES",
+    "AlphabetSpec",
+    "RelationSpec",
     "DeductionSpec",
     "ImplicitDecl",
     "ModuleApplication",
@@ -776,6 +781,7 @@ __all__ = [
     "ObjectCoproduct",
     "ObjectDecl",
     "ObjectEffectApply",
+    "TypeAbstractAlphabet",
     "TypeEnumSet",
     "ObjectExpr",
     "TypeFreeMonoid",

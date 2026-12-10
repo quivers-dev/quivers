@@ -203,6 +203,7 @@ from quivers.qiec.types import (
     IndexSum,
     IndexLiteral,
     IndexVariable,
+    AbstractAxisExtent,
     RecordType,
     ShapeIndex,
     StaticArgument,
@@ -1666,6 +1667,7 @@ def check_static(
             index_nodes = (
                 IndexVariable,
                 IndexLiteral,
+                AbstractAxisExtent,
                 IndexConstructor,
                 IndexSum,
                 ShapeIndex,
@@ -1710,6 +1712,9 @@ def check_static(
         index_sort(term)
         for dimension in term.dimensions:
             check_static(dimension, scope)
+        return
+    if isinstance(term, AbstractAxisExtent):
+        check_static(term.axis, scope)
         return
     if isinstance(term, IndexVariable):
         if scope is not None:
@@ -1805,7 +1810,14 @@ def _check_binder_argument(
     if isinstance(binder, IndexBinder):
         if not isinstance(
             argument,
-            (IndexVariable, IndexLiteral, IndexConstructor, IndexSum, ShapeIndex),
+            (
+                IndexVariable,
+                IndexLiteral,
+                AbstractAxisExtent,
+                IndexConstructor,
+                IndexSum,
+                ShapeIndex,
+            ),
         ):
             raise KernelError(f"{subject} must be an index argument")
         if not _sort_matches(binder.sort, index_sort(argument)):

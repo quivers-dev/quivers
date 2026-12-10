@@ -391,6 +391,7 @@ from quivers.qiec.terms import (
 )
 from quivers.qiec.types import (
     AxisExtent,
+    AbstractAxisExtent,
     EffectRef,
     EffectVariable,
     EqualityType,
@@ -592,6 +593,7 @@ _NODE_CLASSES = (
     IndexVariable,
     IndexLiteral,
     AxisExtent,
+    AbstractAxisExtent,
     IndexConstructor,
     IndexSum,
     ShapeIndex,

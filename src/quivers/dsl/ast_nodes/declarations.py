@@ -208,6 +208,13 @@ class TypeInitializer(dx.TaggedUnion, discriminator="kind"):
     """
 
 
+class TypeAbstractAlphabet(TypeInitializer):
+    """The abstract alphabet of a module checked against its signature."""
+
+    uniquely_decodable: bool = False
+    kind: Literal["type_abstract_alphabet"] = "type_abstract_alphabet"
+
+
 class TypeEnumSet(TypeInitializer):
     """``type Atoms : {NP, S, VP}`` enum-set initializer."""
 

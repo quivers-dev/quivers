@@ -47,6 +47,7 @@ from quivers.dsl.ast_nodes import (
     TheoryDecl,
     ViewDecl,
     ObjectDecl,
+    TypeAbstractAlphabet,
     ObjectExpr,
 )
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
@@ -1061,10 +1062,58 @@ class Compiler(
             On semantic errors, as `compile` raises them.
         """
         self._specialize_data_objects()
-        self._build_program()
+        alphabets = {
+            name
+            for statement in self._module.statements
+            if isinstance(statement, ObjectDecl)
+            and isinstance(statement.init, TypeAbstractAlphabet)
+            for name in statement.names
+        }
+        deferred = (
+            self._inferred_dependency_projection(alphabets)
+            if alphabets
+            else frozenset()
+        )
+        if deferred:
+            from quivers.dsl.program_elaboration import _object_table
 
-    def _build_program(self) -> Program:
-        """Compile every statement and assemble the Program.
+            objects = _object_table(self._module.statements)
+            module = self.qiec_module
+            entries = (
+                set() if module is None else {entry.name for entry in module.entries}
+            )
+            for index in sorted(deferred):
+                statement = self._module.statements[index]
+                if isinstance(statement, ObjectDecl) and all(
+                    name in objects for name in statement.names
+                ):
+                    continue
+                if isinstance(statement, ProgramDecl) and statement.name in entries:
+                    continue
+                if (
+                    isinstance(statement, ExportDecl)
+                    and isinstance(statement.expr, ExprIdent)
+                    and statement.expr.name in entries
+                ):
+                    continue
+                detail = f": {module.gap}" if module is not None and module.gap else ""
+                raise CompileError(
+                    "declarations over an abstract alphabet require checked "
+                    f"elaboration{detail}",
+                    statement.line,
+                    statement.col,
+                )
+
+        self._build_program(defer=deferred)
+
+    def _build_program(self, *, defer: frozenset[int] = frozenset()) -> Program:
+        """Compile every concrete statement and assemble the Program.
+
+        Parameters
+        ----------
+        defer : frozenset[int]
+            Statements whose abstract alphabets make them meaningful only
+            in the checked module.
 
         Returns
         -------
@@ -1079,11 +1128,10 @@ class Compiler(
         # data bound to one entry size exactly the open objects it reaches;
         # an open object it does not reach, and every declaration that
         # depends on one, is not part of this binding's runtime
-        deferred = (
-            self._inferred_dependency_projection()
-            if getattr(self, "_data_entry", None) is not None
-            else frozenset()
-        )
+        deferred = defer
+        if getattr(self, "_data_entry", None) is not None:
+            deferred |= self._inferred_dependency_projection()
+
         self._deferred_statements = tuple(
             statement
             for index, statement in enumerate(self._module.statements)
@@ -1421,12 +1469,19 @@ class Compiler(
         """
         return self._deferred_statements
 
-    def _inferred_dependency_projection(self) -> frozenset[int]:
+    def _inferred_dependency_projection(
+        self, symbolic_objects: set[str] | None = None
+    ) -> frozenset[int]:
         """Defer unresolved objects and their transitive runtime dependents.
 
         The original source and checked QIEC module stay intact. Existing
         morphism-expression dependency analysis supplies value edges; checked
         entry telescopes supply program extent dependencies.
+
+        Parameters
+        ----------
+        symbolic_objects : set[str] or None
+            Abstract alphabets in a signature's checking program.
 
         Returns
         -------
@@ -1439,7 +1494,10 @@ class Compiler(
         from quivers.dsl.step_resolution import _expr_ident_names
         from quivers.dsl.program_templates import static_program_parameters
 
-        inferred = _inferred_objects(self._module)
+        inferred = set(_inferred_objects(self._module))
+        if symbolic_objects is not None:
+            inferred.update(symbolic_objects)
+
         if not inferred:
             return frozenset()
         graph = _references(self._module)

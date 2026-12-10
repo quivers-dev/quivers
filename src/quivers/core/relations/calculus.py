@@ -15,7 +15,6 @@ from torch import nn
 from quivers.core.algebras import Semiring
 from quivers.core.laws import SEMIRING_LAWS, TIMES_COMMUTATIVE
 from quivers.core.morphisms import Morphism
-from quivers.core.objects import StringSet
 from quivers.core.relations import RationalRelation
 from quivers.core.relations._packed import _take
 from quivers.core.relations.queries import (
@@ -251,7 +250,7 @@ def _compile_composition(
 
 class _TapeLayout(Protocol):
     @property
-    def tapes(self) -> tuple[StringSet, ...]: ...
+    def tapes(self) -> tuple[object, ...]: ...
 
     @property
     def input_tapes(self) -> int: ...

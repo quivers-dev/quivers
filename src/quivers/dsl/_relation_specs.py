@@ -589,7 +589,7 @@ class TextRelation:
     @property
     def flat(self) -> bool:
         """Whether every slot is a scalar field of its own name."""
-        return all(
+        return set(self.fields) == set(self.slots) and all(
             slot.field == name and not slot.position
             for name, slot in self.slots.items()
         )
