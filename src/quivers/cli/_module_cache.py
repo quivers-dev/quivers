@@ -31,7 +31,7 @@ from pathlib import Path
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.ast_nodes.qiec import QiecRelationDecl
 from quivers.dsl.modules import FlatProgram
 from quivers.dsl.modules.sites import SiteTies
@@ -45,7 +45,7 @@ NAMESPACE = "checked-module"
 """The store namespace of checked modules."""
 
 
-class CheckedTarget(dx.Model):
+class CheckedTarget(ValueModel):
     """A checked module with what a run reads beside it.
 
     Parameters
@@ -63,7 +63,7 @@ class CheckedTarget(dx.Model):
     ties: SiteTies = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
 
 
-class _CheckedEntry(dx.Model):
+class _CheckedEntry(ValueModel):
     """A stored checked module with the digests of the files its check read.
 
     Parameters

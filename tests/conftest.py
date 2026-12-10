@@ -10,9 +10,38 @@ The marker is declared in ``pyproject.toml`` under
 ``[tool.pytest.ini_options]``; the default ``addopts`` deselects
 slow tests.  ``--runslow`` overrides the deselection by clearing the
 marker filter for the current invocation.
+
+Every test runs with its own user configuration directory, so a command
+that makes the user's cache signing key or REPL history writes under the
+session's temporary directory, never the user's own.
 """
 
 from __future__ import annotations
+
+from collections.abc import Iterator
+
+import pytest
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _user_configuration(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[None]:
+    """Point the user configuration directory at a session directory.
+
+    Parameters
+    ----------
+    tmp_path_factory : pytest.TempPathFactory
+        The session's temporary directories.
+
+    Yields
+    ------
+    None
+        While the session runs.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("config")))
+        yield
 
 
 def pytest_addoption(parser):

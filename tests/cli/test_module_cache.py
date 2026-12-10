@@ -5,18 +5,23 @@ checking the graph again. The entry is keyed by the root file's path and
 bytes, the ``--root`` directories, and the engine identity, and it lists
 every other file the check read with its digest: an edit to the root, to
 an imported module, or to a relation's table, and another engine, each
-check again; a corrupt entry is discarded.
+check again; a corrupt entry is discarded. Entries are signed with a key
+in the user's configuration directory: an unsigned entry, or one signed
+with another user's key, is never unpickled and is rebuilt.
 """
 
 from __future__ import annotations
 
+import pickle
+import stat
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 import quivers.cli.run as run_command
 from quivers.cli import main
-from quivers.cli._module_cache import NAMESPACE
+from quivers.cli._module_cache import MODEL_NAMESPACE, NAMESPACE
 from quivers.incremental import ArtifactStore
 
 ROOT = """import std.strings as S
@@ -132,6 +137,72 @@ def test_a_corrupt_entry_is_discarded(tmp_path, capsys, checks):
     assert checks == ["check", "check"]
 
 
+class _Planted:
+    """A pickle that touches a file when it is unpickled."""
+
+    def __init__(self, marker: Path) -> None:
+        self.marker = marker
+
+    def __reduce__(self) -> tuple[Callable[..., None], tuple[Path]]:
+        return Path.touch, (self.marker,)
+
+
+def _signed(store: ArtifactStore, namespace: str) -> list[bool]:
+    signed = []
+    for entry in store.entries(namespace):
+        payload = store.get(namespace, entry.key)
+        assert payload is not None
+        signed.append(payload.startswith(b"qvr-signed-1\n"))
+    return signed
+
+
+def test_an_unsigned_entry_is_never_unpickled_and_is_rebuilt(tmp_path, capsys, checks):
+    module = _project(tmp_path)
+    _score(module, capsys)
+    store = ArtifactStore(tmp_path / ".qvr" / "cache")
+    (entry,) = store.entries(NAMESPACE)
+    marker = tmp_path / "unpickled"
+    store.put(NAMESPACE, entry.key, pickle.dumps(_Planted(marker)), label="planted")
+    assert "score = 0.75" in _score(module, capsys)
+    assert checks == ["check", "check"]
+    assert not marker.exists()
+    assert _signed(store, NAMESPACE) == [True]
+    assert "score = 0.75" in _score(module, capsys)
+    assert checks == ["check", "check"]
+
+
+def test_an_entry_signed_with_another_key_is_rebuilt(
+    tmp_path, capsys, checks, monkeypatch
+):
+    module = _project(tmp_path)
+    mine = tmp_path / "mine"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(mine))
+    _score(module, capsys)
+    key = mine / "quivers" / "cache-key"
+    assert len(key.read_bytes()) == 32
+    assert stat.S_IMODE(key.stat().st_mode) == 0o600
+    # another user's cache, as in a project copied from elsewhere
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "theirs"))
+    assert "score = 0.75" in _score(module, capsys)
+    assert checks == ["check", "check"]
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(mine))
+    assert "score = 0.75" in _score(module, capsys)
+    assert checks == ["check", "check", "check"]
+    assert "score = 0.75" in _score(module, capsys)
+    assert checks == ["check", "check", "check"]
+
+
+def test_a_malformed_signing_key_is_reported(tmp_path, capsys, monkeypatch):
+    module = _project(tmp_path)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    key = tmp_path / "config" / "quivers" / "cache-key"
+    key.parent.mkdir(parents=True)
+    key.write_bytes(b"short")
+    capsys.readouterr()
+    assert main(["run", str(module), "score", '"pa"']) != 0
+    assert "holds 5 bytes, not 32" in capsys.readouterr().err
+
+
 FIT = """import std.strings as S
 
 object Phones : {p, a, t}
@@ -216,6 +287,9 @@ def test_a_fit_reads_its_checked_modules_from_the_cache(tmp_path, capsys, monkey
         outputs.append(capsys.readouterr().out)
     # the second fit checks neither the planned module nor the fit's
     assert (lowered, compiled) == (["model"], ["plan"])
+    store = ArtifactStore(tmp_path / ".qvr" / "cache")
+    assert _signed(store, NAMESPACE) == [True]
+    assert _signed(store, MODEL_NAMESPACE) == [True]
     assert _summary(outputs[0]) == _summary(outputs[1])
     # a changed table checks both again
     (tmp_path / "vocab.tsv").write_text("piece\tp\np a\t0.5\n")
