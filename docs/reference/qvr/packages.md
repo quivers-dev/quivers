@@ -82,6 +82,9 @@ and the lexicon tree that validated them. Reading a Layers collection needs `qui
 `Workspace.data(name)` returns the bytes the lockfile pins, checked against the pin: a file's
 content, or the collection's portable snapshot, which `LayersSnapshot.from_bytes` opens and an
 experiment's `.layers.json` reader decodes.
+[`Workspace.data_pin(name)`][quivers.packages.workspace.Workspace.data_pin] returns the manifest's
+entry and its pin without reading the data. An experiment binds an entry by name with
+`data x <- dependency "NAME"` (see [package data](experiments.md#package-data)).
 
 A published version carries its data pins in its [index entry](#package-indexes). They travel with
 the version but never constrain a dependent: two packages may pin different contents of the same

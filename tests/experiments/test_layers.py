@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from quivers.experiments import plan_experiment, run_experiment
 from quivers.experiments.data import file_digest
 from quivers.layers import (
     LayersSnapshot,
@@ -16,6 +17,7 @@ from quivers.layers import (
     UnresolvedLayersReference,
 )
 from quivers.layers.snapshot import record_model
+from quivers.packages.workspace import Workspace
 from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.effects import ComputationType, EMPTY_ROW
@@ -31,6 +33,15 @@ pytest.importorskip("lairs")
 from lairs.records import alignment, expression, judgment, segmentation
 from lairs.store.repository import Repository
 from lairs.tui.registry import RECORD_MODELS
+
+from tests.experiments._support import at, store_of
+from tests.experiments.test_data_sources import SOURCE as LAYERS_SOURCE
+from tests.packages._support import (
+    DATA_CORPUS as LAYERS_CORPUS,
+    LIBRARY,
+    package_manifest,
+    write_package,
+)
 
 
 _SOURCE = Path(__file__).parent / "fixtures" / "reading-times.layers-records.json"
@@ -406,3 +417,51 @@ def test_record_models_agree_with_the_lairs_registry() -> None:
         "pub.layers.segmentation",
     ):
         assert record_model(collection) is None
+
+
+def test_a_layers_dependency_binds_the_snapshot_a_file_binding_gives(
+    tmp_path: Path,
+) -> None:
+    repository = Repository.init(tmp_path / "data" / "corpus")
+    repository.save_many_raw(json.loads(_SOURCE.read_text()).items())
+    revision = repository.commit("Record reading-time fixture")
+    write_package(
+        tmp_path,
+        package_manifest(
+            "study",
+            "0.1.0",
+            extra=(
+                f'[data]\ncorpus = {{ layers = "{LAYERS_CORPUS}", '
+                f'path = "data/corpus", revision = "{revision}" }}\n'
+            ),
+        ),
+        {"study.lib": LIBRARY.format(value=0.0)},
+    )
+    (tmp_path / ".qvr").mkdir()
+    Workspace(tmp_path).lock()
+    module = tmp_path / "study.qvr"
+    module.write_text(
+        LAYERS_SOURCE.replace('"study.layers.json"', 'dependency "corpus"')
+    )
+    plan = plan_experiment(module, "reading_times")
+    (item,) = plan.data
+    assert item.reader == ".layers.json"
+    assert item.reader_identity is not None
+    assert item.reader_identity.startswith("layers-snapshot/v2/")
+    runs = run_experiment(plan, store=store_of(tmp_path))
+
+    (tmp_path / "corpus.layers.json").write_bytes(Workspace(tmp_path).data("corpus"))
+    module.write_text(
+        LAYERS_SOURCE.replace('"study.layers.json"', '"corpus.layers.json"')
+    )
+    by_file = plan_experiment(module, "reading_times")
+    assert by_file.hash == plan.hash
+    assert by_file.data[0].reader_identity == item.reader_identity
+    reruns = run_experiment(by_file, store=store_of(tmp_path))
+    assert [run.hit for run in reruns] == [True, True]
+    assert [at(run.record, "outputs") for run in reruns] == [
+        at(run.record, "outputs") for run in runs
+    ]
+    portable = at(runs[0].record, "inputs", "portable_files")
+    assert isinstance(portable, dict)
+    assert any(name.startswith("data/corpus/") for name in portable)

@@ -26,7 +26,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from quivers.layers import LayersSnapshot, LayersSnapshotError
+from quivers.layers import SNAPSHOT_SUFFIX, LayersSnapshot, LayersSnapshotError
 from quivers.layers.snapshot import pinned_corpus
 from quivers.packages.lockfile import LockedData
 from quivers.packages.manifest import DataSpec, FileData, LayersData
@@ -157,6 +157,31 @@ def _layers_pin(name: str, source: LayersData, snapshot: LayersSnapshot) -> Lock
         schema=snapshot.schema,
         records=len(snapshot.records),
     )
+
+
+def content_name(spec: DataSpec) -> str:
+    """The file name a data dependency's content reads as.
+
+    A reader of the content (an experiment's data reader, for instance) is
+    chosen by this name's suffix, as it is for a file beside a module.
+
+    Parameters
+    ----------
+    spec : DataSpec
+        The manifest's entry.
+
+    Returns
+    -------
+    str
+        A file's own name, or ``<name>.layers.json`` for a Layers
+        collection, whose content is its portable snapshot.
+    """
+    source = spec.source
+    if isinstance(source, FileData):
+        return Path(source.path).name
+
+    assert isinstance(source, LayersData)
+    return f"{spec.name}{SNAPSHOT_SUFFIX}"
 
 
 def stale_data(
@@ -309,6 +334,7 @@ __all__ = [
     "DataError",
     "DataErrorCode",
     "check_data",
+    "content_name",
     "pin_data",
     "read_data",
     "stale_data",

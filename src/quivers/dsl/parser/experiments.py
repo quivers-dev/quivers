@@ -15,6 +15,9 @@ import re
 from quivers.dsl.ast_nodes.experiments import (
     ContentPin,
     ExperimentData,
+    ExperimentDataDependency,
+    ExperimentDataFile,
+    ExperimentDataSource,
     ExperimentDecl,
     ExperimentHandler,
     ExperimentInfer,
@@ -82,6 +85,36 @@ def string_content(text: str) -> str:
         it escapes.
     """
     return _ESCAPE.sub(lambda match: match.group(1), text[1:-1])
+
+
+def _data_source(t: _Tree, vid: str) -> ExperimentDataSource:
+    """Read where a data clause takes its value from.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse.
+    vid : str
+        The ``experiment_data`` vertex.
+
+    Returns
+    -------
+    ExperimentDataSource
+        A package data dependency when the clause names one, else the file
+        with its pin.
+
+    Raises
+    ------
+    ParseError
+        If the clause has neither a path nor a dependency.
+    """
+    dependency = t.field(vid, "dependency")
+    if dependency is not None:
+        return ExperimentDataDependency(name=string_content(_raw(t, dependency)))
+    return ExperimentDataFile(
+        path=string_content(_raw(t, _required_field(t, vid, "path"))),
+        pin=_pin(t, vid),
+    )
 
 
 def _pin(t: _Tree, vid: str) -> ContentPin | None:
@@ -242,8 +275,7 @@ def walk_experiment_decl(t: _Tree, vid: str) -> ExperimentDecl:
             data.append(
                 ExperimentData(
                     name=_raw(t, _required_field(t, clause, "name")),
-                    path=string_content(_raw(t, _required_field(t, clause, "path"))),
-                    pin=_pin(t, clause),
+                    source=_data_source(t, clause),
                     line=clause_line,
                     col=clause_col,
                 )

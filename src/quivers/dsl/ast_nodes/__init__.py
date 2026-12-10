@@ -320,6 +320,9 @@ from quivers.dsl.ast_nodes.structural import (
 from quivers.dsl.ast_nodes.experiments import (
     ContentPin,
     ExperimentData,
+    ExperimentDataDependency,
+    ExperimentDataFile,
+    ExperimentDataSource,
     ExperimentDecl,
     ExperimentBinding,
     ExperimentHandler,
@@ -770,6 +773,9 @@ __all__ += ["LetExprHole", "QiecTypeHole"]
 __all__ += [
     "ContentPin",
     "ExperimentData",
+    "ExperimentDataDependency",
+    "ExperimentDataFile",
+    "ExperimentDataSource",
     "ExperimentDecl",
     "ExperimentBinding",
     "ExperimentHandler",

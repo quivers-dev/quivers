@@ -5414,6 +5414,16 @@
     "type": "experiment_data",
     "named": true,
     "fields": {
+      "dependency": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
       "name": {
         "multiple": false,
         "required": true,
@@ -5426,7 +5436,7 @@
       },
       "path": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "string",
@@ -24724,6 +24734,10 @@
   },
   {
     "type": "define",
+    "named": false
+  },
+  {
+    "type": "dependency",
     "named": false
   },
   {

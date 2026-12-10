@@ -69,6 +69,7 @@ from quivers.packages.lockfile import (
 )
 from quivers.packages.manifest import (
     LOCKFILE_NAME,
+    DataSpec,
     ManifestError,
     find_package_root,
 )
@@ -969,6 +970,49 @@ class Workspace:
         _check_package_data(resolution.root, locked.data)
         return locked, self.build_package(resolution.root, resolution)
 
+    def data_pin(self, name: str) -> tuple[DataSpec, LockedData]:
+        """Look up one of the root package's data dependencies and its pin.
+
+        Reads no data: the pin is what ``qvr.lock`` records for the entry
+        as ``qvr.toml`` declares it.
+
+        Parameters
+        ----------
+        name : str
+            The name the root manifest's ``[data]`` table gives it.
+
+        Returns
+        -------
+        tuple[DataSpec, LockedData]
+            The manifest's entry and the lockfile's pin for it.
+
+        Raises
+        ------
+        PackageError
+            If the manifest declares no such data
+            (``package-data-unreadable``), or the package has no lockfile
+            or the lockfile does not pin the entry as the manifest declares
+            it (``package-lock-stale``).
+        """
+        root = self.sources.root_package()
+        spec = root.manifest.datum(name)
+        if spec is None:
+            declared = ", ".join(item.name for item in root.manifest.data) or "none"
+            raise PackageError(
+                "package-data-unreadable",
+                f"package {root.name} declares no data {name!r} in its [data] "
+                f"table (it declares {declared})",
+            )
+        locked = read_lockfile(self.root)
+        pin = locked.datum(name) if locked is not None else None
+        if pin is None or stale_data((spec,), (pin,), root.name):
+            raise PackageError(
+                "package-lock-stale",
+                f"qvr.lock does not pin data {name} as qvr.toml declares it; run "
+                "`qvr lock` first",
+            )
+        return spec, pin
+
     def data(self, name: str) -> bytes:
         """Read one of the root package's data dependencies.
 
@@ -987,27 +1031,12 @@ class Workspace:
         Raises
         ------
         PackageError
-            If the manifest declares no such data
-            (``package-data-unreadable``), the package has no lockfile or
-            the lockfile does not pin it (``package-lock-stale``), or its
-            content cannot be read or differs from its pin
-            (``package-data-unreadable``, ``package-data-mismatch``).
+            As `data_pin`, or if the content cannot be read or differs
+            from its pin (``package-data-unreadable``,
+            ``package-data-mismatch``).
         """
+        spec, pin = self.data_pin(name)
         root = self.sources.root_package()
-        spec = root.manifest.datum(name)
-        if spec is None:
-            raise PackageError(
-                "package-data-unreadable",
-                f"package {root.name} declares no data {name!r} in its [data] table",
-            )
-        locked = read_lockfile(self.root)
-        pin = locked.datum(name) if locked is not None else None
-        if pin is None or stale_data((spec,), (pin,), root.name):
-            raise PackageError(
-                "package-lock-stale",
-                f"qvr.lock does not pin data {name} as qvr.toml declares it; run "
-                "`qvr lock` first",
-            )
         try:
             return read_data(pin, spec, Path(root.directory), root.name)
         except DataError as error:
