@@ -21,7 +21,8 @@ from pathlib import Path
 from quivers.dsl.meta import persisting_meta_library
 from quivers.incremental.engine import engine_identity
 from quivers.incremental.store import ArtifactStore, StoreError
-from quivers.cli._module_cache import StoredLowerings
+from quivers.cli._module_cache import StoredExperimentModules, StoredLowerings
+from quivers.experiments.plan import using_experiment_modules
 from quivers.modeling.model import using_program_lowerings
 
 
@@ -81,6 +82,7 @@ def project_cache(args: argparse.Namespace) -> Iterator[ArtifactStore | None]:
         with (
             persisting_meta_library(store, engine=engine),
             using_program_lowerings(StoredLowerings(store, engine)),
+            using_experiment_modules(StoredExperimentModules(store, engine)),
         ):
             yield store
     finally:

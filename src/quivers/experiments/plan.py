@@ -27,9 +27,11 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal, Protocol, cast
 
 import didactic.api as dx
 
@@ -63,7 +65,6 @@ from quivers.dsl.modules import (
     load_file_graph,
     module_display,
 )
-from quivers.dsl.modules.sites import site_ties
 from quivers.dsl.parser import parse
 from quivers.experiments._lockfile import (
     RelationTable,
@@ -102,6 +103,8 @@ from quivers.qiec.names import member_name
 from quivers.qiec.numbers import number_kind
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.types import RecordType, TypeApplication, TypeExpr, render_static
+from quivers.dsl._relation_tables import table_path
+from quivers.dsl._relation_expansion import RelationExpansionError
 
 EXPERIMENT_FORMAT = "qvr-experiment/v2"
 """The format of an experiment's hash inputs; part of every hash."""
@@ -949,8 +952,6 @@ def relation_tables(file: str, flat: FlatProgram) -> tuple[RelationTable, ...]:
         With code ``experiment-data-read`` if a relative table path cannot
         be anchored because the module was not read from a file.
     """
-    from quivers.dsl._relation_tables import table_path
-    from quivers.dsl._relation_expansion import RelationExpansionError
 
     tables: list[RelationTable] = []
     for statement in flat.module.statements:
@@ -988,65 +989,110 @@ def relation_tables(file: str, flat: FlatProgram) -> tuple[RelationTable, ...]:
     return tuple(tables)
 
 
-def _checked_module(
-    flat: FlatProgram,
-    path: Path,
-    roots: tuple[str | Path, ...] | None,
-    name: str | None,
-    module_name: str,
-    file: str,
-) -> QiecModule | None:
-    """The checked module an experiment plans with, kept in the project cache.
+class ExperimentModules(Protocol):
+    """Where the checked module an experiment plans with comes from."""
+
+    def checked(
+        self,
+        flat: FlatProgram,
+        path: Path,
+        roots: tuple[str | Path, ...] | None,
+        name: str | None,
+        module_name: str,
+        file: str,
+    ) -> QiecModule | None:
+        """The checked module of an experiment's program.
+
+        Parameters
+        ----------
+        flat : FlatProgram
+            The interpreted program, with the experiment's wrapper.
+        path : Path
+            The experiment's file.
+        roots : tuple[str | Path, ...] or None
+            The module search roots.
+        name : str or None
+            The experiment selected.
+        module_name : str
+            The module's name.
+        file : str
+            The file, for diagnostics.
+
+        Returns
+        -------
+        QiecModule or None
+            The checked module, or ``None`` when the program lowers to none.
+        """
+        ...
+
+
+class DirectExperimentModules:
+    """Checked modules made on each request and kept nowhere."""
+
+    def checked(
+        self,
+        flat: FlatProgram,
+        path: Path,
+        roots: tuple[str | Path, ...] | None,
+        name: str | None,
+        module_name: str,
+        file: str,
+    ) -> QiecModule | None:
+        """Check the experiment's program.
+
+        Parameters
+        ----------
+        flat : FlatProgram
+            The interpreted program, with the experiment's wrapper.
+        path : Path
+            The experiment's file, which only a keeping provider reads.
+        roots : tuple[str | Path, ...] or None
+            The module search roots, which only a keeping provider reads.
+        name : str or None
+            The experiment selected, which only a keeping provider reads.
+        module_name : str
+            The module's name.
+        file : str
+            The file, for diagnostics.
+
+        Returns
+        -------
+        QiecModule or None
+            The checked module, or ``None`` when the program lowers to none.
+        """
+        return Compiler(
+            flat.module, module_name=module_name, file_path=file
+        ).qiec_module
+
+
+_EXPERIMENT_MODULES: ContextVar[ExperimentModules] = ContextVar(
+    "experiment_modules", default=DirectExperimentModules()
+)
+
+
+@contextmanager
+def using_experiment_modules(modules: ExperimentModules) -> Iterator[None]:
+    """Read experiments' checked modules from ``modules`` within the block.
+
+    A command that runs inside a project installs modules kept in the
+    project's store, so a later plan of the same experiment reads its
+    checked module instead of checking the program again.
 
     Parameters
     ----------
-    flat : FlatProgram
-        The interpreted program, with the experiment's wrapper.
-    path : Path
-        The experiment's file.
-    roots : tuple[str | Path, ...] or None
-        The module search roots.
-    name : str or None
-        The experiment selected.
-    module_name : str
-        The module's name.
-    file : str
-        The file, for diagnostics.
+    modules : ExperimentModules
+        The provider to use.
 
-    Returns
-    -------
-    QiecModule or None
-        The checked module.
+    Yields
+    ------
+    None
+        Control, with ``modules`` installed.
     """
-    from quivers.cli._module_cache import (
-        CheckedTarget,
-        checked_files,
-        module_key,
-        read_checked,
-        write_checked,
-    )
-    from quivers.cli._project_cache import current_store
-
-    current = current_store()
-    key = (
-        module_key(path, roots, current[1], f"experiment {name or ''}")
-        if current is not None
-        else None
-    )
-    if current is not None and key is not None:
-        kept = read_checked(current[0], key)
-        if kept is not None:
-            return kept.module
-    module = Compiler(flat.module, module_name=module_name, file_path=file).qiec_module
-    if current is not None and key is not None and module is not None:
-        write_checked(
-            current[0],
-            key,
-            CheckedTarget(module=module, root=module_name, ties=site_ties(flat.module)),
-            checked_files(flat, path),
-            path,
-        )
-    return module
+    token = _EXPERIMENT_MODULES.set(modules)
+    try:
+        yield
+    finally:
+        _EXPERIMENT_MODULES.reset(token)
 
 
 def _summarizable(type_: TypeExpr) -> bool:
@@ -1531,7 +1577,9 @@ def _plan(
             checked.module if gap is None else checked.module.with_(gap=gap.message)
         )
     else:
-        module = _checked_module(flat, Path(path), roots, name, module_name, file)
+        module = _EXPERIMENT_MODULES.get().checked(
+            flat, Path(path), roots, name, module_name, file
+        )
     if module is None:
         raise ExperimentError(
             "experiment-entry",
@@ -1824,6 +1872,8 @@ def _plan(
 
 __all__ = [
     "EXPERIMENT_FORMAT",
+    "DirectExperimentModules",
+    "ExperimentModules",
     "ExperimentPlan",
     "ExperimentPoint",
     "PlannedData",
@@ -1840,4 +1890,5 @@ __all__ = [
     "selected_site",
     "point_hash",
     "swhid",
+    "using_experiment_modules",
 ]
