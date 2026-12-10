@@ -29,6 +29,7 @@ from quivers.packages.atindex import (
 )
 from quivers.packages.atrepo import RecordRepository
 from quivers.packages.bump import InterfaceDiff, diff_interfaces
+from quivers.packages.data import DataError, pin_data
 from quivers.packages.git import GitCache, GitError, run_git, same_repository
 from quivers.packages.index import (
     IndexEntry,
@@ -329,7 +330,16 @@ def _publishable_entry(
     Returns
     -------
     IndexEntry
-        The entry to publish.
+        The entry to publish, with the pins of its data.
+
+    Raises
+    ------
+    ReleaseError
+        If the package depends on another index or another kind of
+        source, the index already lists the version, or its data cannot be
+        read.
+    BumpError
+        If the version understates its change from the newest earlier one.
     """
     commit = cache.resolve(url, revision)
     directory = cache.checkout(url, commit)
@@ -365,6 +375,13 @@ def _publishable_entry(
         old_directory = cache.checkout(previous.url, previous.commit)
         old = package_version_interface(old_directory, cache).interface
         diff_interfaces(old, built.interface).check(manifest.version)
+    try:
+        data = [pin_data(spec, directory) for spec in manifest.data]
+    except DataError as error:
+        raise ReleaseError(
+            f"{manifest.name} {manifest.version.render()} at {commit[:12]}: "
+            f"{error.message}"
+        ) from error
     return IndexEntry(
         name=manifest.name,
         version=manifest.version,
@@ -376,6 +393,7 @@ def _publishable_entry(
             if isinstance(dependency.source, IndexSource)
         ),
         modules=tuple(module.pin() for module in built.modules),
+        data=tuple(sorted(data, key=lambda item: item.name)),
     )
 
 
@@ -389,10 +407,11 @@ def publish(
 
     The version is read from a commit of its repository, so what is
     published is exactly what dependents will fetch. Its modules are
-    checked and pinned; its interface is compared with the newest version
-    the index lists, and a version that understates the change, or that
-    the index already lists, is refused. The entry is written into the
-    index checkout and committed there; pushing it is left to the caller.
+    checked and pinned, and so is the data its ``[data]`` table declares;
+    its interface is compared with the newest version the index lists, and
+    a version that understates the change, or that the index already
+    lists, is refused. The entry is written into the index checkout and
+    committed there; pushing it is left to the caller.
 
     Parameters
     ----------
@@ -413,8 +432,8 @@ def publish(
     Raises
     ------
     ReleaseError
-        If the package depends on anything but packages of this index, or
-        the version is already published.
+        If the package depends on anything but packages of this index, the
+        version is already published, or its data cannot be read.
     BumpError
         If the version understates its change.
     GitError
@@ -501,8 +520,8 @@ def publish_record(
     Raises
     ------
     ReleaseError
-        If the package depends on anything but packages of this index, or
-        the version is already published.
+        If the package depends on anything but packages of this index, the
+        version is already published, or its data cannot be read.
     BumpError
         If the version understates its change.
     PackageIndexError

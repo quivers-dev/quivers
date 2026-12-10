@@ -4,6 +4,12 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.82.0] - 2026-12-09
+
+### Added
+
+- **Published data pins.** A git index entry and an atproto version record carry the pins of the version's `[data]` table, which `qvr publish` computes at the published commit. `qvr lock` refuses a dependency whose data does not pin to what its index publishes, and a locked build refuses an index that publishes other pins than the lockfile records.
+
 ## [0.81.0] - 2026-12-09
 
 ### Added

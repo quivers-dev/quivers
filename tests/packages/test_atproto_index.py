@@ -42,7 +42,11 @@ from quivers.packages.atrepo import (  # noqa: E402
 )
 from quivers.packages.bump import BumpError  # noqa: E402
 from quivers.packages.index import IndexEntry, PackageIndexError  # noqa: E402
-from quivers.packages.lockfile import LockedModule, read_lockfile  # noqa: E402
+from quivers.packages.lockfile import (  # noqa: E402
+    LockedData,
+    LockedModule,
+    read_lockfile,
+)
 from quivers.packages.release import ReleaseError, publish_record  # noqa: E402
 from quivers.packages.versions import Version  # noqa: E402
 from quivers.packages.workspace import PackageError, Workspace  # noqa: E402
@@ -168,14 +172,29 @@ def _release(
     modules: tuple[str, ...] = (),
     dependencies: str = "",
     indexes: str = "",
+    data: dict[str, str] | None = None,
 ) -> str:
     working = tmp_path / f"{name}-src"
     bare = tmp_path / f"{name}.git"
+    table = "".join(
+        f'{label} = {{ path = "data/{label}.csv" }}\n' for label in data or {}
+    )
     write_package(
         working,
-        package_manifest(name, version, dependencies, indexes, modules=modules),
+        package_manifest(
+            name,
+            version,
+            dependencies,
+            indexes,
+            modules=modules,
+            extra=f"[data]\n{table}" if table else "",
+        ),
         sources,
     )
+    for label, content in (data or {}).items():
+        path = working / "data" / f"{label}.csv"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
     commit_all(working, f"{name} {version}", tag=f"v{version}")
     if bare.exists():
         push(working, bare)
@@ -184,13 +203,19 @@ def _release(
     return bare_clone(working, bare)
 
 
-def _publish_worlds(tmp_path: Path, version: str = "1.0.0", source: str = WORLDS):
+def _publish_worlds(
+    tmp_path: Path,
+    version: str = "1.0.0",
+    source: str = WORLDS,
+    data: dict[str, str] | None = None,
+):
     url = _release(
         tmp_path,
         "worlds",
         version,
         {"worlds.boolean": source},
         modules=("worlds.boolean",),
+        data=data,
     )
     return publish_record(
         INDEX,
@@ -215,6 +240,21 @@ def _app(tmp_path: Path, index: str = INDEX) -> Path:
     )
 
 
+_DATA = (
+    LockedData(name="norms", source="file", location="data/norms.csv", blake3="7c2e"),
+    LockedData(
+        name="reading",
+        source="layers",
+        location="data/reading",
+        blake3="b3a1",
+        uri="at://did:web:example.org/pub.layers.corpus.corpus/reading",
+        revision="c0ffee" * 10,
+        schema="5c4e",
+        records=10,
+    ),
+)
+
+
 def test_a_record_round_trips_an_index_entry() -> None:
     entry = IndexEntry(
         name="worlds",
@@ -222,10 +262,21 @@ def test_a_record_round_trips_an_index_entry() -> None:
         url="https://example.org/worlds.git",
         commit="3f0c" * 10,
         modules=(LockedModule(path="worlds.boolean", core="9a1f", interface="51c0"),),
+        data=_DATA,
     )
     value = entry_record(entry)
     assert value["$type"] == COLLECTION
     assert parse_record(value, where="test") == entry
+    pins = value["data"]
+    assert isinstance(pins, list)
+    file_pin, layers_pin = pins
+    assert isinstance(file_pin, dict) and isinstance(layers_pin, dict)
+    assert set(file_pin) == {"name", "source", "location", "blake3"}
+    assert layers_pin["records"] == 10
+    with pytest.raises(PackageIndexError, match="data norms: source 'disk'"):
+        parse_record({**value, "data": [{**file_pin, "source": "disk"}]}, where="t")
+    with pytest.raises(PackageIndexError, match="data reading: records must be"):
+        parse_record({**value, "data": [{**layers_pin, "records": -1}]}, where="t")
     assert record_key("worlds", entry.version) == "worlds:1.2.0"
     assert is_valid_rkey(record_key("my_pkg2", entry.version))
     with pytest.raises(PackageIndexError, match="must be a string"):
@@ -495,7 +546,37 @@ def test_records_match_the_shipped_lexicon() -> None:
             version=Version.parse("1.0.0"),
             url="https://example.org/worlds.git",
             commit="0" * 40,
+            data=_DATA,
         )
     )
     assert set(record["required"]) <= set(value)
     assert set(value) - {"$type"} <= set(record["properties"])
+    data = lexicon["defs"]["data"]
+    pins = value["data"]
+    assert isinstance(pins, list)
+    for pin in pins:
+        assert isinstance(pin, dict)
+        assert set(data["required"]) <= set(pin) <= set(data["properties"])
+
+
+def test_a_record_carries_its_data_pins_into_dependents_lockfiles(
+    pds: FakePds, tmp_path: Path
+) -> None:
+    entry, _uri = _publish_worlds(tmp_path, data={"norms": "word,rt\nthe,312\n"})
+    [pin] = entry.data
+    assert (pin.name, pin.location) == ("norms", "data/norms.csv")
+    root = _app(tmp_path)
+    lock = Workspace(root).lock()
+    locked = lock.package("worlds")
+    assert locked is not None and locked.data == entry.data
+    _cid, value = pds.records[(COLLECTION, "worlds:1.0.0")]
+    pins = value["data"]
+    assert isinstance(pins, list) and isinstance(pins[0], dict)
+    rewritten: list[JsonValue] = [{**pins[0], "blake3": "f" * 64}]
+    pds.put(COLLECTION, "worlds:1.0.0", {**value, "data": rewritten})
+    with pytest.raises(
+        PackageError, match=r"package-lock-stale.*now publishes norms at ffffffffffff"
+    ):
+        Workspace(root).locked_build(lock)
+    with pytest.raises(PackageError, match="package-data-mismatch"):
+        Workspace(root).lock()
