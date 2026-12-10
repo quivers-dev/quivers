@@ -618,9 +618,9 @@ def translate_recipe(
     """Translate an engine recipe to an ArcWeight recipe in Quivers' tape order.
 
     ArcWeight orders a join's tapes as the left operand's then the right
-    operand's, reverses the tapes of an inversion and keeps the tape of a
-    conditioning, so each of those nodes is followed by a projection to
-    Quivers' tape order (inputs first).
+    operand's and reverses the tapes of an inversion, so each of those
+    nodes is followed by a projection to Quivers' tape order (inputs
+    first); a conditioning drops its tape, as Quivers' does.
 
     Parameters
     ----------
@@ -663,11 +663,12 @@ def translate_recipe(
             case "condition":
                 (tape,) = node.tapes
                 assert node.word is not None
-                kept = [t for t in range(first.tapes) if t != tape]
-                conditioned = R.condition(
-                    operands[0], tape, [symbol + 1 for symbol in node.word]
+                return R.condition(
+                    operands[0],
+                    tape,
+                    [symbol + 1 for symbol in node.word],
+                    drop_tape=True,
                 )
-                return R.project(conditioned, kept)
             case "join" | "intersect":
                 l_tape, r_tape = node.tapes if node.name == "join" else (0, 0)
                 keep = node.keep_shared or node.name == "intersect"
