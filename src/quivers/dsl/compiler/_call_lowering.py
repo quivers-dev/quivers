@@ -1416,6 +1416,12 @@ class CallLowering:
             -------
             LetExprNode
                 The node, its field reads positional.
+
+            Raises
+            ------
+            CallNotLowered
+                If the node reads a field of an item whose type is not
+                known.
             """
             if isinstance(node, LetExprProjection):
                 labels: list[str] = []
