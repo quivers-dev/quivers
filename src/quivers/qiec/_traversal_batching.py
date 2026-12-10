@@ -175,6 +175,12 @@ def batched_traversal(
         counts records), or ``None`` when the body is not one batchable
         relation query, the engine is switched off, or the items do not
         share their weights and limits: the traversal then runs as a loop.
+
+    Raises
+    ------
+    TypeError
+        If a scalar query's answers, rebuilt from the counts of its slots,
+        are not tensors.
     """
     body = traversal.body
     if not isinstance(body, Call):
