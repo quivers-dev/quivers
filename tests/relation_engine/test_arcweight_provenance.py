@@ -104,18 +104,31 @@ def _weighted(aw: ModuleType, leaf: MachineArrays, log_weights: np.ndarray):
     )
 
 
+def _compose(*operands: Leaf | Operation) -> Operation:
+    return Operation(name="compose", operands=operands)
+
+
 _RECIPES = {
-    "flat": Operation(
-        name="compose", operands=(Leaf(index=0), Leaf(index=1), Leaf(index=2))
+    "flat": _compose(Leaf(index=0), Leaf(index=1), Leaf(index=2)),
+    "left nested": _compose(_compose(Leaf(index=0), Leaf(index=1)), Leaf(index=2)),
+    "right nested": _compose(Leaf(index=0), _compose(Leaf(index=1), Leaf(index=2))),
+    "left nested, depth 3": _compose(
+        _compose(_compose(Leaf(index=0), Leaf(index=1)), Leaf(index=2)), Leaf(index=3)
     ),
-    "left nested": Operation(
-        name="compose",
-        operands=(
-            Operation(name="compose", operands=(Leaf(index=0), Leaf(index=1))),
-            Leaf(index=2),
-        ),
+    "right nested, depth 3": _compose(
+        Leaf(index=0), _compose(Leaf(index=1), _compose(Leaf(index=2), Leaf(index=3)))
+    ),
+    "balanced, depth 2": _compose(
+        _compose(Leaf(index=0), Leaf(index=1)), _compose(Leaf(index=2), Leaf(index=3))
     ),
 }
+
+
+def _leaf_count(recipe: Leaf | Operation) -> int:
+    """The number of leaves a recipe reads: one more than its largest index."""
+    if isinstance(recipe, Leaf):
+        return recipe.index + 1
+    return max(_leaf_count(operand) for operand in recipe.operands)
 
 
 @needs_arcweight
@@ -125,8 +138,10 @@ def test_a_log_composition_folds_as_arcweight_does(seed, shape):
     aw = arcweight_module()
     assert aw is not None
     rng = np.random.default_rng(seed)
-    leaves = tuple(_leaf(rng, int(rng.integers(2, 4))) for _ in range(3))
     recipe = _RECIPES[shape]
+    leaves = tuple(
+        _leaf(rng, int(rng.integers(2, 4))) for _ in range(_leaf_count(recipe))
+    )
     observation = (None, None)
     plan = ArcWeightBackend().compile_recipe(
         leaves, recipe, observation, Limits(max_states=None, max_work=None)
