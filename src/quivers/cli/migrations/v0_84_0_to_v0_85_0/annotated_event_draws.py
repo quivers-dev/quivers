@@ -75,33 +75,60 @@ def _children(view: SchemaView, vid: str, kind: str) -> list[str]:
     return [child for child in view.outgoing_vids(vid) if view.kind(child) == kind]
 
 
-def _extents(view: SchemaView) -> dict[str, int]:
-    """The extent of each finite object the file declares.
+def _declaration(view: SchemaView, statement: str) -> str:
+    """Unwrap a declaration's export or implicit-module wrapper."""
+    while view.kind(statement) in {"exported_decl", "implicit_decl"}:
+        declaration = view.field(statement, "declaration")
+        if declaration is None:
+            return statement
+        statement = declaration
+
+    return statement
+
+
+def _extents(
+    view: SchemaView, declarations: tuple[str, ...], enclosing: dict[str, int]
+) -> dict[str, int]:
+    """The literal finite extents visible inside a lexical module region.
 
     Parameters
     ----------
     view : SchemaView
         The parse.
+    declarations : tuple[str, ...]
+        The declarations in the region, with visibility wrappers removed.
+    enclosing : dict[str, int]
+        Literal finite extents inherited from the enclosing region.
 
     Returns
     -------
     dict[str, int]
-        ``FinSet n`` objects and enumerations, by name.
+        Extents of visible finite objects with a known cardinality, by
+        name. A declaration in this region hides an outer one of the same
+        name, even when it does not state an extent.
     """
-    extents: dict[str, int] = {}
-    for vid in view.top_level_decls():
+    extents = dict(enclosing)
+    for vid in declarations:
         if view.kind(vid) != "object_decl":
             continue
-        children = view.outgoing_vids(vid)
-        if len(children) != 2 or view.kind(children[0]) != "identifier":
-            continue
-        name, body = view.text(children[0]), children[1]
-        if view.kind(body) == "enum_set_literal":
-            extents[name] = len(view.outgoing_vids(body))
-        elif view.kind(body) == "discrete_constructor":
-            sizes = _children(view, body, "integer")
-            if len(sizes) == 1:
-                extents[name] = int(view.text(sizes[0]))
+
+        body = view.field(vid, "value")
+        size = None
+        if body is not None:
+            if view.kind(body) == "enum_set_literal":
+                size = len(view.fields(body, "elements"))
+            elif view.kind(body) == "discrete_constructor":
+                cardinality = view.field(body, "cardinality")
+                if cardinality is not None and view.kind(cardinality) == "integer":
+                    size = int(view.text(cardinality))
+
+        for named in view.fields(vid, "names"):
+            name = view.text(named)
+            if size is None:
+                extents.pop(name, None)
+            else:
+                extents[name] = size
+
     return extents
 
 
@@ -526,15 +553,25 @@ def _rewrite(view: SchemaView) -> Iterator[Edit]:
     Edit
         One ``over`` option per such draw.
     """
-    extents = _extents(view)
-    for program in view.top_level_decls():
-        if view.kind(program) != "program_decl":
-            continue
-        for vid in _descendants(view, program):
-            if view.kind(vid) in _STEPS:
-                edit = _draw(view, program, vid, extents)
-                if edit is not None:
-                    yield edit
+    yield from _rewrite_region(view, view.top_level_decls(), {})
+
+
+def _rewrite_region(
+    view: SchemaView, statements: list[str], enclosing: dict[str, int]
+) -> Iterator[Edit]:
+    """Rewrite programs in one lexical region and its nested modules."""
+    declarations = tuple(_declaration(view, statement) for statement in statements)
+    extents = _extents(view, declarations, enclosing)
+    for declaration in declarations:
+        kind = view.kind(declaration)
+        if kind == "module_decl":
+            yield from _rewrite_region(view, view.fields(declaration, "body"), extents)
+        elif kind == "program_decl":
+            for step in _descendants(view, declaration):
+                if view.kind(step) in _STEPS:
+                    edit = _draw(view, declaration, step, extents)
+                    if edit is not None:
+                        yield edit
 
 
 _OBJECTS = b"""object Dim : FinSet 2

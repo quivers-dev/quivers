@@ -99,6 +99,47 @@ def test_each_rewritten_draw_keeps_the_released_event(example: RewriteExample) -
             assert before.batch, f"{before.name} kept its event unmigrated"
 
 
+@pytest.mark.parametrize(
+    "objects", (b"export object K : FinSet 3", b"object K, Other : FinSet 3")
+)
+def test_exported_programs_read_all_declared_object_names(objects: bytes) -> None:
+    source = (
+        objects
+        + b"""
+object One : FinSet 1
+export program p : One -> One
+    let w : K <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])
+    return w
+"""
+    )
+    migrated = release.migrate(source)
+    assert migrated == source.replace(b"3.0])", b"3.0]) [over=K]")
+    checked = loads(migrated.decode()).qiec
+    assert checked is not None
+    (site,) = checked.entries[0].sites
+    assert site.batch == ()
+    assert [axis.name for axis in site.event] == ["K"]
+
+
+def test_nested_module_reads_its_own_objects_extent() -> None:
+    source = b"""object K : FinSet 4
+object One : FinSet 1
+export module M
+    object K : FinSet 3
+    export program p : One -> One
+        let w : K <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])
+        return w
+"""
+    migrated = release.migrate(source)
+    assert migrated == source.replace(b"3.0])", b"3.0]) [over=K]")
+    checked = loads(migrated.decode()).qiec
+    assert checked is not None
+    (site,) = (site for entry in checked.entries for site in entry.sites)
+    assert site.batch == ()
+    (axis,) = site.event
+    assert axis.size.value == 3
+
+
 def _released(path: str) -> bytes:
     """A file's bytes in release 0.84.0.
 
