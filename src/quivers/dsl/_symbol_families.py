@@ -17,7 +17,12 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from quivers.dsl.ast_nodes import Statement
-from quivers.dsl.ast_nodes.declarations import ObjectDecl, TypeEnumSet, TypeFromExpr
+from quivers.dsl.ast_nodes.declarations import (
+    ObjectDecl,
+    TypeAbstractAlphabet,
+    TypeEnumSet,
+    TypeFromExpr,
+)
 from quivers.dsl.ast_nodes.objects import TypeName
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId
@@ -27,7 +32,9 @@ if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
 
 
-def enumerated_root(statements: Iterable[Statement], name: str) -> str | None:
+def enumerated_root(
+    statements: Iterable[Statement], name: str, *, include_abstract: bool = False
+) -> str | None:
     """Find the enumerated object a name denotes among a module's statements.
 
     Parameters
@@ -36,6 +43,8 @@ def enumerated_root(statements: Iterable[Statement], name: str) -> str | None:
         The module's statements.
     name : str
         A name in a type position, or the owner of a symbol reference.
+    include_abstract : bool
+        Whether an alphabet specified by a signature also has a root.
 
     Returns
     -------
@@ -54,7 +63,9 @@ def enumerated_root(statements: Iterable[Statement], name: str) -> str | None:
     while name in objects and name not in visited:
         visited.add(name)
         init = objects[name].init
-        if isinstance(init, TypeEnumSet):
+        if isinstance(init, TypeEnumSet) or (
+            include_abstract and isinstance(init, TypeAbstractAlphabet)
+        ):
             return name
         if not (isinstance(init, TypeFromExpr) and isinstance(init.expr, TypeName)):
             return None
@@ -108,30 +119,9 @@ def enumerated_object(elaborator: _Elaborator, name: str) -> str | None:
         The name of the enumerated object, or None when the name is not
         an object of the module or names one that is not enumerated.
     """
-    return enumerated_root(elaborator.source.syntax.statements, name)
-
-
-def _symbols(elaborator: _Elaborator, name: str) -> tuple[str, ...]:
-    """The symbols of an enumerated object of the elaborated module.
-
-    Parameters
-    ----------
-    elaborator : _Elaborator
-        The elaborator.
-    name : str
-        The enumerated object.
-
-    Returns
-    -------
-    tuple of str
-        Its symbols, in declared order.
-
-    Raises
-    ------
-    KeyError
-        If the module declares no such enumerated object.
-    """
-    return enumerated_symbols(elaborator.source.syntax.statements, name)
+    return enumerated_root(
+        elaborator.source.syntax.statements, name, include_abstract=True
+    )
 
 
 def symbol_family(elaborator: _Elaborator, name: str) -> FamilyDecl | None:
@@ -162,12 +152,13 @@ def symbol_family(elaborator: _Elaborator, name: str) -> FamilyDecl | None:
     declared = elaborator.families.get(root)
     if declared is not None:
         return declared
-    symbols = _symbols(elaborator, root)
     statement = next(
         item
         for item in elaborator.source.syntax.statements
         if isinstance(item, ObjectDecl) and root in item.names
     )
+    concrete = isinstance(statement.init, TypeEnumSet)
+    symbols = statement.init.elements if concrete else ()
     if len(set(symbols)) != len(symbols):
         repeated = next(item for item in symbols if symbols.count(item) > 1)
         elaborator._fail(
@@ -201,6 +192,7 @@ def symbol_family(elaborator: _Elaborator, name: str) -> FamilyDecl | None:
         parameters=(),
         indices=(),
         constructors=tuple(item.id for item in constructors),
+        closed=concrete,
     )
     elaborator.families[root] = family
     elaborator.registry.register_family(family)
@@ -232,7 +224,10 @@ def unknown_symbol(elaborator: _Elaborator, name: str) -> str | None:
     root = enumerated_object(elaborator, parts[0])
     if root is None:
         return None
-    symbols = ", ".join(_symbols(elaborator, root))
+    statements = elaborator.source.syntax.statements
+    if enumerated_root(statements, root) is None:
+        return f"{name} names a symbol of an abstract alphabet {root!r}"
+    symbols = ", ".join(enumerated_symbols(statements, root))
     return f"{name} names no symbol of object {root!r}, whose symbols are {{{symbols}}}"
 
 

@@ -117,3 +117,55 @@ def test_an_alphabet_hole_can_check_without_a_program() -> None:
     abstract = interpret_source(source, loader=MappingLoader(modules))
     assert abstract.unfilled == (HoleModule(path=("StudyData",)),)
     check_module_language(abstract)
+
+
+def test_an_abstract_alphabet_has_an_opaque_symbol_type() -> None:
+    source = """\
+import sigs
+import StudyData
+
+export define identity(symbol : StudyData.Sigma) : StudyData.Sigma !{} =
+    return symbol
+"""
+    modules = {"sigs": _SIGNATURE + "\nhole StudyData : Study\n", **_FILLERS}
+    abstract = interpret_source(source, loader=MappingLoader(modules))
+    checked = check_module_language(abstract)
+    assert checked is not None
+    family = next(f for f in checked.families if f.name == "?StudyData:Sigma")
+    assert not family.closed
+    assert family.constructors == ()
+
+    small = loads(source + "\nlink StudyData = small\n", modules=modules)
+    assert small.qiec is not None
+    concrete = next(f for f in small.qiec.families if f.name == "small:Sigma")
+    assert concrete.closed
+    assert len(concrete.constructors) == 2
+
+
+def test_generic_alphabet_cannot_assume_one_of_the_fillers_symbols() -> None:
+    source = """\
+import sigs
+import StudyData
+
+export define selected() : StudyData.Sigma !{} =
+    return StudyData.Sigma.a
+"""
+    modules = {"sigs": _SIGNATURE + "\nhole StudyData : Study\n", **_FILLERS}
+    with pytest.raises(QiecDiagnosticError, match="abstract alphabet"):
+        loads(source + "\nlink StudyData = small\n", modules=modules)
+
+
+def test_abstract_alphabets_keep_distinct_symbol_types() -> None:
+    source = """\
+import sigs
+import StudyData
+
+export define confuse(symbol : StudyData.Sigma) : StudyData.Gamma !{} =
+    return symbol
+"""
+    modules = {
+        "sigs": _SIGNATURE + "    alphabet Gamma\n\nhole StudyData : Study\n",
+        "small": _FILLERS["small"] + "export object Gamma : {a, b}\n",
+    }
+    with pytest.raises(QiecDiagnosticError, match="(expected|return).*Gamma"):
+        loads(source + "\nlink StudyData = small\n", modules=modules)
