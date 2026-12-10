@@ -59,6 +59,7 @@
   "curry_right"
   "dagger"
   "decoder"
+  "decoding"
   "deduction"
   "define"
   "dependency"
@@ -211,6 +212,7 @@
   "true"
   "unary"
   "union"
+  "unique"
   "unknown"
   "update"
   "using"
@@ -220,6 +222,7 @@
   "via"
   "view"
   "weight"
+  "weights"
   "when"
   "where"
   "with"
@@ -580,6 +583,7 @@
 (relation_join_recipe ["join" "keep_shared"] @keyword source: (identifier) @type other: (identifier) @type)
 (relation_algebra) @type.builtin
 (relation_tape_direction) @keyword
+(relation_spec name: (identifier) @function)
 (relation_tape_decl alphabet: (identifier) @type)
 (relation_boundary_kind) @keyword
 (relation_boundary_decl weight: (identifier) @variable.parameter)

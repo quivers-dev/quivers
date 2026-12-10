@@ -50,6 +50,7 @@ from quivers.dsl.ast_nodes import (
     Module,
     QiecUserIndexSort,
     AlphabetSpec,
+    RelationSpec,
     ObjectDecl,
     TypeEnumSet,
     TypeFromExpr,
@@ -145,6 +146,7 @@ MODULE_LANGUAGE_KINDS = frozenset(
         "signature_decl",
         "implicit_decl",
         "alphabet_spec",
+        "relation_spec",
         "family_spec",
         "computation_spec",
         "deduction_spec",
@@ -288,6 +290,7 @@ class SignatureItem(dx.Model):
     form: Literal[
         "abstract",
         "alphabet",
+        "relation",
         "alias",
         "manifest",
         "value",
@@ -600,8 +603,8 @@ class Witness:
 
     Parameters
     ----------
-    statement : QiecComputationDecl
-        The coercion: the spec's type, calling the module's computation.
+    statement : QiecComputationDecl or RelationSpec
+        The module boundary's realized computation or relation.
     message : str
         The mismatch it reports when it does not check.
     location : SourceLocation
@@ -610,7 +613,7 @@ class Witness:
 
     def __init__(
         self,
-        statement: QiecComputationDecl,
+        statement: QiecComputationDecl | RelationSpec,
         message: str,
         location: SourceLocation,
     ) -> None:
@@ -1889,6 +1892,7 @@ class ModuleSystem:
             form: Literal[
                 "abstract",
                 "alphabet",
+                "relation",
                 "alias",
                 "manifest",
                 "value",
@@ -1899,6 +1903,8 @@ class ModuleSystem:
                 form = "member"
             elif kind == "alphabet_spec":
                 form = "alphabet"
+            elif kind == "relation_spec":
+                form = "relation"
             elif kind == "family_spec":
                 form = (
                     "alias" if tree.field(vid, "definition") is not None else "abstract"
@@ -3042,29 +3048,29 @@ class ModuleSystem:
             location=location,
         )
 
-    def _enumerated_object(self, symbol: Symbol) -> bool:
-        """Whether an object has a known or specified enumeration."""
+    def _alphabet(self, symbol: Symbol) -> AlphabetSpec | TypeEnumSet | None:
+        """Read the declared alphabet, following object aliases."""
         seen: set[tuple[ModuleIdentity, str]] = set()
         while (key := (symbol.module, symbol.name)) not in seen:
             seen.add(key)
             declaration = self.declaration(symbol, "checking")
             if isinstance(declaration, AlphabetSpec):
-                return True
+                return declaration
             if not isinstance(declaration, ObjectDecl):
-                return False
+                return None
             if isinstance(declaration.init, TypeEnumSet):
-                return True
+                return declaration.init
             if not isinstance(declaration.init, TypeFromExpr):
-                return False
+                return None
             expr = declaration.init.expr
             if not isinstance(expr, TypeName):
-                return False
+                return None
             referenced = self._named.get(expr.name)
             if referenced is None:
-                return False
+                return None
             symbol = referenced
 
-        return False
+        return None
 
     def _match_item(
         self,
@@ -3112,15 +3118,52 @@ class ModuleSystem:
             )
             return
         if item.form == "alphabet":
-            if not self._enumerated_object(symbol):
+            assert isinstance(spec, AlphabetSpec)
+            alphabet = self._alphabet(symbol)
+            if alphabet is None:
                 raise module_error(
                     "signature-mismatch",
                     f"{prefix}: object {item.name!r} must enumerate its symbols",
                     location,
                 )
+            if spec.uniquely_decodable:
+                problem = _decoding_problem(alphabet)
+                if problem is not None:
+                    raise module_error(
+                        "signature-mismatch",
+                        f"{prefix}: alphabet {item.name!r} must be uniquely "
+                        f"decodable; {problem}",
+                        location,
+                    )
             return
 
         declared = self.declaration(symbol, "checking")
+        if item.form == "relation":
+            assert isinstance(spec, RelationSpec)
+            if isinstance(declared, RelationSpec):
+                if (
+                    comparable(spec.weights) != comparable(declared.weights)
+                    or spec.tapes != declared.tapes
+                    or spec.algebra != declared.algebra
+                ):
+                    raise module_error(
+                        "signature-mismatch",
+                        f"{prefix}: relation {item.name!r} has another interface",
+                        location,
+                    )
+                return
+            actual = self.realize(symbol, "checking")
+            assert isinstance(actual, NamedRealization)
+            self.witnesses.append(
+                Witness(
+                    spec.with_(
+                        name=flat_name(probe, item.name), realization=actual.name
+                    ),
+                    f"{prefix}: relation {item.name!r} differs from the signature",
+                    location,
+                )
+            )
+            return
         if item.form == "alias":
             if not isinstance(spec, QiecFamilySpec) or spec.definition is None:
                 raise TypeError(f"family item {item.name!r} walked to {spec.kind}")
@@ -5443,12 +5486,38 @@ def _difference(spec: Statement, declared: Statement) -> str:
     return "declaration"
 
 
+def _decoding_problem(alphabet: AlphabetSpec | TypeEnumSet) -> str | None:
+    """Explain why an alphabet cannot promise unique raw-text decoding."""
+    from quivers.qiec._symbol_codes import ambiguous_spelling, render_spelling
+
+    if isinstance(alphabet, AlphabetSpec):
+        return (
+            None
+            if alphabet.uniquely_decodable
+            else "its signature does not require uniquely decodable symbols"
+        )
+    symbols = alphabet.elements
+    if len(symbols) != len(set(symbols)) or any(
+        not symbol or any(character.isspace() for character in symbol)
+        for symbol in symbols
+    ):
+        return "text symbols must be distinct, nonempty, and contain no whitespace"
+    collision = ambiguous_spelling(symbols)
+    if collision is None:
+        return None
+    first, second = collision
+    return (
+        f"{''.join(first)!r} reads as {render_spelling(first)} "
+        f"and as {render_spelling(second)}"
+    )
+
+
 def _skolem(statement: Statement) -> Statement:
     """The checking program's declaration of one abstract item."""
     if isinstance(statement, AlphabetSpec):
         return ObjectDecl(
             names=(statement.name,),
-            init=TypeAbstractAlphabet(),
+            init=TypeAbstractAlphabet(uniquely_decodable=statement.uniquely_decodable),
             line=statement.line,
             col=statement.col,
         )

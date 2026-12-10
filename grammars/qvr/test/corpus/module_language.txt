@@ -410,3 +410,40 @@ object alphabet : FinSet 1
     (identifier)
     (discrete_constructor
       (integer))))
+
+================================================================================
+Relation signature and uniquely decodable alphabet
+================================================================================
+
+signature Study
+    alphabet Gamma [decoding=unique]
+    alphabet Sigma
+    relation spelling [algebra=markov]
+        input Gamma
+        output Sigma
+        weights : {move : Real}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (signature_decl
+    (identifier)
+    (alphabet_spec
+      (identifier)
+      (alphabet_decoding_spec))
+    (alphabet_spec
+      (identifier))
+    (relation_spec
+      (identifier)
+      (relation_algebra)
+      (relation_tape_decl
+        (relation_tape_direction)
+        (identifier))
+      (relation_tape_decl
+        (relation_tape_direction)
+        (identifier))
+      (qiec_record_type
+        (qiec_row_field
+          (identifier)
+          (qiec_type_name
+            (identifier)))))))

@@ -644,9 +644,9 @@ def _interpret_module_language(
     checks: list[CheckSite] = []
     for index, witness in enumerate(system.witnesses):
         line = next_line + index
-        statement = witness.statement.with_(
-            line=line, body=witness.statement.body.with_(line=line)
-        )
+        statement = witness.statement.with_(line=line)
+        if isinstance(statement, QiecComputationDecl):
+            statement = statement.with_(body=statement.body.with_(line=line))
         checking.append(statement)
         checks.append(
             CheckSite(line=line, message=witness.message, location=witness.location)

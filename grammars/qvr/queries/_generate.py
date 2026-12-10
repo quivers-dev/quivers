@@ -134,6 +134,7 @@ NODE_PATTERNS = """\
 (relation_join_recipe ["join" "keep_shared"] @keyword source: (identifier) @type other: (identifier) @type)
 (relation_algebra) @type.builtin
 (relation_tape_direction) @keyword
+(relation_spec name: (identifier) @function)
 (relation_tape_decl alphabet: (identifier) @type)
 (relation_boundary_kind) @keyword
 (relation_boundary_decl weight: (identifier) @variable.parameter)

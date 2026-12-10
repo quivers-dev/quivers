@@ -91,6 +91,8 @@ module.exports = grammar({
     // either the state's indices or the entry's option bracket, which the
     // next token decides
     [$._relation_state, $.relation_state_ref],
+    [$.relation_decl, $.relation_spec],
+    [$._relation_entry, $.relation_spec],
   ],
 
 
@@ -2361,7 +2363,7 @@ module.exports = grammar({
           $._newline,
           $._indent,
           repeat1(choice(
-            field('items', choice($._statement, $.alphabet_spec)),
+            field('items', choice($._statement, $.alphabet_spec, $.relation_spec)),
             field('laws', $.syntax_equations),
             $._newline,
           )),
@@ -2375,8 +2377,24 @@ module.exports = grammar({
       optional(field('docs', $.doc_comment_group)),
       'alphabet',
       field('name', $.identifier),
+      optional(field('decoding', $.alphabet_decoding_spec)),
       $._newline,
     ),
+
+    alphabet_decoding_spec: _ => seq('[', 'decoding', '=', 'unique', ']'),
+
+    /* A relation interface names tapes and live weights without a topology. */
+    relation_spec: $ => prec.dynamic(1, seq(
+      optional(field('docs', $.doc_comment_group)),
+      'relation',
+      field('name', $.identifier),
+      '[', 'algebra', '=', field('algebra', $.relation_algebra), ']',
+      $._newline,
+      $._indent,
+      repeat1(choice(field('tapes', $.relation_tape_decl), $._newline)),
+      optional(seq('weights', ':', field('weights', $.qiec_record_type), $._newline)),
+      $._dedent,
+    )),
 
     /* A family specified by its kind alone (abstract), or by a type it
      * equals (manifest): ``family T : Type`` / ``family T : Type = Real``. */

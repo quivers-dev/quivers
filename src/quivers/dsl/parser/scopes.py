@@ -93,6 +93,7 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("handler_decl", "name"): "handler",
     ("interpretation_decl", "name"): "computation",
     ("relation_decl", "name"): "relation",
+    ("relation_spec", "name"): "relation",
     ("relation_compose_decl", "name"): "relation",
     ("relation_transform_decl", "name"): "relation",
     ("string_graph_decl", "name"): "string_graph",

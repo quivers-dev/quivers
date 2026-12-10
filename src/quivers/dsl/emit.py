@@ -72,6 +72,7 @@ from quivers.dsl.ast_nodes.linking import HoleDecl, LinkDecl, ShareDecl
 from quivers.dsl.ast_nodes.module_language import (
     MODULE_LANGUAGE_STATEMENT_TYPES,
     AlphabetSpec,
+    RelationSpec,
     DeductionSpec,
     ImplicitDecl,
     ModuleApplication,
@@ -2816,8 +2817,17 @@ def _emit_module_language(stmt: Statement, indent: int) -> str:
         return _emit_module_decl(stmt, indent)
     if isinstance(stmt, ImplicitDecl):
         return _emit_module_decl(stmt.declaration, indent, "implicit ")
+    if isinstance(stmt, RelationSpec):
+        lines = _doc_lines(stmt.docs, indent)
+        lines.append(f"{_pad(indent)}relation {stmt.name} [algebra={stmt.algebra}]")
+        pad = _pad(indent + 1)
+        lines.extend(f"{pad}{tape.direction} {tape.alphabet}" for tape in stmt.tapes)
+        if stmt.weights.fields or stmt.weights.tail is not None:
+            lines.append(f"{pad}weights : {_emit_qiec_type(stmt.weights)}")
+        return "\n".join(lines)
     if isinstance(stmt, AlphabetSpec):
-        return _with_docs(stmt.docs, indent, f"alphabet {stmt.name}")
+        decoding = " [decoding=unique]" if stmt.uniquely_decodable else ""
+        return _with_docs(stmt.docs, indent, f"alphabet {stmt.name}{decoding}")
     if isinstance(stmt, QiecFamilySpec):
         head = f"family {stmt.name}{_emit_qiec_telescope(stmt.parameters)}"
         head += _emit_qiec_index_telescope(stmt.indices)

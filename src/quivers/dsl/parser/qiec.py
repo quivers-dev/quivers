@@ -982,6 +982,13 @@ def _walk_relation_item(t: _Tree, vid: str) -> QiecRelationItem:
     raise AssertionError(f"unexpected relation record {kind!r}")
 
 
+def _walk_relation_tape(t: _Tree, vid: str) -> QiecRelationTape:
+    return QiecRelationTape(
+        direction=cast(Literal["input", "output"], _field_text(t, vid, "direction")),
+        alphabet=_field_text(t, vid, "alphabet"),
+    )
+
+
 def _walk_relation_decl(
     t: _Tree, vid: str, docs: tuple[str, ...], line: int, col: int
 ) -> QiecRelationDecl:
@@ -989,14 +996,7 @@ def _walk_relation_decl(
     body: list[QiecRelationItem] = []
     for child in t.fields(vid, "entries"):
         if t.kind(child) == "relation_tape_decl":
-            direction = cast(
-                Literal["input", "output"], _field_text(t, child, "direction")
-            )
-            tapes.append(
-                QiecRelationTape(
-                    direction=direction, alphabet=_field_text(t, child, "alphabet")
-                )
-            )
+            tapes.append(_walk_relation_tape(t, child))
         else:
             body.append(_walk_relation_item(t, child))
     states = t.field(vid, "states")
