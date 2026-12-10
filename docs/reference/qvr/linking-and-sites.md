@@ -83,6 +83,10 @@ the filling: `discourse` becomes `discourse(worlds.boolean)`, and its declaratio
 every filling, and two modules with the same filling are one module, so each distinct filling
 compiles once. The root keeps its bare names.
 
+A root that links a hole and imports its clients can use those clients with the filler's
+concrete types. Each client still checks on its own against the signature of any hole it
+imports.
+
 A caller can link holes too: [`load_graph`][quivers.dsl.modules.load_graph] and the `interpret_*`
 entry points take `links={"Worlds": "worlds.boolean"}` from the package
 manifest or experiment. The linker combines caller links and link statements
