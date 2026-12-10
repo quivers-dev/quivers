@@ -49,6 +49,11 @@ from quivers.dsl.ast_nodes import (
     DeductionSignatureDecl,
     Module,
     QiecUserIndexSort,
+    AlphabetSpec,
+    ObjectDecl,
+    TypeEnumSet,
+    TypeFromExpr,
+    TypeAbstractAlphabet,
     DeductionSpec,
     TypeName,
     ExportDecl,
@@ -139,6 +144,7 @@ MODULE_LANGUAGE_KINDS = frozenset(
         "module_decl",
         "signature_decl",
         "implicit_decl",
+        "alphabet_spec",
         "family_spec",
         "computation_spec",
         "deduction_spec",
@@ -265,9 +271,9 @@ class SignatureItem(dx.Model):
         The item's name.
     kind : str
         Its declaration kind (``family``, ``computation``, ``effect``...).
-    form : Literal["abstract", "alias", "manifest", "value", "deduction", "member", "items"]
-        How the signature states it: an abstract family, a family that
-        equals a type, a declaration given in full, a computation given by
+    form : Literal["abstract", "alphabet", "alias", "manifest", "value", "deduction", "member", "items"]
+        How the signature states it: an abstract family, an abstract
+        enumerated object, a family that equals a type, a declaration given in full, a computation given by
         its type, a deduction given by its header, a member (a
         constructor) of a manifest family or of a deduction's items, or
         the item family of ``Deduction extends S``.
@@ -280,7 +286,14 @@ class SignatureItem(dx.Model):
     name: str
     kind: str
     form: Literal[
-        "abstract", "alias", "manifest", "value", "deduction", "member", "items"
+        "abstract",
+        "alphabet",
+        "alias",
+        "manifest",
+        "value",
+        "deduction",
+        "member",
+        "items",
     ]
     statement: str
     line: int = 0
@@ -1874,10 +1887,18 @@ class ModuleSystem:
                 )
             kind = tree.kind(vid)
             form: Literal[
-                "abstract", "alias", "manifest", "value", "deduction", "member"
+                "abstract",
+                "alphabet",
+                "alias",
+                "manifest",
+                "value",
+                "deduction",
+                "member",
             ]
             if declared.kind == "constructor":
                 form = "member"
+            elif kind == "alphabet_spec":
+                form = "alphabet"
             elif kind == "family_spec":
                 form = (
                     "alias" if tree.field(vid, "definition") is not None else "abstract"
@@ -1894,8 +1915,8 @@ class ModuleSystem:
                     f"signature item {declared.name!r} is a {kind.removesuffix('_decl')} "
                     "declaration; a signature states families (abstract, equal to a "
                     "type, or with constructors), computations by their types, "
-                    "effects, instances, effect laws, objects, records, index sorts, "
-                    "and deductions by their headers",
+                    "effects, instances, effect laws, objects, abstract alphabets, "
+                    "records, index sorts, and deductions by their headers",
                     self.location(context.region, declared.line, declared.column),
                 )
             items.append(
@@ -3021,6 +3042,30 @@ class ModuleSystem:
             location=location,
         )
 
+    def _enumerated_object(self, symbol: Symbol) -> bool:
+        """Whether an object has a known or specified enumeration."""
+        seen: set[tuple[ModuleIdentity, str]] = set()
+        while (key := (symbol.module, symbol.name)) not in seen:
+            seen.add(key)
+            declaration = self.declaration(symbol, "checking")
+            if isinstance(declaration, AlphabetSpec):
+                return True
+            if not isinstance(declaration, ObjectDecl):
+                return False
+            if isinstance(declaration.init, TypeEnumSet):
+                return True
+            if not isinstance(declaration.init, TypeFromExpr):
+                return False
+            expr = declaration.init.expr
+            if not isinstance(expr, TypeName):
+                return False
+            referenced = self._named.get(expr.name)
+            if referenced is None:
+                return False
+            symbol = referenced
+
+        return False
+
     def _match_item(
         self,
         item: SignatureItem,
@@ -3066,6 +3111,15 @@ class ModuleSystem:
                 )
             )
             return
+        if item.form == "alphabet":
+            if not self._enumerated_object(symbol):
+                raise module_error(
+                    "signature-mismatch",
+                    f"{prefix}: object {item.name!r} must enumerate its symbols",
+                    location,
+                )
+            return
+
         declared = self.declaration(symbol, "checking")
         if item.form == "alias":
             if not isinstance(spec, QiecFamilySpec) or spec.definition is None:
@@ -5391,6 +5445,13 @@ def _difference(spec: Statement, declared: Statement) -> str:
 
 def _skolem(statement: Statement) -> Statement:
     """The checking program's declaration of one abstract item."""
+    if isinstance(statement, AlphabetSpec):
+        return ObjectDecl(
+            names=(statement.name,),
+            init=TypeAbstractAlphabet(),
+            line=statement.line,
+            col=statement.col,
+        )
     if isinstance(statement, QiecFamilySpec):
         parameters = tuple(
             QiecTypeName(name=name) for name in _binder_names(statement.parameters)

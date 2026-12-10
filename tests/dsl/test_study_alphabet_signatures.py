@@ -1,0 +1,119 @@
+"""An abstract alphabet hides its symbols and size until specialization."""
+
+from __future__ import annotations
+
+import pytest
+import torch
+
+from quivers.dsl import (
+    QiecDiagnosticError,
+    check_module_language,
+    loads,
+    module_to_source,
+    parse,
+)
+from quivers.dsl.modules import HoleModule, MappingLoader, ModuleError, interpret_source
+from quivers.qiec import invoke_entry
+
+_SIGNATURE = """\
+export signature Study
+    alphabet Sigma
+"""
+_TOTAL = """\
+object Input : FinSet 1
+object Out : Real 1
+export program total(xs : Real[Fin StudyData.Sigma]) : Input -> Out
+    let answer = sum(xs)
+    return answer
+"""
+_FILLERS = {
+    "small": "export object Sigma : {a, b}\n",
+    "large": "object Symbols : {x, y, z}\nexport object Sigma : Symbols\n",
+}
+
+
+def test_abstract_alphabet_round_trips_and_its_keyword_is_contextual() -> None:
+    source = _SIGNATURE + "\nobject alphabet : FinSet 1\n"
+    emitted = module_to_source(parse(source))
+    assert "    alphabet Sigma\n" in emitted
+    assert "object alphabet : FinSet 1\n" in emitted
+    assert module_to_source(parse(emitted)) == emitted
+
+
+@pytest.mark.parametrize("actual", ["FinSet 2", "Real 2"])
+def test_alphabet_requires_an_enumerated_object(actual: str) -> None:
+    source = (
+        _SIGNATURE
+        + f"""
+module Filler
+    export object Sigma : {actual}
+
+module Checked : Study = Filler
+"""
+    )
+    with pytest.raises(ModuleError, match="object 'Sigma' must enumerate its symbols"):
+        loads(source)
+
+
+def test_alphabet_hole_specializes_to_each_filling() -> None:
+    source = "import sigs\nimport StudyData\n" + _TOTAL
+    modules = {"sigs": _SIGNATURE + "\nhole StudyData : Study\n", **_FILLERS}
+    abstract = interpret_source(source, loader=MappingLoader(modules))
+    assert abstract.unfilled == (HoleModule(path=("StudyData",)),)
+    assert check_module_language(abstract) is not None
+
+    for filler, values in (("small", (1.0, 2.0)), ("large", (1.0, 2.0, 4.0))):
+        concrete = loads(source + f"\nlink StudyData = {filler}\n", modules=modules)
+        assert concrete.qiec is not None
+        result = invoke_entry(concrete.qiec, "total", data={"xs": torch.tensor(values)})
+        assert isinstance(result.value, int | float | torch.Tensor)
+        assert float(result.value) == sum(values)
+
+
+def test_generic_alphabet_cannot_assume_the_fillers_cardinality() -> None:
+    source = (
+        _SIGNATURE
+        + """
+module Filler
+    export object Sigma : {a, b}
+
+module Metric(StudyData : Study)
+    object Input : FinSet 1
+    object Out : Real 1
+    export program total(xs : Real[Fin StudyData.Sigma]) : Input -> Out
+        let answer = sum(xs + [0.0, 0.0])
+        return answer
+
+export module Specific = Metric(Filler)
+"""
+    )
+    with pytest.raises(QiecDiagnosticError, match="tensors of differing shapes"):
+        loads(source)
+
+    # The expression is well typed at the concrete filler's actual size.
+    concrete = "object Sigma : {a, b}\n" + _TOTAL.replace(
+        "StudyData.Sigma", "Sigma"
+    ).replace("sum(xs)", "sum(xs + [0.0, 0.0])")
+    loads(concrete)
+
+
+def test_manifest_alphabet_still_requires_the_written_symbols() -> None:
+    source = """\
+signature Study
+    object Sigma : {a, b}
+
+module Filler
+    export object Sigma : {x, y}
+
+module Checked : Study = Filler
+"""
+    with pytest.raises(ModuleError, match="differs from the signature"):
+        loads(source)
+
+
+def test_an_alphabet_hole_can_check_without_a_program() -> None:
+    source = "import sigs\nimport StudyData\nobject Alias : StudyData.Sigma\n"
+    modules = {"sigs": _SIGNATURE + "\nhole StudyData : Study\n"}
+    abstract = interpret_source(source, loader=MappingLoader(modules))
+    assert abstract.unfilled == (HoleModule(path=("StudyData",)),)
+    check_module_language(abstract)

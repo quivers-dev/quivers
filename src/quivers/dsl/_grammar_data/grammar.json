@@ -19185,8 +19185,17 @@
                         "type": "FIELD",
                         "name": "items",
                         "content": {
-                          "type": "SYMBOL",
-                          "name": "_statement"
+                          "type": "CHOICE",
+                          "members": [
+                            {
+                              "type": "SYMBOL",
+                              "name": "_statement"
+                            },
+                            {
+                              "type": "SYMBOL",
+                              "name": "alphabet_spec"
+                            }
+                          ]
                         }
                       },
                       {
@@ -19220,6 +19229,43 @@
               ]
             }
           ]
+        }
+      ]
+    },
+    "alphabet_spec": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "docs",
+              "content": {
+                "type": "SYMBOL",
+                "name": "doc_comment_group"
+              }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "alphabet"
+        },
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_newline"
         }
       ]
     },

@@ -102,6 +102,7 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("pattern_synonym_decl", "name"): "pattern",
     ("record_decl", "name"): "record",
     ("signature_decl", "name"): "signature",
+    ("alphabet_spec", "name"): "object",
     ("family_spec", "name"): "family",
     ("computation_spec", "name"): "computation",
     ("deduction_spec", "name"): "deduction",

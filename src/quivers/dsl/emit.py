@@ -71,6 +71,7 @@ from quivers.dsl.ast_nodes.modules import ImportDecl, OpenDecl
 from quivers.dsl.ast_nodes.linking import HoleDecl, LinkDecl, ShareDecl
 from quivers.dsl.ast_nodes.module_language import (
     MODULE_LANGUAGE_STATEMENT_TYPES,
+    AlphabetSpec,
     DeductionSpec,
     ImplicitDecl,
     ModuleApplication,
@@ -2815,6 +2816,8 @@ def _emit_module_language(stmt: Statement, indent: int) -> str:
         return _emit_module_decl(stmt, indent)
     if isinstance(stmt, ImplicitDecl):
         return _emit_module_decl(stmt.declaration, indent, "implicit ")
+    if isinstance(stmt, AlphabetSpec):
+        return _with_docs(stmt.docs, indent, f"alphabet {stmt.name}")
     if isinstance(stmt, QiecFamilySpec):
         head = f"family {stmt.name}{_emit_qiec_telescope(stmt.parameters)}"
         head += _emit_qiec_index_telescope(stmt.indices)

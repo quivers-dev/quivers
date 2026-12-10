@@ -2361,13 +2361,21 @@ module.exports = grammar({
           $._newline,
           $._indent,
           repeat1(choice(
-            field('items', $._statement),
+            field('items', choice($._statement, $.alphabet_spec)),
             field('laws', $.syntax_equations),
             $._newline,
           )),
           choice($._dedent, $._eof),
         ),
       ),
+    ),
+
+    /* An enumerated object specified without its sequence of symbols. */
+    alphabet_spec: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'alphabet',
+      field('name', $.identifier),
+      $._newline,
     ),
 
     /* A family specified by its kind alone (abstract), or by a type it

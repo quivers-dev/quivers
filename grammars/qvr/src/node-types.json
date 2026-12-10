@@ -1,5 +1,31 @@
 [
   {
+    "type": "alphabet_spec",
+    "named": true,
+    "fields": {
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "antiquotation",
     "named": true,
     "fields": {
@@ -22950,6 +22976,10 @@
         "required": false,
         "types": [
           {
+            "type": "alphabet_spec",
+            "named": true
+          },
+          {
             "type": "bundle_decl",
             "named": true
           },
@@ -26279,6 +26309,10 @@
   },
   {
     "type": "along",
+    "named": false
+  },
+  {
+    "type": "alphabet",
     "named": false
   },
   {

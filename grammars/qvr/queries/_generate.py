@@ -61,6 +61,7 @@ NODE_PATTERNS = """\
 ; ---------------------------------------------------------------------------
 
 (object_decl "object" @keyword)
+(alphabet_spec "alphabet" @keyword name: (identifier) @type)
 (index_decl "index" @keyword)
 (index_map_decl ["index" "map"] @keyword)
 (category_decl    names: (identifier) @type)

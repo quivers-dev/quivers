@@ -12,6 +12,7 @@ from collections.abc import Callable
 
 from quivers.dsl.ast_nodes import ExportDecl, ExprIdent, Statement
 from quivers.dsl.ast_nodes.module_language import (
+    AlphabetSpec,
     DeductionSpec,
     ImplicitDecl,
     ModuleApplication,
@@ -45,6 +46,7 @@ MODULE_LANGUAGE_KINDS = frozenset(
         "signature_decl",
         "module_decl",
         "implicit_decl",
+        "alphabet_spec",
         "family_spec",
         "computation_spec",
         "deduction_spec",
@@ -246,6 +248,13 @@ def walk_module_language_statement(
             declaration=_walk_module_decl(
                 t, _required_field(t, vid, "declaration"), walk_statement
             ),
+            line=line,
+            col=col,
+        )
+    if kind == "alphabet_spec":
+        return AlphabetSpec(
+            name=_field_text(t, vid, "name"),
+            docs=_docs(t, vid),
             line=line,
             col=col,
         )

@@ -389,3 +389,24 @@ signature Monoid
           (identifier)
           (identifier))
         (identifier)))))
+
+================================================================================
+Signature with an abstract alphabet
+================================================================================
+
+signature Study
+    alphabet Sigma
+
+object alphabet : FinSet 1
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (signature_decl
+    (identifier)
+    (alphabet_spec
+      (identifier)))
+  (object_decl
+    (identifier)
+    (discrete_constructor
+      (integer))))

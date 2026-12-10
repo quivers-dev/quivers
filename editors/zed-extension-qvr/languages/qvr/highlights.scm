@@ -23,6 +23,7 @@
   "aff"
   "algebra"
   "along"
+  "alphabet"
   "arc"
   "arcs"
   "as"
@@ -506,6 +507,7 @@
 ; ---------------------------------------------------------------------------
 
 (object_decl "object" @keyword)
+(alphabet_spec "alphabet" @keyword name: (identifier) @type)
 (index_decl "index" @keyword)
 (index_map_decl ["index" "map"] @keyword)
 (category_decl    names: (identifier) @type)

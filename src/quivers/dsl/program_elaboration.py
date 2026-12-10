@@ -105,6 +105,7 @@ from quivers.dsl.ast_nodes import (
     MorphismParam,
     ScalarParam,
     ScoreStep,
+    TypeAbstractAlphabet,
     TypeEnumSet,
     TypeFromExpr,
     TypeName,
@@ -13944,6 +13945,12 @@ def _object_table(statements: Sequence[object]) -> dict[str, ObjectInfo]:
         info: ObjectInfo | None = None
         if isinstance(statement.init, TypeEnumSet):
             info = ObjectInfo(extent=len(statement.init.elements), finite=True)
+        elif isinstance(statement.init, TypeAbstractAlphabet):
+            for name in statement.names:
+                table[name] = ObjectInfo(
+                    extent=IndexVariable(name=name, sort=NAT), finite=True
+                )
+            continue
         elif isinstance(statement.init, TypeFromExpr):
             expr = statement.init.expr
             if isinstance(expr, DiscreteConstructor) and expr.args == ("_",):

@@ -236,6 +236,26 @@ class ImplicitDecl(Statement):
     kind: Literal["implicit_decl"] = "implicit_decl"
 
 
+class AlphabetSpec(Statement):
+    """``alphabet A`` specifies an enumerated object in a signature.
+
+    Attributes
+    ----------
+    name : str
+        The object's name.
+    docs : tuple[str, ...]
+        Doc-comment lines.
+    line, col : int
+        The location of the declaration.
+    """
+
+    name: str
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["alphabet_spec"] = "alphabet_spec"
+
+
 class QiecFamilySpec(Statement):
     """``family T[params](indices) : Type [= U]``, a family without constructors.
 
@@ -332,6 +352,7 @@ MODULE_LANGUAGE_STATEMENT_TYPES: tuple[type[Statement], ...] = (
     SignatureDecl,
     ModuleDecl,
     ImplicitDecl,
+    AlphabetSpec,
     QiecComputationSpec,
     DeductionSpec,
 )
@@ -339,6 +360,7 @@ MODULE_LANGUAGE_STATEMENT_TYPES: tuple[type[Statement], ...] = (
 
 
 __all__ = [
+    "AlphabetSpec",
     "DeductionSpec",
     "ImplicitDecl",
     "MODULE_LANGUAGE_STATEMENT_TYPES",
