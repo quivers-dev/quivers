@@ -1306,3 +1306,67 @@ def test_relay_publishers_cannot_redirect_scans_to_private_services(
     with httpx.Client(transport=_PublicTransport()) as client:
         with pytest.raises(PackageIndexError, match="non-public"):
             client.get("https://pds.test/")
+
+
+def test_relay_review_retries_only_the_unacknowledged_mention(
+    network: FakeNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from contextlib import nullcontext
+    from unittest.mock import patch
+
+    from quivers.packages import _grant_discovery
+    from quivers.packages._grant_requests import request_grant
+
+    monkeypatch.setattr(
+        atindex,
+        "connect_owned_repository",
+        lambda url=None: network.repository(actor_of(url) if url else ALICE),
+    )
+    monkeypatch.setattr(_grant_discovery, "discover", lambda relay: iter([ALICE]))
+    monkeypatch.setattr(
+        _grant_discovery,
+        "discovered_repository",
+        lambda did: nullcontext(network.repository(did)),
+    )
+    _publish_worlds(network, tmp_path)
+    request_grant(INDEX, "worlds")
+    monkeypatch.setenv("QVR_SMTP_HOST", "mail.test")
+    monkeypatch.setenv("QVR_SMTP_FROM", "alerts@quivers.dev")
+    monkeypatch.delenv("QVR_SMTP_USERNAME", raising=False)
+    monkeypatch.delenv("QVR_SMTP_PASSWORD", raising=False)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "qvr",
+            "notify-grants",
+            "--index",
+            INDEX,
+            "--email",
+            "grants@quivers.dev",
+            "--mention",
+            "index.test",
+            "--bot",
+            "at://bob.test",
+            "--state",
+            str(tmp_path / "notify.db"),
+        ],
+    )
+    create = PdsRepository.create_record
+
+    def lose_reply(
+        repo: PdsRepository, collection: str, key: str, record: JsonObject
+    ) -> None:
+        create(repo, collection, key, record)
+        raise PackageIndexError("response interrupted")
+
+    monkeypatch.setattr(PdsRepository, "create_record", lose_reply)
+    with patch("smtplib.SMTP_SSL") as tls:
+        assert main() == 1
+        assert "response interrupted" in capsys.readouterr().err
+        assert main() == 0
+        tls.return_value.__enter__.return_value.send_message.assert_called_once()
+    assert sum(kind == "app.bsky.feed.post" for _, kind, _ in network.records) == 1

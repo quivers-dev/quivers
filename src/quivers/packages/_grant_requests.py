@@ -36,11 +36,11 @@ def _key(index: str, package: str) -> str:
 
 def _published(
     publisher: atindex.Publisher, name: str
-) -> tuple[atindex.PublishedPackage, str]:
+) -> tuple[atindex.PublishedPackage, str] | None:
     package = publisher.package(name)
     versions = publisher.available(name)
-    if package is None or not versions:
-        raise PackageIndexError(f"{name} needs an available release before review")
+    if package is None or package.name != name or not versions:
+        return None
     version = publisher.version(name, versions[-1])
     return package, version.entry.version.render()
 
@@ -56,7 +56,10 @@ def request_grant(url: str, name: str) -> str:
         raise PackageIndexError(f"invalid package name {name!r}") from error
     if index.get_record(ENTRY_COLLECTION, name) is not None:
         raise PackageIndexError(f"{url} already grants {name}")
-    package, _ = _published(atindex.Publisher(owner), name)
+    found = _published(atindex.Publisher(owner), name)
+    if found is None:
+        raise PackageIndexError(f"{name} needs an available release before review")
+    package, _ = found
     key = _key(index.did, uri)
     previous = owner.get_record(REQUEST, key)
     reference: JsonObject = {"uri": uri, "cid": package.cid}
@@ -119,16 +122,15 @@ def pending_reviews(
         name, cid = candidate
         if index.get_record(ENTRY_COLLECTION, name) is not None:
             continue
-        package = publisher.package(name)
-        versions = publisher.available(name)
-        if package is None or package.cid != cid or not versions:
+        found = _published(publisher, name)
+        if found is None or found[0].cid != cid:
             continue
-        version = publisher.version(name, versions[-1])
+        _, version = found
         yield Review(
             index=index.did,
             publisher=owner.did,
             name=name,
-            version=version.entry.version.render(),
+            version=version,
         )
 
 

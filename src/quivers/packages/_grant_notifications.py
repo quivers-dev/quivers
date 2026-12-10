@@ -210,10 +210,14 @@ def notify_grants(
     reviews = _reviews(index, publishers, relay, errors)
     try:
         if dry_run:
+            count = 0
             for review in reviews:
+                count += 1
                 print(
                     f"pending {review.reference} {review.version} on at://{review.index}"
                 )
+            if not count and not errors:
+                print(f"no pending grant requests at {url}")
         else:
             state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             with closing(sqlite3.connect(state, timeout=60)) as db:
