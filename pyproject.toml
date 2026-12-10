@@ -41,6 +41,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+arcweight = ["arcweight>=0.4"]
 dev = [
     "pytest>=7.0",
     "jsonschema>=4.26",
