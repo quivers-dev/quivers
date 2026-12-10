@@ -405,17 +405,18 @@ def test_local_tensor_and_compound_postfix_require_the_new_grammar(
 
 def test_data_dependency_hop_is_the_released_edge_before_the_working_grammar() -> None:
     edge = (data_release.SOURCE_REVISION, data_release.TARGET_REVISION)
-    assert edge == ("v0.83.0", "v0.84.0") == tuple(CHAIN[-3:-1])
+    assert edge == ("v0.83.0", "v0.84.0") == tuple(CHAIN[-4:-2])
     assert CHAIN[-1] == "HEAD"
     assert MIGRATORS[edge] is data_release.migrate
     assert COVERAGE[edge] == data_release.SOURCE_RULE_COVERAGE == frozenset()
     assert edge not in IDENTITY_PAIRS
-    # the working grammar extends the data dependency grammar, so the edge
-    # to HEAD is the developing release hop, not an identity
-    working = (working_release.SOURCE_REVISION, working_release.TARGET_REVISION)
-    assert working == ("v0.84.0", "HEAD")
-    assert MIGRATORS[working] is working_release.migrate
-    assert working not in IDENTITY_PAIRS
+    # v0.85.0 extends the data dependency grammar, so its edge is a release
+    # hop, not an identity, and the working grammar is v0.85.0's
+    release = (working_release.SOURCE_REVISION, working_release.TARGET_REVISION)
+    assert release == ("v0.84.0", "v0.85.0") == tuple(CHAIN[-3:-1])
+    assert MIGRATORS[release] is working_release.migrate
+    assert release not in IDENTITY_PAIRS
+    assert ("v0.85.0", "HEAD") in IDENTITY_PAIRS
 
 
 @pytest.mark.parametrize(

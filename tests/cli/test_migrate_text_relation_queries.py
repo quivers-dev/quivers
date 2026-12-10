@@ -98,8 +98,8 @@ def test_a_source_of_every_released_grammar_reaches_head_rewritten(
 ) -> None:
     # the released grammars 0.79 through 0.83 are one grammar and 0.84 only
     # extends it, so the released file is source of each, and the chain
-    # carries it through the hop to 0.84 and the release hop to the
-    # working grammar
+    # carries it through the hop to 0.84, the release hop to 0.85, and the
+    # identity to the working grammar
     path = "tests/experiments/fixtures/layers-spelling.qvr"
     migrated = compose_migration(revision, "HEAD")(_released(path))
     assert migrated == (_ROOT / path).read_bytes()
