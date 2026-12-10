@@ -10,6 +10,7 @@ import sys
 
 import pytest
 
+from quivers.core.relations.engine.interchange import SCHEMA_VERSION
 from quivers.incremental import engine
 from quivers.incremental.engine import (
     backend_identities,
@@ -188,6 +189,9 @@ def test_the_fingerprint_is_cached_per_process(source_tree: Path) -> None:
 def _install_arcweight(root: Path, version: str, build: bytes) -> None:
     """Write a package named `arcweight` with a version and a build file.
 
+    It declares the interchange schema Quivers reads, as an installed
+    ArcWeight the engine can load does.
+
     Parameters
     ----------
     root : Path
@@ -199,7 +203,9 @@ def _install_arcweight(root: Path, version: str, build: bytes) -> None:
     """
     package = root / "arcweight"
     package.mkdir(parents=True, exist_ok=True)
-    (package / "__init__.py").write_text(f"__version__ = {version!r}\n")
+    (package / "__init__.py").write_text(
+        f"__version__ = {version!r}\nARRAY_SCHEMA_VERSION = {SCHEMA_VERSION}\n"
+    )
     (package / "_arcweight.abi3.so").write_bytes(build)
 
 
