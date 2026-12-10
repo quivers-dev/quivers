@@ -294,6 +294,17 @@ class CholeskyFactor(ContinuousSpace):
         return (self.dim * self.dim,)
 
     @property
+    def matrix_shape(self) -> tuple[int, int]:
+        """The rows and columns of one element.
+
+        Returns
+        -------
+        tuple[int, int]
+            ``(dim, dim)``; the carrier holds the matrix flat, row-major.
+        """
+        return (self.dim, self.dim)
+
+    @property
     def ndim(self) -> int:
         return 1
 
@@ -471,6 +482,17 @@ class Covariance(ContinuousSpace):
         return (self.dim * self.dim,)
 
     @property
+    def matrix_shape(self) -> tuple[int, int]:
+        """The rows and columns of one element.
+
+        Returns
+        -------
+        tuple[int, int]
+            ``(dim, dim)``; the carrier holds the matrix flat, row-major.
+        """
+        return (self.dim, self.dim)
+
+    @property
     def ndim(self) -> int:
         return 1
 
@@ -508,6 +530,17 @@ class Correlation(ContinuousSpace):
     @property
     def shape(self) -> tuple[int, ...]:
         return (self.dim * self.dim,)
+
+    @property
+    def matrix_shape(self) -> tuple[int, int]:
+        """The rows and columns of one element.
+
+        Returns
+        -------
+        tuple[int, int]
+            ``(dim, dim)``; the carrier holds the matrix flat, row-major.
+        """
+        return (self.dim, self.dim)
 
     @property
     def ndim(self) -> int:
@@ -549,6 +582,17 @@ class Orthogonal(ContinuousSpace):
     @property
     def shape(self) -> tuple[int, ...]:
         return (self.dim * self.dim,)
+
+    @property
+    def matrix_shape(self) -> tuple[int, int]:
+        """The rows and columns of one element.
+
+        Returns
+        -------
+        tuple[int, int]
+            ``(dim, dim)``; the carrier holds the matrix flat, row-major.
+        """
+        return (self.dim, self.dim)
 
     @property
     def ndim(self) -> int:
@@ -606,6 +650,17 @@ class Stiefel(ContinuousSpace):
         return (self.rows * self.cols,)
 
     @property
+    def matrix_shape(self) -> tuple[int, int]:
+        """The rows and columns of one element.
+
+        Returns
+        -------
+        tuple[int, int]
+            ``(rows, cols)``; the carrier holds the matrix flat, row-major.
+        """
+        return (self.rows, self.cols)
+
+    @property
     def ndim(self) -> int:
         return 1
 
@@ -653,6 +708,17 @@ class LowerTriangular(ContinuousSpace):
     @property
     def shape(self) -> tuple[int, ...]:
         return (self.dim * self.dim,)
+
+    @property
+    def matrix_shape(self) -> tuple[int, int]:
+        """The rows and columns of one element.
+
+        Returns
+        -------
+        tuple[int, int]
+            ``(dim, dim)``; the carrier holds the matrix flat, row-major.
+        """
+        return (self.dim, self.dim)
 
     @property
     def ndim(self) -> int:

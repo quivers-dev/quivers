@@ -4580,6 +4580,7 @@ class _ProgramsMixin:
         self._sampleable_context_stack.append(sampleable_contexts)
         self._value_extents_stack.append(self._checked_value_extents(decl.name))
         checked_batch_shapes = {}
+        checked_batch_ranks: dict[str, int] = {}
         checked_module = self._available_qiec_module()
         if checked_module is not None:
             instantiated = self._instantiated_program_contracts.get(decl.name)
@@ -4600,6 +4601,7 @@ class _ProgramsMixin:
                     plate = PlateShape(batch=site.batch, event=site.event)
                     if instantiated is not None:
                         plate = substitute_plate(plate, instantiated[1])
+                    checked_batch_ranks[site.name] = len(plate.batch)
                     batch_shape: list[int] = []
                     for axis in plate.batch:
                         size = axis.size
@@ -4680,7 +4682,7 @@ class _ProgramsMixin:
                     step.col,
                 )
                 annotated_event = self._annotation_is_event_axis(
-                    step, idx_space, bound_vars
+                    step, self._checked_batch_rank(checked_batch_ranks, step)
                 )
                 if annotated_event is not None:
                     if step.name in bound_vars:
@@ -4780,15 +4782,16 @@ class _ProgramsMixin:
                 axes_cod = self._axes_codomain(getattr(step, "axes", None))
                 if axes_cod is not None:
                     cod_space = axes_cod
-                # A matrix-valued family draws one `K x K` variate, not
-                # a plate of them: the index annotation supplies the
-                # matrix dimension `K` (there is no other width in
-                # scope) and the step compiles to a single draw rather
-                # than a plate.
+                # A matrix-valued family whose checked site has no batch
+                # axis draws one `K x K` variate, not a plate of them:
+                # the index annotation supplies the matrix dimension `K`
+                # and the step compiles to a single draw. Otherwise the
+                # annotation is the plate, and each row draws a matrix
+                # whose shape the arguments or the ``[over=...]`` axes fix.
                 matrix_spec = self._matrix_family_spec(step.morphism)
                 is_matrix_draw = (
                     matrix_spec is not None or step.morphism == "InverseWishart"
-                )
+                ) and self._checked_batch_rank(checked_batch_ranks, step) == 0
                 if is_matrix_draw:
                     if axes_cod is not None:
                         raise CompileError(
@@ -7459,38 +7462,63 @@ class _ProgramsMixin:
             return _checked_local_extents(parameters, body)
         return _checked_local_extents(computation.parameters, computation.body)
 
+    def _checked_batch_rank(self, ranks: Mapping[str, int], step: PlateDrawStep) -> int:
+        """The number of batch axes the checked program gives an annotated draw.
+
+        Parameters
+        ----------
+        ranks : Mapping[str, int]
+            The batch rank of each site of the checked program.
+        step : PlateDrawStep
+            The annotated draw.
+
+        Returns
+        -------
+        int
+            The number of batch axes of the draw's checked site.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the checked program failed to lower, with its diagnostic.
+        CompileError
+            If the checked program has no site for the draw.
+        """
+        if step.name not in ranks:
+            # A checked program that fails to lower says why first.
+            _ = self.qiec_module
+            raise CompileError(
+                f"the checked program has no site for the draw of {step.name!r}",
+                step.line,
+                step.col,
+            )
+        return ranks[step.name]
+
     def _annotation_is_event_axis(
-        self,
-        step: PlateDrawStep,
-        index: SetObject,
-        bound_vars: Mapping[str, AnySpace | None],
+        self, step: PlateDrawStep, checked_batch_rank: int
     ) -> str | None:
         """The object an index annotation names as a vector family's event axis.
 
-        A vector family's draw annotated ``w : K`` with no axis-role
-        clause is one variate over ``K`` unless its arguments fix an
-        event of another size, as the checked elaboration reads it:
-        ``Dirichlet(concentration=1.0)`` annotated ``: K`` is one point
-        of the ``K``-simplex, while ``Dirichlet(concentration=[1.0, 2.0,
-        3.0])`` annotated ``: Item`` is one three-simplex point per item.
-        An argument fixes the event when it is a list, whose length is
-        the event's size, or a name bound to a vector.
+        The checked elaboration decides what an annotation names: a draw
+        whose checked site has no batch axis reads its annotation ``w :
+        K`` as its event axis (``Dirichlet(concentration=1.0)`` annotated
+        ``: K`` is one point of the ``K``-simplex), and any other as its
+        plate.
 
         Parameters
         ----------
         step : PlateDrawStep
             The annotated draw.
-        index : SetObject
-            The annotation's object.
-        bound_vars : Mapping[str, AnySpace | None]
-            The spaces of the names bound so far.
+        checked_batch_rank : int
+            The number of batch axes of the draw's checked site.
 
         Returns
         -------
         str | None
-            The annotation's object name when it is the event axis;
-            ``None`` when it is the plate, when the family has no event
-            axis of rank one, or when the draw states its axes.
+            The annotation's object name when it is the event axis of a
+            family of event rank one; ``None`` when it is the plate, when
+            the family has no event axis of rank one, or when the draw
+            states its axes.
         """
         record = self._distribution_families.get(step.morphism)
         if (
@@ -7499,25 +7527,8 @@ class _ProgramsMixin:
             or get_inline_param_names(step.morphism, self._family_catalog) is None
             or getattr(step, "axes", None) is not None
             or not isinstance(step.index, TypeName)
+            or checked_batch_rank != 0
         ):
-            return None
-        sizes: set[int] = set()
-        for argument in step.args or ():
-            value = argument.value if isinstance(argument, DrawArgNamed) else argument
-            if isinstance(value, DrawArgList) and value.items:
-                sizes.add(len(value.items))
-            elif isinstance(value, DrawArgName):
-                space = bound_vars.get(value.text)
-                if isinstance(space, Euclidean) and space.plate_rows is None:
-                    if space.dim > 1:
-                        sizes.add(space.dim)
-                elif isinstance(space, ContinuousSpace) and not isinstance(
-                    space, Euclidean
-                ):
-                    dim = getattr(space, "dim", None)
-                    if isinstance(dim, int) and dim > 1:
-                        sizes.add(dim)
-        if sizes and sizes != {int(index.size)}:
             return None
         return step.index.name
 
