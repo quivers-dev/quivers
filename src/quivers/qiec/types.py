@@ -770,7 +770,13 @@ class AbstractAxisExtent(QiecModel):
     tag: Literal["abstract_axis_extent"] = "abstract_axis_extent"
 
     def _local_key(self) -> tuple[tuple[Hashable, ...], tuple[ValueModel, ...]]:
-        """Key the nominal axis independently of how it was written."""
+        """Key the nominal axis independently of how it was written.
+
+        Returns
+        -------
+        tuple
+            The comparison keys for the nominal axis and extent tag.
+        """
         return self._comparison_key(self.axis, self.tag)
 
 
