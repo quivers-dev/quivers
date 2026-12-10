@@ -461,7 +461,11 @@ selects the document’s own experiment.
 Native selectors start at `result.value` or `result.log_joint`. Append
 field names or zero-based coordinates for structured values. A fit offers
 `summary.SITE.STATISTIC` and `quantile.SITE.PERCENTILE`, with event coordinates
-after the statistic or percentile where needed. A learning run offers
+after the statistic or percentile where needed. A statistic is the posterior `mean` or `sd`, or
+a convergence diagnostic of the retained draws: the rank-normalized split R-hat `r_hat` (null for
+one chain), the bulk and tail effective sample sizes `ess_bulk` and `ess_tail`, or the Monte Carlo
+standard errors of the mean and of the standard deviation, `mcse_mean` and `mcse_sd`. These are
+the estimators of [`quivers.diagnostics.convergence`](../../api/diagnostics/convergence.md), computed on split chains. A learning run offers
 `metrics.NAME`, `exact.NAME` when the provider has an exact result, and
 `losses.INDEX`. A second line in the request fence is an optional frozen
 display. The verifier compares it with the selected value and formatter.

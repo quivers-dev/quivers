@@ -744,6 +744,8 @@ def _fit_outputs(
                 "r_hat": _tensor_json(item.r_hat),
                 "ess_bulk": _tensor_json(item.ess_bulk),
                 "ess_tail": _tensor_json(item.ess_tail),
+                "mcse_mean": _tensor_json(item.mcse_mean),
+                "mcse_sd": _tensor_json(item.mcse_sd),
             }
             for site, item in summaries.items()
         },
