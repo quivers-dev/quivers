@@ -11,7 +11,9 @@ match a symbol and the second would not parse. The hop writes a space
 after every such ``.``, the spelling the tabulation already requires
 before a name, so each keeps its released tree and meaning. No released
 construct writes a string literal directly after a member ``.``, which
-the released grammar accepts only before an identifier.
+the released grammar accepts only before an identifier. Only a ``.`` that
+ends a run of a node's own tokens is such a separator: a string literal or
+a comment is one run, so a ``."`` inside it is never edited.
 """
 
 from __future__ import annotations
@@ -43,24 +45,26 @@ def _separate(view: SchemaView) -> Iterator[Edit]:
     Yields
     ------
     Edit
-        One insertion after each ``.`` token that follows a name and
-        precedes a ``"`` with no space between.
+        One insertion after each ``.`` that ends a run of a node's own
+        tokens, follows a name, and precedes a ``"`` with no space between.
     """
     source = view.source
     seen: set[int] = set()
     for vertex in view.schema.vertices:
         for start, text in view.interstitials(vertex.id):
-            for offset, character in enumerate(text):
-                position = start + offset
-                if (
-                    character == "."
-                    and position not in seen
-                    and position > 0
-                    and source[position - 1] in _NAME_BYTES
-                    and source[position + 1 : position + 2] == b'"'
-                ):
-                    seen.add(position)
-                    yield Edit(start=position + 1, end=position + 1, replacement=" ")
+            # a separating ``.`` ends its run, so the ``"`` after it opens
+            # the next child; inside a string literal or comment it never does
+            if not text.endswith("."):
+                continue
+            position = start + len(text) - 1
+            if (
+                position not in seen
+                and position > 0
+                and source[position - 1] in _NAME_BYTES
+                and source[position + 1 : position + 2] == b'"'
+            ):
+                seen.add(position)
+                yield Edit(start=position + 1, end=position + 1, replacement=" ")
 
 
 FEATURE = Feature(
@@ -100,6 +104,14 @@ FEATURE = Feature(
         D.E =>
             let s = World.e
             return 2.0
+""",
+        ),
+        IdentityProbe(
+            name="dot-quote-inside-strings-and-comments",
+            source=b"""define f() : String !{} =
+    let s = "ms."  # note."q"
+    let t = "pub.layers."
+    return s
 """,
         ),
     ),
