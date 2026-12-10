@@ -1,18 +1,21 @@
-"""Canonical type constructors shared by the kernel, prelude, and compiler.
+"""Canonical type constructors and prelude interfaces of the kernel and compiler.
 
 These constructors live in the ``builtin`` namespace, so ``Site``,
 ``Sampleable``, ``Tensor``, and ``LogWeight`` mean the same type in every
 module without any module declaring them. The prelude's handlers are typed
 against them, the checker types distribution construction and log-density
 evaluation with them, and the compiler elaborates a program's steps into
-them.
+them. The prelude's effect interfaces and their operations are named
+here too, so a module that checks a handler against one need not load the
+handlers themselves.
 """
 
 from __future__ import annotations
 
-from quivers.qiec.identifiers import TypeId
+from quivers.qiec.identifiers import EffectId, OperationId, TypeId
 from quivers.qiec.kinds import IndexBinder, ShapeSort, TypeBinder
 from quivers.qiec.types import (
+    EffectRef,
     IndexTerm,
     RecordType,
     ShapeIndex,
@@ -188,7 +191,112 @@ def tensor_shape(type_: TypeExpr) -> tuple[TypeExpr, tuple[IndexTerm, ...]] | No
     return None
 
 
+def _effect_ref(name: str) -> EffectRef:
+    """An unsaturated reference to a prelude effect interface.
+
+    Parameters
+    ----------
+    name : str
+        The interface's name.
+
+    Returns
+    -------
+    EffectRef
+        The declaration reference, in the ``prelude`` namespace so it
+        names the same interface in every module.
+    """
+    return EffectRef(id=EffectId.derive("prelude", name), name=name)
+
+
+def _operation_id(effect: EffectRef, name: str) -> OperationId:
+    """The identity of one operation on a prelude interface.
+
+    Parameters
+    ----------
+    effect : EffectRef
+        The interface that declares it.
+    name : str
+        The operation's name.
+
+    Returns
+    -------
+    OperationId
+        The identity, derived from the interface and the name, so two
+        interfaces may each declare `get` without collision.
+    """
+    return OperationId.derive(str(effect.id), name)
+
+
+RANDOM = _effect_ref("Random")
+"""``Random``: the prelude interface for drawing a value at a sample site."""
+
+RANDOM_SAMPLE = _operation_id(RANDOM, "sample")
+"""``Random.sample``: draw a value of type ``A`` at a site from a ``Sampleable[A]``."""
+
+SCORE = _effect_ref("Score")
+"""``Score``: the prelude interface for adding a log-density contribution."""
+
+SCORE_ADD = _operation_id(SCORE, "add")
+"""``Score.add``: add one ``LogWeight`` to the running score."""
+
+STATE_EFFECT_REF = _effect_ref("State")
+"""``State[S]``: the prelude interface for one mutable cell of type ``S``."""
+
+STATE_GET = _operation_id(STATE_EFFECT_REF, "get")
+"""``State.get``: read the cell."""
+
+STATE_PUT = _operation_id(STATE_EFFECT_REF, "put")
+"""``State.put``: overwrite the cell."""
+
+ABORT = _effect_ref("Abort")
+"""``Abort[P]``: the prelude interface for stopping with a payload of type ``P``."""
+
+ABORT_ABORT = _operation_id(ABORT, "abort")
+"""``Abort.abort``: stop the computation with an error payload."""
+
+CHOOSE = _effect_ref("Choose")
+"""``Choose``: the prelude interface for nondeterministic choice."""
+
+CHOOSE_CHOOSE = _operation_id(CHOOSE, "choose")
+"""``Choose.choose``: pick one of a collection of alternatives."""
+
+WEIGHT = _effect_ref("Weight")
+"""``Weight[K]``: the prelude interface for accumulating a semiring weight of type ``K``."""
+
+WEIGHT_ADD = _operation_id(WEIGHT, "add")
+"""``Weight.add``: fold one weight into the running total in the handler's semiring."""
+
+COMPUTE = _effect_ref("Compute")
+"""``Compute[X, A]``: the prelude interface for a host computation; see :data:`COMPUTE_EFFECT`."""
+
+COMPUTE_APPLY = _operation_id(COMPUTE, "apply")
+"""``Compute.apply``: run the host computation on an argument of type ``X``."""
+
+PARAM = _effect_ref("Param")
+"""``Param``: the prelude interface for learned parameter lookup; see :data:`PARAM_EFFECT`."""
+
+PARAM_GET = _operation_id(PARAM, "get")
+"""``Param.get``: read a learned parameter by name."""
+
+
 __all__ = [
+    "RANDOM",
+    "RANDOM_SAMPLE",
+    "SCORE",
+    "SCORE_ADD",
+    "STATE_EFFECT_REF",
+    "STATE_GET",
+    "STATE_PUT",
+    "ABORT",
+    "ABORT_ABORT",
+    "CHOOSE",
+    "CHOOSE_CHOOSE",
+    "WEIGHT",
+    "WEIGHT_ADD",
+    "COMPUTE",
+    "COMPUTE_APPLY",
+    "PARAM",
+    "PARAM_GET",
     "BUILTIN_TYPE_CONSTRUCTORS",
     "ELEMENT",
     "ELEMENT_BINDER",

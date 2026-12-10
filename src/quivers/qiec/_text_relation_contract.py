@@ -13,22 +13,14 @@ from __future__ import annotations
 
 from quivers.core.algebras import LOG_PROB
 from quivers.core.relations.switches import ClosureOptions
-from quivers.qiec._relation_operations import _RelationInterface
-from quivers.qiec.builtins import COMPUTE, COMPUTE_APPLY
-from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
+from quivers.qiec._relation_layout import as_cascade, relation_layout
+from quivers.qiec.canonical import COMPUTE, COMPUTE_APPLY, LOG_WEIGHT, tensor_type
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.contracts import ParameterId
 from quivers.qiec.effects import EMPTY_ROW, HandlerDef, ResumptionGrade
 from quivers.qiec.foreign import TextRelationQuery
 from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.kinds import NAT
-from quivers.qiec.relation_cascades import RelationCascadeSpec, RelationCascadeStep
-from quivers.qiec.relation_composition import ComposedRelationSpec
-from quivers.qiec.relation_transforms import (
-    BinaryRelationTransformSpec,
-    UnaryRelationTransformSpec,
-)
-from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.types import (
     INT,
     REAL,
@@ -76,96 +68,6 @@ LIMITS_TYPE = RecordType(
 )
 """The record of query limits that `std.strings.Limits` names, as a query
 request receives it: the bounds and the iterative-solve settings."""
-
-
-def relation_layout(relation: object) -> _RelationInterface:
-    """Return the typed tape layout of an authored relation.
-
-    Parameters
-    ----------
-    relation : object
-        A primitive specification or a derived recipe.
-
-    Returns
-    -------
-    _RelationInterface
-        The result tapes, the input arity, and the scalar algebra.
-
-    Raises
-    ------
-    TypeError
-        If the value is not an authored relation specification.
-    """
-    if isinstance(relation, RationalRelationSpec):
-        return _RelationInterface.of(relation)
-    if isinstance(relation, RelationCascadeSpec):
-        return relation._layout
-    if isinstance(
-        relation,
-        UnaryRelationTransformSpec | BinaryRelationTransformSpec,
-    ):
-        return relation._layout()
-    if isinstance(relation, ComposedRelationSpec):
-        return as_cascade(relation)._layout
-    raise TypeError("a text relation query requires an authored relation")
-
-
-def as_cascade(relation: object) -> RelationCascadeSpec:
-    """Express any authored relation as a cascade whose last step is the result.
-
-    Parameters
-    ----------
-    relation : object
-        A primitive specification or a derived recipe.
-
-    Returns
-    -------
-    RelationCascadeSpec
-        The same relation as one acyclic step table.
-
-    Raises
-    ------
-    TypeError
-        If the value is not an authored relation specification.
-    """
-    if isinstance(relation, RelationCascadeSpec):
-        return relation
-    if isinstance(relation, RationalRelationSpec):
-        return RelationCascadeSpec(
-            steps=(RelationCascadeStep(name="relation", primitive=relation),)
-        )
-    if isinstance(relation, ComposedRelationSpec):
-        operands = (relation.left, relation.right)
-        operation = "compose"
-        extra: dict[str, object] = {}
-    elif isinstance(relation, BinaryRelationTransformSpec):
-        operands = (relation.left, relation.right)
-        operation = relation.operation
-        extra = {
-            "positions": relation.shared_tapes or (),
-            "keep_shared": relation.keep_shared,
-        }
-    elif isinstance(relation, UnaryRelationTransformSpec):
-        operands = (relation.source,)
-        operation = relation.operation
-        extra = {"positions": relation.positions, "word": relation.word}
-    else:
-        raise TypeError("a text relation query requires an authored relation")
-    steps = tuple(
-        RelationCascadeStep(name=f"operand{index}", primitive=operand)
-        for index, operand in enumerate(operands)
-    )
-    return RelationCascadeSpec(
-        steps=(
-            *steps,
-            RelationCascadeStep(
-                name="result",
-                operation=operation,  # type: ignore[arg-type]
-                operands=tuple(range(len(steps))),
-                **extra,  # type: ignore[arg-type]
-            ),
-        )
-    )
 
 
 def weight_fields(
@@ -483,12 +385,10 @@ __all__ = [
     "LIMITS_TYPE",
     "LIMIT_BOUNDS_TYPE",
     "LIMIT_SOLVE_DEFAULTS",
-    "as_cascade",
     "carrier_type",
     "first_order_type",
     "query_types",
     "record_types",
-    "relation_layout",
     "slot_constants",
     "validate_text_relation",
     "weight_fields",

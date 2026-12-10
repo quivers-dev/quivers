@@ -38,7 +38,7 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
 from quivers.qiec.kinds import NAT
 from quivers.qiec.contracts import ParameterId
-from quivers.qiec.foreign import KERNEL_ALGEBRAS
+from quivers.qiec._kernel_algebras import KERNEL_ALGEBRAS
 from quivers.qiec.types import REAL, AxisExtent, IndexLiteral, TypeExpr
 
 

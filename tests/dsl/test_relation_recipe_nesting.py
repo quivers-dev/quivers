@@ -20,7 +20,8 @@ from quivers.dsl import loads, parse
 from quivers.dsl._relation_specs import authored_relation_specs
 from quivers.dsl.emit import module_to_source
 from quivers.core.relations.switches import engine_options
-from quivers.qiec._text_relation_contract import relation_layout, weight_fields
+from quivers.qiec._relation_layout import relation_layout
+from quivers.qiec._text_relation_contract import weight_fields
 from quivers.qiec._text_relation import recipe_leaves
 from quivers.qiec.entries import invoke_entry
 from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord

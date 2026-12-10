@@ -22,6 +22,23 @@ import torch
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import (
+    RANDOM,
+    RANDOM_SAMPLE,
+    SCORE,
+    SCORE_ADD,
+    STATE_EFFECT_REF,
+    STATE_GET,
+    STATE_PUT,
+    ABORT,
+    ABORT_ABORT,
+    CHOOSE,
+    CHOOSE_CHOOSE,
+    WEIGHT,
+    WEIGHT_ADD,
+    COMPUTE,
+    COMPUTE_APPLY,
+    PARAM,
+    PARAM_GET,
     ELEMENT,
     ELEMENT_BINDER,
     LOG_WEIGHT,
@@ -78,7 +95,6 @@ from quivers.qiec.evaluator import (
     RuntimeValidator,
 )
 from quivers.qiec.identifiers import (
-    EffectId,
     EffectInstanceId,
     HandlerId,
     OperationId,
@@ -129,46 +145,6 @@ WEIGHTED_RESULT = TypeApplication(
 )
 
 
-def _effect_ref(name: str) -> EffectRef:
-    """An unsaturated reference to a prelude effect interface.
-
-    Parameters
-    ----------
-    name : str
-        The interface's name.
-
-    Returns
-    -------
-    EffectRef
-        The declaration reference, in the ``prelude`` namespace so it
-        names the same interface in every module.
-    """
-    return EffectRef(id=EffectId.derive("prelude", name), name=name)
-
-
-def _operation_id(effect: EffectRef, name: str) -> OperationId:
-    """The identity of one operation on a prelude interface.
-
-    Parameters
-    ----------
-    effect : EffectRef
-        The interface that declares it.
-    name : str
-        The operation's name.
-
-    Returns
-    -------
-    OperationId
-        The identity, derived from the interface and the name, so two
-        interfaces may each declare `get` without collision.
-    """
-    return OperationId.derive(str(effect.id), name)
-
-
-RANDOM = _effect_ref("Random")
-"""``Random``: the prelude interface for drawing a value at a sample site."""
-RANDOM_SAMPLE = _operation_id(RANDOM, "sample")
-"""``Random.sample``: draw a value of type ``A`` at a site from a ``Sampleable[A]``."""
 RANDOM_EFFECT = EffectDef(
     ref=RANDOM,
     telescope=(),
@@ -187,10 +163,6 @@ RANDOM_EFFECT = EffectDef(
 )
 """The declaration of :data:`RANDOM`."""
 
-SCORE = _effect_ref("Score")
-"""``Score``: the prelude interface for adding a log-density contribution."""
-SCORE_ADD = _operation_id(SCORE, "add")
-"""``Score.add``: add one ``LogWeight`` to the running score."""
 SCORE_EFFECT = EffectDef(
     ref=SCORE,
     telescope=(),
@@ -206,12 +178,6 @@ SCORE_EFFECT = EffectDef(
 )
 """The declaration of :data:`SCORE`."""
 
-STATE_EFFECT_REF = _effect_ref("State")
-"""``State[S]``: the prelude interface for one mutable cell of type ``S``."""
-STATE_GET = _operation_id(STATE_EFFECT_REF, "get")
-"""``State.get``: read the cell."""
-STATE_PUT = _operation_id(STATE_EFFECT_REF, "put")
-"""``State.put``: overwrite the cell."""
 STATE_EFFECT = EffectDef(
     ref=STATE_EFFECT_REF,
     telescope=(_S_BINDER,),
@@ -230,10 +196,6 @@ STATE_EFFECT = EffectDef(
 )
 """The declaration of :data:`STATE_EFFECT_REF`; :func:`state_effect` applies it."""
 
-ABORT = _effect_ref("Abort")
-"""``Abort[P]``: the prelude interface for stopping with a payload of type ``P``."""
-ABORT_ABORT = _operation_id(ABORT, "abort")
-"""``Abort.abort``: stop the computation with an error payload."""
 ABORT_EFFECT = EffectDef(
     ref=ABORT,
     telescope=(_P_BINDER,),
@@ -249,10 +211,6 @@ ABORT_EFFECT = EffectDef(
 )
 """The declaration of :data:`ABORT`; :func:`abort_effect` applies it."""
 
-CHOOSE = _effect_ref("Choose")
-"""``Choose``: the prelude interface for nondeterministic choice."""
-CHOOSE_CHOOSE = _operation_id(CHOOSE, "choose")
-"""``Choose.choose``: pick one of a collection of alternatives."""
 CHOOSE_EFFECT = EffectDef(
     ref=CHOOSE,
     telescope=(),
@@ -268,10 +226,6 @@ CHOOSE_EFFECT = EffectDef(
 )
 """The declaration of :data:`CHOOSE`."""
 
-WEIGHT = _effect_ref("Weight")
-"""``Weight[K]``: the prelude interface for accumulating a semiring weight of type ``K``."""
-WEIGHT_ADD = _operation_id(WEIGHT, "add")
-"""``Weight.add``: fold one weight into the running total in the handler's semiring."""
 WEIGHT_EFFECT = EffectDef(
     ref=WEIGHT,
     telescope=(_K_BINDER,),
@@ -290,10 +244,6 @@ WEIGHT_EFFECT = EffectDef(
 _X_BINDER = TypeBinder(name="input")
 INPUT = TypeVariable(name="input")
 
-COMPUTE = _effect_ref("Compute")
-"""``Compute[X, A]``: the prelude interface for a host computation; see :data:`COMPUTE_EFFECT`."""
-COMPUTE_APPLY = _operation_id(COMPUTE, "apply")
-"""``Compute.apply``: run the host computation on an argument of type ``X``."""
 COMPUTE_EFFECT = EffectDef(
     ref=COMPUTE,
     telescope=(_X_BINDER, _ANSWER_BINDER),
@@ -315,10 +265,6 @@ this interface asks the handler installed for it, which a runtime
 provider supplies, so the dependence is explicit in the row.
 """
 
-PARAM = _effect_ref("Param")
-"""``Param``: the prelude interface for learned parameter lookup; see :data:`PARAM_EFFECT`."""
-PARAM_GET = _operation_id(PARAM, "get")
-"""``Param.get``: read a learned parameter by name."""
 PARAM_EFFECT = EffectDef(
     ref=PARAM,
     telescope=(),

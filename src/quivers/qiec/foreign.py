@@ -22,9 +22,8 @@ counting algebra refuses its own closure, and a truth value is ``0`` or
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from functools import cached_property
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
 import didactic.api as dx
@@ -32,14 +31,6 @@ import torch
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.core.algebras import (
-    BOOLEAN,
-    COUNTING,
-    GODEL,
-    LOG_PROB,
-    MARKOV,
-    MAX_PLUS,
-    REAL,
-    TROPICAL,
     Semiring,
 )
 from quivers.core.laws import (
@@ -52,7 +43,9 @@ from quivers.core.laws import (
     Law,
 )
 from quivers._positions import demand
+from quivers.qiec._kernel_algebras import KERNEL_ALGEBRAS
 from quivers.qiec._models import QiecModel
+from quivers.qiec._relation_layout import relation_layout
 from quivers.qiec.contracts import ParameterId, PresentationId
 from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.numbers import NumberDomain, machine_value
@@ -72,23 +65,6 @@ if TYPE_CHECKING:
     from quivers.qiec.rules import RulePresentation
     from quivers.stochastic.planning import Plan, RuleJoin
 
-
-KERNEL_ALGEBRAS: Mapping[str, Semiring] = MappingProxyType(
-    {
-        member.subject.name: member
-        for member in (
-            LOG_PROB,
-            MAX_PLUS,
-            TROPICAL,
-            BOOLEAN,
-            GODEL,
-            COUNTING,
-            REAL,
-            MARKOV,
-        )
-    }
-)
-"""The shipped semirings with a scalar carrier, by the subject of their claims."""
 
 KERNEL_CARRIERS: tuple[TypeExpr, ...] = (LOG_WEIGHT, REAL_TYPE, BOOL, INT)
 """The kernel types that hold the element of a kernel semiring."""
@@ -1157,8 +1133,6 @@ class TextRelationQuery(QiecModel):
             A tape, alphabet, relation, or query is incompatible with the
             request.
         """
-        from quivers.qiec._text_relation_contract import relation_layout
-
         layout = relation_layout(self.relation)
         if (
             len(self.alphabets) != len(layout.tapes)

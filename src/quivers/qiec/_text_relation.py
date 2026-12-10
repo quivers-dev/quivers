@@ -26,7 +26,7 @@ import didactic.api as dx
 import numpy as np
 import torch
 
-from quivers._values import OPAQUE_BY_VALUE, ValueModel, opaque_by_value
+from quivers._values import HeldValue, OPAQUE_BY_VALUE, ValueModel, opaque_by_value
 from quivers.core.algebras import LOG_PROB, MARKOV, Semiring
 from quivers.core.exact import RationalTensor
 from quivers.core.relations import (
@@ -69,12 +69,8 @@ from quivers.core.relations.paths import (
 )
 from quivers.qiec._relation_operations import _RelationInterface
 from quivers.qiec._symbol_codes import decode
-from quivers.qiec._text_relation_contract import (
-    as_cascade,
-    relation_layout,
-    slot_constants,
-    weight_fields,
-)
+from quivers.qiec._relation_layout import as_cascade, relation_layout
+from quivers.qiec._text_relation_contract import slot_constants, weight_fields
 from quivers.qiec.builtins import compute_handler
 from quivers.qiec.canonical import LOG_WEIGHT
 from quivers.qiec.contracts import ParameterId
@@ -576,6 +572,65 @@ def _read_record(value: object, labels: tuple[str, ...]) -> dict[str, object]:
         return {}
     assert isinstance(value, tuple) and len(value) == len(labels)
     return dict(zip(labels, value, strict=True))
+
+
+def batch_items(answers: HeldValue, extent: int) -> list[HeldValue]:
+    """Each item's answer, from the answer of a batch over items.
+
+    Parameters
+    ----------
+    answers : HeldValue
+        What `evaluate_batch` returned: a tensor over items, a counts
+        record whose fields have a leading item axis, or that record's
+        first-order encoding.
+    extent : int
+        The number of items.
+
+    Returns
+    -------
+    list of HeldValue
+        One answer per item, of the single query's shape.
+
+    Raises
+    ------
+    TypeError
+        If a field of the answer is not a tensor over items.
+    """
+    if isinstance(answers, RuntimeRecord):
+        fields = tuple(_items_of(field, extent) for field in answers.values)
+        return [
+            RuntimeRecord(labels=answers.labels, values=tuple(f[i] for f in fields))
+            for i in range(extent)
+        ]
+    if isinstance(answers, tuple):
+        fields = tuple(_items_of(field, extent) for field in answers)
+        return [tuple(field[i] for field in fields) for i in range(extent)]
+    return list(_items_of(answers, extent))
+
+
+def _items_of(field: HeldValue, extent: int) -> tuple[torch.Tensor, ...]:
+    """A batched field's value at each item.
+
+    Parameters
+    ----------
+    field : HeldValue
+        A tensor with a leading item axis.
+    extent : int
+        The number of items.
+
+    Returns
+    -------
+    tuple of torch.Tensor
+        The field at each item.
+
+    Raises
+    ------
+    TypeError
+        If the field is not a tensor over ``extent`` items.
+    """
+    if not isinstance(field, torch.Tensor) or field.shape[:1] != (extent,):
+        raise TypeError(f"a batched answer holds a tensor over its {extent} items")
+    return field.unbind(0)
 
 
 def _build_record(entries: dict[str, object], encoded: bool) -> object:

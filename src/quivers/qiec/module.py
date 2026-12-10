@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from quivers._values import HeldValue, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
+from quivers.qiec._string_graph_contract import validate_string_graph
+from quivers.qiec._text_relation_contract import validate_text_relation
 import didactic.api as dx
 
 from collections.abc import Mapping
@@ -914,12 +916,8 @@ def validate_module(module: QiecModule) -> KernelRegistry:
 
                 validate_linear_goal(handler, handler.foreign, registry, module.module)
             elif isinstance(handler.foreign, TextRelationQuery):
-                from quivers.qiec._text_relation_contract import validate_text_relation
-
                 validate_text_relation(handler, handler.foreign, registry)
             elif isinstance(handler.foreign, StringGraphQuery | StringGraphBeliefQuery):
-                from quivers.qiec._string_graph_contract import validate_string_graph
-
                 validate_string_graph(handler, handler.foreign, registry)
             elif isinstance(handler.foreign, DeductionBooleanChart):
                 from quivers.qiec._boolean_chart import validate_boolean_chart

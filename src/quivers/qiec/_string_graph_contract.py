@@ -19,8 +19,7 @@ from quivers.qiec._text_relation_contract import (
     relation_layout,
     word_family,
 )
-from quivers.qiec.builtins import COMPUTE, COMPUTE_APPLY
-from quivers.qiec.canonical import LOG_WEIGHT
+from quivers.qiec.canonical import COMPUTE, COMPUTE_APPLY, LOG_WEIGHT
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.effects import EMPTY_ROW, HandlerDef, ResumptionGrade
 from quivers.qiec.foreign import StringGraphBeliefQuery, StringGraphQuery

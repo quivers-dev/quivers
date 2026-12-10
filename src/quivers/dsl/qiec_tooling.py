@@ -24,7 +24,7 @@ from quivers.dsl._string_graph_members import (
     string_graph_members,
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.qiec._text_relation_contract import relation_layout
+from quivers.qiec._relation_layout import relation_layout
 from quivers.dsl.ast_nodes import LetExprLambda, Module, ProgramDecl, Statement
 from quivers.dsl.ast_nodes.program_steps import CallStep, MarginalizeStep
 from quivers.dsl.ast_nodes.qiec import (
