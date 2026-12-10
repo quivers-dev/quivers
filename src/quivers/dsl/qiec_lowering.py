@@ -1443,8 +1443,10 @@ class PlaceholderLowering(QiecModel):
     Parameters
     ----------
     key : str
-        What the lowering was made from: the program's sources, the tables
-        they read, and the engine.
+        The hex digest the placeholder name was made from; a kept lowering
+        is stored under it.
+    program : str
+        The digest of the program source the lowering was made from.
     checked : CheckedQvrQiec
         The lowering under ``record.placeholder``; when ``gap`` is set, the
         lowering of the declarations other than programs.
@@ -1455,6 +1457,7 @@ class PlaceholderLowering(QiecModel):
     """
 
     key: str
+    program: str
     checked: CheckedQvrQiec = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     record: NameRecord
     gap: LoweringGap | None = None

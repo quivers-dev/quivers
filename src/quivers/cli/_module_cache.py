@@ -37,6 +37,9 @@ from quivers.dsl.modules import FlatProgram
 from quivers.dsl.modules.sites import SiteTies
 from quivers.incremental._signing import sign, verified
 from quivers.incremental.store import ArtifactStore, StoreError
+from quivers.dsl.qiec_lowering import PlaceholderLowering
+from quivers.modeling.model import lower_once, program_digest
+from quivers.modeling.source import ProgramSource
 from quivers.qiec.content_hash import content_digest, tagged_digest
 from quivers.qiec.execution import trust_validated
 from quivers.qiec.module import QiecModule
@@ -437,8 +440,65 @@ def write_payload(
     _store(store, namespace, key, value, label)
 
 
+class StoredLowerings:
+    """Program lowerings kept in a project's store and signed.
+
+    A lowering is keyed by the program's sources, the contents of the tables
+    they read, and the engine, with no module name, so a fit and its
+    experiment plan read one lowering, and a later run reads it again.
+
+    Parameters
+    ----------
+    store : ArtifactStore
+        The project's store.
+    engine : str
+        The engine identity.
+    """
+
+    def __init__(self, store: ArtifactStore, engine: str) -> None:
+        self.store = store
+        self.engine = engine
+
+    def lowering(self, source: ProgramSource, flat: FlatProgram) -> PlaceholderLowering:
+        """The program's kept lowering, made and kept when there is none.
+
+        Parameters
+        ----------
+        source : ProgramSource
+            The program source.
+        flat : FlatProgram
+            The program it interprets to.
+
+        Returns
+        -------
+        PlaceholderLowering
+            The lowering, which `PlaceholderLowering.named` gives each name.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the program fails to lower other than by a program gap.
+        StoreError
+            If the user's signing key cannot be read or made.
+        """
+        source_json = source.to_json()
+        key = model_key(source_json, table_files(flat, source.root_file), self.engine)
+        kept = read_payload(self.store, MODEL_NAMESPACE, key, PlaceholderLowering)
+        if kept is not None:
+            return kept
+        made = lower_once(
+            flat.module,
+            key=key,
+            program=program_digest(source),
+            file_path=source.root_file or "<source>",
+        )
+        write_payload(self.store, MODEL_NAMESPACE, key, made, "program lowering")
+        return made
+
+
 __all__ = [
     "MODEL_NAMESPACE",
+    "StoredLowerings",
     "model_key",
     "read_payload",
     "table_files",

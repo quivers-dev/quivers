@@ -1,7 +1,8 @@
 """Compile, bind, and inspect QVR models through checked input metadata."""
 
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import nullcontext
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from itertools import count
 from fractions import Fraction
 from pathlib import Path
@@ -77,7 +78,7 @@ from quivers.modeling._replay import (
 )
 from quivers.modeling.refit import RefitRecipe, SnapshotPolicy
 from quivers.modeling.source import ProgramSource
-from quivers.qiec.digests import recording_name
+from quivers.qiec.digests import digest_text, recording_name
 
 # Pathfinder draws report variational provenance.
 from quivers.inference.pathfinder import draw_provenance
@@ -379,7 +380,9 @@ class FitStore(Protocol):
 _LOWERINGS = count()
 
 
-def lower_once(module: Module, *, key: str, file_path: str) -> PlaceholderLowering:
+def lower_once(
+    module: Module, *, key: str, program: str, file_path: str
+) -> PlaceholderLowering:
     """Lower a module once so that it can be given any name afterwards.
 
     Parameters
@@ -387,8 +390,10 @@ def lower_once(module: Module, *, key: str, file_path: str) -> PlaceholderLoweri
     module : Module
         The parsed, flattened module.
     key : str
-        What the lowering reads: the program's sources, the tables they
-        read, and the engine. The placeholder name is made from it.
+        A hex digest naming the lowering, from which its placeholder name is
+        made; a kept lowering is stored under it.
+    program : str
+        The digest of the program source the module interprets.
     file_path : str
         The root module's file, which relative table paths are read against.
 
@@ -427,79 +432,120 @@ def lower_once(module: Module, *, key: str, file_path: str) -> PlaceholderLoweri
                 file_path=file_path,
                 elaborate_programs=False,
             )
-    return PlaceholderLowering(key=key, checked=checked, record=records[0], gap=gap)
+    return PlaceholderLowering(
+        key=key, program=program, checked=checked, record=records[0], gap=gap
+    )
 
 
-def program_key(source_json: str, flat: FlatProgram, root_file: str | None) -> str:
-    """The key a program's lowering is made and kept under.
+def program_digest(source: ProgramSource) -> str:
+    """The digest of a program source, which its lowerings record.
 
     Parameters
     ----------
-    source_json : str
-        The program source (`ProgramSource.to_json`).
-    flat : FlatProgram
-        The program it interprets to.
-    root_file : str or None
-        The root module's file, which relative table paths are read against.
+    source : ProgramSource
+        The program source.
 
     Returns
     -------
     str
-        The digest of the sources, the contents of the tables they read, and
-        the engine identity.
+        The digest of the source's serialization.
     """
-    from quivers.cli._module_cache import model_key, table_files
-    from quivers.cli._project_cache import current_store
-    from quivers.incremental.engine import engine_identity
-
-    current = current_store()
-    engine = current[1] if current is not None else engine_identity()
-    return model_key(source_json, table_files(flat, root_file), engine)
+    return digest_text(source.to_json())
 
 
-def program_lowering(
-    source_json: str, flat: FlatProgram, root_file: str | None
-) -> PlaceholderLowering:
-    """A program lowered once, read from the project cache when kept.
+class ProgramLowerings(Protocol):
+    """Where the lowering of a program comes from."""
 
-    The lowering is keyed by the program's sources, the tables they read,
-    and the engine, and not by any module name: a fit names it ``source``
-    and its experiment plan names it after the file, from one lowering.
+    def lowering(self, source: ProgramSource, flat: FlatProgram) -> PlaceholderLowering:
+        """The lowering of a program, made once for every module name.
 
-    Parameters
-    ----------
-    source_json : str
-        The program source (`ProgramSource.to_json`).
-    flat : FlatProgram
-        The program it interprets to.
-    root_file : str or None
-        The root module's file, which relative table paths are read against.
+        Parameters
+        ----------
+        source : ProgramSource
+            The program source.
+        flat : FlatProgram
+            The program it interprets to.
+
+        Returns
+        -------
+        PlaceholderLowering
+            The lowering, which `PlaceholderLowering.named` gives each name.
+        """
+        ...
+
+
+class DirectLowerings:
+    """Lowerings made on each request and kept nowhere."""
+
+    def lowering(self, source: ProgramSource, flat: FlatProgram) -> PlaceholderLowering:
+        """Lower the program.
+
+        Parameters
+        ----------
+        source : ProgramSource
+            The program source.
+        flat : FlatProgram
+            The program it interprets to.
+
+        Returns
+        -------
+        PlaceholderLowering
+            The lowering, keyed by the digest of the source.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the program fails to lower other than by a program gap.
+        """
+        program = program_digest(source)
+        return lower_once(
+            flat.module,
+            key=program,
+            program=program,
+            file_path=source.root_file or "<source>",
+        )
+
+
+_PROGRAM_LOWERINGS: ContextVar[ProgramLowerings] = ContextVar(
+    "program_lowerings", default=DirectLowerings()
+)
+
+
+def program_lowerings() -> ProgramLowerings:
+    """The lowerings programs are read from in the current context.
 
     Returns
     -------
-    PlaceholderLowering
-        The lowering, which `PlaceholderLowering.named` gives each name.
-
-    Raises
-    ------
-    QiecDiagnosticError
-        If the program fails to lower other than by a program gap.
-    StoreError
-        If the user's signing key cannot be read or made.
+    ProgramLowerings
+        The lowerings installed by `using_program_lowerings`, or
+        `DirectLowerings` when none is.
     """
-    from quivers.cli._module_cache import MODEL_NAMESPACE, read_payload, write_payload
-    from quivers.cli._project_cache import current_store
+    return _PROGRAM_LOWERINGS.get()
 
-    current = current_store()
-    key = program_key(source_json, flat, root_file)
-    if current is not None:
-        kept = read_payload(current[0], MODEL_NAMESPACE, key, PlaceholderLowering)
-        if kept is not None:
-            return kept
-    lowering = lower_once(flat.module, key=key, file_path=root_file or "<source>")
-    if current is not None:
-        write_payload(current[0], MODEL_NAMESPACE, key, lowering, "program lowering")
-    return lowering
+
+@contextmanager
+def using_program_lowerings(lowerings: ProgramLowerings) -> Iterator[None]:
+    """Read program lowerings from ``lowerings`` within the block.
+
+    A command that runs inside a project installs lowerings kept in the
+    project's store, so a fit and its experiment plan share one lowering
+    across runs.
+
+    Parameters
+    ----------
+    lowerings : ProgramLowerings
+        The lowerings to use.
+
+    Yields
+    ------
+    None
+        Control, with ``lowerings`` installed.
+    """
+    token = _PROGRAM_LOWERINGS.set(lowerings)
+    try:
+        yield
+    finally:
+        _PROGRAM_LOWERINGS.reset(token)
 
 
 class Model:
@@ -638,10 +684,9 @@ class Model:
                 file_path=self._file_path,
                 families=families,
             )
-        source_json = self.source.to_json()
         if lowering is None:
-            lowering = program_lowering(source_json, self.flat, self.source.root_file)
-        elif lowering.key != program_key(source_json, self.flat, self.source.root_file):
+            lowering = program_lowerings().lowering(self.source, self.flat)
+        elif lowering.program != program_digest(self.source):
             raise ValueError("the lowering given was made from another program")
         checked, gap = lowering.named("source")
         if gap is not None:
@@ -1876,9 +1921,12 @@ class ModelFit(ValueModel):
 
 
 __all__ = [
+    "DirectLowerings",
+    "ProgramLowerings",
     "lower_once",
-    "program_key",
-    "program_lowering",
+    "program_digest",
+    "program_lowerings",
+    "using_program_lowerings",
     "ArrayLike",
     "BoundModel",
     "ExternalValue",

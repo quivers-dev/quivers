@@ -115,7 +115,7 @@ def test_a_named_lowering_is_the_lowering_under_that_name(
     program: str, tmp_path: Path
 ) -> None:
     module, file_path = _modules(tmp_path)[program]
-    once = lower_once(module, key=_KEY, file_path=file_path)
+    once = lower_once(module, key=_KEY, program=_KEY, file_path=file_path)
     assert once.gap is None
     for name in ("source", "study"):
         checked, gap = once.named(name)
@@ -127,7 +127,7 @@ def test_a_named_lowering_is_the_lowering_under_that_name(
 
 def test_generated_selector_names_are_renamed_by_their_prefix() -> None:
     module = parse(_PATTERNS)
-    once = lower_once(module, key=_KEY, file_path="patterns.qvr")
+    once = lower_once(module, key=_KEY, program=_KEY, file_path="patterns.qvr")
     selectors = [
         family.name
         for family in once.checked.module.families
@@ -157,7 +157,7 @@ def test_an_unrecorded_fingerprint_breaks_the_naming(
         "digest_text",
         lambda text: hashlib.sha256(text.encode("utf-8")).hexdigest(),
     )
-    once = lower_once(module, key=_KEY, file_path=file_path)
+    once = lower_once(module, key=_KEY, program=_KEY, file_path=file_path)
     checked, _ = once.named("source")
     assert checked != direct
 
@@ -218,7 +218,9 @@ def test_a_program_lowered_twice_in_one_process_is_named_exactly() -> None:
         module, module_name="source", file_path=str(path)
     )
     for _ in range(2):
-        checked, gap = lower_once(module, key=_KEY, file_path=str(path)).named("source")
+        checked, gap = lower_once(
+            module, key=_KEY, program=_KEY, file_path=str(path)
+        ).named("source")
         assert gap is None
         assert checked == direct
 
@@ -226,7 +228,9 @@ def test_a_program_lowered_twice_in_one_process_is_named_exactly() -> None:
 def test_a_model_refuses_the_lowering_of_another_program(tmp_path: Path) -> None:
     module = _fit_project(tmp_path)
     source = ProgramSource.of_file(module)
-    other = lower_once(parse(_PATTERNS), key=_KEY, file_path="patterns.qvr")
+    other = lower_once(
+        parse(_PATTERNS), key=_KEY, program=_KEY, file_path="patterns.qvr"
+    )
     with pytest.raises(ValueError, match="another program"):
         Model(source, entry="draw", lowering=other)
 

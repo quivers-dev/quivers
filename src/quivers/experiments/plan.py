@@ -85,7 +85,7 @@ from quivers.experiments.methods import (
     experiment_methods,
 )
 from quivers.incremental.fits import entry_source_digest, program_source_digest
-from quivers.modeling.model import Model, program_lowering
+from quivers.modeling.model import Model, program_lowerings
 from quivers.modeling.source import ProgramSource
 from quivers.packages.workspace import load_package_file
 from quivers.qiec.content_hash import (
@@ -1525,7 +1525,7 @@ def _plan(
         # a fit lowers its program once: the plan names the lowering after
         # the file, the fit names the same lowering ``source``
         source = ProgramSource.of_graph(graph, links)
-        lowering = program_lowering(source.to_json(), flat, source.root_file)
+        lowering = program_lowerings().lowering(source, flat)
         checked, gap = lowering.named(module_name)
         module = (
             checked.module if gap is None else checked.module.with_(gap=gap.message)

@@ -260,13 +260,13 @@ def test_a_fit_lowers_its_program_once_and_reads_it_from_the_cache(
     tmp_path, capsys, monkeypatch
 ):
     lowered: list[str] = []
-    lower = model.lower_once
+    lower = model._lower_qvr_with_companions
 
     def counting(*args, **kwargs):
         lowered.append("program")
         return lower(*args, **kwargs)
 
-    monkeypatch.setattr(model, "lower_once", counting)
+    monkeypatch.setattr(model, "_lower_qvr_with_companions", counting)
     compiled: list[str] = []
 
     class Counting(plan.Compiler):
