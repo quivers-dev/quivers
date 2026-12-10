@@ -25,7 +25,7 @@ from quivers._grammar_manifest import (
     verify_snapshot,
 )
 from quivers.cli.migrations._assets import candidate_vcs_roots, is_packaged_vcs_path
-from quivers.dsl._grammar_build import _validate_native_manifest
+from quivers._grammar_build import _validate_native_manifest
 
 _LIB_KEEPALIVE: dict[str, ctypes.CDLL] = {}
 _REGISTRIES: dict[str, object] = {}

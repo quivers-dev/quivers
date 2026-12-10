@@ -11,7 +11,7 @@ import didactic.api as dx
 import panproto
 from panproto._native import AstParserRegistry
 
-from quivers.dsl._grammar_build import _parser_artifacts
+from quivers._grammar_build import _parser_artifacts
 
 
 class ParseError(Exception):

@@ -59,7 +59,7 @@ ZED_HIGHLIGHTS = (
 )
 VSCODE = ROOT / "editors" / "vscode-qvr"
 MANIFEST = ROOT / "src" / "quivers" / "_grammar_manifest.py"
-GRAMMAR_BUILD = ROOT / "src" / "quivers" / "dsl" / "_grammar_build.py"
+GRAMMAR_BUILD = ROOT / "src" / "quivers" / "_grammar_build.py"
 SNAPSHOT_FILES = (
     "grammar.json",
     "node-types.json",
