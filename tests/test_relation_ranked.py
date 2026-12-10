@@ -1,7 +1,6 @@
 """Explicit lexicographic ranking and original-occurrence weight oracles."""
 
 from collections import defaultdict
-from dataclasses import replace
 from fractions import Fraction
 from itertools import product
 from random import Random
@@ -75,22 +74,27 @@ def test_random_lattices_match_an_independent_complete_path_oracle():
     for _ in range(32):
         arcs = tuple(
             Arc(
-                source,
-                rng.randrange(source + 1, 5),
-                (rng.choice((0, 1, None)), rng.choice((0, 1, None))),
-                rng.randrange(4),
+                source=source,
+                target=rng.randrange(source + 1, 5),
+                labels=(rng.choice((0, 1, None)), rng.choice((0, 1, None))),
+                weight=rng.randrange(4),
             )
             for source in range(4)
             for _ in range(3)
         )
         topology = RelationTopology(
-            (tape, tape),
-            1,
-            5,
-            arcs,
-            (Boundary(0, rng.randrange(4)), Boundary(1, 3)),
-            tuple(Boundary(state, rng.randrange(4)) for state in range(5)),
-            ("zero", "quarter", "half", "one"),
+            tapes=(tape, tape),
+            input_tapes=1,
+            n_states=5,
+            arcs=arcs,
+            initial=(
+                Boundary(state=0, weight=rng.randrange(4)),
+                Boundary(state=1, weight=3),
+            ),
+            final=tuple(
+                Boundary(state=state, weight=rng.randrange(4)) for state in range(5)
+            ),
+            weight_names=("zero", "quarter", "half", "one"),
         )
         relation = RationalRelation(topology, weights, algebra=MARKOV)
         violations = tuple((rng.randrange(2), rng.randrange(5)) for _ in arcs)
@@ -111,20 +115,24 @@ def test_random_lattices_match_an_independent_complete_path_oracle():
 def _cyclic_generator():
     tape = StringSet(alphabet=FinSet(name="ab", cardinality=2))
     topology = RelationTopology(
-        (tape, tape),
-        1,
-        4,
-        (
-            Arc(0, 1, (0, 0), 0),
-            Arc(0, 1, (0, 0), 0),
-            Arc(0, 2, (0, 0), 0),
-            Arc(0, 3, (0, 1), 1),
-            Arc(1, 1, (None, None), 2),
-            Arc(2, 2, (None, None), 2),
+        tapes=(tape, tape),
+        input_tapes=1,
+        n_states=4,
+        arcs=(
+            Arc(source=0, target=1, labels=(0, 0), weight=0),
+            Arc(source=0, target=1, labels=(0, 0), weight=0),
+            Arc(source=0, target=2, labels=(0, 0), weight=0),
+            Arc(source=0, target=3, labels=(0, 1), weight=1),
+            Arc(source=1, target=1, labels=(None, None), weight=2),
+            Arc(source=2, target=2, labels=(None, None), weight=2),
         ),
-        (Boundary(0, 3),),
-        (Boundary(1, 3), Boundary(2, 3), Boundary(3, 3)),
-        ("ties", "loses", "loop", "one"),
+        initial=(Boundary(state=0, weight=3),),
+        final=(
+            Boundary(state=1, weight=3),
+            Boundary(state=2, weight=3),
+            Boundary(state=3, weight=3),
+        ),
+        weight_names=("ties", "loses", "loop", "one"),
     )
     weights = torch.nn.Parameter(
         torch.tensor([0.25, 0.75, 0.25, 1.0], dtype=torch.float64)
@@ -172,7 +180,7 @@ def test_construction_budgets_and_tape_orientation_are_checked():
     with pytest.raises(RelationLimitError, match="max_states"):
         ranked_output_candidates(relation, (0,), violations, max_states=1, max_work=8)
     same_side = RationalRelation(
-        replace(relation.topology, input_tapes=2), relation.module(), algebra=MARKOV
+        relation.topology.with_(input_tapes=2), relation.module(), algebra=MARKOV
     )
     with pytest.raises(TypeError, match="one input tape"):
         ranked_output_candidates(same_side, (0,), violations, max_states=8, max_work=8)

@@ -56,15 +56,16 @@ def _cycle_data():
         torch.tensor([3 / 4, 1 / 4, 1 / 8, 7 / 8, 1.0], dtype=torch.float64)
     )
     topology = RelationTopology(
-        (_INPUT, _INPUT),
-        1,
-        2,
-        tuple(
-            Arc(0, 1, words, i) for i, words in enumerate(product(range(2), repeat=2))
+        tapes=(_INPUT, _INPUT),
+        input_tapes=1,
+        n_states=2,
+        arcs=tuple(
+            Arc(source=0, target=1, labels=words, weight=i)
+            for i, words in enumerate(product(range(2), repeat=2))
         ),
-        (Boundary(0, 4),),
-        (Boundary(1, 4),),
-        ("aa", "ab", "ba", "bb", "unit"),
+        initial=(Boundary(state=0, weight=4),),
+        final=(Boundary(state=1, weight=4),),
+        weight_names=("aa", "ab", "ba", "bb", "unit"),
     )
     variables = tuple(StringVariable(name, _INPUT) for name in "xyz")
     names = (("x", "y"), ("y", "z"), ("z", "x"))

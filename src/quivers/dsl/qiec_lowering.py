@@ -160,6 +160,7 @@ from quivers.dsl.program_elaboration import (
     _extent,
     _fixed_extent,
     _object_expr_info,
+    _object_table,
     _ProgramElaboration,
     _ProgramState,
 )
@@ -2233,6 +2234,32 @@ class _DidacticGadtProjection:
         return operation
 
 
+def _source_order_nodes(value: object) -> Iterator[dx.Model]:
+    """Every syntax node under a value, in source (preorder) order.
+
+    Parameters
+    ----------
+    value : object
+        A syntax node, a tuple of them, or anything else (which holds no
+        nodes).
+
+    Yields
+    ------
+    dx.Model
+        Each node, before the nodes inside it, children in field order.
+    """
+    pending: list[object] = [value]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dx.Model):
+            yield node
+            model: dx.Model = node
+            fields = [getattr(model, name) for name in type(model).__field_specs__]
+            pending.extend(reversed(fields))
+        elif isinstance(node, tuple):
+            pending.extend(reversed(node))
+
+
 class _Elaborator(
     _ProgramElaboration,
     _DeductionElaboration,
@@ -2317,6 +2344,7 @@ class _Elaborator(
         self._authored_names = _authored_strings(source.syntax)
         self._program_state: _ProgramState | None = None
         self._program_objects: dict[str, ObjectInfo] = {}
+        self._declared_object_table: dict[str, ObjectInfo] | None = None
         self._program_morphisms: dict[str, surface.MorphismDecl] = {}
         self._program_lets: dict[str, surface.Expr] = {}
         self._program_declarations: dict[str, surface.ProgramDecl] = {}
@@ -3608,7 +3636,7 @@ class _Elaborator(
                 continue
             if declaration.name in self._deduction_guard_bodies:
                 continue
-            telescope = self._lower_telescope(declaration.binders)
+            telescope = self._computation_telescope(declaration)
             self._arrow_row_path = ("computations", declaration.name, "effects")
             parameters = tuple(
                 self._lower_type(parameter.type_expr, telescope)
@@ -3727,7 +3755,7 @@ class _Elaborator(
                 self._lower_declared_computation(
                     declaration,
                     declaration.name,
-                    self._lower_telescope(declaration.binders),
+                    self._computation_telescope(declaration),
                 )
             )
         return (*computations, *self._generic_computations())
@@ -3911,6 +3939,68 @@ class _Elaborator(
             else:  # pragma: no cover - closed source union
                 self._fail(binder, "unknown telescope binder", code="qiec-kind")
         return tuple(lowered)
+
+    def _declared_objects(self) -> dict[str, ObjectInfo]:
+        """The size of every object the module declares, read once.
+
+        Returns
+        -------
+        dict[str, ObjectInfo]
+            Each object's shape by name: a finite object's size is a
+            number, or, for ``FinSet _``, the index variable of its name.
+        """
+        if self._declared_object_table is None:
+            self._declared_object_table = _object_table(self.source.syntax.statements)
+        return self._declared_object_table
+
+    def _computation_telescope(
+        self, declaration: surface.QiecComputationDecl
+    ) -> Telescope:
+        """A define's static binders, with one per open object it names.
+
+        An object declared ``FinSet _`` has no size of its own; a define
+        whose parameter, result, or effect types name it as an extent
+        (``Fin Message``) is generic in that size, so the object's name
+        becomes a ``Nat`` binder of the define, after the declared ones
+        and in the order of first use. A call infers it from its
+        operands' shapes and a run reads it off its arguments, as any
+        static extent; a declared binder of the same name shadows the
+        object.
+
+        Parameters
+        ----------
+        declaration : surface.QiecComputationDecl
+            The define.
+
+        Returns
+        -------
+        Telescope
+            The declared binders, then the open objects' binders.
+        """
+        telescope = self._lower_telescope(declaration.binders)
+        bound = {binder.name for binder in telescope}
+        objects = self._declared_objects()
+        opened: list[str] = []
+        signature = (
+            *(parameter.type_expr for parameter in declaration.parameters),
+            declaration.result_type,
+            declaration.effects,
+        )
+        for node in _source_order_nodes(signature):
+            if not isinstance(node, surface.QiecIndexName):
+                continue
+            name = node.name
+            info = objects.get(name)
+            if (
+                name in bound
+                or name in opened
+                or info is None
+                or not info.finite
+                or not isinstance(info.extent, IndexVariable)
+            ):
+                continue
+            opened.append(name)
+        return (*telescope, *(IndexBinder(name=name, sort=NAT) for name in opened))
 
     def _lower_sort(self, sort: surface.QiecIndexSort) -> IndexSort:
         """Lower an authored index sort.
@@ -4399,6 +4489,20 @@ class _Elaborator(
                         return IndexLiteral(value=authored.name, sort=expected)
                 except ValueError:
                     pass
+            info = self._declared_objects().get(authored.name)
+            if info is not None and info.finite and isinstance(expected, NatSort):
+                # an object is an extent by its size
+                if isinstance(info.extent, int):
+                    return IndexLiteral(value=info.extent, sort=expected)
+                if isinstance(info.extent, IndexVariable):
+                    self._fail(
+                        authored,
+                        f"object {authored.name!r} is declared `FinSet _`, so its "
+                        f"size is a static extent, which only a define's "
+                        f"signature or a program binds; give the object a size "
+                        f"or name it in the signature of the define using it",
+                        code="qiec-index",
+                    )
             self._fail(authored, f"unknown index {authored.name!r}", code="qiec-index")
         if isinstance(authored, surface.QiecIndexLiteral):
             try:
@@ -9057,7 +9161,6 @@ class _Elaborator(
                 path,
                 static_bindings,
             )
-        occupied = {local.name for local in context.locals}
         for position in range(count):
             item = self._collection_item(
                 source_expr,
@@ -9111,14 +9214,12 @@ class _Elaborator(
                     "traverse calls return inconsistent types",
                     code="qiec-primitive",
                 )
-            base = f"__traverse_{position}"
-            name = base
-            suffix = 0
-            while name in occupied:
-                suffix += 1
-                name = f"{base}_{suffix}"
-            occupied.add(name)
-            calls.append((Local(name=name, type=inferred.result), call))
+            # a name unique across the module: an item's call may itself
+            # traverse, binding its own locals while this traversal's
+            # earlier items are in scope
+            calls.append(
+                (self._shared_local("traverse", inferred.result, context), call)
+            )
 
         assert result_type is not None
         inner = tensor_shape(result_type)

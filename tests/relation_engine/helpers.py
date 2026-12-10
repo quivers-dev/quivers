@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from math import log
 
 import didactic.api as dx
@@ -60,11 +59,15 @@ def topology_of(relation: Relation) -> tuple[RelationTopology, tuple[str, ...]]:
         input_tapes=relation.inputs,
         n_states=states,
         arcs=tuple(
-            Arc(source, target, labels, slot[name])
+            Arc(source=source, target=target, labels=labels, weight=slot[name])
             for source, target, labels, name in relation.arcs
         ),
-        initial=tuple(Boundary(state, slot[name]) for state, name in relation.initial),
-        final=tuple(Boundary(state, slot[name]) for state, name in relation.final),
+        initial=tuple(
+            Boundary(state=state, weight=slot[name]) for state, name in relation.initial
+        ),
+        final=tuple(
+            Boundary(state=state, weight=slot[name]) for state, name in relation.final
+        ),
         weight_names=names,
     )
     return topology, names
@@ -88,11 +91,9 @@ def prepared(generated: Case) -> Prepared:
 
 def erased(topology: RelationTopology, observed: tuple[Word | None, ...]):
     """The topology with the labels of unobserved tapes set to epsilon."""
-    return replace(
-        topology,
+    return topology.with_(
         arcs=tuple(
-            replace(
-                arc,
+            arc.with_(
                 labels=tuple(
                     None if observed[tape] is None else label
                     for tape, label in enumerate(arc.labels)

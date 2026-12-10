@@ -454,11 +454,18 @@ An expected count includes the initial and final weights, so a path's
 weight is the product of each field raised to its count, and the counts
 are the sufficient statistics of the path law. Derivatives flow from
 every query's result to the fields of the weights record, including
-through the counts. Among paths of maximum weight, `best` chooses one
-with the fewest arcs, then the earlier choice at each state, stopping
-before any arc and arcs in source order. A cycle whose weight exceeds
-one leaves no path of maximum weight and is refused. `sample` draws a
-uniform seed at the site named by the query, such as
+through the counts. `best` returns the first path in a total order on
+what a path's record shows. A path ranks first when, in turn, (i) its
+weight is larger, computed exactly from the numbers the floating-point
+weights denote; (ii) it uses fewer weights in all, counting every weight
+name, constant weights included; (iii) its words come first, tape by
+tape, a shorter word first and words of one length in symbol order; and
+(iv) its uses come first weight by weight in name order, fewer uses
+first. Paths that tie on all four have equal records, so the order does
+not depend on how a derived relation is built or evaluated. A cycle
+whose weight exceeds one leaves no path of maximum weight and is
+refused. `sample`
+draws a uniform seed at the site named by the query, such as
 `spelling.sample`, so a seeded run draws the same paths and a fit sees
 the draw.
 
@@ -468,10 +475,16 @@ the arcs examined. An unobserved tape can turn an arc that emits only on
 that tape into an epsilon cycle, such as an insertion loop of an edit
 transducer when its output is unobserved. `closure` bounds the size of
 each such cycle that the query closes, and a `closure` of zero refuses a
-cycle, naming the limit to raise. A sampled path through a cycle is
-bounded by `work`. A cycle larger than `closure` is solved iteratively,
-to the relative `tolerance` within `iterations` sweeps; a call that does
-not converge is refused, naming both.
+cycle, naming the limit to raise. `best` closes no cycle, so `closure`
+does not bound it. A sampled path through a cycle is bounded by `work`.
+A draw and a path entropy leave out every arc, start, and stop whose
+weight is the algebra's zero, a weight of `0.0` in a `markov` relation,
+since no path of positive weight takes it, so such arcs add nothing to
+the cycles `closure` bounds. A path sum and the expected counts keep
+them, since their derivatives in a weight at zero run through them.
+A cycle larger than `closure` is solved iteratively, to the relative
+`tolerance` within `iterations` sweeps; a call that does not converge is
+refused, naming both.
 
 The limits argument, like the weights argument, may be any record with
 at least `states`, `work`, and `closure`. A record that has `tolerance`

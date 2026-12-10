@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections import Counter
 from fractions import Fraction
 from functools import cache
+import math
 from math import log
 
 import pytest
@@ -269,6 +270,18 @@ def _run(algebra: str, name: str, member: str, observed, **options):
     ).value
 
 
+def _best(
+    algebra: str, name: str, observed, **options
+) -> tuple[torch.Tensor, torch.Tensor, tuple[str, ...]]:
+    """The weight, counts, and texts of the `best` path."""
+    value = _run(algebra, name, "best", observed, **options)
+    assert isinstance(value, tuple)
+    weight, counts, *texts = value
+    assert isinstance(weight, torch.Tensor) and isinstance(counts, torch.Tensor)
+    assert all(isinstance(text, str) for text in texts)
+    return weight, counts, tuple(texts)
+
+
 def _word(text: str) -> Word:
     return tuple("ab".index(symbol) for symbol in text)
 
@@ -381,7 +394,7 @@ def test_queries_agree_with_enumerated_paths(algebra, case):
         summary.entropy, rel=_RELATIVE, abs=1e-9
     )
 
-    best_weight, best_counts, *texts = _run(algebra, name, "best", observed)
+    best_weight, best_counts, texts = _best(algebra, name, observed)
     assert float(best_weight) == pytest.approx(
         summary.best if algebra == "markov" else log(summary.best), rel=_RELATIVE
     )
@@ -411,6 +424,56 @@ def test_queries_agree_with_enumerated_paths(algebra, case):
         assert float(_run(algebra, name, "log_prob", observed)) == pytest.approx(
             log(summary.total / mass), rel=_RELATIVE, abs=1e-9
         )
+
+
+def _documented_order(algebra: str, fields: tuple[str, ...], path) -> tuple:
+    """The documented order of `best`, written from the reference page alone.
+
+    A path ranks first by larger exact weight, fewer uses in all, earlier
+    words tape by tape (shorter first, then in symbol order), and fewer
+    uses weight by weight in name order.
+    """
+    uses = dict(path.uses)
+    if algebra == "markov":
+        weight = Fraction(1)
+        for field, count in uses.items():
+            weight *= Fraction(_VALUES[field]) ** count
+    else:
+        weight = sum(
+            (count * Fraction(log(_VALUES[field])) for field, count in uses.items()),
+            Fraction(0),
+        )
+    return (
+        -weight,
+        sum(uses.values()),
+        tuple((len(word), word) for word in path.words),
+        tuple(uses.get(field, 0) for field in fields),
+    )
+
+
+@pytest.mark.parametrize("algebra", ["markov", "logprob"])
+@pytest.mark.parametrize("case", _CASES, ids=_case_id)
+def test_best_is_the_first_path_in_the_documented_order(algebra, case):
+    name, observed, bounds = case
+    _, relations = _module(algebra)
+    fields = _fields(relations[name])
+    paths = _oracle_paths(algebra, name, observed, bounds)
+    first = min(paths, key=lambda path: _documented_order(algebra, fields, path))
+    # every path the truncated enumeration leaves out weighs at most the
+    # mass it leaves out, the full path sum less the enumerated one, so
+    # the enumerated first path is the true first one when it weighs more
+    weight = summarize([first], _VALUES).total
+    full = float(_run(algebra, name, "weight", observed))
+    full = full if algebra == "markov" else math.exp(full)
+    omitted = max(full - summarize(paths, _VALUES).total, 0.0)
+    assert weight > omitted + 1e-9 * full
+    best_weight, best_counts, texts = _best(algebra, name, observed)
+    used = dict(first.uses)
+    assert best_counts.tolist() == [float(used.get(field, 0)) for field in fields]
+    assert tuple(_word(text) for text in texts) == first.words
+    assert float(best_weight) == pytest.approx(
+        weight if algebra == "markov" else log(weight), rel=_RELATIVE
+    )
 
 
 _DRAWS = 1500

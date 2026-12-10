@@ -44,7 +44,9 @@ from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.diagnostics.convergence import summary
 from quivers.experiments._lockfile import update_command
 from quivers.experiments._preparation import PreparationRun, prepare_values
-from quivers.experiments.data import checked_data_reader, read_pinned, read_pinned_bytes
+from quivers.experiments._data_sources import CHECKED_READERS
+from quivers.experiments._dependencies import dependency_files
+from quivers.experiments.data import decode_data
 from quivers.experiments.errors import ExperimentError
 from quivers.experiments.methods import experiment_method
 from quivers.experiments.plan import (
@@ -54,6 +56,7 @@ from quivers.experiments.plan import (
     PlannedUpstream,
     read_files,
     selected_site,
+    read_planned_bytes,
 )
 from quivers.experiments.records import retain_run
 from quivers.incremental.engine import engine_identity
@@ -201,35 +204,26 @@ type _DataValue = JsonValue | HostValue
 
 
 def _read_input(plan: ExperimentPlan, item: PlannedData) -> _DataValue:
-    path = Path(item.path)
     remedy = None if item.inline_pin else f"run {update_command(plan.file, plan.name)}"
+    digest, payload = read_planned_bytes(plan.file, item, remedy=remedy)
     if item.reader_identity is None:
-        _, json_data = read_pinned(
-            path,
-            item.pin,
+        return decode_data(
+            payload,
+            item.reader,
+            shown=item.written,
             origin=plan.file,
             line=item.line,
             column=item.column,
-            remedy=remedy,
         )
-        return json_data
-    digest, payload = read_pinned_bytes(
-        path,
-        item.pin,
-        origin=plan.file,
-        line=item.line,
-        column=item.column,
-        remedy=remedy,
-    )
     try:
-        reader = checked_data_reader(path)
+        reader = CHECKED_READERS.get(item.reader)
         if reader is None or reader.identity() != item.reader_identity:
             raise ValueError("the typed reader or its schema changed after planning")
         return reader.decode(payload, digest, plan.module)
     except (OSError, ValueError) as error:
         raise ExperimentError(
             "experiment-data-read",
-            f"data file {path} does not read: {error}",
+            f"data {item.written} does not read: {error}",
             file=plan.file,
             line=item.line,
             column=item.column,
@@ -501,7 +495,33 @@ def _run_outputs(
     plan: ExperimentPlan,
     given: Mapping[str, HostValue],
     cache: FitCache,
+    fixed: Mapping[str, JsonValue],
 ) -> JsonValue:
+    """Run one point of a sampling experiment through the run cache.
+
+    Parameters
+    ----------
+    plan : ExperimentPlan
+        The experiment.
+    given : Mapping[str, HostValue]
+        The entry's inputs at the point, by name.
+    cache : FitCache
+        The cache the run is stored in and read from.
+    fixed : Mapping[str, JsonValue]
+        The point's ``fix`` and ``sweep`` values, by name, from which a
+        computation's fixed static extents are read.
+
+    Returns
+    -------
+    JsonValue
+        The run's outputs: its key, its result, and its result's schema.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-method`` if the method does not run an
+        entry.
+    """
     method = experiment_method(plan.method)
     if method is None or method.build_run is None:
         raise ExperimentError("experiment-method", f"{plan.method} is not a run method")
@@ -511,8 +531,16 @@ def _run_outputs(
     arguments: tuple[HostValue, ...] = ()
     data: dict[str, HostValue] = {}
     sites: dict[str, HostValue] = {}
+    statics: tuple[str, ...] = ()
     if point.kind == "computation":
         arguments = tuple(given[name] for name in parameters)
+        # an extent the experiment fixes or sweeps; the run reads the
+        # others off the arguments they shape
+        statics = tuple(
+            f"{name}={json.dumps(fixed[name])}"
+            for name in point.statics
+            if name in fixed
+        )
     else:
         data = {name: value for name, value in given.items() if name in parameters}
         sites = {name: value for name, value in given.items() if name not in parameters}
@@ -522,6 +550,7 @@ def _run_outputs(
         arguments,
         data=data,
         sites=sites,
+        static_arguments=statics,
         fuel=settings.fuel,
         seed=plan.seed,
         numbers=settings.numbers,
@@ -709,6 +738,8 @@ def _fit_outputs(
                 "r_hat": _tensor_json(item.r_hat),
                 "ess_bulk": _tensor_json(item.ess_bulk),
                 "ess_tail": _tensor_json(item.ess_tail),
+                "mcse_mean": _tensor_json(item.mcse_mean),
+                "mcse_sd": _tensor_json(item.mcse_sd),
             }
             for site, item in summaries.items()
         },
@@ -738,13 +769,20 @@ def _portable_inputs(plan: ExperimentPlan) -> dict[str, JsonValue]:
             else sha256(payload).hexdigest()
         )
     for item in plan.data:
-        _, payload = read_pinned_bytes(
-            Path(item.path),
-            item.pin,
-            origin=plan.file,
-            line=item.line,
-            column=item.column,
-        )
+        if item.dependency:
+            read_planned_bytes(plan.file, item)
+            for path in dependency_files(
+                plan.file,
+                item.name,
+                item.dependency,
+                line=item.line,
+                column=item.column,
+            ):
+                pins[relpath(path, module.parent)] = sha256(
+                    path.read_bytes()
+                ).hexdigest()
+            continue
+        _, payload = read_planned_bytes(plan.file, item)
         pins[relpath(item.path, module.parent)] = sha256(payload).hexdigest()
     return pins
 
@@ -785,7 +823,10 @@ def _record(
             "data": [
                 {
                     "name": item.name,
-                    "path": item.written,
+                    "path": item.written
+                    if not item.dependency
+                    else _relative(item.path, base),
+                    **({"dependency": item.dependency} if item.dependency else {}),
                     "algorithm": item.pin.algorithm if item.pin else "",
                     "digest": item.pin.digest if item.pin else "",
                     **(
@@ -947,18 +988,12 @@ def run_experiment(
     data = read_data(plan)
     # the files of the experiments this one reads are checked against their
     # pins too, since a stored record of this one stands on them
-    for item in {
-        (item.path, item.line, item.column): item
+    for file, item in {
+        (item.path, item.line, item.column): (file, item)
         for source in plan.upstream_plans
-        for item in read_files(source)
+        for file, item in read_files(source)
     }.values():
-        read_pinned_bytes(
-            Path(item.path),
-            item.pin,
-            origin=plan.file,
-            line=item.line,
-            column=item.column,
-        )
+        read_planned_bytes(file, item)
     provenance = {
         item.name: tagged_digest(
             "experiment-data-input",
@@ -1077,7 +1112,7 @@ def run_experiment(
                 plan, given, cache, lineage=lineage, refresh=refresh_fit
             )
         else:
-            outputs = _run_outputs(plan, given, cache)
+            outputs = _run_outputs(plan, given, cache, _values(plan, point))
         ended = datetime.now(UTC)
         log = [
             *learning_log,

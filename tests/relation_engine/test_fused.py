@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from quivers.core.relations.engine.options import EngineOptions
+from quivers.core.relations.switches import EngineOptions
 from quivers.core.relations.engine.queries import ObservationQuery
 from tests.oracles.relation_random import case
 from tests.relation_engine.helpers import prepared

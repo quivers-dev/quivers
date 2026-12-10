@@ -2394,7 +2394,7 @@ wheels = [
 
 [[package]]
 name = "quivers"
-version = "0.79.3"
+version = "0.85.0"
 source = { editable = "." }
 dependencies = [
     { name = "blake3" },

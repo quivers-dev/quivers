@@ -104,10 +104,10 @@ def test_explicit_runtime_override_has_a_distinct_cache_identity(tmp_path):
     arguments = ("followed", "folowed", (1.0, 0.5, 0.1, 0.15))
     assert not cache.run(module, "score_text", arguments, seed=2).hit
     assert cache.run(module, "score_text", arguments, seed=2).hit
-    explicit = RuntimeConfiguration()
-    overridden = cache.run(module, "score_text", arguments, seed=2, runtime=explicit)
-    assert not overridden.hit
-    assert cache.run(module, "score_text", arguments, seed=2, runtime=explicit).hit
+    with pytest.raises(ExecutionFailure, match="no runtime clauses"):
+        cache.run(
+            module, "score_text", arguments, seed=2, runtime=RuntimeConfiguration()
+        )
 
 
 def test_locked_layers_spelling_experiment_runs_without_a_provider(tmp_path, capsys):

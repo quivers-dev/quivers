@@ -21,9 +21,9 @@ import importlib.util
 import pytest
 import torch
 
-from quivers.core.relations.engine.evaluate import ClosureOptions
-from quivers.core.relations.engine.options import (
-    arcweight_closure,
+from quivers.core.relations.switches import ClosureOptions
+from quivers.core.relations.engine.options import arcweight_closure
+from quivers.core.relations.switches import (
     current_options,
     engine_options,
 )
@@ -63,7 +63,7 @@ _SETTINGS = [
         id="arcweight",
         marks=pytest.mark.skipif(
             importlib.util.find_spec("arcweight") is None,
-            reason="ArcWeight is not installed (required from phase 5)",
+            reason="ArcWeight is not installed",
         ),
     ),
 ]

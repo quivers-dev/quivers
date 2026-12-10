@@ -1,7 +1,7 @@
-"""Every engine switch gives the same member results as the phase 1 evaluator.
+"""Every engine switch gives the same member results as the fixed-word evaluator.
 
-Each case of the phase 1 query grid is run through the generated QVR
-members with the engine off (the phase 1 observation graph), and with
+Each case of the fixed-word query grid is run through the generated QVR
+members with the engine off (the fixed-word observation graph), and with
 the engine on under each combination of its switches: the wavefront on
 and off, and each closure solver per component and over the whole plan.
 """
@@ -11,13 +11,18 @@ from __future__ import annotations
 import pytest
 import torch
 
-from quivers.core.relations.engine import ClosureOptions
+from quivers.core.relations.engine import ClosureOptions, CompileOptions
 from quivers.core.relations.engine.arcweight_backend import arcweight_module
-from quivers.core.relations.engine.options import engine_options
-from tests.qiec.test_text_relation_queries import _CASES, _run
+from quivers.core.relations.switches import engine_options
+from tests.qiec.test_text_relation_queries import _CASES, _best, _run
 
 MEMBERS = ("weight", "log_prob", "counts", "arc_counts", "entropy")
-"""The members the engine evaluates; `best` and `sample` keep their own runtime."""
+"""The members whose values the fixed-word evaluator defines.
+
+`best` follows the engine's documented tie rule, so its switches are
+compared with each other and with lazy composition off; `sample` is
+checked against the exact path law.
+"""
 
 SWITCHES = (
     {"wavefront": True},
@@ -63,7 +68,7 @@ def _evaluate(algebra, name, member, observed):
 
 
 @pytest.mark.parametrize("algebra,name,member,observed", list(_member_cases()))
-def test_every_switch_agrees_with_the_phase_one_evaluator(
+def test_every_switch_agrees_with_the_fixed_word_evaluator(
     algebra, name, member, observed
 ):
     with engine_options(enabled=False):
@@ -75,3 +80,25 @@ def test_every_switch_agrees_with_the_phase_one_evaluator(
             assert actual == expected, switches
             continue
         assert actual == pytest.approx(expected, rel=RELATIVE, abs=1e-12), switches
+
+
+def _best_record(algebra, name, observed) -> tuple[float, list[float], tuple[str, ...]]:
+    weight, counts, texts = _best(algebra, name, observed)
+    return float(weight), counts.tolist(), texts
+
+
+@pytest.mark.parametrize("algebra", ["markov", "logprob"])
+@pytest.mark.parametrize(
+    "name,observed", [(name, observed) for name, observed, _ in _CASES]
+)
+def test_best_is_the_same_path_on_every_switch_and_route(algebra, name, observed):
+    weight, counts, texts = _best_record(algebra, name, observed)
+    routes = (*SWITCHES, {"compile": CompileOptions(lazy=False)})
+    for switches in routes:
+        with engine_options(**switches):
+            other_weight, other_counts, other_texts = _best_record(
+                algebra, name, observed
+            )
+        # the same path: equal counts and words, and its weight to rounding
+        assert (other_counts, other_texts) == (counts, texts), switches
+        assert other_weight == pytest.approx(weight, rel=RELATIVE), switches

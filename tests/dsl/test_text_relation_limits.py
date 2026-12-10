@@ -19,8 +19,8 @@ from functools import cache
 import pytest
 import torch
 
-from quivers.core.relations.engine.evaluate import ClosureOptions
-from quivers.core.relations.engine.options import engine_options
+from quivers.core.relations.switches import ClosureOptions
+from quivers.core.relations.switches import engine_options
 from quivers.dsl import loads
 from quivers.qiec import ExecutionFailure, QiecModule
 from quivers.qiec.entries import invoke_entry

@@ -82,13 +82,13 @@ def test_binary_expressions_read_an_aliased_source_once_and_share_derivatives():
             return self.slots
 
     topology = RelationTopology(
-        (_INPUT,),
-        1,
-        2,
-        (Arc(0, 1, (0,), 0),),
-        (Boundary(0, 1),),
-        (Boundary(1, 1),),
-        ("arc", "unit"),
+        tapes=(_INPUT,),
+        input_tapes=1,
+        n_states=2,
+        arcs=(Arc(source=0, target=1, labels=(0,), weight=0),),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=1, weight=1),),
+        weight_names=("arc", "unit"),
     )
     source = Source()
     language = RationalRelation(topology, source, algebra=MARKOV)
@@ -109,13 +109,13 @@ def test_binary_expressions_read_an_aliased_source_once_and_share_derivatives():
 
 def test_closure_matches_the_geometric_series_and_its_derivatives():
     topology = RelationTopology(
-        (_INPUT,),
-        1,
-        2,
-        (Arc(0, 1, (0,), 1),),
-        (Boundary(0, 0),),
-        (Boundary(0, 2), Boundary(1, 2)),
-        ("p", "q", "unit"),
+        tapes=(_INPUT,),
+        input_tapes=1,
+        n_states=2,
+        arcs=(Arc(source=0, target=1, labels=(0,), weight=1),),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=0, weight=2), Boundary(state=1, weight=2)),
+        weight_names=("p", "q", "unit"),
     )
     p, q = Fraction(1, 4), Fraction(1, 2)
     slots = nn.Parameter(torch.tensor([float(p), float(q), 1.0], dtype=torch.float64))

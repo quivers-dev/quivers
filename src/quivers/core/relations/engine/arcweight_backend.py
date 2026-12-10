@@ -17,13 +17,13 @@ from types import ModuleType
 import numpy as np
 
 from quivers.core.relations.engine.backend import (
-    CompileOptions,
     Leaf,
     Limits,
     Observation,
     Recipe,
     StructuralPlan,
 )
+from quivers.core.relations.switches import CompileOptions
 from quivers.core.relations.engine.interchange import EPSILON_LABEL, MachineArrays
 from quivers.core.relations.engine.reference import _reached, components_in_order
 from quivers.core.relations.queries import RelationLimitError

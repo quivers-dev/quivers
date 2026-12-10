@@ -422,6 +422,8 @@ def test_a_fit_is_stored_and_reused(tmp_path: Path) -> None:
         "r_hat",
         "ess_bulk",
         "ess_tail",
+        "mcse_mean",
+        "mcse_sd",
     }
     (again,) = run_experiment(plan_experiment(module, "posterior"), store=store)
     assert again.hit and again.record == fit.record

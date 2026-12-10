@@ -13,6 +13,8 @@ as its canonical JSON text, which is what an experiment's hash reads.
 
 from __future__ import annotations
 
+from typing import Literal
+
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes.qiec import (
@@ -47,17 +49,55 @@ class ContentPin(dx.Model):
         return f"@{self.algorithm}:{self.digest}"
 
 
-class ExperimentData(dx.Model):
-    """``data NAME <- "PATH" @blake3:...``: a parameter read from a file.
+class ExperimentDataSource(dx.TaggedUnion, discriminator="kind"):
+    """Where an experiment's data clause reads its value from.
+
+    Two shapes: `ExperimentDataFile`, a file beside the module whose content
+    hash the clause or ``qvr.experiments.lock`` pins, and
+    `ExperimentDataDependency`, an entry of the package's ``[data]`` table,
+    whose content hash ``qvr.lock`` pins.
+    """
+
+
+class ExperimentDataFile(ExperimentDataSource):
+    """``"PATH" @blake3:...``: a file read beside the module.
 
     Parameters
     ----------
-    name
-        The program parameter (or site) the file's value is given to.
     path
         The file, relative to the module's directory.
     pin
         The pinned content hash, or None when the clause pins none.
+    """
+
+    path: str
+    pin: ContentPin | None = None
+    kind: Literal["file"] = "file"
+
+
+class ExperimentDataDependency(ExperimentDataSource):
+    """``dependency "NAME"``: an entry of the package's ``[data]`` table.
+
+    Parameters
+    ----------
+    name
+        The name the ``[data]`` table of the experiment's package gives the
+        data.
+    """
+
+    name: str
+    kind: Literal["dependency"] = "dependency"
+
+
+class ExperimentData(dx.Model):
+    """``data NAME <- SOURCE``: a parameter read from data.
+
+    Parameters
+    ----------
+    name
+        The program parameter (or site) the data's value is given to.
+    source
+        Where the value is read from: a file, or a package data dependency.
     line
         The 1-based source line.
     col
@@ -65,8 +105,7 @@ class ExperimentData(dx.Model):
     """
 
     name: str
-    path: str
-    pin: ContentPin | None = None
+    source: ExperimentDataSource
     line: int = 0
     col: int = 0
 
@@ -300,6 +339,9 @@ class ExperimentDecl(dx.Model):
 __all__ = [
     "ContentPin",
     "ExperimentData",
+    "ExperimentDataDependency",
+    "ExperimentDataFile",
+    "ExperimentDataSource",
     "ExperimentDecl",
     "ExperimentHandler",
     "ExperimentInfer",

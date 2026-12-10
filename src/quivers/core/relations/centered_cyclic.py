@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from fractions import Fraction
 from math import isfinite
 
@@ -259,10 +259,9 @@ def _centered_cyclic_accuracy_plan(
             relation, tape, word, max_states=max_states, max_work=max_work
         )
     topology = relation.topology
-    erased = replace(
-        topology,
+    erased = topology.with_(
         arcs=tuple(
-            replace(arc, labels=(None,) * len(topology.tapes)) for arc in topology.arcs
+            arc.with_(labels=(None,) * len(topology.tapes)) for arc in topology.arcs
         ),
     )
     observations = (

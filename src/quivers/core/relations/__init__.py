@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import replace
 from functools import cached_property
 from itertools import product
 from typing import cast
@@ -35,6 +34,19 @@ from quivers.core.relations.queries import (
     _PathPlan,
     _validate_limits,
 )
+from quivers.core.relations.ranking import (
+    GraphRanking,
+    RankedPath,
+    Units,
+    ranking_work,
+)
+from quivers.core.relations.switches import (
+    ClosureOptions,
+    CompileOptions,
+    EngineOptions,
+    current_options,
+    engine_options,
+)
 from quivers.core.relations.topology import (
     EPSILON,
     Arc,
@@ -46,6 +58,15 @@ from quivers.core.relations.topology import (
 
 
 __all__ = [
+    "ClosureOptions",
+    "CompileOptions",
+    "EngineOptions",
+    "GraphRanking",
+    "RankedPath",
+    "Units",
+    "current_options",
+    "engine_options",
+    "ranking_work",
     "EPSILON",
     "Arc",
     "ArcCounts",
@@ -364,8 +385,8 @@ class RationalRelation(Morphism):
     ) -> FixedStringQuery:
         topology = self.topology
         labels = (EPSILON,) * len(topology.tapes)
-        erased = replace(
-            topology, arcs=tuple(replace(arc, labels=labels) for arc in topology.arcs)
+        erased = topology.with_(
+            arcs=tuple(arc.with_(labels=labels) for arc in topology.arcs)
         )
         relation = RationalRelation(erased, self.module(), algebra=self.algebra)
         return relation.query(
@@ -492,8 +513,10 @@ class FixedStringQuery:
     def best_path(self) -> RelationPath | None:
         """Return the highest-weight positive path, if the query has one.
 
-        The productive graph must be acyclic, and weights must belong
-        to Markov or LogProb. The result identifies a single path.
+        Weights must belong to Markov or LogProb. The result is the first
+        path of the ranking of `k_best_paths`. A cycle whose weight
+        exceeds one leaves no path of maximum weight and raises
+        `ValueError`.
         """
         paths = self.k_best_paths(1)
         return paths[0] if paths else None
@@ -515,11 +538,14 @@ class FixedStringQuery:
     def k_best_paths(self, k: int) -> tuple[RelationPath, ...]:
         """Return up to `k` positive paths in decreasing weight order.
 
-        Ties follow a deterministic order determined by the topology.
         Ranking compares the exact rational values of the stored binary
-        weights. Each arc supplies a ranked stream of suffixes,
-        and merging computes only the heads needed for the result.
-        Zero-weight paths are omitted.
+        weights. Among paths of equal weight, one with fewer arcs ranks
+        first, then one that uses lower weight slots fewer times (slot by
+        slot), then one whose initial mark comes first and whose arc
+        occurrence IDs come first in order. A cyclic observation is
+        ranked too; a cycle whose weight exceeds one leaves no path of
+        maximum weight and raises `ValueError`. Zero-weight paths are
+        omitted.
         """
         if type(k) is not int or k < 0:
             raise ValueError("k must be a nonnegative integer")

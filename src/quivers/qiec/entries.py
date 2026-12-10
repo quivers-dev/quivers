@@ -33,6 +33,7 @@ from quivers.qiec.execution import (
     RuntimeSelection,
     TraceObserver,
     parse_static_arguments,
+    parse_static_assignments,
     run_named,
 )
 from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
@@ -60,9 +61,8 @@ from quivers.qiec.numbers import NumberDomain, host_value
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.kinds import IndexBinder
 from quivers.qiec.program_runtime import (
-    _reached,
     broadcast_shared_data,
-    foreign_handler_configuration,
+    computation_runtime,
     program_entry,
     sample_program,
     static_arguments_for,
@@ -329,11 +329,6 @@ A module is an immutable value, so its table never changes; a changed
 module is a different key and gets its own table.
 """
 
-_RUNTIMES: weakref.WeakKeyDictionary[QiecModule, dict[str, RuntimeConfiguration]] = (
-    weakref.WeakKeyDictionary()
-)
-"""The default runtime of each computation of each module seen, by name."""
-
 
 def entry_point(module: QiecModule, name: str) -> EntryPoint:
     """One entry point of a module, by name.
@@ -367,43 +362,6 @@ def entry_point(module: QiecModule, name: str) -> EntryPoint:
             computation=name,
         )
     )
-
-
-def _computation_runtime(module: QiecModule, name: str) -> RuntimeConfiguration:
-    """Select the declared handlers of a checked computation's default runtime.
-
-    Parameters
-    ----------
-    module : QiecModule
-        The checked module of the entry.
-    name : str
-        The name of the computation being invoked.
-
-    Returns
-    -------
-    RuntimeConfiguration
-        The core runtime with reachable declared handlers.
-    """
-    runtimes = _RUNTIMES.get(module)
-    if runtimes is None:
-        runtimes = _RUNTIMES.setdefault(module, {})
-    remembered = runtimes.get(name)
-    if remembered is not None:
-        return remembered
-    handlers = foreign_handler_configuration(module, reached=_reached(module, name))
-    # a configuration is a description; each run instantiates its own
-    # providers from it, so one configuration serves every run
-    configuration = (
-        RuntimeConfiguration(
-            selections=(
-                RuntimeSelection(provider="core", options={"handlers": handlers}),
-            )
-        )
-        if handlers
-        else RuntimeConfiguration()
-    )
-    runtimes[name] = configuration
-    return configuration
 
 
 DRAW_WRAPPER_PREFIX = "__draw_"
@@ -695,20 +653,25 @@ def invoke_entry(
             _refuse(name, "a computation takes its arguments positionally")
         if sites:
             _refuse(name, "a computation has no sites to condition on")
-        statics = parse_static_arguments(module, name, tuple(static_arguments))
         arguments = aligned_arguments(module, name, arguments)
+        statics = computation_statics(
+            module,
+            name,
+            arguments,
+            parse_static_assignments(module, name, tuple(static_arguments)),
+        )
         target, target_name = module, name
         wrapped = _draw_wrapper(module, name)
         if wrapped is not None:
             # the computation leaves the canonical `random` instance to its
             # caller, and run directly that caller is the draw wrapper
             drawing = _with_draw_handler(
-                _computation_runtime(*wrapped) if runtime is None else runtime
+                computation_runtime(*wrapped) if runtime is None else runtime
             )
             if drawing is not None:
                 (target, target_name), runtime = wrapped, drawing
         if runtime is None:
-            runtime = _computation_runtime(module, name)
+            runtime = computation_runtime(module, name)
         result = run_named(
             target,
             target_name,
@@ -840,6 +803,60 @@ def invoke_entry(
         log_joint=run.log_joint,
         result=result,
     )
+
+
+def computation_statics(
+    module: QiecModule,
+    name: str,
+    arguments: Sequence[HostValue],
+    given: Sequence[StaticArgument | None],
+) -> tuple[StaticArgument, ...]:
+    """A computation's static arguments, its open extents read off its data.
+
+    A binder no assignment names is fixed by the axis it shapes in a
+    parameter's type, read off the argument given for that parameter, as
+    a program's extents are read off its data.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    name : str
+        The computation's name.
+    arguments : Sequence[HostValue]
+        Its arguments, in order.
+    given : Sequence[StaticArgument | None]
+        The assigned static arguments in telescope order, ``None`` for an
+        open binder.
+
+    Returns
+    -------
+    tuple[StaticArgument, ...]
+        One argument per telescope binder, in telescope order.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-static`` if an open binder shapes no
+        parameter, or an assigned extent disagrees with the data.
+    """
+    computation = next(item for item in module.computations if item.name == name)
+    if not computation.telescope:
+        return ()
+    data = {
+        parameter.name: value
+        for parameter, value in zip(computation.parameters, arguments)
+    }
+    try:
+        return static_arguments_for(computation, data, given)
+    except KeyError as error:
+        raise ExecutionFailure(
+            ExecutionDiagnostic(
+                code="qiec-run-static",
+                message=str(error.args[0]),
+                computation=name,
+            )
+        ) from error
 
 
 def aligned_arguments(
@@ -1045,6 +1062,7 @@ def render_entry(entry: EntryPoint) -> str:
 
 
 __all__ = [
+    "computation_statics",
     "aligned_arguments",
     "aligned_data",
     "EntryKind",

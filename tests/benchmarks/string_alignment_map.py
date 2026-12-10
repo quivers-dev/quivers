@@ -13,7 +13,7 @@ import json
 import platform
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from fractions import Fraction
 from graphlib import TopologicalSorter
 from itertools import product
@@ -88,18 +88,20 @@ def _factor(
         for rank in range(width):
             start = 0
             for label, slot in zip(labels, (word_index, 3 + rank, 0), strict=True):
-                arcs.append(Arc(start, state, (label,), slot))
+                arcs.append(
+                    Arc(source=start, target=state, labels=(label,), weight=slot)
+                )
                 start = state
                 state += 1
-            final.append(Boundary(start, 0))
+            final.append(Boundary(state=start, weight=0))
     topology = RelationTopology(
-        (TAPE,),
-        0,
-        state,
-        tuple(arcs),
-        (Boundary(0, 0),),
-        tuple(final),
-        (
+        tapes=(TAPE,),
+        input_tapes=0,
+        n_states=state,
+        arcs=tuple(arcs),
+        initial=(Boundary(state=0, weight=0),),
+        final=tuple(final),
+        weight_names=(
             "unit",
             "first_word",
             "second_word",
@@ -475,8 +477,11 @@ def controls() -> dict[str, object]:
         lambda: intersect(case.left, case.right, max_states=MAX_STATES, max_work=0),
     )
     cyclic = RationalRelation(
-        replace(
-            case.left.topology, arcs=(*case.left.topology.arcs, Arc(0, 0, (None,), 0))
+        case.left.topology.with_(
+            arcs=(
+                *case.left.topology.arcs,
+                Arc(source=0, target=0, labels=(None,), weight=0),
+            )
         ),
         case.left.module(),
         algebra=LOG_PROB,

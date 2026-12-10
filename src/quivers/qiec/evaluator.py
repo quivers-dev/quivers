@@ -42,8 +42,10 @@ from quivers.qiec._pure_application import (
 )
 from quivers.qiec._tensor_contraction import dense_contraction
 from quivers.qiec._tensor_operands import (
+    dense_axis_reduction,
+    dense_floating_tensor,
+    dense_pointwise_gather,
     dense_row_gather_operands,
-    dense_row_reduction_operand,
 )
 from quivers.qiec.effects import (
     EMPTY_ROW,
@@ -353,6 +355,21 @@ class UnhandledEffectError(EvaluationError):
 
 class InvalidHandlerError(EvaluationError):
     """A runtime handler contradicts its checked structural signature."""
+
+
+class UnusedObservationsError(InvalidHandlerError):
+    """A run was given values for sites it never reached.
+
+    Parameters
+    ----------
+    names
+        The keys of the unused values, in the order reported.
+    """
+
+    def __init__(self, names: tuple[Hashable, ...]) -> None:
+        rendered = ", ".join(repr(name) for name in names)
+        super().__init__(f"unused observations: {rendered}")
+        self.names = names
 
 
 class HandlerManifest(QiecModel):
@@ -3412,11 +3429,18 @@ class Evaluator:
                     matrix, columns = row_gather
                     _require_indices(columns, matrix.shape[1], "gather")
                     return matrix.gather(1, columns.unsqueeze(1)).squeeze(1)
-                row_reduction = dense_row_reduction_operand(value, environment)
+                gathered = dense_pointwise_gather(value, environment)
+                if gathered is not None:
+                    return gathered
+                row_reduction = dense_axis_reduction(value)
                 if row_reduction is not None:
-                    operator, matrix = row_reduction
+                    operator, source, shape = row_reduction
                     try:
-                        return _reduce(operator, matrix, self.numbers, dim=-1)
+                        operand = dense_floating_tensor(
+                            self._value(source, environment), shape
+                        )
+                        if operand is not None:
+                            return _reduce(operator, operand, self.numbers, dim=-1)
                     except NotImplementedError:
                         pass
         if isinstance(value, Reduction):
@@ -6205,6 +6229,7 @@ __all__ = [
     "HoleClosure",
     "Indeterminate",
     "InvalidHandlerError",
+    "UnusedObservationsError",
     "MissingAttachmentError",
     "NonDuplicableContinuationError",
     "OperationClause",

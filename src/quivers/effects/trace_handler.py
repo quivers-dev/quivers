@@ -413,11 +413,12 @@ class TraceHandler(EffectHandler):
             suffix = f"@{occurrence}"
             name = f"{name}{suffix}"
         value = event.result
-        if step.kind != "score" and isinstance(value, tuple):
-            # A let binding a tuple holds a product of values rather
-            # than one tensor; the trace records tensor-valued bindings,
-            # and a tuple's components are bindings of their own once a
-            # let projects them.
+        if step.kind != "score" and isinstance(value, tuple | list):
+            # A let binding a tuple holds a product of values, and one
+            # binding a list a collection of values with no tensor form
+            # (records, products, text), rather than one tensor; the trace
+            # records tensor-valued bindings, and the components are
+            # bindings of their own once a let projects them.
             return
         assert isinstance(value, torch.Tensor)
         if step.kind == "score":

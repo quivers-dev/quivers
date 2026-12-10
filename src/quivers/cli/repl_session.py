@@ -241,7 +241,9 @@ class ReplSession:
         self._members: frozenset[str] = frozenset()
         self._env: dict[str, Any] = {}
         self._last_diags: tuple[Diagnostic, ...] = ()
-        self._runtime = RuntimeConfiguration()
+        # ``None`` runs each entry under its own default runtime, the core
+        # provider serving the foreign handlers the entry reaches
+        self._runtime: RuntimeConfiguration | None = None
         self._runtime_source: str = "built-in core"
         self._last_run: ExecutionResult | None = None
         self._last_entry: EntryRun | None = None
@@ -278,7 +280,21 @@ class ReplSession:
 
     @property
     def runtime_label(self) -> str:
-        return self._runtime.label
+        return self._shown_runtime.label
+
+    @property
+    def _shown_runtime(self) -> RuntimeConfiguration:
+        """The session's runtime as a configuration, for display.
+
+        Returns
+        -------
+        RuntimeConfiguration
+            The attached configuration, or, when none is attached, the bare
+            configuration that each entry's default runtime
+            (`computation_runtime`) extends with the foreign handlers its
+            module declares.
+        """
+        return RuntimeConfiguration() if self._runtime is None else self._runtime
 
     @property
     def last_run(self) -> ExecutionResult | None:
@@ -718,7 +734,7 @@ class ReplSession:
 
         specification = specification.strip()
         if not specification:
-            payload = self._runtime.to_data()
+            payload = self._shown_runtime.to_data()
             payload["source"] = self._runtime_source
             return _resp(json.dumps(payload, indent=2), body_kind="json")
         path = Path(specification).expanduser()
@@ -731,24 +747,25 @@ class ReplSession:
                     f"runtime configuration not found: {path}", code="qiec-run-config"
                 )
             else:
-                self._runtime = RuntimeConfiguration(
+                selected = RuntimeConfiguration(
                     selections=(RuntimeSelection(provider=specification),)
                 )
                 # Instantiate now so a misspelled provider fails at :runtime,
                 # not after the next computation has been prepared.
-                self._runtime.instantiate()
+                selected.instantiate()
+                self._runtime = selected
                 self._runtime_source = f"provider {specification}"
         except (ExecutionFailure, ValueError) as error:
             if isinstance(error, ExecutionFailure):
                 return _execution_error(error)
             return _err(str(error), code="qiec-run-config")
         self._last_run = None
-        return _resp(f"runtime attached: {self._runtime.label}")
+        return _resp(f"runtime attached: {self._shown_runtime.label}")
 
     def detach_runtime(self) -> ReplResponse:
         """Remove every runtime provider from this session."""
 
-        previous = self._runtime.label
+        previous = self._shown_runtime.label
         self._runtime = RuntimeConfiguration(selections=())
         self._runtime_source = "detached"
         self._last_run = None

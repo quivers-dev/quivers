@@ -11,7 +11,7 @@ import pytest
 
 from quivers.core.relations.engine._faults import FAULTS, injected
 from tests.relation_engine import test_engine_path_sums as regime
-from quivers.core.relations.engine.options import engine_options
+from quivers.core.relations.switches import engine_options
 from tests.relation_engine import test_batch as batches
 from tests.relation_engine import test_lazy_recipes as recipes
 

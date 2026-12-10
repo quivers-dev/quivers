@@ -1157,7 +1157,7 @@ class TextRelationQuery(QiecModel):
             A tape, alphabet, relation, or query is incompatible with the
             request.
         """
-        from quivers.qiec._text_relation import relation_layout
+        from quivers.qiec._text_relation_contract import relation_layout
 
         layout = relation_layout(self.relation)
         if (

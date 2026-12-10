@@ -1,9 +1,9 @@
-"""Migrate released v0.79.0 QVR to the working grammar of the next release."""
+"""Migrate released v0.83.0 QVR to v0.84.0."""
 
 from quivers.cli.migrations._features import discover_features, migrate_with
 
-SOURCE_REVISION = "v0.79.0"
-TARGET_REVISION = "HEAD"
+SOURCE_REVISION = "v0.83.0"
+TARGET_REVISION = "v0.84.0"
 FEATURES = discover_features(__name__, __path__)
 SOURCE_RULE_COVERAGE: frozenset[str] = frozenset().union(
     *(feature.source_rule_coverage for feature in FEATURES)

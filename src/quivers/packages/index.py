@@ -17,10 +17,17 @@ published version, ``<name>/<version>.toml``::
     core = "9a1f..."
     interface = "51c0..."
 
+    [[data]]
+    name = "norms"
+    source = "file"
+    location = "data/norms.csv"
+    blake3 = "7c2e..."
+
 The entry says where the version's source is (a repository and a commit),
 which packages of the same index it depends on (each with the minimum
-version it was built against), and the content hashes of the modules it
-provides, which every build checks. Resolution reads an index at one
+version it was built against), the content hashes of the modules it
+provides, and the pins of the data it declares, all of which every build
+checks. Resolution reads an index at one
 commit, which the lockfile records, so the same manifest and index commit
 resolve to the same build anywhere.
 """
@@ -33,7 +40,13 @@ import tomllib
 import didactic.api as dx
 
 from quivers.packages.git import GitCache
-from quivers.packages.lockfile import LockedModule
+from quivers.packages.lockfile import (
+    LockedData,
+    LockedModule,
+    LockfileError,
+    data_pin_lines,
+    read_data_pin,
+)
 from quivers.packages.manifest import TomlValue
 from quivers.packages.versions import Version, VersionError, parse_requirement
 
@@ -46,7 +59,7 @@ class PackageIndexError(ValueError):
 
 
 class IndexRequirement(dx.Model):
-    """A dependency of an indexed version on another package of its index.
+    """A dependency of a published version on another package.
 
     Attributes
     ----------
@@ -54,10 +67,16 @@ class IndexRequirement(dx.Model):
         The package.
     minimum : Version
         The version it was built against.
+    package : str
+        For a version published as an atproto record, the depended-on
+        package's AT-URI in DID form
+        (`quivers.packages.atrepo.package_uri`); empty in a git index, whose
+        versions depend on packages of the same index.
     """
 
     name: str
     minimum: Version
+    package: str = ""
 
 
 class IndexEntry(dx.Model):
@@ -77,6 +96,10 @@ class IndexEntry(dx.Model):
         Its dependencies, by name.
     modules : tuple[LockedModule, ...]
         The content hashes of the modules it provides, by path.
+    data : tuple[LockedData, ...]
+        The pins of the data its manifest's ``[data]`` table declares, by
+        name, as they stand at its commit. A build checks them as it checks
+        module hashes; they never constrain what a dependent pins.
     """
 
     name: str
@@ -85,6 +108,7 @@ class IndexEntry(dx.Model):
     commit: str
     dependencies: tuple[IndexRequirement, ...] = ()
     modules: tuple[LockedModule, ...] = ()
+    data: tuple[LockedData, ...] = ()
 
 
 def entry_path(name: str, version: Version) -> str:
@@ -143,6 +167,8 @@ def render_entry(entry: IndexEntry) -> str:
                 f"interface = {_string(module.interface)}",
             ]
         )
+    for datum in sorted(entry.data, key=lambda item: item.name):
+        lines.extend(data_pin_lines("data", datum))
     return "\n".join(lines) + "\n"
 
 
@@ -210,6 +236,17 @@ def parse_entry(text: str, *, where: str) -> IndexEntry:
                 interface=_text(item, "interface", where),
             )
         )
+    data_value = document.get("data", [])
+    if not isinstance(data_value, list):
+        raise PackageIndexError(f"{where}: data must be an array of tables")
+    data: list[LockedData] = []
+    for item in data_value:
+        if not isinstance(item, dict):
+            raise PackageIndexError(f"{where}: data must be an array of tables")
+        try:
+            data.append(read_data_pin(item, where))
+        except LockfileError as error:
+            raise PackageIndexError(str(error)) from error
     return IndexEntry(
         name=_text(package, "name", where),
         version=version,
@@ -217,6 +254,7 @@ def parse_entry(text: str, *, where: str) -> IndexEntry:
         commit=_text(package, "commit", where),
         dependencies=tuple(requirements),
         modules=tuple(modules),
+        data=tuple(sorted(data, key=lambda item: item.name)),
     )
 
 

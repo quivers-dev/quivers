@@ -18,8 +18,10 @@ or a [`RecipeQuery`][quivers.core.relations.engine.RecipeQuery] compiles
 one observation of a machine or of a recipe over machines once and
 evaluates it at any weights;
 [`batch_totals`][quivers.core.relations.engine.batch_totals] evaluates
-many compiled observations of one relation as one autograd node. The
-engine's switches are set for a block of code with
+many compiled observations of one relation as one autograd node.
+[`PathRanking`][quivers.core.relations.engine.PathRanking] and
+[`PathSampler`][quivers.core.relations.engine.PathSampler] rank and draw
+the accepting paths of a compiled plan. The engine's switches are set for a block of code with
 [`engine_options`][quivers.core.relations.engine.engine_options].
 """
 
@@ -32,7 +34,6 @@ if TYPE_CHECKING:
     from quivers.core.relations.engine.backend import (
         CompiledPlan,
         CompiledPlanEvaluator,
-        CompileOptions,
         Leaf,
         Limits,
         Observation,
@@ -43,6 +44,7 @@ if TYPE_CHECKING:
         StructuralPlan,
         Word,
     )
+    from quivers.core.relations.switches import CompileOptions
     from quivers.core.relations.engine.batch import (
         BatchItem,
         ObservedKernel,
@@ -52,10 +54,10 @@ if TYPE_CHECKING:
     from quivers.core.relations.engine.evaluate import (
         LOG,
         REAL,
-        ClosureOptions,
         PlanEvaluator,
         Semiring,
     )
+    from quivers.core.relations.switches import ClosureOptions
     from quivers.core.relations.engine.interchange import (
         ABSENT_LABEL,
         EPSILON_LABEL,
@@ -68,16 +70,25 @@ if TYPE_CHECKING:
         leaf_arrays,
         to_array_label,
     )
-    from quivers.core.relations.engine.options import (
+    from quivers.core.relations.engine.options import arcweight_closure, recipe_backend
+    from quivers.core.relations.switches import (
         EngineOptions,
         current_options,
         engine_options,
-        recipe_backend,
+    )
+    from quivers.core.relations.engine.paths import (
+        PathRanking,
+        PathSampler,
+        PlanPath,
+        Units,
+        path_slots,
+        path_words,
     )
     from quivers.core.relations.engine.queries import ObservationQuery, RecipeQuery
     from quivers.core.relations.engine.reference import NumpyBackend
 
 __all__ = [
+    "arcweight_closure",
     "ABSENT_LABEL",
     "EPSILON_LABEL",
     "LOG",
@@ -99,13 +110,17 @@ __all__ = [
     "ObservationQuery",
     "ObservedKernel",
     "Operation",
+    "PathRanking",
+    "PathSampler",
     "PlanEvaluator",
+    "PlanPath",
     "PlanTotals",
     "Recipe",
     "RecipeQuery",
     "Semiring",
     "StructuralBackend",
     "StructuralPlan",
+    "Units",
     "Word",
     "batch_totals",
     "current_options",
@@ -115,6 +130,8 @@ __all__ = [
     "from_array_label",
     "leaf_arrays",
     "optimize_constant_leaf",
+    "path_slots",
+    "path_words",
     "recipe_backend",
     "to_array_label",
 ]

@@ -1,7 +1,6 @@
 """Product-path preservation and separate construction and retention counts."""
 
 from collections.abc import Callable
-from dataclasses import replace
 from math import nan
 import tracemalloc
 
@@ -27,36 +26,51 @@ def _operands(branches: int):
         for name, size in (("Input", 2), ("Shared", branches + 2), ("Output", 2))
     )
     stop = branches + 2
-    initial, final = (Boundary(0, 0),), (Boundary(1, 0), Boundary(stop, 0))
+    initial, final = (
+        (Boundary(state=0, weight=0),),
+        (Boundary(state=1, weight=0), Boundary(state=stop, weight=0)),
+    )
     weights = torch.nn.Parameter(
         torch.tensor((1.0, 0.4, 0.0, 0.7), dtype=torch.float64)
     )
     left = RelationTopology(
-        (x, y),
-        1,
-        stop + 1,
-        (
-            Arc(0, 1, (0, 0), 1),
-            Arc(0, 1, (0, 0), 2),
-            *(Arc(0, i + 1, (0, i), 3) for i in range(1, branches + 1)),
-            *(Arc(i + 1, stop, (1, 0), 3) for i in range(1, branches + 1)),
+        tapes=(x, y),
+        input_tapes=1,
+        n_states=stop + 1,
+        arcs=(
+            Arc(source=0, target=1, labels=(0, 0), weight=1),
+            Arc(source=0, target=1, labels=(0, 0), weight=2),
+            *(
+                Arc(source=0, target=i + 1, labels=(0, i), weight=3)
+                for i in range(1, branches + 1)
+            ),
+            *(
+                Arc(source=i + 1, target=stop, labels=(1, 0), weight=3)
+                for i in range(1, branches + 1)
+            ),
         ),
-        initial,
-        final,
-        ("unit", "tied", "zero", "dead"),
+        initial=initial,
+        final=final,
+        weight_names=("unit", "tied", "zero", "dead"),
     )
     right = RelationTopology(
-        (y, z),
-        1,
-        stop + 1,
-        (
-            Arc(0, 1, (0, 0), 1),
-            *(Arc(0, i + 1, (i, 0), 3) for i in range(1, branches + 1)),
-            *(Arc(i + 1, stop, (branches + 1, 1), 3) for i in range(1, branches + 1)),
+        tapes=(y, z),
+        input_tapes=1,
+        n_states=stop + 1,
+        arcs=(
+            Arc(source=0, target=1, labels=(0, 0), weight=1),
+            *(
+                Arc(source=0, target=i + 1, labels=(i, 0), weight=3)
+                for i in range(1, branches + 1)
+            ),
+            *(
+                Arc(source=i + 1, target=stop, labels=(branches + 1, 1), weight=3)
+                for i in range(1, branches + 1)
+            ),
         ),
-        initial,
-        final,
-        ("unit", "tied", "zero", "dead"),
+        initial=initial,
+        final=final,
+        weight_names=("unit", "tied", "zero", "dead"),
     )
     return RationalRelation(left, weights), RationalRelation(right, weights), weights
 
@@ -135,11 +149,10 @@ def test_composition_provenance_keeps_source_arc_order_and_stable_product_state_
 def test_grouped_product_drops_a_dead_initial_and_its_boundary_origin():
     left, right, _ = _operands(2)
     dead = left.topology.n_states
-    augmented = replace(
-        left.topology,
+    augmented = left.topology.with_(
         n_states=dead + 1,
-        arcs=(*left.topology.arcs, Arc(dead, 1, (1, 3), 3)),
-        initial=(Boundary(dead, 3), *left.topology.initial),
+        arcs=(*left.topology.arcs, Arc(source=dead, target=1, labels=(1, 3), weight=3)),
+        initial=(Boundary(state=dead, weight=3), *left.topology.initial),
     )
     layout = calculus._JoinLayout.build(
         augmented, right.topology, 1, 0, keep_shared=True

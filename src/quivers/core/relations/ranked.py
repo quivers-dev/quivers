@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import replace
 from heapq import heapify, heappop, heappush
 from operator import add
 
@@ -130,8 +129,7 @@ def ranked_output_candidates(
     # Each retained arc attains equality in the suffix bound. A path
     # starting at an optimal initial and ending at any final telescopes
     # to the optimum. Any optimum must have equality at every step.
-    winning = replace(
-        fixed,
+    winning = fixed.with_(
         initial=tuple(
             mark
             for mark in fixed.initial
@@ -241,7 +239,7 @@ class _RankedCompiler:
         ]
         identifiers = {state: index for index, state in enumerate(states)}
         initial = tuple(
-            Boundary(index, mark.weight)
+            Boundary(state=index, weight=mark.weight)
             for index, mark in enumerate(self.topology.initial)
         )
         final: list[Boundary] = []
@@ -253,7 +251,7 @@ class _RankedCompiler:
                 rank == self.best[subset]
                 and (weight := self.topology._final_slots.get(state)) is not None
             ):
-                final.append(Boundary(source, weight))
+                final.append(Boundary(state=source, weight=weight))
             for label, indices in self.outgoing.get(state, {}).items():
                 target_subset = subset if label is None else self._next(subset, label)
                 for index in indices:
@@ -269,9 +267,15 @@ class _RankedCompiler:
                         identifiers[config] = target
                         states.append(config)
                     arc = self.topology.arcs[index]
-                    arcs.append(Arc(source, target, arc.labels, arc.weight))
-        return replace(
-            self.topology,
+                    arcs.append(
+                        Arc(
+                            source=source,
+                            target=target,
+                            labels=arc.labels,
+                            weight=arc.weight,
+                        )
+                    )
+        return self.topology.with_(
             n_states=len(states),
             arcs=tuple(arcs),
             initial=initial,

@@ -16,8 +16,11 @@ build its manifest resolves to. It provides:
   hashes;
 * `Workspace.build`, which resolves against the lockfile (offline once the
   pinned commits are cached), refuses a lockfile the manifest has moved
-  away from, refuses any module whose hashes differ from their pins, and
-  checks every module of the root package.
+  away from, refuses any module whose hashes differ from their pins, refuses
+  any data dependency whose content differs from its pin, and checks every
+  module of the root package;
+* `Workspace.data`, which reads the bytes of one of the root package's data
+  dependencies, verified against the lockfile.
 """
 
 from __future__ import annotations
@@ -48,8 +51,16 @@ from quivers.dsl.modules import (
 )
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import check_module_language, check_signature_laws
+from quivers.packages.data import (
+    DataError,
+    check_data,
+    pin_data,
+    read_data,
+    stale_data,
+)
 from quivers.packages.git import GitCache
 from quivers.packages.lockfile import (
+    LockedData,
     LockedModule,
     LockedPackage,
     Lockfile,
@@ -58,9 +69,12 @@ from quivers.packages.lockfile import (
 )
 from quivers.packages.manifest import (
     LOCKFILE_NAME,
+    DataSpec,
     ManifestError,
     find_package_root,
 )
+from quivers.packages.atindex import Publisher
+from quivers.packages.atnames import split_package_uri
 from quivers.packages.index import PackageIndex
 from quivers.packages.resolve import Edge, Resolution, Resolver
 from quivers.dsl.modules.loader import STANDARD_LIBRARY_ROOT
@@ -83,6 +97,8 @@ type PackageErrorCode = Literal[
     "package-pin-mismatch",
     "package-lock-stale",
     "package-module-missing",
+    "package-data-unreadable",
+    "package-data-mismatch",
 ]
 """The codes a package diagnostic carries."""
 
@@ -345,9 +361,10 @@ class Workspace:
 
         The manifest is not consulted beyond the root package itself: each
         package is materialized from its pinned source (a directory, a git
-        commit, the index entry at the locked index commit, or the standard
-        library), so the build migrated *from* stays reachable after the
-        manifest has moved on.
+        commit, the index entry at the locked index commit, the atproto
+        version record of the locked CID, or the standard library), so the
+        build migrated *from* stays reachable after the manifest has moved
+        on.
 
         Parameters
         ----------
@@ -363,7 +380,7 @@ class Workspace:
         ------
         PackageError
             If a locked package no longer has the version the lockfile
-            records.
+            records, or a published entry or record changed under its pin.
         GitError
             If a pinned commit cannot be read.
         """
@@ -378,6 +395,8 @@ class Workspace:
                 package = self.sources.git(
                     pinned.location, pinned.commit, revision=pinned.revision
                 )
+            elif pinned.source == "atproto":
+                package = self._locked_record(pinned)
             else:
                 index_record = next(
                     (item for item in locked.indexes if item.url == pinned.location),
@@ -396,9 +415,26 @@ class Workspace:
                     commit=index_record.commit,
                 )
                 entry = index.entry(pinned.name, pinned.version)
+                if pinned.commit and entry.commit != pinned.commit:
+                    raise PackageError(
+                        "package-lock-stale",
+                        f"qvr.lock pins {pinned.name} {pinned.version.render()} at "
+                        f"{pinned.commit[:12]}, but the index {pinned.location} now "
+                        f"lists it at {entry.commit[:12]}",
+                    )
+                if entry.data != pinned.data:
+                    raise PackageError(
+                        "package-lock-stale",
+                        f"qvr.lock pins the data of {pinned.name} "
+                        f"{pinned.version.render()} as {_data_summary(pinned.data)}, "
+                        f"but the index {pinned.location} now publishes "
+                        f"{_data_summary(entry.data)}",
+                    )
                 package = self.sources.git(entry.url, entry.commit, source="index")
                 package = package.with_(
-                    location=pinned.location, published=entry.modules
+                    location=pinned.location,
+                    published=entry.modules,
+                    published_data=entry.data,
                 )
             if package.version != pinned.version:
                 raise PackageError(
@@ -417,6 +453,51 @@ class Workspace:
             packages=tuple(sorted(packages, key=lambda item: item.name)),
             edges=tuple(sorted(edges, key=lambda item: item.package)),
             indexes=locked.indexes,
+            grants=locked.grants,
+            handles=locked.handles,
+        )
+
+    def _locked_record(self, pinned: LockedPackage) -> Package:
+        """A locked atproto package, from the version record its CID pins.
+
+        Parameters
+        ----------
+        pinned : LockedPackage
+            The locked package, whose location is its package's AT-URI.
+
+        Returns
+        -------
+        Package
+            The package at the commit the record names.
+
+        Raises
+        ------
+        PackageError
+            If the version record's CID or commit is not the one the
+            lockfile pins.
+        """
+        did, _name = split_package_uri(pinned.location)
+        published = Publisher.open(did).version(pinned.name, pinned.version)
+        if published.cid != pinned.record:
+            raise PackageError(
+                "package-lock-stale",
+                f"qvr.lock pins {published.uri} as the record {pinned.record}, but "
+                f"it is now {published.cid}: a published version never changes",
+            )
+        entry = published.entry
+        if entry.commit != pinned.commit:
+            raise PackageError(
+                "package-lock-stale",
+                f"qvr.lock pins {pinned.name} {pinned.version.render()} at "
+                f"{pinned.commit[:12]}, but {published.uri} names "
+                f"{entry.commit[:12]}",
+            )
+        package = self.sources.git(entry.url, entry.commit, source="atproto")
+        return package.with_(
+            location=pinned.location,
+            published=entry.modules,
+            published_data=entry.data,
+            record=published.cid,
         )
 
     def loader(self, resolution: Resolution) -> PackageLoader:
@@ -814,13 +895,15 @@ class Workspace:
         for package in resolution.packages:
             built = self.pinned_modules(package, resolution)
             pins = tuple(module.pin() for module in built)
-            if package.source == "index":
-                _compare_pins(
-                    package,
-                    package.published,
-                    pins,
-                    f"index {package.location} publishes",
+            data = _pin_package_data(package)
+            if package.source in ("index", "atproto"):
+                authority = (
+                    f"index {package.location} publishes"
+                    if package.source == "index"
+                    else f"{package.location} publishes"
                 )
+                _compare_pins(package, package.published, pins, authority)
+                _compare_data_pins(package, package.published_data, data, authority)
             packages.append(
                 LockedPackage(
                     name=package.name,
@@ -829,16 +912,22 @@ class Workspace:
                     location=package.location,
                     commit=package.commit,
                     revision=package.revision,
+                    record=package.record,
                     dependencies=resolution.dependencies_of(package.name),
                     modules=pins,
+                    data=data,
                 )
             )
+        data = _pin_package_data(resolution.root)
         self.build_package(resolution.root, resolution)
         return Lockfile(
             root=resolution.root.name,
             dependencies=resolution.dependencies_of(resolution.root.name),
             indexes=resolution.indexes,
             packages=tuple(packages),
+            data=data,
+            grants=resolution.grants,
+            handles=resolution.handles,
         )
 
     def build(self) -> tuple[Lockfile, tuple[BuiltModule, ...]]:
@@ -877,7 +966,81 @@ class Workspace:
             _compare_pins(
                 package, pinned.modules, tuple(m.pin() for m in built), "qvr.lock pins"
             )
+            _check_package_data(package, pinned.data)
+        _check_package_data(resolution.root, locked.data)
         return locked, self.build_package(resolution.root, resolution)
+
+    def data_pin(self, name: str) -> tuple[DataSpec, LockedData]:
+        """Look up one of the root package's data dependencies and its pin.
+
+        Reads no data: the pin is what ``qvr.lock`` records for the entry
+        as ``qvr.toml`` declares it.
+
+        Parameters
+        ----------
+        name : str
+            The name the root manifest's ``[data]`` table gives it.
+
+        Returns
+        -------
+        tuple[DataSpec, LockedData]
+            The manifest's entry and the lockfile's pin for it.
+
+        Raises
+        ------
+        PackageError
+            If the manifest declares no such data
+            (``package-data-unreadable``), or the package has no lockfile
+            or the lockfile does not pin the entry as the manifest declares
+            it (``package-lock-stale``).
+        """
+        root = self.sources.root_package()
+        spec = root.manifest.datum(name)
+        if spec is None:
+            declared = ", ".join(item.name for item in root.manifest.data) or "none"
+            raise PackageError(
+                "package-data-unreadable",
+                f"package {root.name} declares no data {name!r} in its [data] "
+                f"table (it declares {declared})",
+            )
+        locked = read_lockfile(self.root)
+        pin = locked.datum(name) if locked is not None else None
+        if pin is None or stale_data((spec,), (pin,), root.name):
+            raise PackageError(
+                "package-lock-stale",
+                f"qvr.lock does not pin data {name} as qvr.toml declares it; run "
+                "`qvr lock` first",
+            )
+        return spec, pin
+
+    def data(self, name: str) -> bytes:
+        """Read one of the root package's data dependencies.
+
+        Parameters
+        ----------
+        name : str
+            The name the root manifest's ``[data]`` table gives it.
+
+        Returns
+        -------
+        bytes
+            The content the lockfile pins, verified: a file's bytes, or a
+            Layers collection's portable snapshot, which
+            ``LayersSnapshot.from_bytes(content, digest=pin.blake3)`` opens.
+
+        Raises
+        ------
+        PackageError
+            As `data_pin`, or if the content cannot be read or differs
+            from its pin (``package-data-unreadable``,
+            ``package-data-mismatch``).
+        """
+        spec, pin = self.data_pin(name)
+        root = self.sources.root_package()
+        try:
+            return read_data(pin, spec, Path(root.directory), root.name)
+        except DataError as error:
+            raise PackageError(error.code, error.message) from error
 
     def _check_against(self, locked: Lockfile, resolution: Resolution) -> None:
         stale: list[str] = []
@@ -887,6 +1050,21 @@ class Workspace:
             )
         if locked.dependencies != resolution.dependencies_of(resolution.root.name):
             stale.append("the root package's dependencies changed")
+        stale.extend(
+            stale_data(resolution.root.manifest.data, locked.data, resolution.root.name)
+        )
+        for grant in resolution.grants:
+            if grant not in locked.grants:
+                stale.append(
+                    f"{grant.index} grants {grant.name} to {grant.package}, which the "
+                    "lockfile does not record"
+                )
+        for handle in resolution.handles:
+            if handle not in locked.handles:
+                stale.append(
+                    f"the handle {handle.handle} resolves to {handle.did}, which the "
+                    "lockfile does not record"
+                )
         names = {package.name for package in resolution.packages}
         for package in locked.packages:
             if package.name not in names:
@@ -901,6 +1079,7 @@ class Workspace:
                 package.source,
                 package.location,
                 package.commit,
+                package.record,
                 resolution.dependencies_of(package.name),
             )
             recorded = (
@@ -908,6 +1087,7 @@ class Workspace:
                 pinned.source,
                 pinned.location,
                 pinned.commit,
+                pinned.record,
                 pinned.dependencies,
             )
             if current != recorded:
@@ -916,6 +1096,8 @@ class Workspace:
                     f"lockfile has {pinned.name} {pinned.version.render()}"
                     + (f" at {pinned.commit[:12]}" if pinned.commit else "")
                 )
+                continue
+            stale.extend(stale_data(package.manifest.data, pinned.data, package.name))
         if stale:
             raise PackageError(
                 "package-lock-stale",
@@ -923,6 +1105,26 @@ class Workspace:
                 + "; ".join(stale)
                 + "; run `qvr lock` to resolve again",
             )
+
+
+def _pin_package_data(package: Package) -> tuple[LockedData, ...]:
+    try:
+        return tuple(
+            pin_data(spec, Path(package.directory)) for spec in package.manifest.data
+        )
+    except DataError as error:
+        raise PackageError(
+            error.code, f"{package.describe()}: {error.message}"
+        ) from error
+
+
+def _check_package_data(package: Package, pins: tuple[LockedData, ...]) -> None:
+    by_name = {pin.name: pin for pin in pins}
+    for spec in package.manifest.data:
+        try:
+            check_data(by_name[spec.name], spec, Path(package.directory), package.name)
+        except DataError as error:
+            raise PackageError(error.code, error.message) from error
 
 
 def _compare_pins(
@@ -956,6 +1158,98 @@ def _compare_pins(
             "package-pin-mismatch",
             f"{package.describe()} provides {', '.join(extra)}, which {authority} "
             "no hash for",
+        )
+
+
+def _data_summary(pins: tuple[LockedData, ...]) -> str:
+    """Data pins in one phrase, for diagnostics.
+
+    Parameters
+    ----------
+    pins : tuple[LockedData, ...]
+        The pins.
+
+    Returns
+    -------
+    str
+        Each pin's name and the start of its digest, or ``no data``.
+    """
+    if not pins:
+        return "no data"
+    return ", ".join(
+        f"{pin.name} at {pin.blake3[:12]}"
+        for pin in sorted(pins, key=lambda item: item.name)
+    )
+
+
+def _pin_text(pin: LockedData) -> str:
+    """One data pin, for diagnostics.
+
+    Parameters
+    ----------
+    pin : LockedData
+        The pin.
+
+    Returns
+    -------
+    str
+        Its location and digest, and for a Layers collection its URI,
+        revision, and record count.
+    """
+    text = f"{pin.source} {pin.location} at {pin.blake3[:16]}"
+    if pin.source == "layers":
+        text += f" ({pin.uri} at {pin.revision[:12]}, {pin.records} records)"
+    return text
+
+
+def _compare_data_pins(
+    package: Package,
+    expected: tuple[LockedData, ...],
+    actual: tuple[LockedData, ...],
+    authority: str,
+) -> None:
+    """Refuse data pins that differ from the ones an authority records.
+
+    Parameters
+    ----------
+    package : Package
+        The package the pins belong to.
+    expected : tuple[LockedData, ...]
+        The pins the authority records.
+    actual : tuple[LockedData, ...]
+        The pins of the package's source.
+    authority : str
+        Who records ``expected``, as the start of a clause (``index main
+        publishes``).
+
+    Raises
+    ------
+    PackageError
+        ``package-data-mismatch`` if a name is missing on either side or a
+        pin differs.
+    """
+    by_name = {pin.name: pin for pin in actual}
+    for pin in expected:
+        found = by_name.get(pin.name)
+        if found is None:
+            raise PackageError(
+                "package-data-mismatch",
+                f"{authority} data {pin.name} of {package.describe()}, which the "
+                "package no longer declares",
+            )
+        if found != pin:
+            raise PackageError(
+                "package-data-mismatch",
+                f"{authority} data {pin.name} of {package.describe()} as "
+                f"{_pin_text(pin)}, but its source pins {_pin_text(found)}: the "
+                "data changed under a published version",
+            )
+    extra = sorted(set(by_name) - {pin.name for pin in expected})
+    if extra:
+        raise PackageError(
+            "package-data-mismatch",
+            f"{package.describe()} declares data {', '.join(extra)}, which "
+            f"{authority} no pin for",
         )
 
 

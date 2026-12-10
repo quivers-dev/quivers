@@ -35,13 +35,13 @@ def _relation(
     states, arcs, initial, final, values, *, algebra=MARKOV, dtype=torch.float64
 ):
     topology = RelationTopology(
-        (_TAPE,),
-        0,
-        states,
-        tuple(arcs),
-        tuple(initial),
-        tuple(final),
-        tuple(f"w{i}" for i in range(len(values))),
+        tapes=(_TAPE,),
+        input_tapes=0,
+        n_states=states,
+        arcs=tuple(arcs),
+        initial=tuple(initial),
+        final=tuple(final),
+        weight_names=tuple(f"w{i}" for i in range(len(values))),
     )
     weights = torch.nn.Parameter(torch.tensor(values, dtype=dtype))
     return RationalRelation(topology, weights, algebra=algebra), weights
@@ -55,7 +55,11 @@ def _certify(relation, words=((0,),), **options):
 
 def test_acyclic_bounds_are_exact_for_the_evaluated_binary_slots():
     relation, source = _relation(
-        2, (Arc(0, 1, (0,), 0),) * 2, (Boundary(0, 0),), (Boundary(1, 0),), (0.1,)
+        2,
+        (Arc(source=0, target=1, labels=(0,), weight=0),) * 2,
+        (Boundary(state=0, weight=0),),
+        (Boundary(state=1, weight=0),),
+        (0.1,),
     )
     value = Fraction(source.item())
     exact = 2 * value**3
@@ -77,15 +81,15 @@ def _two_state():
     return _relation(
         3,
         (
-            Arc(0, 0, (None,), 1),
-            Arc(0, 1, (None,), 0),
-            Arc(0, 1, (None,), 0),
-            Arc(1, 0, (None,), 2),
-            Arc(1, 1, (None,), 1),
-            Arc(1, 2, (0,), 3),
+            Arc(source=0, target=0, labels=(None,), weight=1),
+            Arc(source=0, target=1, labels=(None,), weight=0),
+            Arc(source=0, target=1, labels=(None,), weight=0),
+            Arc(source=1, target=0, labels=(None,), weight=2),
+            Arc(source=1, target=1, labels=(None,), weight=1),
+            Arc(source=1, target=2, labels=(0,), weight=3),
         ),
-        (Boundary(0, 4),),
-        (Boundary(2, 4),),
+        (Boundary(state=0, weight=4),),
+        (Boundary(state=2, weight=4),),
         (0.75, 0.125, 0.125, 0.0625, 1),
     )
 
@@ -148,13 +152,13 @@ def test_multiple_distinct_closures_propagate_in_reverse_component_order():
     relation, _ = _relation(
         3,
         (
-            Arc(0, 0, (None,), 0),
-            Arc(0, 1, (0,), 2),
-            Arc(1, 1, (None,), 1),
-            Arc(1, 2, (0,), 2),
+            Arc(source=0, target=0, labels=(None,), weight=0),
+            Arc(source=0, target=1, labels=(0,), weight=2),
+            Arc(source=1, target=1, labels=(None,), weight=1),
+            Arc(source=1, target=2, labels=(0,), weight=2),
         ),
-        (Boundary(0, 3),),
-        (Boundary(2, 3),),
+        (Boundary(state=0, weight=3),),
+        (Boundary(state=2, weight=3),),
         (0.5, 0.75, 0.125, 1),
     )
     exact = Fraction(1, 8) ** 2 / (Fraction(1, 2) * Fraction(1, 4))
@@ -201,9 +205,9 @@ def test_near_critical_small_residual_cannot_certify_a_bad_suffix(monkeypatch):
     delta = Fraction(1, 1 << 40)
     relation, _ = _relation(
         1,
-        (Arc(0, 0, (None,), 0),),
-        (Boundary(0, 2),),
-        (Boundary(0, 1),),
+        (Arc(source=0, target=0, labels=(None,), weight=0),),
+        (Boundary(state=0, weight=2),),
+        (Boundary(state=0, weight=1),),
         (float(1 - delta), float(delta), 1),
     )
     assert abs(delta + (1 - delta) * 2 - 2) == delta < Fraction(1, 10**9)
@@ -234,8 +238,11 @@ def test_contraction_failure_divergence_and_unsupported_arithmetic_are_distinct(
     with pytest.raises(RelationAccuracyError, match="verify contraction"):
         _certify(relation)
 
-    cyclic = (Arc(0, 0, (None,), 0), Arc(0, 0, (None,), 0))
-    starts = (Boundary(0, 1),)
+    cyclic = (
+        Arc(source=0, target=0, labels=(None,), weight=0),
+        Arc(source=0, target=0, labels=(None,), weight=0),
+    )
+    starts = (Boundary(state=0, weight=1),)
     divergent, _ = _relation(1, cyclic, starts, starts, (0.75, 1))
     with pytest.raises(DivergentClosureError):
         _certify(divergent, ((),))
@@ -249,7 +256,11 @@ def test_contraction_failure_divergence_and_unsupported_arithmetic_are_distinct(
 
 def test_impossible_and_zero_live_support_certify_exact_zero():
     relation, _ = _relation(
-        2, (Arc(0, 1, (0,), 0),), (Boundary(0, 1),), (Boundary(1, 1),), (0.0, 1)
+        2,
+        (Arc(source=0, target=1, labels=(0,), weight=0),),
+        (Boundary(state=0, weight=1),),
+        (Boundary(state=1, weight=1),),
+        (0.0, 1),
     )
     for words in (((0,),), ((1,),)):
         proof = _certify(relation, words, absolute_tolerance=0, relative_tolerance=0)

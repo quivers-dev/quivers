@@ -317,9 +317,11 @@ def free_let_names(
 ) -> tuple[str, ...]:
     """Return free value names in first-use order.
 
-    Lambda parameters and factor indices bind in their bodies. Call names are
-    declarations by default; callers that model a callee as a host value can
-    include them explicitly.
+    Lambda parameters and factor indices bind in their bodies, and a path
+    of fields ``x.l`` reads its head, so it is free exactly when ``x`` is,
+    as `substitute_let_expr` reads it. Call names are declarations by
+    default; callers that model a callee as a host value can include them
+    explicitly.
 
     Parameters
     ----------
@@ -346,7 +348,11 @@ def free_let_names(
 
     def visit(node: surface.LetExprNode, local_bound: frozenset[str]) -> None:
         if isinstance(node, surface.LetExprVar):
-            if node.name not in local_bound and node.name not in found:
+            if (
+                node.name not in local_bound
+                and node.name.partition(".")[0] not in local_bound
+                and node.name not in found
+            ):
                 found.append(node.name)
             return
         if isinstance(node, surface.LetExprCall):

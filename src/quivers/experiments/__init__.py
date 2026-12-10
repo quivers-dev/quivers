@@ -26,13 +26,14 @@ from quivers.experiments.data import (
     PIN_ALGORITHM,
     DataReader,
     check_pin,
+    decode_data,
     file_digest,
     read_pinned,
     register_reader,
     render_pin,
 )
 from quivers.experiments.errors import ExperimentError, ExperimentErrorCode
-from quivers.experiments.layers import (
+from quivers.layers import (
     LayersSnapshot,
     LayersSnapshotError,
     TokenAlignment,
@@ -74,6 +75,7 @@ from quivers.experiments.plan import (
     point_hash,
     read_files,
     selected_site,
+    read_planned_bytes,
     swhid,
     using_experiment_modules,
 )
@@ -154,6 +156,7 @@ __all__ = [
     "SourceFile",
     "WRAPPER_MEMBER",
     "check_pin",
+    "decode_data",
     "declared_experiments",
     "experiment_hash",
     "experiment_method",
@@ -164,6 +167,7 @@ __all__ = [
     "read_files",
     "selected_site",
     "point_hash",
+    "read_planned_bytes",
     "read_data",
     "read_pinned",
     "record_key",

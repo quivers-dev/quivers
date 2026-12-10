@@ -71,13 +71,17 @@ def _request(operation, algebra: Semiring = MARKOV):
     )
     a_id, b_id, unit_id = ids
     topology = RelationTopology(
-        (_INPUT, _OUTPUT),
-        1,
-        2,
-        (Arc(0, 1, (0, 0), 0), Arc(0, 1, (0, 0), 1), Arc(0, 1, (0, 1), 2)),
-        (Boundary(0, 3),),
-        (Boundary(1, 3),),
-        names,
+        tapes=(_INPUT, _OUTPUT),
+        input_tapes=1,
+        n_states=2,
+        arcs=(
+            Arc(source=0, target=1, labels=(0, 0), weight=0),
+            Arc(source=0, target=1, labels=(0, 0), weight=1),
+            Arc(source=0, target=1, labels=(0, 1), weight=2),
+        ),
+        initial=(Boundary(state=0, weight=3),),
+        final=(Boundary(state=1, weight=3),),
+        weight_names=names,
     )
     spec = RationalRelationSpec.of(
         topology, algebra=algebra, weight_parameters=(a_id, a_id, b_id, unit_id)
@@ -154,17 +158,17 @@ def _optional_output_fixture():
         ParameterId.derive("optional-output", name) for name in ("half", "unit")
     )
     topology = RelationTopology(
-        (_INPUT, _OUTPUT),
-        1,
-        4,
-        tuple(
-            Arc(state, state + 1, (EPSILON, label), 0)
+        tapes=(_INPUT, _OUTPUT),
+        input_tapes=1,
+        n_states=4,
+        arcs=tuple(
+            Arc(source=state, target=state + 1, labels=(EPSILON, label), weight=0)
             for state in range(3)
             for label in (EPSILON, 0)
         ),
-        (Boundary(0, 1),),
-        (Boundary(3, 1),),
-        ("half", "unit"),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=3, weight=1),),
+        weight_names=("half", "unit"),
     )
     spec = RationalRelationSpec.of(
         topology, algebra=MARKOV, weight_parameters=(half, unit)
@@ -483,28 +487,32 @@ def test_checked_best_path_weight_uses_exact_ranking_and_tied_occurrence_gradien
         assert isinstance(result.value, torch.Tensor)
         return result.value
 
+    # both paths weigh tied * tied and read four slots: (0, 2) reads
+    # slots 3, 0, 1, 3 and (1, 2) reads slots 3, 2, 1, 3, so (1, 2) reads
+    # slot 0 fewer times and ranks first; it reads a once and b once
     tied_result = evaluate(decoded)
     assert tied_result.item() == (tied * tied if algebra is MARKOV else 2 * tied)
     tie_gradient = torch.autograd.grad(tied_result, (a, b))
     assert tuple(derivative.item() for derivative in tie_gradient) == (
-        (float(2 * tied), 0.0) if algebra is MARKOV else (2.0, 0.0)
+        (float(tied), float(tied)) if algebra is MARKOV else (1.0, 1.0)
     )
     query = relation.bind(parameters).query(base.words)
     chosen = query.best_path()
-    assert chosen is not None and chosen.arc_ids == (0, 2)
+    assert chosen is not None and chosen.arc_ids == (1, 2)
     sum_mass = evaluate(decoded.with_(operation="pair_weight"))
     assert sum_mass.item() == pytest.approx(
         float(2 * tied * tied) if algebra is MARKOV else float(2 * tied) + log(2)
     )
+    # a smaller b leaves (0, 2), which reads a twice, the heavier path
     with torch.no_grad():
-        b.fill_(float(2 * tied if algebra is MARKOV else tied + 1))
+        b.fill_(float(tied / 2 if algebra is MARKOV else tied - 1))
     chosen = query.best_path()
-    assert chosen is not None and chosen.arc_ids == (1, 2)
+    assert chosen is not None and chosen.arc_ids == (0, 2)
     updated = evaluate(decoded)
-    assert updated.item() == (2 * tied * tied if algebra is MARKOV else 2 * tied + 1)
+    assert updated.item() == (tied * tied if algebra is MARKOV else 2 * tied)
     updated_gradient = torch.autograd.grad(updated, (a, b))
     assert tuple(derivative.item() for derivative in updated_gradient) == (
-        (float(2 * tied), float(tied)) if algebra is MARKOV else (1.0, 1.0)
+        (float(2 * tied), 0.0) if algebra is MARKOV else (2.0, 0.0)
     )
 
     absent = evaluate(decoded.with_(words=((1,), (0,))))

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 
 import torch
 from torch import nn
@@ -39,7 +38,10 @@ class _ExpressionWeights(nn.Module):
 def _offset_boundary(
     marks: tuple[Boundary, ...], states: int, slots: int
 ) -> tuple[Boundary, ...]:
-    return tuple(Boundary(mark.state + states, mark.weight + slots) for mark in marks)
+    return tuple(
+        Boundary(state=mark.state + states, weight=mark.weight + slots)
+        for mark in marks
+    )
 
 
 def _binary_expression(
@@ -52,7 +54,12 @@ def _binary_expression(
         raise TypeError("relation expressions require a common scalar semiring")
     states, slots = a.n_states, len(a.weight_names)
     arcs = a.arcs + tuple(
-        Arc(arc.source + states, arc.target + states, arc.labels, arc.weight + slots)
+        Arc(
+            source=arc.source + states,
+            target=arc.target + states,
+            labels=arc.labels,
+            weight=arc.weight + slots,
+        )
         for arc in b.arcs
     )
     right_initial = _offset_boundary(b.initial, states, slots)
@@ -61,23 +68,25 @@ def _binary_expression(
     if serial:
         labels = (EPSILON,) * len(a.tapes)
         arcs += tuple(
-            Arc(mark.state, n_states, labels, mark.weight) for mark in a.final
+            Arc(source=mark.state, target=n_states, labels=labels, weight=mark.weight)
+            for mark in a.final
         )
         arcs += tuple(
-            Arc(n_states, mark.state, labels, mark.weight) for mark in right_initial
+            Arc(source=n_states, target=mark.state, labels=labels, weight=mark.weight)
+            for mark in right_initial
         )
         n_states += 1
         initial, final = a.initial, right_final
     else:
         initial, final = a.initial + right_initial, a.final + right_final
     topology = RelationTopology(
-        a.tapes,
-        a.input_tapes,
-        n_states,
-        arcs,
-        initial,
-        final,
-        tuple(f"left:{name}" for name in a.weight_names)
+        tapes=a.tapes,
+        input_tapes=a.input_tapes,
+        n_states=n_states,
+        arcs=arcs,
+        initial=initial,
+        final=final,
+        weight_names=tuple(f"left:{name}" for name in a.weight_names)
         + tuple(f"right:{name}" for name in b.weight_names),
     )
     return RationalRelation(
@@ -121,16 +130,17 @@ def closure(relation: RationalRelation) -> RationalRelation:
     unit = len(topology.weight_names)
     # The fresh slot name must stay distinct even if the input uses
     # "unit" or any names introduced by earlier transforms.
-    marks = (Boundary(bridge, unit),)
+    marks = (Boundary(state=bridge, weight=unit),)
     labels = (EPSILON,) * len(topology.tapes)
     entries = tuple(
-        Arc(bridge, mark.state, labels, mark.weight) for mark in topology.initial
+        Arc(source=bridge, target=mark.state, labels=labels, weight=mark.weight)
+        for mark in topology.initial
     )
     exits = tuple(
-        Arc(mark.state, bridge, labels, mark.weight) for mark in topology.final
+        Arc(source=mark.state, target=bridge, labels=labels, weight=mark.weight)
+        for mark in topology.final
     )
-    repeated = replace(
-        topology,
+    repeated = topology.with_(
         n_states=bridge + 1,
         arcs=topology.arcs + entries + exits,
         initial=marks,

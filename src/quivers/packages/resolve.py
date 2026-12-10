@@ -9,6 +9,15 @@ and no backtracking: the selection is a function of the manifests and the
 index, so it is the same on every machine and never moves to a newer version
 on its own.
 
+A package published to atproto is identified by its package's AT-URI in DID
+form, whether a manifest reaches it through an index's grant or names it by
+its publisher (`quivers.packages.atindex`). Each grant read and each
+publisher handle resolved is a fact the lockfile records, so a locked build
+resolves to the same packages after a grant is repointed or a handle moves.
+Two requirements on one name that resolve to different packages, such as
+``worlds`` from two publishers, are refused, since a build has one package
+of each name.
+
 A package from a directory, a git commit, or the standard library is pinned:
 its version is the one its manifest says, every requirement on it must name
 that same source, and every indexed requirement on it must be satisfied by
@@ -26,13 +35,22 @@ from pathlib import Path
 
 import didactic.api as dx
 
+from quivers.packages.atindex import AtprotoIndex, Publisher
+from quivers.packages.atnames import is_did, package_uri, split_package_uri
+from quivers.packages.atrepo import is_atproto_index
 from quivers.packages.git import GitCache
-from quivers.packages.index import IndexEntry, PackageIndex
-from quivers.packages.lockfile import LockedIndex, Lockfile
+from quivers.packages.index import IndexEntry, PackageIndex, PackageIndexError
+from quivers.packages.lockfile import (
+    LockedGrant,
+    LockedHandle,
+    LockedIndex,
+    Lockfile,
+)
 from quivers.packages.manifest import (
     GitSource,
     IndexSource,
     Manifest,
+    PackageSource,
     PathSource,
 )
 from quivers.packages.sources import (
@@ -57,9 +75,10 @@ class Origin(dx.Model):
     Attributes
     ----------
     kind : str
-        ``path``, ``git``, ``index``, or ``builtin``.
+        ``path``, ``git``, ``index``, ``atproto``, or ``builtin``.
     location : str
-        The absolute directory, the repository, or the index's repository.
+        The absolute directory, the repository, the index's repository, or
+        the package's AT-URI in DID form.
     commit : str
         The git commit, for ``git``.
     """
@@ -74,9 +93,11 @@ class Origin(dx.Model):
         Returns
         -------
         bool
-            True for a directory, a git commit, and the standard library.
+            True for a directory, a git commit, and the standard library;
+            false for a version looked up in an index or a publisher's
+            repository.
         """
-        return self.kind != "index"
+        return self.kind not in ("index", "atproto")
 
 
 class Node(dx.Model):
@@ -159,13 +180,19 @@ class Resolution(dx.Model):
     edges : tuple[Edge, ...]
         Each package's dependencies after selection.
     indexes : tuple[LockedIndex, ...]
-        The index commits read, by name.
+        The git index commits read, by name.
+    grants : tuple[LockedGrant, ...]
+        The atproto index grants read, by index and name.
+    handles : tuple[LockedHandle, ...]
+        The publisher handles resolved, by handle.
     """
 
     root: Package
     packages: tuple[Package, ...] = ()
     edges: tuple[Edge, ...] = ()
     indexes: tuple[LockedIndex, ...] = ()
+    grants: tuple[LockedGrant, ...] = ()
+    handles: tuple[LockedHandle, ...] = ()
 
     def package(self, name: str) -> Package | None:
         """The selected package of a name, the root included.
@@ -378,8 +405,9 @@ class Resolver:
     sources : PackageSources
         Materializes packages.
     locked : Lockfile | None
-        A lockfile whose index and git commits to read instead of the
-        newest ones, so a locked build resolves offline to the same build.
+        A lockfile whose index and git commits, grants, and handles to read
+        instead of the newest ones, so a locked build resolves to the same
+        build.
     standard_library_root : Path
         Where the standard library's modules are.
     """
@@ -397,6 +425,10 @@ class Resolver:
         self.standard_library_root = standard_library_root
         self._indexes: dict[str, PackageIndex] = {}
         self._index_names: dict[str, str] = {}
+        self._atproto_indexes: dict[str, AtprotoIndex] = {}
+        self._publishers: dict[str, Publisher] = {}
+        self._grants: dict[tuple[str, str], LockedGrant] = {}
+        self._handles: dict[str, str] = {}
         self._git_manifests: dict[tuple[str, str], Manifest] = {}
         self._git_commits: dict[tuple[str, str], str] = {}
         self._git_revisions: dict[tuple[str, str], str] = {}
@@ -416,6 +448,50 @@ class Resolver:
         self._indexes[url] = index
         self._index_names.setdefault(url, name)
         return index
+
+    def _publisher(self, did: str) -> Publisher:
+        found = self._publishers.get(did)
+        if found is None:
+            found = Publisher.open(did)
+            self._publishers[did] = found
+        return found
+
+    def _did(self, actor: str) -> str:
+        """The DID of a publisher a manifest names by DID or handle."""
+        if is_did(actor):
+            return actor
+        did = self._handles.get(actor)
+        if did is None:
+            did = self.locked.did(actor) if self.locked is not None else None
+        if did is None:
+            publisher = Publisher.open(actor)
+            did = publisher.did
+            self._publishers.setdefault(did, publisher)
+        self._handles[actor] = did
+        return did
+
+    def _granted(self, index: str, url: str, name: str, who: str) -> str:
+        """The package an atproto index grants a name to."""
+        key = (url, name)
+        grant = self._grants.get(key)
+        if grant is None and self.locked is not None:
+            grant = self.locked.grant(url, name)
+        if grant is None:
+            opened = self._atproto_indexes.get(url)
+            if opened is None:
+                opened = AtprotoIndex.open(index, url)
+                self._atproto_indexes[url] = opened
+            try:
+                found = opened.grant(name)
+            except PackageIndexError as error:
+                raise ResolutionError(
+                    f"{who} depends on {name}, but {error}"
+                ) from error
+            grant = LockedGrant(
+                index=url, name=name, package=found.package, status=found.status
+            )
+        self._grants[key] = grant
+        return grant.package
 
     def _git_commit(self, url: str, rev: str) -> str:
         key = (url, rev)
@@ -475,8 +551,25 @@ class Resolver:
                 )
             elif isinstance(source, IndexSource):
                 url = manifest.index_url(source.index)
-                self._index(source.index, url)
-                origin = Origin(kind="index", location=url)
+                if is_atproto_index(url):
+                    origin = Origin(
+                        kind="atproto",
+                        location=self._granted(
+                            source.index,
+                            url,
+                            dependency.name,
+                            _who_text(dependent, manifest),
+                        ),
+                    )
+                else:
+                    self._index(source.index, url)
+                    origin = Origin(kind="index", location=url)
+                minimum = source.minimum
+            elif isinstance(source, PackageSource):
+                origin = Origin(
+                    kind="atproto",
+                    location=package_uri(self._did(source.publisher), dependency.name),
+                )
                 minimum = source.minimum
             else:
                 raise ResolutionError(f"unknown dependency source {source!r}")
@@ -564,9 +657,31 @@ class Resolver:
             node = Node(name=manifest.name, version=manifest.version, origin=origin)
             self._check_name(requirement, manifest.name, by_node)
             return node, manifest, None
-        index = self._indexes[origin.location]
         minimum = requirement.minimum
         assert minimum is not None
+        if origin.kind == "atproto":
+            did, _name = split_package_uri(origin.location)
+            publisher = self._publisher(did)
+            versions = publisher.versions(requirement.name)
+            if minimum not in versions:
+                published = ", ".join(version.render() for version in versions)
+                raise ResolutionError(
+                    explain_missing(
+                        requirement,
+                        f"{origin.location} has no version {minimum.render()} "
+                        + (
+                            f"(it has {published})"
+                            if published
+                            else "(it publishes no version)"
+                        ),
+                        by_node,
+                        self.sources.root_package().name,
+                    )
+                )
+            entry = publisher.entry(requirement.name, minimum)
+            node = Node(name=entry.name, version=entry.version, origin=origin)
+            return node, _entry_manifest(entry), None
+        index = self._indexes[origin.location]
         versions = index.versions(requirement.name)
         if minimum not in versions:
             published = ", ".join(version.render() for version in versions)
@@ -603,12 +718,21 @@ class Resolver:
     def _node_requirements(
         self, node: Node, manifest: Manifest, directory: Path | None
     ) -> list[Requirement]:
-        if node.origin.kind == "index":
-            index = self._indexes[node.origin.location]
-            entry = index.entry(node.name, node.version)
+        if node.origin.kind in ("index", "atproto"):
+            if node.origin.kind == "atproto":
+                did, _name = split_package_uri(node.origin.location)
+                entry = self._publisher(did).entry(node.name, node.version)
+            else:
+                entry = self._indexes[node.origin.location].entry(
+                    node.name, node.version
+                )
             found: list[Requirement] = []
             for dependency in entry.dependencies:
-                origin = Origin(kind="index", location=node.origin.location)
+                origin = (
+                    Origin(kind="atproto", location=dependency.package)
+                    if node.origin.kind == "atproto"
+                    else Origin(kind="index", location=node.origin.location)
+                )
                 found.append(
                     Requirement(
                         dependent=node,
@@ -675,12 +799,12 @@ class Resolver:
                     )
             indexed = [item for item in group if not item.origin.pinned()]
             for item in indexed[1:]:
-                if item.origin.location != indexed[0].origin.location:
+                if item.origin != indexed[0].origin:
                     raise ResolutionError(
                         explain_conflict(
                             indexed[0],
                             item,
-                            f"{name} cannot come from two indexes",
+                            _two_origins(name, indexed[0].origin, item.origin),
                             by_node,
                             root,
                         )
@@ -752,6 +876,22 @@ class Resolver:
                         (origin.location, origin.commit), ""
                     ),
                 )
+            elif origin.kind == "atproto":
+                did, _name = split_package_uri(origin.location)
+                published = self._publisher(did).version(name, version)
+                entry = published.entry
+                package = self.sources.git(entry.url, entry.commit, source="atproto")
+                if package.name != name or package.version != version:
+                    raise ResolutionError(
+                        f"{published.uri} names {entry.url} {entry.commit[:12]}, whose "
+                        f"manifest is {package.name} {package.version.render()}"
+                    )
+                package = package.with_(
+                    location=origin.location,
+                    published=entry.modules,
+                    published_data=entry.data,
+                    record=published.cid,
+                )
             else:
                 index = self._indexes[origin.location]
                 entry = index.entry(name, version)
@@ -763,7 +903,9 @@ class Resolver:
                         f"{package.name} {package.version.render()}"
                     )
                 package = package.with_(
-                    location=origin.location, published=entry.modules
+                    location=origin.location,
+                    published=entry.modules,
+                    published_data=entry.data,
                 )
             packages[name] = package
         edges: dict[str, set[str]] = {root.name: set()}
@@ -783,6 +925,11 @@ class Resolver:
             )
             for url, index in sorted(self._indexes.items())
         )
+        grants = tuple(self._grants[key] for key in sorted(self._grants))
+        handles = tuple(
+            LockedHandle(handle=handle, did=did)
+            for handle, did in sorted(self._handles.items())
+        )
         return Resolution(
             root=root,
             packages=tuple(packages[name] for name in sorted(packages)),
@@ -791,7 +938,27 @@ class Resolver:
                 for name in sorted({root.name, *packages})
             ),
             indexes=indexes,
+            grants=grants,
+            handles=handles,
         )
+
+
+def _origin_text(origin: Origin) -> str:
+    if origin.kind == "index":
+        return f"index {origin.location}"
+    return origin.location
+
+
+def _two_origins(name: str, left: Origin, right: Origin) -> str:
+    """Why two unpinned requirements on one name cannot share a version."""
+    if left.kind == right.kind == "atproto":
+        return (
+            f"{name} resolves to two packages, {left.location} and "
+            f"{right.location}, and a build has one package named {name}"
+        )
+    return (
+        f"{name} cannot come from both {_origin_text(left)} and {_origin_text(right)}"
+    )
 
 
 def _who_text(dependent: Node | None, manifest: Manifest) -> str:

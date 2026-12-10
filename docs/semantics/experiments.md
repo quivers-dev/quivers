@@ -96,6 +96,11 @@ those of every experiment it reads through upstream clauses, and checks its BLAK
 the resolved pin. In locked mode each declared file needs an inline
 or lockfile pin. If both are present, they must agree.
 
+A `data` clause that reads a package [data dependency](../reference/qvr/packages.md#data-dependencies)
+is pinned by `qvr.lock`. The experiment lockfile records the same pin, and the two must agree. The
+content is read through the package and checked against that pin, so a dependency enters the point
+hash exactly as a file of the same content and the same reader does.
+
 A checked reader binds a closed QIEC type declared in the module. For a Layers
 snapshot, the reader's version and lexicon tree identify the decoding contract.
 They enter the point hash and the keys of any `let` bindings that use the file.

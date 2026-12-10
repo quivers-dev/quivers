@@ -14,7 +14,14 @@ from quivers._atomic import atomic_output
 from quivers.dsl.ast_nodes.experiments import (
     ContentPin,
     ExperimentData,
+    ExperimentDataDependency,
+    ExperimentDataFile,
     ExperimentReference,
+)
+from quivers.experiments._dependencies import (
+    ResolvedDependency,
+    dependency_content,
+    resolve_dependency,
 )
 from quivers.experiments.data import (
     PIN_ALGORITHM,
@@ -37,15 +44,50 @@ type PinKey = tuple[str, str, str, str]
 
 
 class LockedInput(dx.Model):
-    """The file and content pin for one experiment clause."""
+    """The content pin for one experiment clause and what it reads.
+
+    Parameters
+    ----------
+    module : str
+        The module file, relative to the project root.
+    experiment : str
+        The experiment's name.
+    role : {"data", "reference"}
+        Whether the clause is a data clause or the reference clause.
+    name : str
+        The data clause's parameter, or empty for the reference.
+    path : str
+        The file the clause reads, as written, or empty when it reads a
+        package data dependency.
+    dependency : str
+        The ``[data]`` entry the clause reads, or empty when it reads a
+        file.
+    reader : str
+        The data reader the content is decoded with.
+    pin : ContentPin
+        The content's hash.
+    """
 
     module: str
     experiment: str
     role: Literal["data", "reference", "relation"]
     name: str
-    path: str
     reader: str
     pin: ContentPin
+    path: str = ""
+    dependency: str = ""
+
+    @dx.model_validator()
+    def _validate_source(self) -> None:
+        """Require exactly one of a path and a dependency.
+
+        Raises
+        ------
+        ValueError
+            If the entry names both or neither.
+        """
+        if bool(self.path) == bool(self.dependency):
+            raise ValueError("a locked input names either a path or a dependency")
 
     @property
     def key(self) -> PinKey:
@@ -247,10 +289,43 @@ def update_command(file: str | Path, experiment: str) -> str:
     return f"qvr experiment lock {quote(f'{file}:{experiment}')} --update"
 
 
+def _written(clause: Clause) -> tuple[str, str]:
+    """The path and the dependency a clause reads, one of them empty."""
+    if isinstance(clause, ExperimentReference):
+        return clause.path, ""
+    source = clause.source
+    if isinstance(source, ExperimentDataDependency):
+        return "", source.name
+    assert isinstance(source, ExperimentDataFile)
+    return source.path, ""
+
+
+def _shown(path: str, dependency: str) -> str:
+    return path or f'dependency "{dependency}"'
+
+
+def _inline_pin(clause: Clause) -> ContentPin | None:
+    if isinstance(clause, ExperimentReference):
+        return clause.pin
+    source = clause.source
+    return source.pin if isinstance(source, ExperimentDataFile) else None
+
+
+def _resolved(
+    file: str | Path, clause: ExperimentData, dependency: str
+) -> ResolvedDependency:
+    return resolve_dependency(
+        str(file), clause.name, dependency, line=clause.line, column=clause.col
+    )
+
+
 def _reader(file: str | Path, clause: Clause) -> str:
     if isinstance(clause, ExperimentReference):
         return "reference-json"
-    return data_reader_key((Path(file).resolve().parent / clause.path).resolve())
+    path, dependency = _written(clause)
+    if dependency:
+        return data_reader_key(Path(_resolved(file, clause, dependency).content))
+    return data_reader_key((Path(file).resolve().parent / path).resolve())
 
 
 def resolve_pin(
@@ -261,51 +336,108 @@ def resolve_pin(
     locked: bool = False,
     digest: str | None = None,
 ) -> ContentPin:
-    """Resolve an inline or lockfile pin, or hash an unlocked local input."""
+    """Resolve a clause's content pin.
+
+    The pin is the one written inline, or the one ``qvr.experiments.lock``
+    records, which must agree. A clause that reads a package data dependency
+    is pinned by ``qvr.lock``; the experiments lock must record that pin.
+
+    Parameters
+    ----------
+    file : str | Path
+        The experiment's file.
+    experiment : str
+        The experiment's name.
+    clause : Clause
+        The data or reference clause.
+    locked : bool
+        Whether a clause without an inline pin must have a lock entry.
+    digest : str | None
+        The file's digest when the caller has read it already.
+
+    Returns
+    -------
+    ContentPin
+        The pin the clause's content must have.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-data-pin`` if the lock entry reads another
+        source or reader, disagrees with the inline pin or with
+        ``qvr.lock``, or is missing while ``locked``; with code
+        ``experiment-data-read`` if a file or a dependency cannot be
+        resolved.
+    """
     lock, module = _location(file)
     entry = _read(lock).get(_key(module, experiment, clause))
+    path, dependency = _written(clause)
+    shown = _shown(path, dependency)
+    current = (
+        _resolved(file, clause, dependency).pin
+        if dependency and isinstance(clause, ExperimentData)
+        else None
+    )
     if entry is not None:
-        if entry.path != clause.path:
+        if (entry.path, entry.dependency) != (path, dependency):
             raise _error(
                 file,
                 clause,
-                f"{clause.path} replaces {entry.path} in {LOCK_NAME}; "
-                f"run {update_command(file, experiment)} to accept the change",
+                f"{shown} replaces {_shown(entry.path, entry.dependency)} in "
+                f"{LOCK_NAME}; run {update_command(file, experiment)} to accept "
+                "the change",
             )
         if entry.reader != _reader(file, clause):
             raise _error(
                 file,
                 clause,
-                f"the reader for {clause.path} changed since it was locked; "
+                f"the reader for {shown} changed since it was locked; "
                 f"run {update_command(file, experiment)} to accept the change",
             )
-        if clause.pin is not None and clause.pin != entry.pin:
+        inline = _inline_pin(clause)
+        if inline is not None and inline != entry.pin:
+            raise _error(file, clause, f"inline and lockfile pins disagree for {shown}")
+        if current is not None and current != entry.pin:
             raise _error(
-                file, clause, f"inline and lockfile pins disagree for {clause.path}"
+                file,
+                clause,
+                f"qvr.lock pins {shown} at {current.algorithm}:{current.digest}, "
+                f"but {LOCK_NAME} records {entry.pin.algorithm}:"
+                f"{entry.pin.digest}; run {update_command(file, experiment)} to "
+                "accept the change",
             )
         return entry.pin
-    if clause.pin is not None:
-        return clause.pin
+    inline = _inline_pin(clause)
+    if inline is not None:
+        return inline
     if locked:
         raise _error(
             file,
             clause,
-            f"{clause.path} is not pinned; run qvr experiment lock "
+            f"{shown} is not pinned; run qvr experiment lock "
             f"{quote(f'{file}:{experiment}')}",
         )
+    if current is not None:
+        return current
     if digest is None:
         digest = _file_digest(file, clause)
     return ContentPin(algorithm=PIN_ALGORITHM, digest=digest)
 
 
 def _file_digest(file: str | Path, clause: Clause) -> str:
-    path = Path(file).resolve().parent / clause.path
+    path, dependency = _written(clause)
+    if dependency and isinstance(clause, ExperimentData):
+        return file_digest(
+            dependency_content(
+                str(file), clause.name, dependency, line=clause.line, column=clause.col
+            )
+        )
     try:
-        return file_digest(path.read_bytes())
+        return file_digest((Path(file).resolve().parent / path).read_bytes())
     except OSError as error:
         raise ExperimentError(
             "experiment-data-read",
-            f"cannot read {clause.path}: {error.strerror or error}",
+            f"cannot read {path}: {error.strerror or error}",
             file=str(file),
             line=clause.line,
             column=clause.col,
@@ -386,10 +518,12 @@ def write_lock(
             digest = _file_digest(file, clause)
             reader = _reader(file, clause)
             pin = ContentPin(algorithm=PIN_ALGORITHM, digest=digest)
-            if clause.pin is not None:
+            path, dependency = _written(clause)
+            inline = _inline_pin(clause)
+            if inline is not None:
                 check_pin(
-                    Path(clause.path),
-                    clause.pin,
+                    Path(path),
+                    inline,
                     digest,
                     origin=str(file),
                     line=clause.line,
@@ -399,7 +533,7 @@ def write_lock(
                 previous is not None
                 and not update
                 and (
-                    previous.path != clause.path
+                    (previous.path, previous.dependency) != (path, dependency)
                     or previous.pin != pin
                     or previous.reader != reader
                 )
@@ -407,7 +541,7 @@ def write_lock(
                 raise _error(
                     file,
                     clause,
-                    f"{clause.path} changed since it was locked; "
+                    f"{_shown(path, dependency)} changed since it was locked; "
                     f"run {update_command(file, experiment.name)} to accept the change",
                 )
             entries[key] = LockedInput(
@@ -415,7 +549,8 @@ def write_lock(
                 experiment=experiment.name,
                 role="data" if isinstance(clause, ExperimentData) else "reference",
                 name=key[3],
-                path=clause.path,
+                path=path,
+                dependency=dependency,
                 reader=reader,
                 pin=pin,
             )

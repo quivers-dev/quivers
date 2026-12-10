@@ -7,17 +7,56 @@ from pathlib import Path
 
 import pytest
 
+from quivers.experiments import plan_experiment, run_experiment
 from quivers.experiments.data import file_digest
-from quivers.experiments.layers import LayersSnapshot, LayersSnapshotError
+from quivers.layers import (
+    LayersSnapshot,
+    LayersSnapshotError,
+    TokenAlignment,
+    TokenizationView,
+    UnresolvedLayersReference,
+)
+from quivers.layers.snapshot import record_model
+from quivers.packages.workspace import Workspace
+from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
+from quivers.qiec.canonical import tensor_type
+from quivers.qiec.effects import ComputationType, EMPTY_ROW
+from quivers.qiec.entries import invoke_entry
+from quivers.qiec.execution import ExecutionFailure
+from quivers.qiec.identifiers import ComputationId, SourceOrigin
+from quivers.qiec.module import NamedComputation, QiecModule, validate_module
+from quivers.qiec.terms import Local, Return, Var
+from quivers.qiec.types import REAL
 
 pytest.importorskip("lairs")
 
 from lairs.records import alignment, expression, judgment, segmentation
 from lairs.store.repository import Repository
+from lairs.tui.registry import RECORD_MODELS
+
+from tests.experiments._support import at, store_of
+from tests.experiments.test_data_sources import SOURCE as LAYERS_SOURCE
+from tests.packages._support import (
+    DATA_CORPUS as LAYERS_CORPUS,
+    LIBRARY,
+    package_manifest,
+    write_package,
+)
 
 
 _SOURCE = Path(__file__).parent / "fixtures" / "reading-times.layers-records.json"
 _ROOT = "at://did:web:example.org/pub.layers."
+
+
+def _reading_times(
+    selected: tuple[judgment.RegionResponse | UnresolvedLayersReference, ...]
+    | UnresolvedLayersReference,
+) -> tuple[int | None, ...]:
+    """The reading times of selected responses, all of which must resolve."""
+    assert isinstance(selected, tuple)
+    responses = [item for item in selected if isinstance(item, judgment.RegionResponse)]
+    assert len(responses) == len(selected)
+    return tuple(item.readingTimeMs for item in responses)
 
 
 def test_layers_portable_snapshot_preserves_original_and_typed_values() -> None:
@@ -39,7 +78,9 @@ def test_layers_portable_snapshot_preserves_original_and_typed_values() -> None:
     assert link.source != link.target
     times = reopened.records[_ROOT + "judgment.judgmentSet/reader-01"]
     assert isinstance(times, judgment.JudgmentSet)
-    assert times.judgments[0].regionResponses[0].readingTimeMs == 412
+    responses = times.judgments[0].regionResponses
+    assert responses is not None
+    assert responses[0].readingTimeMs == 412
 
 
 def test_layers_repository_reads_the_requested_revision(tmp_path: Path) -> None:
@@ -108,20 +149,25 @@ def test_an_offline_multimodal_snapshot_keeps_scopes_and_optional_values() -> No
     record = snapshot.records[uri]
     assert isinstance(record, expression.Expression)
     assert record.kind == "community-turn-label"
-    assert record.metadata.confidence == 0
-    assert record.anchor.textSpan.byteEnd == len("hé".encode())
-    assert record.anchor.temporalSpan.endingNanos == 0
-    assert record.anchor.temporalSpan.startNanos is None
-    assert record.anchor.signalSpan.scope.mediaRef == source
-    assert record.anchor.signalSpan.endSample == 0
-    assert record.anchor.signalSpan.epochIndex is None
-    assert record.anchor.tokenRefSequence.tokenIndexes == (0, 2)
+    metadata, anchor = record.metadata, record.anchor
+    assert metadata is not None and anchor is not None
+    assert metadata.confidence == 0
+    text, temporal = anchor.textSpan, anchor.temporalSpan
+    signal, tokens = anchor.signalSpan, anchor.tokenRefSequence
+    assert text is not None and temporal is not None
+    assert signal is not None and tokens is not None
+    assert text.byteEnd == len("hé".encode())
+    assert temporal.endingNanos == 0
+    assert temporal.startNanos is None
+    assert signal.scope.mediaRef == source
+    assert signal.endSample == 0
+    assert signal.epochIndex is None
+    assert tokens.tokenIndexes == (0, 2)
     assert source not in snapshot.records
     assert json.loads(snapshot.to_bytes())["records"][uri] == clip
 
 
 def test_equal_size_tokenizations_keep_distinct_coordinates() -> None:
-    from quivers.experiments.layers import TokenAlignment, TokenizationView
 
     raw = json.loads(_SOURCE.read_text())
     snapshot = LayersSnapshot.from_records(raw)
@@ -153,7 +199,6 @@ def test_equal_size_tokenizations_keep_distinct_coordinates() -> None:
 
 
 def test_alignments_preserve_absent_unresolved_and_many_matches() -> None:
-    from quivers.experiments.layers import TokenAlignment, UnresolvedLayersReference
 
     raw = json.loads(_SOURCE.read_text())
     uri = _ROOT + "alignment.alignment/normalization"
@@ -217,7 +262,6 @@ def test_alignments_preserve_absent_unresolved_and_many_matches() -> None:
 
 
 def test_region_measurements_select_the_presentation_space_and_keep_zero() -> None:
-    from quivers.experiments.layers import TokenAlignment, UnresolvedLayersReference
 
     raw = json.loads(_SOURCE.read_text())
     judge = _ROOT + "judgment.judgmentSet/reader-01"
@@ -246,13 +290,10 @@ def test_region_measurements_select_the_presentation_space_and_keep_zero() -> No
     presented = link.target.coordinate(6)
     with pytest.raises(LayersSnapshotError, match="outside the presentation"):
         snapshot.region_responses(judge, 0, link.source.coordinate(6))
-    selected = snapshot.region_responses(judge, 0, presented)
-    assert isinstance(selected, tuple)
-    assert tuple(item.readingTimeMs for item in selected) == (412,)
+    assert _reading_times(snapshot.region_responses(judge, 0, presented)) == (412,)
     for i, expected in [(1, 0), (2, None)]:
         selected = snapshot.region_responses(judge, i, presented)
-        assert isinstance(selected, tuple)
-        assert tuple(item.readingTimeMs for item in selected) == (expected,)
+        assert _reading_times(selected) == (expected,)
     assert snapshot.region_responses(judge, 0, link.target.coordinate(0)) == ()
     assert snapshot.region_responses(judge, 3, presented) == (
         UnresolvedLayersReference(response["region"]["recordRef"] + "-unknown"),
@@ -260,16 +301,6 @@ def test_region_measurements_select_the_presentation_space_and_keep_zero() -> No
 
 
 def test_tokenization_families_and_tensor_axes_are_nominal_in_qiec() -> None:
-    from quivers.experiments.layers import TokenAlignment
-    from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
-    from quivers.qiec.canonical import tensor_type
-    from quivers.qiec.effects import EMPTY_ROW, ComputationType
-    from quivers.qiec.entries import invoke_entry
-    from quivers.qiec.execution import ExecutionFailure
-    from quivers.qiec.identifiers import ComputationId, SourceOrigin
-    from quivers.qiec.module import NamedComputation, QiecModule, validate_module
-    from quivers.qiec.terms import Local, Return, Var
-    from quivers.qiec.types import REAL
 
     snapshot = LayersSnapshot.from_records(json.loads(_SOURCE.read_text()))
     link = snapshot.token_alignment(_ROOT + "alignment.alignment/normalization")
@@ -321,7 +352,6 @@ def test_tokenization_families_and_tensor_axes_are_nominal_in_qiec() -> None:
 
 
 def test_alignment_resolves_local_tokenizations_in_an_explicit_segmentation() -> None:
-    from quivers.experiments.layers import TokenAlignment, UnresolvedLayersReference
 
     raw = json.loads(_SOURCE.read_text())
     uri = _ROOT + "alignment.alignment/normalization"
@@ -350,11 +380,6 @@ def test_alignment_resolves_local_tokenizations_in_an_explicit_segmentation() ->
 
 
 def test_empty_tokenization_has_a_closed_empty_qiec_axis() -> None:
-    from quivers.experiments.layers import TokenizationView
-    from quivers.qiec.axis_data import ModuleDeclarations, align_value
-    from quivers.qiec.canonical import tensor_type
-    from quivers.qiec.module import QiecModule, validate_module
-    from quivers.qiec.types import REAL
 
     raw = json.loads(_SOURCE.read_text())
     uri = _ROOT + "segmentation.segmentation/parser"
@@ -380,3 +405,63 @@ def test_empty_tokenization_has_a_closed_empty_qiec_axis() -> None:
         )
         == ()
     )
+
+
+def test_record_models_agree_with_the_lairs_registry() -> None:
+    for collection, model in RECORD_MODELS.items():
+        assert record_model(collection) is model
+    for collection in (
+        "pub.layers.defs.objectRef",
+        "pub.layers.segmentation.nothing",
+        "app.bsky.feed.post",
+        "pub.layers.segmentation",
+    ):
+        assert record_model(collection) is None
+
+
+def test_a_layers_dependency_binds_the_snapshot_a_file_binding_gives(
+    tmp_path: Path,
+) -> None:
+    repository = Repository.init(tmp_path / "data" / "corpus")
+    repository.save_many_raw(json.loads(_SOURCE.read_text()).items())
+    revision = repository.commit("Record reading-time fixture")
+    write_package(
+        tmp_path,
+        package_manifest(
+            "study",
+            "0.1.0",
+            extra=(
+                f'[data]\ncorpus = {{ layers = "{LAYERS_CORPUS}", '
+                f'path = "data/corpus", revision = "{revision}" }}\n'
+            ),
+        ),
+        {"study.lib": LIBRARY.format(value=0.0)},
+    )
+    (tmp_path / ".qvr").mkdir()
+    Workspace(tmp_path).lock()
+    module = tmp_path / "study.qvr"
+    module.write_text(
+        LAYERS_SOURCE.replace('"study.layers.json"', 'dependency "corpus"')
+    )
+    plan = plan_experiment(module, "reading_times")
+    (item,) = plan.data
+    assert item.reader == ".layers.json"
+    assert item.reader_identity is not None
+    assert item.reader_identity.startswith("layers-snapshot/v2/")
+    runs = run_experiment(plan, store=store_of(tmp_path))
+
+    (tmp_path / "corpus.layers.json").write_bytes(Workspace(tmp_path).data("corpus"))
+    module.write_text(
+        LAYERS_SOURCE.replace('"study.layers.json"', '"corpus.layers.json"')
+    )
+    by_file = plan_experiment(module, "reading_times")
+    assert by_file.hash == plan.hash
+    assert by_file.data[0].reader_identity == item.reader_identity
+    reruns = run_experiment(by_file, store=store_of(tmp_path))
+    assert [run.hit for run in reruns] == [True, True]
+    assert [at(run.record, "outputs") for run in reruns] == [
+        at(run.record, "outputs") for run in runs
+    ]
+    portable = at(runs[0].record, "inputs", "portable_files")
+    assert isinstance(portable, dict)
+    assert any(name.startswith("data/corpus/") for name in portable)

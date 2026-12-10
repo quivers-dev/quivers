@@ -166,6 +166,17 @@ def test_a_node_outside_the_let_expression_union_raises_by_name(operation) -> No
         operation(stray)
 
 
+def test_a_field_path_is_free_exactly_when_its_head_is() -> None:
+    # a lambda's parameter binds the paths of fields read through it, as
+    # substitution reads them; a path through a free head stays free
+    expression = LetExprLambda(
+        param="w",
+        body=LetExprCall(func="f", args=(_var("w.copy.x"), _var("p.stop"))),
+    )
+    assert free_let_names(expression) == ("p.stop",)
+    assert free_let_names(_var("w.copy"), bound=frozenset({"w"})) == ()
+
+
 def test_callee_substitution_renames_free_callees_only() -> None:
     expression = LetExprList(
         items=(

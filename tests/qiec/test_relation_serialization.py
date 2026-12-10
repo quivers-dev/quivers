@@ -32,14 +32,14 @@ _OTHER = ParameterId.derive("codec", "other")
 def _topology():
     input_tape = StringSet(alphabet=FinSet(name="source", cardinality=2))
     output_tape = StringSet(alphabet=FinSet(name="target", cardinality=2))
-    left = Arc(0, 1, (0, EPSILON), 0)
+    left = Arc(source=0, target=1, labels=(0, EPSILON), weight=0)
     return RelationTopology(
         tapes=(input_tape, output_tape),
         input_tapes=1,
         n_states=3,
-        arcs=(left, left, Arc(1, 2, (EPSILON, 1), 1)),
-        initial=(Boundary(0, 2),),
-        final=(Boundary(2, 2),),
+        arcs=(left, left, Arc(source=1, target=2, labels=(EPSILON, 1), weight=1)),
+        initial=(Boundary(state=0, weight=2),),
+        final=(Boundary(state=2, weight=2),),
         weight_names=("prefix", "suffix", "boundary"),
     )
 

@@ -68,7 +68,7 @@ def test_arcweight_and_reference_plans_agree(seed):
 @pytest.mark.parametrize("seed", range(200))
 def test_arcweight_recipe_plans_match_the_dense_oracle(seed):
     from tests.relation_engine import test_lazy_recipes as recipes
-    from quivers.core.relations.engine.options import engine_options
+    from quivers.core.relations.switches import engine_options
 
     with engine_options(backend="arcweight"):
         recipes.test_lazy_recipe_plans_match_the_dense_oracle(seed)

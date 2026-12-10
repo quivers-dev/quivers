@@ -1,10 +1,10 @@
-"""The engine's path sums agree with the dense and exact oracles and with the phase 1 evaluator.
+"""The engine's path sums agree with the dense and exact oracles and with the fixed-word evaluator.
 
 Machines, weights, and observations come from the seeded generator in
 `tests/oracles/relation_random.py`. Each case is evaluated by the plan
 evaluator with every closure solver, per component and over the whole
 plan, by the wavefront where it applies (single and batched), and by the
-phase 1 evaluator, and compared with the dense oracle. Small consuming
+fixed-word evaluator, and compared with the dense oracle. Small consuming
 machines are also checked against path enumeration, and cyclic ones
 against the exact rational solve. Seeds, sizes, and tolerances are pinned
 here; a failing case prints its machine as QVR source.
@@ -92,7 +92,7 @@ def test_plan_and_wavefront_path_sums_match_the_dense_oracle(seed):
 
 
 @pytest.mark.parametrize("seed", FAST_SEEDS)
-def test_the_phase_one_evaluator_matches_the_dense_oracle(seed):
+def test_the_fixed_word_evaluator_matches_the_dense_oracle(seed):
     generated = case(seed)
     expected, _ = dense_summary(
         generated.relation, generated.observed, generated.values
@@ -118,7 +118,9 @@ def test_the_dense_oracle_matches_path_enumeration_on_consuming_machines(seed):
     generated = case(seed, consuming=True, max_states=3, max_tapes=2)
     words = tuple(word for word in generated.observed if word is not None)
     if len(words) != len(generated.observed):
-        pytest.skip("enumeration of an unobserved tape is checked in the phase 1 tests")
+        pytest.skip(
+            "enumeration of an unobserved tape is checked in the fixed-word tests"
+        )
     expected, _ = dense_summary(
         generated.relation, generated.observed, generated.values
     )
@@ -296,7 +298,7 @@ def test_closure_derivatives_agree_across_solvers(seed):
 
 @pytest.mark.parametrize("seed", range(20))
 def test_arc_traversals_carry_derivatives_that_match_central_differences(seed):
-    from quivers.core.relations.engine.options import EngineOptions
+    from quivers.core.relations.switches import EngineOptions
     from quivers.core.relations.engine.queries import ObservationQuery
 
     generated = case(seed, max_tapes=2, max_states=3)

@@ -9,13 +9,14 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from quivers.experiments.data import PIN_ALGORITHM, checked_data_reader, file_digest
-from quivers.experiments.layers import (
+from quivers.layers import (
+    SNAPSHOT_SUFFIX,
     LayersSnapshot,
     LayersSnapshotError,
     TokenAlignment,
     TokenizationView,
-    _record,
 )
+from quivers.layers.snapshot import decode_record
 from quivers.experiments.provenance import outputs_digest, prov_document
 from quivers.experiments.runner import RECORD_FORMAT
 from quivers.qiec.serialization import JsonValue
@@ -35,7 +36,7 @@ def _source_pin(snapshot: LayersSnapshot, record: JsonValue) -> dict[str, JsonVa
         raise LayersSnapshotError("expected a completed QVR experiment run record")
     inputs = record.get("inputs")
     data = inputs.get("data") if isinstance(inputs, dict) else None
-    reader = checked_data_reader(Path("source.layers.json"))
+    reader = checked_data_reader(Path(f"source{SNAPSHOT_SUFFIX}"))
     assert reader is not None
     identity = reader.identity()
     if not isinstance(data, list) or not any(
@@ -70,7 +71,7 @@ def _derived_record(
     metadata = dict(given_metadata or {})
     metadata.setdefault("tool", "Quivers")
     body["metadata"] = metadata
-    model = _record(uri, body)
+    model = decode_record(uri, body)
 
     if not isinstance(model, (annotation.AnnotationLayer, alignment.Alignment)):
         raise LayersSnapshotError(f"{uri}: expected an annotation layer or alignment")

@@ -52,6 +52,7 @@ from quivers.qiec.entries import HostValue, entry_points, invoke_entry
 from quivers.qiec.effects import EffectRow
 from quivers.qiec.evaluator import RuntimeClosure, RuntimeConstructor
 from quivers.core.exact import decimal_fraction
+from quivers.qiec.program_runtime import computation_runtime
 from quivers.qiec.execution import (
     ExecutionFailure,
     parse_static_arguments,
@@ -677,6 +678,7 @@ class TermEvaluator:
                 computation.name,
                 tuple(arguments),
                 static_arguments=static_arguments,
+                runtime=computation_runtime(self.module, computation.name),
                 record_trace=False,
                 fuel=self.settings.fuel,
                 numbers=self.settings.numbers,

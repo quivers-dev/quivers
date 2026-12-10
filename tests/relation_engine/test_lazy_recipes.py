@@ -7,7 +7,7 @@ every recipe kind the lazy compiler expands: compose, join (keeping and
 dropping the shared tape), intersect, union, concatenate, closure,
 project, invert, condition, and trim. For a random observation of each
 recipe, the path sum of the lazy plan (fields as slots) must equal the
-dense oracle's path sum over the phase 1 materialization of the same
+dense oracle's path sum over the eager materialization of the same
 recipe, in the real and log semirings, and a refusal must be the same
 refusal on both sides. Derivatives of the lazy plan pass gradcheck.
 """
@@ -24,9 +24,10 @@ import torch
 from quivers.core.algebras import DivergentClosureError, MARKOV
 from quivers.core.objects import FinSet, StringSet
 from quivers.core.relations import Arc, Boundary, RelationTopology
-from quivers.core.relations.engine.options import current_options
+from quivers.core.relations.switches import current_options
 from quivers.core.relations.engine.queries import RecipeQuery
-from quivers.qiec._text_relation import recipe_leaves, weight_fields
+from quivers.qiec._text_relation_contract import weight_fields
+from quivers.qiec._text_relation import recipe_leaves
 from quivers.qiec.contracts import ParameterId
 from quivers.qiec.relation_cascades import RelationCascadeSpec, RelationCascadeStep
 from quivers.qiec.relations import RationalRelationSpec
@@ -62,10 +63,19 @@ def _primitive(rng: random.Random, tag: str, size: int, tapes: int, inputs: int)
                 for _ in range(tapes)
             )
             weight = budget[source] / count * rng.uniform(0.3, 1.0)
-            arcs.append(Arc(source, rng.randrange(states), labels, name(weight)))
-    initial = (Boundary(0, name(1.0)),)
+            arcs.append(
+                Arc(
+                    source=source,
+                    target=rng.randrange(states),
+                    labels=labels,
+                    weight=name(weight),
+                )
+            )
+    initial = (Boundary(state=0, weight=name(1.0)),)
     finals = sorted(rng.sample(range(states), rng.randint(1, states)))
-    final = tuple(Boundary(state, name(rng.uniform(0.2, 1.0))) for state in finals)
+    final = tuple(
+        Boundary(state=state, weight=name(rng.uniform(0.2, 1.0))) for state in finals
+    )
     topology = RelationTopology(
         tapes=(alphabet,) * tapes,
         input_tapes=inputs,

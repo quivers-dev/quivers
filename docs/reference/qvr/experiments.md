@@ -33,6 +33,7 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 | `data x <- "PATH"` | bind the file's value to `x` |
 | `data x <- experiment E` | bind the value of the run experiment `E` to `x` |
 | `data x <- experiment E [select=S]` | bind the projection `S` of the fit experiment `E` to `x` |
+| `data x <- dependency "NAME"` | bind the value of the package's [data dependency](#package-data) `NAME` to `x` |
 | `fix x = V` | `x` takes the literal value `V` |
 | `let x = EXPR` | bind the value of an expression before running the entry |
 | `let x <- E(...)` | bind the result of a computation before running the entry |
@@ -45,12 +46,16 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 | `handle I with H` | the handler `H` is installed for the instance `I` around the entry |
 
 The values in `fix`, `sweep`, inference options, and tolerances use literal syntax.
+A computation's static `Nat` extent is read off the data that fills the parameter it shapes, so
+`define ones[n : Nat](messages : String[Fin n])` runs from `fix messages = ["a", "b", "c"]` alone.
+An extent no parameter's axis shapes is given by `fix n = 3` or `sweep n in [2, 3]`, with a natural
+number; a `data`, upstream, or `let` clause fills a parameter, never an extent.
 The right-hand side of `let x = EXPR` can be a value expression. Paths are relative to
 the module's directory.
 
 The clause words `program`, `data`, `fix`, `infer`, `seed`, `sweep`, `reference`, and `tolerance`
-are keywords only at the start of a clause, so `data`, `seed`, and the others remain ordinary names
-everywhere else:
+are keywords only at the start of a clause, and `dependency` only after `<-` in a `data` clause, so
+`data`, `seed`, `dependency`, and the others remain ordinary names everywhere else:
 
 ```qvr
 define data(seed : Int) : Int !{} =
@@ -87,9 +92,48 @@ numbers; a file with one column is that column's list. A program parameter of a 
 [named axes](finite-axes.md) is given its data by label, as `qvr run` gives it.
 [`register_reader`][quivers.experiments.data.register_reader] adds a reader for another suffix.
 
+### Package data
+
+A `data` clause can read an entry of the `[data]` table of the module's package, the nearest
+`qvr.toml` at or above the module, instead of a file beside it:
+
+```toml
+[data]
+responses = { path = "data/y.json" }
+```
+
+```qvr
+object Obs : FinSet 4
+
+export program regression(scale : Real) : Obs -> Obs
+    let a <- sample Normal(loc=0.0, scale=scale)
+    observe y : Obs <- Normal(loc=a, scale=0.5)
+    return a
+
+experiment fit_responses
+    program regression
+    data y <- dependency "responses"
+    fix scale = 1.0
+    infer sample
+    seed 7
+```
+
+`qvr lock` pins the entry's content (see [data dependencies](packages.md#data-dependencies)), so the
+clause writes no pin of its own. The clause binds what a file binding of the same content binds: a
+file entry is read by the reader its suffix selects, and a Layers collection is its portable
+snapshot, bound as a `std.layers.Snapshot`. A point's hash is the one a file binding of the same
+content gives it, so moving data into the package's `[data]` table keeps every cached run.
+
+`qvr experiment lock` records the entry's name and the pin `qvr.lock` holds for it. Planning refuses
+a clause whose entry the manifest does not declare, that `qvr.lock` does not pin as the manifest
+declares it, or whose `qvr.lock` pin differs from the one `qvr.experiments.lock` records; after
+`qvr lock` pins changed data, `qvr experiment lock --update` accepts the new pin. Running refuses
+content that no longer has its pin. A run's record names the entry beside the data's location, its
+portable inputs pin the files the content is read from, and an exported crate carries the content.
+
 ### Layers snapshots
 
-Install `quivers[layers]` to bind a [portable Layers snapshot](../../api/experiments/layers.md).
+Install `quivers[layers]` to bind a [portable Layers snapshot](../../api/layers.md).
 A `data` clause with the `.layers.json` suffix binds a `std.layers.Snapshot`. The
 reader checks the file against its content pin and validates its records with Lairs.
 The installed Layers lexicon tree must match the hash in the snapshot.
@@ -457,7 +501,11 @@ selects the document’s own experiment.
 Native selectors start at `result.value` or `result.log_joint`. Append
 field names or zero-based coordinates for structured values. A fit offers
 `summary.SITE.STATISTIC` and `quantile.SITE.PERCENTILE`, with event coordinates
-after the statistic or percentile where needed. A learning run offers
+after the statistic or percentile where needed. A statistic is the posterior `mean` or `sd`, or
+a convergence diagnostic of the retained draws: the rank-normalized split R-hat `r_hat` (null for
+one chain), the bulk and tail effective sample sizes `ess_bulk` and `ess_tail`, or the Monte Carlo
+standard errors of the mean and of the standard deviation, `mcse_mean` and `mcse_sd`. These are
+the estimators of [`quivers.diagnostics.convergence`](../../api/diagnostics/convergence.md), computed on split chains. A learning run offers
 `metrics.NAME`, `exact.NAME` when the provider has an exact result, and
 `losses.INDEX`. A second line in the request fence is an optional frozen
 display. The verifier compares it with the selected value and formatter.

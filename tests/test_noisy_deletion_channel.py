@@ -49,23 +49,32 @@ def _model():
     tape = StringSet(alphabet=FinSet(name="UnaryAlphabet", cardinality=1))
     weights = Weights()
     names = ("repeat_or_delete", "stop_or_keep", "unit")
-    unit = (Boundary(0, 2),)
+    unit = (Boundary(state=0, weight=2),)
     source = RationalRelation(
         RelationTopology(
-            (tape,), 0, 1, (Arc(0, 0, (0,), 0),), unit, (Boundary(0, 1),), names
+            tapes=(tape,),
+            input_tapes=0,
+            n_states=1,
+            arcs=(Arc(source=0, target=0, labels=(0,), weight=0),),
+            initial=unit,
+            final=(Boundary(state=0, weight=1),),
+            weight_names=names,
         ),
         weights,
         algebra=MARKOV,
     )
     channel = RationalRelation(
         RelationTopology(
-            (tape, tape),
-            1,
-            1,
-            (Arc(0, 0, (0, None), 0), Arc(0, 0, (0, 0), 1)),
-            unit,
-            unit,
-            names,
+            tapes=(tape, tape),
+            input_tapes=1,
+            n_states=1,
+            arcs=(
+                Arc(source=0, target=0, labels=(0, None), weight=0),
+                Arc(source=0, target=0, labels=(0, 0), weight=1),
+            ),
+            initial=unit,
+            final=unit,
+            weight_names=names,
         ),
         weights,
         algebra=MARKOV,

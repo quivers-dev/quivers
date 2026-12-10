@@ -43,7 +43,7 @@ from quivers.dsl._text_relation_scores import (
 from quivers.dsl.ast_nodes import QiecStringGraphDecl
 from quivers.dsl.ast_nodes.declarations import ObjectDecl
 from quivers.dsl.program_elaboration import RANDOM_INSTANCE
-from quivers.qiec._string_graph_queries import (
+from quivers.qiec._string_graph_contract import (
     BELIEF_BOUNDS_TYPE,
     BELIEF_SOLVE_DEFAULTS,
     GraphQuery,
@@ -53,7 +53,7 @@ from quivers.qiec._string_graph_queries import (
     string_graph_record_types,
 )
 from quivers.qiec._symbol_codes import ambiguous_spelling, render_spelling
-from quivers.qiec._text_relation import (
+from quivers.qiec._text_relation_contract import (
     LIMIT_BOUNDS_TYPE,
     LIMIT_SOLVE_DEFAULTS,
     carrier_type,

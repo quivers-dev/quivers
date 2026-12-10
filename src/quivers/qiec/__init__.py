@@ -703,6 +703,7 @@ if TYPE_CHECKING:
         unify_effect_rows,
     )
     from quivers.qiec.entries import (
+        computation_statics,
         aligned_arguments,
         aligned_data,
         EntryKind,
@@ -730,6 +731,7 @@ if TYPE_CHECKING:
         HandlerManifest,
         InvalidHandlerError,
         MissingAttachmentError,
+        UnusedObservationsError,
         NonDuplicableContinuationError,
         OperationClause,
         ResponseHook,
@@ -769,6 +771,7 @@ if TYPE_CHECKING:
         available_runtime_providers,
         load_runtime_configuration,
         parse_static_arguments,
+        parse_static_assignments,
         register_runtime_provider,
         run_named,
         runtime_configuration_from_data,
@@ -924,6 +927,7 @@ if TYPE_CHECKING:
         scale_weight,
     )
     from quivers.qiec.program_runtime import (
+        computation_runtime,
         DeductionRun,
         ProgramRun,
         broadcast_shared_data,
@@ -1378,6 +1382,8 @@ if TYPE_CHECKING:
     from quivers.qiec.terms import HoleValue
 
 __all__ = [
+    "computation_runtime",
+    "computation_statics",
     "HeldValue",
     "ExactJson",
     "HostValueError",
@@ -1529,6 +1535,7 @@ __all__ = [
     "IndexTerm",
     "IndexVariable",
     "InvalidHandlerError",
+    "UnusedObservationsError",
     "JsonValue",
     "JvpBoundaryError",
     "JvpLimit",
@@ -1816,6 +1823,7 @@ __all__ = [
     "param_handler",
     "parse_bindings",
     "parse_static_arguments",
+    "parse_static_assignments",
     "primitive",
     "product_type",
     "program_computations",

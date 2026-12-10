@@ -37,13 +37,13 @@ _OPTIONS = dict(
 
 def _relation(states, arcs, initial, final, values, *, dtype=torch.float64):
     topology = RelationTopology(
-        (_TAPE,),
-        0,
-        states,
-        tuple(arcs),
-        tuple(initial),
-        tuple(final),
-        tuple(f"w{slot}" for slot in range(len(values))),
+        tapes=(_TAPE,),
+        input_tapes=0,
+        n_states=states,
+        arcs=tuple(arcs),
+        initial=tuple(initial),
+        final=tuple(final),
+        weight_names=tuple(f"w{slot}" for slot in range(len(values))),
     )
     weights = torch.nn.Parameter(torch.tensor(values, dtype=dtype))
     return RationalRelation(topology, weights, algebra=LOG_PROB), weights
@@ -52,9 +52,13 @@ def _relation(states, arcs, initial, final, values, *, dtype=torch.float64):
 def _parallel():
     return _relation(
         3,
-        (Arc(0, 1, (0,), 0), Arc(0, 1, (0,), 0), Arc(2, 1, (0,), 4)),
-        (Boundary(0, 1), Boundary(2, 3)),
-        (Boundary(1, 2),),
+        (
+            Arc(source=0, target=1, labels=(0,), weight=0),
+            Arc(source=0, target=1, labels=(0,), weight=0),
+            Arc(source=2, target=1, labels=(0,), weight=4),
+        ),
+        (Boundary(state=0, weight=1), Boundary(state=2, weight=3)),
+        (Boundary(state=1, weight=2),),
         (-1000.0, -3.0, -5.0, -torch.inf, -1e100),
     )
 
@@ -142,12 +146,22 @@ def test_certificate_and_float_score_use_one_evaluated_snapshot(monkeypatch):
 
 
 def test_tape_observation_unfolds_emitting_loops_but_refuses_epsilon_cycles():
-    boundary = (Boundary(0, 1),)
-    emitted, _ = _relation(1, (Arc(0, 0, (0,), 0),), boundary, boundary, (-1000.0, 0.0))
+    boundary = (Boundary(state=0, weight=1),)
+    emitted, _ = _relation(
+        1,
+        (Arc(source=0, target=0, labels=(0,), weight=0),),
+        boundary,
+        boundary,
+        (-1000.0, 0.0),
+    )
     proof = _certify(emitted, ((0, 0),))
     assert proof.lower < -2000 < proof.upper
     epsilon, _ = _relation(
-        1, (Arc(0, 0, (None,), 0),), boundary, boundary, (-1000.0, 0.0)
+        1,
+        (Arc(source=0, target=0, labels=(None,), weight=0),),
+        boundary,
+        boundary,
+        (-1000.0, 0.0),
     )
     with pytest.raises(ProductiveEpsilonCycleError):
         _certify(epsilon, ((),))
@@ -161,7 +175,11 @@ def test_tape_observation_unfolds_emitting_loops_but_refuses_epsilon_cycles():
 
 def test_decimal_logarithm_and_neighbor_refuse_at_range_boundary():
     relation, _ = _relation(
-        2, (Arc(0, 1, (0,), 0),), (Boundary(0, 1),), (Boundary(1, 1),), (2.0**-40, 0.0)
+        2,
+        (Arc(source=0, target=1, labels=(0,), weight=0),),
+        (Boundary(state=0, weight=1),),
+        (Boundary(state=1, weight=1),),
+        (2.0**-40, 0.0),
     )
     with pytest.raises(
         RelationLimitError, match="Decimal logarithm exceeds max_decimal_exponent"
@@ -210,7 +228,7 @@ def test_exact_zero_and_unsupported_precision_have_separate_outcomes():
         assert result.lower is result.upper is None
         assert result.weight.item() == -torch.inf and result.absolute_log_error == 0
         assert result.decimal_work == 0
-    marks = (Boundary(0, 0),)
+    marks = (Boundary(state=0, weight=0),)
     narrow, _ = _relation(1, (), marks, marks, (0.0,), dtype=torch.float32)
     with pytest.raises(TypeError, match="requires float64"):
         _certify(narrow, ((),))

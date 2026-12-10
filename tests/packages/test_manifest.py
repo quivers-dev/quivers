@@ -17,6 +17,7 @@ from quivers.packages.manifest import (
     GitSource,
     IndexSource,
     ManifestError,
+    PackageSource,
     PathSource,
     parse_manifest,
 )
@@ -44,6 +45,7 @@ Lexicon = "lexicon.core"
 worlds = { path = "../worlds" }
 lexicon = { git = "https://example.org/lexicon.git", rev = "v2.0.0" }
 grammar = { version = "1.4.0" }
+logic = { version = "1.0.0", package = "@alice.example/logic" }
 
 [indexes]
 main = "https://example.org/qvr-index.git"
@@ -69,6 +71,9 @@ def test_a_manifest_reads_every_table() -> None:
     )
     assert sources["grammar"] == IndexSource(
         index="main", minimum=Version(major=1, minor=4, patch=0)
+    )
+    assert sources["logic"] == PackageSource(
+        publisher="alice.example", minimum=Version(major=1, minor=0, patch=0)
     )
     assert manifest.index_url("main") == "https://example.org/qvr-index.git"
 
@@ -112,6 +117,31 @@ def test_a_manifest_reads_every_table() -> None:
             '[package]\nname = "d"\nversion = "1.0.0"\n[dependencies]\n'
             'd = { path = "." }\n',
             "cannot depend on itself",
+        ),
+        (
+            '[package]\nname = "d"\nversion = "1.0.0"\n[dependencies]\n'
+            'w = { version = "1.0.0", index = "main", package = "@a.example/w" }\n'
+            '[indexes]\nmain = "u"\n',
+            "gives both index and package",
+        ),
+        (
+            '[package]\nname = "d"\nversion = "1.0.0"\n[dependencies]\n'
+            'w = { version = "1.0.0", package = "@a.example/worlds" }\n',
+            "names the package worlds; a dependency is named by its package's own",
+        ),
+        (
+            '[package]\nname = "d"\nversion = "1.0.0"\n[dependencies]\n'
+            'w = { version = "1.0.0", package = "a.example/w" }\n',
+            "dependencies.w.package: 'a.example/w' is not a package reference",
+        ),
+        (
+            '[package]\nname = "d"\nversion = "1.0.0"\n[indexes]\n'
+            'main = "at://index.example/dev.quivers.index.entry"\n',
+            "naming the index's account alone",
+        ),
+        (
+            '[package]\nname = "d"\nversion = "1.0.0"\n[dependencies]\nw = "1.0"\n',
+            r"from an index or a publisher, e\.g\. \{ version",
         ),
         (
             '[package]\nname = "d"\nversion = "1.0.0"\nsource = "../elsewhere"\n',
@@ -222,7 +252,7 @@ def test_a_lockfile_renders_deterministically_and_reads_back() -> None:
 @pytest.mark.parametrize(
     ("text", "message"),
     [
-        ('lock-version = 2\nroot = "x"\n', "lock-version must be 1"),
+        ('lock-version = 3\nroot = "x"\n', "lock-version must be one of 1, 2"),
         ("lock-version = 1\n", "root must be a string"),
         (
             'lock-version = 1\nroot = "x"\n[[package]]\nname = "w"\nversion = "1.0.0"\n'

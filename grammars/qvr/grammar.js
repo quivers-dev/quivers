@@ -1813,7 +1813,9 @@ module.exports = grammar({
     /* ``data responses <- "responses.json" @blake3:9f2c...`` reads a
      * parameter's value from a file whose content hash is pinned;
      * ``data pairs <- experiment simulate [select=mean]`` binds the value
-     * of another experiment's run, or a projection of its fit. */
+     * of another experiment's run, or a projection of its fit;
+     * ``data trials <- dependency "trials"`` reads it from the entry of the
+     * package's ``[data]`` table that ``qvr.lock`` pins. */
     experiment_data: $ => seq(
       'data',
       field('name', $.identifier),
@@ -1828,6 +1830,7 @@ module.exports = grammar({
           field('experiment', $.identifier),
           optional(field('options', $.option_block)),
         ),
+        seq('dependency', field('dependency', $.string)),
       ),
       $._newline,
     ),

@@ -429,6 +429,9 @@ def test_the_lockfile_pins_a_relation_table_for_locked_runs(tmp_path, capsys):
             "path": "vocab.tsv",
             "reader": "relation.tsv",
             "pin": {"algorithm": "blake3", "digest": digest},
+            # a locked input names a path or a package data dependency, and
+            # a relation table reads a path
+            "dependency": "",
         }
     ]
     capsys.readouterr()

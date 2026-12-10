@@ -27,7 +27,6 @@ import numpy as np
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.backend import (
-    CompileOptions,
     Leaf,
     Limits,
     Observation,
@@ -35,6 +34,7 @@ from quivers.core.relations.engine.backend import (
     Recipe,
     StructuralPlan,
 )
+from quivers.core.relations.switches import CompileOptions
 from quivers.core.relations.engine.interchange import (
     EPSILON_LABEL,
     IntArray,

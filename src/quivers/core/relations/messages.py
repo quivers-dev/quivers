@@ -97,21 +97,26 @@ def _complement(
     if len(prefixes) * alphabet_size > max_work:
         raise RelationLimitError("candidate complement exceeds max_work")
     topology = RelationTopology(
-        (tape,),
-        relation.topology.input_tapes,
-        len(prefixes),
-        tuple(
-            Arc(state, outgoing.get(symbol, sink), (symbol,), 0)
+        tapes=(tape,),
+        input_tapes=relation.topology.input_tapes,
+        n_states=len(prefixes),
+        arcs=tuple(
+            Arc(
+                source=state,
+                target=outgoing.get(symbol, sink),
+                labels=(symbol,),
+                weight=0,
+            )
             for state, outgoing in enumerate(prefixes)
             for symbol in range(alphabet_size)
         ),
-        (Boundary(0, 0),),
-        tuple(
-            Boundary(state, 0)
+        initial=(Boundary(state=0, weight=0),),
+        final=tuple(
+            Boundary(state=state, weight=0)
             for state in range(len(prefixes))
             if state not in excluded
         ),
-        ("unit",),
+        weight_names=("unit",),
     )
     return RationalRelation(topology, _IndicatorWeights(relation), algebra=LOG_PROB)
 

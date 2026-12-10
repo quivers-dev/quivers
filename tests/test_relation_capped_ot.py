@@ -28,22 +28,25 @@ def test_uniform_compile_matches_independent_full_path_ranks_for_every_small_inp
     for _ in range(16):
         arcs = tuple(
             Arc(
-                q,
-                rng.randrange(q + 1, 4),
-                (rng.choice((0, 1, None)), rng.choice((0, 1, None))),
-                rng.randrange(4),
+                source=q,
+                target=rng.randrange(q + 1, 4),
+                labels=(rng.choice((0, 1, None)), rng.choice((0, 1, None))),
+                weight=rng.randrange(4),
             )
             for q in range(3)
             for _ in range(4)
         )
         topology = RelationTopology(
-            (tape, tape),
-            1,
-            4,
-            arcs,
-            (Boundary(0, rng.randrange(4)), Boundary(1, 3)),
-            tuple(Boundary(q, rng.randrange(4)) for q in range(4)),
-            ("zero", "quarter", "half", "one"),
+            tapes=(tape, tape),
+            input_tapes=1,
+            n_states=4,
+            arcs=arcs,
+            initial=(
+                Boundary(state=0, weight=rng.randrange(4)),
+                Boundary(state=1, weight=3),
+            ),
+            final=tuple(Boundary(state=q, weight=rng.randrange(4)) for q in range(4)),
+            weight_names=("zero", "quarter", "half", "one"),
         )
         relation = RationalRelation(topology, values, algebra=MARKOV)
         violations = tuple((rng.randrange(3), rng.randrange(4)) for _ in arcs)
@@ -62,18 +65,18 @@ def test_saturation_can_reverse_prefix_order_so_all_competitor_ranks_matter():
     # Prefix (0,) favors the first path. The last arc raises the first
     # count to its cap, so the second coordinate decides the longer input.
     arcs = (
-        Arc(0, 1, (0, 0), 0),
-        Arc(0, 1, (0, 1), 0),
-        Arc(1, 2, (1, None), 0),
+        Arc(source=0, target=1, labels=(0, 0), weight=0),
+        Arc(source=0, target=1, labels=(0, 1), weight=0),
+        Arc(source=1, target=2, labels=(1, None), weight=0),
     )
     topology = RelationTopology(
-        (tape, tape),
-        1,
-        1 << 29,
-        arcs,
-        (Boundary(0, 0),),
-        (Boundary(1, 0), Boundary(2, 0)),
-        ("one",),
+        tapes=(tape, tape),
+        input_tapes=1,
+        n_states=1 << 29,
+        arcs=arcs,
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=1, weight=0), Boundary(state=2, weight=0)),
+        weight_names=("one",),
     )
     relation = RationalRelation(topology, torch.ones(1), algebra=MARKOV)
     result = compile_ranked_ot(
@@ -116,7 +119,13 @@ def test_limits_caps_and_empty_candidate_paths_are_explicit():
         compile_ranked_ot(relation, profiles, (False,), max_states=8, max_work=100)
     tape = relation.topology.tapes[0]
     empty_words = RelationTopology(
-        (tape, tape), 1, 1, (), (Boundary(0, 0),), (Boundary(0, 0),), ("start_stop",)
+        tapes=(tape, tape),
+        input_tapes=1,
+        n_states=1,
+        arcs=(),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=0, weight=0),),
+        weight_names=("start_stop",),
     )
     unit = RationalRelation(empty_words, torch.tensor([0.5]), algebra=MARKOV)
     got = compile_ranked_ot(unit, (), (1, 2), max_states=2, max_work=4)
