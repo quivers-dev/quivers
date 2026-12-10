@@ -16,7 +16,10 @@ sums over its words.
 
 Words of a batch are padded with a symbol whose matrices are zero, so a
 padded position is unreachable and each item reads its total at its own
-final cell.
+final cell. The slots may be one row shared by the batch or one row per
+item: with a row per item, each item's tables are its own, so one
+backward pass of the sum of the totals gives every item's gradient in
+its own row, in memory linear in the batch.
 """
 
 from __future__ import annotations
@@ -122,6 +125,20 @@ class LatticeMachine(ValueModel):
         size = self.leaf.num_states**2
         return size * int(np.prod(self.alphabets)) if self.alphabets else size
 
+    def items_per_call(self) -> int:
+        """The most batch items whose own tables one wavefront call builds.
+
+        With a row of slots per item, each item builds every table; the
+        items of one call hold at most the table budget of entries in their
+        largest table, and at least one item is taken.
+
+        Returns
+        -------
+        int
+            The number of items.
+        """
+        return max(1, _MAX_TABLE // max(1, self.table_size()))
+
     def check_closure(self, closure: int | None) -> None:
         """Refuse a cycle of non-consuming arcs beyond the closure limit.
 
@@ -162,47 +179,121 @@ class LatticeMachine(ValueModel):
         Parameters
         ----------
         log_slots : torch.Tensor
-            The log weight of each slot.
+            The log weight of each slot, shape ``(S,)``, or one row of them
+            per batch item, shape ``(B, S)``.
 
         Returns
         -------
         tuple of torch.Tensor
             ``E*`` of shape ``(Q, Q)``, then one table per consuming
-            pattern of shape ``(symbols..., Q, Q)``.
+            pattern of shape ``(symbols..., Q, Q)``; each with a leading
+            batch axis ``B`` for slots with one.
         """
         size = self.leaf.num_states
         slots = torch.as_tensor(self.arc_slot.copy())
+        batch = log_slots.shape[:-1]
         result = []
         for pattern, arcs, cells in self.classes:
             shape = tuple(
                 self.alphabets[c] for c, moved in enumerate(pattern) if moved
             ) + (size, size)
-            weights = log_slots.index_select(0, slots.index_select(0, arcs))
-            table = scatter_logsumexp(weights, cells, int(np.prod(shape))).reshape(
-                shape
+            weights = log_slots.index_select(-1, slots.index_select(0, arcs))
+            # the arcs along the first axis, each batch row reduced alone
+            table = scatter_logsumexp(
+                weights.movedim(-1, 0), cells, int(np.prod(shape))
             )
+            table = table.movedim(0, -1).reshape(*batch, *shape)
             if not any(pattern):
                 if "skip_closure" in _faults.ACTIVE:
-                    table = torch.where(
-                        torch.eye(size, dtype=torch.bool), 0.0, -inf
-                    ).to(table.dtype)
+                    table = (
+                        torch.where(torch.eye(size, dtype=torch.bool), 0.0, -inf)
+                        .to(table.dtype)
+                        .expand(table.shape)
+                    )
                 else:
-                    table = kleene_star(table.unsqueeze(0), LOG).squeeze(0)
+                    table = kleene_star(table.reshape(-1, size, size), LOG).reshape(
+                        table.shape
+                    )
             result.append(table)
         return tuple(result)
 
     def final(self, log_slots: torch.Tensor) -> torch.Tensor:
-        """The log final weight of each machine state."""
+        """The log final weight of each machine state.
+
+        Parameters
+        ----------
+        log_slots : torch.Tensor
+            The log weight of each slot, shape ``(S,)`` or ``(B, S)``.
+
+        Returns
+        -------
+        torch.Tensor
+            Shape ``(Q,)``, or ``(B, Q)`` for slots with a batch axis.
+        """
         slots = torch.as_tensor(self.final_slot.copy())
+        count = log_slots.shape[-1]
         # a non-final state reads an appended zero, so a machine with no
         # slot at all (no final state) needs no slot to read
-        padded = torch.cat((log_slots, log_slots.new_full((1,), -inf)))
-        return padded.index_select(0, torch.where(slots >= 0, slots, len(log_slots)))
+        padded = torch.cat(
+            (log_slots, log_slots.new_full((*log_slots.shape[:-1], 1), -inf)), dim=-1
+        )
+        return padded.index_select(-1, torch.where(slots >= 0, slots, count))
 
 
 def _apply(vectors: torch.Tensor, matrices: torch.Tensor) -> torch.Tensor:
     """Log vector-matrix products: ``vectors (..., Q)``, ``matrices (..., Q, Q)``."""
     return safe_logsumexp(vectors.unsqueeze(-1) + matrices, -2)
+
+
+def _gather(table: torch.Tensor, index: torch.Tensor, batched: bool) -> torch.Tensor:
+    """The matrices of a symbol table at an index of shape ``(B, ...)``.
+
+    Parameters
+    ----------
+    table : torch.Tensor
+        Shape ``(symbols, Q, Q)``, or ``(B, symbols, Q, Q)`` when batched.
+    index : torch.Tensor
+        Symbol indices, shape ``(B, ...)``.
+    batched : bool
+        Whether each batch item reads its own table.
+
+    Returns
+    -------
+    torch.Tensor
+        Shape ``(B, ..., Q, Q)``.
+    """
+    size = table.shape[-1]
+    if not batched:
+        return table.index_select(0, index.reshape(-1)).reshape(
+            *index.shape, size, size
+        )
+    rows = torch.arange(index.shape[0]).reshape(-1, *(1 for _ in index.shape[1:]))
+    return table[rows, index]
+
+
+def _per_pattern(star: torch.Tensor, table: torch.Tensor) -> torch.Tensor:
+    """The star with singleton axes, to multiply each row of a table by it.
+
+    `_apply` reads the table's rows as vectors, so a batch of stars needs a
+    singleton for each symbol axis and one for the row axis.
+
+    Parameters
+    ----------
+    star : torch.Tensor
+        ``E*``, shape ``(Q, Q)`` or ``(B, Q, Q)``.
+    table : torch.Tensor
+        A consuming pattern's table, shape ``(symbols..., Q, Q)`` or
+        ``(B, symbols..., Q, Q)``.
+
+    Returns
+    -------
+    torch.Tensor
+        The star, reshaped to broadcast against the table's rows.
+    """
+    size = star.shape[-1]
+    if star.dim() == 2:
+        return star
+    return star.reshape(star.shape[0], *(1 for _ in table.shape[1:-1]), size, size)
 
 
 def wavefront(
@@ -217,7 +308,8 @@ def wavefront(
     machine : LatticeMachine
         The classified machine.
     log_slots : torch.Tensor
-        The log slot weights, shared by the batch.
+        The log slot weights, shape ``(S,)`` shared by the batch, or
+        ``(B, S)`` with one row per batch item.
     words : tuple
         For each batch item, one word per observed tape.
 
@@ -228,6 +320,7 @@ def wavefront(
     """
     count = len(machine.observed)
     size = machine.leaf.num_states
+    batched = log_slots.dim() == 2
     tables = machine.tables(log_slots)
     star = tables[0]
     final = machine.final(log_slots)
@@ -251,14 +344,16 @@ def wavefront(
     if closed:
         # every consuming step is followed by the closure, so it is folded
         # into each symbol's matrix once per call
-        tables = (star, *(_apply(table, star) for table in tables[1:]))
+        tables = (
+            star,
+            *(_apply(table, _per_pattern(star, table)) for table in tables[1:]),
+        )
     if count == 1:
-        table = torch.cat((tables[1], tables[1].new_full((1, size, size), -inf)))
+        pad = tables[1].new_full((*tables[1].shape[:-3], 1, size, size), -inf)
+        table = torch.cat((tables[1], pad), dim=-3)
         steps = [origin]
         alpha = origin
-        every = table.index_select(0, padded[0].reshape(-1)).reshape(
-            batch, -1, size, size
-        )
+        every = _gather(table, padded[0], batched)
         for matrices in every.unbind(1):
             alpha = _apply(alpha, matrices)
             steps.append(alpha)
@@ -266,7 +361,7 @@ def wavefront(
         ends = torch.as_tensor(lengths[:, 0])
         last = stacked[torch.arange(batch), ends]
         return safe_logsumexp(last + final, -1)
-    return _grid(machine, tables, final, origin, padded, lengths)
+    return _grid(machine, tables, final, origin, padded, lengths, batched)
 
 
 def _grid(
@@ -276,16 +371,19 @@ def _grid(
     origin: torch.Tensor,
     padded: list[torch.Tensor],
     lengths: np.ndarray,
+    batched: bool,
 ) -> torch.Tensor:
     size = machine.leaf.num_states
     star, right, down, both = tables
     sx, sy = machine.alphabets
-    pad = -inf
-    right = torch.cat((right, right.new_full((1, size, size), pad)))
-    down = torch.cat((down, down.new_full((1, size, size), pad)))
-    both = torch.cat((both, both.new_full((sx, 1, size, size), -inf)), dim=1)
-    both = torch.cat((both, both.new_full((1, sy + 1, size, size), -inf)))
-    both = both.reshape(-1, size, size)
+    lead = right.shape[:-3]
+    right = torch.cat((right, right.new_full((*lead, 1, size, size), -inf)), dim=-3)
+    down = torch.cat((down, down.new_full((*lead, 1, size, size), -inf)), dim=-3)
+    both = torch.cat((both, both.new_full((*lead, sx, 1, size, size), -inf)), dim=-3)
+    both = torch.cat(
+        (both, both.new_full((*lead, 1, sy + 1, size, size), -inf)), dim=-4
+    )
+    both = both.reshape(*lead, -1, size, size)
     xs, ys = padded
     batch, n, m = xs.shape[0], xs.shape[1], ys.shape[1]
     # a diagonal holds every input position i; cell (i, d - i) reads the
@@ -304,11 +402,11 @@ def _grid(
     # gathered once, side by side along the source dimension
     joined = torch.cat(
         (
-            right.index_select(0, x_before.reshape(-1))
+            _gather(right, x_before, batched)
             .reshape(batch, 1, n + 1, size, size)
             .expand(shape),
-            down.index_select(0, y_before.reshape(-1)).reshape(shape),
-            both.index_select(0, pair.reshape(-1)).reshape(shape),
+            _gather(down, y_before, batched),
+            _gather(both, pair, batched),
         ),
         dim=-2,
     )

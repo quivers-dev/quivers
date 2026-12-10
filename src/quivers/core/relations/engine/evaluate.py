@@ -71,7 +71,8 @@ def scatter_logsumexp(
     Parameters
     ----------
     values : torch.Tensor
-        Log weights, one per entry.
+        Log weights, one per entry along the first axis; further axes are
+        reduced independently.
     index : torch.Tensor
         The group of each entry.
     size : int
@@ -80,15 +81,18 @@ def scatter_logsumexp(
     Returns
     -------
     torch.Tensor
-        The log sum of each group, minus infinity for an empty group.
+        The log sum of each group, minus infinity for an empty group, of
+        shape ``(size, *values.shape[1:])``.
     """
     detached = values.detach()
-    peak = detached.new_full((size,), -inf).scatter_reduce(
-        0, index, detached, reduce="amax", include_self=True
+    rest = values.shape[1:]
+    spread = index.reshape(-1, *(1 for _ in rest)).expand(values.shape)
+    peak = detached.new_full((size, *rest), -inf).scatter_reduce(
+        0, spread, detached, reduce="amax", include_self=True
     )
     peak = torch.where(torch.isfinite(peak), peak, torch.zeros_like(peak))
     shifted = (values - peak.index_select(0, index)).exp()
-    total = values.new_zeros(size).index_add(0, index, shifted)
+    total = values.new_zeros((size, *rest)).index_add(0, index, shifted)
     return torch.where(total > 0, total.clamp_min(_TINY).log() + peak, -inf)
 
 

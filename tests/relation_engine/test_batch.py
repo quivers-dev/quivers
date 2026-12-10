@@ -16,12 +16,18 @@ and the fault that permutes the gradient rows of a batch is caught.
 
 from __future__ import annotations
 
+from random import Random
+
 import pytest
 import torch
+from torch.utils._python_dispatch import TorchDispatchMode
+from torch.utils._pytree import tree_leaves
 
 from quivers.core.relations.engine._faults import injected
 from quivers.core.relations.engine.arcweight_backend import arcweight_module
+from quivers.core.relations.engine import batch as batch_module
 from quivers.core.relations.engine.batch import ObservedKernel
+from quivers.core.relations.engine.lattice import LatticeMachine
 from quivers.core.relations.switches import engine_options
 from quivers.qiec._text_relation import _query_for
 from quivers.qiec.effects import HandlerDef
@@ -339,3 +345,77 @@ def test_an_item_the_pushed_form_refuses_takes_the_single_path(algebra, monkeypa
     tight = _limits(64, 256, 65536)
     _compare(algebra, "edit", "log_prob", [2, 0], tight)
     assert "pushed" in forms.forms and forms.refused > 0
+
+
+class _Allocated(TorchDispatchMode):
+    """The bytes of every tensor an operation returns, summed over a block.
+
+    Deterministic, unlike the resident size of the process: it counts what
+    the computation allocates, whatever else the machine is doing.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.total = 0
+
+    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+        out = func(*args, **(kwargs or {}))
+        for leaf in tree_leaves(out):
+            if isinstance(leaf, torch.Tensor):
+                self.total += leaf.numel() * leaf.element_size()
+        return out
+
+
+def _allocated(count: int) -> int:
+    """The bytes a batch of `count` edit items allocates, with its gradient."""
+    handler = _handlers("logprob")["edit", "log_prob"]
+    adapter = handler.foreign
+    assert isinstance(adapter, TextRelationQuery)
+    query = _query_for(adapter, "edit")
+    random = Random(7)
+    observations = tuple(
+        tuple(
+            _word(adapter, tape, "".join(random.choice("ab") for _ in range(12)))
+            for tape in range(2)
+        )
+        for _ in range(count)
+    )
+    record, values = _record(adapter, "logprob", True)
+    with engine_options(backend="numpy", kernel="torch"), _Allocated() as counted:
+        answer = query.evaluate_batch(
+            (observations, record, LIMITS), handler.output_type
+        )
+        assert isinstance(answer, torch.Tensor)
+        torch.autograd.grad(answer.sum(), values, allow_unused=True)
+    return counted.total
+
+
+def test_the_torch_batch_rows_take_memory_linear_in_the_batch():
+    # the PyTorch batch path's per-item gradient rows: four times the items
+    # allocate at most five times the bytes (linear growth is four times
+    # the per-item part plus a fixed part); rows from one backward pass
+    # vmapped over the identity, through one graph of every item, grow as
+    # the square of the batch, sixteen times
+    small, large = _allocated(16), _allocated(64)
+    assert large <= 5 * small, (small, large)
+
+
+@pytest.mark.parametrize("algebra", ["markov", "logprob"])
+def test_a_wavefront_group_split_by_the_table_budget_equals_its_singles(
+    algebra, monkeypatch
+):
+    # each item builds its own tables, so a group is evaluated in calls of
+    # at most `items_per_call` items; a budget of two splits the edit
+    # items into three calls, which still equal the single queries
+    sizes: list[int] = []
+    original = batch_module.wavefront
+
+    def wavefront(lattice, slots, words):
+        sizes.append(len(words))
+        return original(lattice, slots, words)
+
+    monkeypatch.setattr(LatticeMachine, "items_per_call", lambda self: 2)
+    monkeypatch.setattr(batch_module, "wavefront", wavefront)
+    with engine_options(backend="numpy", kernel="torch"):
+        _compare(algebra, "edit", "log_prob", list(range(len(ITEMS["edit"]))))
+    assert sizes and max(sizes) <= 2 and sum(sizes) >= 4

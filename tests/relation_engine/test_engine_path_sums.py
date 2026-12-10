@@ -196,6 +196,61 @@ def test_batched_wavefront_matches_single_items_under_permutation_and_padding(se
 
 
 @pytest.mark.parametrize("seed", range(60))
+def test_a_slot_row_per_item_is_each_items_own_wavefront(seed):
+    # with one row of slots per item, item i reads only row i: its total is
+    # its single total at that row, and one backward pass of the sum leaves
+    # in row i the gradient of item i alone
+    generated = case(seed, max_tapes=2)
+    machine = prepared(generated)
+    observed = tuple(
+        tape for tape, word in enumerate(generated.observed) if word is not None
+    )
+    lattice = machine.lattice(generated.observed)
+    if lattice is None:
+        pytest.skip("more than two observed tapes")
+    rng = np.random.default_rng(seed)
+    items = tuple(
+        tuple(
+            tuple(
+                int(s)
+                for s in rng.integers(
+                    0, generated.relation.alphabets[tape], int(rng.integers(0, 5))
+                )
+            )
+            for tape in observed
+        )
+        for _ in range(5)
+    )
+    shared = machine.log_slots.detach()
+    # each row its own weights, so a row read by the wrong item shows
+    rows = (
+        shared.unsqueeze(0)
+        + torch.as_tensor(rng.uniform(-0.3, 0.0, (len(items), len(shared))))
+    ).requires_grad_(True)
+    totals = wavefront(lattice, rows, items)
+    finite = torch.isfinite(totals)
+    (gradient,) = torch.autograd.grad(
+        torch.where(finite, totals, 0.0).sum(), rows, allow_unused=True
+    )
+    for index, item in enumerate(items):
+        single_slots = rows[index].detach().clone().requires_grad_(True)
+        single = wavefront(lattice, single_slots, (item,))[0]
+        if not bool(torch.isfinite(single)):
+            assert not bool(finite[index])
+            continue
+        assert float(totals[index]) == pytest.approx(float(single), rel=1e-12)
+        if not single.requires_grad:
+            continue
+        (expected,) = torch.autograd.grad(single, single_slots, allow_unused=True)
+        if expected is None:
+            continue
+        assert gradient is not None
+        np.testing.assert_allclose(
+            gradient[index].numpy(), expected.numpy(), rtol=1e-10, atol=1e-12
+        )
+
+
+@pytest.mark.parametrize("seed", range(60))
 def test_expected_arc_traversals_match_the_dense_oracle(seed):
     generated = case(seed)
     expected_total, expected = dense_summary(

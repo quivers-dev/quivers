@@ -501,38 +501,6 @@ def _single(
     return lambda inputs: evaluator.forward(inputs, REAL)
 
 
-def _jacobian(values: torch.Tensor, inputs: torch.Tensor) -> torch.Tensor:
-    """The rows of the Jacobian of a vector of independent item values.
-
-    One backward pass vectorized over the rows (`is_grads_batched`); a row
-    at a time when the graph has an operation that cannot be vectorized.
-    """
-    if not values.requires_grad:
-        return torch.zeros(len(values), len(inputs), dtype=inputs.dtype)
-    try:
-        (rows,) = torch.autograd.grad(
-            values,
-            inputs,
-            torch.eye(len(values), dtype=values.dtype),
-            retain_graph=True,
-            is_grads_batched=True,
-            allow_unused=True,
-        )
-    except RuntimeError:
-        rows = None
-    else:
-        if rows is None:
-            return torch.zeros(len(values), len(inputs), dtype=inputs.dtype)
-        return rows
-    result = []
-    for index in range(len(values)):
-        (row,) = torch.autograd.grad(
-            values[index], inputs, retain_graph=True, allow_unused=True
-        )
-        result.append(torch.zeros_like(inputs) if row is None else row)
-    return torch.stack(result)
-
-
 def _kernel(
     items: Sequence[BatchItem],
     observed: ObservedKernel | None,
@@ -684,15 +652,32 @@ def _kernel(
         for members in groups.values():
             lattice = items[members[0]].query.lattice  # type: ignore[union-attr]
             assert lattice is not None
-            with torch.enable_grad():
-                leaf = inputs.detach().requires_grad_(True)
-                totals = wavefront(
-                    lattice, leaf, tuple(items[i].words for i in members)
-                )
-                jacobian = _jacobian(totals, leaf)
-            index = torch.tensor(members, dtype=torch.long)
-            values[index] = totals.detach()
-            rows[index] = jacobian
+            # one row of slots per item: the items are independent, so one
+            # backward pass of the sum of their totals leaves each item's
+            # gradient in its own row, in memory linear in the group; each
+            # item builds its own tables, so a call takes as many items as
+            # the table budget holds
+            step = lattice.items_per_call()
+            for begin in range(0, len(members), step):
+                chunk = members[begin : begin + step]
+                with torch.enable_grad():
+                    leaf = (
+                        inputs.detach()
+                        .unsqueeze(0)
+                        .repeat(len(chunk), 1)
+                        .requires_grad_(True)
+                    )
+                    totals = wavefront(
+                        lattice, leaf, tuple(items[i].words for i in chunk)
+                    )
+                    gradient = None
+                    if totals.requires_grad:
+                        (gradient,) = torch.autograd.grad(
+                            totals.sum(), leaf, allow_unused=True
+                        )
+                index = torch.tensor(chunk, dtype=torch.long)
+                values[index] = totals.detach()
+                rows[index] = torch.zeros_like(leaf) if gradient is None else gradient
             for i in members:
                 done[i] = True
         # 4. every other item on its own: an item of the first group that
