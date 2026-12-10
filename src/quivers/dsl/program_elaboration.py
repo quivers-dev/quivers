@@ -9588,12 +9588,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         arguments: list[tuple[str, Value]],
         scope: _Scope,
     ) -> PlateShape:
-        """Read an unplated scalar family's plate off a tensor argument.
+        """Read an unplated draw's plate off a tensor argument.
 
-        ``Normal(mu, 0.5)`` with ``mu`` a vector draws one coordinate
-        per entry of ``mu``, as the torch runtime broadcasts it: the
-        argument's axes are the batch, named after the argument when it
-        is a binding.
+        An argument's axes beyond the rank its parameter takes are the
+        batch, as the torch runtime broadcasts them, named after the
+        argument when it is a binding: ``Normal(mu, 0.5)`` with ``mu`` a
+        vector draws one coordinate per entry of ``mu``, and
+        ``Dirichlet(concentration=c)`` with ``c`` a matrix one simplex
+        point per row of ``c``.
 
         Parameters
         ----------
@@ -9611,28 +9613,27 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Returns
         -------
         PlateShape
-            The plate unchanged when the step fixes one or the family
-            has an event; else the widest tensor argument's axes.
+            The plate unchanged when the step fixes one or no argument
+            has axes beyond its parameter's rank; else those axes.
 
         Raises
         ------
         QiecDiagnosticError
             If two tensor arguments disagree in shape.
         """
-        if plate.batch or plate.event or record.event_rank > 0:
+        if plate.batch or plate.event:
             return plate
         ranks = {parameter.name: parameter.rank for parameter in record.parameters}
         axes: tuple[PlateAxis, ...] | None = None
         for name, value in arguments:
-            if ranks.get(name, 0) != 0:
-                continue
             shape = tensor_shape(self._value_type(value, scope.context(), step))
-            if shape is None or not shape[1]:
+            rank = ranks.get(name, 0)
+            if shape is None or len(shape[1]) <= rank:
                 continue
             stem = value.local.name if isinstance(value, Var) else name
             found = tuple(
                 PlateAxis(name=stem if index == 0 else f"{stem}_{index}", size=size)
-                for index, size in enumerate(shape[1])
+                for index, size in enumerate(shape[1][: len(shape[1]) - rank])
             )
             if axes is None:
                 axes = found

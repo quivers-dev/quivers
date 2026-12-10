@@ -5467,6 +5467,14 @@ class _ProgramsMixin:
                 and len(draw.vars) == 1
                 else None
             )
+            batch = (
+                self._parameter_batch(draw)
+                if array is None
+                and isinstance(draw, DrawStep)
+                and not draw.is_observed
+                and len(draw.vars) == 1
+                else ()
+            )
             if array is not None and isinstance(draw, DrawStep):
                 array_shape, event_axes = array
                 family, step_args = self._resolve_draw_morphism(
@@ -5479,6 +5487,16 @@ class _ProgramsMixin:
                     family,
                     domain=family.domain,
                     index_shape=array_shape,
+                )
+            elif batch:
+                family, step_args = self._resolve_draw_morphism(
+                    draw, bound_vars, codomain, plate_rows=math.prod(batch)
+                )
+                morph = PlateDraw(
+                    math.prod(batch),
+                    family,
+                    domain=family.domain,
+                    index_shape=batch,
                 )
             else:
                 morph, step_args = self._resolve_draw_morphism(
@@ -7503,6 +7521,65 @@ class _ProgramsMixin:
             return None
         return step.index.name
 
+    def _parameter_batch(self, draw: DrawStep) -> tuple[int, ...]:
+        """The batch axes a vector family's draw reads off its arguments.
+
+        An argument whose checked extents exceed the rank of the
+        parameter it fills carries leading batch axes, as the torch
+        runtime broadcasts them: ``Dirichlet(concentration=c)`` with
+        ``c`` a ``(B, K)`` matrix draws one ``K``-simplex point per row
+        of ``c``. A scalar family widens its codomain instead
+        (`_broadcast_codomain`).
+
+        Parameters
+        ----------
+        draw : DrawStep
+            The draw.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The leading extents beyond the parameters' ranks, shared by
+            every argument that has them; empty when none has.
+
+        Raises
+        ------
+        CompileError
+            If two arguments carry different batch extents.
+        """
+        record = self._distribution_families.get(draw.morphism)
+        names = get_inline_param_names(draw.morphism, self._family_catalog)
+        if (
+            record is None
+            or record.event_rank == 0
+            or names is None
+            or draw.args is None
+        ):
+            return ()
+        extents = self._value_extents_stack[-1] if self._value_extents_stack else {}
+        batch: tuple[int, ...] = ()
+        for parameter, value in bind_family_arguments(draw.morphism, draw.args, names):
+            if not isinstance(value, DrawArgName) or parameter not in (
+                record.parameter_names
+            ):
+                continue
+            checked = tuple(extents.get(value.text, ()))
+            rank = record.parameter(parameter).rank
+            if len(checked) <= rank:
+                continue
+            found = checked[: len(checked) - rank]
+            if batch and found != batch:
+                raise CompileError(
+                    f"{draw.morphism} draw of {draw.vars[0]!r} reads parameters "
+                    f"batched over {' x '.join(map(str, batch))} and "
+                    f"{' x '.join(map(str, found))} entries, which do not "
+                    f"broadcast to one extent",
+                    draw.line,
+                    draw.col,
+                )
+            batch = found
+        return batch
+
     def _independent_over_axes(
         self, family: str, axes: AxisSpec | None, line: int, col: int
     ) -> tuple[tuple[int, ...], AxisSpec | None] | None:
@@ -8008,6 +8085,10 @@ class _ProgramsMixin:
         elif family == "Dirichlet":
             # Inline Dirichlet's simplex dimension:
             #
+            # * the ``[over=K]`` axis, when one is written;
+            # * else the extent the checked program gives the
+            #   concentration or the draw, so a concentration of fixed
+            #   width fixes the simplex;
             # * ``Dirichlet([a_1, …, a_K])`` (parser flattens the
             #   bracketed numeric sequence into K positional literal
             #   floats) → K-simplex.
@@ -8016,13 +8097,19 @@ class _ProgramsMixin:
             #   codomain (``dim`` for a ContinuousSpace,
             #   ``cardinality`` for a SetObject) of at least one; a
             #   draw that fixes none is refused.
-            sim_dim: int | None = None
+            sim_dim: int | None = (
+                event_size
+                if event_size is not None
+                else checked_event[-1]
+                if checked_event is not None
+                else None
+            )
             n_literals = sum(
                 1
                 for a in args
                 if isinstance(a, (int, float)) or isinstance(a, DrawArgScalar)
             )
-            if n_literals >= 2:
+            if sim_dim is None and n_literals >= 2:
                 sim_dim = n_literals
             if sim_dim is None:
                 for a in args:

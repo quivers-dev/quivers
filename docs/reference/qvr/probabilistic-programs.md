@@ -83,6 +83,31 @@ program body. It declares a derived quantity: a fit of the program in an
 the sites. A report that names a site or a parameter of the program, or a name reported twice, is
 refused.
 
+### Batched parameters
+
+A parameter takes a value of the rank its family declares: a scalar for `Normal`'s `loc`, a vector
+for `Dirichlet`'s `concentration`. An argument with more axes than that rank carries its leading
+axes as a batch, as the torch runtime broadcasts them, and a draw without a plate of its own draws
+one variate per entry of the batch:
+
+```qvr
+object A : FinSet 2
+object Val : Real 1
+
+program batched : A -> Val
+    let mu = [0.0, 1.0, 2.0]
+    let x <- sample Normal(loc=mu, scale=1.0)
+    let c = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    let w <- sample Dirichlet(concentration=c)
+    let total = x[0] + w[1, 2]
+    return total
+export batched
+```
+
+Here `x` is a `Real[3]` of independent normals, and `w` is a `2 x 3` array that holds one point of
+the 3-simplex per row of `c`, scored as the sum of the rows' densities. Arguments whose batches
+differ are refused at the draw, since they do not broadcast to one extent.
+
 ## Local finite-arrow composition
 
 A real-valued draw with one finite `iid_over=A` axis and one finite `over=B`

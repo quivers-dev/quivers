@@ -3339,6 +3339,10 @@ def _inline_parameter_layout(
                         var_dim = vtype.row_width
                 else:
                     var_dim = _param_row_width(vtype, fam_event_ranks[i])
+            elif event_rank == 0 and checked is not None:
+                # A scalar parameter read from a tensor no type binds
+                # (a ``let``) is one value per entry of its checked axes.
+                var_dim = math.prod(checked)
             if event_rank >= 2 and param_shapes[-1] is None:
                 raise UnsizedParameterError(
                     f"inline {family} reads its {param_names[i]!r} from "
