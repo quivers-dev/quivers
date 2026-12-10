@@ -53,6 +53,9 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Fixed
 
+- **Minimal installations.** The CLI and relation queries work without SciPy. The relation engine uses its existing graph traversal to find strongly connected components when SciPy is absent.
+- **Signature diagnostics.** A linked module that implements a signature item at the wrong type reports the mismatched item before checking its callers.
+- **Ranking observed strings.** When a full cascade exceeds the state or work budget, the ranking query conditions the recipe on the observed words before constructing the machine.
 - **Batched path sums take memory linear in the batch.** The PyTorch evaluation of a batched relation query over a single machine, which serves every batch without ArcWeight, computed each item's gradient row by a backward pass vectorized over the batch through one graph of every item, so its memory grew as the square of the batch (3.5 GB for 64 pairs of 50-symbol words of an edit transducer). Each item now reads its own row of the weights, so one backward pass gives every row: 256 such pairs take about 1 GB.
 - **A batch item ArcWeight refuses is decided by its single query.** A fully observed item of a batched relation query that ArcWeight's observed kernel refused (a cycle whose path sum diverges, or a budget of the pushed form) raised an internal assertion; it is now evaluated by its single query, which answers it or raises the refusal that query raises alone.
 - **Checked tensor traces and numeric callees.** The zero-argument `table.trace()` of a rank-two Int or Real tensor sums its main diagonal in QIEC. A call through a numeric program binding is refused at the call, naming its type.
