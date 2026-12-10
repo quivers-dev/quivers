@@ -77,6 +77,8 @@ from quivers.qiec.scoped_elaboration import (
 )
 from quivers.qiec.types import render_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec.digests import NameRecord
+from quivers.qiec.module_names import renamed
 from quivers.dsl.meta.phase import GeneratedDeclaration, expand_meta
 from quivers.dsl.ast_nodes.notation import NameSpelling
 from quivers.dsl.notation.elaborate import expand_notation, name_spellings
@@ -149,6 +151,7 @@ from quivers.dsl.structure_terms import (
 )
 from quivers.qiec.structures import StructureDecl
 from quivers.dsl.program_elaboration import (
+    GAP_CODE,
     LATENT_WEIGHT_HEADS,
     ObjectInfo,
     _ArrowOperation,
@@ -1391,6 +1394,124 @@ def _lower_qvr_with_companions(
             raise
         raise located from error
     return lowerer.result.with_(generated_declarations=expansion.generated)
+
+
+class LoweringGap(dx.Model):
+    """A program the checked lowering could not elaborate.
+
+    Parameters
+    ----------
+    message : str
+        The diagnostic's message.
+    file : str
+        The file it names.
+    line : int
+        Its line, or 0.
+    column : int
+        Its column.
+    program : str or None
+        The program, when the diagnostic names one.
+    """
+
+    message: str
+    file: str
+    line: int
+    column: int
+    program: str | None
+
+    def error(self) -> QiecDiagnosticError:
+        """The diagnostic the lowering raised.
+
+        Returns
+        -------
+        QiecDiagnosticError
+            The program gap, as the lowering reported it.
+        """
+        return QiecDiagnosticError(
+            self.message,
+            code=GAP_CODE,
+            file=self.file,
+            line=self.line,
+            column=self.column,
+            program=self.program,
+        )
+
+
+class PlaceholderLowering(QiecModel):
+    """A module lowered once, under a placeholder name, for every name.
+
+    Parameters
+    ----------
+    key : str
+        What the lowering was made from: the program's sources, the tables
+        they read, and the engine.
+    checked : CheckedQvrQiec
+        The lowering under ``record.placeholder``; when ``gap`` is set, the
+        lowering of the declarations other than programs.
+    record : NameRecord
+        The digests that depend on the placeholder.
+    gap : LoweringGap or None
+        The program gap that stopped the full lowering, or None.
+    """
+
+    key: str
+    checked: CheckedQvrQiec = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    record: NameRecord
+    gap: LoweringGap | None = None
+
+    def named(self, module_name: str) -> tuple[CheckedQvrQiec, LoweringGap | None]:
+        """The lowering a module of this name makes.
+
+        Parameters
+        ----------
+        module_name : str
+            The module's name.
+
+        Returns
+        -------
+        tuple of CheckedQvrQiec and LoweringGap or None
+            The checked result, equal to lowering the module under that name,
+            and the program gap under that name, or None.
+
+        Raises
+        ------
+        ValueError
+            If the record missed a derivation, so that the placeholder still
+            shows in the renamed result.
+        """
+        renaming = self.record.renaming(module_name)
+        checked = renamed(self.checked, renaming)
+        gap = None if self.gap is None else renamed(self.gap, renaming)
+        return checked, gap
+
+
+def placeholder_name(key: str, serial: int) -> str:
+    """The module name a lowering keyed by ``key`` runs under.
+
+    Parameters
+    ----------
+    key : str
+        The lowering's key, a hex digest of everything it reads.
+    serial : int
+        The lowering's place among the lowerings of this process. A memo
+        keyed by a placeholder answers a later lowering under the same
+        placeholder without deriving its digests again, so each lowering
+        takes a placeholder of its own.
+
+    Returns
+    -------
+    str
+        ``unnamed_``, the key, ``_``, and the serial in hexadecimal, with
+        the sixteen hex digits spelled by the letters ``g`` to ``v``, so
+        the placeholder holds no run of hex digits and no input can spell
+        it without spelling a hash of itself.
+    """
+    return (
+        f"unnamed_{key.translate(_LETTERS)}_{format(serial, 'x').translate(_LETTERS)}"
+    )
+
+
+_LETTERS = str.maketrans("0123456789abcdef", "ghijklmnopqrstuv")
 
 
 def _checked_structure_layer(
@@ -9271,6 +9392,8 @@ class _Elaborator(
 
 __all__ = [
     "CheckedQvrQiec",
+    "LoweringGap",
+    "PlaceholderLowering",
     "QIEC_STATEMENT_TYPES",
     "QVR_SOURCE_VERSION",
     "QvrQiecLowerer",
@@ -9278,5 +9401,6 @@ __all__ = [
     "has_qiec_surface",
     "lower_qvr_to_qiec",
     "non_qiec_projection",
+    "placeholder_name",
     "qiec_projection",
 ]

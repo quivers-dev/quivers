@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
+from itertools import count
 from fractions import Fraction
 from pathlib import Path
 from typing import Protocol, Literal, cast
@@ -13,7 +14,15 @@ from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.continuous import ContinuousSpace, MonadicProgram
 from quivers.dsl import Compiler, CompileError, Module, check_signature_laws
 from quivers.dsl.modules import FlatProgram
-from quivers.dsl.qiec_lowering import CheckedQvrQiec, _lower_qvr_with_companions
+from quivers.dsl.program_elaboration import GAP_CODE
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import (
+    CheckedQvrQiec,
+    LoweringGap,
+    PlaceholderLowering,
+    _lower_qvr_with_companions,
+    placeholder_name,
+)
 from quivers.dsl._scoped_interpretations import selected_scoped_interpretations
 from quivers.family_catalog import FamilyCatalog
 from quivers.dsl.ast_nodes import (
@@ -68,6 +77,7 @@ from quivers.modeling._replay import (
 )
 from quivers.modeling.refit import RefitRecipe, SnapshotPolicy
 from quivers.modeling.source import ProgramSource
+from quivers.qiec.digests import recording_name
 
 # Pathfinder draws report variational provenance.
 from quivers.inference.pathfinder import draw_provenance
@@ -366,6 +376,132 @@ class FitStore(Protocol):
         ...
 
 
+_LOWERINGS = count()
+
+
+def lower_once(module: Module, *, key: str, file_path: str) -> PlaceholderLowering:
+    """Lower a module once so that it can be given any name afterwards.
+
+    Parameters
+    ----------
+    module : Module
+        The parsed, flattened module.
+    key : str
+        What the lowering reads: the program's sources, the tables they
+        read, and the engine. The placeholder name is made from it.
+    file_path : str
+        The root module's file, which relative table paths are read against.
+
+    Returns
+    -------
+    PlaceholderLowering
+        The lowering under the placeholder and the record of its
+        name-dependent digests; when a program falls in a gap of the
+        elaboration, the lowering of the other declarations and the gap.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If the module fails to lower other than by a program gap.
+    """
+    placeholder = placeholder_name(key, next(_LOWERINGS))
+    with recording_name(placeholder) as records:
+        gap: LoweringGap | None = None
+        try:
+            checked = _lower_qvr_with_companions(
+                module, module_name=placeholder, file_path=file_path
+            )
+        except QiecDiagnosticError as error:
+            if error.code != GAP_CODE:
+                raise
+            gap = LoweringGap(
+                message=error.message,
+                file=error.file,
+                line=error.line,
+                column=error.column,
+                program=error.program,
+            )
+            checked = _lower_qvr_with_companions(
+                module,
+                module_name=placeholder,
+                file_path=file_path,
+                elaborate_programs=False,
+            )
+    return PlaceholderLowering(key=key, checked=checked, record=records[0], gap=gap)
+
+
+def program_key(source_json: str, flat: FlatProgram, root_file: str | None) -> str:
+    """The key a program's lowering is made and kept under.
+
+    Parameters
+    ----------
+    source_json : str
+        The program source (`ProgramSource.to_json`).
+    flat : FlatProgram
+        The program it interprets to.
+    root_file : str or None
+        The root module's file, which relative table paths are read against.
+
+    Returns
+    -------
+    str
+        The digest of the sources, the contents of the tables they read, and
+        the engine identity.
+    """
+    from quivers.cli._module_cache import model_key, table_files
+    from quivers.cli._project_cache import current_store
+    from quivers.incremental.engine import engine_identity
+
+    current = current_store()
+    engine = current[1] if current is not None else engine_identity()
+    return model_key(source_json, table_files(flat, root_file), engine)
+
+
+def program_lowering(
+    source_json: str, flat: FlatProgram, root_file: str | None
+) -> PlaceholderLowering:
+    """A program lowered once, read from the project cache when kept.
+
+    The lowering is keyed by the program's sources, the tables they read,
+    and the engine, and not by any module name: a fit names it ``source``
+    and its experiment plan names it after the file, from one lowering.
+
+    Parameters
+    ----------
+    source_json : str
+        The program source (`ProgramSource.to_json`).
+    flat : FlatProgram
+        The program it interprets to.
+    root_file : str or None
+        The root module's file, which relative table paths are read against.
+
+    Returns
+    -------
+    PlaceholderLowering
+        The lowering, which `PlaceholderLowering.named` gives each name.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If the program fails to lower other than by a program gap.
+    StoreError
+        If the user's signing key cannot be read or made.
+    """
+    from quivers.cli._module_cache import MODEL_NAMESPACE, read_payload, write_payload
+    from quivers.cli._project_cache import current_store
+
+    current = current_store()
+    key = program_key(source_json, flat, root_file)
+    if current is not None:
+        kept = read_payload(current[0], MODEL_NAMESPACE, key, PlaceholderLowering)
+        if kept is not None:
+            return kept
+    lowering = lower_once(flat.module, key=key, file_path=root_file or "<source>")
+    if current is not None:
+        write_payload(current[0], MODEL_NAMESPACE, key, lowering, "program lowering")
+    return lowering
+
+
 class Model:
     """A reusable QVR program whose finite dimensions specialize at data binding.
 
@@ -383,6 +519,15 @@ class Model:
         only program when none is exported.
     families : FamilyCatalog or None
         Immutable native family definitions for this model's compilation.
+    lowering : PlaceholderLowering or None
+        The program's lowering, when the caller already made it (an
+        experiment plan does); it must be the lowering of this source.
+
+    Raises
+    ------
+    ValueError
+        If ``lowering`` was made from another program, or is given with
+        native families, which the shared lowering does not check.
     """
 
     def __init__(
@@ -391,6 +536,7 @@ class Model:
         *,
         entry: str | None = None,
         families: FamilyCatalog | None = None,
+        lowering: PlaceholderLowering | None = None,
     ) -> None:
         self.families = families
         self.source = (
@@ -422,7 +568,7 @@ class Model:
         # do not depend on where the file is; the file only anchors the
         # relative paths of the root's table-backed relations
         self._file_path = self.source.root_file or "<source>"
-        artifacts = self._checked_artifacts(families)
+        artifacts = self._checked_artifacts(families, lowering)
         checked = artifacts.module
         if self.flat.laws:
             check_signature_laws(self.flat, checked)
@@ -446,59 +592,61 @@ class Model:
             artifacts.packed_interpretations,
         )
 
-    def _checked_artifacts(self, families: FamilyCatalog | None) -> CheckedQvrQiec:
-        """Check the program, or read it from the project cache when kept.
+    def _checked_artifacts(
+        self,
+        families: FamilyCatalog | None,
+        lowering: PlaceholderLowering | None,
+    ) -> CheckedQvrQiec:
+        """Check the program once, under the name ``source``.
 
-        Inside a command run in a project, the checked module a fit is
-        compiled from is kept under its program source, the contents of
-        the relation tables it reads, and the engine identity, so a later
-        fit of the same program does not check it again. A program with
-        native families of its own is always checked.
+        The program is lowered once under a placeholder name and kept in the
+        project cache under its sources, the contents of the relation tables
+        it reads, and the engine identity, so a later fit of the same program
+        does not check it again and an experiment plan that names the module
+        after its file reads the same lowering. A program with native
+        families of its own is checked directly.
 
         Parameters
         ----------
         families : FamilyCatalog or None
             Native family definitions.
+        lowering : PlaceholderLowering or None
+            The program's lowering, when the caller made it.
 
         Returns
         -------
         CheckedQvrQiec
             The checked module and its companions.
-        """
-        from quivers.cli._module_cache import (
-            MODEL_NAMESPACE,
-            model_key,
-            read_payload,
-            table_files,
-            write_payload,
-        )
-        from quivers.cli._project_cache import current_store
 
-        current = current_store() if families is None else None
-        key = (
-            model_key(
-                self.source.to_json(),
-                table_files(self.flat, self.source.root_file),
-                current[1],
+        Raises
+        ------
+        ValueError
+            If ``lowering`` was made from another program, or is given with
+            native families.
+        QiecDiagnosticError
+            If the program does not lower, a program gap included.
+        """
+        if families is not None:
+            if lowering is not None:
+                raise ValueError(
+                    "a model with native families is checked with them, not "
+                    "from a shared lowering"
+                )
+            return _lower_qvr_with_companions(
+                self.syntax,
+                module_name="source",
+                file_path=self._file_path,
+                families=families,
             )
-            if current is not None
-            else None
-        )
-        if current is not None and key is not None:
-            kept = read_payload(current[0], MODEL_NAMESPACE, key, CheckedQvrQiec)
-            if kept is not None:
-                return kept
-        artifacts = _lower_qvr_with_companions(
-            self.syntax,
-            module_name="source",
-            file_path=self._file_path,
-            families=families,
-        )
-        if current is not None and key is not None:
-            write_payload(
-                current[0], MODEL_NAMESPACE, key, artifacts, f"model {self.entry}"
-            )
-        return artifacts
+        source_json = self.source.to_json()
+        if lowering is None:
+            lowering = program_lowering(source_json, self.flat, self.source.root_file)
+        elif lowering.key != program_key(source_json, self.flat, self.source.root_file):
+            raise ValueError("the lowering given was made from another program")
+        checked, gap = lowering.named("source")
+        if gap is not None:
+            raise gap.error()
+        return checked
 
     @classmethod
     def from_file(
@@ -1728,6 +1876,9 @@ class ModelFit(ValueModel):
 
 
 __all__ = [
+    "lower_once",
+    "program_key",
+    "program_lowering",
     "ArrayLike",
     "BoundModel",
     "ExternalValue",

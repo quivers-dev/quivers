@@ -320,7 +320,8 @@ def write_checked(
 
 
 MODEL_NAMESPACE = "checked-model"
-"""The store namespace of the checked modules fits are compiled from."""
+"""The store namespace of program lowerings: each program checked once under
+a placeholder name, which a fit and its experiment plan both name."""
 
 
 def model_key(source_json: str, table_files: list[str], engine: str) -> str:

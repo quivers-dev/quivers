@@ -146,7 +146,13 @@ Inside a project (a directory with `qvr.toml`, `.qvr`, or `.git`, or with `$QVR_
 `qvr run FILE` keeps the checked module in the project cache. A later run of the same file reads it
 instead of checking the module graph again, as long as the file, every module it imports, every
 table a relation reads, and the package's manifest and lockfile are unchanged and the same version
-of Quivers runs it; any change checks again. A fit keeps its checked modules the same way.
+of Quivers runs it; any change checks again. A fit checks its program once: the program is
+lowered under a placeholder module name, with a record of every identity derived from that name,
+and the experiment plan (which names the module after its file) and the fit (which names it
+`source`) each give it their name by re-deriving those identities. The result equals checking the
+module under that name, so every hash an experiment record or lockfile holds is unchanged. The
+lowering is kept in the project cache under the program's sources, the tables it reads, and the
+engine, with no module name in the key.
 
 A kept module is stored as a Python pickle, which runs code when it is read, so each entry is
 signed with a key kept in the user's own configuration directory (`$XDG_CONFIG_HOME/quivers/cache-key`,

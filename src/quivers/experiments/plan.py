@@ -35,6 +35,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import Compiler, check_module_language
+from quivers.dsl.qiec_lowering import PlaceholderLowering
 from quivers.dsl.ast_nodes import (
     LetExprVar,
     ProgramDecl,
@@ -84,7 +85,7 @@ from quivers.experiments.methods import (
     experiment_methods,
 )
 from quivers.incremental.fits import entry_source_digest, program_source_digest
-from quivers.modeling.model import Model
+from quivers.modeling.model import Model, program_lowering
 from quivers.modeling.source import ProgramSource
 from quivers.packages.workspace import load_package_file
 from quivers.qiec.content_hash import (
@@ -1518,7 +1519,19 @@ def _plan(
         flat = flat.with_(module=flat.module.with_(statements=(*statements, wrapper)))
     module_name = module_stem(path)
     check_module_language(flat, module_name=module_name, file_path=file)
-    module = _checked_module(flat, Path(path), roots, name, module_name, file)
+    fitted = experiment_method(experiment.infer.method)
+    lowering: PlaceholderLowering | None = None
+    if fitted is not None and fitted.kind == "fit":
+        # a fit lowers its program once: the plan names the lowering after
+        # the file, the fit names the same lowering ``source``
+        source = ProgramSource.of_graph(graph, links)
+        lowering = program_lowering(source.to_json(), flat, source.root_file)
+        checked, gap = lowering.named(module_name)
+        module = (
+            checked.module if gap is None else checked.module.with_(gap=gap.message)
+        )
+    else:
+        module = _checked_module(flat, Path(path), roots, name, module_name, file)
     if module is None:
         raise ExperimentError(
             "experiment-entry",
@@ -1572,7 +1585,9 @@ def _plan(
                 line=experiment.infer.line,
                 column=experiment.infer.col,
             )
-        model = Model(ProgramSource.of_graph(graph, links), entry=entry_name)
+        model = Model(
+            ProgramSource.of_graph(graph, links), entry=entry_name, lowering=lowering
+        )
         accepted = {parameter.name for parameter in model.schema.entry.parameters}
         kind_label = "parameter of the program"
     else:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -67,7 +68,7 @@ def _hash(algorithm: Algorithm, data: bytes) -> str:
     return blake3.blake3(data).hexdigest()
 
 
-class Derivation(dx.Model):
+class DigestDerivation(dx.Model):
     """One digest made while a module name was recorded.
 
     Parameters
@@ -102,7 +103,7 @@ class _Recorder:
 
     def __init__(self, placeholder: str) -> None:
         self.placeholder = placeholder
-        self.derivations: list[Derivation] = []
+        self.derivations: list[DigestDerivation] = []
         self._prefixes: dict[str, str] = {}
 
     def depends(self, text: str) -> bool:
@@ -129,12 +130,12 @@ class _Recorder:
                 return True
         return False
 
-    def note(self, derivation: Derivation) -> None:
+    def note(self, derivation: DigestDerivation) -> None:
         """Keep a digest when its input depends on the placeholder.
 
         Parameters
         ----------
-        derivation : Derivation
+        derivation : DigestDerivation
             The digest and its input.
 
         Raises
@@ -182,7 +183,7 @@ def digest_json(body: str, *, head: str = "", algorithm: Algorithm = "sha256") -
     recorder = _RECORDER.get()
     if recorder is not None:
         recorder.note(
-            Derivation(
+            DigestDerivation(
                 digest=digest, algorithm=algorithm, head=head, body=body, form="json"
             )
         )
@@ -229,7 +230,7 @@ def digest_bytes(data: bytes, *, algorithm: Algorithm = "sha256") -> str:
         except UnicodeDecodeError:
             return digest
         recorder.note(
-            Derivation(
+            DigestDerivation(
                 digest=digest, algorithm=algorithm, head="", body=text, form="bytes"
             )
         )
@@ -422,12 +423,12 @@ class NameRecord(dx.Model):
     ----------
     placeholder : str
         The module name the lowering ran under.
-    derivations : tuple of Derivation
+    derivations : tuple of DigestDerivation
         Each dependent digest with its input, in the order they were made.
     """
 
     placeholder: str
-    derivations: tuple[Derivation, ...]
+    derivations: tuple[DigestDerivation, ...]
 
     def renaming(self, name: str) -> Renaming:
         """Re-derive every recorded digest under a module name.
@@ -473,6 +474,10 @@ class NameRecord(dx.Model):
         )
 
 
+_RECORDED: set[str] = set()
+_RECORDED_LOCK = threading.Lock()
+
+
 @contextmanager
 def recording_name(placeholder: str) -> Iterator[list[NameRecord]]:
     """Record the digests that depend on a placeholder module name.
@@ -492,10 +497,19 @@ def recording_name(placeholder: str) -> Iterator[list[NameRecord]]:
     ------
     RuntimeError
         If a recording is already active, since one lowering records one
-        name.
+        name, or if ``placeholder`` was recorded before in this process: a
+        memo filled under it would answer this lowering without deriving
+        the digests again, and they would be missing from the record.
     """
     if _RECORDER.get() is not None:
         raise RuntimeError("a module name is already being recorded")
+    with _RECORDED_LOCK:
+        if placeholder in _RECORDED:
+            raise RuntimeError(
+                f"the placeholder {placeholder!r} was recorded before in this "
+                "process; each recording needs a placeholder of its own"
+            )
+        _RECORDED.add(placeholder)
     recorder = _Recorder(placeholder)
     token = _RECORDER.set(recorder)
     result: list[NameRecord] = []
@@ -511,7 +525,7 @@ def recording_name(placeholder: str) -> Iterator[list[NameRecord]]:
 __all__ = [
     "Algorithm",
     "BodyForm",
-    "Derivation",
+    "DigestDerivation",
     "FRAGMENT_DIGITS",
     "NameRecord",
     "PREFIX_DIGITS",
