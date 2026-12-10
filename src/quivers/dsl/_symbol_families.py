@@ -13,8 +13,10 @@ it names.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
+from quivers.dsl.ast_nodes import Statement
 from quivers.dsl.ast_nodes.declarations import ObjectDecl, TypeEnumSet, TypeFromExpr
 from quivers.dsl.ast_nodes.objects import TypeName
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
@@ -23,6 +25,71 @@ from quivers.qiec.names import quoted_member_name, split_member
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
+
+
+def enumerated_root(statements: Iterable[Statement], name: str) -> str | None:
+    """Find the enumerated object a name denotes among a module's statements.
+
+    Parameters
+    ----------
+    statements : Iterable[Statement]
+        The module's statements.
+    name : str
+        A name in a type position, or the owner of a symbol reference.
+
+    Returns
+    -------
+    str or None
+        The name of the enumerated object, through declared aliases
+        (``object V : Sigma``), or None when the name is not an object of
+        the statements or names one that is not enumerated.
+    """
+    objects = {
+        declared: statement
+        for statement in statements
+        if isinstance(statement, ObjectDecl)
+        for declared in statement.names
+    }
+    visited: set[str] = set()
+    while name in objects and name not in visited:
+        visited.add(name)
+        init = objects[name].init
+        if isinstance(init, TypeEnumSet):
+            return name
+        if not (isinstance(init, TypeFromExpr) and isinstance(init.expr, TypeName)):
+            return None
+        name = init.expr.name
+    return None
+
+
+def enumerated_symbols(statements: Iterable[Statement], root: str) -> tuple[str, ...]:
+    """The symbols of an enumerated object, in declared order.
+
+    Parameters
+    ----------
+    statements : Iterable[Statement]
+        The module's statements.
+    root : str
+        An enumerated object of the statements.
+
+    Returns
+    -------
+    tuple of str
+        Its symbols.
+
+    Raises
+    ------
+    KeyError
+        If no statement declares ``root`` as an enumerated object.
+    """
+    for statement in statements:
+        if (
+            isinstance(statement, ObjectDecl)
+            and root in statement.names
+            and isinstance(statement.init, TypeEnumSet)
+        ):
+            return statement.init.elements
+    raise KeyError(root)
 
 
 def enumerated_object(elaborator: _Elaborator, name: str) -> str | None:
@@ -41,26 +108,11 @@ def enumerated_object(elaborator: _Elaborator, name: str) -> str | None:
         The name of the enumerated object, or None when the name is not
         an object of the module or names one that is not enumerated.
     """
-    objects = {
-        declared: statement
-        for statement in elaborator.source.syntax.statements
-        if isinstance(statement, ObjectDecl)
-        for declared in statement.names
-    }
-    visited: set[str] = set()
-    while name in objects and name not in visited:
-        visited.add(name)
-        init = objects[name].init
-        if isinstance(init, TypeEnumSet):
-            return name
-        if not (isinstance(init, TypeFromExpr) and isinstance(init.expr, TypeName)):
-            return None
-        name = init.expr.name
-    return None
+    return enumerated_root(elaborator.source.syntax.statements, name)
 
 
 def _symbols(elaborator: _Elaborator, name: str) -> tuple[str, ...]:
-    """The symbols of an enumerated object, in declared order.
+    """The symbols of an enumerated object of the elaborated module.
 
     Parameters
     ----------
@@ -72,16 +124,14 @@ def _symbols(elaborator: _Elaborator, name: str) -> tuple[str, ...]:
     Returns
     -------
     tuple of str
-        Its symbols.
+        Its symbols, in declared order.
+
+    Raises
+    ------
+    KeyError
+        If the module declares no such enumerated object.
     """
-    for statement in elaborator.source.syntax.statements:
-        if (
-            isinstance(statement, ObjectDecl)
-            and name in statement.names
-            and isinstance(statement.init, TypeEnumSet)
-        ):
-            return statement.init.elements
-    raise KeyError(name)
+    return enumerated_symbols(elaborator.source.syntax.statements, name)
 
 
 def symbol_family(elaborator: _Elaborator, name: str) -> FamilyDecl | None:
@@ -186,4 +236,10 @@ def unknown_symbol(elaborator: _Elaborator, name: str) -> str | None:
     return f"{name} names no symbol of object {root!r}, whose symbols are {{{symbols}}}"
 
 
-__all__ = ["enumerated_object", "symbol_family", "unknown_symbol"]
+__all__ = [
+    "enumerated_object",
+    "enumerated_root",
+    "enumerated_symbols",
+    "symbol_family",
+    "unknown_symbol",
+]

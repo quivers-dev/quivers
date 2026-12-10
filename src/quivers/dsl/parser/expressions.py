@@ -8,7 +8,6 @@ discrete_constructor (``FinSet(N)``) and continuous_constructor
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from typing import Literal
 
@@ -66,7 +65,7 @@ from quivers.dsl.parser._helpers import _required_field, _required_text
 from quivers.dsl.ast_nodes.objects import ObjectFeatures
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.names import split_member_path
-from quivers.qiec.names import quoted_member_name
+from quivers.qiec.names import quoted_member_name, unquote_member
 
 # ---------------------------------------------------------------------------
 # type expressions
@@ -806,9 +805,6 @@ def _walk_let_arguments(
     return tuple(args), tuple(names) if any(names) else ()
 
 
-_SYMBOL_ESCAPE = re.compile(r"\\(.)")
-
-
 def _symbol_reference(text: str) -> str:
     """The name a ``symbol_name`` token denotes.
 
@@ -832,7 +828,7 @@ def _symbol_reference(text: str) -> str:
         If the quoted member is empty.
     """
     start = text.index('."')
-    member = _SYMBOL_ESCAPE.sub(lambda match: match.group(1), text[start + 2 : -1])
+    member = unquote_member(text[start + 1 :])
     if not member:
         raise ParseError(f"{text!r} names an empty member")
     return quoted_member_name(text[:start], member)

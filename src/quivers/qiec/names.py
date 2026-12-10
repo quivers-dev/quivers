@@ -31,6 +31,8 @@ MODULE_SEPARATOR = ":"
 
 _SEGMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _MODAL_CATEGORY_SYMBOLS = frozenset({"◇", "□"})
+_QUOTED_ESCAPE = re.compile(r"\\(.)")
+"""An escaped character of a quoted member."""
 
 
 def member_name(parent: str, *members: str) -> str:
@@ -128,6 +130,25 @@ def split_member(name: str) -> tuple[str, str] | None:
     if not separator or not parent:
         return None
     return parent, member
+
+
+def unquote_member(spelling: str) -> str:
+    """The member a spelling names, as `quoted_member_name` writes it.
+
+    Parameters
+    ----------
+    spelling : str
+        An identifier segment, or a double-quoted member with a backslash
+        before each ``"`` and ``\\``.
+
+    Returns
+    -------
+    str
+        The member: the segment itself, or the quoted text unescaped.
+    """
+    if len(spelling) >= 2 and spelling.startswith('"') and spelling.endswith('"'):
+        return _QUOTED_ESCAPE.sub(lambda match: match.group(1), spelling[1:-1])
+    return spelling
 
 
 def member_prefix(parent: str) -> str:
@@ -610,6 +631,7 @@ __all__ = [
     "member_name",
     "quoted_member_name",
     "split_member",
+    "unquote_member",
     "member_path",
     "member_prefix",
     "module_qualified",
