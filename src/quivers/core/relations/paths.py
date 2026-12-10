@@ -362,6 +362,13 @@ class _PathWalks:
         keeps the states a start still reaches, and is kept per set of
         zero slots.
 
+        Only draws and path statistics take the view. A path sum and the
+        expected counts keep every arc: they are evaluated in the weights'
+        own algebra, where a path through one arc of weight zero adds
+        nothing to the value but its prefix times its suffix to the
+        derivative in that weight, so leaving the arc out would change the
+        gradient of a weight at zero.
+
         Parameters
         ----------
         weights : torch.Tensor
