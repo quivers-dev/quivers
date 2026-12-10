@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from fractions import Fraction
 from functools import cached_property
-from hashlib import sha256
 
 import didactic.api as dx
 import torch
@@ -95,13 +94,13 @@ class CenteredStringLogProbCertificateRequest(QiecModel):
         str
             The distinct foreign handler name for this value guarantee.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
         identity = (
             self.observation.handler_name,
             _encode(Fraction(*self.absolute_log_tolerance)),
         )
-        digest = sha256(dumps(identity).encode("utf-8")).hexdigest()
+        digest = fingerprint(identity)
         return f"__centered_string_logprob_certificate_{digest}"
 
     @property
@@ -186,14 +185,14 @@ class CenteredCyclicStringLogProbCertificateRequest(QiecModel):
         str
             The distinct checked handler name for the cyclic value guarantee.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
         identity = (
             self.observation.relation,
             self.observation.words,
             _encode(Fraction(*self.absolute_log_tolerance)),
         )
-        digest = sha256(dumps(identity).encode("utf-8")).hexdigest()
+        digest = fingerprint(identity)
         return f"__centered_cyclic_string_logprob_certificate_{digest}"
 
     @property

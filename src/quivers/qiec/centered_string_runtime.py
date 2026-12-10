@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from hashlib import sha256
 
 import didactic.api as dx
 import torch
@@ -90,7 +89,7 @@ class CenteredStringLogProbRequest(QiecModel):
         str
             The checked handler name shared by resource policies for the same objective.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
         observation = self.observation
         if isinstance(observation, FixedRelationRequest):
@@ -102,7 +101,7 @@ class CenteredStringLogProbRequest(QiecModel):
                 observation.variable,
                 observation.word,
             )
-        digest = sha256(dumps(identity).encode("utf-8")).hexdigest()
+        digest = fingerprint(identity)
         return f"__centered_string_log_prob_{digest}"
 
     @property

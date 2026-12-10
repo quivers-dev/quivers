@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
-from hashlib import sha256
 from itertools import product
 from math import prod
 
@@ -52,7 +51,7 @@ from quivers.qiec.module import (
 )
 from quivers.qiec.numbers import host_value
 from quivers.qiec.primitives import primitive
-from quivers.qiec.serialization import dumps
+from quivers.qiec.serialization import fingerprint
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -728,21 +727,17 @@ def _tables(
     additions = operation(add.name)
     multiplications = operation(multiply.name)
     noncommutative = _prove(values, zero, one, additions, multiplications)
-    fingerprint = sha256(
-        dumps(
-            (
-                "finite-elimination-v1",
-                module,
-                algebra.addition,
-                algebra.multiplication,
-                algebra.zero,
-                algebra.one,
-            )
-        ).encode("utf-8")
-    ).hexdigest()
-    proof = FiniteAlgebraProof(
-        algebra, carrier, fingerprint, count, checks, noncommutative
+    digest = fingerprint(
+        (
+            "finite-elimination-v1",
+            module,
+            algebra.addition,
+            algebra.multiplication,
+            algebra.zero,
+            algebra.one,
+        )
     )
+    proof = FiniteAlgebraProof(algebra, carrier, digest, count, checks, noncommutative)
     return _Tables(proof, values, zero, one, additions, multiplications)
 
 

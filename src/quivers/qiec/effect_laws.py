@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from hashlib import sha256
 from typing import Literal
 
 from quivers.qiec.effect_law_schema import EffectEquation, _CheckMethod
@@ -30,7 +29,7 @@ from quivers.qiec.rational_laws import (
     RationalLawUnsupported,
     check_rational_law,
 )
-from quivers.qiec.serialization import dumps
+from quivers.qiec.serialization import fingerprint
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -296,21 +295,19 @@ def _fingerprint(
     str
         The SHA-256 binding fingerprint.
     """
-    return sha256(
-        dumps(
-            (
-                f"{method}-effect-equation-v1",
-                module,
-                equation.effect,
-                equation.name,
-                equation.instance,
-                equation.operations,
-                equation.left,
-                equation.right,
-                handler,
-            )
-        ).encode("utf-8")
-    ).hexdigest()
+    return fingerprint(
+        (
+            f"{method}-effect-equation-v1",
+            module,
+            equation.effect,
+            equation.name,
+            equation.instance,
+            equation.operations,
+            equation.left,
+            equation.right,
+            handler,
+        )
+    )
 
 
 def check_finite_effect_law(

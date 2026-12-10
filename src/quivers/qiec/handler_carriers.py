@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from hashlib import sha256
 from typing import Literal
 
 from quivers.qiec.effects import (
@@ -15,7 +14,7 @@ from quivers.qiec.effects import (
 )
 from quivers.qiec.identifiers import ComputationId, HandlerId, OperationId
 from quivers.qiec.module import NamedComputation, QiecModule, validate_module
-from quivers.qiec.serialization import dumps
+from quivers.qiec.serialization import fingerprint
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -335,9 +334,7 @@ def classify_handler_carrier(
     target = registry.handlers.get(handler)
     if target is None:
         raise ValueError(f"unknown handler for carrier classification `{handler}`")
-    fingerprint = sha256(
-        dumps(("handler-carrier-v1", module, handler)).encode("utf-8")
-    ).hexdigest()
+    digest = fingerprint(("handler-carrier-v1", module, handler))
     analysis = _CarrierAnalysis(module)
     obstacle = _handler_obstacle(target)
     try:
@@ -359,7 +356,7 @@ def classify_handler_carrier(
     elif any(clause.kind == "tail-or-abort" for clause in clauses):
         kind = "tail-or-abort"
     return HandlerCarrierShape(
-        handler, fingerprint, kind, _return_action(target), clauses, obstacle
+        handler, digest, kind, _return_action(target), clauses, obstacle
     )
 
 

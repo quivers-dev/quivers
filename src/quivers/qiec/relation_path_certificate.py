@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from fractions import Fraction
 from functools import cached_property
-from hashlib import sha256
 
 import didactic.api as dx
 import torch
@@ -183,16 +182,14 @@ class FixedMarkovPathCertificateRequest(QiecModel):
         str
             The foreign handler name for the exact topology, words, and tolerances.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
         identity = (
             self.observation.relation,
             self.observation.words,
             tuple(_encode(ratio) for ratio in self._tolerances),
         )
-        return (
-            f"__markov_path_certificate_{sha256(dumps(identity).encode()).hexdigest()}"
-        )
+        return f"__markov_path_certificate_{fingerprint(identity)}"
 
     @property
     def result_type(self) -> TypeExpr:

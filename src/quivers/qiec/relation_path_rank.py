@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from hashlib import sha256
 
 import didactic.api as dx
 import torch
@@ -114,10 +113,10 @@ class FixedRelationPathRankRequest(QiecModel):
         str
             The foreign handler identity of the topology, words and shape.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
         source = self.relation, self.words, self.k, self.trace_capacity
-        owner = sha256(dumps(source).encode("utf-8")).hexdigest()
+        owner = fingerprint(source)
         return f"__relation_path_rank_{owner}"
 
     @property
