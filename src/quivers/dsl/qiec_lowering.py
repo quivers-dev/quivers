@@ -237,6 +237,7 @@ from quivers.qiec import (
     IndexConstructor,
     IndexSum,
     add_indices,
+    AxisExtent,
     IndexLiteral,
     IndexTerm,
     IndexSort,
@@ -5979,7 +5980,14 @@ class _Elaborator(
             )
         entry_type = types[0] if types else entry_hint
         inner = tensor_shape(entry_type)
-        if inner is None:
+        if expected_split is not None and isinstance(
+            expected_split[1][0], AxisExtent
+        ):
+            # a literal over a finite type lists its entries in the type's
+            # element order, and has the expected type
+            assert expected is not None
+            result_type = expected
+        elif inner is None:
             result_type = tensor_type(
                 entry_type, (IndexLiteral(value=len(items), sort=NAT),)
             )

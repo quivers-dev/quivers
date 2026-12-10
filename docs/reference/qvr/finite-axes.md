@@ -46,7 +46,11 @@ pair of named tensor axes does not determine those roles.
 
 A tensor over a finite type is a different type from one over `Fin n` of the same size, and from
 one over another type of that size, so `Real[World]` is never passed where `Real[Fin 4]` is
-expected. `Fin n` is written only as an axis; the positions it ranges over are `Int` values.
+expected. A list literal checked against a tensor over finite types, such as
+`let t : Real[Place] = [1.0, 2.0]`, lists one entry per element of the leading axis's type in that
+type's element order and has the type it is checked against; one of another length is refused,
+naming the type. An unannotated list literal is positional (`Real[Fin 2]`).
+`Fin n` is written only as an axis; the positions it ranges over are `Int` values.
 
 A family's constructor may carry a tensor over a record or over a family of nullary constructors,
 and the axis's type may be declared before or after the family that uses it. A prior over worlds
