@@ -154,7 +154,7 @@ def test_a_record_with_other_fields_is_accepted():
 @pytest.mark.parametrize(
     ("limits", "named"),
     [
-        ("{states = 10, work = 10, closure = 1, tolerance = 1}", "tolerance"),
+        ('{states = 10, work = 10, closure = 1, tolerance = "tight"}', "tolerance"),
         ('{states = 10, work = 10, closure = 1, iterations = "many"}', "iterations"),
         ("{states = 10, work = 10, tolerance = 1e-6}", "closure"),
     ],
@@ -168,6 +168,22 @@ export define bad(x : String) : Real !{{}} =
 """
     )
     assert named in message
+
+
+def test_an_integer_literal_for_a_real_field_is_read_as_real():
+    # the record literal is checked against the fields the query requires,
+    # so ``1`` is the tolerance ``1.0``, as an integer literal argument is
+    # wherever a Real is expected
+    _ = (
+        loads(
+            _RELATION
+            + """
+export define good(x : String) : Real !{} =
+    let weights <- w()
+    grow.weight(grow.tape0(x), grow.any1, weights, {states = 10, work = 10, closure = 1, tolerance = 1})
+"""
+        )
+    ).qiec
 
 
 def test_a_declared_limits_value_omitting_a_bound_is_refused():
