@@ -539,6 +539,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Module files and package directories to test.",
     )
     test.add_argument(
+        "--root",
+        action="append",
+        metavar="DIR",
+        help="A directory module paths are relative to; repeatable.",
+    )
+    test.add_argument(
         "--json",
         action="store_true",
         help="Print the machine-readable report on stdout.",

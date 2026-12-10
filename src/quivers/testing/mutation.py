@@ -483,6 +483,8 @@ def mutate_module(
     path: Path,
     operators: tuple[Operator, ...] = OPERATORS,
     modules: tuple[str, ...] = (),
+    *,
+    roots: tuple[Path, ...] | None = None,
 ) -> MutationReport:
     """Run a module's tests against every mutant of its code.
 
@@ -495,6 +497,8 @@ def mutate_module(
     modules : tuple[str, ...]
         The module paths whose code is mutated, among those the module
         imports; the module's own code when empty.
+    roots : tuple[Path, ...] or None
+        Explicit module search roots, when given.
 
     Returns
     -------
@@ -502,7 +506,7 @@ def mutate_module(
         Every mutant's status, and the survivors.
     """
     try:
-        flat = load_program(path)
+        flat = load_program(path, roots=roots)
     except (OSError, ParseError, ModuleError, ValueError) as error:
         return MutationReport(
             path=str(path),

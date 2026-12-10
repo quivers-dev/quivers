@@ -15,9 +15,10 @@ from pathlib import Path
 import didactic.api as dx
 
 import quivers
+from quivers.dsl.literate.tangle import module_stem
 from quivers.dsl.modules.identity import parse_module_path
 from quivers.dsl.modules.loader import (
-    MODULE_SUFFIX,
+    MODULE_SUFFIXES,
     STANDARD_LIBRARY_NAME,
     STANDARD_LIBRARY_ROOT,
 )
@@ -110,7 +111,7 @@ class Package(dx.Model):
         return Path(self.directory) / self.manifest.source
 
     def module_paths(self) -> tuple[str, ...]:
-        """Every module of the package: each ``.qvr`` file in its namespace.
+        """Every QVR and literate QVR module in the package namespace.
 
         Returns
         -------
@@ -120,14 +121,16 @@ class Package(dx.Model):
         root = self.module_root()
         namespace = root / self.name
         found: set[str] = set()
-        candidates = [root / f"{self.name}{MODULE_SUFFIX}"]
+        candidates = [root / (self.name + suffix) for suffix in MODULE_SUFFIXES]
         if namespace.is_dir():
-            candidates.extend(namespace.rglob("*" + MODULE_SUFFIX))
+            for suffix in MODULE_SUFFIXES:
+                candidates.extend(namespace.rglob("*" + suffix))
+
         for file in candidates:
             if not file.is_file():
                 continue
-            relative = file.relative_to(root).with_suffix("")
-            dotted = ".".join(relative.parts)
+            relative = file.relative_to(root)
+            dotted = ".".join((*relative.parts[:-1], module_stem(relative)))
             try:
                 parse_module_path(dotted)
             except ValueError:

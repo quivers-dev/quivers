@@ -224,13 +224,18 @@ prose carries run beside the module's own.
 
 ```bash
 qvr test model.qvr
+qvr test studies/example.qvr.md --root .
 qvr test models/
 qvr test --match posterior model.qvr
 qvr test --json models/ > report.json
 qvr test --no-cache model.qvr
 ```
 
-A file argument is one module and a directory argument is a package, every `.qvr` module under it.
+A file argument names one module. A directory argument selects the QVR and literate QVR modules
+below it. A module within a package is tested in its package's build, including its dependency
+pins. For a module outside a package, imports are relative to the module file's directory.
+Repeat `--root` to declare the directories to search explicitly, including with `--mutate`.
+
 The plain output prints one line per test, then the counterexample and the failing expectation of
 each failure, and a summary. `--json` prints the report of
 [`TestReport.to_data`][quivers.testing.runner.TestReport.to_data]: `ok`, the counts by status

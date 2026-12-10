@@ -32,6 +32,8 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers.dsl.compiler import Compiler
+from quivers.dsl.literate.tangle import module_stem
+from quivers.dsl.modules.loader import MODULE_SUFFIXES
 from quivers.dsl.modules import (
     ChainLoader,
     FileSystemLoader,
@@ -1256,9 +1258,9 @@ def _compare_data_pins(
 def package_module_of(file: str | Path) -> tuple[Workspace, str] | None:
     """The package a module file belongs to, and the file's module path.
 
-    A ``.qvr`` file is a module of a package when the nearest ``qvr.toml``
-    at or above it declares a package whose namespace holds the file below
-    the package's module root: ``coins/model.qvr`` below a package named
+    A ``.qvr`` or ``.qvr.md`` file belongs to the nearest ``qvr.toml``
+    when its path below the package's source directory begins with the
+    package's name: ``coins/model.qvr`` below a package named
     ``coins`` whose ``source`` is ``.`` is the module ``coins.model``.
 
     Parameters
@@ -1279,7 +1281,7 @@ def package_module_of(file: str | Path) -> tuple[Workspace, str] | None:
         If the nearest manifest is malformed.
     """
     path = Path(file).resolve()
-    if not path.name.endswith(".qvr"):
+    if not path.name.endswith(MODULE_SUFFIXES):
         return None
     directory = find_package_root(path)
     if directory is None:
@@ -1289,7 +1291,8 @@ def package_module_of(file: str | Path) -> tuple[Workspace, str] | None:
     module_root = package.module_root().resolve()
     if not path.is_relative_to(module_root):
         return None
-    parts = path.relative_to(module_root).with_suffix("").parts
+    relative = path.relative_to(module_root)
+    parts = (*relative.parts[:-1], module_stem(relative))
     if not parts or parts[0] != package.name:
         return None
     return workspace, ".".join(parts)

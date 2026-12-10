@@ -1268,14 +1268,14 @@ def discover(paths: Sequence[Path]) -> tuple[Path, ...]:
     return tuple(unique)
 
 
-def load_program(path: Path) -> FlatProgram:
+def load_program(path: Path, *, roots: tuple[Path, ...] | None = None) -> FlatProgram:
     """Read a module file as it runs: its module graph as one flat program.
 
-    The file is the root of its module graph. A module of a package is read
-    in its package's build
-    (`quivers.packages.workspace.load_package_file`), as `qvr check` reads
-    it; any other file's imports are found below its own directory and in
-    the standard library. The
+    The file is the root of its module graph. With explicit roots, imports
+    are found below those roots and in the standard library. Otherwise, a
+    module of a package is read in the package's build and other files'
+    imports are found below their own directory and in the standard library.
+    The
     graph is interpreted into one flat program, as `quivers.dsl.load`
     interprets it, so a test names the module's own declarations by their
     names and an imported one through the import that reaches it. The tests
@@ -1286,6 +1286,9 @@ def load_program(path: Path) -> FlatProgram:
     ----------
     path : Path
         The module file.
+    roots : tuple[Path, ...] or None
+        The directories module paths are relative to. None uses the
+        package's build when applicable.
 
     Returns
     -------
@@ -1308,24 +1311,30 @@ def load_program(path: Path) -> FlatProgram:
         If an import of a package module crosses a package boundary the
         rules forbid, or its lockfile does not match the packages.
     ValueError
-        If the file is not a module the loaders read.
+        If the file is not a module the loaders read or lies outside the
+        explicit module roots.
     """
     suffix = _suffix_of(path)
     loader = _LOADERS.get(suffix, _plain_loader)
     source, extra = loader(path)
-    packaged = load_package_file(path)
+    packaged = load_package_file(path) if roots is None else None
     if packaged is not None:
         graph = packaged
     else:
+        files = FileSystemLoader(roots or (path.parent,))
+        module_path = (
+            (path.name.removesuffix(suffix),)
+            if roots is None
+            else files.root_path_of(path)
+        )
         root = ModuleSource(
-            identity=SourceModule(path=(path.name.removesuffix(suffix),)),
+            identity=SourceModule(path=module_path),
             label=str(path),
             text=source.decode("utf-8"),
+            file=str(path.resolve()) if roots is not None else None,
         )
-        imports = ChainLoader(
-            (StandardLibraryLoader(), FileSystemLoader((path.parent.resolve(),)))
-        )
-        graph = load_graph(root, imports)
+        graph = load_graph(root, ChainLoader((StandardLibraryLoader(), files)))
+
     flat = interpret(graph)
     resolve = module_name_resolver(graph, graph.root, 0)
     tests = (
@@ -1431,6 +1440,8 @@ def run_module(
     path: Path,
     cache: ResultCache | None = None,
     select: Callable[[TestDecl], bool] | None = None,
+    *,
+    roots: tuple[Path, ...] | None = None,
 ) -> ModuleReport:
     """Run every test of one module file.
 
@@ -1442,6 +1453,8 @@ def run_module(
         Where passes are remembered; ``None`` to always run.
     select : Callable[[TestDecl], bool] | None
         Which tests to run; all when ``None``.
+    roots : tuple[Path, ...] or None
+        Explicit module search roots, when given.
 
     Returns
     -------
@@ -1449,7 +1462,7 @@ def run_module(
         The module's report.
     """
     try:
-        flat = load_program(path)
+        flat = load_program(path, roots=roots)
     except (OSError, ParseError, ModuleError, ValueError) as error:
         return ModuleReport(path=str(path), error=str(error))
     try:
@@ -1520,6 +1533,8 @@ def run_paths(
     paths: Sequence[Path],
     cache: ResultCache | None = None,
     select: Callable[[TestDecl], bool] | None = None,
+    *,
+    roots: tuple[Path, ...] | None = None,
 ) -> TestReport:
     """Run the tests of every module named by paths.
 
@@ -1531,6 +1546,8 @@ def run_paths(
         Where passes are remembered; ``None`` to always run.
     select : Callable[[TestDecl], bool] | None
         Which tests to run; all when ``None``.
+    roots : tuple[Path, ...] or None
+        Explicit module search roots, when given.
 
     Returns
     -------
@@ -1538,7 +1555,9 @@ def run_paths(
         The report.
     """
     return TestReport(
-        modules=tuple(run_module(path, cache, select) for path in discover(paths)),
+        modules=tuple(
+            run_module(path, cache, select, roots=roots) for path in discover(paths)
+        ),
         packages=tuple(str(path) for path in paths if path.is_dir()),
     )
 
