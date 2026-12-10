@@ -72,6 +72,47 @@ def test_alphabet_hole_specializes_to_each_filling() -> None:
         assert float(result.value) == sum(values)
 
 
+def test_study_check_keeps_program_data_sizes_open() -> None:
+    source = """\
+import sigs
+import StudyData
+object Row : FinSet _
+object Out : Real 1
+export program total(xs : Real[Fin Row, StudyData.Sigma]) : Row -> Out
+    let answer = sum(sum(xs))
+    return answer
+"""
+    modules = {"sigs": _SIGNATURE + "\nhole StudyData : Study\n", **_FILLERS}
+    abstract = interpret_source(source, loader=MappingLoader(modules))
+    checked = check_module_language(abstract)
+    assert checked is not None
+    entry = next(entry for entry in checked.entries if entry.name == "total")
+    assert [binder.name for binder in entry.telescope] == ["Row"]
+
+
+def test_linked_caller_can_use_a_symbol_from_the_concrete_filler() -> None:
+    generic = """\
+import sigs
+import StudyData
+export define copy(x : StudyData.Sigma) : StudyData.Sigma !{} =
+    return x
+"""
+    source = """\
+import generic
+import small
+link StudyData = small
+export define selected() : small.Sigma !{} =
+    generic.copy(small.Sigma.a)
+"""
+    modules = {
+        "sigs": _SIGNATURE + "\nhole StudyData : Study\n",
+        "generic": generic,
+        **_FILLERS,
+    }
+    abstract = interpret_source(source, loader=MappingLoader(modules))
+    assert check_module_language(abstract) is not None
+
+
 def test_generic_alphabet_cannot_assume_the_fillers_cardinality() -> None:
     source = (
         _SIGNATURE

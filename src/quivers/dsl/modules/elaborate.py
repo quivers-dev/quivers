@@ -4938,16 +4938,32 @@ class ModuleSystem:
         """
         emitted: set[ModuleIdentity] = set()
         files: list[tuple[ModuleIdentity, list[Statement]]] = []
-        linked = self.link_substitution() if mode == "runtime" else {}
         closure = self.graph.hole_closure()
         fillings = self.graph.fillings()
+        # An outside caller may combine a linked module with its concrete
+        # filler. A module importing a hole still checks at the signature.
+        root_file = self.graph.loaded[self.root].source.label
+        linked_root = (
+            any(link.location.file == root_file for link in self.graph.links.values())
+            and not unfilled(closure, fillings, self.root)
+            and not any(
+                isinstance(identity, HoleModule)
+                for identity in self.graph.imports_of(self.root)
+            )
+        )
+        linked = self.link_substitution() if mode == "runtime" or linked_root else {}
         for identity in self.graph.order:
             if mode == "runtime" and unfilled(closure, fillings, identity):
                 # Generic code whose holes are unfilled has no run-time
                 # instance; the checking program checks it.
                 continue
             out: list[Statement] = []
-            self.emit(self.context(linked.get(identity, identity)), mode, out, emitted)
+            if mode == "checking" and identity != self.root:
+                self.emit(self.context(identity), mode, out, emitted)
+            if mode == "runtime" or identity == self.root or identity in linked:
+                self.emit(
+                    self.context(linked.get(identity, identity)), mode, out, emitted
+                )
             files.append((identity, out))
         if mode == "runtime":
             return files, []

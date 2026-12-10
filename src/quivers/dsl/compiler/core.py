@@ -1061,7 +1061,6 @@ class Compiler(
         CompileError
             On semantic errors, as `compile` raises them.
         """
-        self._specialize_data_objects()
         alphabets = {
             name
             for statement in self._module.statements
@@ -1069,6 +1068,11 @@ class Compiler(
             and isinstance(statement.init, TypeAbstractAlphabet)
             for name in statement.names
         }
+        # The signature checking program has no runtime data when checked
+        # generically. Its open sizes stay in the checked entry telescopes.
+        if not alphabets or getattr(self, "_data_bindings", {}):
+            self._specialize_data_objects()
+
         deferred = (
             self._inferred_dependency_projection(alphabets)
             if alphabets
