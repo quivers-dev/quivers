@@ -7537,10 +7537,10 @@ class _ProgramsMixin:
 
         An argument whose checked extents exceed the rank of the
         parameter it fills carries leading batch axes, as the torch
-        runtime broadcasts them: ``Dirichlet(concentration=c)`` with
-        ``c`` a ``(B, K)`` matrix draws one ``K``-simplex point per row
-        of ``c``. A scalar family widens its codomain instead
-        (`_broadcast_codomain`).
+        runtime broadcasts them: ``Normal(loc=mu)`` with ``mu`` a vector
+        draws one normal per entry of ``mu``, and
+        ``Dirichlet(concentration=c)`` with ``c`` a ``(B, K)`` matrix one
+        ``K``-simplex point per row of ``c``.
 
         Parameters
         ----------
@@ -7560,12 +7560,7 @@ class _ProgramsMixin:
         """
         record = self._distribution_families.get(draw.morphism)
         names = get_inline_param_names(draw.morphism, self._family_catalog)
-        if (
-            record is None
-            or record.event_rank == 0
-            or names is None
-            or draw.args is None
-        ):
+        if record is None or names is None or draw.args is None:
             return ()
         extents = self._value_extents_stack[-1] if self._value_extents_stack else {}
         batch: tuple[int, ...] = ()
