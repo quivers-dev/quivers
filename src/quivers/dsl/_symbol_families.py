@@ -1,0 +1,163 @@
+"""Enumerated objects as finite types.
+
+``object Sigma : {a, i, "tʃ"}`` declares an alphabet. Where a module uses
+``Sigma`` as a type, or names one of its symbols as ``Sigma.a``, the
+object is also the closed family ``Sigma`` with one constructor without
+fields per symbol, in declared order, so ``Real[Sigma]`` is a tensor with
+one entry per symbol and ``t[Sigma.a]`` selects one. The family is
+declared only where it is used, so a module that never uses an alphabet
+as a type checks to the same module as before. An object declared as
+another (``object V : Sigma``) is the same type as the enumerated object
+it names.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from quivers.dsl.ast_nodes.declarations import ObjectDecl, TypeEnumSet, TypeFromExpr
+from quivers.dsl.ast_nodes.objects import TypeName
+from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
+from quivers.qiec.identifiers import ConstructorId, FamilyId
+from quivers.qiec.names import quoted_member_name
+
+if TYPE_CHECKING:
+    from quivers.dsl.qiec_lowering import _Elaborator
+
+
+def enumerated_object(elaborator: _Elaborator, name: str) -> str | None:
+    """Find the enumerated object a name denotes, through declared aliases.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    name : str
+        A name in a type position.
+
+    Returns
+    -------
+    str or None
+        The name of the enumerated object, or None when the name is not
+        an object of the module or names one that is not enumerated.
+    """
+    objects = {
+        declared: statement
+        for statement in elaborator.source.syntax.statements
+        if isinstance(statement, ObjectDecl)
+        for declared in statement.names
+    }
+    visited: set[str] = set()
+    while name in objects and name not in visited:
+        visited.add(name)
+        init = objects[name].init
+        if isinstance(init, TypeEnumSet):
+            return name
+        if not (isinstance(init, TypeFromExpr) and isinstance(init.expr, TypeName)):
+            return None
+        name = init.expr.name
+    return None
+
+
+def _symbols(elaborator: _Elaborator, name: str) -> tuple[str, ...]:
+    """The symbols of an enumerated object, in declared order.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    name : str
+        The enumerated object.
+
+    Returns
+    -------
+    tuple of str
+        Its symbols.
+    """
+    for statement in elaborator.source.syntax.statements:
+        if (
+            isinstance(statement, ObjectDecl)
+            and name in statement.names
+            and isinstance(statement.init, TypeEnumSet)
+        ):
+            return statement.init.elements
+    raise KeyError(name)
+
+
+def symbol_family(elaborator: _Elaborator, name: str) -> FamilyDecl | None:
+    """Declare, once, the family of the enumerated object a name denotes.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    name : str
+        A name in a type position, or the family part of ``Sigma.a``.
+
+    Returns
+    -------
+    FamilyDecl or None
+        The family, or None when the name is not an enumerated object or a
+        declared alias of one.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If the object repeats a symbol, or a constructor name it generates
+        is already declared.
+    """
+    root = enumerated_object(elaborator, name)
+    if root is None:
+        return None
+    declared = elaborator.families.get(root)
+    if declared is not None:
+        return declared
+    symbols = _symbols(elaborator, root)
+    statement = next(
+        item
+        for item in elaborator.source.syntax.statements
+        if isinstance(item, ObjectDecl) and root in item.names
+    )
+    if len(set(symbols)) != len(symbols):
+        repeated = next(item for item in symbols if symbols.count(item) > 1)
+        elaborator._fail(
+            statement,
+            f"object {root!r} repeats the symbol {repeated!r}, so it is not a type",
+            code="qiec-kind",
+        )
+    family_id = FamilyId.derive(elaborator.source.module_name, "family", root)
+    constructors = tuple(
+        ConstructorDecl(
+            id=ConstructorId.derive(family_id, "constructor", symbol),
+            family=family_id,
+            name=quoted_member_name(root, symbol),
+            telescope=(),
+            fields=(),
+            result_indices=(),
+        )
+        for symbol in symbols
+    )
+    for constructor in constructors:
+        if constructor.name in elaborator.constructors:
+            elaborator._fail(
+                statement,
+                f"the symbol constructor {constructor.name!r} of object {root!r} "
+                "conflicts with a declaration",
+                code="qiec-kind",
+            )
+    family = FamilyDecl(
+        id=family_id,
+        name=root,
+        parameters=(),
+        indices=(),
+        constructors=tuple(item.id for item in constructors),
+    )
+    elaborator.families[root] = family
+    elaborator.registry.register_family(family)
+    for constructor in constructors:
+        elaborator.constructors[constructor.name] = constructor
+        elaborator.registry.register_constructor(constructor)
+    return family
+
+
+__all__ = ["enumerated_object", "symbol_family"]

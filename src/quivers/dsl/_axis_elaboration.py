@@ -42,6 +42,7 @@ from quivers.dsl.ast_nodes.axes import (
     QiecFinType,
     QiecTensorType,
 )
+from quivers.dsl._symbol_families import enumerated_object
 from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl.let_expr_traversal import substitute_let_expr
 from quivers.qiec._models import QiecModel
@@ -398,6 +399,8 @@ class _AxisElaboration:
             checked when the axis is formed.
         """
         if name in self.index_sorts or name in {"Bool", "Unit"}:
+            return True
+        if enumerated_object(self, name) is not None:
             return True
         if name in self.families:
             family = self.families[name]

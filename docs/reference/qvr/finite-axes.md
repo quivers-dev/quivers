@@ -21,11 +21,16 @@ A tensor type is its element type applied to its axes:
 
 An axis is `Fin n`, an [index sort](types-and-indexed-families.md) whose constructors take no
 arguments, a closed [family](types-and-indexed-families.md) whose constructors bind no statics of
-their own and carry finite fields, `Bool`, `Unit`, a product `A * B`, or a closed
-[record or variant](records-variants-and-functions.qvr.md) of finite types. An axis over any other
+their own and carry finite fields, an enumerated object, `Bool`, `Unit`, a product `A * B`, or a
+closed [record or variant](records-variants-and-functions.qvr.md) of finite types. An axis over any other
 type is refused with `qiec-axis`, naming the property that fails: `Real` and `Int` have infinitely
 many values, a recursive index sort or family has infinitely many elements, an indexed family's
 constructors depend on its indices, an open row has unknown fields.
+
+An enumerated object `object Sigma : {a, i, b}` used as a type is the closed family of its
+symbols, in declared order: `Real[Sigma]` has one entry per symbol, `Sigma.i` is a symbol, and a
+`case` on a `Sigma` value has one branch per symbol. An object declared as another
+(`object V : Sigma`) is the same type, and an object that repeats a symbol is refused as a type.
 
 The order of axes in a type is not significant. `Real[Subject, Item]` and `Real[Item, Subject]` are
 one type, laid out in the canonical order: axes named by types first, sorted by the type's

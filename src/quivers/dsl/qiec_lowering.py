@@ -43,6 +43,7 @@ from quivers.dsl._effect_law_declarations import (
     _check_local_effect_theories,
     _authored_implicit_derivatives,
 )
+from quivers.dsl._symbol_families import symbol_family
 from quivers.dsl._site_estimator_declarations import _authored_site_estimators
 from quivers.dsl.compiler._deduction_presentation import deduction_guard_names
 from quivers.qiec._deduction_guards import _check_guard_body
@@ -4108,7 +4109,9 @@ class _Elaborator(
             }.get(authored.name)
             if primitive is not None:
                 return primitive
-            family = self.families.get(authored.name)
+            family = self.families.get(authored.name) or symbol_family(
+                self, authored.name
+            )
             if family is not None and not (*family.parameters, *family.indices):
                 return TypeApplication(constructor=family.type_constructor)
             if authored.name in BUILTIN_TYPE_CONSTRUCTORS:
