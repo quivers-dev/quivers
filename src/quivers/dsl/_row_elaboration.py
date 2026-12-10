@@ -103,6 +103,7 @@ from quivers.qiec.terms import (
     VariantRest,
     VariantSplit,
 )
+from quivers.qiec.axes import product_components
 from quivers.qiec.types import (
     UNIT,
     AxisExtent,
@@ -262,27 +263,6 @@ def function_domain(parameters: tuple[TypeExpr, ...]) -> TypeExpr:
     if len(parameters) == 1:
         return parameters[0]
     return product_type(*parameters)
-
-
-def _product_components(type_: TypeExpr) -> tuple[TypeExpr, ...] | None:
-    """The components of a built-in product type.
-
-    Parameters
-    ----------
-    type_ : TypeExpr
-        A type.
-
-    Returns
-    -------
-    tuple[TypeExpr, ...] or None
-        Its components, or None when it is not a product of two or more.
-    """
-    if not isinstance(type_, TypeApplication) or len(type_.arguments) < 2:
-        return None
-    components = tuple(cast(TypeExpr, argument) for argument in type_.arguments)
-    if type_.constructor != product_type(*components).constructor:
-        return None
-    return components
 
 
 def match_static(
@@ -1451,7 +1431,7 @@ class _RowElaboration:
         types = (
             (function_type.parameter,)
             if len(names) == 1
-            else _product_components(function_type.parameter) or ()
+            else product_components(function_type.parameter) or ()
         )
         if len(names) == 1:
             argument = Local(name=names[0], type=function_type.parameter)
@@ -2054,7 +2034,7 @@ class _RowElaboration:
                     code="qiec-function",
                 )
         else:
-            components = _product_components(parameter)
+            components = product_components(parameter)
             if components is None or len(components) != len(written):
                 self._fail(
                     authored,
@@ -2264,7 +2244,7 @@ class _RowElaboration:
             and isinstance(scheme.type, FunctionType)
         ):
             parameter = scheme.type.parameter
-            components = _product_components(parameter)
+            components = product_components(parameter)
             if len(authored.arguments) == 1:
                 expectations = (parameter,)
             elif components is not None and len(components) == len(authored.arguments):

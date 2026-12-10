@@ -100,6 +100,8 @@ from quivers.incremental.fits import entry_source_digest, program_source_digest
 from quivers.modeling.model import Model, program_lowerings
 from quivers.modeling.source import ProgramSource
 from quivers.packages.workspace import load_package_file
+from quivers.learning.plan import PROVIDER
+from quivers.learning.qvr import validate_learning_entry
 from quivers.qiec.content_hash import (
     CoreJson,
     ModuleContent,
@@ -114,6 +116,7 @@ from quivers.qiec.names import member_name
 from quivers.qiec.numbers import number_kind
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.kinds import IndexBinder
+from quivers.qiec.axes import product_components
 from quivers.qiec.types import RecordType, TypeApplication, TypeExpr, render_static
 from quivers.dsl._relation_tables import table_path
 from quivers.dsl._relation_expansion import RelationExpansionError
@@ -1258,15 +1261,20 @@ def _reports(
     """
     computations = {item.id: item for item in module.computations}
     result = computations[entry.computation].type.result
-    returned = (
-        (result,)
-        if len(entry.return_names) == 1
-        else tuple(
-            cast(TypeExpr, item) for item in cast(TypeApplication, result).arguments
-        )
-        if entry.return_names
-        else ()
-    )
+    returned: tuple[TypeExpr, ...] = ()
+    if len(entry.return_names) == 1:
+        returned = (result,)
+    elif entry.return_names:
+        components = product_components(result)
+        if components is None or len(components) != len(entry.return_names):
+            raise ExperimentError(
+                "experiment-report",
+                f"{entry.name} returns {len(entry.return_names)} labelled values "
+                "but its result type is not a product of that many",
+                file=file,
+                line=line,
+            )
+        returned = components
     companion = next(
         (item for item in module.computations if item.name == f"{entry.name}.reports"),
         None,
@@ -1933,8 +1941,6 @@ def _plan(
     options = _options(method, experiment, file)
     point: EntryPoint = entry_point(module, entry_name)
     if method.kind == "learn":
-        from quivers.learning.qvr import validate_learning_entry
-
         try:
             validate_learning_entry(module, entry_name)
         except ValueError as error:
@@ -2107,8 +2113,6 @@ def _plan(
             .hash
         )
     if method.kind == "learn":
-        from quivers.learning.plan import PROVIDER
-
         # A plan can choose declared query providers by name. Include the
         # checked source closure even when the builder contains only strings.
         entry_hash = tagged_digest(
