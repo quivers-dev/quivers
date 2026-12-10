@@ -42,6 +42,7 @@ from quivers import __version__
 from quivers._document_evidence import RunRef, literate_code_digest
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.diagnostics.convergence import summary
+from quivers.dsl._data_inference import UnsizedObjectError
 from quivers.experiments._lockfile import update_command
 from quivers.experiments._preparation import PreparationRun, prepare_values
 from quivers.experiments._data_sources import CHECKED_READERS
@@ -649,6 +650,23 @@ def _report_draws(
     }
 
 
+def _objects(names: tuple[str, ...]) -> str:
+    """Name open objects in a refusal.
+
+    Parameters
+    ----------
+    names : tuple[str, ...]
+        The objects.
+
+    Returns
+    -------
+    str
+        ``object 'A'`` or ``objects 'A', 'B'``.
+    """
+    listed = ", ".join(repr(name) for name in names)
+    return f"object {listed}" if len(names) == 1 else f"objects {listed}"
+
+
 def _fit_outputs(
     plan: ExperimentPlan,
     given: Mapping[str, HostValue],
@@ -674,15 +692,26 @@ def _fit_outputs(
             for name, value in given.items()
         },
     )
-    fit = cache.fit(
-        plan.model,
-        data,
-        method=fit_method,
-        seed=plan.seed,
-        lineage=lineage,
-        refresh=refresh,
-        retain=True,
-    )
+    try:
+        fit = cache.fit(
+            plan.model,
+            data,
+            method=fit_method,
+            seed=plan.seed,
+            lineage=lineage,
+            refresh=refresh,
+            retain=True,
+        )
+    except UnsizedObjectError as error:
+        raise ExperimentError(
+            "experiment-data-read",
+            f"no datum of {plan.program} determines the size of the open "
+            f"{_objects(error.objects)} it reaches; supply data whose shape or "
+            "index range determines it, or replace `FinSet _` with an explicit "
+            "size",
+            file=plan.file,
+            line=plan.program_line,
+        ) from error
     if not isinstance(fit, ModelFit):
         raise ExperimentError(
             "experiment-method", f"{plan.method} did not return a posterior fit"

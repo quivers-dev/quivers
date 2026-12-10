@@ -401,14 +401,44 @@ def specialize_data_extents(
     )
 
 
+class UnsizedObjectError(CompileError):
+    """An open object that the bound entry reaches and no datum sizes.
+
+    Parameters
+    ----------
+    entry : str
+        The entry the data are bound to.
+    objects : tuple[str, ...]
+        The unsized objects, in name order.
+    """
+
+    def __init__(self, entry: str, objects: tuple[str, ...]) -> None:
+        self.entry = entry
+        self.objects = objects
+        listed = ", ".join(repr(name) for name in objects)
+        noun = "object" if len(objects) == 1 else "objects"
+        super().__init__(
+            f"no datum of {entry!r} determines the size of its open {noun} "
+            f"{listed}; supply data whose checked shape or index range "
+            "determines it, or replace `FinSet _` with an explicit size"
+        )
+
+
 def data_object_extents(
     module: Module,
     data: Mapping[str, object],
     *,
+    entry_name: str | None = None,
     checked_source: tuple[Module, QiecModule] | None = None,
     families: FamilyCatalog | None = None,
 ) -> dict[str, int]:
     """Solve the size of each open object from the checked inputs.
+
+    With an entry, the objects solved are exactly the open objects the
+    checked entry's telescope binds, which are the ones its parameters and
+    body reach, in its own module or an imported one, and a datum sizes
+    an object only through a parameter of that entry. An open object no
+    entry of the binding reaches keeps its open declaration.
 
     Parameters
     ----------
@@ -416,6 +446,9 @@ def data_object_extents(
         The module, declaring objects as ``FinSet _``.
     data : Mapping[str, object]
         The data by parameter name.
+    entry_name : str or None
+        The entry the data are bound to; None binds every entry's
+        parameters and solves every open object.
     checked_source : tuple[Module, QiecModule] or None
         The module checked with its objects open, reused when it is the
         same source.
@@ -425,23 +458,40 @@ def data_object_extents(
     Returns
     -------
     dict[str, int]
-        Each open object's size; empty when the module declares none.
+        Each solved object's size; empty when the module declares none.
 
     Raises
     ------
+    UnsizedObjectError
+        If the entry reaches an open object no datum sizes.
     CompileError
-        If the data give inconsistent sizes, an index outside a size, or no
-        size for an open object.
+        If the data give inconsistent sizes, an index outside a size, no
+        entry of the given name, or, without an entry, no size for an
+        open object.
     """
     inferred = _inferred_objects(module)
     if not inferred:
         return {}
     checked = _checked_source(module, checked_source, families)
+    entries = checked.entries
+    if entry_name is not None:
+        bound = next((item for item in entries if item.name == entry_name), None)
+        if bound is None:
+            raise CompileError(f"entry {entry_name!r} has no checked input contract")
+        entries = (bound,)
+        reached = {binder.name for binder in bound.telescope if binder.name in inferred}
+        inferred = {
+            name: declaration
+            for name, declaration in inferred.items()
+            if name in reached
+        }
+        if not inferred:
+            return {}
     evidence: dict[str, tuple[int, str]] = {}
     affine_equations: list[tuple[IndexTerm, int]] = []
     affine_sources: set[str] = set()
     lower_bounds: dict[str, tuple[int, str]] = {}
-    for entry in checked.entries:
+    for entry in entries:
         for dimension, size, source in _shape_equations(entry, data, inferred):
             affine_equations.append((dimension, size))
             affine_sources.add(source)
@@ -496,6 +546,8 @@ def data_object_extents(
             )
         evidence.setdefault(axis, (minimum, source))
     if missing := sorted(set(inferred) - set(evidence)):
+        if entry_name is not None:
+            raise UnsizedObjectError(entry_name, tuple(missing))
         name = missing[0]
         declaration = inferred[name]
         raise CompileError(

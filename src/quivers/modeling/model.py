@@ -917,7 +917,7 @@ class Model:
             )
             if self.families is self._checked_families:
                 compiler._reuse_checked_source(*self._checked_source)
-            compiler.bind_data({**values, **arguments})
+            compiler.bind_data({**values, **arguments}, entry=self.entry)
             module = compiler.compile()
             qiec = compiler.qiec_module
             if qiec is None:
