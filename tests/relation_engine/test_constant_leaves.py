@@ -499,6 +499,10 @@ _LIMITS = RuntimeRecord(
 )
 
 
+_MEMBERS = ("weight", "log_prob", "expected_counts", "entropy")
+"""The generated members whose answers are compared."""
+
+
 def _handlers(algebra: str):
     constants = (
         {"ONE": "1.0", "HALF": "0.5", "QUARTER": "0.25", "EIGHTH": "0.125"}
@@ -513,7 +517,12 @@ def _handlers(algebra: str):
     source = _SOURCE.replace("ALGEBRA", algebra)
     for key, value in constants.items():
         source = source.replace(key, value)
-    module = Compiler(parse(source), module_name=f"constant_{algebra}").qiec_module
+    # a module declares only the generated members it is asked for
+    module = Compiler(
+        parse(source),
+        module_name=f"constant_{algebra}",
+        members=tuple(f"heard.{member}" for member in _MEMBERS),
+    ).qiec_module
     assert module is not None
     found = {}
     for handler in module.handlers:
@@ -566,7 +575,7 @@ def _flat(value, fields) -> list[float]:
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("member", ["weight", "log_prob", "expected_counts", "entropy"])
+@pytest.mark.parametrize("member", _MEMBERS)
 @pytest.mark.parametrize("algebra", ["markov", "logprob"])
 def test_qvr_members_agree_with_the_constants_switch_off(algebra, member, backend):
     on, singles_on, batch_on, fields = _answers(algebra, member, True, backend)
