@@ -469,7 +469,11 @@ that tape into an epsilon cycle, such as an insertion loop of an edit
 transducer when its output is unobserved. `closure` bounds the size of
 each such cycle that the query closes, and a `closure` of zero refuses a
 cycle, naming the limit to raise. A sampled path through a cycle is
-bounded by `work`.
+bounded by `work`. A draw and a path entropy leave out every arc, start, and stop whose
+weight is the algebra's zero, a weight of `0.0` in a `markov` relation, since no path of
+positive weight takes it, so such arcs add nothing to the cycles `closure` bounds. A path sum
+and the expected counts keep them, since their derivatives in a weight at zero run through
+them.
 
 Each query elaborates to a checked computation that installs a foreign
 `Compute` handler, which every way of running checked code attaches:

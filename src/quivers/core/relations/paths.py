@@ -315,18 +315,114 @@ class _PathWalks:
         observation = _observe(
             topology, words, max_states=max_states, max_work=max_work, arc_ids=True
         )
-        graph = _productive_graph(
-            observation.arcs, observation.initial, observation.final
-        )
-        self._cyclic = len(graph.order) != len(graph.states)
+        self._topology = topology
         self._max_closure_size = max_closure_size
         self._max_closure_cells = max_closure_cells
-        self._topology = topology
         self._original = tuple(state for state, _ in observation.states)
+        self._observed = (
+            observation.arcs,
+            list(observation.initial),
+            list(observation.final),
+        )
+        self._live_views: dict[frozenset[int], _PathWalks] = {}
+        self._adopt(*self._observed)
+
+    def _adopt(
+        self,
+        arcs: list[list[tuple[int, int]]],
+        initial: list[tuple[int, int]],
+        final: list[tuple[int, int]],
+    ) -> None:
+        """Take a fixed-word lattice's productive part as this walk's graph.
+
+        Parameters
+        ----------
+        arcs : list[list[tuple[int, int]]]
+            Each lattice state's arcs, as ``(target, arc id)``.
+        initial : list[tuple[int, int]]
+            The initial states and their weight slots.
+        final : list[tuple[int, int]]
+            The final states and their weight slots.
+        """
+        graph = _productive_graph(arcs, initial, final)
+        self._cyclic = len(graph.order) != len(graph.states)
         self._order = sorted(graph.states) if self._cyclic else graph.order
         self._arcs = graph.arcs
         self._initial = graph.initial
-        self._final = dict(observation.final)
+        self._final = dict(final)
+
+    def _live(self, weights: torch.Tensor, algebra: Semiring) -> _PathWalks:
+        """The walks whose every arc, start, and stop has a nonzero weight.
+
+        A slot whose weight is the algebra's zero labels no path of
+        positive weight. Leaving its arcs, starts, and stops out of the
+        lattice changes neither a draw's distribution nor a path
+        statistic, whose log weight at zero has no derivative, while the
+        charts and closures built cover only what carries mass. The view
+        keeps the states a start still reaches, and is kept per set of
+        zero slots.
+
+        Parameters
+        ----------
+        weights : torch.Tensor
+            The weight of each slot.
+        algebra : Semiring
+            Their algebra, whose zero test decides which slots are dead.
+
+        Returns
+        -------
+        _PathWalks
+            This walk when no slot is zero, else its view without the
+            zero-weight arcs, starts, and stops.
+        """
+        dead = frozenset(
+            int(slot)
+            for slot in torch.nonzero(algebra.is_zero(weights.detach()))
+            .flatten()
+            .tolist()
+        )
+        if not dead:
+            return self
+        view = self._live_views.get(dead)
+        if view is None:
+            arcs, initial, final = self._observed
+            # a fresh instance, so no chart cached on this one carries over
+            view = _PathWalks.__new__(_PathWalks)
+            view._topology = self._topology
+            view._max_closure_size = self._max_closure_size
+            view._max_closure_cells = self._max_closure_cells
+            view._original = self._original
+            view._observed = self._observed
+            view._live_views = {}
+            rows = [
+                [
+                    (target, arc_id)
+                    for target, arc_id in row
+                    if self._topology.arcs[arc_id].weight not in dead
+                ]
+                for row in arcs
+            ]
+            starts = [(state, slot) for state, slot in initial if slot not in dead]
+            # the observation holds only states reached from a start, and
+            # so does the view: a state reached only through a zero arc goes
+            reached = {state for state, _ in starts}
+            agenda = list(reached)
+            while agenda:
+                for target, _ in rows[agenda.pop()]:
+                    if target not in reached:
+                        reached.add(target)
+                        agenda.append(target)
+            view._adopt(
+                [row if state in reached else [] for state, row in enumerate(rows)],
+                starts,
+                [
+                    (state, slot)
+                    for state, slot in final
+                    if slot not in dead and state in reached
+                ],
+            )
+            self._live_views[dead] = view
+        return view
 
     @cached_property
     def max_path_length(self) -> int | None:
@@ -575,7 +671,91 @@ class _PathWalks:
         *,
         overflow_to_tail: bool = False,
     ) -> RelationPath | None:
+        """Draw one path in proportion to its weight.
+
+        Parameters
+        ----------
+        weights : torch.Tensor
+            The weight of each slot.
+        algebra : Semiring
+            Their algebra, Markov or LogProb.
+        generator : torch.Generator or None
+            The generator of the draw's choices.
+        max_steps : int or None
+            The most arcs a drawn path may take.
+        overflow_to_tail : bool
+            Whether a path longer than ``max_steps`` ends the draw with
+            ``None`` instead of a refusal.
+
+        Returns
+        -------
+        RelationPath or None
+            The drawn path, or ``None`` for an overflow sent to the tail.
+
+        Raises
+        ------
+        TypeError
+            If the algebra is not a probability algebra or the weights are
+            not floating point.
+        ValueError
+            If ``max_steps`` is not a nonnegative integer, or the generator
+            is not on the CPU.
+        ProductiveEpsilonCycleError
+            If the walks are cyclic and ``max_steps`` is not given.
+        RelationLimitError
+            If a drawn path exceeds ``max_steps``, or a closure exceeds
+            its limits.
+        """
         algebra = _probability_algebra(weights, algebra)
+        return self._live(weights, algebra)._draw_live(
+            weights,
+            algebra,
+            generator,
+            max_steps,
+            overflow_to_tail=overflow_to_tail,
+        )
+
+    def _draw_live(
+        self,
+        weights: torch.Tensor,
+        algebra: Semiring,
+        generator: torch.Generator | None,
+        max_steps: int | None,
+        *,
+        overflow_to_tail: bool = False,
+    ) -> RelationPath | None:
+        """Draw one path from walks whose every weight is nonzero.
+
+        Parameters
+        ----------
+        weights : torch.Tensor
+            The weight of each slot.
+        algebra : Semiring
+            Their probability algebra.
+        generator : torch.Generator or None
+            The generator of the draw's choices.
+        max_steps : int or None
+            The most arcs a drawn path may take.
+        overflow_to_tail : bool
+            Whether a path longer than ``max_steps`` ends the draw with
+            ``None`` instead of a refusal.
+
+        Returns
+        -------
+        RelationPath or None
+            The drawn path, or ``None`` for an overflow sent to the tail.
+
+        Raises
+        ------
+        ValueError
+            If ``max_steps`` is not a nonnegative integer, or the generator
+            is not on the CPU.
+        ProductiveEpsilonCycleError
+            If the walks are cyclic and ``max_steps`` is not given.
+        RelationLimitError
+            If a drawn path exceeds ``max_steps``, or a closure exceeds
+            its limits.
+        """
         if max_steps is not None and (type(max_steps) is not int or max_steps < 0):
             raise ValueError("max_steps must be a nonnegative integer")
         if self._cyclic and max_steps is None:
@@ -675,12 +855,15 @@ class _PathWalks:
         final_costs: torch.Tensor | None,
     ) -> PathStatistics:
         algebra = _probability_algebra(weights, algebra)
+        # a zero weight's arcs carry no mass, and its log weight has no
+        # derivative, so the statistics over the live walks are the same
+        walks = self._live(weights, algebra)
         if algebra is MARKOV:
             weights = _markov_log_weights(weights)
-        normalizer, prefix = self._forward.evaluate(weights, LOG_PROB)
+        normalizer, prefix = walks._forward.evaluate(weights, LOG_PROB)
         _require_normalizer(normalizer, LOG_PROB)
-        _, suffix = self._backward.evaluate(weights, LOG_PROB)
-        events = self._events
+        _, suffix = walks._backward.evaluate(weights, LOG_PROB)
+        events = walks._events
         unit = weights.new_zeros(1)
         prefix = torch.cat((prefix, unit))
         suffix = torch.cat((suffix, unit, normalizer.reshape(1)))
