@@ -34,60 +34,65 @@ The handler-aware interpreter `run_program` lives in
 wrapper stacks a `TraceHandler` on and returns the recorded trace.
 """
 
-from __future__ import annotations
+from typing import TYPE_CHECKING
 
-from quivers.effects import (
-    base as _base,
-    batching as _batching,
-    block as _block,
-    checked_program as _checked_program,
-    clamp as _clamp,
-    collapse as _collapse,
-    conjugate as _conjugate,
-    do as _do,
-    interpreter as _interpreter,
-    lift as _lift,
-    mask as _mask,
-    observation_scoring as _observation_scoring,
-    units as _units,
-    program_module as _program_module,
-    replay as _replay,
-    scale as _scale,
-    sites as _sites,
-    subsample as _subsample,
-    trace_handler as _trace_handler,
-    trace_types as _trace_types,
-)
-from quivers.effects.base import *  # noqa: F403
-from quivers.effects.batching import *  # noqa: F403
-from quivers.effects.block import *  # noqa: F403
-from quivers.effects.checked_program import *  # noqa: F403
-from quivers.effects.clamp import *  # noqa: F403
-from quivers.effects.collapse import *  # noqa: F403
-from quivers.effects.conjugate import *  # noqa: F403
-from quivers.effects.do import *  # noqa: F403
-from quivers.effects.interpreter import *  # noqa: F403
-from quivers.effects.lift import *  # noqa: F403
-from quivers.effects.mask import *  # noqa: F403
-from quivers.effects.observation_scoring import *  # noqa: F403
-from quivers.effects.program_module import *  # noqa: F403
-from quivers.effects.replay import *  # noqa: F403
-from quivers.effects.scale import *  # noqa: F403
-from quivers.effects.sites import *  # noqa: F403
-from quivers.effects.units import *  # noqa: F403
-from quivers.effects.subsample import *  # noqa: F403
-from quivers.effects.trace_handler import *  # noqa: F403
-from quivers.effects.trace_types import *  # noqa: F403
-from quivers.effects.reparam import (
-    ConjugateReparam,
-    LocScaleReparam,
-    NeuTraReparam,
-    Reparam,
-    ReparamOrchestrator,
-    SiteRequest,
-    TransformReparam,
-    reparam,
-)
+from quivers._lazy import lazy_package
+
+if TYPE_CHECKING:
+    from quivers.effects.base import (
+        Contribution,
+        EffectHandler,
+        Installation,
+        RunContext,
+        SiteKey,
+    )
+    from quivers.effects.batching import (
+        BatchingObstacle,
+        PositionLayoutError,
+        UnbatchableProgramError,
+        batching_obstacles,
+    )
+    from quivers.effects.block import BlockHandler, block
+    from quivers.effects.checked_program import CheckedProgram, machine_value_admitted
+    from quivers.effects.clamp import ClampHandler, clamp
+    from quivers.effects.collapse import CollapseHandler, collapse
+    from quivers.effects.conjugate import (
+        CONJUGATE_SOLVERS,
+        Solver,
+        beta_bernoulli,
+        conjugate_solver,
+        dirichlet_categorical,
+        family_of,
+        gamma_poisson,
+        normal_normal,
+    )
+    from quivers.effects.do import DoHandler, do
+    from quivers.effects.interpreter import run_program
+    from quivers.effects.lift import LiftHandler, lift
+    from quivers.effects.mask import MaskHandler, mask
+    from quivers.effects.observation_scoring import (
+        ObservationScoringHandler,
+        observation_scoring,
+        observations_scored,
+    )
+    from quivers.effects.program_module import HostStep, ProgramKernel, program_kernel
+    from quivers.effects.replay import ReplayHandler, replay
+    from quivers.effects.scale import ScaleHandler, scale
+    from quivers.effects.sites import TorchSampleable
+    from quivers.effects.units import SiteUnits, UnfactoredObservationError
+    from quivers.effects.subsample import SubsampleHandler, subsample
+    from quivers.effects.trace_handler import TraceHandler
+    from quivers.effects.trace_types import SampleSite, SiteAddress, Trace
+    from quivers.effects.reparam import (
+        ConjugateReparam,
+        LocScaleReparam,
+        NeuTraReparam,
+        Reparam,
+        ReparamOrchestrator,
+        SiteRequest,
+        TransformReparam,
+        reparam,
+    )
 
 __all__: list[str] = [
     "ConjugateReparam",
@@ -99,23 +104,96 @@ __all__: list[str] = [
     "TransformReparam",
     "reparam",
 ]
-__all__ += _base.__all__
-__all__ += _batching.__all__
-__all__ += _block.__all__
-__all__ += _checked_program.__all__
-__all__ += _clamp.__all__
-__all__ += _collapse.__all__
-__all__ += _conjugate.__all__
-__all__ += _do.__all__
-__all__ += _interpreter.__all__
-__all__ += _lift.__all__
-__all__ += _mask.__all__
-__all__ += _observation_scoring.__all__
-__all__ += _units.__all__
-__all__ += _program_module.__all__
-__all__ += _replay.__all__
-__all__ += _scale.__all__
-__all__ += _sites.__all__
-__all__ += _subsample.__all__
-__all__ += _trace_handler.__all__
-__all__ += _trace_types.__all__
+__all__ += [
+    "Contribution",
+    "EffectHandler",
+    "Installation",
+    "RunContext",
+    "SiteKey",
+]
+__all__ += [
+    "BatchingObstacle",
+    "PositionLayoutError",
+    "UnbatchableProgramError",
+    "batching_obstacles",
+]
+__all__ += [
+    "BlockHandler",
+    "block",
+]
+__all__ += [
+    "CheckedProgram",
+    "machine_value_admitted",
+]
+__all__ += [
+    "ClampHandler",
+    "clamp",
+]
+__all__ += [
+    "CollapseHandler",
+    "collapse",
+]
+__all__ += [
+    "CONJUGATE_SOLVERS",
+    "Solver",
+    "beta_bernoulli",
+    "conjugate_solver",
+    "dirichlet_categorical",
+    "family_of",
+    "gamma_poisson",
+    "normal_normal",
+]
+__all__ += [
+    "DoHandler",
+    "do",
+]
+__all__ += [
+    "run_program",
+]
+__all__ += [
+    "LiftHandler",
+    "lift",
+]
+__all__ += [
+    "MaskHandler",
+    "mask",
+]
+__all__ += [
+    "ObservationScoringHandler",
+    "observation_scoring",
+    "observations_scored",
+]
+__all__ += [
+    "SiteUnits",
+    "UnfactoredObservationError",
+]
+__all__ += [
+    "HostStep",
+    "ProgramKernel",
+    "program_kernel",
+]
+__all__ += [
+    "ReplayHandler",
+    "replay",
+]
+__all__ += [
+    "ScaleHandler",
+    "scale",
+]
+__all__ += [
+    "TorchSampleable",
+]
+__all__ += [
+    "SubsampleHandler",
+    "subsample",
+]
+__all__ += [
+    "TraceHandler",
+]
+__all__ += [
+    "SampleSite",
+    "SiteAddress",
+    "Trace",
+]
+
+__getattr__, __dir__ = lazy_package(__name__)

@@ -12,7 +12,6 @@ import didactic.api as dx
 
 from typing import Literal
 
-from quivers.qiec.effects import EffectRequest, EffectRow
 from quivers.qiec.evidence import EqualityEvidence
 from quivers.qiec.identifiers import (
     AttachmentId,
@@ -1901,3 +1900,11 @@ __all__ = [
     "WeightSum",
     "WithTraceAddresses",
 ]
+
+# A request term carries an effect request, and the request's arguments are
+# values defined above, so `effects` and this module refer to each other.
+# Both import the other's records at their foot, after their own records
+# are defined, so either may be imported first: the annotations naming the
+# other module's records are read when a record is serialized, by which
+# time both modules are complete.
+from quivers.qiec.effects import EffectRequest, EffectRow  # noqa: E402

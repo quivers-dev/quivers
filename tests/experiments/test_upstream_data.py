@@ -628,3 +628,105 @@ def test_locking_a_reader_locks_the_files_of_its_upstream(tmp_path: Path) -> Non
     assert plan_experiment(path, "fitted", locked=True).hash == (
         pinned.upstream_plans[0].hash
     )
+
+
+FITS = """object Obs : FinSet 1
+object Row : FinSet _
+
+export program by_row(ys : Real[Fin Row]) : Row -> Obs
+    let mu <- sample Normal(loc=0.0, scale=10.0)
+    observe ys : Row <- Normal(loc=mu, scale=0.5)
+    return mu
+"""
+
+FLOW = """# Flow
+
+```qvr
+import fits as F
+
+export define levels(k : Int) : Real[Fin 3] !{} =
+    let v = k * 1.0
+    return [v, v + 1.0, v + 2.0]
+
+experiment leveled
+    program levels
+    fix k = 2
+    infer sample
+    seed 1
+
+experiment fit_rows
+    program F.by_row
+    data ys <- experiment leveled
+    infer svi(steps = 20, draws = 20)
+    seed 5
+```
+
+```{experiment} fit_rows
+```
+"""
+
+SIBLINGS = """
+```qvr
+export define spread(k : Int) : Real[Fin 3] !{} =
+    let v = k * 2.0
+    return [v, v, v]
+
+experiment spread_out
+    program spread
+    fix k = 3
+    infer sample
+    seed 2
+
+experiment fit_spread
+    program F.by_row
+    data ys <- experiment spread_out
+    infer svi(steps = 20, draws = 20)
+    seed 5
+```
+"""
+
+
+def _flow(root: Path) -> Path:
+    (root / ".qvr").mkdir(exist_ok=True)
+    (root / "fits.qvr").write_text(FITS)
+    path = root / "flow.qvr.md"
+    path.write_text(FLOW)
+    return path
+
+
+def _flow_hashes(path: Path) -> tuple[str, str]:
+    return (
+        plan_experiment(path, "leveled").hash,
+        plan_experiment(path, "fit_rows").hash,
+    )
+
+
+def test_sibling_experiments_leave_a_draw_and_its_fit_unchanged(
+    tmp_path: Path,
+) -> None:
+    path = _flow(tmp_path)
+    before = _flow_hashes(path)
+    path.write_text(FLOW + SIBLINGS)
+    assert _flow_hashes(path) == before
+
+
+def test_editing_the_draw_changes_the_draw_and_its_fit(tmp_path: Path) -> None:
+    path = _flow(tmp_path)
+    draw, fit = _flow_hashes(path)
+    path.write_text(FLOW.replace("v + 2.0]", "v + 3.0]"))
+    edited_draw, edited_fit = _flow_hashes(path)
+    assert edited_draw != draw
+    assert edited_fit != fit
+
+
+def test_a_woven_fit_of_a_draw_stays_current_when_experiments_are_added(
+    tmp_path: Path,
+) -> None:
+    path = _flow(tmp_path)
+    woven = weave_document(path, store=store_of(tmp_path))
+    assert woven.computed == 2
+    path.write_text(woven.text + SIBLINGS)
+    assert check_document(path) == ()
+    path.write_text(woven.text.replace("v + 2.0]", "v + 3.0]"))
+    (problem,) = check_document(path)
+    assert problem.code == "woven-stale"

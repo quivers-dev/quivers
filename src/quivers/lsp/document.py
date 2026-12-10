@@ -92,7 +92,7 @@ from quivers.qiec.module import validate_module
 from quivers.qiec.names import source_spelling
 
 if TYPE_CHECKING:
-    from quivers.dsl.meta.phase import GeneratedDeclaration
+    from quivers.dsl.meta.provenance import GeneratedDeclaration
 
 
 class EnvBinding(Protocol):

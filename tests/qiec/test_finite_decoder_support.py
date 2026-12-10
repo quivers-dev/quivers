@@ -9,7 +9,7 @@ import pytest
 import torch
 
 from quivers.dsl import loads as load_source
-from quivers.qiec import FiniteDecoderSupport
+from quivers.structural import FiniteDecoderSupport
 from quivers.qiec.builtins import (
     RANDOM,
     RANDOM_EFFECT,

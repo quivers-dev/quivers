@@ -266,6 +266,8 @@ from quivers.dsl.compiler._prelude import (
     _numel_shape,
 )
 from quivers.qiec.names import target_identifier
+from quivers.continuous.inline import _raw_distribution_value
+from quivers.continuous._measure_queries import log_mass
 
 
 def _arg_names(args: tuple) -> tuple[str, ...]:
@@ -8673,8 +8675,6 @@ class _ProgramsMixin:
                         raise ValueError("a lazy conditional requires a scalar Boolean")
                     return arg_fns[1 if condition else 2](env)
                 if func_name == DISTRIBUTION_CALL:
-                    from quivers.continuous.inline import _raw_distribution_value
-
                     family, event, plate, *pairs = [fn(env) for fn in arg_fns]
                     values = {
                         str(pairs[i]): pairs[i + 1] for i in range(0, len(pairs), 2)
@@ -8692,8 +8692,6 @@ class _ProgramsMixin:
                         else None,
                     )
                 if func_name == LOG_MASS_CALL:
-                    from quivers.continuous._measure_queries import log_mass
-
                     return log_mass(arg_fns[0](env), batch_axes=int(arg_fns[1](env)))
                 if func_name == LOG_PROB_CALL:
                     return _family_log_prob([fn(env) for fn in arg_fns])

@@ -25,118 +25,125 @@ Every public name is re-exported here so ``from quivers.dsl.parser
 import X`` keeps working unchanged.
 """
 
-from quivers.dsl.parser.core import (
-    RESERVED_LET_WORDS,
-    file_names,
-    parse,
-    parse_file,
-    parse_tree,
-    walk_tree,
-    walk_statements,
-)
-from quivers.dsl.parser._registry import NameUse, NameView, ParseError, ParseTree
-from quivers.dsl.parser.names import (
-    VALUE_METHODS,
-    local_name_view,
-    split_member_path,
-    split_request_target,
-    value_members,
-)
-from quivers.dsl.parser.scopes import (
-    BINDER_POSITIONS,
-    CLOSED_KINDS,
-    DECLARATION_POSITIONS,
-    Declared,
-    ExportedName,
-    FileNames,
-    ImportedName,
-    LABEL_POSITIONS,
-    MODULE_POSITIONS,
-    ModuleHole,
-    ModuleImport,
-    ModuleLink,
-    ModuleOpen,
-    OTHER_REFERENCE_POSITIONS,
-    Occurrence,
-    Position,
-    REFERENCE_POSITIONS,
-    Role,
-    SEQUENTIAL_SCOPES,
-    SiteShare,
-    TREE_SCOPES,
-    VALUE_DECLARATION_KINDS,
-    WHOLE_SCOPES,
-    WRAPPER_KINDS,
-    analyze_names,
-    declared_constructors,
-    top_level_statements,
-    MODULE_PARAMETER_KINDS,
-    REGION_BODY_FIELDS,
-    REGION_KINDS,
-    Region,
-    RegionParameter,
-)
+from typing import TYPE_CHECKING
 
-from quivers.dsl.parser.linking import (
-    LINKING_WALKERS,
-    PREAMBLE_KINDS,
-    walk_hole,
-    walk_link,
-    walk_share,
-)
-from quivers.dsl.parser.module_language import (
-    MODULE_LANGUAGE_KINDS,
-    StatementWalker,
-    walk_module_expr,
-    walk_module_language_statement,
-    walk_signature_expr,
-)
-from quivers.dsl.parser.axes import (
-    walk_fin_type,
-    walk_reduction,
-    walk_tabulation,
-    walk_tensor_type,
-)
-from quivers.dsl.parser.lexical import (
-    LexicalBody,
-    walk_lexical_body,
-    walk_polymorphic_category,
-)
-from quivers.dsl.parser.deduction_modules import (
-    DeductionBody,
-    walk_deduction_body,
-    walk_deduction_signature_decl,
-    walk_lexicon_decl,
-    walk_rule_pattern,
-)
-from quivers.dsl.parser.notation import (
-    NOTATION_STATEMENT_KINDS,
-    walk_notation_items,
-    walk_notation_statement,
-    walk_quotation,
-    walk_quotation_pattern,
-)
-from quivers.dsl.parser.object_terms import (
-    walk_judgment_decl,
-    walk_object_term,
-    walk_syntax_equations,
-)
-from quivers.dsl.parser.experiments import (
-    EXPERIMENT_KIND,
-    literal_json,
-    string_content,
-    walk_experiment_decl,
-)
-from quivers.dsl.parser.semirings import walk_deduction_semiring, walk_semiring_decl
-from quivers.dsl.parser.theories import (
-    THEORY_WALKERS,
-    walk_model_decl,
-    walk_theory_decl,
-    walk_theory_expression,
-    walk_view_decl,
-)
+from quivers._lazy import lazy_package
+
+if TYPE_CHECKING:
+    from quivers.dsl.parser.core import (
+        RESERVED_LET_WORDS,
+        file_names,
+        parse,
+        parse_file,
+        parse_tree,
+        walk_tree,
+        walk_statements,
+    )
+    from quivers.dsl.parser._registry import NameUse, NameView, ParseError, ParseTree
+    from quivers.dsl.parser.names import (
+        VALUE_METHODS,
+        local_name_view,
+        split_member_path,
+        split_request_target,
+        value_members,
+    )
+    from quivers.dsl.parser.scopes import (
+        BINDER_POSITIONS,
+        CLOSED_KINDS,
+        DECLARATION_POSITIONS,
+        Declared,
+        ExportedName,
+        FileNames,
+        ImportedName,
+        LABEL_POSITIONS,
+        MODULE_POSITIONS,
+        ModuleHole,
+        ModuleImport,
+        ModuleLink,
+        ModuleOpen,
+        OTHER_REFERENCE_POSITIONS,
+        Occurrence,
+        Position,
+        REFERENCE_POSITIONS,
+        Role,
+        SEQUENTIAL_SCOPES,
+        SiteShare,
+        TREE_SCOPES,
+        VALUE_DECLARATION_KINDS,
+        WHOLE_SCOPES,
+        WRAPPER_KINDS,
+        analyze_names,
+        declared_constructors,
+        top_level_statements,
+        MODULE_PARAMETER_KINDS,
+        REGION_BODY_FIELDS,
+        REGION_KINDS,
+        Region,
+        RegionParameter,
+    )
+    from quivers.dsl.parser.linking import (
+        LINKING_WALKERS,
+        PREAMBLE_KINDS,
+        walk_hole,
+        walk_link,
+        walk_share,
+    )
+    from quivers.dsl.parser.module_language import (
+        MODULE_LANGUAGE_KINDS,
+        StatementWalker,
+        walk_module_expr,
+        walk_module_language_statement,
+        walk_signature_expr,
+    )
+    from quivers.dsl.parser.axes import (
+        walk_fin_type,
+        walk_reduction,
+        walk_tabulation,
+        walk_tensor_type,
+    )
+    from quivers.dsl.parser.lexical import (
+        LexicalBody,
+        walk_lexical_body,
+        walk_polymorphic_category,
+    )
+    from quivers.dsl.parser.deduction_modules import (
+        DeductionBody,
+        walk_deduction_body,
+        walk_deduction_signature_decl,
+        walk_lexicon_decl,
+        walk_rule_pattern,
+    )
+    from quivers.dsl.parser.notation import (
+        NOTATION_STATEMENT_KINDS,
+        walk_notation_items,
+        walk_notation_statement,
+        walk_quotation,
+        walk_quotation_pattern,
+    )
+    from quivers.dsl.parser.object_terms import (
+        walk_judgment_decl,
+        walk_object_term,
+        walk_syntax_equations,
+    )
+    from quivers.dsl.parser.imports import walk_import, walk_open
+    from quivers.dsl.parser.experiments import (
+        EXPERIMENT_KIND,
+        literal_json,
+        string_content,
+        walk_experiment_decl,
+    )
+    from quivers.dsl.parser.semirings import walk_deduction_semiring, walk_semiring_decl
+    from quivers.dsl.parser.theories import (
+        THEORY_WALKERS,
+        walk_model_decl,
+        walk_theory_decl,
+        walk_theory_expression,
+        walk_view_decl,
+    )
 
 __all__ = [
+    "walk_import",
+    "walk_open",
     "BINDER_POSITIONS",
     "CLOSED_KINDS",
     "DECLARATION_POSITIONS",
@@ -231,3 +238,5 @@ __all__ += [
     "walk_lexicon_decl",
     "walk_rule_pattern",
 ]
+
+__getattr__, __dir__ = lazy_package(__name__)

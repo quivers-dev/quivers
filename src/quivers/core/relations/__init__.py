@@ -34,6 +34,19 @@ from quivers.core.relations.queries import (
     _PathPlan,
     _validate_limits,
 )
+from quivers.core.relations.ranking import (
+    GraphRanking,
+    RankedPath,
+    Units,
+    ranking_work,
+)
+from quivers.core.relations.switches import (
+    ClosureOptions,
+    CompileOptions,
+    EngineOptions,
+    current_options,
+    engine_options,
+)
 from quivers.core.relations.topology import (
     EPSILON,
     Arc,
@@ -45,6 +58,15 @@ from quivers.core.relations.topology import (
 
 
 __all__ = [
+    "ClosureOptions",
+    "CompileOptions",
+    "EngineOptions",
+    "GraphRanking",
+    "RankedPath",
+    "Units",
+    "current_options",
+    "engine_options",
+    "ranking_work",
     "EPSILON",
     "Arc",
     "ArcCounts",

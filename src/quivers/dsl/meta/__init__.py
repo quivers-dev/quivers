@@ -18,51 +18,56 @@ like hand-written ones.
   with its meta inputs.
 """
 
-from quivers.dsl.meta.library import (
-    LIBRARY_DIRECTORY,
-    LIBRARY_FILES,
-    MetaLibrary,
-    declared_names,
-    meta_library,
-)
-from quivers.dsl.meta.phase import (
-    DERIVATION_NAMESPACE,
-    LIBRARY_NAMESPACE,
-    META_FUEL,
-    GeneratedDeclaration,
-    LibraryStore,
-    MetaExpansion,
-    StaticAssertion,
-    checked_library,
-    expand_meta,
-    has_meta_surface,
-    library_key,
-    persisting_meta_library,
-)
-from quivers.dsl.meta.provenance import (
-    MetaProvenance,
-    SyntaxValue,
-    canonical_syntax,
-    provenance_digest,
-)
-from quivers.dsl.meta.reflect import (
-    ReflectionError,
-    describe_family,
-    read_declarations,
-    syn_static,
-    syn_type,
-    syn_type_of_kernel,
-)
-from quivers.dsl.meta.universe import (
-    SCALAR_TYPES,
-    MetaField,
-    MetaUniverse,
-    MetaValueError,
-    read_bool,
-    read_int,
-    read_real,
-    read_string,
-)
+from typing import TYPE_CHECKING
+
+from quivers._lazy import lazy_package
+
+if TYPE_CHECKING:
+    from quivers.dsl.meta.library import (
+        LIBRARY_DIRECTORY,
+        LIBRARY_FILES,
+        MetaLibrary,
+        declared_names,
+        meta_library,
+    )
+    from quivers.dsl.meta.phase import (
+        DERIVATION_NAMESPACE,
+        LIBRARY_NAMESPACE,
+        META_FUEL,
+        LibraryStore,
+        MetaExpansion,
+        StaticAssertion,
+        checked_library,
+        expand_meta,
+        has_meta_surface,
+        library_key,
+        persisting_meta_library,
+    )
+    from quivers.dsl.meta.provenance import (
+        GeneratedDeclaration,
+        MetaProvenance,
+        SyntaxValue,
+        canonical_syntax,
+        provenance_digest,
+    )
+    from quivers.dsl.meta.reflect import (
+        ReflectionError,
+        describe_family,
+        read_declarations,
+        syn_static,
+        syn_type,
+        syn_type_of_kernel,
+    )
+    from quivers.dsl.meta.universe import (
+        SCALAR_TYPES,
+        MetaField,
+        MetaUniverse,
+        MetaValueError,
+        read_bool,
+        read_int,
+        read_real,
+        read_string,
+    )
 
 __all__ = [
     "LIBRARY_DIRECTORY",
@@ -101,3 +106,5 @@ __all__ = [
     "syn_type",
     "syn_type_of_kernel",
 ]
+
+__getattr__, __dir__ = lazy_package(__name__)

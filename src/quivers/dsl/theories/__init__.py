@@ -14,111 +14,107 @@ semantics documentation.
 builds for a module and what `Program.theory_layer` exposes.
 """
 
-from quivers.dsl.theories.algebra import (
-    hide,
-    instantiate,
-    law_terms,
-    maximal,
-    rename,
-    summed,
-    term_operations,
-)
-from quivers.dsl.theories.carriers import (
-    CarrierError,
-    HostValue,
-    ResultValue,
-    finite_values,
-    named_type,
-    render_value,
-    value_record,
-)
-from quivers.dsl.theories.classification import (
-    Verdict,
-    classify,
-)
-from quivers.dsl.theories.instances import (
-    check_instance,
-    check_instance_view,
-    signature_theory,
-)
-from quivers.dsl.theories.layer import (
-    TheoryLayer,
-    TheoryStatement,
-    law_theory,
-)
-from quivers.dsl.theories.models import (
-    MAX_ASSIGNMENTS,
-    MAX_ELEMENTS,
-    MODEL_FUEL,
-    check_laws_hold,
-    constructed_model,
-    interpreted_model,
-    laws_as_equations,
-    refuse_dependent,
-)
-from quivers.dsl.theories.presentation import (
-    LocalLaw,
-    LocalOperation,
-    LocalPart,
-    LocalSort,
-    assemble,
-    build_local,
-    check_laws,
-    check_rules,
-    first_order_signature,
-    input_names,
-    is_dependent,
-    law_entries,
-    law_name,
-    operation_entries,
-    operation_entry,
-    operation_inputs,
-    operation_signature,
-    operations_of,
-    rename_operation_entry,
-    rename_sort_entry,
-    rename_sort_expression,
-    rename_term,
-    restricted,
-    signature_of,
-    sort_arguments,
-    sort_entries,
-    sort_entry,
-    sort_head,
-    sort_parameters,
-    sort_parameters_of,
-    sorts_of,
-    with_laws,
-)
-from quivers.dsl.theories.search import (
-    MAX_SEARCHED_MODELS,
-    SearchResult,
-    search_refutation,
-)
-from quivers.dsl.theories.signatures import (
-    own_signature,
-)
-from quivers.dsl.theories.values import (
-    CheckedModel,
-    CheckedView,
-    Classification,
-    ExtensionRecord,
-    ExtensionWitness,
-    LawStatus,
-    Member,
-    MemberKind,
-    ObligationRecord,
-    RuleCheck,
-    SymbolInterpretation,
-    TheoryError,
-    TheoryParameter,
-    TheoryValue,
-)
-from quivers.dsl.theories.views import (
-    elaborate_view,
-    inclusion_view,
-    resolve_equation,
-)
+from typing import TYPE_CHECKING
+
+from quivers._lazy import lazy_package
+
+if TYPE_CHECKING:
+    from quivers.dsl.theories.algebra import (
+        hide,
+        instantiate,
+        law_terms,
+        maximal,
+        rename,
+        summed,
+        term_operations,
+    )
+    from quivers.dsl.theories.carriers import (
+        CarrierError,
+        HostValue,
+        ResultValue,
+        finite_values,
+        named_type,
+        render_value,
+        value_record,
+    )
+    from quivers.dsl.theories.classification import Verdict, classify
+    from quivers.dsl.theories.instances import (
+        check_instance,
+        check_instance_view,
+        signature_theory,
+    )
+    from quivers.dsl.theories.layer import TheoryLayer, TheoryStatement, law_theory
+    from quivers.dsl.theories.models import (
+        MAX_ASSIGNMENTS,
+        MAX_ELEMENTS,
+        MODEL_FUEL,
+        check_laws_hold,
+        constructed_model,
+        interpreted_model,
+        laws_as_equations,
+        refuse_dependent,
+    )
+    from quivers.dsl.theories.presentation import (
+        LocalLaw,
+        LocalOperation,
+        LocalPart,
+        LocalSort,
+        assemble,
+        build_local,
+        check_laws,
+        check_rules,
+        first_order_signature,
+        input_names,
+        is_dependent,
+        law_entries,
+        law_name,
+        operation_entries,
+        operation_entry,
+        operation_inputs,
+        operation_signature,
+        operations_of,
+        rename_operation_entry,
+        rename_sort_entry,
+        rename_sort_expression,
+        rename_term,
+        restricted,
+        signature_of,
+        sort_arguments,
+        sort_entries,
+        sort_entry,
+        sort_head,
+        sort_parameters,
+        sort_parameters_of,
+        sorts_of,
+        with_laws,
+    )
+    from quivers.dsl.theories.search import (
+        MAX_SEARCHED_MODELS,
+        SearchResult,
+        search_refutation,
+    )
+    from quivers.dsl.theories.signatures import own_signature
+    from quivers.dsl.theories.values import (
+        CheckedModel,
+        CheckedView,
+        Classification,
+        ExtensionRecord,
+        ExtensionWitness,
+        LawStatus,
+        Member,
+        MemberKind,
+        ObligationRecord,
+        RuleCheck,
+        SymbolInterpretation,
+        TheoryError,
+        TheoryParameter,
+        TheoryValue,
+    )
+    from quivers.dsl.theories.views import (
+        elaborate_view,
+        inclusion_view,
+        resolve_equation,
+    )
 
 __all__ = [
     "CarrierError",
@@ -205,3 +201,5 @@ __all__ = [
     "value_record",
     "with_laws",
 ]
+
+__getattr__, __dir__ = lazy_package(__name__)

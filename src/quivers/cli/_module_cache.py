@@ -33,8 +33,9 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.ast_nodes.qiec import QiecRelationDecl
+from quivers.dsl.compiler import Compiler
 from quivers.dsl.modules import FlatProgram
-from quivers.dsl.modules.sites import SiteTies
+from quivers.dsl.modules.sites import SiteTies, site_ties
 from quivers.incremental._signing import sign, verified
 from quivers.incremental.store import ArtifactStore, StoreError
 from quivers.dsl.qiec_lowering import PlaceholderLowering
@@ -206,7 +207,7 @@ def module_key(
         {
             "engine": engine,
             "command": command,
-            "members": sorted(members),
+            "members": [member for member in sorted(members)],
             "file": str(path.resolve()),
             "text": content_digest(text),
             "roots": None
@@ -448,6 +449,82 @@ def write_payload(
     _store(store, namespace, key, value, label)
 
 
+class StoredExperimentModules:
+    """Experiments' checked modules kept in a project's store and signed.
+
+    A module is keyed by the experiment's file and every module it imports,
+    the search roots, the engine, and the experiment selected, so a later
+    plan of the same experiment reads it instead of checking again.
+
+    Parameters
+    ----------
+    store : ArtifactStore
+        The project's store.
+    engine : str
+        The engine identity.
+    """
+
+    def __init__(self, store: ArtifactStore, engine: str) -> None:
+        self.store = store
+        self.engine = engine
+
+    def checked(
+        self,
+        flat: FlatProgram,
+        path: Path,
+        roots: tuple[str | Path, ...] | None,
+        name: str | None,
+        module_name: str,
+        file: str,
+    ) -> QiecModule | None:
+        """The experiment's kept module, checked and kept when there is none.
+
+        Parameters
+        ----------
+        flat : FlatProgram
+            The interpreted program, with the experiment's wrapper.
+        path : Path
+            The experiment's file.
+        roots : tuple[str | Path, ...] or None
+            The module search roots.
+        name : str or None
+            The experiment selected.
+        module_name : str
+            The module's name.
+        file : str
+            The file, for diagnostics.
+
+        Returns
+        -------
+        QiecModule or None
+            The checked module, or ``None`` when the program lowers to none.
+
+        Raises
+        ------
+        StoreError
+            If the user's signing key cannot be read or made.
+        """
+        key = module_key(path, roots, self.engine, f"experiment {name or ''}")
+        if key is not None:
+            kept = read_checked(self.store, key)
+            if kept is not None:
+                return kept.module
+        module = Compiler(
+            flat.module, module_name=module_name, file_path=file
+        ).qiec_module
+        if key is not None and module is not None:
+            write_checked(
+                self.store,
+                key,
+                CheckedTarget(
+                    module=module, root=module_name, ties=site_ties(flat.module)
+                ),
+                checked_files(flat, path),
+                path,
+            )
+        return module
+
+
 class StoredLowerings:
     """Program lowerings kept in a project's store and signed.
 
@@ -506,6 +583,7 @@ class StoredLowerings:
 
 __all__ = [
     "MODEL_NAMESPACE",
+    "StoredExperimentModules",
     "StoredLowerings",
     "model_key",
     "read_payload",

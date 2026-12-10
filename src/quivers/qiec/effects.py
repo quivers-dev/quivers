@@ -1347,8 +1347,7 @@ __all__ = [
 # Handler clauses carry computations and requests carry values, and the
 # serializer and `typing.get_type_hints` resolve a record's annotations at
 # runtime, so `Computation`, `Local`, and `Value` have to be real names in
-# this module rather than `TYPE_CHECKING` ones. The
-# import sits at the foot of the file because `terms` imports the effect
-# records defined above it: by the time control reaches here they exist,
-# so the cycle closes rather than deadlocking.
+# this module rather than `TYPE_CHECKING` ones. `terms` imports the effect
+# records defined above in the same way, at its foot, so either module may
+# be imported first.
 from quivers.qiec.terms import Computation, Local, Value  # noqa: E402

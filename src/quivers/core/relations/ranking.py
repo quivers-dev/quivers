@@ -52,12 +52,10 @@ from math import isfinite, isnan
 from quivers._values import ValueModel
 from quivers.core.relations._cyclic import _components
 from quivers.core.relations.queries import RelationLimitError
+from quivers.core.relations.topology import Words
 
 type Units = tuple[tuple[int, int], ...]
 """The units a slot counts, as ``(unit, exponent)`` pairs."""
-
-type Words = tuple[tuple[int, ...], ...]
-"""A word per free tape."""
 
 type _Counts = dict[int, int]
 type _Suffix = tuple[Fraction, int, Words, _Counts, tuple[int, ...], int]

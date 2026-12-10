@@ -345,10 +345,15 @@ pin for every declared data and reference file.
 
 Write the results of the experiments named by the `{experiment}` directives of each
 [literate module](../reference/qvr/literate-modules.md), with their hashes
-([`weave_document`][quivers.literate.weave.weave_document]), running an experiment only when its
-records are not stored. `--check` writes nothing: it refuses a stale or unwoven result, a directive
-naming no experiment, and a prose reference naming no declaration, each as
+([`weave_document`][quivers.literate.weave.weave_document]). A directive whose woven result is
+current is left as it is; for a missing or stale one, an experiment is run only when its records
+are not stored. `--check` writes nothing: it refuses every stale or unwoven result, directive whose experiment
+does not plan, and prose reference naming no declaration, each as
 `FILE:LINE:COLUMN: error[CODE]: ...` ([`check_document`][quivers.literate.weave.check_document]).
+Each directive is checked on its own, so one problem does not hide another, and a stale result's
+diagnostic names its experiment and the hash inputs that changed
+([`stale_inputs`][quivers.literate.weave.stale_inputs]): its program, a data file, an upstream
+experiment whose result is stale, or otherwise its settings.
 `--rerun` computes every run. The command exits with 0 when every document is woven or checks,
 and 1 otherwise.
 

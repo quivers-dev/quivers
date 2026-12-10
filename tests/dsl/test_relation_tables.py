@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import math
 import random
+import sys
 from pathlib import Path
 
 import pytest
 
 from quivers.cli import main
+from quivers.core.relations.switches import engine_options
 from quivers.dsl import loads, parse
 from quivers.dsl._relation_specs import authored_relation_specs
 from quivers.dsl.qiec_tooling import qiec_binding_map
@@ -104,11 +106,25 @@ def test_weight_names_from_a_column_are_fields_of_the_weights_record(tmp_path):
     ).qiec
     assert float(invoke_entry(module, "score", ("a t", 0.3, 0.2)).value) == 0.3
     assert float(invoke_entry(module, "score", ("t", 0.3, 0.2)).value) == 0.2
-    counts = invoke_entry(module, "counts", ("p a",)).value
+    with engine_options(backend="numpy"):
+        counts = invoke_entry(module, "counts", ("p a",)).value
     assert dict(zip(counts.labels, map(float, counts.values))) == {
         "common": 1.0,
         "rare": 0.0,
     }
+    # The default backend is ArcWeight when it is importable. An expected
+    # count is a posterior expectation, and ArcWeight computes each arc's
+    # posterior as exp(alpha + w + beta - log Z), accumulating the forward
+    # and backward log sums in another order than the one the numpy
+    # evaluator differentiates. The one path's posterior is then 1 up to the
+    # rounding of a sum of its log weights, a few units in the last place;
+    # a field no arc of the path uses has no posterior term and stays 0.
+    counts = invoke_entry(module, "counts", ("p a",)).value
+    found = dict(zip(counts.labels, map(float, counts.values)))
+    assert found["rare"] == 0.0
+    assert found["common"] == pytest.approx(
+        1.0, rel=0.0, abs=4 * sys.float_info.epsilon
+    )
 
 
 def _vocabulary(count: int, seed: int) -> list[tuple[str, int]]:

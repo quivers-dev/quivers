@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.ast_nodes.rows import (
     LetExprCaseBranch,
@@ -39,19 +38,11 @@ from quivers.dsl.ast_nodes.rows import (
 )
 from quivers.dsl.let_expr_traversal import substitute_let_expr
 from quivers.dsl.row_inference import InferenceError, principal_type
-from quivers.dsl.patterns.structures import (
-    Alternative,
-    BranchBody,
-    Lowering,
-    MatchStructure,
-    register_structure_provider,
-)
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.checking import (
     CheckContext,
     ComputationSignature,
     KernelError,
-    KernelRegistry,
     infer_computation,
     infer_value,
 )
@@ -59,9 +50,7 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.effects import EMPTY_ROW, render_row
 from quivers.qiec.identifiers import (
     ComputationId,
-    ConstructorId,
     EffectInstanceId,
-    StaticScopeId,
 )
 from quivers.qiec.kinds import DATA_ROW, Telescope, TypeBinder
 from quivers.qiec.module import NamedComputation
@@ -453,359 +442,6 @@ def _match_index(
             )
         )
     return pattern == actual
-
-
-def _scrutinee_key(scrutinee: Value) -> str:
-    """A short stable key naming the locals a variant switch binds.
-
-    Parameters
-    ----------
-    scrutinee : Value
-        The value switched on.
-
-    Returns
-    -------
-    str
-        Hex digits derived from the value's content.
-    """
-    return str(StaticScopeId.derive("variant-switch", scrutinee))[-10:]
-
-
-class RecordStructure(ValueModel):
-    """The matching structure of a record type over a closed row.
-
-    A record has one alternative whose fields are its labels, in canonical
-    order; a record pattern reads them by projection.
-
-    Parameters
-    ----------
-    type
-        The record type.
-    """
-
-    type: RecordType = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-
-    @property
-    def lowering(self) -> Lowering:
-        """A record is read by projection and needs no test.
-
-        Returns
-        -------
-        Lowering
-            Always ``"product"``.
-        """
-        return "product"
-
-    def alternatives(self) -> tuple[Alternative, ...]:
-        """The record's one alternative.
-
-        Returns
-        -------
-        tuple[Alternative, ...]
-            An alternative labelled by the row's labels.
-        """
-        labels = self.type.row.labels
-        return (
-            Alternative(
-                key="record",
-                name="record",
-                arity=len(labels),
-                form="record",
-                labels=labels,
-            ),
-        )
-
-    def possible(self, alternative: Alternative) -> bool:
-        """Every record value is built by the one alternative.
-
-        Parameters
-        ----------
-        alternative : Alternative
-            The alternative.
-
-        Returns
-        -------
-        bool
-            Always True.
-        """
-        return True
-
-    def skolems(
-        self, alternative: Alternative, scope: StaticScopeId
-    ) -> tuple[StaticArgument, ...]:
-        """A record brings no static binder into scope.
-
-        Parameters
-        ----------
-        alternative : Alternative
-            The alternative.
-        scope : StaticScopeId
-            Unused.
-
-        Returns
-        -------
-        tuple[StaticArgument, ...]
-            Always empty.
-        """
-        return ()
-
-    def field_types(
-        self, alternative: Alternative, statics: tuple[StaticArgument, ...]
-    ) -> tuple[TypeExpr, ...]:
-        """The field types, in canonical label order.
-
-        Parameters
-        ----------
-        alternative : Alternative
-            The alternative.
-        statics : tuple[StaticArgument, ...]
-            Unused.
-
-        Returns
-        -------
-        tuple[TypeExpr, ...]
-            One type per label.
-        """
-        return tuple(field.type for field in self.type.row.fields)
-
-    def project(self, value: Value, alternative: Alternative, position: int) -> Value:
-        """Read one field.
-
-        Parameters
-        ----------
-        value : Value
-            A record of this type.
-        alternative : Alternative
-            The alternative.
-        position : int
-            The field's position in canonical order.
-
-        Returns
-        -------
-        Value
-            The projection.
-        """
-        field = self.type.row.fields[position]
-        return FieldProjection(record=value, label=field.label, result_type=field.type)
-
-    def switch(
-        self,
-        scrutinee: Value,
-        branches: tuple[tuple[Alternative, BranchBody], ...],
-    ) -> tuple[Computation, TypeExpr]:
-        """A record needs no test.
-
-        Parameters
-        ----------
-        scrutinee : Value
-            Unused.
-        branches : tuple[tuple[Alternative, BranchBody], ...]
-            Unused.
-
-        Returns
-        -------
-        tuple[Computation, TypeExpr]
-            Never returns.
-
-        Raises
-        ------
-        TypeError
-            Always.
-        """
-        raise TypeError("a record is read by projection, not tested")
-
-
-class VariantStructure(ValueModel):
-    """The matching structure of a variant type over a closed row.
-
-    Each label is an alternative with one field, its payload, or with
-    none when the payload is ``Unit``; a test is a core variant case.
-
-    Parameters
-    ----------
-    type
-        The variant type.
-    """
-
-    type: VariantType = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-
-    @property
-    def lowering(self) -> Lowering:
-        """A variant is tested by its own switch.
-
-        Returns
-        -------
-        Lowering
-            Always ``"custom"``.
-        """
-        return "custom"
-
-    def alternatives(self) -> tuple[Alternative, ...]:
-        """One alternative per label.
-
-        Returns
-        -------
-        tuple[Alternative, ...]
-            The alternatives, in canonical label order.
-        """
-        return tuple(
-            Alternative(
-                key=field.label,
-                name=field.label,
-                arity=0 if field.type == UNIT else 1,
-                form="name" if field.type == UNIT else "constructor",
-            )
-            for field in self.type.row.fields
-        )
-
-    def possible(self, alternative: Alternative) -> bool:
-        """Every label of a variant type can be chosen.
-
-        Parameters
-        ----------
-        alternative : Alternative
-            The alternative.
-
-        Returns
-        -------
-        bool
-            Always True.
-        """
-        return True
-
-    def skolems(
-        self, alternative: Alternative, scope: StaticScopeId
-    ) -> tuple[StaticArgument, ...]:
-        """A variant brings no static binder into scope.
-
-        Parameters
-        ----------
-        alternative : Alternative
-            The alternative.
-        scope : StaticScopeId
-            Unused.
-
-        Returns
-        -------
-        tuple[StaticArgument, ...]
-            Always empty.
-        """
-        return ()
-
-    def field_types(
-        self, alternative: Alternative, statics: tuple[StaticArgument, ...]
-    ) -> tuple[TypeExpr, ...]:
-        """The payload type of an alternative, if it has one.
-
-        Parameters
-        ----------
-        alternative : Alternative
-            The alternative.
-        statics : tuple[StaticArgument, ...]
-            Unused.
-
-        Returns
-        -------
-        tuple[TypeExpr, ...]
-            The payload type, or nothing for a ``Unit`` payload.
-        """
-        payload = cast(TypeExpr, self.type.row.lookup(alternative.key))
-        return () if payload == UNIT else (payload,)
-
-    def project(self, value: Value, alternative: Alternative, position: int) -> Value:
-        """A variant's payload is bound by a test.
-
-        Parameters
-        ----------
-        value : Value
-            Unused.
-        alternative : Alternative
-            Unused.
-        position : int
-            Unused.
-
-        Returns
-        -------
-        Value
-            Never returns.
-
-        Raises
-        ------
-        TypeError
-            Always.
-        """
-        raise TypeError("a variant's payload is bound by a case, not projected")
-
-    def switch(
-        self,
-        scrutinee: Value,
-        branches: tuple[tuple[Alternative, BranchBody], ...],
-    ) -> tuple[Computation, TypeExpr]:
-        """Lower a test on a variant to a core variant case.
-
-        Parameters
-        ----------
-        scrutinee : Value
-            The variant tested.
-        branches : tuple[tuple[Alternative, BranchBody], ...]
-            For every alternative, the function lowering its arm.
-
-        Returns
-        -------
-        tuple[Computation, TypeExpr]
-            The case and the type its arms produce.
-        """
-        key = _scrutinee_key(scrutinee)
-        lowered: list[VariantBranch] = []
-        result: TypeExpr | None = None
-        for alternative, body in branches:
-            payload = cast(TypeExpr, self.type.row.lookup(alternative.key))
-            binder = Local(name=f"__{alternative.key}_{key}", type=payload)
-            computation, branch_type = body(() if payload == UNIT else (binder,))
-            result = branch_type if result is None else result
-            lowered.append(
-                VariantBranch(label=alternative.key, binder=binder, body=computation)
-            )
-        if result is None:
-            raise TypeError("a variant test needs an arm")
-        return (
-            VariantCase(
-                scrutinee=scrutinee, branches=tuple(lowered), result_type=result
-            ),
-            result,
-        )
-
-
-def _row_structure(
-    type_: TypeExpr,
-    registry: KernelRegistry,
-    bindings: dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]],
-) -> MatchStructure | None:
-    """Describe a record or variant type over a closed row.
-
-    Parameters
-    ----------
-    type_ : TypeExpr
-        The type a pattern is checked against.
-    registry : KernelRegistry
-        Unused: a row type declares its own alternatives.
-    bindings : dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]]
-        Unused.
-
-    Returns
-    -------
-    MatchStructure or None
-        The record or variant structure, or None for any other type and
-        for a row with a tail, whose alternatives are not all known.
-    """
-    if isinstance(type_, RecordType) and type_.row.closed:
-        return RecordStructure(type=type_)
-    if isinstance(type_, VariantType) and type_.row.closed:
-        return VariantStructure(type=type_)
-    return None
-
-
-register_structure_provider(_row_structure)
 
 
 def _arrow_rows(type_: TypeExpr, names: Mapping[EffectInstanceId, str]) -> str:
@@ -4886,8 +4522,6 @@ def _solved_row(row: TypeRow, solved: Mapping[str, StaticArgument]) -> TypeRow |
 
 
 __all__ = [
-    "RecordStructure",
-    "VariantStructure",
     "function_domain",
     "match_static",
 ]

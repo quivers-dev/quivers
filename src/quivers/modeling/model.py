@@ -84,6 +84,14 @@ from quivers.qiec.digests import digest_text, recording_name
 # Pathfinder draws report variational provenance.
 from quivers.inference.pathfinder import draw_provenance
 from quivers.inference.units import UnitLogLikelihood
+from quivers.dsl.program_templates import static_program_parameters
+from quivers.effects.observation_scoring import observation_scoring
+from quivers.inference.prior import _ancestral_program
+from quivers.inference.prior import _prior_mode
+from quivers.inference._posterior import sample_count
+from quivers.inference.prior import prior_draws
+from quivers.inference.predictive import posterior_expectations
+from quivers.inference._posterior import constrained_draws
 
 
 def _labeled_data_tensors(
@@ -889,7 +897,6 @@ class Model:
             for statement in self.syntax.statements
             if isinstance(statement, ProgramDecl) and statement.name == self.entry
         )
-        from quivers.dsl.program_templates import static_program_parameters
 
         static_names = {
             name
@@ -1141,15 +1148,11 @@ class BoundModel(ValueModel):
         TypeError
             If mode "yes" is requested from a solver not returning ModelFit.
         """
-        from quivers.effects.observation_scoring import observation_scoring
-        from quivers.inference.prior import _ancestral_program, _prior_mode
 
         mode = _prior_mode(sample_prior)
         if snapshot_policy not in {"clone", "reference"}:
             raise ValueError("snapshot_policy must be 'clone' or 'reference'")
         if mode == "yes":
-            from quivers.inference._posterior import sample_count
-
             sample_count(num_prior_samples)
             _ancestral_program(self.require_tensor_program())
         with observation_scoring(mode != "only"):
@@ -1203,7 +1206,6 @@ class BoundModel(ValueModel):
         PriorDraws or MCMCResult
             Independent constrained draws or genuine factor-conditioned chains.
         """
-        from quivers.inference.prior import prior_draws
 
         return prior_draws(
             self.require_tensor_program(),
@@ -1515,7 +1517,6 @@ class ModelFit(ValueModel):
             If binding, latent geometry, selected sites, or response moments
             violate the existing checked prediction contract.
         """
-        from quivers.inference.predictive import posterior_expectations
 
         bound = (
             self.model
@@ -1685,7 +1686,6 @@ class ModelFit(ValueModel):
         ValueError
             If num_samples is not positive.
         """
-        from quivers.inference._posterior import constrained_draws
 
         return constrained_draws(
             self.posterior,

@@ -21,7 +21,7 @@ from quivers.dsl.ast_nodes.notation import (
 )
 from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser._registry import ParseError, _Tree
-from quivers.dsl.parser.expressions import _QIEC_VALUE_WALKERS, _walk_let_arith
+from quivers.dsl.parser.expressions import _walk_let_arith
 from quivers.dsl.parser.object_terms import walk_object_term
 from quivers.dsl.parser.options import _walk_option_block
 
@@ -369,9 +369,6 @@ def walk_notation_statement(t: _Tree, vid: str) -> Statement:
             target=_raw(t, _required_field(t, vid, "notation")), line=line, col=col
         )
     raise ParseError(f"unexpected notation statement kind: {kind}")
-
-
-_QIEC_VALUE_WALKERS["quotation"] = walk_quotation
 
 
 __all__ = [

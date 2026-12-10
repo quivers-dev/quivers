@@ -45,6 +45,8 @@ A program can draw a tuple from another program and destructure it::
 
 from __future__ import annotations
 
+import importlib
+
 from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol, cast
 
@@ -434,6 +436,9 @@ class ProgramEvaluator(Protocol):
 
 _EVALUATOR: ProgramEvaluator | None = None
 
+_REFERENCE_INTERPRETER = "quivers.effects.interpreter"
+"""The module whose import installs the reference machine's evaluator."""
+
 
 def install_evaluator(evaluator: ProgramEvaluator) -> None:
     """Install the evaluator every program's methods run through.
@@ -453,19 +458,24 @@ def _evaluator() -> ProgramEvaluator:
     Returns
     -------
     ProgramEvaluator
-        The evaluator `quivers.effects` installed.
+        The installed evaluator, or, when none is installed yet, the
+        reference interpreter's, which importing
+        `quivers.effects.interpreter` installs.
 
     Raises
     ------
     RuntimeError
-        If `quivers.effects` has not been imported.
+        If importing the reference interpreter installs no evaluator.
     """
     if _EVALUATOR is None:
+        # the reference interpreter installs itself when it is imported
+        importlib.import_module(_REFERENCE_INTERPRETER)
+    installed = _EVALUATOR
+    if installed is None:
         raise RuntimeError(
-            "no program evaluator is installed; import `quivers.effects`, "
-            "whose interpreter runs programs on the reference machine"
+            f"importing {_REFERENCE_INTERPRETER} installed no program evaluator"
         )
-    return _EVALUATOR
+    return installed
 
 
 class MonadicProgram(ContinuousMorphism):

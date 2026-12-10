@@ -4,6 +4,18 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Added
+
+- **Row match structures.** `RecordStructure` and `VariantStructure`, the matching structures of records and variants over closed rows, are exported from `quivers.dsl.patterns`, and `structure_of` returns them for those types.
+- **Experiment module providers.** An experiment plan reads its checked module from the `ExperimentModules` provider installed with `using_experiment_modules`, as a fit reads its lowering from a program-lowerings provider. The default, `DirectExperimentModules`, checks the program on each plan; `qvr` commands install one that keeps the module in the project cache.
+
+### Changed
+
+- **`qvr weave --check` reports every problem and what changed.** Each `{experiment}` directive is checked on its own, so a planning failure or stale result in one does not hide another, and every diagnostic names its experiment. A stale result names the hash inputs that changed, from what its body records: its program, a data file, an experiment it reads whose own result is stale, or otherwise its settings. `DocumentProblem` carries `experiment` and `changed`; `stale_inputs` returns them as `StaleInputs`, and `ExperimentDirective.recorded` reads a woven body's fields, each a `WovenField`.
+- **A weave computes only stale and missing results.** `qvr weave` leaves a directive whose woven result records the experiment's current hash as it is, without running or reading its experiment, so a weave with an empty store computes only what `--check` reports; `--rerun` rewrites every directive.
+- **Each package imports alone.** A package binds the names it re-exports when they are first used, so `import quivers` loads no subpackage, and importing one module of a package loads that module and what it imports rather than the whole package. `quivers.continuous`, `quivers.effects`, `quivers.inference`, `quivers.dsl`, and `quivers.modeling` each import in a fresh interpreter, and no import cycle runs between two of them. Importing a module no longer depends on which module was imported first, and a program built in Python runs on the reference machine without importing `quivers.effects` first.
+- **Breaking: the structural runtime is in `quivers.structural`.** The module `quivers.qiec.structural_runtime` is `quivers.structural.runtime`, and `FiniteDecoderSupport`, `PreparedDecoderSupport`, `StructuralRuntimeProvider`, `run_structural`, `structural_handler_definition`, `structural_runtime_configuration`, `structural_runtime_provider`, `host_arguments`, `host_result`, `module_families`, and `prepared_support` are imported from `quivers.structural` instead of `quivers.qiec`.
+
 ## [0.85.0] - 2026-12-10
 
 ### Added

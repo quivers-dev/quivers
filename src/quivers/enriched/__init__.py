@@ -12,60 +12,50 @@ category structures, organized thematically:
 - `optics`: optics (composable bidirectional transformations).
 """
 
-from __future__ import annotations
+from typing import TYPE_CHECKING
 
-# ends_coends
-from quivers.enriched.ends_coends import coend, end
+from quivers._lazy import lazy_package
 
-# kan_extensions
-from quivers.enriched.kan_extensions import (
-    ObjectMap,
-    Projection,
-    Inclusion,
-    left_kan,
-    right_kan,
-)
-
-# weighted_limits
-from quivers.enriched.weighted_limits import (
-    Weight,
-    weighted_limit_morphisms,
-    weighted_colimit_morphisms,
-    representable_weight,
-    terminal_weight,
-)
-
-# profunctors
-from quivers.enriched.profunctors import Profunctor
-
-# yoneda
-from quivers.enriched.yoneda import (
-    Presheaf,
-    representable_profunctor,
-    corepresentable_profunctor,
-    yoneda_embedding,
-    yoneda_lemma,
-    yoneda_density,
-    verify_yoneda_preserves_composition,
-)
-
-# day_convolution
-from quivers.enriched.day_convolution import (
-    day_convolution,
-    day_unit,
-    day_convolution_profunctors,
-)
-
-# optics
-from quivers.enriched.optics import (
-    Optic,
-    Lens,
-    Prism,
-    Adapter,
-    Grate,
-    ComposedOptic,
-    compose_optics,
-)
+if TYPE_CHECKING:
+    from quivers.enriched.ends_coends import coend, end
+    from quivers.enriched.kan_extensions import (
+        ObjectMap,
+        Projection,
+        Inclusion,
+        left_kan,
+        right_kan,
+    )
+    from quivers.enriched.weighted_limits import (
+        Weight,
+        weighted_limit_morphisms,
+        weighted_colimit_morphisms,
+        representable_weight,
+        terminal_weight,
+    )
+    from quivers.enriched.profunctors import Profunctor
+    from quivers.enriched.yoneda import (
+        Presheaf,
+        representable_profunctor,
+        corepresentable_profunctor,
+        yoneda_embedding,
+        yoneda_lemma,
+        yoneda_density,
+        verify_yoneda_preserves_composition,
+    )
+    from quivers.enriched.day_convolution import (
+        day_convolution,
+        day_unit,
+        day_convolution_profunctors,
+    )
+    from quivers.enriched.optics import (
+        Optic,
+        Lens,
+        Prism,
+        Adapter,
+        Grate,
+        ComposedOptic,
+        compose_optics,
+    )
 
 __all__ = [
     # ends_coends
@@ -106,3 +96,5 @@ __all__ = [
     "ComposedOptic",
     "compose_optics",
 ]
+
+__getattr__, __dir__ = lazy_package(__name__)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import quivers.dsl.parser.core as core
 from quivers.dsl.ast_nodes._shared import Statement
 from quivers.dsl.ast_nodes.meta import (
     DerivingDecl,
@@ -17,6 +16,7 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser._registry import ParseError, _Tree
+from quivers.dsl.parser.imports import walk_import
 from quivers.dsl.parser.qiec import (
     _docs,
     _walk_qiec_statement,
@@ -59,7 +59,7 @@ def walk_meta_statement(t: _Tree, vid: str) -> Statement:
     if kind == "meta_decl":
         declaration = _required_field(t, vid, "declaration")
         if t.kind(declaration) == "import_decl":
-            imported = core._walk_import(t, declaration, reexport=False)
+            imported = walk_import(t, declaration, reexport=False)
             return MetaDecl(declaration=imported, line=line, col=col)
         inner = _walk_qiec_statement(t, declaration)
         if not isinstance(inner, QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl):

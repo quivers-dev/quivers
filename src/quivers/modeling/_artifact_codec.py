@@ -16,6 +16,34 @@ import torch
 from torch import nn
 
 from quivers.continuous.programs import MonadicProgram
+from quivers.inference import MCMCResult
+from quivers.inference import PriorDraws
+from quivers.modeling.methods import MCMCMethod
+from quivers.modeling.methods import VariationalMethod
+from quivers.inference.pathfinder import LBFGSSettings
+from quivers.inference.pathfinder import Pathfinder
+from quivers.inference.pathfinder import PathfinderDraws
+from quivers.modeling.methods import PathfinderMethod
+from quivers.qiec.evaluator import RuntimeClosure
+from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.evaluator import RuntimeRecord
+from quivers.qiec.evaluator import RuntimeVariant
+from quivers.family_catalog import FamilyCatalog
+from quivers.inference import AutoNormalGuide
+from quivers.inference import ELBO
+from quivers.inference import HMCKernel
+from quivers.inference import MCMC
+from quivers.inference import NUTSKernel
+from quivers.inference.estimators import Reparameterized
+from quivers.qiec.serialization import to_data
+from quivers.qiec.serialization import dumps
+from quivers.qiec.serialization import from_data
+from quivers.qiec.terms import Lambda
+from quivers.qiec.terms import Local
+from quivers.qiec.terms import RecursiveBinding
+from quivers.qiec.identifiers import ConstructorId
+from quivers.qiec.types import TypeApplication
+from quivers.inference.mcmc import AdaptationSchedule
 
 
 __all__: list[str] = []
@@ -170,13 +198,9 @@ def _builtin_types(formula: bool = False) -> dict[str, type]:
     dict[str, type]
         Stable local names for explicitly supported configuration records.
     """
-    from quivers.inference import MCMCResult, PriorDraws
-    from quivers.modeling.methods import MCMCMethod, VariationalMethod
 
     constructors = (MCMCResult, PriorDraws, MCMCMethod, VariationalMethod)
     # Pathfinder draws, driver, and method.
-    from quivers.inference.pathfinder import LBFGSSettings, Pathfinder, PathfinderDraws
-    from quivers.modeling.methods import PathfinderMethod
 
     constructors += (LBFGSSettings, Pathfinder, PathfinderDraws, PathfinderMethod)
     if formula:
@@ -314,12 +338,6 @@ class _Codec:
             key = str(len(self.tensors))
             self.tensors[key] = value.detach().clone()
             return {"kind": "tensor", "key": key, "requires_grad": value.requires_grad}
-        from quivers.qiec.evaluator import (
-            RuntimeClosure,
-            RuntimeConstructor,
-            RuntimeRecord,
-            RuntimeVariant,
-        )
 
         if isinstance(value, RuntimeRecord):
             return {
@@ -334,8 +352,6 @@ class _Codec:
                 "payload": self.encode(value.payload),
             }
         if isinstance(value, RuntimeClosure):
-            from quivers.qiec.serialization import to_data
-
             locals_ = tuple(sorted(value.environment, key=lambda local: local.name))
             return {
                 "kind": "qiec_closure",
@@ -345,8 +361,6 @@ class _Codec:
                 ),
             }
         if isinstance(value, RuntimeConstructor):
-            from quivers.qiec.serialization import to_data
-
             return {
                 "kind": "qiec_constructor",
                 "signature": to_data(
@@ -382,16 +396,12 @@ class _Codec:
                     "name": name,
                     "config": self.encode(factory.encode(value)),
                 }
-                from quivers.family_catalog import FamilyCatalog
 
                 if isinstance(value, FamilyCatalog):
-                    from quivers.qiec.serialization import dumps
-
                     result["semantic"] = dumps(value.definitions)
                 if isinstance(value, nn.Module):
                     result["state"] = self.encode(_module_state(value))
                 return result
-        from quivers.family_catalog import FamilyCatalog
 
         if isinstance(value, FamilyCatalog):
             raise TypeError(
@@ -415,8 +425,6 @@ class _Codec:
             from quivers.formulas._artifact import _encode_frame
 
             return {"kind": "dataframe", "value": self.encode(_encode_frame(value))}
-        from quivers.inference import AutoNormalGuide, ELBO, HMCKernel, MCMC, NUTSKernel
-        from quivers.inference.estimators import Reparameterized
 
         if value is AutoNormalGuide:
             return {"kind": "class", "name": "AutoNormalGuide"}
@@ -500,10 +508,6 @@ class _Codec:
         if kind == "tensor":
             return self.tensors[node["key"]].requires_grad_(node["requires_grad"])
         if kind == "qiec_closure":
-            from quivers.qiec.evaluator import RuntimeClosure
-            from quivers.qiec.serialization import from_data
-            from quivers.qiec.terms import Lambda, Local, RecursiveBinding
-
             code = from_data(node["code"])
             if not isinstance(code, tuple) or len(code) != 3:
                 raise ValueError("invalid QIEC closure code")
@@ -523,15 +527,6 @@ class _Codec:
                 environment=dict(zip(locals_, values, strict=True)),
             )
         if kind in ("qiec_record", "qiec_variant", "qiec_constructor"):
-            from quivers.qiec.evaluator import (
-                RuntimeConstructor,
-                RuntimeRecord,
-                RuntimeVariant,
-            )
-            from quivers.qiec.identifiers import ConstructorId
-            from quivers.qiec.serialization import from_data
-            from quivers.qiec.types import TypeApplication
-
             if kind == "qiec_record":
                 return RuntimeRecord(
                     labels=tuple(node["labels"]),
@@ -592,11 +587,8 @@ class _Codec:
             value = factory.decode(self.decode(node["config"], context), context)
             if type(value) is not factory.value_type:
                 raise TypeError(f"factory {name!r} returned the wrong class")
-            from quivers.family_catalog import FamilyCatalog
 
             if isinstance(value, FamilyCatalog):
-                from quivers.qiec.serialization import dumps
-
                 if dumps(value.definitions) != node.get("semantic"):
                     raise ValueError(
                         "artifact catalog factory changed its checked semantic definitions"
@@ -614,7 +606,6 @@ class _Codec:
             from quivers.formulas._artifact import _decode_frame
 
             return _decode_frame(self.decode(node["value"], context))
-        from quivers.inference import AutoNormalGuide, ELBO, HMCKernel, MCMC, NUTSKernel
 
         if kind == "class" and node["name"] == "AutoNormalGuide":
             return AutoNormalGuide
@@ -629,8 +620,6 @@ class _Codec:
         if kind == "elbo":
             return ELBO(num_particles=node["particles"])
         if kind == "kernel" and node["name"] in ("NUTSKernel", "HMCKernel"):
-            from quivers.inference.mcmc import AdaptationSchedule
-
             config = self.decode(node["config"])
             schedule = config.pop("schedule")
             config["adaptation_schedule"] = AdaptationSchedule(

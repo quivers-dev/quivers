@@ -79,7 +79,8 @@ from quivers.qiec.types import render_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.digests import NameRecord
 from quivers.qiec.module_names import renamed
-from quivers.dsl.meta.phase import GeneratedDeclaration, expand_meta
+import quivers.dsl.meta.phase as meta_phase
+from quivers.dsl.meta.provenance import GeneratedDeclaration
 from quivers.dsl.ast_nodes.notation import NameSpelling
 from quivers.dsl.notation.elaborate import expand_notation, name_spellings
 from quivers.transpile._pure_calls import (
@@ -142,7 +143,8 @@ from quivers.qiec.hefty import (
 from quivers.qiec.tunneling import tunnel_body
 from quivers.qiec.types import RecordType, VariantType
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
-from quivers.dsl.lexical import LexicalError, expand_lexical
+import quivers.dsl.lexical.expand as lexical_expansion
+from quivers.dsl.lexical.errors import LexicalError
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
 from quivers.dsl.structure_terms import (
     StructureEncodingError,
@@ -1432,7 +1434,7 @@ def _lower_qvr_with_companions(
             column=error.col,
         ) from error
     try:
-        module = expand_lexical(
+        module = lexical_expansion.expand_lexical(
             module, module_name=module_name, file_path=file_path
         ).module
     except LexicalError as error:
@@ -1444,7 +1446,9 @@ def _lower_qvr_with_companions(
             column=error.col,
         ) from error
     structures = _checked_structure_layer(module, module_name, file_path)
-    expansion = expand_meta(module, module_name=module_name, file_path=file_path)
+    expansion = meta_phase.expand_meta(
+        module, module_name=module_name, file_path=file_path
+    )
     module = qualify_holes(expansion.module)
     try:
         module = expand_latent_weights(module, LATENT_WEIGHT_HEADS)

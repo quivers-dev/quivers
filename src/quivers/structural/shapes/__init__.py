@@ -9,26 +9,26 @@ import them as objects and inspect them. QVR declares them with
 provides ready-made building blocks for the common cases.
 """
 
-from __future__ import annotations
+from typing import TYPE_CHECKING
 
-from quivers.structural.shapes.seq import (
-    seq_signature,
-    rnn_encoder,
-    transformer_encoder,
-    bow_encoder,
-    ar_decoder,
-    list_to_term,
-    term_to_list,
-)
-from quivers.structural.shapes.tree import (
-    tree_signature,
-    tree_lstm_encoder,
-    tree_decoder,
-)
-from quivers.structural.shapes.graph import (
-    graph_signature,
-    gnn_encoder,
-)
+from quivers._lazy import lazy_package
+
+if TYPE_CHECKING:
+    from quivers.structural.shapes.seq import (
+        seq_signature,
+        rnn_encoder,
+        transformer_encoder,
+        bow_encoder,
+        ar_decoder,
+        list_to_term,
+        term_to_list,
+    )
+    from quivers.structural.shapes.tree import (
+        tree_signature,
+        tree_lstm_encoder,
+        tree_decoder,
+    )
+    from quivers.structural.shapes.graph import graph_signature, gnn_encoder
 
 __all__ = [
     # seq
@@ -47,3 +47,5 @@ __all__ = [
     "graph_signature",
     "gnn_encoder",
 ]
+
+__getattr__, __dir__ = lazy_package(__name__)

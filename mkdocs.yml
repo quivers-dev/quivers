@@ -540,6 +540,7 @@ nav:
       - Encoders: api/structural/encoder.md
       - Decoders: api/structural/decoder.md
       - Loss registry: api/structural/losses.md
+      - Structural runtime: api/structural/runtime.md
       - Shapes: api/structural/shapes.md
     - CLI: api/cli.md
     - Inference:
@@ -699,7 +700,6 @@ nav:
       - Execution: api/qiec/execution.md
       - Programs: api/qiec/programs.md
       - Program runtime: api/qiec/program_runtime.md
-      - Structural runtime: api/qiec/structural_runtime.md
       - Entry points: api/qiec/entries.md
       - Content hashes: api/qiec/content_hash.md
       - Finite axes: api/qiec/axes.md

@@ -21,308 +21,267 @@ Quick start::
 """
 
 from importlib.metadata import version as _version
+from typing import TYPE_CHECKING
+
+from quivers._lazy import lazy_package
 
 #: Read from the installed distribution's metadata, which the build
 #: takes from ``pyproject.toml``. A literal here would be a second
 #: place to state the version and a second place to forget it.
 __version__ = _version("quivers")
 
-from quivers.core.objects import (
-    SetObject,
-    FinSet,
-    ProductSet,
-    CoproductSet,
-    FreeMonoid,
-    StringSet,
-    Unit,
-)
-from quivers.core.algebras import (
-    Algebra,
-    ProductFuzzyAlgebra,
-    BooleanAlgebra,
-    PRODUCT_FUZZY,
-    BOOLEAN,
-)
-from quivers.core.morphisms import (
-    Morphism,
-    FiniteMorphism,
-    ObservedMorphism,
-    LatentMorphism,
-    ComposedMorphism,
-    ProductMorphism,
-    MarginalizedMorphism,
-    FunctorMorphism,
-    morphism,
-    observed,
-    identity,
-)
-from quivers.categorical.functors import (
-    Functor,
-    IdentityFunctor,
-    ComposedFunctor,
-    FreeMonoidFunctor,
-    IDENTITY,
-)
-from quivers.program import Program
-from quivers.core.tensor_ops import (
-    noisy_or_contract,
-    noisy_or_reduce,
-    noisy_and_reduce,
-    componentwise_lift,
-)
-from quivers.enriched.ends_coends import coend, end
-from quivers.categorical.natural_transformations import (
-    NaturalTransformation,
-    ComponentwiseNT,
-)
-from quivers.monadic.monads import (
-    Monad,
-    KleisliCategory,
-    FuzzyPowersetMonad,
-)
-from quivers.categorical.adjunctions import (
-    Adjunction,
-)
-from quivers.enriched.kan_extensions import (
-    ObjectMap,
-    Projection,
-    Inclusion,
-    left_kan,
-    right_kan,
-)
-from quivers.enriched.profunctors import Profunctor
-from quivers.categorical.monoidal import (
-    MonoidalStructure,
-    CartesianProductMonoidal,
-    CoproductMonoidal,
-    EmptySet,
-    EMPTY,
-)
-from quivers.categorical.base_change import (
-    BaseChange,
-    BoolToFuzzy,
-)
-from quivers.monadic.distributive_laws import (
-    DistributiveLaw,
-)
-
-# -- new extensions --
-
-from quivers.monadic.comonads import (
-    Comonad,
-    CoKleisliCategory,
-    CofreeComonad,
-)
-from quivers.monadic.algebras import (
-    Algebra as MonadAlgebra,
-    FreeAlgebra,
-    ObservedAlgebra,
-    Coalgebra,
-    CofreeCoalgebra,
-    ObservedCoalgebra,
-    EilenbergMooreCategory,
-)
-from quivers.enriched.weighted_limits import (
-    Weight,
-    weighted_limit_morphisms,
-    weighted_colimit_morphisms,
-    representable_weight,
-    terminal_weight,
-)
-from quivers.core.algebras import (
-    StandardMVAlgebra,
-    GodelAlgebra,
-    TropicalAlgebra,
-    MaxPlusAlgebra,
-    LogProbAlgebra,
-    RealAlgebra,
-    BoundedSumProductAlgebra,
-    CountingAlgebra,
-    LUKASIEWICZ,
-    GODEL,
-    TROPICAL,
-    MAX_PLUS,
-    LOG_PROB,
-    REAL,
-    PROBABILITY,
-    COUNTING,
-)
-from quivers.core.algebra_morphisms import (
-    CarrierMap,
-    IdentityHom,
-    Embedding,
-    MarkovToProductFuzzy,
-    LogProb as LogProbHom,
-    MaxPlus as MaxPlusHom,
-    Threshold,
-    ProductFuzzyToGodel,
-    MARKOV_TO_PRODUCT_FUZZY,
-    LOG_PROB_MAP,
-    MAX_PLUS_MAP,
-    PRODUCT_FUZZY_TO_GODEL,
-    threshold,
-    embedding,
-    CARRIER_MAP_REGISTRY,
-    lookup_carrier_map,
-)
-from quivers.enriched.yoneda import (
-    Presheaf,
-    representable_profunctor,
-    corepresentable_profunctor,
-    yoneda_embedding,
-    yoneda_lemma,
-    yoneda_density,
-    verify_yoneda_preserves_composition,
-)
-from quivers.enriched.day_convolution import (
-    day_convolution,
-    day_unit,
-    day_convolution_profunctors,
-)
-from quivers.enriched.optics import (
-    Optic,
-    Lens,
-    Prism,
-    Adapter,
-    Grate,
-    ComposedOptic,
-    compose_optics,
-)
-from quivers.categorical.traced import (
-    KleeneStarTrace,
-    DivergentClosureError,
-    TracedMonoidal,
-    CompactClosedTrace,
-    trace,
-    partial_trace,
-)
-
-# stochastic (FinStoch / Markov kernels)
-from quivers.core.algebras import MarkovAlgebra, MARKOV
-from quivers.stochastic import (
-    StochasticMorphism,
-    CategoricalMorphism,
-    DiscretizedNormal,
-    DiscretizedLogitNormal,
-    DiscretizedBeta,
-    DiscretizedTruncatedNormal,
-    ConditionedMorphism,
-    MixtureMorphism,
-    FactoredMorphism,
-    NormalizedMorphism,
-    condition,
-    mix,
-    factor,
-    normalize,
-    prob,
-    marginal_prob,
-    expectation,
-    stochastic,
-)
-from quivers.stochastic.giry import (
-    GiryMonad,
-    FinStoch,
-)
-
-# continuous (hybrid discrete-continuous architecture)
-from quivers.continuous import (
-    ContinuousSpace,
-    Euclidean,
-    UnitInterval,
-    Simplex,
-    PositiveReals,
-    ProductSpace,
-    ContinuousMorphism,
-    SampledComposition,
-    ProductContinuousMorphism,
-    DiscreteAsContinuous,
-    # families — original
-    ConditionalNormal,
-    ConditionalLogitNormal,
-    ConditionalBeta,
-    ConditionalTruncatedNormal,
-    ConditionalDirichlet,
-    # families — loc-scale
-    ConditionalCauchy,
-    ConditionalLaplace,
-    ConditionalGumbel,
-    ConditionalLogNormal,
-    ConditionalStudentT,
-    # families — positive-valued
-    ConditionalExponential,
-    ConditionalGamma,
-    ConditionalChi2,
-    ConditionalHalfCauchy,
-    ConditionalHalfNormal,
-    ConditionalInverseGamma,
-    ConditionalWeibull,
-    ConditionalPareto,
-    # families — (0, 1)-valued
-    ConditionalKumaraswamy,
-    ConditionalLogGamma,
-    ConditionalLogitBeta,
-    ConditionalContinuousBernoulli,
-    # families — two-df
-    ConditionalFisherSnedecor,
-    # families — special
-    ConditionalUniform,
-    # families — multivariate
-    ConditionalMultivariateNormal,
-    ConditionalLowRankMVN,
-    # families — relaxed discrete
-    ConditionalRelaxedBernoulli,
-    ConditionalRelaxedOneHotCategorical,
-    # families — matrix-valued
-    ConditionalWishart,
-    ConditionalInverseWishart,
-    ConditionalMatrixNormal,
-    # families: non-parametric and shrinkage
-    ConditionalGaussianProcess,
-    ConditionalHorseshoe,
-    # families — discrete-valued
-    ConditionalBernoulli,
-    ConditionalCategorical,
-    # families — discrete count
-    ConditionalPoisson,
-    ConditionalNegativeBinomial,
-    ConditionalGeometric,
-    ConditionalBinomial,
-    # families — circular / simplex / one-hot / correlation
-    ConditionalVonMises,
-    ConditionalLogisticNormal,
-    ConditionalOneHotCategorical,
-    ConditionalLKJCholesky,
-    # families — distribution wrappers
-    ConditionalMixture,
-    ConditionalIndependent,
-    ConditionalTransformed,
-    Truncated,
-    LKJCorrelationFactor,
-    # families — shim distributions
-    ConditionalBetaBinomial,
-    ConditionalLogistic,
-    ConditionalHalfStudentT,
-    ConditionalOrderedLogistic,
-    ConditionalOrderedProbit,
-    # monadic programs
-    MonadicProgram,
-    # boundaries & flows
-    Discretize,
-    Embed,
-    AffineCouplingLayer,
-    ConditionalFlow,
-)
-
-# dsl
-from quivers.dsl import (
-    parse as dsl_parse,
-    loads as dsl_loads,
-    load as dsl_load,
-    ParseError,
-    CompileError,
-)
-
-from quivers.family_catalog import DistributionFactory, FamilyCatalog
+if TYPE_CHECKING:
+    from quivers.core.objects import (
+        SetObject,
+        FinSet,
+        ProductSet,
+        CoproductSet,
+        FreeMonoid,
+        StringSet,
+        Unit,
+    )
+    from quivers.core.algebras import (
+        Algebra,
+        ProductFuzzyAlgebra,
+        BooleanAlgebra,
+        PRODUCT_FUZZY,
+        BOOLEAN,
+    )
+    from quivers.core.morphisms import (
+        Morphism,
+        FiniteMorphism,
+        ObservedMorphism,
+        LatentMorphism,
+        ComposedMorphism,
+        ProductMorphism,
+        MarginalizedMorphism,
+        FunctorMorphism,
+        morphism,
+        observed,
+        identity,
+    )
+    from quivers.categorical.functors import (
+        Functor,
+        IdentityFunctor,
+        ComposedFunctor,
+        FreeMonoidFunctor,
+        IDENTITY,
+    )
+    from quivers.program import Program
+    from quivers.core.tensor_ops import (
+        noisy_or_contract,
+        noisy_or_reduce,
+        noisy_and_reduce,
+        componentwise_lift,
+    )
+    from quivers.enriched.ends_coends import coend, end
+    from quivers.categorical.natural_transformations import (
+        NaturalTransformation,
+        ComponentwiseNT,
+    )
+    from quivers.monadic.monads import Monad, KleisliCategory, FuzzyPowersetMonad
+    from quivers.categorical.adjunctions import Adjunction
+    from quivers.enriched.kan_extensions import (
+        ObjectMap,
+        Projection,
+        Inclusion,
+        left_kan,
+        right_kan,
+    )
+    from quivers.enriched.profunctors import Profunctor
+    from quivers.categorical.monoidal import (
+        MonoidalStructure,
+        CartesianProductMonoidal,
+        CoproductMonoidal,
+        EmptySet,
+        EMPTY,
+    )
+    from quivers.categorical.base_change import BaseChange, BoolToFuzzy
+    from quivers.monadic.distributive_laws import DistributiveLaw
+    from quivers.monadic.comonads import Comonad, CoKleisliCategory, CofreeComonad
+    from quivers.monadic.algebras import (
+        Algebra as MonadAlgebra,
+        FreeAlgebra,
+        ObservedAlgebra,
+        Coalgebra,
+        CofreeCoalgebra,
+        ObservedCoalgebra,
+        EilenbergMooreCategory,
+    )
+    from quivers.enriched.weighted_limits import (
+        Weight,
+        weighted_limit_morphisms,
+        weighted_colimit_morphisms,
+        representable_weight,
+        terminal_weight,
+    )
+    from quivers.core.algebras import (
+        StandardMVAlgebra,
+        GodelAlgebra,
+        TropicalAlgebra,
+        MaxPlusAlgebra,
+        LogProbAlgebra,
+        RealAlgebra,
+        BoundedSumProductAlgebra,
+        CountingAlgebra,
+        LUKASIEWICZ,
+        GODEL,
+        TROPICAL,
+        MAX_PLUS,
+        LOG_PROB,
+        REAL,
+        PROBABILITY,
+        COUNTING,
+    )
+    from quivers.core.algebra_morphisms import (
+        CarrierMap,
+        IdentityHom,
+        Embedding,
+        MarkovToProductFuzzy,
+        LogProb as LogProbHom,
+        MaxPlus as MaxPlusHom,
+        Threshold,
+        ProductFuzzyToGodel,
+        MARKOV_TO_PRODUCT_FUZZY,
+        LOG_PROB_MAP,
+        MAX_PLUS_MAP,
+        PRODUCT_FUZZY_TO_GODEL,
+        threshold,
+        embedding,
+        CARRIER_MAP_REGISTRY,
+        lookup_carrier_map,
+    )
+    from quivers.enriched.yoneda import (
+        Presheaf,
+        representable_profunctor,
+        corepresentable_profunctor,
+        yoneda_embedding,
+        yoneda_lemma,
+        yoneda_density,
+        verify_yoneda_preserves_composition,
+    )
+    from quivers.enriched.day_convolution import (
+        day_convolution,
+        day_unit,
+        day_convolution_profunctors,
+    )
+    from quivers.enriched.optics import (
+        Optic,
+        Lens,
+        Prism,
+        Adapter,
+        Grate,
+        ComposedOptic,
+        compose_optics,
+    )
+    from quivers.categorical.traced import (
+        KleeneStarTrace,
+        DivergentClosureError,
+        TracedMonoidal,
+        CompactClosedTrace,
+        trace,
+        partial_trace,
+    )
+    from quivers.core.algebras import MarkovAlgebra, MARKOV
+    from quivers.stochastic import (
+        StochasticMorphism,
+        CategoricalMorphism,
+        DiscretizedNormal,
+        DiscretizedLogitNormal,
+        DiscretizedBeta,
+        DiscretizedTruncatedNormal,
+        ConditionedMorphism,
+        MixtureMorphism,
+        FactoredMorphism,
+        NormalizedMorphism,
+        condition,
+        mix,
+        factor,
+        normalize,
+        prob,
+        marginal_prob,
+        expectation,
+        stochastic,
+    )
+    from quivers.stochastic.giry import GiryMonad, FinStoch
+    from quivers.continuous import (
+        ContinuousSpace,
+        Euclidean,
+        UnitInterval,
+        Simplex,
+        PositiveReals,
+        ProductSpace,
+        ContinuousMorphism,
+        SampledComposition,
+        ProductContinuousMorphism,
+        DiscreteAsContinuous,
+        ConditionalNormal,
+        ConditionalLogitNormal,
+        ConditionalBeta,
+        ConditionalTruncatedNormal,
+        ConditionalDirichlet,
+        ConditionalCauchy,
+        ConditionalLaplace,
+        ConditionalGumbel,
+        ConditionalLogNormal,
+        ConditionalStudentT,
+        ConditionalExponential,
+        ConditionalGamma,
+        ConditionalChi2,
+        ConditionalHalfCauchy,
+        ConditionalHalfNormal,
+        ConditionalInverseGamma,
+        ConditionalWeibull,
+        ConditionalPareto,
+        ConditionalKumaraswamy,
+        ConditionalLogGamma,
+        ConditionalLogitBeta,
+        ConditionalContinuousBernoulli,
+        ConditionalFisherSnedecor,
+        ConditionalUniform,
+        ConditionalMultivariateNormal,
+        ConditionalLowRankMVN,
+        ConditionalRelaxedBernoulli,
+        ConditionalRelaxedOneHotCategorical,
+        ConditionalWishart,
+        ConditionalInverseWishart,
+        ConditionalMatrixNormal,
+        ConditionalGaussianProcess,
+        ConditionalHorseshoe,
+        ConditionalBernoulli,
+        ConditionalCategorical,
+        ConditionalPoisson,
+        ConditionalNegativeBinomial,
+        ConditionalGeometric,
+        ConditionalBinomial,
+        ConditionalVonMises,
+        ConditionalLogisticNormal,
+        ConditionalOneHotCategorical,
+        ConditionalLKJCholesky,
+        ConditionalMixture,
+        ConditionalIndependent,
+        ConditionalTransformed,
+        Truncated,
+        LKJCorrelationFactor,
+        ConditionalBetaBinomial,
+        ConditionalLogistic,
+        ConditionalHalfStudentT,
+        ConditionalOrderedLogistic,
+        ConditionalOrderedProbit,
+        MonadicProgram,
+        Discretize,
+        Embed,
+        AffineCouplingLayer,
+        ConditionalFlow,
+    )
+    from quivers.dsl import (
+        parse as dsl_parse,
+        loads as dsl_loads,
+        load as dsl_load,
+        ParseError,
+        CompileError,
+    )
+    from quivers.family_catalog import DistributionFactory, FamilyCatalog
 
 __all__ = [
     "DistributionFactory",
@@ -592,3 +551,5 @@ __all__ = [
     "ParseError",
     "CompileError",
 ]
+
+__getattr__, __dir__ = lazy_package(__name__)

@@ -58,6 +58,8 @@ from quivers.experiments.methods import (
 )
 from quivers.experiments.plan import (
     EXPERIMENT_FORMAT,
+    DirectExperimentModules,
+    ExperimentModules,
     WRAPPER_MEMBER,
     ExperimentPlan,
     ExperimentPoint,
@@ -75,6 +77,7 @@ from quivers.experiments.plan import (
     selected_site,
     read_planned_bytes,
     swhid,
+    using_experiment_modules,
 )
 from quivers.experiments.provenance import (
     COMPUTATIONAL_WORKFLOW_PROFILE,
@@ -124,6 +127,8 @@ __all__ = [
     "ExperimentError",
     "ExperimentErrorCode",
     "ExperimentMethod",
+    "DirectExperimentModules",
+    "ExperimentModules",
     "ExperimentPlan",
     "ExperimentPoint",
     "LayersSnapshot",
@@ -172,4 +177,5 @@ __all__ = [
     "run_experiment",
     "stored_records",
     "swhid",
+    "using_experiment_modules",
 ]

@@ -27,98 +27,94 @@ and reads back as the deduction before its items leave the engine.
 * `quivers.dsl.lexical.expand`: the expansion of a module.
 """
 
-from quivers.dsl.lexical.categories import (
-    CategorySets,
-    binder_sets,
-    empty_sets,
-)
-from quivers.dsl.lexical.entries import (
-    ENTRY_OPTIONS,
-    Instance,
-    Schema,
-    family_of_entry,
-    family_of_instance,
-    instances,
-    schemas,
-    synthesis_calls,
-)
-from quivers.dsl.lexical.errors import (
-    LexicalError,
-)
-from quivers.dsl.lexical.expand import (
-    LexicalExpansion,
-    expand_lexical,
-    uses_lexical_surface,
-)
-from quivers.dsl.lexical.features import (
-    Features,
-    featured_name,
-    instantiate_rules,
-    read_features,
-)
-from quivers.dsl.lexical.lazy import (
-    OPERATION_OPTIONS,
-    Specialization,
-    placeholder,
-    specialize,
-)
-from quivers.dsl.lexical.lexical_rules import (
-    LEVEL,
-    LIFT,
-    MODES,
-    ReadRule,
-    WRAPPER,
-    chart_atoms,
-    chart_depth,
-    chart_lexicon,
-    chart_rules,
-    compile_lexical_rules,
-    family_of_rule,
-    level,
-    level_rule,
-    share_weights,
-    wrap,
-    wrapped,
-)
-from quivers.dsl.lexical.refinement import (
-    Derivation,
-    Refinement,
-    check_restriction,
-    inherit,
-    transport_guard,
-    transport_weight,
-)
-from quivers.dsl.lexical.semantics import SemanticTypes, judgment_systems, to_syntax
-from quivers.dsl.lexical.synthesis import (
-    SynthesisCall,
-    synthesize,
-)
-from quivers.dsl.lexical.terms import (
-    Node,
-    Term,
-    Variable,
-    apply,
-    atom,
-    depth,
-    from_meaning,
-    from_object,
-    match,
-    rename,
-    render,
-    substitute,
-    to_meaning,
-    to_object,
-    unify,
-    variables_of,
-)
-from quivers.dsl.lexical.universe import (
-    CategoryRule,
-    SPAN_HEAD,
-    attested_categories,
-    category_of,
-    category_rule,
-    subterms,
-)
+from typing import TYPE_CHECKING
+
+from quivers._lazy import lazy_package
+
+if TYPE_CHECKING:
+    from quivers.dsl.lexical.categories import CategorySets, binder_sets, empty_sets
+    from quivers.dsl.lexical.entries import (
+        ENTRY_OPTIONS,
+        Instance,
+        Schema,
+        family_of_entry,
+        family_of_instance,
+        instances,
+        schemas,
+        synthesis_calls,
+    )
+    from quivers.dsl.lexical.errors import LexicalError
+    from quivers.dsl.lexical.expand import (
+        LexicalExpansion,
+        expand_lexical,
+        uses_lexical_surface,
+    )
+    from quivers.dsl.lexical.features import (
+        Features,
+        featured_name,
+        instantiate_rules,
+        read_features,
+    )
+    from quivers.dsl.lexical.lazy import (
+        OPERATION_OPTIONS,
+        Specialization,
+        placeholder,
+        specialize,
+    )
+    from quivers.dsl.lexical.lexical_rules import (
+        LEVEL,
+        LIFT,
+        MODES,
+        ReadRule,
+        WRAPPER,
+        chart_atoms,
+        chart_depth,
+        chart_lexicon,
+        chart_rules,
+        compile_lexical_rules,
+        family_of_rule,
+        level,
+        level_rule,
+        share_weights,
+        wrap,
+        wrapped,
+    )
+    from quivers.dsl.lexical.refinement import (
+        Derivation,
+        Refinement,
+        check_restriction,
+        inherit,
+        transport_guard,
+        transport_weight,
+    )
+    from quivers.dsl.lexical.semantics import SemanticTypes, judgment_systems, to_syntax
+    from quivers.dsl.lexical.synthesis import SynthesisCall, synthesize
+    from quivers.dsl.lexical.terms import (
+        Node,
+        Term,
+        Variable,
+        apply,
+        atom,
+        depth,
+        from_meaning,
+        from_object,
+        match,
+        rename,
+        render,
+        substitute,
+        to_meaning,
+        to_object,
+        unify,
+        variables_of,
+    )
+    from quivers.dsl.lexical.universe import (
+        CategoryRule,
+        SPAN_HEAD,
+        attested_categories,
+        category_of,
+        category_rule,
+        subterms,
+    )
 
 __all__ = [
     "CategoryRule",
@@ -194,3 +190,5 @@ __all__ = [
     "wrap",
     "wrapped",
 ]
+
+__getattr__, __dir__ = lazy_package(__name__)
