@@ -4631,13 +4631,10 @@ class _ProgramsMixin:
         self._sampleable_context_stack.append(sampleable_contexts)
         self._value_extents_stack.append(self._checked_value_extents(decl.name))
         checked_plates: dict[str, PlateShape] = {}
-        # A program with no checked entry has no checked sites: one the
-        # checked module does not hold (it uses a construct the checked
-        # calculus does not elaborate yet, such as a tensor's ``trace()``),
-        # and every program of a compiler that lowers no checked module
-        # (``lower_qiec=False``, tooling's recovery pass). Its draws keep
-        # the runtime's own reading of their annotation and axes
-        # (`_native_draw_plate`). Every other draw reads its checked site.
+        # tooling's recovery pass and a module with a recorded lowering
+        # gap have no checked draw sites. Their draws use the runtime's
+        # reading. A checked module without a gap must account for the draw
+        # through its entry or the instantiated template's entry.
         checked_module = self._available_qiec_module()
         native = checked_module is None
         if checked_module is not None:
@@ -4654,8 +4651,16 @@ class _ProgramsMixin:
                     None,
                 )
             )
-            native = checked_entry is None
-            if checked_entry is not None:
+            if checked_entry is None:
+                native = checked_module.gap is not None
+                if not native:
+                    raise CompileError(
+                        f"the checked module has no entry for program {decl.name!r}",
+                        decl.line,
+                        decl.col,
+                    )
+
+            else:
                 for site in checked_entry.sites:
                     plate = PlateShape(batch=site.batch, event=site.event)
                     if instantiated is not None:

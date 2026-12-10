@@ -341,9 +341,69 @@ export program scalar : A -> Out
     let total = f.trace()
     return total
 """
-    morphism = loads(source).morphism
+    program = loads(source)
+    assert program.qiec is not None
+    assert any(entry.name == "scalar" for entry in program.qiec.entries)
+    morphism = program.morphism
     assert isinstance(morphism, MonadicProgram)
     value = morphism.rsample(
         torch.zeros(1, 1), observations={"f": torch.tensor([[1.0, 2.0], [3.0, 4.0]])}
     )
     torch.testing.assert_close(value, torch.tensor(5.0))
+
+
+@pytest.mark.parametrize(("rows", "columns"), ((2, 3), (3, 2)))
+def test_tensor_trace_keeps_rectangular_diagonals_on_checked_and_emitted_paths(
+    rows: int, columns: int, tmp_path: Path
+) -> None:
+    source = f"""\
+object Input : FinSet 1
+object Out : Real 1
+export program scalar(matrix : Real[Fin {rows}, Fin {columns}]) : Input -> Out
+    let total = matrix.trace()
+    return total
+"""
+    matrix = torch.arange(rows * columns, dtype=torch.float64).reshape(rows, columns)
+    program = loads(source)
+    result = program.run("scalar", data={"matrix": _nested_tensor(matrix)})
+    torch.testing.assert_close(
+        torch.as_tensor(result.value, dtype=matrix.dtype), matrix.trace()
+    )
+
+    model = _emitted_model(source, tmp_path / "matrix_trace.py")
+    torch.testing.assert_close(model(matrix=matrix), matrix.trace())
+
+
+@pytest.mark.parametrize(("rows", "columns"), ((2, 3), (3, 2)))
+def test_tensor_trace_resolves_both_open_extents_from_data(
+    rows: int, columns: int
+) -> None:
+    source = """\
+object Input : FinSet 1
+object Rows : FinSet _
+object Columns : FinSet _
+object Out : Real 1
+export program scalar(matrix : Real[Fin Rows, Fin Columns]) : Input -> Out
+    let total = matrix.trace()
+    return total
+"""
+    module = lower_qvr_to_qiec(parse(source))
+    matrix = torch.arange(rows * columns, dtype=torch.float64).reshape(rows, columns)
+    result = invoke_entry(module, "scalar", data={"matrix": _nested_tensor(matrix)})
+    torch.testing.assert_close(result.value, matrix.trace())
+
+
+def test_tensor_trace_refuses_a_vector_at_its_call() -> None:
+    source = """\
+object Input : FinSet 1
+object Out : Real 1
+export program scalar(vector : Real[Fin 2]) : Input -> Out
+    let total = vector.trace()
+    return total
+"""
+    with pytest.raises(
+        QiecDiagnosticError, match="trace.* requires a rank-two"
+    ) as error:
+        loads(source)
+    assert error.value.code == "qiec-primitive"
+    assert error.value.line == 4

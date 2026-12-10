@@ -191,6 +191,7 @@ from quivers.qiec import (
     ReductionOperator,
     Rowwise,
     CholeskyFactor,
+    ConditionalValue,
     Comprehension,
     Traverse,
     IndexFold,
@@ -5128,6 +5129,15 @@ class _Elaborator(
         if isinstance(authored, surface.LetExprFactor):
             return self._lower_factor(authored, scope, context, static_bindings, path)
         if isinstance(authored, surface.LetExprMethodCall):
+            if authored.method == "trace" and not authored.args:
+                receiver = self._lower_value(
+                    authored.receiver,
+                    scope,
+                    context,
+                    static_bindings,
+                    (*path, "matrix"),
+                )
+                return self._lower_tensor_trace(receiver, authored, context, path)
             goal = self._goal_weight_value(authored, context, path)
             if goal is not None:
                 return goal
@@ -5824,6 +5834,115 @@ class _Elaborator(
                 current = share(step, body_type)
                 current_type = body_type
         assert result is not None
+        return self._let(bindings, result, context, authored)
+
+    def _lower_tensor_trace(
+        self,
+        matrix: Value,
+        authored: surface.LetExprMethodCall,
+        context: CheckContext,
+        path: tuple[str | int, ...],
+    ) -> Value:
+        """Sum the main diagonal of a Real or Int matrix.
+
+        The diagonal ends at the shorter axis. Equal or closed extents fix
+        its length at elaboration. For distinct open extents, a conditional
+        guards the second gather with the column count.
+
+        Parameters
+        ----------
+        matrix : Value
+            The matrix, lowered in the surrounding context.
+        authored : surface.LetExprMethodCall
+            The call, for diagnostics.
+        context : CheckContext
+            The value bindings in scope.
+        path : tuple[str | int, ...]
+            The structural path of the call.
+
+        Returns
+        -------
+        Value
+            The sum of the diagonal entries in the matrix's element type.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the receiver is not a rank-two Int or Real tensor.
+        """
+        matrix_type = self._value_type(matrix, context, authored.receiver)
+        shape = tensor_shape(matrix_type)
+        if shape is None or shape[0] not in (REAL, INT) or len(shape[1]) != 2:
+            self._fail(
+                authored,
+                f"tensor trace() requires a rank-two Int or Real tensor, "
+                f"got {self._render(matrix_type)}",
+                code="qiec-primitive",
+            )
+
+        element, (rows, columns) = shape
+        bindings: list[LetBinding] = []
+        if not isinstance(matrix, Var):
+            local = self._shared_local("trace_matrix", matrix_type, context)
+            bindings.append(LetBinding(binder=local, value=matrix))
+            matrix = Var(local=local)
+
+        index = self._shared_local("trace_index", INT, context)
+        row = Gather(
+            value=matrix,
+            index=Var(local=index),
+            result_type=tensor_type(element, (columns,)),
+        )
+        diagonal: Value = Gather(value=row, index=Var(local=index), result_type=element)
+        row_count, column_count = _fixed_extent(rows), _fixed_extent(columns)
+        extent = rows
+        if row_count is not None and column_count is not None:
+            extent = _extent(min(row_count, column_count))
+        elif rows != columns:
+            count: Value
+            if column_count is not None:
+                count = LiteralValue(value=column_count, type=INT)
+            else:
+                unit = LiteralValue(value=1, type=INT)
+                col = self._shared_local("trace_column", INT, context)
+                count = Reduction(
+                    operator="sum",
+                    value=Comprehension(
+                        binder=col,
+                        extent=columns,
+                        body=unit,
+                        result_type=tensor_type(INT, (columns,)),
+                    ),
+                    result_type=INT,
+                )
+
+            count_local = self._shared_local("trace_column_count", INT, context)
+            bindings.append(LetBinding(binder=count_local, value=count))
+            condition = self._primitive(
+                "lt_int",
+                (Var(local=index), Var(local=count_local)),
+                authored,
+                (*path, "in_columns"),
+            )
+            diagonal = ConditionalValue(
+                condition=condition,
+                then=diagonal,
+                otherwise=LiteralValue(
+                    value=0 if element == INT else 0.0, type=element
+                ),
+                result_type=element,
+            )
+
+        result = Reduction(
+            operator="sum",
+            value=Comprehension(
+                binder=index,
+                extent=extent,
+                body=diagonal,
+                result_type=tensor_type(element, (extent,)),
+            ),
+            result_type=element,
+        )
         return self._let(bindings, result, context, authored)
 
     def _goal_weight_value(

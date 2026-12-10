@@ -243,6 +243,7 @@ from quivers.dsl.composite_lets import (
 )
 from quivers.dsl.family_schemas import PARAMETER_ALIASES
 from quivers.dsl.let_expr_traversal import (
+    free_let_callees,
     free_let_names,
     let_expr_children,
     map_let_expr,
@@ -7059,11 +7060,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         def checked_trace(call: LetExprMethodCall) -> bool:
             nonlocal has_local_trace
-            accepted = (
-                call.method == "trace"
-                and bool(call.args)
-                and self._arrow_orientation(call.receiver, context) is not None
-            )
+            if call.method != "trace":
+                return False
+            if not call.args:
+                return True
+            accepted = self._arrow_orientation(call.receiver, context) is not None
             has_local_trace |= accepted
             return accepted
 
@@ -7098,6 +7099,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             known=lambda call: self._intrinsic_fan(call, context),
         )
         if unknown is not None:
+            local = scope.lookup(unknown)
+            if (
+                local is not None
+                and local.type in (REAL, INT)
+                and unknown in free_let_callees(expr)
+            ):
+                self._fail(
+                    node,
+                    f"let-expression callee {unknown!r} has numeric type "
+                    f"{self._render(local.type)} and cannot be called",
+                    code="qiec-program",
+                )
             self._fail(
                 node,
                 f"let:call:unknown:{unknown}; the call `{unknown}(...)` names no "
@@ -7112,7 +7125,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 expr,
                 lambda term: (
                     term.with_(args=())
-                    if isinstance(term, LetExprMethodCall) and checked_trace(term)
+                    if isinstance(term, LetExprMethodCall)
+                    and term.args
+                    and checked_trace(term)
                     else term
                 ),
             )

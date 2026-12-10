@@ -257,6 +257,21 @@ The trace leaves an arrow from `State` to `State`. Its composite with
 `channels` has domain `State` and codomain `Left * Right`. Both
 `feedback` and `channels` reuse the tables bound by `left` and `right`.
 
+On a rank-two `Real` or `Int` tensor, `table.trace()` sums the main
+diagonal up to the shorter axis and returns a scalar of the element type.
+The checked program gathers the entries at equal row and column positions
+and reduces them by ordinary addition.
+
+<!-- compile: qiec -->
+```qvr
+object Row : FinSet 2
+object Total : Real 1
+
+export program total_of_diagonal(table : Real[Fin 2, Fin 3]) : Row -> Total
+    let total = table.trace()
+    return total
+```
+
 ## Data inputs {#host-data}
 
 Optional typed parameters in the program header use QIEC types, such as
