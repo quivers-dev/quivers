@@ -5980,9 +5980,7 @@ class _Elaborator(
             )
         entry_type = types[0] if types else entry_hint
         inner = tensor_shape(entry_type)
-        if expected_split is not None and isinstance(
-            expected_split[1][0], AxisExtent
-        ):
+        if expected_split is not None and isinstance(expected_split[1][0], AxisExtent):
             # a literal over a finite type lists its entries in the type's
             # element order, and has the expected type
             assert expected is not None
@@ -8914,18 +8912,15 @@ class _Elaborator(
                     argument_path,
                 )
             else:
-                parameter = (
-                    substitute_type(signature.parameters[position], substitution)
-                    if static_arguments and position < len(signature.parameters)
-                    else None
-                )
+                # each argument is checked against its declared parameter
+                # type, under the call's static arguments
                 lowered = self._lower_value(
                     value,
                     scope,
                     context,
                     static_bindings,
                     argument_path,
-                    parameter if isinstance(parameter, FunctionType) else None,
+                    substitute_type(signature.parameters[position], substitution),
                 )
                 if not bind_arguments:
                     arguments.append(lowered)

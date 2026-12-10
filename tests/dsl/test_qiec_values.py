@@ -530,7 +530,10 @@ define main() : Real !{} =
 """,
             declarations="",
         )
+    # the first argument fixes s = 2, so the second, checked against
+    # Real[Fin 2], is refused at its own literal
     assert (
-        "call to 'paired' argument 1: expected Real[Fin 2], got Real[Fin 3]"
+        "list literal has 3 entries where Real[Fin 2] is expected"
         in raised.value.message
     )
+    assert ":6:32:" in str(raised.value)
