@@ -13,7 +13,9 @@ from quivers.dsl import (
     parse,
 )
 from quivers.dsl.modules import HoleModule, MappingLoader, ModuleError, interpret_source
-from quivers.qiec import invoke_entry
+from quivers.qiec import dumps, invoke_entry, loads as load_qiec
+from quivers.qiec.axes import named_extents
+from quivers.qiec.types import AbstractAxisExtent, AxisExtent
 
 _SIGNATURE = """\
 export signature Study
@@ -168,4 +170,92 @@ export define confuse(symbol : StudyData.Sigma) : StudyData.Gamma !{} =
         "small": _FILLERS["small"] + "export object Gamma : {a, b}\n",
     }
     with pytest.raises(QiecDiagnosticError, match="(expected|return).*Gamma"):
+        loads(source + "\nlink StudyData = small\n", modules=modules)
+
+
+def test_study_symbol_tables_have_a_nominal_axis_before_linking() -> None:
+    source = """\
+import sigs
+import StudyData
+
+export define table() : (Int * Int[StudyData.Sigma])[StudyData.Sigma] !{} =
+    StudyData.symbols()
+
+export define members(c : Int) : Real[StudyData.Sigma] !{} =
+    let rows <- table()
+    return map(rows, r -> select(r[0] == c, 1.0, 0.0))
+"""
+    signature = """\
+export signature Study
+    alphabet Sigma
+    define symbols() : (Int * Int[Sigma])[Sigma] !{}
+
+hole StudyData : Study
+"""
+    filler = """\
+export object Sigma : {a, b}
+
+export define symbols() : (Int * Int[Sigma])[Sigma] !{} =
+    let classes : Int[Sigma] = [0, 1]
+    let substitutions : Int[Sigma, Sigma] = [[-1, 0], [0, -1]]
+    return for s : Sigma. (classes[s], substitutions[s])
+"""
+    modules = {"sigs": signature, "small": filler}
+    abstract = interpret_source(source, loader=MappingLoader(modules))
+    checked = check_module_language(abstract)
+    assert checked is not None
+    assert load_qiec(dumps(checked)) == checked
+    generic_table = next(comp for comp in checked.computations if comp.name == "table")
+    abstract_axes = tuple(
+        axis
+        for shape in named_extents(generic_table.type.result)
+        for axis in shape.dimensions
+    )
+    assert len(abstract_axes) == 2
+    assert all(isinstance(axis, AbstractAxisExtent) for axis in abstract_axes)
+
+    linked = loads(source + "\nlink StudyData = small\n", modules=modules)
+    assert linked.qiec is not None
+    concrete_table = next(
+        comp for comp in linked.qiec.computations if comp.name == "table"
+    )
+    concrete_axes = tuple(
+        axis
+        for shape in named_extents(concrete_table.type.result)
+        for axis in shape.dimensions
+    )
+    assert len(concrete_axes) == 2
+    assert all(
+        isinstance(axis, AxisExtent) and axis.value == 2 for axis in concrete_axes
+    )
+    members = invoke_entry(linked.qiec, "members", (0,)).value
+    assert torch.as_tensor(members).tolist() == [1.0, 0.0]
+
+
+def test_a_symbol_axis_is_distinct_from_another_abstract_alphabet_axis() -> None:
+    source = """\
+import sigs
+import StudyData
+
+export define confuse(xs : Real[StudyData.Sigma]) : Real[StudyData.Gamma] !{} =
+    return xs
+"""
+    modules = {
+        "sigs": _SIGNATURE + "    alphabet Gamma\n\nhole StudyData : Study\n",
+        "small": _FILLERS["small"] + "export object Gamma : {a, b}\n",
+    }
+    with pytest.raises(QiecDiagnosticError, match="(expected|return).*Gamma"):
+        loads(source + "\nlink StudyData = small\n", modules=modules)
+
+
+def test_a_symbol_axis_cannot_be_gathered_by_an_integer_position() -> None:
+    source = """\
+import sigs
+import StudyData
+
+export define pick_first(xs : Real[StudyData.Sigma]) : Real !{} =
+    return xs[0]
+"""
+    modules = {"sigs": _SIGNATURE + "\nhole StudyData : Study\n", **_FILLERS}
+    with pytest.raises(QiecDiagnosticError, match="Int selects a positional axis"):
         loads(source + "\nlink StudyData = small\n", modules=modules)

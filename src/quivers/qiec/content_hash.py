@@ -138,6 +138,7 @@ from quivers.qiec.types import (
     EffectVariable,
     IndexConstructor,
     AxisExtent,
+    AbstractAxisExtent,
     IndexLiteral,
     IndexVariable,
     TypeConstructorRef,
@@ -453,6 +454,7 @@ _FIELD_ROLES: dict[type[dx.Model], dict[str, _FieldRole]] = {
     IndexLiteral: {"value": "name"},
     # An axis's label is display: the extent is identified by its type.
     AxisExtent: {"value": "name", "label": "metadata"},
+    AbstractAxisExtent: {"label": "metadata"},
     TypeBinder: {"name": "name"},
     IndexBinder: {"name": "name"},
     EffectBinder: {"name": "name"},
