@@ -170,7 +170,11 @@ def _store(
 
 
 def module_key(
-    path: Path, roots: Iterable[str | Path] | None, engine: str, command: str
+    path: Path,
+    roots: Iterable[str | Path] | None,
+    engine: str,
+    command: str,
+    members: tuple[str, ...] = (),
 ) -> str | None:
     """The store key of a module file's checked module.
 
@@ -184,6 +188,9 @@ def module_key(
         The engine identity.
     command : str
         The command, since commands check a module with their own options.
+    members : tuple of str
+        The generated members the command asks for beyond those the module
+        writes (`quivers.dsl.Compiler`'s ``members``).
 
     Returns
     -------
@@ -199,6 +206,7 @@ def module_key(
         {
             "engine": engine,
             "command": command,
+            "members": sorted(members),
             "file": str(path.resolve()),
             "text": content_digest(text),
             "roots": None

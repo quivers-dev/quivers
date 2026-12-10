@@ -241,7 +241,7 @@ def _program_sites(
 
 
 def _checked(
-    target: ProgramTarget, path: Path, roots: tuple[Path, ...] | None
+    target: ProgramTarget, path: Path, roots: tuple[Path, ...] | None, entry: str
 ) -> CheckedTarget | None:
     """The checked module a run of a target uses, from the project cache when kept.
 
@@ -253,6 +253,9 @@ def _checked(
         The argument as a path.
     roots : tuple[Path, ...] or None
         The ``--root`` directories.
+    entry : str
+        The entry the run names, or ``""``. A generated relation or
+        string-graph member the module never writes is declared for it.
 
     Returns
     -------
@@ -260,9 +263,10 @@ def _checked(
         The checked module, its root's display path, and its site ties;
         ``None`` when the module has no checked entry points.
     """
+    members = (entry,) if entry else ()
     current = current_store()
     key = (
-        module_key(path, roots, current[1], "run")
+        module_key(path, roots, current[1], "run", members)
         if current is not None and target.is_file
         else None
     )
@@ -271,7 +275,9 @@ def _checked(
         if kept is not None:
             return kept
     flat = interpret_target(target, roots)
-    compiler = Compiler(flat.module, module_name=path.stem, file_path=str(path))
+    compiler = Compiler(
+        flat.module, module_name=path.stem, file_path=str(path), members=members
+    )
     module = compiler.qiec_module
     if module is None:
         return None
@@ -310,7 +316,9 @@ def main(args: object) -> int:
         computation = target.entry
     name = str(computation) if computation is not None else ""
     try:
-        checked = _checked(target, path, search_roots(getattr(args, "root", None)))
+        checked = _checked(
+            target, path, search_roots(getattr(args, "root", None)), name
+        )
         module = checked.module if checked is not None else None
         if module is None:
             raise ExecutionFailure(

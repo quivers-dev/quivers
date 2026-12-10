@@ -8,7 +8,7 @@ responsibilities.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Container, Iterator, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import NoReturn, cast
@@ -381,6 +381,12 @@ class QvrQiecSource(ValueModel):
     spellings
         How the program's root module writes the names other modules
         declare, which generated printers write them as.
+    members
+        Generated members asked for from outside ``syntax``: an entry a
+        caller runs, and the dotted names the module's other statements
+        write. A relation or string-graph member is declared and checked
+        when its name is written in ``syntax`` or listed here, and not
+        otherwise.
     """
 
     syntax: surface.Module
@@ -397,6 +403,7 @@ class QvrQiecSource(ValueModel):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     spellings: tuple[NameSpelling, ...] = ()
+    members: tuple[str, ...] = ()
 
 
 class CheckedQvrQiec(QiecModel):
@@ -533,6 +540,45 @@ RESUME = "resume"
 _PRELUDE_EFFECTS: Mapping[str, EffectDef] = {
     effect.ref.name: effect for effect in BUILTIN_EFFECTS
 }
+
+
+def written_names(module: surface.Module) -> frozenset[str]:
+    """The dotted names a module writes anywhere in its statements.
+
+    Parameters
+    ----------
+    module : surface.Module
+        The module.
+
+    Returns
+    -------
+    frozenset of str
+        Every string of the syntax tree that holds a dot. A generated
+        member's name always does (`member_name`), so this covers every
+        member the module refers to; a string that happens to equal a
+        member's name generates that member too.
+    """
+    found: set[str] = set()
+    # each visited value is kept alive, so a later value cannot reuse its id
+    seen: dict[int, object] = {}
+    pending: list[object] = [module]
+    while pending:
+        value = pending.pop()
+        if type(value) is str:
+            if "." in value:
+                found.add(value)
+            continue
+        if id(value) in seen:
+            continue
+        seen[id(value)] = value
+        if isinstance(value, dx.Model):
+            pending.extend(getattr(value, name) for name in type(value).__field_specs__)
+        elif isinstance(value, tuple | list | frozenset):
+            pending.extend(value)
+        elif isinstance(value, dict):
+            pending.extend(value.keys())
+            pending.extend(value.values())
+    return frozenset(found)
 
 
 def _substitute_let(
@@ -1186,6 +1232,7 @@ def lower_qvr_to_qiec(
     target_version: str = QIEC_ABI,
     elaborate_programs: bool = True,
     families: FamilyCatalog | None = None,
+    members: Iterable[str] = (),
 ) -> QiecModule:
     """Check and lower the QIEC projection of one parsed QVR module.
 
@@ -1208,6 +1255,10 @@ def lower_qvr_to_qiec(
     families : FamilyCatalog or None
         Compilation-local custom distribution contracts and native bindings.
         Only the semantic contracts are retained in the checked module.
+    members : Iterable[str]
+        Generated relation and string-graph members to declare although
+        the module does not write their names, such as an entry a caller
+        runs.
 
     Returns
     -------
@@ -1237,6 +1288,7 @@ def lower_qvr_to_qiec(
         target_version=target_version,
         elaborate_programs=elaborate_programs,
         families=families,
+        members=members,
     ).module
 
 
@@ -1329,8 +1381,40 @@ def _lower_qvr_with_companions(
     target_version: str = QIEC_ABI,
     elaborate_programs: bool = True,
     families: FamilyCatalog | None = None,
+    members: Iterable[str] = (),
 ) -> CheckedQvrQiec:
-    """Run the checked lowering route once, retaining its source companions."""
+    """Run the checked lowering route once, retaining its source companions.
+
+    Parameters
+    ----------
+    module : surface.Module
+        The parsed module.
+    module_name : str or None
+        The name identities derive from; None takes it from `file_path`.
+    file_path : str
+        The path recorded on diagnostics.
+    source_version : str
+        The source protocol the module is written against.
+    target_version : str
+        The kernel ABI to lower to.
+    elaborate_programs : bool
+        Whether ``program`` declarations become computations.
+    families : FamilyCatalog or None
+        Compilation-local distribution contracts and native bindings.
+    members : Iterable[str]
+        Generated members to declare although the module does not write
+        their names.
+
+    Returns
+    -------
+    CheckedQvrQiec
+        The checked module with its source companions.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If the source is rejected.
+    """
     if module_name is None:
         module_name = _module_name(file_path)
     _refuse_module_statements(module, file_path)
@@ -1379,6 +1463,7 @@ def _lower_qvr_with_companions(
         distribution_families=families.definitions if families is not None else (),
         structures=structures.structures,
         spellings=spellings,
+        members=tuple(sorted({*members, *written_names(non_qiec_projection(module))})),
     )
     lowerer = _QvrQiecCompanionLowerer()
     try:
@@ -2170,6 +2255,9 @@ class _Elaborator(
     def __init__(self, source: QvrQiecSource) -> None:
         self.source = source
         self.statements = source.syntax.statements
+        # the generated members to declare: the ones the syntax names and
+        # the ones asked for from outside it
+        self.demanded_members = written_names(source.syntax) | frozenset(source.members)
         self.index_sorts: dict[str, UserIndexSort] = {}
         self.families: dict[str, FamilyDecl] = {}
         self.constructors: dict[str, ConstructorDecl] = {}
@@ -9404,6 +9492,7 @@ __all__ = [
     "has_qiec_surface",
     "lower_qvr_to_qiec",
     "non_qiec_projection",
+    "written_names",
     "placeholder_name",
     "qiec_projection",
 ]

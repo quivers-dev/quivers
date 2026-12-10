@@ -8,6 +8,7 @@ other QVR declarations in the same source module with their compiler.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
@@ -302,6 +303,7 @@ def analyze_module(
     module_name: str,
     file_path: str | None = None,
     compile_categorical: bool = True,
+    members: Iterable[str] = (),
 ) -> ToolingAnalysis:
     """Run the QIEC lowerer and existing compiler without conflating them.
 
@@ -323,6 +325,9 @@ def analyze_module(
         Also compile ordinary declarations. A caller with an independently
         established family-shape error may disable this pass while retaining
         QIEC diagnostics from the shared analyzer.
+    members : Iterable[str]
+        Generated relation and string-graph members to declare beyond those
+        the module names, such as a member a tool is asked to run.
 
     Returns
     -------
@@ -342,6 +347,7 @@ def analyze_module(
             module,
             module_name=module_name,
             file_path=file_path or "<source>",
+            members=members,
         )
         qiec_module = compiler.qiec_module
         if qiec_module is not None and qiec_module.gap:

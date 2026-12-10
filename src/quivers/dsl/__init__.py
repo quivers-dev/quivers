@@ -32,7 +32,7 @@ Quick start
     optimizer = torch.optim.Adam(program.parameters())
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -152,6 +152,7 @@ from quivers.dsl.qiec_lowering import (
     non_qiec_projection,
     placeholder_name,
     qiec_projection,
+    written_names,
 )
 from quivers.family_catalog import FamilyCatalog
 from quivers.program import Program
@@ -189,6 +190,7 @@ def _compile_flat(
     module_name: str,
     file_path: str,
     data: dict | None,
+    members: Iterable[str] = (),
 ) -> Program:
     """Compile a flat program, locating errors in imported modules.
 
@@ -202,6 +204,9 @@ def _compile_flat(
         The root module's file.
     data : dict | None
         Bindings for ``from_data("KEY")`` initializers.
+    members : Iterable[str]
+        Generated relation and string-graph members to declare beyond those
+        the source names.
 
     Returns
     -------
@@ -229,7 +234,9 @@ def _compile_flat(
         except HoleError as error:
             raise CompileError(str(error), 0, 0) from error
     _refuse_unfilled(flat, file_path)
-    compiler = Compiler(flat.module, module_name=module_name, file_path=file_path)
+    compiler = Compiler(
+        flat.module, module_name=module_name, file_path=file_path, members=members
+    )
     if data is not None:
         compiler.bind_data(data)
     try:
@@ -468,6 +475,7 @@ def loads(
     modules: Mapping[str, str] | None = None,
     roots: tuple[str | Path, ...] = (),
     file_path: str | Path | None = None,
+    members: Iterable[str] = (),
 ) -> Program:
     """Compile .qvr source text into a trainable Program.
 
@@ -492,6 +500,10 @@ def loads(
         The file the source was read from, which the module's relative
         file references (the table of a table-backed relation) are read
         against, and which diagnostics name; None for text with no file.
+    members : Iterable[str]
+        Generated members to declare and check beyond those the source
+        names, such as ``("R.best",)``: a text relation or string graph
+        declares only the queries and renderings that are used.
 
     Returns
     -------
@@ -518,6 +530,7 @@ def loads(
         module_name="source",
         file_path="<source>" if file_path is None else str(file_path),
         data=data,
+        members=members,
     )
 
 
@@ -526,6 +539,7 @@ def load(
     *,
     data: dict | None = None,
     roots: tuple[str | Path, ...] | None = None,
+    members: Iterable[str] = (),
 ) -> Program:
     """Load and compile a .qvr file into a trainable Program.
 
@@ -542,6 +556,9 @@ def load(
         initializers in the file, as in `loads`.
     roots : tuple[str | Path, ...], optional
         Directories module paths are relative to.
+    members : Iterable[str]
+        Generated members to declare beyond those the file names, as in
+        `loads`.
 
     Returns
     -------
@@ -562,7 +579,11 @@ def load(
     """
     flat = interpret_file(path, roots=roots)
     return _compile_flat(
-        flat, module_name=Path(path).stem, file_path=str(path), data=data
+        flat,
+        module_name=Path(path).stem,
+        file_path=str(path),
+        data=data,
+        members=members,
     )
 
 
@@ -704,6 +725,7 @@ __all__ = [
     "static_argument_to_source",
     "substitute_let_expr",
     "walk_let_expr",
+    "written_names",
     "open_atoms",
     "slot_classes",
 ]
