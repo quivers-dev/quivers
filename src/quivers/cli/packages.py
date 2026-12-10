@@ -607,6 +607,34 @@ def publish_main(args: argparse.Namespace) -> int:
     return 0
 
 
+def _request_grant_main(args: argparse.Namespace) -> int:
+    from quivers.packages._grant_requests import request_grant
+
+    uri = request_grant(args.index or DEFAULT_INDEX_URL, args.name)
+    print(f"requested review at {uri}")
+    return 0
+
+
+def _notify_grants_main(args: argparse.Namespace) -> int:
+    from quivers.packages._grant_notifications import notify_grants
+
+    state = (
+        Path(args.state)
+        if args.state
+        else Path.home() / ".local/state/quivers/grants.sqlite3"
+    )
+    return notify_grants(
+        args.index or DEFAULT_INDEX_URL,
+        publishers=args.publisher or (),
+        relay=args.relay,
+        emails=args.email or (),
+        mentions=args.mention or (),
+        bot=args.bot,
+        state=state,
+        dry_run=args.dry_run,
+    )
+
+
 def grant_main(args: argparse.Namespace) -> int:
     """Run ``qvr grant``.
 
@@ -726,6 +754,8 @@ def main(args: argparse.Namespace) -> int:
         "bump": bump_main,
         "publish": publish_main,
         "grant": grant_main,
+        "request-grant": _request_grant_main,
+        "notify-grants": _notify_grants_main,
     }
     try:
         return commands[str(args.cmd)](args)

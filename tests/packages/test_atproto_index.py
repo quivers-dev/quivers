@@ -1148,3 +1148,159 @@ def test_offline_build_replays_publisher_records_and_checks_manifest(
     manifest.write_text(manifest.read_text().replace("alice.test", "bob.test"))
     assert main(["build", "--offline"]) == 1
     assert "has no DID pin for bob.test" in capsys.readouterr().err
+
+
+def test_request_grant_and_notify_maintainers(
+    network: FakeNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from unittest.mock import patch
+    from lairs._aturi import is_tid
+    from quivers.packages._grant_requests import REQUEST
+
+    monkeypatch.setattr(
+        atindex,
+        "connect_owned_repository",
+        lambda url=None: network.repository(actor_of(url) if url else ALICE),
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["qvr", "request-grant", "worlds", "--index", INDEX]
+    )
+    assert main() == 1
+    assert "needs an available release" in capsys.readouterr().err
+    _publish_worlds(network, tmp_path)
+    assert main() == 0
+    [key] = [key for key in network.records if key[1] == REQUEST]
+    request = network.value(*key)
+    _fits(_record_definition(REQUEST), request)
+    assert request["index"] == INDEX_DID
+    assert request["package"] == {
+        "uri": WORLDS_URI,
+        "cid": network.cid(ALICE, PACKAGE_COLLECTION, "worlds"),
+    }
+    assert main() == 0
+    assert request == network.value(*key)
+    assert (INDEX_DID, ENTRY_COLLECTION, "worlds") not in network.records
+
+    state = tmp_path / "reviews.sqlite"
+    args = [
+        "qvr",
+        "notify-grants",
+        "--index",
+        INDEX,
+        "--publisher",
+        ALICE,
+        "--state",
+        str(state),
+        "--email",
+        "grants@quivers.dev",
+        "--mention",
+        "index.test",
+        "--bot",
+        "at://bob.test",
+    ]
+    monkeypatch.setattr(sys, "argv", [*args, "--dry-run"])
+    assert main() == 0
+    assert f"pending @{ALICE}/worlds 1.0.0" in capsys.readouterr().out
+    assert not state.exists()
+    monkeypatch.setenv("QVR_SMTP_HOST", "mail.test")
+    monkeypatch.setenv("QVR_SMTP_FROM", "registry@quivers.dev")
+    monkeypatch.setenv("QVR_SMTP_USERNAME", "registry")
+    monkeypatch.setenv("QVR_SMTP_PASSWORD", "test-password")
+    monkeypatch.setattr(sys, "argv", args)
+    with patch("smtplib.SMTP_SSL") as tls:
+        smtp = tls.return_value.__enter__.return_value
+        smtp.send_message.side_effect = [OSError("test-password"), None]
+        assert main() == 1
+        assert "test-password" not in capsys.readouterr().err
+        [post] = [k for k in network.records if k[1] == "app.bsky.feed.post"]
+        assert post[0] == BOB and is_tid(post[2])
+        value = network.value(*post)
+        assert value["text"].startswith(f"@index.test Please review @{ALICE}/worlds")
+        assert value["facets"][0]["features"][0] == {
+            "$type": "app.bsky.richtext.facet#mention",
+            "did": INDEX_DID,
+        }
+        assert value["facets"][0]["index"] == {
+            "byteStart": 0,
+            "byteEnd": len("@index.test"),
+        }
+        assert main() == main() == 0
+        assert smtp.send_message.call_count == 2
+        smtp.login.assert_called_with("registry", "test-password")
+        first, second = [call.args[0] for call in smtp.send_message.call_args_list]
+        assert first["Message-ID"] == second["Message-ID"]
+        assert str(second["To"]) == "grants@quivers.dev"
+        assert f"qvr grant at://{INDEX_DID} @{ALICE}/worlds" in second.get_content()
+        assert [k for k in network.records if k[1] == "app.bsky.feed.post"] == [post]
+        _grant(network, "@alice.test/worlds")
+        monkeypatch.setattr(sys, "argv", [*args, "--email", "another@test.example"])
+        assert main() == 0
+        assert smtp.send_message.call_count == 2
+
+
+def test_review_queue_verifies_ownership_identity_and_availability(
+    network: FakeNetwork, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from quivers.packages._grant_requests import REQUEST, pending_reviews, request_grant
+
+    _publish_worlds(network, tmp_path)
+    owner = network.repository(ALICE)
+    index = network.repository(INDEX_DID)
+    monkeypatch.setattr(atindex, "connect_owned_repository", lambda: owner)
+    uri = request_grant(INDEX, "worlds")
+    key = uri.rsplit("/", 1)[-1]
+    record = network.value(ALICE, REQUEST, key)
+    network.put(BOB, REQUEST, key, record)
+    assert not list(pending_reviews(index, network.repository(BOB)))
+    assert not list(pending_reviews(network.repository(BOB), owner))
+    for changed in (
+        {"package": {"uri": WORLDS_URI, "cid": "stale"}},
+        {"createdAt": "invalid"},
+        {"package": False},
+    ):
+        network.put(ALICE, REQUEST, key, {**record, **changed})
+        assert not list(pending_reviews(index, owner))
+    network.put(ALICE, REQUEST, key, record)
+    assert len(list(pending_reviews(index, owner))) == 1
+    Publisher(owner).yank("worlds", Version.parse("1.0.0"), yanked=True)
+    assert not list(pending_reviews(index, owner))
+
+
+def test_scan_grant_requests_follows_relay_cursors_and_deduplicates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from quivers.packages._grant_discovery import discover
+    from quivers.packages._grant_requests import REQUEST
+
+    def page(
+        client: httpx.Client, url: str, *, params: dict[str, str]
+    ) -> httpx.Response:
+        assert url.endswith("/xrpc/com.atproto.sync.listReposByCollection")
+        assert params["collection"] == REQUEST
+        data = {"repos": [{"did": ALICE}], "cursor": "next"}
+        if "cursor" in params:
+            assert params["cursor"] == "next"
+            data = {"repos": [{"did": ALICE}, {"did": "not-a-did"}, {"did": BOB}]}
+        return httpx.Response(200, json=data, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx.Client, "get", page)
+    assert list(discover("https://relay.test")) == [ALICE, BOB]
+
+
+def test_relay_publishers_cannot_redirect_scans_to_private_services(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import socket
+    from quivers.packages._grant_discovery import _PublicTransport
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *args, **kwargs: [(2, 1, 6, "", ("169.254.169.254", 443))],
+    )
+    with httpx.Client(transport=_PublicTransport()) as client:
+        with pytest.raises(PackageIndexError, match="non-public"):
+            client.get("https://pds.test/")

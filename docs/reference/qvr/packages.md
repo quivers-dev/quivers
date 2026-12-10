@@ -478,6 +478,59 @@ Publication options include an explicit destination, `--git URL`,
 `QVR_ATPROTO_IDENTIFIER` and `QVR_ATPROTO_APP_PASSWORD` let CI sign in
 with a secret from its runner. The session from `lairs login` also works.
 
+### Request a short name
+
+After publishing, run `qvr request-grant worlds`. For a different index,
+add `--index at://index.example`. The command writes a public
+`dev.quivers.package.grantRequest` record to the signed-in publisher's
+repository. It names the index by DID and the package by AT-URI and CID.
+One request covers the package across releases. Repeating the command
+reuses the record. The index maintainer decides whether to grant the name.
+
+### Notify index maintainers
+
+Run `qvr notify-grants --dry-run` to list pending reviews. By default the
+command queries the relay at `https://bsky.network` for repositories that
+hold grant requests, then checks the records on each publisher's PDS.
+Use `--relay URL` for another relay, or repeat `--publisher DID` to scan
+specific repositories directly. An index sees requests addressed to its
+DID for packages owned by the requesting publisher with an available
+release and a current package CID. A name with any existing grant drops
+out of the queue.
+
+Schedule the command on a host with persistent storage, for instance
+every ten minutes with cron. Run the following as the notification bot.
+Replace `alerts.example` with the bot's account and configure its session
+with `qvr login` or the atproto environment variables above.
+
+```bash
+qvr notify-grants --email grants@quivers.dev --mention quivers.dev --bot at://alerts.example
+```
+
+- For email, set `QVR_SMTP_HOST` and `QVR_SMTP_FROM`. Delivery uses SMTP
+  over TLS on `QVR_SMTP_PORT` (465 by default). For authenticated SMTP,
+  provide `QVR_SMTP_USERNAME` and `QVR_SMTP_PASSWORD` through the host's
+  secret store. The email includes the publisher-qualified inspection
+  and grant commands.
+- For atproto, `--mention` sends a **public Bluesky post** with a mention
+  facet targeting the maintainer's DID. Use a dedicated bot account
+  distinct from the index and recipient. The recipient's notification
+  settings control whether Bluesky shows the alert.
+- Use either channel or both. Repeat each option for multiple maintainers.
+  Use the same `--index` as the publisher. The default is the Quivers index.
+
+Each run records receipts by index, publisher, package and recipient in
+`~/.local/state/quivers/grants.sqlite3`. Set `--state FILE` to choose a
+persistent location. A failed delivery returns a nonzero exit status.
+The next run retries failed recipients and skips successful ones. A retry
+uses the same post key or email Message-ID. A mail server that accepts
+a message and drops the connection before acknowledging it may deliver
+a duplicate. Dry runs leave the delivery history untouched.
+
+Inspect the package with `qvr info @<did>/<name>` and check the name
+before running `qvr grant` as the index account. A grant can replace an
+existing assignment.
+
 ### Version documentation and yanks
 
 Run `qvr info worlds` to see the publisher, grant status, available and

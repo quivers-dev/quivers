@@ -1,0 +1,20 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.package.grantRequest",
+  "description": "A publisher asks an index account to review a package for a short name.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["index", "package", "createdAt"],
+        "properties": {
+          "index": { "type": "string", "format": "did" },
+          "package": { "type": "ref", "ref": "com.atproto.repo.strongRef" },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

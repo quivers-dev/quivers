@@ -4,6 +4,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Added
+
+- Publishers can request a short name with `qvr request-grant`. Index maintainers can run `qvr notify-grants` to receive pending reviews by email and public Bluesky mention. Each recipient has a separate delivery history.
+
 ## [0.86.0] - 2026-12-10
 
 ### Added

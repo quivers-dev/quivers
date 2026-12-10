@@ -191,6 +191,53 @@ def add_package_parsers(
         action="store_true",
         help="Check the release and preview its destination.",
     )
+    request = sub.add_parser(
+        "request-grant", help="Request a short name for a published package."
+    )
+    request.add_argument("name", metavar="NAME")
+    request.add_argument(
+        "--index", metavar="AT_URL", help="Index account (default: Quivers)."
+    )
+    notify = sub.add_parser(
+        "notify-grants",
+        help="Check pending grant requests and notify index maintainers.",
+    )
+    notify.add_argument(
+        "--index", metavar="AT_URL", help="Index account (default: Quivers)."
+    )
+    notify.add_argument(
+        "--publisher",
+        action="append",
+        help="Scan this publisher instead of discovering publishers via the relay. Repeatable.",
+    )
+    notify.add_argument(
+        "--relay",
+        default="https://bsky.network",
+        help="Collection directory for publisher discovery.",
+    )
+    notify.add_argument(
+        "--email",
+        action="append",
+        help="Send email to this maintainer via SMTP. Repeatable.",
+    )
+    notify.add_argument(
+        "--mention",
+        action="append",
+        help="Publicly mention this maintainer's Bluesky handle. Repeatable.",
+    )
+    notify.add_argument(
+        "--bot", metavar="AT_URL", help="Signed-in bot account for public mentions."
+    )
+    notify.add_argument(
+        "--state",
+        metavar="FILE",
+        help="SQLite delivery history (default: ~/.local/state/quivers/grants.sqlite3).",
+    )
+    notify.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="List pending reviews without sending notifications or storing receipts.",
+    )
     granting = sub.add_parser(
         "grant",
         help="Grant a published package its name in the signed-in account's atproto "
