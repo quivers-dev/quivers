@@ -19,9 +19,10 @@ expanded in source order for each binding.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field
 from itertools import product
 import math
+
+import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     QiecRelationArc,
@@ -66,8 +67,7 @@ class RelationExpansionError(ValueError):
         self.col = col
 
 
-@dataclass(frozen=True)
-class Axis:
+class Axis(dx.Model):
     """One axis of an indexed weight: an enumerated object or a range.
 
     Parameters
@@ -100,8 +100,7 @@ class Axis:
         return str(value)
 
 
-@dataclass(frozen=True)
-class WeightSlot:
+class WeightSlot(dx.Model):
     """One weight slot of the expanded topology.
 
     Parameters
@@ -123,8 +122,7 @@ class WeightSlot:
     constant: float | None = None
 
 
-@dataclass(frozen=True)
-class WeightField:
+class WeightField(dx.Model):
     """One field of the weights record: a scalar or an indexed weight.
 
     Parameters
@@ -133,13 +131,14 @@ class WeightField:
         The field's label.
     axes : tuple of Axis
         The axes of an indexed weight, empty for a scalar.
-    where : tuple of int
-        The line and column of its first use.
+    line, col : int
+        The position of its first use, zero when it has none.
     """
 
     name: str
     axes: tuple[Axis, ...] = ()
-    where: tuple[int, int] = (0, 0)
+    line: int = 0
+    col: int = 0
 
     @property
     def shape(self) -> tuple[int, ...]:
@@ -153,8 +152,41 @@ class WeightField:
         ]
 
 
-@dataclass(frozen=True)
-class ExpandedRelation:
+class RelationArc(dx.Model):
+    """One arc of an expanded relation.
+
+    Parameters
+    ----------
+    source, target : int
+        The states the arc leaves and enters.
+    labels : tuple of int or None
+        The symbol it reads on each tape, None for epsilon.
+    slot : str
+        The name of its weight slot.
+    """
+
+    source: int
+    target: int
+    labels: tuple[int | None, ...]
+    slot: str
+
+
+class RelationMark(dx.Model):
+    """An initial or final weight of one state of an expanded relation.
+
+    Parameters
+    ----------
+    state : int
+        The marked state.
+    slot : str
+        The name of its weight slot.
+    """
+
+    state: int
+    slot: str
+
+
+class ExpandedRelation(dx.Model):
     """The topology a relation declaration expands to.
 
     Parameters
@@ -163,10 +195,10 @@ class ExpandedRelation:
         The number of states.
     state_names : tuple of str
         A readable name for each state, for diagnostics.
-    arcs : tuple
-        Source, target, labels (None for epsilon), and slot name per arc.
-    initial, final : tuple
-        State and slot name per mark, in expansion order.
+    arcs : tuple of RelationArc
+        The arcs in expansion order.
+    initial, final : tuple of RelationMark
+        The marks in expansion order.
     slots : dict
         Each slot by name.
     fields : dict
@@ -177,11 +209,11 @@ class ExpandedRelation:
 
     n_states: int
     state_names: tuple[str, ...]
-    arcs: tuple[tuple[int, int, tuple[int | None, ...], str], ...]
-    initial: tuple[tuple[int, str], ...]
-    final: tuple[tuple[int, str], ...]
-    slots: Mapping[str, WeightSlot]
-    fields: Mapping[str, WeightField]
+    arcs: tuple[RelationArc, ...]
+    initial: tuple[RelationMark, ...]
+    final: tuple[RelationMark, ...]
+    slots: dict[str, WeightSlot]
+    fields: dict[str, WeightField]
     digest: str | None = None
 
     @property
@@ -190,9 +222,9 @@ class ExpandedRelation:
         return tuple(
             dict.fromkeys(
                 (
-                    *(slot for _, slot in self.initial),
-                    *(arc[3] for arc in self.arcs),
-                    *(slot for _, slot in self.final),
+                    *(mark.slot for mark in self.initial),
+                    *(arc.slot for arc in self.arcs),
+                    *(mark.slot for mark in self.final),
                 )
             )
         )
@@ -203,24 +235,36 @@ def constant_slot(value: float) -> str:
     return f"={value!r}"
 
 
-@dataclass
 class _Builder:
-    """The mutable state of one expansion."""
+    """The mutable state of one expansion.
 
-    declaration: QiecRelationDecl
-    objects: Mapping[str, Symbols]
-    alphabets: tuple[Symbols | None, ...]
-    states: dict[str, tuple[int, tuple[QiecRelationBinder, ...]]] = field(
-        default_factory=dict
-    )
-    state_names: list[str] = field(default_factory=list)
-    arcs: list[tuple[int, int, tuple[int | None, ...], str]] = field(
-        default_factory=list
-    )
-    initial: list[tuple[int, str]] = field(default_factory=list)
-    final: list[tuple[int, str]] = field(default_factory=list)
-    slots: dict[str, WeightSlot] = field(default_factory=dict)
-    fields: dict[str, WeightField] = field(default_factory=dict)
+    Parameters
+    ----------
+    declaration : QiecRelationDecl
+        The relation being expanded.
+    objects : Mapping[str, tuple of str]
+        The symbols of every enumerated object of the module, by name.
+    alphabets : tuple
+        The symbol names of each tape's alphabet, or None for a numbered
+        alphabet.
+    """
+
+    def __init__(
+        self,
+        declaration: QiecRelationDecl,
+        objects: Mapping[str, Symbols],
+        alphabets: tuple[Symbols | None, ...],
+    ) -> None:
+        self.declaration = declaration
+        self.objects = objects
+        self.alphabets = alphabets
+        self.states: dict[str, tuple[int, tuple[QiecRelationBinder, ...]]] = {}
+        self.state_names: list[str] = []
+        self.arcs: list[RelationArc] = []
+        self.initial: list[RelationMark] = []
+        self.final: list[RelationMark] = []
+        self.slots: dict[str, WeightSlot] = {}
+        self.fields: dict[str, WeightField] = {}
 
     # -- domains and values ------------------------------------------------
 
@@ -236,7 +280,12 @@ class _Builder:
                 )
             values = tuple(range(domain.low, domain.high))
             return (
-                Axis(f"{domain.low}..{domain.high}", None, domain.low, len(values)),
+                Axis(
+                    label=f"{domain.low}..{domain.high}",
+                    symbols=None,
+                    low=domain.low,
+                    size=len(values),
+                ),
                 values,
             )
         symbols = self.objects.get(domain.object)
@@ -247,7 +296,10 @@ class _Builder:
                 binder.line,
                 binder.col,
             )
-        return Axis(domain.object, symbols, 0, len(symbols)), symbols
+        return (
+            Axis(label=domain.object, symbols=symbols, low=0, size=len(symbols)),
+            symbols,
+        )
 
     def value(
         self,
@@ -409,7 +461,9 @@ class _Builder:
                     *where,
                 )
             name = constant_slot(value)
-            self.slots.setdefault(name, WeightSlot(name, None, constant=value))
+            self.slots.setdefault(
+                name, WeightSlot(name=name, field=None, constant=value)
+            )
             return name
         axes: list[Axis] = []
         values: list[Value] = []
@@ -422,12 +476,14 @@ class _Builder:
                 )
             axes.append(binders[term.name])
             values.append(env[term.name])
-        used = WeightField(weight.name, tuple(axes), where)
+        used = WeightField(
+            name=weight.name, axes=tuple(axes), line=where[0], col=where[1]
+        )
         known = self.fields.setdefault(weight.name, used)
         if not known.same_layout(used):
             raise RelationExpansionError(
                 f"weight {weight.name!r} is {_layout(used)} here and "
-                f"{_layout(known)} at line {known.where[0]}",
+                f"{_layout(known)} at line {known.line}",
                 *where,
             )
         if not axes:
@@ -438,7 +494,9 @@ class _Builder:
             position = tuple(
                 axis.position(value) for axis, value in zip(axes, values, strict=True)
             )
-        self.slots.setdefault(name, WeightSlot(name, weight.name, position))
+        self.slots.setdefault(
+            name, WeightSlot(name=name, field=weight.name, position=position)
+        )
         return name
 
     # -- guards ------------------------------------------------------------
@@ -535,14 +593,14 @@ class _Builder:
                     *where,
                 )
             self.arcs.append(
-                (
-                    self.state(item.source, env, where),
-                    self.state(item.target, env, where),
-                    tuple(
+                RelationArc(
+                    source=self.state(item.source, env, where),
+                    target=self.state(item.target, env, where),
+                    labels=tuple(
                         self.label(tape, term, env, where)
                         for tape, term in enumerate(item.labels)
                     ),
-                    self.weight(item.weight, env, where, axes),
+                    slot=self.weight(item.weight, env, where, axes),
                 )
             )
             return
@@ -550,9 +608,9 @@ class _Builder:
             where = (item.line, item.col)
             marks = self.initial if item.boundary == "initial" else self.final
             marks.append(
-                (
-                    self.state(item.state, env, where),
-                    self.weight(item.weight, env, where, axes),
+                RelationMark(
+                    state=self.state(item.state, env, where),
+                    slot=self.weight(item.weight, env, where, axes),
                 )
             )
             return
@@ -637,7 +695,9 @@ def expand_relation(
 __all__ = [
     "Axis",
     "ExpandedRelation",
+    "RelationArc",
     "RelationExpansionError",
+    "RelationMark",
     "WeightField",
     "WeightSlot",
     "constant_slot",

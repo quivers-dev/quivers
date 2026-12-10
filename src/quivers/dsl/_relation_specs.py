@@ -195,16 +195,21 @@ def _specification(
         input_tapes=count,
         n_states=expanded.n_states,
         arcs=tuple(
-            Arc(source=source, target=target, labels=labels, weight=positions[slot])
-            for source, target, labels, slot in expanded.arcs
+            Arc(
+                source=arc.source,
+                target=arc.target,
+                labels=arc.labels,
+                weight=positions[arc.slot],
+            )
+            for arc in expanded.arcs
         ),
         initial=tuple(
-            Boundary(state=state, weight=positions[slot])
-            for state, slot in expanded.initial
+            Boundary(state=mark.state, weight=positions[mark.slot])
+            for mark in expanded.initial
         ),
         final=tuple(
-            Boundary(state=state, weight=positions[slot])
-            for state, slot in expanded.final
+            Boundary(state=mark.state, weight=positions[mark.slot])
+            for mark in expanded.final
         ),
         weight_names=slots,
     )
@@ -408,8 +413,8 @@ def authored_relation_specs(
                         f"{_layout_text(known)} in relation {owner!r}",
                         code="qiec-relation-declaration",
                         file=file_path,
-                        line=used.where[0] or declaration.line,
-                        column=used.where[1] if used.where[0] else declaration.col,
+                        line=used.line or declaration.line,
+                        column=used.col if used.line else declaration.col,
                     )
 
     dependencies = {
