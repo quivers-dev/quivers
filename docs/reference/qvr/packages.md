@@ -32,6 +32,10 @@ grammar = { path = "../grammar" }
 
 [indexes]
 main = "https://example.org/qvr-index.git"
+
+[data]
+norms = { path = "data/norms.csv" }
+ewt = { layers = "at://did:plc:abc/pub.layers.corpus.corpus/ewt", path = "data/ewt" }
 ```
 
 | Key | Meaning |
@@ -44,6 +48,7 @@ main = "https://example.org/qvr-index.git"
 | `links` | links this package's builds use, overriding every default |
 | `dependencies` | each dependency, from a `path`, a `git` repository at `rev` (a commit, a tag, or a branch), or an indexed `version` |
 | `indexes` | the package indexes indexed dependencies are looked up in |
+| `data` | the [data the package ships](#data-dependencies) beside its code: a file inside the package, or a Layers collection read from a Lairs dataset directory |
 
 A module of the package `discourse` is `discourse` or `discourse.*`, found below `source`:
 `discourse.score` is `src/discourse/score.qvr`. An unknown key, a mistyped value, a module outside
@@ -55,6 +60,27 @@ qvr.toml: dependencies.worlds: '>=1.0.0' is a version range; a dependency names 
 version it was built against (e.g. 1.2.0), and any later version on that compatibility line
 satisfies it
 ```
+
+### Data dependencies
+
+A `[data]` entry names data the package depends on, by a lowercase name. An entry with only `path`
+is a file inside the package. An entry with `layers` is a [Layers](https://github.com/layers-pub)
+collection: `layers` is the AT-URI of its record (a corpus, for a pulled dataset) in DID form, and
+`path` is a Lairs dataset directory inside the package that holds it, as `lairs pull` writes one.
+The records are read at the directory's complete dataset pin, which Lairs verifies record by record
+and which must name the same AT-URI, or at the full Lairs commit an optional `revision` gives:
+
+```toml
+[data]
+ewt = { layers = "at://did:plc:abc/pub.layers.corpus.corpus/ewt", path = "data/ewt", revision = "4be1..." }
+```
+
+`qvr lock` pins every entry by the BLAKE3 digest experiments pin data with: a file's bytes, or the
+portable Layers snapshot of the collection's records, which also fixes the commit they were read at
+and the lexicon tree that validated them. Reading a Layers collection needs `quivers[layers]`.
+`Workspace.data(name)` returns the bytes the lockfile pins, checked against the pin: a file's
+content, or the collection's portable snapshot, which `LayersSnapshot.from_bytes` opens and an
+experiment's `.layers.json` reader decodes.
 
 ### Versions and compatibility
 
@@ -127,12 +153,29 @@ unchanged; `interface` is the digest of its [public interface](modules.md#identi
 Nothing about the machine (cache locations, absolute paths, times) enters the file. The standard
 library is recorded by its version alone.
 
+Data dependencies are pinned too, the root's under `[[data]]` and a dependency's under
+`[[package.data]]`. A lockfile that pins data is written with `lock-version = 2`, so a `qvr` that
+predates data pins refuses it instead of skipping them; one without data keeps `lock-version = 1`:
+
+```toml
+[[data]]
+name = "ewt"
+source = "layers"
+location = "data/ewt"
+uri = "at://did:plc:abc/pub.layers.corpus.corpus/ewt"
+revision = "4be1..."
+schema = "93d7..."
+records = 16622
+blake3 = "c05e..."
+```
+
 ## Building
 
 `qvr build` resolves the manifest against the lockfile (the index and git commits it records, so a
 build whose commits are cached needs no network), refuses a lockfile the manifest has moved away
-from, recomputes every pinned module's hashes and refuses any that differ, and checks every module
-of the package:
+from, recomputes every pinned module's hashes and refuses any that differ, reads every data
+dependency again and refuses any whose digest differs from its pin (`package-data-mismatch`), and
+checks every module of the package:
 
 ```text
 qvr: error[package-pin-mismatch]: qvr.lock pins core hash 1f9e0c3a4b6d8e2f for module

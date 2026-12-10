@@ -9,13 +9,13 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from quivers.experiments.data import PIN_ALGORITHM, checked_data_reader, file_digest
-from quivers.experiments.layers import (
+from quivers.layers import (
     LayersSnapshot,
     LayersSnapshotError,
     TokenAlignment,
     TokenizationView,
-    _record,
 )
+from quivers.layers.snapshot import decode_record
 from quivers.experiments.provenance import outputs_digest, prov_document
 from quivers.experiments.runner import RECORD_FORMAT
 from quivers.qiec.serialization import JsonValue
@@ -70,7 +70,7 @@ def _derived_record(
     metadata = dict(given_metadata or {})
     metadata.setdefault("tool", "Quivers")
     body["metadata"] = metadata
-    model = _record(uri, body)
+    model = decode_record(uri, body)
 
     if not isinstance(model, (annotation.AnnotationLayer, alignment.Alignment)):
         raise LayersSnapshotError(f"{uri}: expected an annotation layer or alignment")

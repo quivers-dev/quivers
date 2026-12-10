@@ -581,6 +581,7 @@ nav:
       - Engine identity: api/incremental/engine.md
       - Source identity: api/incremental/identity.md
       - Migration hash gate: api/incremental/migration_gate.md
+    - Layers Snapshots: api/layers.md
     - Packages:
       - Overview: api/packages/index.md
       - Manifests and versions: api/packages/manifest.md
@@ -594,7 +595,6 @@ nav:
       - Plans and hashes: api/experiments/plan.md
       - Runs and records: api/experiments/runner.md
       - Pinned data: api/experiments/data.md
-      - Layers snapshots: api/experiments/layers.md
       - Finite learning: api/learning.md
       - Inference methods: api/experiments/methods.md
       - Reference checks: api/experiments/check.md

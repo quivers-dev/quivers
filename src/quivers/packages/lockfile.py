@@ -12,6 +12,12 @@ module it provides:
 * ``interface``, the digest of the module's public interface
   (`ModuleInterface.digest`), which its names enter.
 
+The lockfile also pins every data dependency a manifest's ``[data]`` table
+declares, the root's under ``[[data]]`` and a dependency's under
+``[[package.data]]``, by the BLAKE3 digest of its content: a file's bytes, or
+the portable snapshot of a Layers collection (`LayersSnapshot`), which fixes
+its records and the lexicon tree that interprets them.
+
 A build checks every pin before compiling anything, so a dependency whose
 content moved under an unchanged version or commit is refused. The file is
 a function of the manifest and the index alone: packages are sorted, paths
@@ -31,8 +37,18 @@ import didactic.api as dx
 from quivers.packages.manifest import LOCKFILE_NAME, TomlValue
 from quivers.packages.versions import Version, VersionError
 
-LOCK_FORMAT = 1
-"""The lockfile layout this module reads and writes."""
+LOCK_FORMAT = 2
+"""The newest lockfile layout this module reads and writes.
+
+Layout 2 adds data pins. A lockfile with no data pins is written in layout 1,
+which every reader understands; one with data pins is written in layout 2, so
+a reader that predates data pins refuses it rather than skipping them.
+"""
+
+_READABLE_FORMATS = (1, 2)
+
+type DataKind = Literal["file", "layers"]
+"""How a locked data dependency was read."""
 
 type SourceKind = Literal["path", "git", "index", "builtin"]
 """How a locked package was found."""
@@ -63,6 +79,42 @@ class LockedModule(dx.Model):
     interface: str
 
 
+class LockedData(dx.Model):
+    """The content pin of one data dependency.
+
+    Attributes
+    ----------
+    name : str
+        The name the manifest's ``[data]`` table gives it.
+    source : DataKind
+        How it was read.
+    location : str
+        The file or Lairs dataset directory, relative to its package's
+        directory.
+    blake3 : str
+        The BLAKE3 digest of its content: a file's bytes, or a Layers
+        collection's portable snapshot.
+    uri : str
+        For ``layers``, the collection record's AT-URI.
+    revision : str
+        For ``layers``, the Lairs repository commit the records were read at.
+    schema : str
+        For ``layers``, the hash of the lexicon tree the records were
+        validated against.
+    records : int
+        For ``layers``, the number of records in the snapshot.
+    """
+
+    name: str
+    source: DataKind
+    location: str
+    blake3: str
+    uri: str = ""
+    revision: str = ""
+    schema: str = ""
+    records: int = 0
+
+
 class LockedPackage(dx.Model):
     """One package of a locked build.
 
@@ -87,6 +139,8 @@ class LockedPackage(dx.Model):
         The names of the packages it depends on, sorted.
     modules : tuple[LockedModule, ...]
         Its modules' hashes, by path.
+    data : tuple[LockedData, ...]
+        Its data dependencies' pins, by name.
     """
 
     name: str
@@ -97,6 +151,7 @@ class LockedPackage(dx.Model):
     revision: str = ""
     dependencies: tuple[str, ...] = ()
     modules: tuple[LockedModule, ...] = ()
+    data: tuple[LockedData, ...] = ()
 
     def module(self, path: str) -> LockedModule | None:
         """The pin of one module.
@@ -148,12 +203,33 @@ class Lockfile(dx.Model):
         The indexes resolution read, by name.
     packages : tuple[LockedPackage, ...]
         Every package of the build except the root, by name.
+    data : tuple[LockedData, ...]
+        The root package's data dependencies' pins, by name.
     """
 
     root: str
     dependencies: tuple[str, ...] = ()
     indexes: tuple[LockedIndex, ...] = ()
     packages: tuple[LockedPackage, ...] = ()
+    data: tuple[LockedData, ...] = ()
+
+    def datum(self, name: str) -> LockedData | None:
+        """The pin of one of the root package's data dependencies.
+
+        Parameters
+        ----------
+        name : str
+            The data's name.
+
+        Returns
+        -------
+        LockedData | None
+            The pin, or ``None`` when the root pins no data of that name.
+        """
+        for datum in self.data:
+            if datum.name == name:
+                return datum
+        return None
 
     def package(self, name: str) -> LockedPackage | None:
         """The locked package of a name.
@@ -202,6 +278,27 @@ def _strings(items: tuple[str, ...]) -> str:
     return "[" + ", ".join(_string(item) for item in items) + "]"
 
 
+def _render_data(table: str, datum: LockedData) -> list[str]:
+    lines = [
+        "",
+        f"[[{table}]]",
+        f"name = {_string(datum.name)}",
+        f"source = {_string(datum.source)}",
+        f"location = {_string(datum.location)}",
+    ]
+    if datum.source == "layers":
+        lines.extend(
+            [
+                f"uri = {_string(datum.uri)}",
+                f"revision = {_string(datum.revision)}",
+                f"schema = {_string(datum.schema)}",
+                f"records = {datum.records}",
+            ]
+        )
+    lines.append(f"blake3 = {_string(datum.blake3)}")
+    return lines
+
+
 def render_lockfile(lock: Lockfile) -> str:
     """The lockfile as TOML text.
 
@@ -216,9 +313,10 @@ def render_lockfile(lock: Lockfile) -> str:
         Deterministic TOML: the same lockfile always renders to the same
         bytes.
     """
+    has_data = bool(lock.data) or any(package.data for package in lock.packages)
     lines = [
         "# Written by `qvr lock` from qvr.toml and the package indexes; do not edit.",
-        f"lock-version = {LOCK_FORMAT}",
+        f"lock-version = {LOCK_FORMAT if has_data else 1}",
         f"root = {_string(lock.root)}",
         f"dependencies = {_strings(lock.dependencies)}",
     ]
@@ -232,6 +330,8 @@ def render_lockfile(lock: Lockfile) -> str:
                 f"commit = {_string(index.commit)}",
             ]
         )
+    for datum in sorted(lock.data, key=lambda item: item.name):
+        lines.extend(_render_data("data", datum))
     for package in sorted(lock.packages, key=lambda item: item.name):
         lines.extend(
             [
@@ -259,6 +359,8 @@ def render_lockfile(lock: Lockfile) -> str:
                     f"interface = {_string(module.interface)}",
                 ]
             )
+        for datum in sorted(package.data, key=lambda item: item.name):
+            lines.extend(_render_data("package.data", datum))
     return "\n".join(lines) + "\n"
 
 
@@ -290,6 +392,31 @@ def _tables(
     return tables
 
 
+def _locked_data(table: dict[str, TomlValue], where: str) -> LockedData:
+    name = _field(table, "name", f"{where}: data")
+    here = f"{where}: data {name}"
+    source = _field(table, "source", here)
+    if source not in ("file", "layers"):
+        raise LockfileError(f"{here}: source {source!r} is not a data source kind")
+    location = _field(table, "location", here)
+    blake3 = _field(table, "blake3", here)
+    if source == "file":
+        return LockedData(name=name, source=source, location=location, blake3=blake3)
+    records = table.get("records")
+    if not isinstance(records, int) or isinstance(records, bool) or records < 0:
+        raise LockfileError(f"{here}: records must be a count")
+    return LockedData(
+        name=name,
+        source=source,
+        location=location,
+        blake3=blake3,
+        uri=_field(table, "uri", here),
+        revision=_field(table, "revision", here),
+        schema=_field(table, "schema", here),
+        records=records,
+    )
+
+
 def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
     """Read a lockfile from its text.
 
@@ -314,10 +441,20 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
         document: dict[str, TomlValue] = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise LockfileError(f"{where}: {error}") from error
-    if document.get("lock-version") != LOCK_FORMAT:
+    version = document.get("lock-version")
+    if version not in _READABLE_FORMATS or isinstance(version, bool):
         raise LockfileError(
-            f"{where}: lock-version must be {LOCK_FORMAT}; run `qvr lock` to "
-            "write the lockfile again"
+            f"{where}: lock-version must be one of "
+            + ", ".join(str(item) for item in _READABLE_FORMATS)
+            + "; run `qvr lock` to write the lockfile again"
+        )
+    if version == 1 and (
+        "data" in document
+        or any("data" in table for table in _tables(document, "package", where))
+    ):
+        raise LockfileError(
+            f"{where}: a lock-version 1 lockfile pins no data; run `qvr lock` "
+            "to write the lockfile again"
         )
     indexes = tuple(
         LockedIndex(
@@ -364,6 +501,9 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
                 revision=revision,
                 dependencies=_names(table, "dependencies", here),
                 modules=modules,
+                data=tuple(
+                    _locked_data(datum, here) for datum in _tables(table, "data", here)
+                ),
             )
         )
     return Lockfile(
@@ -371,6 +511,9 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
         dependencies=_names(document, "dependencies", where),
         indexes=indexes,
         packages=tuple(packages),
+        data=tuple(
+            _locked_data(datum, where) for datum in _tables(document, "data", where)
+        ),
     )
 
 
@@ -399,7 +542,9 @@ def read_lockfile(directory: Path) -> Lockfile | None:
 
 
 __all__ = [
+    "DataKind",
     "LOCK_FORMAT",
+    "LockedData",
     "LockedIndex",
     "LockedModule",
     "LockedPackage",
