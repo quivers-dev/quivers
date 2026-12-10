@@ -20,7 +20,8 @@ from quivers.qiec.effects import (
     HandlerDef,
     ResumptionGrade,
 )
-from quivers.qiec.execution import DECLARED_RUNTIME, ExecutionFailure, run_named
+from quivers.qiec.program_runtime import computation_runtime
+from quivers.qiec.execution import ExecutionFailure, run_named
 from quivers.qiec.handler_carriers import classify_handler_carrier
 from quivers.qiec.identifiers import (
     ComputationId,
@@ -783,7 +784,7 @@ def _evaluate_finite(
             module,
             name,
             arguments,
-            runtime=DECLARED_RUNTIME,
+            runtime=computation_runtime(module, name),
             fuel=fuel,
             record_trace=False,
         )

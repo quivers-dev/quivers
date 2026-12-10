@@ -559,7 +559,6 @@ from quivers.qiec.evidence import (
     Reflexivity,
 )
 from quivers.qiec.execution import (
-    DECLARED_RUNTIME,
     CoreRuntimeProvider,
     ExecutionDiagnostic,
     ExecutionFailure,
@@ -1239,7 +1238,6 @@ __all__ = [
     "CoreRuntimeProvider",
     "CoverageResult",
     "CoverageStatus",
-    "DECLARED_RUNTIME",
     "DISCHARGE_STATEMENTS",
     "DISCHARGE_STEPS",
     "DeductionRun",

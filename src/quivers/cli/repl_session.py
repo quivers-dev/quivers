@@ -122,7 +122,6 @@ from quivers.dsl.qiec_tooling import (
     target_diagnostics,
 )
 from quivers.qiec import (
-    DECLARED_RUNTIME,
     EntryRun,
     ExecutionDiagnostic,
     ExecutionFailure,
@@ -286,11 +285,12 @@ class ReplSession:
         Returns
         -------
         RuntimeConfiguration
-            The attached configuration, or `DECLARED_RUNTIME`, which
-            serves what each entry's default runtime serves, when none is
-            attached.
+            The attached configuration, or, when none is attached, the bare
+            configuration that each entry's default runtime
+            (`computation_runtime`) extends with the foreign handlers its
+            module declares.
         """
-        return DECLARED_RUNTIME if self._runtime is None else self._runtime
+        return RuntimeConfiguration() if self._runtime is None else self._runtime
 
     @property
     def last_run(self) -> ExecutionResult | None:

@@ -15,7 +15,7 @@ import pytest
 import torch
 
 from quivers.dsl import Compiler, parse
-from quivers.qiec import checking, entries
+from quivers.qiec import checking, entries, program_runtime
 from quivers.qiec.checking import (
     HOLE_OBSERVER,
     CheckContext,
@@ -69,7 +69,7 @@ def _forget() -> None:
     checking._INFERRED.clear()
     _REACHED_HANDLERS.clear()
     entries._ENTRY_TABLES.clear()
-    entries._RUNTIMES.clear()
+    program_runtime._RUNTIMES.clear()
 
 
 def _answer(module, entry: str, *words: str) -> tuple[float, list[float]]:
@@ -102,13 +102,13 @@ def test_the_caches_are_filled_by_a_call_and_reused():
     _forget()
     _answer(module, "mass", "ab")
     table = entries._ENTRY_TABLES[module]
-    runtime = entries._RUNTIMES[module]["mass"]
+    runtime = program_runtime._RUNTIMES[module]["mass"]
     registry = _registry_of(module)
     remembered = dict(checking._INFERRED[registry])
     assert remembered
     _answer(module, "mass", "ab")
     assert entry_points(module) is table
-    assert entries._computation_runtime(module, "mass") is runtime
+    assert program_runtime.computation_runtime(module, "mass") is runtime
     assert checking._INFERRED[registry] == remembered
 
 

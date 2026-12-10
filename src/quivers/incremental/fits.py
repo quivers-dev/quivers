@@ -63,9 +63,9 @@ from quivers.qiec.content_hash import (
     content_digest,
     tagged_digest,
 )
+from quivers.qiec.program_runtime import computation_runtime
 from quivers.qiec.entries import (
     HostValue,
-    _computation_runtime,
     aligned_arguments,
     aligned_data,
     invoke_entry,
@@ -685,7 +685,7 @@ class FitCache:
         configuration = runtime
         if configuration is None:
             configuration = (
-                _computation_runtime(module, name)
+                computation_runtime(module, name)
                 if program is None
                 else RuntimeConfiguration()
             )

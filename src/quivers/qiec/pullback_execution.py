@@ -9,7 +9,8 @@ from typing import Literal
 from quivers.qiec.checking import KernelError
 from quivers.qiec.discharge import discharge_module
 from quivers.qiec.effect_law_schema import _module_digest
-from quivers.qiec.execution import DECLARED_RUNTIME, ExecutionResult, run_named
+from quivers.qiec.program_runtime import computation_runtime
+from quivers.qiec.execution import ExecutionResult, run_named
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
@@ -140,7 +141,7 @@ class PullbackExecution:
             self.executable,
             owner.name,
             arguments,
-            runtime=DECLARED_RUNTIME,
+            runtime=computation_runtime(self.executable, owner.name),
             fuel=fuel,
         )
 

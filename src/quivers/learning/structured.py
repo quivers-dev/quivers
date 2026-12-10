@@ -18,7 +18,8 @@ from quivers.learning.plan import (
 from quivers.qiec.content_hash import ModuleContent
 from quivers.qiec.entries import invoke_entry
 from quivers.qiec.evaluator import RuntimeConstructor
-from quivers.qiec.execution import DECLARED_RUNTIME, host_value, run_named
+from quivers.qiec.program_runtime import computation_runtime
+from quivers.qiec.execution import host_value, run_named
 from quivers.qiec.foreign import DeductionProofs, TextRelationQuery
 from quivers.qiec.module import QiecModule
 from quivers.qiec.relations import RationalRelationSpec
@@ -146,7 +147,7 @@ def _proofs(module, spec, word):
                 spec.interpretation,
                 (proof,),
                 static_arguments=proof.result_type.arguments,
-                runtime=DECLARED_RUNTIME,
+                runtime=computation_runtime(module, spec.interpretation),
             ).value
         )
         if type(meaning) is not bool:

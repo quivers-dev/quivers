@@ -56,7 +56,8 @@ from quivers.dsl.theories.values import (
     TheoryError,
     TheoryValue,
 )
-from quivers.qiec.execution import DECLARED_RUNTIME, ExecutionFailure, run_named
+from quivers.qiec.program_runtime import computation_runtime
+from quivers.qiec.execution import ExecutionFailure, run_named
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.types import TypeExpr
 
@@ -415,7 +416,7 @@ def _run(
             module,
             computation.name,
             arguments,
-            runtime=DECLARED_RUNTIME,
+            runtime=computation_runtime(module, computation.name),
             record_trace=False,
             fuel=MODEL_FUEL,
         )

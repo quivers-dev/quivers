@@ -10,7 +10,8 @@ diagnostic displays it the way the program prints it.
 from __future__ import annotations
 
 from quivers.qiec.evaluator import RuntimeConstructor
-from quivers.qiec.execution import DECLARED_RUNTIME, run_named
+from quivers.qiec.program_runtime import computation_runtime
+from quivers.qiec.execution import run_named
 from quivers.qiec.module import QiecModule
 from quivers.qiec.names import member_name
 from quivers.qiec.types import TypeApplication
@@ -42,7 +43,9 @@ def shown_value(module: QiecModule, value: RuntimeConstructor) -> str | None:
     computation = next((c for c in module.computations if c.name == name), None)
     if computation is None or len(computation.parameters) != 1 or computation.telescope:
         return None
-    shown = run_named(module, name, (value,), runtime=DECLARED_RUNTIME).value
+    shown = run_named(
+        module, name, (value,), runtime=computation_runtime(module, name)
+    ).value
     return shown if isinstance(shown, str) else None
 
 

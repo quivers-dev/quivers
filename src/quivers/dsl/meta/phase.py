@@ -109,7 +109,8 @@ from quivers.qiec.canonical import BUILTIN_TYPE_CONSTRUCTORS
 from quivers.qiec.content_hash import tagged_digest
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import EvaluationError, Evaluator, RuntimeConstructor
-from quivers.qiec.execution import DECLARED_RUNTIME, run_named
+from quivers.qiec.program_runtime import computation_runtime
+from quivers.qiec.execution import run_named
 from quivers.qiec.module import QiecModule
 from quivers.qiec.names import MODULE_SEPARATOR, member_name, source_spelling
 from quivers.qiec.serialization import dumps, loads
@@ -1338,7 +1339,11 @@ class _MetaPhase:
         """
         try:
             return run_named(
-                checked, name, arguments, runtime=DECLARED_RUNTIME, fuel=META_FUEL
+                checked,
+                name,
+                arguments,
+                runtime=computation_runtime(checked, name),
+                fuel=META_FUEL,
             ).value
         except EvaluationError as error:
             raise self._fail(

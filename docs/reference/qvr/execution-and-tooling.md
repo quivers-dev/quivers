@@ -243,20 +243,21 @@ A configuration is the whole runtime of a run: a handler it does not bind stays 
 that reaches it is refused with "no runtime clauses are attached". A *foreign* handler, such as the
 enumeration of a `marginalize` block, the search or settlement of a deduction, or a query of a
 text relation, states in its declaration what it computes, and the core provider serves it by that
-statement when the configuration asks: per handler, with `{"kind": "declared"}` under `handlers`,
-or for every foreign handler the run reaches, with the option `"declared": true`:
+statement when the configuration names it with `{"kind": "declared"}` under `handlers`:
 
 ```json
 {
   "providers": [
-    {"name": "core", "options": {"declared": true}}
+    {"name": "core", "options": {"handlers": {"Linear.query_linear_goal": {"kind": "declared"}}}}
   ]
 }
 ```
 
-This configuration is [`DECLARED_RUNTIME`][quivers.qiec.execution.DECLARED_RUNTIME]. Without
-`--runtime`, `qvr run` and the REPL run each entry under its default runtime, which serves the
-foreign handlers the entry reaches; so do `qvr test` and `qvr experiment`.
+A computation's *default runtime*,
+[`computation_runtime`][quivers.qiec.program_runtime.computation_runtime], is the core provider
+configured this way for every foreign handler the computation may reach. Without `--runtime`,
+`qvr run` and the REPL run each entry under its default runtime; so do `qvr test`,
+`qvr experiment`, meta evaluation, and law checks.
 [`run_named`][quivers.qiec.execution.run_named] called without a configuration attaches the core
 provider alone.
 

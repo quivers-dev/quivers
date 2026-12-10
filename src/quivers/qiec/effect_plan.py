@@ -71,7 +71,8 @@ from quivers.qiec.effect_stage_schema import (
     _TargetProjection,
     _validate_claim_limits,
 )
-from quivers.qiec.execution import DECLARED_RUNTIME, ExecutionResult, run_named
+from quivers.qiec.program_runtime import computation_runtime
+from quivers.qiec.execution import ExecutionResult, run_named
 from quivers.qiec.finite_bernoulli_batch import (
     BernoulliBatchLinearization,
     BernoulliBatchPlan,
@@ -1953,7 +1954,7 @@ class EffectPlan:
         return "reference", run_named(
             source,
             owner.name,
-            runtime=DECLARED_RUNTIME,
+            runtime=computation_runtime(source, owner.name),
             fuel=fuel,
             record_trace=True,
         )
