@@ -63,6 +63,8 @@ from quivers.dsl.ast_nodes.qiec import QiecBinder, QiecRelationDecl
 from quivers.dsl.literate.tangle import module_stem, read_module_text
 from quivers.dsl.modules import (
     FlatProgram,
+    HoleModule,
+    ModuleGraph,
     interpret,
     load_file_graph,
     module_display,
@@ -175,7 +177,13 @@ class PlannedUpstream(ValueModel):
     name : str
         The parameter, site, or experiment local it gives a value to.
     experiment : str
-        The experiment of the same module whose result it reads.
+        The name of the experiment whose result it reads, in the module that
+        declares it.
+    module : str
+        The module declaring that experiment, as `module_display` spells it:
+        the reader's own module for an undotted name.
+    file : str
+        The file declaring that experiment, resolved.
     select : str or None
         The projection of a fit, or None for the value of a run.
     points : tuple[int, ...]
@@ -192,6 +200,8 @@ class PlannedUpstream(ValueModel):
 
     name: str
     experiment: str
+    module: str
+    file: str
     select: str | None
     points: tuple[int, ...]
     line: int
@@ -562,7 +572,6 @@ def _check_extent_clauses(
         return
     bound = (
         *((item.name, item.line, item.col) for item in experiment.data),
-        *((item.name, item.line, item.col) for item in experiment.upstreams),
         *((item.binder.name, item.line, item.col) for item in experiment.bindings),
     )
     for item_name, line, column in bound:
@@ -947,37 +956,53 @@ def lock_experiment(
     Returns
     -------
     Path
-        The lockfile, which records the data and reference clauses of the
-        experiment and of every experiment it reads through upstream data
-        clauses, and the table of every table-backed relation their module
-        graphs declare.
+        The reader's lockfile, which records the data and reference
+        clauses of the experiment and the table of every table-backed
+        relation its module graph declares. Each experiment it reads through
+        an upstream data clause, in its module or another, has its clauses
+        recorded in its own module's lockfile in the same way.
+
+    Raises
+    ------
+    ExperimentError
+        If an upstream data clause names no experiment (see
+        `upstream_experiment`), or a locked file changed and ``update`` is
+        false.
     """
-    experiments = declared_experiments(path)
-    pending = [_select(experiments, name, str(path))]
-    seen: set[str] = set()
-    lock = Path()
+    pending: list[tuple[Path, ExperimentDecl]] = [
+        (Path(path), _select(declared_experiments(path), name, str(path)))
+    ]
+    seen: set[tuple[str, str]] = set()
+    written: Path | None = None
     while pending:
-        declared = pending.pop(0)
-        if declared.name in seen:
+        file, declared = pending.pop(0)
+        key = (str(file.resolve()), declared.name)
+        if key in seen:
             continue
-        seen.add(declared.name)
+        seen.add(key)
         links = {link.hole: link.module for link in declared.links}
-        packaged = load_package_file(path, links=links) if roots is None else None
+        packaged = load_package_file(file, links=links) if roots is None else None
         graph = (
             packaged
             if packaged is not None
-            else load_file_graph(path, roots=roots, links=links)
+            else load_file_graph(file, roots=roots, links=links)
         )
-        relations = relation_tables(str(path), interpret(graph))
-        lock = write_lock(path, declared, update=update, relations=relations)
-        # an upstream that is not declared is refused when the reader is planned
-        pending.extend(
-            item
-            for upstream in declared.upstreams
-            for item in experiments
-            if item.name == upstream.experiment
-        )
-    return lock
+        relations = relation_tables(str(file), interpret(graph))
+        lock = write_lock(file, declared, update=update, relations=relations)
+        if written is None:
+            written = lock
+        # each upstream's pins go to its own module's lockfile
+        for clause, upstream in declared.upstream_data():
+            target, source = upstream_experiment(
+                graph,
+                str(file),
+                upstream.experiment,
+                line=clause.line,
+                column=clause.col,
+            )
+            pending.append((Path(target.file), source))
+    assert written is not None
+    return written
 
 
 def _planned_data(
@@ -1381,17 +1406,164 @@ def selected_site(select: str) -> str | None:
     return names[1] if len(names) > 1 else None
 
 
+class ExperimentRef(dx.Model):
+    """An experiment identified by the module that declares it.
+
+    Two modules may each declare an experiment of one name, so an
+    experiment is the pair of its declaring file and its name.
+
+    Parameters
+    ----------
+    file : str
+        The declaring file, resolved.
+    name : str
+        The experiment's name.
+    module : str
+        The declaring module, as `module_display` spells it.
+    """
+
+    file: str
+    name: str
+    module: str
+
+    def spelled(self) -> str:
+        """The experiment as a cycle across modules names it.
+
+        Returns
+        -------
+        str
+            ``module:experiment``.
+        """
+        return f"{self.module}:{self.name}"
+
+
+def upstream_experiment(
+    graph: ModuleGraph,
+    file: str,
+    experiment: str,
+    *,
+    line: int = 0,
+    column: int = 0,
+) -> tuple[ExperimentRef, ExperimentDecl]:
+    """Resolve the experiment an upstream data clause names.
+
+    An undotted name is an experiment of the reader's module. A dotted
+    name ``P.e`` is split at its last dot, and ``P`` is resolved as a
+    qualified reference of the reader's file is: the alias of an import
+    (``import a.b as P``) or the path of an import without one
+    (``import a.b`` makes ``a.b.e`` legal). The experiment is then ``e`` of
+    the module that import names, read from that module's own file.
+
+    Parameters
+    ----------
+    graph : ModuleGraph
+        The reader's module graph.
+    file : str
+        The reader's file.
+    experiment : str
+        The name the clause writes.
+    line : int
+        The clause's line, for refusals.
+    column : int
+        The clause's column, for refusals.
+
+    Returns
+    -------
+    tuple[ExperimentRef, ExperimentDecl]
+        The experiment and its declaration, as the declaring file parses.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-upstream`` if the prefix names no import of
+        the reader, names a hole (whose module a link chooses, and which
+        declares no experiments), names a module that is not a file, or the
+        module declares no experiment of that name.
+    """
+    located = {"file": file, "line": line, "column": column}
+    prefix = f"experiment {experiment}: "
+    if "." not in experiment:
+        own = str(Path(file).resolve())
+        declared = declared_experiments(file)
+        by_name = {item.name: item for item in declared}
+        if experiment not in by_name:
+            raise ExperimentError(
+                "experiment-upstream",
+                f"{prefix}the module declares no experiment of that name; it "
+                "declares " + (", ".join(sorted(by_name)) or "none"),
+                **located,
+            )
+        return (
+            ExperimentRef(file=own, name=experiment, module=module_display(graph.root)),
+            by_name[experiment],
+        )
+    qualifier, _, name = experiment.rpartition(".")
+    imports = graph.checked[graph.root].imports
+    matches = [
+        item.module
+        for item in imports
+        if (item.record.alias or item.record.path) == qualifier
+    ]
+    if not matches:
+        spelled = sorted({item.record.alias or item.record.path for item in imports})
+        raise ExperimentError(
+            "experiment-upstream",
+            f"{prefix}{qualifier} names no import of the module; it imports "
+            + (", ".join(spelled) or "nothing"),
+            **located,
+        )
+    identity = matches[0]
+    if isinstance(identity, HoleModule):
+        raise ExperimentError(
+            "experiment-upstream",
+            f"{prefix}{qualifier} is a hole, whose module a link chooses; a "
+            "hole declares no experiments",
+            **located,
+        )
+    loaded = graph.loaded.get(identity)
+    defining = None if loaded is None else loaded.source.file
+    if defining is None:
+        raise ExperimentError(
+            "experiment-upstream",
+            f"{prefix}{qualifier} is {module_display(identity)}, which is not "
+            "read from a file, so it declares no experiments",
+            **located,
+        )
+    declared = declared_experiments(defining)
+    by_name = {item.name: item for item in declared}
+    if name not in by_name:
+        raise ExperimentError(
+            "experiment-upstream",
+            f"{prefix}{module_display(identity)} declares no experiment {name}; "
+            "it declares " + (", ".join(sorted(by_name)) or "none"),
+            **located,
+        )
+    return (
+        ExperimentRef(
+            file=str(Path(defining).resolve()),
+            name=name,
+            module=module_display(identity),
+        ),
+        by_name[name],
+    )
+
+
 def _upstreams(
     path: str | Path,
     experiment: ExperimentDecl,
-    declared: tuple[ExperimentDecl, ...],
+    graph: ModuleGraph,
     *,
     roots: tuple[str | Path, ...] | None,
     locked: bool,
-    reading: tuple[str, ...],
-    planned: dict[str, ExperimentPlan],
+    reading: tuple[ExperimentRef, ...],
+    planned: dict[tuple[str, str], ExperimentPlan],
 ) -> tuple[tuple[PlannedUpstream, ...], tuple[ExperimentPlan, ...]]:
     """Resolve the data clauses of an experiment that read other experiments.
+
+    An upstream experiment is planned exactly as a direct run of it would
+    be, at the file that declares it: its point hashes are those of
+    ``qvr experiment run FILE:NAME``, its data clauses resolve against its
+    own file and package, and its pins are its own module's.
 
     Parameters
     ----------
@@ -1399,16 +1571,18 @@ def _upstreams(
         The file declaring the experiment.
     experiment : ExperimentDecl
         The experiment.
-    declared : tuple[ExperimentDecl, ...]
-        Every experiment of its module.
+    graph : ModuleGraph
+        The module graph of the experiment's file, whose imports name the
+        modules a dotted upstream reads from.
     roots : tuple[str | Path, ...] | None
         The module search roots.
     locked : bool
         Whether the upstream experiments are planned in locked mode.
-    reading : tuple[str, ...]
-        The experiments whose planning reached this one, outermost first.
-    planned : dict[str, ExperimentPlan]
-        The experiments planned so far, by name.
+    reading : tuple[ExperimentRef, ...]
+        The experiments whose planning reached this one, outermost first,
+        this one last.
+    planned : dict[tuple[str, str], ExperimentPlan]
+        The experiments planned so far, by declaring file and name.
 
     Returns
     -------
@@ -1419,66 +1593,65 @@ def _upstreams(
     ------
     ExperimentError
         With code ``experiment-upstream`` if a clause names no experiment
-        of the module, reads an experiment that reads it (a cycle), reads a
-        fit without a projection or a run with one, names a site the fit
-        does not have, or reads a swept experiment whose sweeps this
-        experiment does not repeat.
+        (see `upstream_experiment`), reads an experiment that reads it (a
+        cycle, across any number of modules), reads a fit without a
+        projection or a run with one, names a site the fit does not have,
+        or reads a swept experiment whose sweeps this experiment does not
+        repeat.
     """
     file = str(path)
-    by_name = {item.name: item for item in declared}
     upstreams: list[PlannedUpstream] = []
     plans: list[ExperimentPlan] = []
-    for clause in experiment.upstreams:
-        prefix = f"data {clause.name} <- experiment {clause.experiment}: "
+    for clause, read in experiment.upstream_data():
+        prefix = f"data {clause.name} <- experiment {read.experiment}: "
         located = {"file": file, "line": clause.line, "column": clause.col}
-        chain = (*reading, experiment.name)
-        if clause.experiment in chain:
-            cycle = " -> ".join(
-                (*chain[chain.index(clause.experiment) :], clause.experiment)
+        target, declared = upstream_experiment(
+            graph, file, read.experiment, line=clause.line, column=clause.col
+        )
+        keys = [(item.file, item.name) for item in reading]
+        key = (target.file, target.name)
+        if key in keys:
+            cycle = (*reading[keys.index(key) :], target)
+            across = len({item.file for item in cycle}) > 1
+            spelled = " -> ".join(
+                item.spelled() if across else item.name for item in cycle
             )
             raise ExperimentError(
                 "experiment-upstream",
-                f"{prefix}the experiments read one another ({cycle}), so none "
+                f"{prefix}the experiments read one another ({spelled}), so none "
                 "has a result to read first",
                 **located,
             )
-        if clause.experiment not in by_name:
-            raise ExperimentError(
-                "experiment-upstream",
-                f"{prefix}the module declares no experiment of that name; it "
-                "declares " + ", ".join(sorted(by_name)),
-                **located,
-            )
-        source = planned.get(clause.experiment)
+        source = planned.get(key)
         if source is None:
             source = _plan(
-                path,
-                clause.experiment,
+                target.file if target.file != str(Path(file).resolve()) else path,
+                target.name,
                 roots=roots,
                 locked=locked,
-                reading=chain,
+                reading=reading,
                 planned=planned,
             )
         value_type: TypeExpr | None = None
         if source.kind == "run":
-            if clause.select is not None:
+            if read.select is not None:
                 raise ExperimentError(
                     "experiment-upstream",
-                    f"{prefix}{clause.experiment} is a run, whose value is read as "
+                    f"{prefix}{read.experiment} is a run, whose value is read as "
                     "it is; select projects a fit",
                     **located,
                 )
             value_type = _run_value_type(source)
         elif source.kind == "fit":
-            if clause.select is None:
+            if read.select is None:
                 raise ExperimentError(
                     "experiment-upstream",
-                    f"{prefix}{clause.experiment} is a fit, whose result is a "
+                    f"{prefix}{read.experiment} is a fit, whose result is a "
                     "posterior; choose what to read with select=mean, "
                     "select=mean(SITE), select=draws(K), or select=draws(K, SITE)",
                     **located,
                 )
-            site = selected_site(clause.select)
+            site = selected_site(read.select)
             assert source.model is not None
             sites = {item.name for item in source.model.schema.entry.sites} | {
                 item.name for item in source.reports
@@ -1493,18 +1666,18 @@ def _upstreams(
         else:
             raise ExperimentError(
                 "experiment-upstream",
-                f"{prefix}{clause.experiment} is a {source.kind} experiment; a data "
+                f"{prefix}{read.experiment} is a {source.kind} experiment; a data "
                 "clause reads the value of a run or a projection of a fit",
                 **located,
             )
         mine = {sweep.name: sweep.values for sweep in experiment.sweeps}
-        theirs = by_name[clause.experiment].sweeps
+        theirs = declared.sweeps
         for sweep in theirs:
             if mine.get(sweep.name) != sweep.values:
                 values = ", ".join(sweep.values)
                 raise ExperimentError(
                     "experiment-upstream",
-                    f"{prefix}{clause.experiment} sweeps {sweep.name} in [{values}], "
+                    f"{prefix}{read.experiment} sweeps {sweep.name} in [{values}], "
                     f"so {experiment.name} reads it point by point only with the "
                     f"same sweep {sweep.name} in [{values}]",
                     **located,
@@ -1520,8 +1693,10 @@ def _upstreams(
         upstreams.append(
             PlannedUpstream(
                 name=clause.name,
-                experiment=clause.experiment,
-                select=clause.select,
+                experiment=target.name,
+                module=target.module,
+                file=target.file,
+                select=read.select,
                 points=mapping,
                 line=clause.line,
                 column=clause.col,
@@ -1641,8 +1816,8 @@ def _plan(
     *,
     roots: tuple[str | Path, ...] | None,
     locked: bool,
-    reading: tuple[str, ...],
-    planned: dict[str, ExperimentPlan],
+    reading: tuple[ExperimentRef, ...],
+    planned: dict[tuple[str, str], ExperimentPlan],
 ) -> ExperimentPlan:
     """Plan one experiment, planning the experiments it reads first.
 
@@ -1656,11 +1831,11 @@ def _plan(
         The module search roots, as for `plan_experiment`.
     locked : bool
         Require inline or generated pins for all declared files.
-    reading : tuple[str, ...]
+    reading : tuple[ExperimentRef, ...]
         The experiments whose planning reached this one through their
         upstream data clauses, outermost first.
-    planned : dict[str, ExperimentPlan]
-        The experiments of the file planned so far, by name.
+    planned : dict[tuple[str, str], ExperimentPlan]
+        The experiments planned so far, by declaring file and name.
 
     Returns
     -------
@@ -1810,17 +1985,21 @@ def _plan(
             kind_label = "parameter or static extent of the computation"
     initial = (
         *((item.name, item.line, item.col) for item in experiment.data),
-        *((item.name, item.line, item.col) for item in experiment.upstreams),
         *((item.name, item.line, item.col) for item in experiment.fixed),
         *((item.name, item.line, item.col) for item in experiment.sweeps),
+    )
+    me = ExperimentRef(
+        file=str(Path(path).resolve()),
+        name=experiment.name,
+        module=module_display(graph.root),
     )
     upstreams, upstream_plans = _upstreams(
         path,
         experiment,
-        flat.module.experiments,
+        graph,
         roots=roots,
         locked=locked,
-        reading=reading,
+        reading=(*reading, me),
         planned=planned,
     )
     module, stages = check_experiment_bindings(
@@ -1840,11 +2019,10 @@ def _plan(
     # a sweep the entry does not take may still index the points of an
     # experiment it reads, which sweeps the same name
     read_sweeps = {
-        sweep.name
-        for item in experiment.upstreams
-        for declared_experiment in flat.module.experiments
-        if declared_experiment.name == item.experiment
-        for sweep in declared_experiment.sweeps
+        value.name
+        for source in upstream_plans
+        for point in source.points
+        for value in point.sweep
     }
     indexing = tuple(
         sweep.name
@@ -1896,7 +2074,7 @@ def _plan(
             )
     data = tuple(
         _planned_data(file, experiment.name, item, locked=locked)
-        for item in experiment.data
+        for item in experiment.content_data()
     )
     if locked and experiment.reference is not None:
         resolve_pin(file, experiment.name, experiment.reference, locked=True)
@@ -2030,7 +2208,7 @@ def _plan(
         reports=reports,
         report_entry=report_entry,
     )
-    planned[experiment.name] = plan
+    planned[(me.file, me.name)] = plan
     return plan
 
 
@@ -2040,6 +2218,7 @@ __all__ = [
     "ExperimentModules",
     "ExperimentPlan",
     "ExperimentPoint",
+    "ExperimentRef",
     "PlannedData",
     "PlannedReport",
     "PlannedUpstream",
@@ -2055,5 +2234,6 @@ __all__ = [
     "point_hash",
     "read_planned_bytes",
     "swhid",
+    "upstream_experiment",
     "using_experiment_modules",
 ]

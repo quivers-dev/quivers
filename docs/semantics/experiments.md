@@ -65,9 +65,15 @@ input it obtains the digest from the current file bytes.
 
 ## Upstream experiments
 
-A data clause `data x <- experiment E` binds $x$ to the result of the experiment $E$ of the same
-module, its *upstream*. Resolution resolves $E$ first, so the experiments and their upstream
-clauses form a graph that must be acyclic; a cycle is refused, naming its path.
+A data clause `data x <- experiment E` binds $x$ to the result of the experiment $E$, its
+*upstream*. An undotted $E$ is an experiment of the reader's module. A dotted $E = P.e$ is the
+experiment $e$ of the module $m$ the reader's import $P$ names (an alias, or the path of an
+import without one), and $m$ must be read from a file: a hole has no experiments. An experiment
+is the pair of its declaring module and its name, so $e$ of $m$ and an $e$ of the reader are
+distinct. The upstream is planned at the file that declares it, as a direct run of it is, so its
+points, data, dependencies, and pins are those of its own module. Resolution resolves $E$ first,
+so the experiments and their upstream clauses form a graph that must be acyclic; a cycle is
+refused, naming its path, with each experiment's module when the cycle spans modules.
 
 When $E$ sweeps $y_1 \in W_1, \ldots, y_q \in W_q$, the reading experiment must sweep each
 $y_j$ over exactly $W_j$, and its point $p$ reads the upstream point $u_x(p)$ with the same value
@@ -86,7 +92,8 @@ The value bound is read from the record of $u_x(p)$:
   projection, a projection naming a site the program does not have, and $K > N$ are refused.
 
 Running a point whose record is absent first runs the upstream points it reads, each reusing its
-own stored record. A point's record lists each upstream point hash and record key it read, and
+own stored record. A point's record lists each upstream point hash and record key it read, with the
+upstream's module, and
 its PROV account has an entity for each, derived from that upstream run's result.
 
 ## Data integrity

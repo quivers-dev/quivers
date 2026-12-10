@@ -31,7 +31,7 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 | --- | --- |
 | `program E` | the entry the experiment runs: a `program` or a `define` of the module, or `M.e` of an imported module `M` |
 | `data x <- "PATH"` | bind the file's value to `x` |
-| `data x <- experiment E` | bind the value of the run experiment `E` to `x` |
+| `data x <- experiment E` | bind the value of the run experiment `E` to `x`; `E` is an experiment of the module, or `M.e` of an imported module `M` |
 | `data x <- experiment E [select=S]` | bind the projection `S` of the fit experiment `E` to `x` |
 | `data x <- dependency "NAME"` | bind the value of the package's [data dependency](#package-data) `NAME` to `x` |
 | `fix x = V` | `x` takes the literal value `V` |
@@ -309,11 +309,50 @@ that the entry does not take, such as `n` in `fitted`, only indexes the upstream
 upstream sweep the reading experiment does not repeat, or repeats over other values, is refused,
 and so are experiments that read one another.
 
+An upstream may be an experiment of another module. `data recordings <- experiment
+Study.recordings` reads the experiment `recordings` of the module the reader imports as `Study`,
+and with `import studies.example.study` and no alias, `studies.example.study.recordings` names
+the same experiment. The upstream is planned at its own file, exactly as `qvr experiment run
+studies/example/study.qvr:recordings` plans it: its points have the same hashes, so the reader
+reads the records that run stored; its data clauses, including `dependency` clauses, resolve
+against its own file and package; and `qvr experiment lock` writes its pins to its own module's
+lockfile. An experiment is identified by its module and its name, so the reader may declare an
+experiment `recordings` of its own. A qualifier that names no import, an import of a hole (whose
+module a link chooses, and which declares no experiments), and a module without the experiment
+are refused at the clause.
+
+<!-- compile: file studies/example/study.qvr -->
+```qvr
+export define levels(k : Int) : Real[Fin 3] !{} =
+    let v = k * 1.0
+    return [v, v + 1.0, v + 2.0]
+
+experiment recordings
+    program levels
+    fix k = 2
+    infer sample
+    seed 1
+```
+
+<!-- compile: file simulations/reader.qvr -->
+```qvr
+import studies.example.study as Study
+
+export define echo(ys : Real[Fin 3]) : Real[Fin 3] !{} =
+    return ys
+
+experiment echoed
+    program echo
+    data ys <- experiment Study.recordings
+    infer sample
+    seed 4
+```
+
 Running an experiment reads its upstream's stored records, and runs the upstream first when a
 record is absent; `qvr experiment run` prints each upstream point it reads, with whether it was
 stored or computed. The upstream point's hash enters the reading point's hash, so a change
 anywhere upstream runs the reading point again, and its record names each upstream point and
-record it read.
+record it read, with the module that declares it.
 
 ## Inference methods
 
