@@ -36,10 +36,17 @@ weight and its arcs) are sorted once by the best path through them, and a
 prefix queues only its next way on when one is taken, so the search does
 work in proportion to k rather than to the arcs leaving a state. For the k
 best distinct words, the words are ranked by their best path, as in the
-n-best-strings problem of Mohri and Riley (2002); where they determinize
-the automaton, this search drops a prefix that reaches its state with the
-same words as an earlier one, since every completion of it ranks after
-the same completion of the earlier one.
+n-best-strings problem of Mohri and Riley (2002) over the tropical
+semiring; where they determinize the automaton, this search drops a
+prefix that reaches its state with the same words as an earlier one,
+since every completion of it ranks after the same completion of the
+earlier one.
+
+In ArcWeight's terms, the k best paths are `shortest_path(n, paths="all")`
+and the k best distinct words are `shortest_path(n, unique=True)`. Neither
+ranks a word by its total weight over all its paths, which is
+`n_best_strings`; a string graph variable's `best` ranks by that total,
+summing each word's paths from this search.
 """
 
 from __future__ import annotations

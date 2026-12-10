@@ -308,11 +308,58 @@ def test_a_ranking_that_is_not_certain_within_work_is_refused():
     assert len(_logged_top(256, first, 512)) == 256
 
 
-def test_a_ranking_through_a_cycle_waits_for_n_best_strings():
+def _embeddings(message: str, heard: str) -> int:
+    """The ways `heard` is a subsequence of `message`."""
+    ways = [1] + [0] * len(heard)
+    for symbol in message:
+        for position in range(len(heard), 0, -1):
+            if heard[position - 1] == symbol:
+                ways[position] += ways[position - 1]
+    return ways[len(heard)]
+
+
+def _dropped_law(heard: str, same: float, diff: float, longest: int):
+    """The posterior of the dropped graph's message given what was heard.
+
+    A message weighs its prior times the channel's weight of every way it
+    deletes down to `heard`: `same` per kept symbol and `diff` per deleted
+    one. Messages longer than `longest` are left out; each symbol past the
+    heard ones multiplies a message's weight by at most ``0.5 * diff``
+    times the length's binomial growth, so their mass is below the
+    tolerance the test reads at.
+    """
+    weights = {}
+    for length in range(len(heard), longest + 1):
+        for letters in product(_SIGMA, repeat=length):
+            message = "".join(letters)
+            ways = _embeddings(message, heard)
+            if ways:
+                prior = _PRIOR["stop"]
+                for symbol in message:
+                    prior *= _PRIOR["pa"] if symbol == "a" else _PRIOR["pb"]
+                weights[message] = (
+                    prior * ways * same ** len(heard) * diff ** (length - len(heard))
+                )
+    total = sum(weights.values())
+    return {message: weight / total for message, weight in weights.items()}
+
+
+def test_a_ranking_through_a_cycle_sums_each_word_over_its_paths():
+    # the channel deletes, so the machine of the message given what was
+    # heard is cyclic: the ranking enumerates its paths in decreasing
+    # weight and scores each word by the total weight of all its paths,
+    # certified against the mass of the paths not yet enumerated
     module = _module()
     arguments: tuple[HostValue, ...] = ("ab", _real(0.8), _real(0.1), 100000)
-    with pytest.raises(ExecutionFailure, match="needs n-best strings"):
-        invoke_entry(module, "dropped_top", arguments)
+    ranked = _ranked(invoke_entry(module, "dropped_top", arguments).value)
+    law = _dropped_law("ab", 0.8, 0.1, 14)
+    expected = sorted(law.items(), key=lambda item: -item[1])[:2]
+    assert [word for word, _ in ranked] == [word for word, _ in expected]
+    assert [value for _, value in ranked] == pytest.approx(
+        [log(value) for _, value in expected], rel=1e-9
+    )
+    # "aab" has two paths, one deleting each "a"; its score is their sum
+    assert _embeddings("aab", "ab") == 2
 
 
 def _settings(

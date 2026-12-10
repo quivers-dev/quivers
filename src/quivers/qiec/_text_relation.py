@@ -2240,6 +2240,12 @@ class _Query:
     ) -> tuple[tuple[tuple[tuple[int, ...], ...], torch.Tensor], ...]:
         """The highest-weight paths under the observations, best first.
 
+        These are the `count` shortest paths of the observation's machine
+        over all paths, cycles included (ArcWeight's
+        ``shortest_path(n, paths="all")``): two paths that spell one word
+        are two entries, each with its own weight. A word's total weight
+        is not ranked here; `G.v.best` sums it from the word's paths.
+
         Parameters
         ----------
         argument : tuple
@@ -2258,7 +2264,8 @@ class _Query:
         Raises
         ------
         ValueError
-            If the paths under the observations pass through a cycle.
+            If a cycle under the observations weighs more than one, so
+            that no path has maximum weight.
         """
         arity = len(self.adapter.words)
         words = tuple(
@@ -2269,13 +2276,6 @@ class _Query:
             states, work, closure = self.limits(argument[arity + 1])
             machine = self.machine(states, work)
             walks = machine.walks(words, closure)
-            if walks._cyclic:
-                raise ValueError(
-                    f"the paths of {self.name!r} under these observations pass "
-                    "through a cycle; ranking words over a cyclic machine needs "
-                    "n-best strings (Mohri and Riley 2002), which ArcWeight does "
-                    "not yet provide"
-                )
             log_slots = machine.log_slots(values)
             with _limits(self.name):
                 paths = walks.k_best(count, log_slots, LOG_PROB)

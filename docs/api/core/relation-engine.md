@@ -109,7 +109,11 @@ by the best path through them, and taking one queues only the next, so the searc
 entries only for the first `k` paths, one per arc and one for the final weight. For distinct
 words, a prefix that reaches a state with the words of an earlier
 one is dropped, since every completion of it ranks after the same completion of the earlier
-one; Mohri and Riley determinize the automaton to the same end.
+one; Mohri and Riley determinize the automaton to the same end. The `k` best paths are
+ArcWeight's `shortest_path(n, paths="all")` and the `k` best distinct words its
+`shortest_path(n, unique=True)`; ranking words by their total weight over all their paths
+is its `n_best_strings`, which a string graph variable's `best` computes by summing each
+word's paths from this search.
 
 [`PathSampler`][quivers.core.relations.engine.PathSampler] draws paths in proportion to their
 weights by forward filtering and backward sampling: the evaluator's forward weight of every

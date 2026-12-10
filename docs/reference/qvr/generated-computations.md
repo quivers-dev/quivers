@@ -777,12 +777,15 @@ least as probable as all the paths not yet enumerated together, since
 those bound every word not yet seen; fewer than `k` words come back only
 when the law has fewer. Words of equal probability keep the order of
 their first paths. A ranking that is not certain within `work`
-enumerated paths is refused, naming `work`. The paths are enumerated by
-the k-best search of the component's machine, so a component whose
-machine passes through a cycle under the observations (a channel that
-deletes, for instance) refuses `G.v.best`: ranking words there needs
-n-best strings ([Mohri and Riley 2002](https://doi.org/10.21437/ICSLP.2002-401)),
-which ArcWeight does not yet provide.
+enumerated paths is refused, naming `work`. A word's score is the total
+weight of all its paths, so `G.v.best` ranks the n-best strings by mass
+([Mohri and Riley 2002](https://doi.org/10.21437/ICSLP.2002-401)), as
+ArcWeight's `n_best_strings` does, rather than by best path. The paths
+are enumerated by the k-best search of the component's machine, which
+takes a machine that passes through a cycle under the observations (a
+channel that deletes, for instance): a word then has unboundedly many
+paths, and the certificate stops the enumeration once the unenumerated
+mass cannot change the ranking.
 
 `G.v.beliefs` is the graph's pruned runtime, the schedule
 [`PrunedStringBPConfig`](../../api/qiec/serialization.md#quivers.qiec.string_solvers.PrunedStringBPConfig)
