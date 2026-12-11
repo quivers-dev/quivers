@@ -116,14 +116,10 @@ def test_the_fixed_word_evaluator_matches_the_dense_oracle(seed):
 @pytest.mark.parametrize("seed", range(120))
 def test_the_dense_oracle_matches_path_enumeration_on_consuming_machines(seed):
     generated = case(seed, consuming=True, max_states=3, max_tapes=2)
-    words = tuple(word for word in generated.observed if word is not None)
-    if len(words) != len(generated.observed):
-        pytest.skip(
-            "enumeration of an unobserved tape is checked in the fixed-word tests"
-        )
-    expected, _ = dense_summary(
-        generated.relation, generated.observed, generated.values
-    )
+    # Finite enumeration needs a word on every tape. Fix each missing word
+    # to the empty word for both oracles.
+    words = tuple(() if word is None else word for word in generated.observed)
+    expected, _ = dense_summary(generated.relation, words, generated.values)
     paths = Oracle().paths(generated.relation, words)
     if not paths:
         assert expected == 0
@@ -256,8 +252,6 @@ def test_expected_arc_traversals_match_the_dense_oracle(seed):
     expected_total, expected = dense_summary(
         generated.relation, generated.observed, generated.values
     )
-    if expected_total == 0:
-        pytest.skip("no accepting path")
     machine = prepared(generated)
     plan = NumpyBackend().compile_plan(
         (machine.leaf,),
@@ -266,6 +260,10 @@ def test_expected_arc_traversals_match_the_dense_oracle(seed):
         Limits(max_states=None, max_work=None),
     )
     evaluator = PlanEvaluator(plan, machine.tables, None)
+    if expected_total == 0:
+        with pytest.raises(ValueError, match="no accepting path of positive weight"):
+            evaluator.expected_traversals(machine.log_slots, False)
+        return
     arcs, _, _ = evaluator.expected_traversals(machine.log_slots, False)
     counts = np.zeros(len(generated.relation.arcs))
     origin = evaluator.arc_origin
@@ -282,8 +280,15 @@ def test_plan_and_wavefront_derivatives_pass_gradcheck(seed):
     expected, _ = dense_summary(
         generated.relation, generated.observed, generated.values
     )
-    if expected == 0:
-        pytest.skip("no accepting path")
+
+    def objective(log_total: torch.Tensor) -> torch.Tensor:
+        # At zero mass, finite differences of the log mass subtract two
+        # infinities. Check the derivative of the mass itself in that case.
+        if expected == 0:
+            assert torch.isneginf(log_total).all()
+            return log_total.exp()
+        return log_total
+
     plan = NumpyBackend().compile_plan(
         (machine.leaf,),
         Leaf(index=0),
@@ -292,18 +297,20 @@ def test_plan_and_wavefront_derivatives_pass_gradcheck(seed):
     )
     evaluator = PlanEvaluator(plan, machine.tables, None)
     theta = machine.log_slots.clone().requires_grad_(True)
-    assert torch.autograd.gradcheck(lambda t: evaluator.forward(t, LOG), (theta,))
+    assert torch.autograd.gradcheck(
+        lambda t: objective(evaluator.forward(t, LOG)), (theta,)
+    )
     sparse = PlanEvaluator(
         plan, machine.tables, None, ClosureOptions(exact_order=1, tolerance=1e-15)
     )
     assert torch.autograd.gradcheck(
-        lambda t: sparse.forward(t, LOG), (theta,), atol=1e-6
+        lambda t: objective(sparse.forward(t, LOG)), (theta,), atol=1e-6
     )
     lattice = machine.lattice(generated.observed)
     if lattice is not None:
         words = tuple(word for word in generated.observed if word is not None)
         assert torch.autograd.gradcheck(
-            lambda t: wavefront(lattice, t, (words,)), (theta,)
+            lambda t: objective(wavefront(lattice, t, (words,))), (theta,)
         )
 
 
@@ -360,8 +367,6 @@ def test_arc_traversals_carry_derivatives_that_match_central_differences(seed):
     expected, _ = dense_summary(
         generated.relation, generated.observed, generated.values
     )
-    if expected == 0:
-        pytest.skip("no accepting path")
     machine = prepared(generated)
     query = ObservationQuery(
         machine.leaf,
@@ -378,6 +383,10 @@ def test_arc_traversals_carry_derivatives_that_match_central_differences(seed):
     )
     arcs = len(generated.relation.arcs)
     theta = machine.log_slots.clone().requires_grad_(True)
+    if expected == 0:
+        with pytest.raises(ValueError, match="no accepting path of positive weight"):
+            query.arc_traversals(theta, arcs, create_graph=True)
+        return
     counts = query.arc_traversals(theta, arcs, create_graph=True)
     assert counts.requires_grad
     weights = torch.linspace(0.5, 1.5, arcs, dtype=torch.float64)

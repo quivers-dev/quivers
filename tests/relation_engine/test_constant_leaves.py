@@ -226,7 +226,9 @@ def _ambiguous_lexicon():
     return topology, np.log(np.array(values))
 
 
-@pytest.mark.skipif(arcweight_module() is None, reason="determinizing needs ArcWeight")
+@pytest.mark.skipif(
+    arcweight_module() is None, reason="the optional arcweight package is not installed"
+)
 def test_an_ambiguous_lexicon_becomes_its_minimal_deterministic_machine():
     topology, logs = _ambiguous_lexicon()
     leaf, tables = leaf_arrays(topology)

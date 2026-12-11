@@ -381,6 +381,7 @@ reasons = [
     "could not import 'jax'",
     "could not import 'tensorflow'",
     "got empty parameter set for (example)",
+    "the optional arcweight package is not installed",
     "the interval does not restrict the unit interval",
     "this law fixes its coordinate convention",
 ]
