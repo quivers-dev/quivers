@@ -11,7 +11,7 @@ Carlo (MCMC) uses the [inference API](inference/svi.md).
 
 ## `qvr check FILES...`
 
-Parse, run the constraint solver on, and compile every `.qvr` file given.
+Parse, run the constraint solver on, and compile each `.qvr` or `.qvr.md` file.
 The command emits structured diagnostics and exits with 0 on full success
 and 1 on any error.
 
@@ -91,11 +91,23 @@ check. The migration tooling is built on the
 in-tree panproto VCS at `grammars/qvr/vcs/`. A new release adds a
 migration without changing the earlier migration steps.
 
+Projects with the standalone grammar dependencies can run
+`qvr migrate --grammar-packages --dry-run PATHS...` to inspect the files
+that would change. Omit `--dry-run` to rewrite their imports. This is an
+opt-in library migration. The bundled modules remain available.
+
 ## `qvr lock`, `qvr build`, `qvr bump`, `qvr publish`, `qvr grant`
 
 The package commands ([packages, lockfiles, and versions](../reference/qvr/packages.md)) work on
 the package containing the working directory, or the one `--package DIR` names.
 
+- `qvr new DIR` and `qvr init [DIR]` create a package. Pass `--literate` to
+  write a `.qvr.md` starter with a checked example. `init` retains an existing module.
+- `qvr request-grant NAME [--index AT_URL]` asks an index to review a package
+  published by the signed-in account.
+- `qvr notify-grants --dry-run` lists pending requests. Use `--email ADDRESS`
+  or `--mention HANDLE --bot AT_URL` for
+  [maintainer notifications](../reference/qvr/packages.md#notify-index-maintainers).
 - `qvr lock`: resolve `qvr.toml` by minimal version selection, check every module of every
   package, and write `qvr.lock` with each module's content hashes and the atproto grants and
   handles resolution read. A resolution failure prints its derivation.

@@ -199,6 +199,15 @@ def main(args: argparse.Namespace) -> int:
 
     Returns 0 when every file migrated cleanly; 2 on invalid input.
     """
+    grammar_packages = getattr(args, "grammar_packages", False)
+    if grammar_packages and (
+        args.dependency or args.check or args.from_ref or args.to_ref
+    ):
+        print(
+            "qvr migrate: --grammar-packages takes current sources and runs independently of other migrations",
+            file=sys.stderr,
+        )
+        return 2
     if getattr(args, "dependency", None):
         return migrate_dependency_main(args)
     # ``--check`` runs the panproto-VCS coverage check across the
@@ -219,7 +228,7 @@ def main(args: argparse.Namespace) -> int:
                 any_uncovered = True
         return 1 if any_uncovered else 0
 
-    if args.from_ref is None:
+    if args.from_ref is None and not grammar_packages:
         print(
             "qvr migrate: --from is required because QVR source files do not "
             "encode an unambiguous grammar version",
@@ -245,7 +254,14 @@ def main(args: argparse.Namespace) -> int:
                 return 2
 
     try:
-        migrate_fn = compose_migration(from_ref, to_ref)
+        if grammar_packages:
+            from quivers.cli.migrations._grammar_packages import migrate_grammar_imports
+
+            migrate_fn = migrate_grammar_imports
+            to_ref = "grammar package imports"
+        else:
+            assert from_ref is not None
+            migrate_fn = compose_migration(from_ref, to_ref)
         inputs = _walk_inputs(
             args.paths,
             excluded_roots=(out_root,) if out_root is not None else (),

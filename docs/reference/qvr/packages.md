@@ -217,6 +217,22 @@ The package `std` ships with quivers, and every package depends on it without na
 modules (`std.semiring`, ...) are found from any entry point, with or without a manifest; its
 version is the release of quivers it ships with. Naming `std` as a dependency is refused.
 
+### Moving a project to standalone grammars
+
+The bundled `std.grammar` modules remain available. If your project has
+added the standalone packages, run `qvr migrate --grammar-packages --dry-run src`,
+then `qvr migrate --grammar-packages src` to opt into the new import paths.
+This command leaves your dependency choices in `qvr.toml` alone.
+
+| Bundled import | Standalone import |
+| --- | --- |
+| `std.grammar.ccg` | `ccg`, or `categorial` for a selection of shared names such as `(Application, Category)` |
+| `std.grammar.ccg.semantics` | `ccg.semantics` |
+| `std.grammar.lambek` | `tlg` |
+
+Imports retain their aliases. Check the result with `qvr lock`, `qvr build`
+and `qvr test src` before removing any dependency.
+
 ## Resolution and the lockfile
 
 `qvr lock` resolves the manifest, checks every module of every package, and writes `qvr.lock`
