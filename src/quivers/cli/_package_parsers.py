@@ -25,6 +25,12 @@ def add_package_parsers(
     init = sub.add_parser("init", help="Initialize a package in an existing directory.")
     init.add_argument("directory", nargs="?", default=".", metavar="DIR")
     init.add_argument("--name", help="Package name (default: derived from DIR).")
+    for command in (new, init):
+        command.add_argument(
+            "--literate",
+            action="store_true",
+            help="Write a .qvr.md starter module with a checked example.",
+        )
     add = sub.add_parser("add", help="Add a dependency to qvr.toml.")
     add.add_argument("dependency", metavar="NAME[@VERSION]")
     _package_option(add)

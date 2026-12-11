@@ -140,7 +140,9 @@ def _cache(directory: Path) -> GitCache:
 
 
 def _scaffold_main(args: argparse.Namespace) -> int:
-    manifest = scaffold(Path(args.directory), args.name, new=args.cmd == "new")
+    manifest = scaffold(
+        Path(args.directory), args.name, new=args.cmd == "new", literate=args.literate
+    )
     print(f"created {manifest}")
     return 0
 

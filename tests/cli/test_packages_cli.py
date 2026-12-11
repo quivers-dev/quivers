@@ -399,3 +399,50 @@ def test_publication_defaults_to_public_git_source(
         commit,
         "members/worlds",
     )
+
+
+@pytest.mark.parametrize("command", ["new", "init"])
+def test_literate_starter_is_an_ordinary_package(
+    command: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from quivers.testing.runner import run_paths
+
+    root = tmp_path / "little-grammar"
+    assert main([command, str(root), "--literate"]) == 0
+    doc = root / "src/little_grammar.qvr.md"
+    assert doc.is_file()
+    assert not (root / "src/little_grammar.qvr").exists()
+    monkeypatch.chdir(root)
+    assert main(["lock"]) == 0
+    assert main(["build", "--offline"]) == 0
+    assert main(["check", str(doc)]) == 0
+    report = run_paths([doc.parent])
+    assert report.ok and report.counts()["passed"] == 1, report.modules[0].to_data()
+
+
+@pytest.mark.parametrize(
+    ("suffix", "flags"), [(".qvr.md", []), (".qvr", ["--literate"])]
+)
+def test_init_adopts_the_existing_module(
+    tmp_path: Path, suffix: str, flags: list[str]
+) -> None:
+    root = tmp_path / "already"
+    module = root / "src" / f"already{suffix}"
+    module.parent.mkdir(parents=True)
+    contents = b"# My module\n"
+    module.write_bytes(contents)
+    assert main(["init", str(root), *flags]) == 0
+    assert list(module.parent.iterdir()) == [module]
+    assert module.read_bytes() == contents
+
+
+def test_init_rejects_an_ambiguous_module_before_writing_a_manifest(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "twice"
+    (root / "src").mkdir(parents=True)
+    for suffix in (".qvr", ".qvr.md"):
+        (root / "src" / f"twice{suffix}").touch()
+    assert main(["init", str(root)]) == 1
+    assert "ambiguous module twice" in capsys.readouterr().err
+    assert not (root / "qvr.toml").exists()

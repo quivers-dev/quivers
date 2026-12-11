@@ -19,6 +19,17 @@ you already have. Both write `qvr.toml` and start a package at version
 README and a git ignore entry for the local package cache. Pass `--name` to
 choose a package name independently of its directory.
 
+A package can consist entirely of [literate modules](literate-modules.md).
+Use `qvr new discourse --literate` or `qvr init --literate` to start with
+`src/discourse.qvr.md` and a checked example. When the module already exists,
+`qvr init` keeps its spelling and contents. Each module has one source file.
+The loader reports an ambiguity if both spellings exist.
+
+Write `import discourse` in either case. A change to prose alone leaves the
+module's content and interface hashes unchanged. A release still pins its
+source commit, so readers get the documentation for the version they selected.
+Run `qvr test src` to check the examples along with the module tests.
+
 ```bash
 qvr new discourse
 cd discourse
@@ -111,7 +122,7 @@ release, and `qvr update NAME` stays on the package's compatibility line.
 The lockfile already pins the version of `std`.
 
 A module of the package `discourse` is `discourse` or `discourse.*`, found below `source`:
-`discourse.score` is `src/discourse/score.qvr`. An unknown key, a mistyped value, a module outside
+`discourse.score` is `src/discourse/score.qvr` or `src/discourse/score.qvr.md`. An unknown key, a mistyped value, a module outside
 the namespace, a dependency that names two sources, and a version range are refused, each naming
 the key:
 
@@ -627,6 +638,10 @@ migrated experiments/tally.qvr
 migrated runs/fit.json
 run `qvr lock` to pin worlds 2.0.0
 ```
+
+In a literate module, the migration edits the resolved names in the module's
+code blocks. It preserves Markdown, including fence indentation and line endings.
+Review any mentions in prose or example fences and run `qvr test` again.
 
 Every name that resolves to a renamed symbol is respelled, in imports, selection lists, qualified
 references, and patterns; a run record's site table and site values are rewritten to the new
