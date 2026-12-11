@@ -8,7 +8,7 @@ test.use({ channel: "chrome", serviceWorkers: "block" });
 const root = fileURLToPath(new URL("../../site/", import.meta.url));
 const mime = { ".css": "text/css", ".js": "text/javascript", ".html": "text/html", ".svg": "image/svg+xml" };
 
-for (const width of [1280, 375]) test(`browse versions and sources at ${width}px`, async ({ page }) => {
+for (const width of [1280, 375]) test(`browse versions and sources at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 820 });
     const community = Promise.withResolvers();
     const errors = [];
@@ -58,7 +58,7 @@ for (const width of [1280, 375]) test(`browse versions and sources at ${width}px
     await search.clear();
     await page.locator("#qv-packages [data-filters] select").selectOption("official");
     await expect(rows).toHaveCount(1);
-    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: `/private/tmp/catalog-${width}.png` });
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("catalog.png") });
     await rows.first().getByRole("link").click();
     await expect(page.locator(".qv-install code")).toHaveText("qvr add grammar@0.10.0");
     await page.locator(".qv-prose a").click();
@@ -69,7 +69,7 @@ for (const width of [1280, 375]) test(`browse versions and sources at ${width}px
     if (width === 375) expect(await table.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
     await expect(page.locator(".qv-modules [aria-current]")).toHaveText("grammar.rules");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: `/private/tmp/reader-${width}.png` });
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("reader.png") });
     await page.getByLabel("Package version").selectOption("1.0.0");
     await expect(page.locator("[data-results]")).toContainText("Yanked release");
     await expect(page.locator(".qv-install")).toHaveCount(0);
