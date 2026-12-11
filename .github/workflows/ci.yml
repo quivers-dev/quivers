@@ -130,6 +130,7 @@ jobs:
       - uses: ./.github/actions/setup-environment
         with:
           extras: docs,data,diagnostics,formulas,repl,lsp
+          tools: node
           dependencies: ${{ env.DEPENDENCIES }}
       - name: Build site
         run: mkdocs build --strict

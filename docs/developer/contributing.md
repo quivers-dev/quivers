@@ -414,7 +414,7 @@ Continuous integration runs the following on every pull request, and each can be
 
 The package browser loads the catalog on the index page and the Markdown
 reader when someone opens a package. To build both for a local preview,
-start in the repository root with Node.js, npm and Chrome installed.
+start in the repository root with Node.js 22 or later, npm and Chrome installed.
 
 ```sh
 mkdocs build --strict

@@ -24,6 +24,7 @@ jobs:
       - uses: ./.github/actions/setup-environment
         with:
           extras: docs
+          tools: node
       - run: mkdocs build --strict
       - name: Build the package browser
         working-directory: tools/package-index
