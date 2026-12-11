@@ -869,11 +869,23 @@ to membership only when its initial, arc, and final weights are all
 nonzero in the relation's algebra. In LogProb, a log weight of
 negative infinity excludes a path, and a log weight of zero keeps it.
 
-For instance, if `prefer` accepts transcriptions and `read` maps
-those transcriptions to messages, the following recipe keeps the
-weights of `perceive` for the messages in that image.
+Here `prefer` accepts the transcriptions that `perceive` can produce,
+and `read` maps them back to the message `a`. With both arc weights
+positive, `restricted` keeps only the path from `a` to `a` with weight `keep`.
 
 ```qvr
+object Letters : {a, b}
+
+relation perceive [algebra=markov, states=2]
+    input Letters
+    output Letters
+    initial 0 [weight=1.0]
+    arc 0 -> 1 [labels=(a, a), weight=keep]
+    arc 0 -> 1 [labels=(a, b), weight=change]
+    final 1 [weight=1.0]
+
+relation prefer = project(perceive, (1))
+relation read = invert(perceive)
 relation expressible = support(join(prefer, read, 0, 0))
 relation restricted = join(perceive, expressible, 1, 0, keep_shared=true)
 ```
