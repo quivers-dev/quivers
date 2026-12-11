@@ -126,6 +126,46 @@ def test_a_broken_prose_reference_fails_the_check(tmp_path: Path) -> None:
     assert problem.render().startswith(f"{path}:3:34: error[prose-reference]")
 
 
+@pytest.mark.parametrize("link", ["", "link Worlds = example"])
+def test_prose_references_resolve_before_and_after_linking(
+    tmp_path: Path, link: str
+) -> None:
+    (tmp_path / "contract.qvr").write_text(
+        "export signature Model\n"
+        "    define weight() : Real !{}\n\n"
+        "hole Worlds : Model\n"
+    )
+    (tmp_path / "example.qvr").write_text(
+        "export define weight() : Real !{} =\n    return 1.0\n"
+    )
+    (tmp_path / "scores.qvr").write_text(
+        "import contract\nimport Worlds\n\n"
+        "define hidden() : Real !{} =\n    Worlds.weight()\n\n"
+        "export define score() : Real !{} =\n    hidden()\n"
+    )
+    path = _document(
+        tmp_path,
+        "Use {qvr:ref}`report`, {qvr:ref}`S.score`, and {qvr:ref}`W.weight`.\n"
+        "Compare terms with {qvr:ref}`Term.eq`.\n"
+        "Misspelled {qvr:ref}`reprot`.\n"
+        "Private {qvr:ref}`S.hidden`.\n"
+        "Unknown member {qvr:ref}`Term.equal`.\n\n"
+        "```qvr\n"
+        "import contract\nimport Worlds as W\nimport scores as S\n"
+        f"{link}\n\n"
+        "family Term : Type deriving (Eq)\n"
+        "    constructor Leaf : Term\n\n"
+        "export define report() : Real !{} =\n    S.score()\n```\n",
+    )
+    problems = check_document(path)
+    assert [(item.code, item.line) for item in problems] == [
+        ("prose-reference", 3),
+        ("prose-reference", 4),
+        ("prose-reference", 5),
+    ]
+    assert "private" in problems[1].message
+
+
 def test_a_swept_experiment_weaves_one_line_per_point(tmp_path: Path) -> None:
     path = _document(tmp_path)
     text = (

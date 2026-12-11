@@ -70,11 +70,17 @@ def declared_names(flat: FlatProgram, module: QiecModule | None) -> frozenset[st
         member a declaration generates, including the relation and
         string-graph members the core declares only when they are used.
     """
-    names: set[str] = set(qiec_binding_map(flat.module))
-    for statement in flat.module.statements:
-        name = getattr(statement, "name", None)
-        if isinstance(name, str):
-            names.add(name)
+    # Prose uses a generic module's source identity. The runtime program
+    # omits unfilled modules and names linked instances by their fillings.
+    names: set[str] = set()
+    for source in (flat.module, flat.checking):
+        if source is None:
+            continue
+        names.update(qiec_binding_map(source))
+        for statement in source.statements:
+            name = getattr(statement, "name", None)
+            if isinstance(name, str):
+                names.add(name)
     if module is not None:
         names.update(family.name for family in module.families)
         names.update(constructor.name for constructor in module.constructors)

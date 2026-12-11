@@ -20,7 +20,7 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers.dsl import Compiler
+from quivers.dsl import Compiler, check_module_language
 from quivers.dsl.compiler import CompileError
 from quivers.dsl.literate.directives import (
     ExperimentDirective,
@@ -419,9 +419,14 @@ def check_document(
     text = Path(path).read_text(encoding="utf-8")
     graph = load_file_graph(path, roots=roots)
     flat = interpret(graph)
-    module = Compiler(
-        flat.module, module_name=module_stem(path), file_path=file
-    ).qiec_module
+    if flat.unfilled:
+        module = check_module_language(
+            flat, module_name=module_stem(path), file_path=file
+        )
+    else:
+        module = Compiler(
+            flat.module, module_name=module_stem(path), file_path=file
+        ).qiec_module
     problems = [
         DocumentProblem(
             file=file,
