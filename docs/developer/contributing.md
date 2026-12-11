@@ -407,9 +407,29 @@ Continuous integration runs the following on every pull request, and each can be
 | Docstring sections in `quivers.qiec` | `python tools/docstring_audit.py --check src/quivers/qiec` |
 | Types | `pyright src/quivers` |
 | Site build | `mkdocs build --strict` |
+| Package browser | Run the browser checks below after building the site |
 | API reference coverage | `python tools/check_api_reference.py site` |
 | Rendered math | `python scripts/check_rendered_math.py site` |
 | Tests | the tiers above |
+
+The package browser loads the catalog on the index page and the Markdown
+reader when someone opens a package. To build both for a local preview,
+start in the repository root with Node.js, npm and Chrome installed.
+
+```sh
+mkdocs build --strict
+cd tools/package-index
+npm ci --ignore-scripts --no-audit --no-fund
+npm test
+npm run build
+npm run test:browser
+cd ../..
+python -m http.server --directory site --bind 127.0.0.1
+```
+
+Open `http://127.0.0.1:8000/packages/` to browse public records. The
+browser tests intercept those requests and use local records instead.
+Rebuild the JavaScript after each clean site build.
 
 The docstring audit reports the number of Python files examined separately
 from files with findings. Missing paths and an empty `--check` scope fail
