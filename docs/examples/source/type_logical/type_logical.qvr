@@ -19,7 +19,7 @@
 # leaves its result category free, so the grammar states the one
 # instance it needs, NP |- S/(S\NP), itself. The library's rules carry
 # no weight; the learned weights are the lexicon's and the raising
-# rule's. The module type_logical.words supplies the words.
+# rule's. The module type_logical.words defines the lexicon.
 
 import std.grammar.lambek as L
 import type_logical.english (English)

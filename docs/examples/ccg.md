@@ -173,6 +173,15 @@ for rule_name, sentence in needs.items():
     assert not parses(without(ded, rule_name), sentence), (rule_name, sentence)
     print(f"{rule_name:24s} is needed for {sentence!r}")
 
+# Composition provides an additional derivation in these two cases.
+for rule, sentence in [
+    ("forward_harmonic_1_Fwd", "Mary saw Mary"),
+    ("backward_harmonic_1_Bwd", "Mary sleeps today"),
+]:
+    reduced = without(ded, rule)
+    assert parses(reduced, sentence)
+    assert ded(sentence.split()).goal_weight() > reduced(sentence.split()).goal_weight()
+
 # Unrestricted backward crossed composition scrambles the noun phrase.
 assert parses(ded, "the sleeps cat")
 assert not parses(without(ded, "backward_crossed_1_Fwd"), "the sleeps cat")
@@ -252,12 +261,13 @@ print(f"KL(true || fitted)  = {kl_fitted:.4f}")
 assert kl_fitted < 0.05 and kl_fitted < 0.25 * kl_initial
 ```
 
-Twenty-one three-word strings parse. Besides plain application, they include
-`Mary saw Mary` and `probably Mary sleeps`, with derivations through forward
-composition of the raised subject. `Mary sleeps today`, through backward
-composition. `Mary probably sleeps`, through forward crossed composition. And
-the scrambled `the sleeps cat` and `Mary today sleeps`, through backward
-crossed composition. With 2,000 draws over 21 outcomes, the sampling error of
+Twenty-one three-word strings parse. In `Mary saw Mary` we can first
+combine `saw` with its object or compose it with the raised subject.
+Likewise, `today` can modify `Mary sleeps` directly or compose with
+`sleeps` first. In each case, removing the composition rule reduces the
+inside weight while preserving a parse. By contrast, `Mary probably sleeps`
+requires forward crossed composition, and `the sleeps cat` and
+`Mary today sleeps` require backward crossed composition. With 2,000 draws over 21 outcomes, the sampling error of
 the maximum-likelihood fit is near $20 / (2 \cdot 2000) = 0.005$ nats, so a
 divergence below 0.05 indicates that the fit has recovered the distribution.
 The weights themselves are not identifiable, since several bindings can trade

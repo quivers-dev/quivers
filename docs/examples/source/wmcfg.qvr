@@ -3,10 +3,10 @@ import std.semiring
 # Weighted Multiple Context-Free Grammar
 #
 # A multiple context-free grammar (MCFG) whose productions carry
-# learnable log-weights. A rank-k nonterminal of an MCFG derives a
+# learnable log-weights. A nonterminal of fan-out k of an MCFG derives a
 # k-tuple of strings, and a production combines its premises'
 # components by a linear yield function: every component is used
-# exactly once, in a fixed order. The rank-1 case is CFG.
+# exactly once, in a fixed order. The fan-out one case is CFG.
 #
 # The grammar covers Swiss German cross-serial verb clusters
 # (Shieber 1985), the standard evidence that natural language is
@@ -22,7 +22,7 @@ import std.semiring
 # dependencies cross rather than nest, and the case agreement makes
 # them visible in the string.
 #
-# The rank-2 nonterminal vc pairs a run of objects with the run of
+# The nonterminal vc of fan-out two pairs a run of objects with the run of
 # verbs that take them:
 #
 #     vc(I1, J1, I2, J2)   objects span [I1, J1), verbs span [I2, J2)
@@ -35,11 +35,10 @@ import std.semiring
 # item's two components are separated by the verb v, which this
 # rule places between them, so every vc item below the top of the
 # cluster is discontinuous: in the sentence above,
-# vc(2, 4, 7, 8) covers "em Hans" and "hälfe" with "es huus lönd"
-# in between. fin_acc and fin_dat close the cluster with its finite
-# first verb, making the two components adjacent. A rule's weight
-# is keyed by its category bindings; span positions are not part of
-# the key.
+# vc(4, 6, 8, 9) pairs "es huus" with "aastriiche". Prefixing
+# "em Hans" and "hälfe" yields vc(2, 6, 7, 9). The finite verb
+# "lönd" fills the remaining gap when fin_acc adds "d'chind".
+# Category bindings determine a rule's weight across positions.
 
 object Term : FinSet 16
 
@@ -58,7 +57,7 @@ deduction WMCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=2]
     rule vc_acc : span(I, J, Acc), vc(J, K, M, P), span(L, M, VAcc) |- vc(I, K, L, P) #[learnable]
     rule vc_dat : span(I, J, Dat), vc(J, K, M, P), span(L, M, VDat) |- vc(I, K, L, P) #[learnable]
     # The finite verb opens the cluster: VC(np x1 v x2) :- NP_c(np),
-    # Vfin_c(v), VC(x1, x2), a rank-1 constituent.
+    # Vfin_c(v), VC(x1, x2), a constituent of fan-out one.
     rule fin_acc : span(I, J, Acc), vc(J, K, M, P), span(K, M, VAccFin) |- span(I, P, VC) #[learnable]
     rule fin_dat : span(I, J, Dat), vc(J, K, M, P), span(K, M, VDatFin) |- span(I, P, VC) #[learnable]
     rule clause : span(I, J, Nom), span(J, K, VC) |- span(I, K, S) #[learnable]
