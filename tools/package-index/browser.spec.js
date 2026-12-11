@@ -6,7 +6,7 @@ import { ALICE, BOB, SHA, respond } from "./fixtures.js";
 
 test.use({ channel: "chrome", serviceWorkers: "block" });
 const root = fileURLToPath(new URL("../../site/", import.meta.url));
-const mime = { ".css": "text/css", ".js": "text/javascript", ".html": "text/html" };
+const mime = { ".css": "text/css", ".js": "text/javascript", ".html": "text/html", ".svg": "image/svg+xml" };
 
 for (const width of [1280, 375]) test(`browse versions and sources at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 820 });
@@ -29,7 +29,10 @@ for (const width of [1280, 375]) test(`browse versions and sources at ${width}px
                 ? '[package]\nname="grammar"\nversion="0.10.0"'
                 : url.pathname.endsWith("/README.md")
                 ? "# Grammar\n\n[Application](grammar/rules.qvr.md#application)"
-                : "# Chart rules\n\n## Application\n\n```qvr\nexport deduction signature Chart\n```\n\n<script>throw Error('injected')</script>";
+                : "# Chart rules\n\n## Application\n\n```qvr\nexport deduction signature Chart\n```\n\n" +
+                  "| Mode | Preferred direction | Application | Harmonic B | Crossed B |\n" +
+                  "| --- | --- | --- | --- | --- |\n| CrossRight | Right | Yes | No | Yes |\n\n" +
+                  "<script>throw Error('injected')</script>";
             return route.fulfill({ body, contentType: "text/plain" });
         }
         if (["constellation.microcosm.blue", "bsky.network"].includes(url.hostname)) await community.promise;
@@ -61,6 +64,9 @@ for (const width of [1280, 375]) test(`browse versions and sources at ${width}px
     await page.locator(".qv-prose a").click();
     await expect(page.locator(".qv-prose code")).toContainText("export deduction signature Chart");
     await expect(page.locator(".qv-prose script")).toHaveCount(0);
+    const table = page.getByRole("region", { name: "Scrollable table" });
+    await expect(table.getByRole("columnheader", { name: "Crossed B" })).toBeVisible();
+    if (width === 375) expect(await table.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
     await expect(page.locator(".qv-modules [aria-current]")).toHaveText("grammar.rules");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: `/private/tmp/reader-${width}.png` });

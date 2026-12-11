@@ -83,6 +83,8 @@ export function render(text, location, links, sourceRoot, navigate, example = ()
         return `<h${depth} id="qvr-doc-${id}">`;
     };
     md.renderer.rules.heading_close = (tokens, i) => `</h${Math.min(Number(tokens[i].tag.slice(1)) + 1, 6)}>`;
+    md.renderer.rules.table_open = () => '<div class="qv-table" tabindex="0" role="region" aria-label="Scrollable table"><table>';
+    md.renderer.rules.table_close = () => "</table></div>";
     // No remote images, raw HTML, implicit links, embedded media or arbitrary protocols.
     md.renderer.rules.image = (tokens, i) => md.utils.escapeHtml(tokens[i].content);
     md.renderer.rules.link_open = (tokens, i) => {
