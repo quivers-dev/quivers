@@ -72,6 +72,36 @@ export define coin(p : Real) : Bool !{random} =
 MODULES = ("lib.effects", "lib.model")
 
 
+def test_index_constructors_have_an_identity_and_a_shape(tmp_path: Path) -> None:
+    """Direct and re-exported index constructors retain their arity."""
+    cache = cache_at(tmp_path)
+
+    def interface(name: str, argument: str) -> PackageInterface:
+        directory = write_package(
+            tmp_path / name,
+            package_manifest("lib", "1.0.0", modules=("lib", "lib.dir")),
+            {
+                "lib": "export import lib.dir as C\n",
+                "lib.dir": f"export index Dir = Fwd | Bwd{argument}\n",
+            },
+        )
+        return package_version_interface(directory, cache).interface
+
+    original = interface("original", "")
+    assert original == interface("copy", "")
+    changed = interface("changed", "(Dir)")
+    for prefix in ("lib", "lib.dir"):
+        forward = original.symbol(f"{prefix}.Fwd")
+        backward = original.symbol(f"{prefix}.Bwd")
+        recursive = changed.symbol(f"{prefix}.Bwd")
+        assert forward and backward and recursive
+        assert forward.kind == backward.kind == recursive.kind == "constructor"
+        assert forward.identity != backward.identity
+        assert forward.type == backward.type
+        assert backward.type != recursive.type
+        assert backward.identity != recursive.identity
+
+
 def _package(directory: Path, model: str, effects: str = EFFECTS) -> Path:
     return write_package(
         directory,

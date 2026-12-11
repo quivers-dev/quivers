@@ -17,6 +17,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Fixed
 
+- Publishers can export and re-export index constructors. The package interface records each constructor’s position in the sort and its arity.
+- Recursive `qvr test` and `qvr migrate` runs skip dependencies in the project’s `.qvr` cache.
 - The grammar examples distinguish lexical from phrasal raising and test which derivations require each composition rule. The discontinuous grammar now traces a complete derivation.
 - Dependency migrations now preserve the prose, fences and line endings surrounding renamed symbols in literate modules.
 - `qvr init` recognizes an existing `.qvr.md` module and reports an ambiguity if both source formats are present.
