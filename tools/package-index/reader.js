@@ -68,6 +68,15 @@ export function files(manifest, release) {
     return { paths: result, examples: prefix + release.name + "/examples/" };
 }
 
+const { escapeHtml } = new MarkdownIt().utils;
+
+function listing(content, label, qvr) {
+    const classes = qvr ? "qv-source language-qvr highlight" : "qv-source";
+    return '<div class="' + classes + '">' +
+        (label ? "<small>" + escapeHtml(label) + "</small>" : "") +
+        "<pre><code>" + escapeHtml(content) + "</code></pre></div>";
+}
+
 export function render(text, location, links, sourceRoot, navigate, example = () => null) {
     const md = new MarkdownIt({ html: false, linkify: false, maxNesting: 32 });
     const headings = new Set();
@@ -104,10 +113,11 @@ export function render(text, location, links, sourceRoot, navigate, example = ()
     };
     md.renderer.rules.fence = (tokens, i) => {
         const { info, content } = tokens[i];
-        const label = info.trim().startsWith("qvr example") ? "Example" :
-            info.trim() === "qvr" ? "QVR" : info.trim().slice(0, 40);
-        return '<div class="qv-source">' + (label ? "<small>" + md.utils.escapeHtml(label) + "</small>" : "") +
-            "<pre><code>" + md.utils.escapeHtml(content) + "</code></pre></div>";
+        const tag = info.trim();
+        const qvr = /^qvr(?:\s|$)/.test(tag);
+        const label = /^qvr\s+example(?:\s|$)/.test(tag) ? "Example" :
+            qvr ? "QVR" : tag.slice(0, 40);
+        return listing(content, label, qvr);
     };
     const html = md.render(text);
     return { html, sections };
@@ -134,24 +144,47 @@ export async function reader(release, signal, fetcher = fetch) {
         links.set(path, name);
         if (name) links.set(path.slice(0, -3), name);
     }
+    async function read(name) {
+        let path = paths.get(name);
+        if (!path && name.startsWith("examples/")) {
+            const candidate = prefix + name.slice("examples/".length);
+            if (example(candidate) === name) path = candidate;
+        }
+        if (!path) throw new Error("Unknown module");
+        let text;
+        try {
+            text = await load(path);
+        } catch (error) {
+            if (!name || !error.message.includes("(404)")) throw error;
+            path = path.slice(0, -3);
+            text = await load(path);
+        }
+        return { path, text };
+    }
+
+    // Share in-flight reads between the article and its import graph without
+    // retaining the source of every module explored during a browsing session.
+    const pending = new Map(), imports = new Map();
+    function file(name) {
+        if (!pending.has(name)) {
+            pending.set(name, read(name).finally(() => pending.delete(name)));
+        }
+        return pending.get(name);
+    }
     return {
+        imports(name, parse) {
+            if (!paths.has(name) || !name) throw new Error("Unknown module");
+            if (!imports.has(name)) {
+                imports.set(name, file(name).then(({ path, text }) =>
+                    parse(text, path.endsWith(".md") ? "literate" : "imports")
+                ).catch(error => { imports.delete(name); throw error; }));
+            }
+            return imports.get(name);
+        },
         async open(name, navigate) {
-            let path = paths.get(name);
-            if (!path && name.startsWith("examples/")) {
-                const candidate = prefix + name.slice("examples/".length);
-                if (example(candidate) === name) path = candidate;
-            }
-            if (!path) throw new Error("Unknown module");
-            let text;
-            try {
-                text = await load(path);
-            } catch (error) {
-                if (!name || !error.message.includes("(404)")) throw error;
-                path = path.slice(0, -3);
-                text = await load(path);
-            }
+            const { path, text } = await file(name);
             const page = path.endsWith(".md") ? render(text, path, links, urls.view, navigate, example) :
-                { html: "<pre><code>" + new MarkdownIt().utils.escapeHtml(text) + "</code></pre>", sections: [] };
+                { html: listing(text, "QVR", true), sections: [] };
             return { ...page, url: urls.view + path };
         },
     };

@@ -100,84 +100,61 @@ _BUILTIN_TYPE_TOKENS = frozenset((*_GRAMMAR_BUILTIN_TYPES, *DISTRIBUTION_FAMILIE
 _OPERATOR_TOKENS = _GRAMMAR_OPERATORS
 
 
-def _node_kind_to_pygments_token(
-    kind: str,
-    text: str,
-    parent_kind: str | None,
-    field_name: str | None = None,
-) -> _TokenType:
-    """Map a tree-sitter node kind to a Pygments token type."""
-    if kind == "doc_comment":
-        return Comment.Doc
-    if kind == "line_comment":
-        return Comment.Single
-    if kind == "block_comment":
-        return Comment.Multiline
-    if kind in {"pragma_outer", "pragma_inner"} or (
-        kind == "#[" and parent_kind == "lexicon_pragma"
-    ):
-        return Name.Decorator
-    if kind == "integer":
-        return Number.Integer
-    if kind == "float":
-        return Number.Float
-    if kind == "signed_number":
-        return Number
-    if kind == "symbol_name":
-        return Name.Constant
-    if kind == "string":
-        return String
-    if kind == "identifier":
-        if parent_kind == "experiment_program" and field_name == "entry":
-            return Name.Function
-        # Context-sensitive tagging: identifiers inside type-like
-        # productions colour as types; inside constructors as
-        # builtin types/functions; the default is a variable.
-        if (
-            parent_kind == "sample_step"
-            and field_name == "operation"
-            and text in MODEL_BIND_OPERATIONS
-        ):
-            return Keyword
-        if parent_kind == "qiec_effect_request" and field_name == "target":
-            return Name.Function
-        if parent_kind in ("import_decl", "open_decl") and field_name in (
-            "path",
-            "alias",
-            "module",
-        ):
-            return Name.Namespace
-        if parent_kind == "qiec_handler_operation_clause" and field_name == "operation":
-            return Name.Function
-        if parent_kind == "qiec_call_computation" and field_name == "callee":
-            return Name.Builtin if text == "traverse" else Name.Function
-        if parent_kind == "qiec_index_map_clause" and field_name == "constructor":
-            return Name.Function
-        if parent_kind == "interpretation_decl" and field_name == "name":
-            return Name.Function
-        if parent_kind == "interpretation_clause" and field_name in {
-            "constructor",
-            "operation",
-        }:
-            return Name.Function
-        if parent_kind == "let_call" and field_name == "func":
-            return Name.Builtin if text in PURE_BUILTINS else Name.Function
-        if text in _STATIC_INDEX_FUNCTION_TOKENS:
-            if parent_kind == "qiec_index_application":
-                return Name.Builtin
-        elif text in _BUILTIN_FUNCTION_TOKENS:
-            return Name.Builtin
-        if text in DISTRIBUTION_FAMILIES:
-            return Name.Class
-        if text in _BUILTIN_TYPE_TOKENS:
-            return Name.Class
-        if text in _EFFECT_TOKENS:
-            return Keyword
-        if text in _ALGEBRA_NAMES:
-            return String.Symbol
-        if parent_kind == "option_entry" and text in _COMPOSITION_LEVEL_NAMES:
-            return Keyword
-        if parent_kind in {
+# The package reader exports these ordered rules at documentation build time.
+# A missing constraint matches every spelling, parent or field. Keep identifiers
+# separate because their spelling can have a different role in each production.
+type _Names = frozenset[str] | tuple[str, ...]
+type _Rule = tuple[_TokenType, _Names, _Names, _Names]
+
+
+def _rule(
+    token: _TokenType, names: _Names = (), *, parents: _Names = (), fields: _Names = ()
+) -> _Rule:
+    """A Pygments class and the conditions on the leaf that select it."""
+    return token, names, parents, fields
+
+
+_IDENTIFIER_RULES = (
+    _rule(Name.Function, parents=("experiment_program",), fields=("entry",)),
+    _rule(
+        Keyword, MODEL_BIND_OPERATIONS, parents=("sample_step",), fields=("operation",)
+    ),
+    _rule(Name.Function, parents=("qiec_effect_request",), fields=("target",)),
+    _rule(
+        Name.Namespace,
+        parents=("import_decl", "open_decl"),
+        fields=("path", "alias", "module"),
+    ),
+    _rule(
+        Name.Function, parents=("qiec_handler_operation_clause",), fields=("operation",)
+    ),
+    _rule(
+        Name.Builtin,
+        ("traverse",),
+        parents=("qiec_call_computation",),
+        fields=("callee",),
+    ),
+    _rule(Name.Function, parents=("qiec_call_computation",), fields=("callee",)),
+    _rule(Name.Function, parents=("qiec_index_map_clause",), fields=("constructor",)),
+    _rule(Name.Function, parents=("interpretation_decl",), fields=("name",)),
+    _rule(
+        Name.Function,
+        parents=("interpretation_clause",),
+        fields=("constructor", "operation"),
+    ),
+    _rule(Name.Builtin, PURE_BUILTINS, parents=("let_call",), fields=("func",)),
+    _rule(Name.Function, parents=("let_call",), fields=("func",)),
+    _rule(
+        Name.Builtin, _STATIC_INDEX_FUNCTION_TOKENS, parents=("qiec_index_application",)
+    ),
+    _rule(Name.Builtin, _BUILTIN_FUNCTION_TOKENS - _STATIC_INDEX_FUNCTION_TOKENS),
+    _rule(Name.Class, _BUILTIN_TYPE_TOKENS),
+    _rule(Keyword, _EFFECT_TOKENS),
+    _rule(String.Symbol, _ALGEBRA_NAMES),
+    _rule(Keyword, _COMPOSITION_LEVEL_NAMES, parents=("option_entry",)),
+    _rule(
+        Name.Class,
+        parents=(
             "object_atom",
             "object_effect_apply",
             "discrete_constructor",
@@ -197,9 +174,12 @@ def _node_kind_to_pygments_token(
             "qiec_type_binder",
             "qiec_effect_ref",
             "qiec_user_index_sort",
-        }:
-            return Name.Class
-        if parent_kind in {
+            "effect_decl",
+        ),
+    ),
+    _rule(
+        Name.Function,
+        parents=(
             "index_map_decl",
             "qiec_index_constructor",
             "qiec_index_application",
@@ -213,59 +193,80 @@ def _node_kind_to_pygments_token(
             "effect_law_decl",
             "handler_decl",
             "computation_decl",
-        }:
-            return Name.Function
-        if parent_kind == "effect_decl":
-            return Name.Class
-        if parent_kind in {"pragma_entry", "pragma_outer", "pragma_inner"}:
-            return Name.Decorator
-        if parent_kind == "schema_parameter":
-            return Name.Variable
-        if parent_kind in {"enum_set_literal"}:
-            return Name.Constant
-        return Name.Variable
-    if kind in _OPERATOR_TOKENS:
-        return Operator
-    if kind in {
-        "qiec_type_kind",
-        "qiec_effect_kind",
-        "qiec_nat_sort",
-        "qiec_shape_sort",
-        "qiec_context_sort",
-        "qiec_user_index_sort",
-    }:
-        return Name.Class
-    if kind == "qiec_resumption_grade" or parent_kind == "qiec_resumption_grade":
-        return Number
-    if kind in {
-        "qiec_handler_coverage_key",
-        "qiec_handler_forwards_key",
-        "qiec_handler_introduces_key",
-        "qiec_handler_implementation_key",
-    }:
-        # The opening bracket and the first option key are one lexical
-        # token; it reads as the keyword it names.
-        return Keyword
-    if parent_kind == "deduction_item_slot" or (
-        kind == "Item" and parent_kind == "deduction_item_constructor"
+        ),
+    ),
+    _rule(Name.Decorator, parents=("pragma_entry", "pragma_outer", "pragma_inner")),
+    _rule(Name.Constant, parents=("enum_set_literal",)),
+    _rule(Name.Variable),
+)
+
+_LEAF_RULES = (
+    _rule(Comment.Doc, ("doc_comment",)),
+    _rule(Comment.Single, ("line_comment",)),
+    _rule(Comment.Multiline, ("block_comment",)),
+    _rule(Name.Decorator, ("pragma_outer", "pragma_inner")),
+    _rule(Name.Decorator, ("#[",), parents=("lexicon_pragma",)),
+    _rule(Number.Integer, ("integer",)),
+    _rule(Number.Float, ("float",)),
+    _rule(Number, ("signed_number",)),
+    _rule(Name.Constant, ("symbol_name",)),
+    _rule(String, ("string",)),
+    _rule(Operator, _OPERATOR_TOKENS),
+    _rule(
+        Name.Class,
+        (
+            "qiec_type_kind",
+            "qiec_effect_kind",
+            "qiec_nat_sort",
+            "qiec_shape_sort",
+            "qiec_context_sort",
+            "qiec_user_index_sort",
+        ),
+    ),
+    _rule(Number, ("qiec_resumption_grade",)),
+    _rule(Number, parents=("qiec_resumption_grade",)),
+    # The opening bracket and the first option key form one lexical token.
+    _rule(
+        Keyword,
+        (
+            "qiec_handler_coverage_key",
+            "qiec_handler_forwards_key",
+            "qiec_handler_introduces_key",
+            "qiec_handler_implementation_key",
+        ),
+    ),
+    _rule(Name.Class, parents=("deduction_item_slot",)),
+    _rule(Name.Class, ("Item",), parents=("deduction_item_constructor",)),
+    _rule(Keyword.Constant, ("qiec_bool_literal", "qiec_unit_literal")),
+    _rule(Keyword, ("test_exact",)),
+    _rule(Punctuation, ("(", ")", "[", "]", "{", "}", ",", ":", ".")),
+    _rule(Keyword, _KEYWORD_TOKENS),
+    _rule(Name.Class, _BUILTIN_TYPE_TOKENS),
+    _rule(Name.Builtin, _BUILTIN_FUNCTION_TOKENS),
+    _rule(Text),
+)
+
+
+def _node_kind_to_pygments_token(
+    kind: str,
+    text: str,
+    parent_kind: str | None,
+    field_name: str | None = None,
+) -> _TokenType:
+    """Map a tree-sitter node kind to a Pygments token type."""
+    identifier = kind == "identifier"
+    name = text if identifier else kind
+    for token, names, parents, fields in (
+        _IDENTIFIER_RULES if identifier else _LEAF_RULES
     ):
-        return Name.Class
-    if kind in {"qiec_bool_literal", "qiec_unit_literal"}:
-        return Keyword.Constant
-    if kind == "test_exact":
-        # ``exactly`` is a named node so an expectation records it.
-        return Keyword
-    if kind in {"(", ")", "[", "]", "{", "}", ",", ":", "."}:
-        return Punctuation
-    if kind in _KEYWORD_TOKENS:
-        return Keyword
-    # Anonymous tokens (constructors / builtin function heads) come
-    # through with the literal text as their node kind.
-    if kind in _BUILTIN_TYPE_TOKENS:
-        return Name.Class
-    if kind in _BUILTIN_FUNCTION_TOKENS:
-        return Name.Builtin
-    return Text
+        if names and name not in names:
+            continue
+        if parents and parent_kind not in parents:
+            continue
+        if fields and field_name not in fields:
+            continue
+        return token
+    raise AssertionError("Missing default token class")
 
 
 def _contextual_token_parts(

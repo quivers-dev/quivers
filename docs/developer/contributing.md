@@ -412,9 +412,15 @@ Continuous integration runs the following on every pull request, and each can be
 | Rendered math | `python scripts/check_rendered_math.py site` |
 | Tests | the tiers above |
 
-The package browser loads the catalog on the index page and the Markdown
-reader when someone opens a package. To build both for a local preview,
-start in the repository root with Node.js 22 or later, npm and Chrome installed.
+The package browser loads the catalog first. When someone opens a
+QVR listing or a module graph, a worker runs the same tree-sitter parser
+as the documentation lexer. The browser build exports the lexer's token
+rules and compiles the checked-in parser to WebAssembly.
+
+For a local preview, start in the repository root with the documentation
+environment active, Node.js 22 or later, npm, Chrome, and the tree-sitter
+CLI (0.26.7) on your path. The first WebAssembly build downloads the
+WASI SDK if it is missing from the tree-sitter cache.
 
 ```sh
 mkdocs build --strict

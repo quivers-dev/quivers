@@ -93,3 +93,37 @@ test("untrusted Markdown cannot embed HTML, executable links, images or unchecke
     assert.doesNotMatch(html, /<script|<img|href="javascript|href="\/\/|href=".*secrets|src="https/);
     assert.match(html, /href="https:\/\/example.org\/".*noreferrer/);
 });
+
+test("a module graph shares outstanding reads, caches imports and retries failures", async () => {
+    let reads = 0, parses = 0;
+    const docs = await reader(release, signal, async url => {
+        if (url.endsWith("toml")) return new Response(manifest);
+        reads++;
+        return new Response("```qvr\nimport grammar\n```");
+    });
+    const parse = async (text, mode) => {
+        assert.equal(mode, "literate");
+        assert.match(text, /import grammar/);
+        if (++parses === 1) throw new Error("Interrupted");
+        return ["grammar"];
+    };
+    await assert.rejects(docs.imports("grammar.rules", parse), /Interrupted/);
+    const [page, imports] = await Promise.all([
+        docs.open("grammar.rules", go), docs.imports("grammar.rules", parse),
+    ]);
+    assert.match(page.html, /language-qvr highlight/);
+    assert.deepEqual(imports, ["grammar"]);
+    assert.deepEqual(await docs.imports("grammar.rules", parse), imports);
+    assert.equal(reads, 2);
+    assert.equal(parses, 2);
+    assert.throws(() => docs.imports("grammar.private", parse), /Unknown module/);
+});
+
+test("only QVR fences receive the lexer, including literate tests", () => {
+    const { html } = render(["```qvr example [numbers=float64]", "expect true", "```",
+        "```shell", "qvr test", "```", "```qvrx", "<unsafe>", "```"].join("\n"),
+        "README.md", new Map(), "", go);
+    assert.equal(html.match(/language-qvr/g).length, 1);
+    assert.match(html, /<small>Example<\/small>/);
+    assert.match(html, /&lt;unsafe&gt;/);
+});

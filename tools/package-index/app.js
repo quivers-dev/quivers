@@ -1,11 +1,6 @@
+import { el } from "./dom.js";
+import { highlight, syntaxClient } from "./highlight.js";
 import { registry, reference, publicURL } from "./catalog.js";
-
-function el(tag, text, classes) {
-    const node = document.createElement(tag);
-    if (text != null) node.textContent = text;
-    if (classes) node.className = classes;
-    return node;
-}
 
 function link(label, href) {
     const a = el("a", label);
@@ -17,10 +12,11 @@ function link(label, href) {
     return a;
 }
 
-function route(uri, version, module, section) {
+function route(uri, version, module, section, view) {
     const query = new URLSearchParams({ package: uri });
     if (version) query.set("version", version);
     if (module) query.set("module", module);
+    if (view) query.set("view", view);
     return "?" + query + (section ? "#qvr-doc-" + encodeURIComponent(section) : "");
 }
 
@@ -42,9 +38,10 @@ function command(text) {
 
 export function mount(root) {
     const controller = new AbortController();
+    const parse = syntaxClient(controller.signal);
     const client = registry(fetch, controller.signal);
     const results = new Map(), grants = new Map(), failed = new Set(), finished = new Map();
-    let query, selected, selection = 0;
+    let query, selected, selection = 0, pageController;
     const readers = new Map();
     const output = root.querySelector("[data-results]");
     const status = root.querySelector("[data-status]");
@@ -91,6 +88,8 @@ export function mount(root) {
 
     async function detail(item) {
         const ticket = selection;
+        const signal = pageController.signal;
+        const pane = query.get("view");
         const current = query.get("version");
         const release = current ? item.versions.find(v => v.version === current) :
             item.versions.find(v => !v.yanked) || item.versions[0];
@@ -110,23 +109,22 @@ export function mount(root) {
             option.selected = release === v;
             versions.append(option);
         }
-        versions.onchange = () => navigate(route(item.uri, versions.value));
+        versions.onchange = () => navigate(route(item.uri, versions.value, "", "", pane));
         const head = el("div", null, "qv-package-head");
         head.append(heading, versions);
         const install = el("div");
-        const navigation = el("nav", null, "qv-modules");
-        navigation.setAttribute("aria-label", "Published modules");
         const go = (path, hash) => route(item.uri, release.version, path, hash);
-        for (const path of ["", ...release.modules]) {
-            const a = link(path || "Readme", go(path));
-            if (path === name) a.setAttribute("aria-current", "page");
-            navigation.append(a);
-        }
-        if (name.startsWith("examples/")) {
-            const title = el("span", "Example · " + name.slice("examples/".length));
-            title.setAttribute("aria-current", "page");
-            navigation.append(title);
-        }
+        const graphView = pane === "modules" || pane === "packages";
+        const tabs = el("nav", null, "qv-views");
+        tabs.setAttribute("aria-label", "Package views");
+        const show = (label, mode, module) => {
+            const a = link(label, route(item.uri, release.version, module, "", mode));
+            if (graphView ? mode === pane : !mode) a.setAttribute("aria-current", "page");
+            tabs.append(a);
+        };
+        show("Documentation", "", name);
+        show("Module graph", "modules", release.modules.includes(name) ? name : "");
+        show("Package graph", "packages", "");
         const meta = el("details", null, "qv-release");
         meta.append(el("summary", "Dependencies and source"));
         if (release.quivers) meta.append(el("p", "Quivers " + release.quivers));
@@ -142,7 +140,24 @@ export function mount(root) {
         meta.append(el("code", "Commit " + release.commit), el("code", release.uri), el("code", "CID " + release.cid));
         if (release.documentation) meta.append(link("Publisher documentation", release.documentation));
         article.append(el("p", "Reading the source at " + release.commit.slice(0, 10) + "…"));
-        output.replaceChildren(link("‹ All packages", location.pathname), head, label, install, meta, navigation, article);
+        output.replaceChildren(link("‹ All packages", location.pathname), head, label, install, meta, tabs);
+        if (!graphView) {
+            const navigation = el("nav", null, "qv-modules");
+            navigation.setAttribute("aria-label", "Published modules");
+            for (const path of ["", ...release.modules]) {
+                const a = link(path || "Readme", go(path));
+                if (path === name) a.setAttribute("aria-current", "page");
+                navigation.append(a);
+            }
+            if (name.startsWith("examples/")) {
+                const title = el("span", "Example · " + name.slice("examples/".length));
+                title.setAttribute("aria-current", "page");
+                navigation.append(title);
+            }
+            output.append(navigation);
+        }
+        output.append(article);
+        let refreshGraph;
         view = () => {
             const grant = grants.get(item.uri);
             const state = grant ? "Official · " + grant.status : finished.get("official") ? "Community" : "Grant unverified";
@@ -151,12 +166,37 @@ export function mount(root) {
             install.replaceChildren(release.yanked ?
                 el("p", "Yanked release. A locked build can still use this version.") :
                 command("qvr add " + ref + "@" + release.version));
+            if (refreshGraph) {
+                const sources = ["official", "relay", "backlinks"];
+                const incomplete = failed.size || sources.some(s => finished.get(s) === false);
+                refreshGraph(!sources.every(s => finished.has(s)) ? " Looking for more dependents…" :
+                    incomplete ? " Some publisher records were unavailable." : "");
+            }
         };
         view();
         try {
+            const graph = graphView && await import("./graph.js");
+            if (signal.aborted) return;
+            if (pane === "packages") {
+                refreshGraph = graph.showPackages(article, item, release, results, {
+                    focus: node => route(node.uri, node.version, "", "", "packages"),
+                    read: node => route(node.uri, node.version),
+                }, signal);
+                view();
+                return;
+            }
             if (!readers.has(release.uri)) readers.set(release.uri,
-                import("./reader.js").then(({ reader }) => reader(release, controller.signal)));
+                import("./reader.js").then(({ reader }) => reader(release, controller.signal))
+                    .catch(error => { readers.delete(release.uri); throw error; }));
             const docs = await readers.get(release.uri);
+            if (signal.aborted) return;
+            if (pane === "modules") {
+                await graph.showModules(article, release, name, docs, parse, {
+                    focus: node => route(item.uri, release.version, node.name, "", "modules"),
+                    read: node => go(node.name),
+                }, signal, navigate);
+                return;
+            }
             const page = await docs.open(name, go);
             if (controller.signal.aborted || selection !== ticket) return;
             const content = el("div", null, "qv-prose");
@@ -169,6 +209,7 @@ export function mount(root) {
                 for (const s of page.sections) outline.append(link(s.title, "#qvr-doc-" + s.id));
             }
             article.replaceChildren(source, outline, content);
+            void highlight(content, parse);
             if (location.hash.startsWith("#qvr-doc-"))
                 document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
         } catch {
@@ -207,6 +248,8 @@ export function mount(root) {
     search.oninput = scope.onchange = schedule;
     root.querySelector("[data-reload]").onclick = () => location.reload();
     function show() {
+        pageController?.abort();
+        pageController = new AbortController();
         const ticket = ++selection;
         query = new URLSearchParams(location.search);
         selected = reference(query.get("package"));
@@ -246,5 +289,5 @@ export function mount(root) {
     window.addEventListener("popstate", show, { signal: controller.signal });
     show();
     void client.scan(update);
-    return () => { controller.abort(); cancelAnimationFrame(frame); };
+    return () => { pageController?.abort(); controller.abort(); cancelAnimationFrame(frame); };
 }
