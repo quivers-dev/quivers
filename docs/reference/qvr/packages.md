@@ -364,7 +364,10 @@ release records needed to replay `qvr.lock`. From a workspace root it
 fetches the members' locks. `qvr build --offline` uses those cached pins
 and checks the manifest, module hashes, and data as usual. If a commit
 or release record is missing, the diagnostic names it. Run `qvr fetch`
-again after changing the lockfile.
+again after changing the lockfile. Once the atproto records have been
+fetched, `qvr test .` and `qvr check` also read package modules against
+the cached records. This lets a reader run a literate example without
+contacting its dependencies’ publishers.
 
 ## Package indexes
 

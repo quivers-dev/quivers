@@ -1476,8 +1476,6 @@ test "only the counting semiring distinguishes the two derivations" [numbers=flo
     charts = lock.package("charts")
     assert charts is not None and charts.modules == expected
     assert ws.fetch() == lock
-    report = run_paths([app / "app/lib.qvr"])
-    assert report.ok and report.counts()["passed"] == 1, report.modules[0].to_data()
 
     def no_network(*args: object) -> None:
         pytest.fail("an offline build attempted a network operation")
@@ -1487,3 +1485,5 @@ test "only the counting semiring distinguishes the two derivations" [numbers=flo
     rebuilt, checked = Workspace(app).build(offline=True)
     assert rebuilt == lock
     assert [module.path for module in checked] == ["app.lib"]
+    report = run_paths([app / "app/lib.qvr"])
+    assert report.ok and report.counts()["passed"] == 1, report.modules[0].to_data()
