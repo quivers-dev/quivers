@@ -598,7 +598,7 @@ relation tokens [algebra=markov] from "vocab.tsv"
 """
 
 
-@pytest.mark.parametrize("layout", ["plain", "literate", "imported"])
+@pytest.mark.parametrize("layout", ["plain", "literate", "imported", "linked"])
 def test_a_fit_experiment_reads_relative_tables_from_any_directory(
     tmp_path, monkeypatch, capsys, layout
 ):
@@ -634,12 +634,33 @@ def test_a_fit_experiment_reads_relative_tables_from_any_directory(
         extra = ["--root", str(project)]
     else:
         _write(project, "vocab.tsv", "piece\tp\np\t0.25\n")
+        imports = ""
+        score = "    tokens.weight(tokens.tape0(text), {}, lim)"
+        if layout == "linked":
+            _write(
+                project,
+                "contract.qvr",
+                "export signature Calibration\n"
+                "    define scale() : Real !{}\n\n"
+                "hole Cal : Calibration\n",
+            )
+            _write(
+                project,
+                "unit.qvr",
+                "export define scale() : Real !{} =\n    return 1.0\n",
+            )
+            imports = "import contract\nimport Cal\nlink Cal = unit\n"
+            score = (
+                "    let w <- tokens.weight(tokens.tape0(text), {}, lim)\n"
+                "    let s <- Cal.scale()\n"
+                "    return w * s"
+            )
         source = (
-            _FIT.replace("IMPORTS", "")
+            _FIT.replace("IMPORTS", imports)
             .replace("TABLE", _OWN_TABLE)
-            .replace("    SCORE", "    tokens.weight(tokens.tape0(text), {}, lim)")
+            .replace("    SCORE", score)
         )
-        if layout == "literate":
+        if layout in {"literate", "linked"}:
             module = _write(
                 project, "model.qvr.md", "# Model\n\n```qvr\n" + source + "```\n"
             )

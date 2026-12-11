@@ -287,9 +287,10 @@ class ProgramSource(dx.Model):
         CompileError
             If the checking program does not compile.
         """
+        label = self.root_file or self.module_path
         flat = interpret_source(
             self.root,
-            label=self.root_file or self.module_path,
+            label=label,
             module_path=self.module_path,
             loader=self._loader(),
             links={item.hole: item.module for item in self.links},
@@ -302,9 +303,7 @@ class ProgramSource(dx.Model):
                 + "; fill each with `link <hole> = <module>`",
                 SourceLocation(file=self.module_path),
             )
-        check_module_language(
-            flat, module_name=self.module_path, file_path=self.module_path
-        )
+        check_module_language(flat, module_name=self.module_path, file_path=label)
         return flat
 
     def to_json(self) -> str:
