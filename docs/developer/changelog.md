@@ -4,6 +4,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Added
+
+- The package index uses the documentation lexer's syntax highlighting for QVR source and tests. Its module and package graphs follow imports, dependencies, and dependents for the selected release.
+
 ## [0.87.0] - 2026-12-11
 
 ### Added

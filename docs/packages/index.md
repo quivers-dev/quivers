@@ -29,6 +29,20 @@ hide:
   <noscript>Enable JavaScript to browse live records, or use qvr search from a terminal.</noscript>
 </div>
 
+## How do I follow an import?
+
+Open a version and select **Module graph**. The arrows point from each
+module to the public modules it imports within the package. Choose a
+module under **Center on** to see both its imports and the modules that
+import it. Select a neighbor to follow the connection or the center to
+read the source and its documentation.
+
+The **Package graph** uses the same convention. Each outgoing arrow leads
+to the minimum version a dependency declaration names. An incoming arrow
+identifies the newest unyanked version of another package whose declaration
+admits the selected version. These are direct dependencies. The set of
+dependents can grow as the browser discovers more publishers.
+
 ## Which package am I installing?
 
 The official index grants a short name to a package in a particular

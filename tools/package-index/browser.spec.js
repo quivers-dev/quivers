@@ -2,16 +2,17 @@ import { readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect } from "@playwright/test";
-import { ALICE, BOB, SHA, respond } from "./fixtures.js";
+import { ALICE, BOB, SHA, respond, fixture } from "./fixtures.js";
 
 test.use({ channel: "chrome", serviceWorkers: "block" });
 const root = fileURLToPath(new URL("../../site/", import.meta.url));
-const mime = { ".css": "text/css", ".js": "text/javascript", ".html": "text/html", ".svg": "image/svg+xml" };
+const mime = { ".wasm": "application/wasm", ".css": "text/css", ".js": "text/javascript", ".html": "text/html", ".svg": "image/svg+xml" };
 
-for (const width of [1280, 375]) test(`browse versions and sources at ${width}px`, async ({ page }, testInfo) => {
+for (const width of [1280, 375, 320]) test(`browse versions and sources at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 820 });
     const community = Promise.withResolvers();
-    const errors = [];
+    const errors = [], requests = [];
+    page.on("request", req => requests.push(new URL(req.url()).pathname));
     page.on("pageerror", e => errors.push(e.message));
     await page.route("**/*", async route => {
         const url = new URL(route.request().url());
@@ -25,19 +26,31 @@ for (const width of [1280, 375]) test(`browse versions and sources at ${width}px
         }
         if (url.hostname === "raw.githubusercontent.com") {
             if (!url.pathname.startsWith("/quivers-dev/grammar/" + SHA + "/")) return route.abort();
+            if (url.pathname.endsWith("/grammar.qvr.md")) return route.fulfill({ status: 404 });
+            if (url.pathname.endsWith("/grammar.qvr")) return route.fulfill({
+                body: "object Token : FinSet 2\n", contentType: "text/plain",
+            });
             const body = url.pathname.endsWith("/qvr.toml")
                 ? '[package]\nname="grammar"\nversion="0.10.0"'
                 : url.pathname.endsWith("/README.md")
                 ? "# Grammar\n\n[Application](grammar/rules.qvr.md#application)"
-                : "# Chart rules\n\n## Application\n\n```qvr\nexport deduction signature Chart\n```\n\n" +
+                : "# Chart rules\n\n## Application\n\n```qvr\nimport grammar as G\nexport deduction signature Chart\n    extends G.Chart\n```\n\n" +
                   "| Mode | Preferred direction | Application | Harmonic B | Crossed B |\n" +
                   "| --- | --- | --- | --- | --- |\n| CrossRight | Right | Yes | No | Yes |\n\n" +
                   "<script>throw Error('injected')</script>";
             return route.fulfill({ body, contentType: "text/plain" });
         }
         if (["constellation.microcosm.blue", "bsky.network"].includes(url.hostname)) await community.promise;
-        if (["plc.directory", "bob.example", "pds.example", "constellation.microcosm.blue", "bsky.network"].includes(url.hostname))
-            return route.fulfill({ json: respond(url.href) });
+        if (["plc.directory", "bob.example", "pds.example", "constellation.microcosm.blue", "bsky.network"].includes(url.hostname)) {
+            const data = respond(url.href);
+            if (url.searchParams.get("collection")?.endsWith(".version")) {
+                data.records[1].value.modules.push({ path: "grammar.coordination" }, { path: "grammar.dependencies" });
+            }
+            if (url.searchParams.get("repo") === BOB && url.searchParams.get("collection")?.endsWith(".version")) {
+                data.records[1].value.dependencies = [{ package: fixture(ALICE).pkg.uri, name: "grammar", minimum: "0.10.0" }];
+            }
+            return route.fulfill({ json: data });
+        }
         return route.abort();
     });
     await page.goto("https://quivers.dev/packages/");
@@ -61,15 +74,65 @@ for (const width of [1280, 375]) test(`browse versions and sources at ${width}px
     if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("catalog.png") });
     await rows.first().getByRole("link").click();
     await expect(page.locator(".qv-install code")).toHaveText("qvr add grammar@0.10.0");
+    expect(requests.some(url => url.endsWith(".wasm"))).toBe(false);
+    const tabs = page.getByRole("navigation", { name: "Package views" }).getByRole("link");
+    await expect(tabs).toHaveCount(3);
+    const rowsOfTabs = await tabs.evaluateAll(links => new Set(links.map(a => a.offsetTop)).size);
+    expect(rowsOfTabs).toBe(1);
+    for (const tab of await tabs.all()) {
+        await expect(tab).toHaveCSS("text-decoration-line", "none");
+        await tab.hover();
+        await expect(tab).toHaveCSS("text-decoration-line", "none");
+        expect(await tab.evaluate(a => {
+            const range = document.createRange();
+            range.selectNodeContents(a);
+            return range.getClientRects().length;
+        })).toBe(1);
+    }
+    await expect(page.locator(".qv-modules a").first()).toHaveCSS("text-decoration-line", "none");
     await page.locator(".qv-prose a").click();
     await expect(page.locator(".qv-prose code")).toContainText("export deduction signature Chart");
     await expect(page.locator(".qv-prose script")).toHaveCount(0);
+    await expect(page.locator(".qv-prose .highlight .k").first()).toHaveText("import");
+    await expect(page.locator(".qv-prose .highlight .nn").first()).toHaveText("grammar");
+    await expect(page.locator(".qv-prose .highlight code")).toHaveText(
+        "import grammar as G\nexport deduction signature Chart\n    extends G.Chart\n");
     const table = page.getByRole("region", { name: "Scrollable table" });
     await expect(table.getByRole("columnheader", { name: "Crossed B" })).toBeVisible();
-    if (width === 375) expect(await table.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+    if (width <= 375) expect(await table.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
     await expect(page.locator(".qv-modules [aria-current]")).toHaveText("grammar.rules");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("reader.png") });
+    await page.getByRole("link", { name: "Module graph" }).click();
+    const center = page.locator(".qv-center");
+    await expect(center.locator("strong")).toHaveText("grammar.rules");
+    await expect(page.locator(".qv-graph path")).toHaveCount(1);
+    await page.getByRole("group", { name: "Imports", exact: true }).getByRole("link").click();
+    await expect(center.locator("strong")).toHaveText("grammar");
+    const importers = page.getByRole("group", { name: "Imported by" });
+    await expect(importers).toContainText("grammar.rules");
+    await expect(importers.getByRole("link")).toHaveCount(3);
+    await expect(page.locator(".qv-graph path")).toHaveCount(3);
+    if (width <= 375) {
+        const labels = importers.locator("strong");
+        expect(await labels.evaluateAll(nodes => nodes.every(el =>
+            el.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight))))).toBe(true);
+        // A vertical branch should stay on the outside of the other links.
+        expect(await page.locator(".qv-graph").evaluate(plot => {
+            const right = plot.querySelector(".qv-before .qv-node").getBoundingClientRect().right;
+            return [...plot.querySelectorAll("path")].every(path => path.getBoundingClientRect().left >= right - 1);
+        })).toBe(true);
+    }
+    await center.click();
+    await expect(page.locator(".qv-prose .highlight .mi")).toHaveText("2");
+    await page.getByRole("link", { name: "Package graph" }).click();
+    await expect(page.getByRole("group", { name: "Required by" })).toContainText(BOB);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.locator(".qv-before .qv-node").click();
+    await expect(page.locator(".qv-identity")).toContainText(BOB);
+    await expect(page.getByRole("group", { name: "Requires" })).toContainText(ALICE);
+    await page.goBack();
+    await expect(page.locator(".qv-identity")).toContainText(ALICE);
     await page.getByLabel("Package version").selectOption("1.0.0");
     await expect(page.locator("[data-results]")).toContainText("Yanked release");
     await expect(page.locator(".qv-install")).toHaveCount(0);

@@ -7,6 +7,7 @@ lists the engines and where they are distributed.
 |---|---|---|
 | Python tools: mkdocs, Sphinx, Jupyter, IPython, `pygmentize` | [Pygments](https://pygments.org/) | bundled with the `quivers` PyPI package |
 | `qvr repl` (terminal UI and plain prompt) | shared QVR token classification | bundled with the `quivers` PyPI package |
+| [Package index](../packages/index.md) | QVR tree-sitter parser and Pygments token rules | loaded on demand by the documentation reader |
 | Editors: Neovim, Helix, Emacs, Zed | [tree-sitter](https://tree-sitter.github.io/) | the grammar and editor files in the quivers repository |
 | VS Code and Cursor | TextMate grammar for the first render, then semantic tokens from the QVR language server | the `vscode-qvr` extension in the repository |
 | GitHub.com source view, GitHub gists | [Linguist](https://github.com/github-linguist/linguist) | no QVR entry ([below](#github-source-view-linguist)) |

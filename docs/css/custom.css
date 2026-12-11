@@ -623,7 +623,7 @@ body {
   color: #ff9d8f;
 }
 
-.md-typeset .highlight :is(.nc, .nd, .ne, .nf, .fm) {
+.md-typeset .highlight :is(.nc, .nd, .ne, .nf, .fm, .nn) {
   color: #dcb0ff;
 }
 

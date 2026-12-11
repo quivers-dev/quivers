@@ -3,16 +3,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild app.js --bundle --format=esm --splitting --minify --outdir=../../site/js/packages --chunk-names=[name]-[hash]",
-    "test": "node --test *.test.js",
-    "test:browser": "playwright test browser.spec.js --workers=1"
+    "build": "npm run syntax && esbuild app.js syntax-worker.js --bundle --loader:.wasm=file --external:fs/promises --external:module --format=esm --splitting --minify --outdir=../../site/js/packages --chunk-names=[name]-[hash]",
+    "test": "npm run syntax && node --test *.test.js",
+    "test:browser": "playwright test browser.spec.js --workers=1",
+    "syntax": "python build_syntax.py"
   },
   "dependencies": {
     "markdown-it": "15.0.3",
-    "smol-toml": "1.9.1"
+    "smol-toml": "1.9.1",
+    "web-tree-sitter": "0.26.7"
   },
   "devDependencies": {
-    "esbuild": "0.28.2",
-    "@playwright/test": "1.66.0"
+    "@playwright/test": "1.66.0",
+    "esbuild": "0.28.2"
   }
 }
