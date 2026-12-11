@@ -116,7 +116,13 @@ def test_an_experiment_of_a_package_module_plans_in_its_build(
 
 
 def test_explicit_roots_keep_the_file_relative_reading(tmp_path: Path) -> None:
+    from quivers.dsl import load
+
     model = _package(tmp_path)
+    load(model)
+    load(model, roots=(tmp_path,))
+    with pytest.raises(ModuleError, match="coins.prior"):
+        load(model, roots=(tmp_path / "coins",))
     plan = plan_experiment(model, "prior_draw", roots=(tmp_path,))
     assert len(plan.points) == 1
     with pytest.raises(ModuleError, match="coins.prior"):

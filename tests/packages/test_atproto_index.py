@@ -1380,6 +1380,7 @@ def test_literate_signatures_round_trip_through_the_index(
     network: FakeNetwork, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A downstream grammar can extend an entirely literate dependency."""
+    from quivers.dsl import load, load_deduction
     from quivers.packages.git import GitCache
     from quivers.packages.manifest import DEFAULT_INDEX_URL
     from quivers.testing.runner import run_paths
@@ -1485,5 +1486,11 @@ test "only the counting semiring distinguishes the two derivations" [numbers=flo
     rebuilt, checked = Workspace(app).build(offline=True)
     assert rebuilt == lock
     assert [module.path for module in checked] == ["app.lib"]
-    report = run_paths([app / "app/lib.qvr"])
+    source = app / "app/lib.qvr.md"
+    (app / "app/lib.qvr").rename(source)
+    source.write_text(f"# A local lexicon\n\n```qvr\n{consumer}```\n")
+    assert "Count" in load(source).deductions
+    count = load_deduction(source, "Count")
+    assert float(count(["birds", "fly"]).goal_weight()) == 2
+    report = run_paths([source])
     assert report.ok and report.counts()["passed"] == 1, report.modules[0].to_data()

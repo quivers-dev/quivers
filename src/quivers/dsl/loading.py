@@ -16,6 +16,7 @@ import didactic.api as dx
 
 
 from quivers.dsl.compiler import Compiler, CompileError
+from quivers.dsl.literate.tangle import module_stem
 
 from quivers.qiec.holes import HoleError, refuse_holes
 
@@ -28,6 +29,7 @@ from quivers.dsl.modules import (
     ModuleDiagnostic,
     ModuleError,
     SourceLocation,
+    interpret,
     interpret_file,
     interpret_source,
     module_error,
@@ -436,6 +438,19 @@ def loads(
     )
 
 
+def _file_program(
+    path: str | Path, roots: tuple[str | Path, ...] | None
+) -> FlatProgram:
+    if roots is None:
+        # The package builder itself uses the DSL compiler.
+        from quivers.packages.workspace import load_package_file
+
+        graph = load_package_file(path)
+        if graph is not None:
+            return interpret(graph)
+    return interpret_file(path, roots=roots)
+
+
 def load(
     path: str | Path,
     *,
@@ -443,16 +458,16 @@ def load(
     roots: tuple[str | Path, ...] | None = None,
     members: Iterable[str] = (),
 ) -> Program:
-    """Load and compile a .qvr file into a trainable Program.
+    """Load and compile a .qvr or .qvr.md file into a trainable Program.
 
-    The file is the root module. Its imports are found below ``roots``
-    (the file's own directory by default); the module graph is
-    interpreted into one flat program, which is compiled.
+    A package module resolves imports in its package's build. A loose file
+    resolves them relative to its own directory. Explicit ``roots`` override
+    both defaults.
 
     Parameters
     ----------
     path : str | Path
-        The ``.qvr`` file. Its stem names the compiled module.
+        The source file. Its name without the source suffix names the module.
     data : dict, optional
         Maps string keys to tensors for any ``from_data("KEY")``
         initializers in the file, as in `loads`.
@@ -479,10 +494,10 @@ def load(
     CompileError
         If the flat program does not compile.
     """
-    flat = interpret_file(path, roots=roots)
+    flat = _file_program(path, roots)
     return _compile_flat(
         flat,
-        module_name=Path(path).stem,
+        module_name=module_stem(path),
         file_path=str(path),
         data=data,
         members=members,
@@ -494,13 +509,16 @@ def load_deduction(
 ) -> DeductionSystem:
     """Load one standalone deduction on the agenda backend.
 
-    Resolve imports and expand grammar parts before compiling the deduction.
+    Resolve imports as in `load` and expand grammar parts before compiling the deduction.
     This is useful for grammars run directly on input tokens and chart axioms.
     Use `load` for models that also need their checked QIEC programs.
     """
-    flat = interpret_file(path, roots=roots)
+    flat = _file_program(path, roots)
     compiler = Compiler(
-        flat.module, module_name=Path(path).stem, file_path=str(path), lower_qiec=False
+        flat.module,
+        module_name=module_stem(path),
+        file_path=str(path),
+        lower_qiec=False,
     )
     return compiler.compile_deduction(name)
 

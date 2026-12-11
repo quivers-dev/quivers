@@ -343,6 +343,11 @@ Within a package, `qvr check`, `qvr run`, `qvr doc`, and `qvr transpile` read a 
 package (a file in its namespace, or a module path) in the package's build: the lockfile's, or the
 one its manifest resolves to when it has none.
 
+The Python functions `quivers.dsl.load` and `quivers.dsl.load_deduction`
+use the same build for files in the package namespace, including
+`.qvr.md` examples in subdirectories. Explicit `roots` override package
+resolution. A file outside a package defaults to its own directory.
+
 A build enforces the package boundary at every import, naming the import:
 
 | Code | Refuses |

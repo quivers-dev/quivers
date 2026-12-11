@@ -17,6 +17,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Fixed
 
+- `quivers.dsl.load` and `load_deduction` resolve imports in a package’s build for both source formats. An explicit `roots` argument keeps the caller’s search path.
 - After `qvr fetch`, module commands such as `qvr test` and `qvr check` can read locked atproto dependencies offline.
 - Publishers can export and re-export index constructors. The package interface records each constructor’s position in the sort and its arity.
 - Recursive `qvr test` and `qvr migrate` runs skip dependencies in the project’s `.qvr` cache.
