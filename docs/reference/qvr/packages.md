@@ -404,6 +404,22 @@ publishes (`package-data-mismatch`).
 
 ## Packages on atproto
 
+The [package index](../../packages/index.md) lists grants by `quivers.dev`
+alongside publications that have no such grant. For instance, two authors
+may both publish `worlds`. Search by the publisher's DID to distinguish them.
+The browser reads each release from its publisher and shows the source
+commit, the declared dependencies and the versions the publisher has yanked.
+Selecting a module opens its `.qvr.md` documentation or its `.qvr` source
+at that commit on GitHub or Tangled.
+
+New package records link to `https://quivers.dev/packages/` in the optional
+`registry` field. The browser queries Constellation for records that link
+there and queries the relay for repositories that contain the package
+collection. The latter query also finds packages published before the
+link was introduced. Neither query grants a name. The browser checks
+the official index independently, so reading the grants need not wait
+for either query.
+
 A package can also be published to atproto, where its identity is its publisher's DID and its
 name. The publisher's repository holds one `dev.quivers.package.package` record per package, keyed
 by its name, and one `dev.quivers.package.version` record per version, keyed `<name>:<version>`:

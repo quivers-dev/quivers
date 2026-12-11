@@ -20,6 +20,9 @@ from typing import Literal
 SCHEME = "at://"
 """The URL prefix of atproto accounts and records."""
 
+DISCOVERY_ANCHOR = "https://quivers.dev/packages/"
+"""Stable backlink target used to discover publications independently of grants."""
+
 COLLECTION = "dev.quivers.package.version"
 """The record collection (lexicon NSID) of published package versions."""
 

@@ -141,7 +141,23 @@
         }
     }
 
+    let unmountIndex;
+    async function initializePackageIndex() {
+        unmountIndex?.();
+        unmountIndex = undefined;
+        const root = document.getElementById("qv-packages");
+        if (!root) return;
+        try {
+            const { mount } = await import("./packages/app.js");
+            if (root.isConnected) unmountIndex = mount(root);
+        } catch {
+            root.querySelector("[data-status]").textContent = "Package browser unavailable. Use qvr search in a terminal.";
+            root.querySelector("[data-results]").replaceChildren();
+        }
+    }
+
     function initializeQuiversUI() {
+        void initializePackageIndex();
         installFocusToggle();
         installGlobalEscape();
         keepSidebarEndVisible();

@@ -62,6 +62,7 @@ import didactic.api as dx
 
 from quivers.packages._runtime import constraint
 from quivers.packages.atnames import (
+    DISCOVERY_ANCHOR,
     COLLECTION,
     ENTRY_COLLECTION,
     PACKAGE_COLLECTION,
@@ -260,6 +261,7 @@ def package_record(
     """
     return {
         "$type": PACKAGE_COLLECTION,
+        "registry": DISCOVERY_ANCHOR,
         "name": name,
         "source": source,
         "createdAt": _now(created),

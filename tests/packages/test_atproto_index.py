@@ -940,6 +940,10 @@ def test_records_match_the_shipped_lexicons() -> None:
         assert isinstance(items, list) and items
         for item in items:
             _fits(definitions[name], item)
+    assert (
+        package_record("worlds", "https://example.org/w.git")["registry"]
+        == "https://quivers.dev/packages/"
+    )
     _fits(
         _record_definition(PACKAGE_COLLECTION),
         package_record("worlds", "https://example.org/w.git"),

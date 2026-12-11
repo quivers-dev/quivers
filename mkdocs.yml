@@ -59,6 +59,7 @@ extra:
 
 extra_css:
   - css/custom.css
+  - css/packages.css
 
 extra_javascript:
   - js/mathjax.js
@@ -709,6 +710,7 @@ nav:
       - Typed holes: api/qiec/holes.md
       - Hole goals: api/qiec/goals.md
       - Structure declarations: api/qiec/structures.md
+  - Packages: packages/index.md
   - Develop:
     - Overview: developer/contributing.md
     - Public API and Exports: developer/public-api.md
