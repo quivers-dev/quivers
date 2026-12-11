@@ -15,7 +15,7 @@ test("GitHub and Tangled documentation use an immutable repository revision and 
     for (const fields of [{ git: "https://evil.example/o/r" }, { commit: "main" }, { subdir: "../other" },
         { git: "https://user@github.com/a/b" }, { subdir: "%2e%2e" }, { subdir: "/etc" }])
         assert.equal(source({ ...release, ...fields }), null);
-    assert.equal(files(manifest, release).get("grammar.rules"), "src/grammar/rules.qvr.md");
+    assert.equal(files(manifest, release).paths.get("grammar.rules"), "src/grammar/rules.qvr.md");
     for (const bad of ['"../escape"', '"/root"', '"%2e/"'])
         assert.throws(() => files(manifest.replace('"src"', bad), release));
     assert.throws(() => files(manifest.replace("0.9", "0.8"), release), /mismatch/);
@@ -69,6 +69,19 @@ test("only a missing Markdown module triggers plain source fallback", async () =
         if (status === 404) assert.match((await docs.open("grammar", go)).html, /&lt;script&gt;/);
         else await assert.rejects(docs.open("grammar", go), /403/);
     }
+});
+
+test("linked examples render within the release without exposing arbitrary private files", async () => {
+    const docs = await reader(release, signal, async url => {
+        if (url.endsWith("toml")) return new Response(manifest);
+        if (url.endsWith("README.md")) return new Response("[Check](src/grammar/examples/case.qvr.md#case)");
+        assert.ok(url.endsWith("src/grammar/examples/case.qvr.md"));
+        return new Response("# Case\n\n[Rules](../rules.qvr.md)");
+    });
+    assert.match((await docs.open("", go)).html, /\?module=examples\/case.qvr.md#qvr-doc-case/);
+    assert.match((await docs.open("examples/case.qvr.md", go)).html, /\?module=grammar.rules/);
+    for (const name of ["examples/../private.qvr.md", "examples/.env", "examples/%2e%2e/a.qvr.md"])
+        await assert.rejects(docs.open(name, go), /Unknown module/);
 });
 
 test("untrusted Markdown cannot embed HTML, executable links, images or unchecked attributes", () => {

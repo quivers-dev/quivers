@@ -60,14 +60,15 @@ export function files(manifest, release) {
     if (!pkg || pkg.name !== release.name || pkg.version !== release.version) throw new Error("Manifest mismatch");
     const root = safePath(pkg.source ?? ".");
     if (root === null) throw new Error("Invalid source root");
+    const prefix = root ? root + "/" : "";
     const result = new Map([["", "README.md"]]);
     for (const name of release.modules) {
-        result.set(name, (root ? root + "/" : "") + name.replaceAll(".", "/") + ".qvr.md");
+        result.set(name, prefix + name.replaceAll(".", "/") + ".qvr.md");
     }
-    return result;
+    return { paths: result, examples: prefix + release.name + "/examples/" };
 }
 
-export function render(text, location, links, sourceRoot, navigate) {
+export function render(text, location, links, sourceRoot, navigate, example = () => null) {
     const md = new MarkdownIt({ html: false, linkify: false, maxNesting: 32 });
     const headings = new Set();
     const sections = [];
@@ -91,6 +92,7 @@ export function render(text, location, links, sourceRoot, navigate) {
             const [relative, anchor] = target.split("#", 2);
             const path = !relative ? location : safePath(location.slice(0, location.lastIndexOf("/") + 1) + relative);
             if (path && links.has(path)) href = navigate(links.get(path), anchor);
+            else if (path && example(path)) href = navigate(example(path), anchor);
             else if (path) href = sourceRoot + path + (anchor ? "#" + encodeURIComponent(anchor) : "");
         }
         if (!href) return "<a>";
@@ -117,7 +119,14 @@ export async function reader(release, signal, fetcher = fetch) {
         repo, ref: release.commit, path: decodeURIComponent((urls.root ? urls.root + "/" : "") + path),
     }) : urls.raw + path, signal);
     const manifest = await load("qvr.toml");
-    const paths = files(manifest, release);
+    const { paths, examples: prefix } = files(manifest, release);
+    // Example modules are ordinary private source files. Follow links to them
+    // without adding them to the list of modules a client can import.
+    function example(path) {
+        if (!path.startsWith(prefix)) return null;
+        const file = path.slice(prefix.length);
+        return /^[a-zA-Z_]\w*\.qvr\.md$/.test(file) ? "examples/" + file : null;
+    }
     const links = new Map();
     for (const [name, path] of paths) {
         links.set(path, name);
@@ -126,6 +135,10 @@ export async function reader(release, signal, fetcher = fetch) {
     return {
         async open(name, navigate) {
             let path = paths.get(name);
+            if (!path && name.startsWith("examples/")) {
+                const candidate = prefix + name.slice("examples/".length);
+                if (example(candidate) === name) path = candidate;
+            }
             if (!path) throw new Error("Unknown module");
             let text;
             try {
@@ -135,7 +148,7 @@ export async function reader(release, signal, fetcher = fetch) {
                 path = path.slice(0, -3);
                 text = await load(path);
             }
-            const page = path.endsWith(".md") ? render(text, path, links, urls.view, navigate) :
+            const page = path.endsWith(".md") ? render(text, path, links, urls.view, navigate, example) :
                 { html: "<pre><code>" + new MarkdownIt().utils.escapeHtml(text) + "</code></pre>", sections: [] };
             return { ...page, url: urls.view + path };
         },

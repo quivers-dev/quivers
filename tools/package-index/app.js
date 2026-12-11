@@ -122,6 +122,11 @@ export function mount(root) {
             if (path === name) a.setAttribute("aria-current", "page");
             navigation.append(a);
         }
+        if (name.startsWith("examples/")) {
+            const title = el("span", "Example · " + name.slice("examples/".length));
+            title.setAttribute("aria-current", "page");
+            navigation.append(title);
+        }
         const meta = el("details", null, "qv-release");
         meta.append(el("summary", "Dependencies and source"));
         if (release.quivers) meta.append(el("p", "Quivers " + release.quivers));
