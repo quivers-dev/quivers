@@ -2419,12 +2419,13 @@ wheels = [
 
 [[package]]
 name = "quivers"
-version = "0.86.0"
+version = "0.87.0"
 source = { editable = "." }
 dependencies = [
     { name = "blake3" },
     { name = "didactic" },
     { name = "numpy" },
+    { name = "packaging" },
     { name = "panproto" },
     { name = "panproto-grammars-all" },
     { name = "pygments" },
@@ -2526,6 +2527,7 @@ requires-dist = [
     { name = "numpy" },
     { name = "numpy", marker = "extra == 'diagnostics'" },
     { name = "numpy", marker = "extra == 'formulas'" },
+    { name = "packaging", specifier = ">=24" },
     { name = "pandas", marker = "extra == 'dev'" },
     { name = "panproto", specifier = ">=0.79.0" },
     { name = "panproto-grammars-all", specifier = ">=0.79.0" },

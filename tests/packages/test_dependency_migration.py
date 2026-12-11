@@ -307,3 +307,43 @@ def test_an_emitted_lens_is_the_lens_the_migration_applies(
         Path(migrator.old_package.directory), cache_at(tmp_path, "other")
     ).interface
     assert old == migrator.old_interface
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_literate_migration_only_changes_resolved_names_in_module_blocks(
+    project: tuple[Path, str], newline: str
+) -> None:
+    root, url = project
+    plain = root / "experiments/tally.qvr"
+    doc = plain.with_suffix(".qvr.md")
+    plain.rename(doc)
+    first, rest = TALLY.split("\n\n", 1)
+    intro = "# A wet world\n\nThe older name was W.World. λ\n\n"
+    between = "\nThe examples below use the same computation.\n\n"
+    after = (
+        "\n```qvr example\nexpect wet() == 2 exactly\n```\n"
+        "\n<!-- compile: standalone -->\n```qvr\n# W.World\n```\n"
+        "\nW.World remains here."
+    )
+
+    def render(body: str) -> bytes:
+        indented = "\n".join(f"  {line}  " for line in body.splitlines())
+        text = (
+            f"{intro}```qvr\n{first}\n```\n{between}"
+            f"  ```qvr\n{indented}\n  ```\n{after}"
+        )
+        return text.replace("\n", newline).encode()
+
+    doc.write_bytes(render(rest))
+    workspace = Workspace(root)
+    before = _values(workspace)
+    _move_to(root, url, "v2.0.0")
+    migration = DependencyMigrator(
+        workspace, "worlds", Version.parse("1.0.0"), Version.parse("2.0.0")
+    ).migrate()
+    assert not migration.unmigratable
+    assert str(doc.resolve()) in migration.write()
+    assert doc.read_bytes() == render(rest.replace("W.World", "W.Domain"))
+    assert not plain.exists()
+    workspace.lock()
+    assert _values(workspace) == before

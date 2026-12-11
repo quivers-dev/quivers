@@ -151,6 +151,8 @@ _COMMAND_MODULES: dict[str, str] = {
     "bump": "quivers.cli.packages",
     "publish": "quivers.cli.packages",
     "grant": "quivers.cli.packages",
+    "request-grant": "quivers.cli.packages",
+    "notify-grants": "quivers.cli.packages",
 }
 
 
@@ -385,8 +387,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--from",
         dest="from_ref",
         default=None,
-        help="Source grammar revision (git tag or commit id). Required when "
-        "migrating because QVR source does not yet carry a version marker.",
+        help="Source grammar revision (git tag or commit id). Required for grammar revision migrations.",
     )
     migrate.add_argument(
         "--to",
@@ -413,6 +414,11 @@ def build_parser() -> argparse.ArgumentParser:
         "diff, converter coverage, and asserted identity hops. Non-zero "
         "exit on uncovered or unexpected drift. Does not migrate files and "
         "does not require --from.",
+    )
+    migrate.add_argument(
+        "--grammar-packages",
+        action="store_true",
+        help="Rewrite std.grammar imports for a project using the local grammar packages.",
     )
     migrate.add_argument(
         "--dependency",

@@ -15,6 +15,11 @@
             "maxLength": 256,
             "description": "The package's name, [a-z_][a-z0-9_]*, the first segment of its module paths."
           },
+          "registry": {
+            "type": "string",
+            "format": "uri",
+            "description": "The discovery link https://quivers.dev/packages/. It identifies a package publication and conveys no grant."
+          },
           "source": {
             "type": "string",
             "maxLength": 2048,

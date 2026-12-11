@@ -130,9 +130,17 @@ jobs:
       - uses: ./.github/actions/setup-environment
         with:
           extras: docs,data,diagnostics,formulas,repl,lsp
+          tools: node
           dependencies: ${{ env.DEPENDENCIES }}
       - name: Build site
         run: mkdocs build --strict
+      - name: Verify the package index and its documentation reader
+        working-directory: tools/package-index
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run build
+          npm run test:browser
       - name: Check API reference coverage
         run: python tools/check_api_reference.py site
       - name: Audit rendered math

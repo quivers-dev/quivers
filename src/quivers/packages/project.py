@@ -9,7 +9,12 @@ import tomlkit
 from tomlkit.exceptions import TOMLKitError
 from tomlkit.items import Array
 
-from quivers.dsl.modules.loader import STANDARD_LIBRARY_NAME
+from quivers.dsl.literate.tangle import LITERATE_SUFFIX
+from quivers.dsl.modules.loader import (
+    MODULE_SUFFIX,
+    MODULE_SUFFIXES,
+    STANDARD_LIBRARY_NAME,
+)
 from quivers.packages.manifest import (
     MANIFEST_NAME,
     ManifestError,
@@ -17,7 +22,13 @@ from quivers.packages.manifest import (
 )
 
 
-def scaffold(directory: Path, name: str | None = None, *, new: bool = False) -> Path:
+def scaffold(
+    directory: Path,
+    name: str | None = None,
+    *,
+    new: bool = False,
+    literate: bool = False,
+) -> Path:
     """Create a manifest and starter module, preserving files in an existing directory."""
     directory = directory.resolve()
     name = name if name is not None else directory.name.replace("-", "_")
@@ -44,16 +55,32 @@ def scaffold(directory: Path, name: str | None = None, *, new: bool = False) -> 
             ) from error
     if manifest.exists():
         raise ManifestError(f"{manifest} already exists")
-    module = directory / "src" / f"{name}.qvr"
-    module.parent.mkdir(parents=True, exist_ok=True)
+    root = directory / "src"
+    root.mkdir(parents=True, exist_ok=True)
+    existing = [
+        root / (name + suffix)
+        for suffix in MODULE_SUFFIXES
+        if (root / (name + suffix)).exists()
+    ]
+    if len(existing) > 1:
+        raise ManifestError(
+            f"ambiguous module {name}: both {existing[0]} and {existing[1]} exist"
+        )
+    if existing and not existing[0].is_file():
+        raise ManifestError(f"{existing[0]} exists but is not a regular file")
+    module = root / (name + (LITERATE_SUFFIX if literate else MODULE_SUFFIX))
     created = False
-    try:
+    if not existing:
+        starter = "export define value() : Real !{} =\n    return 0.0\n"
+        if literate:
+            starter = (
+                f"# {name}\n\nThe computation `value` returns zero.\n\n"
+                f"```qvr\n{starter}```\n\n"
+                "```qvr example\nexpect value() == 0 exactly\n```\n"
+            )
         with module.open("x", encoding="utf-8") as file:
+            file.write(starter)
             created = True
-            file.write("export define value() : Real !{} =\n    return 0.0\n")
-    except FileExistsError:
-        if not module.is_file():
-            raise ManifestError(f"{module} exists but is not a regular file") from None
     try:
         with manifest.open("x", encoding="utf-8") as file:
             file.write(text)

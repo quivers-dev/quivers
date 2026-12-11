@@ -79,7 +79,7 @@ from quivers.packages.manifest import (
     find_package_root,
     parse_manifest,
 )
-from quivers.packages.atindex import Publisher
+from quivers.packages.atindex import PublishedVersion, Publisher
 from quivers.packages.atnames import split_package_uri
 from quivers.packages.index import PackageIndex
 from quivers.packages.resolve import (
@@ -88,6 +88,7 @@ from quivers.packages.resolve import (
     ResolutionError,
     Resolver,
     UnlistedVersion,
+    check_runtime,
 )
 from quivers.packages.release_cache import load_cached_versions, store_cached_versions
 from quivers.packages.versions import Version
@@ -406,6 +407,7 @@ class Workspace:
             If a pinned commit cannot be read.
         """
         root = self.sources.root_package(locked.features)
+        check_runtime(root.manifest)
         packages: list[Package] = []
         for pinned in locked.packages:
             if pinned.source == "builtin":
@@ -436,6 +438,7 @@ class Workspace:
                     commit=index_record.commit,
                 )
                 entry = index.entry(pinned.name, pinned.version)
+                check_runtime(entry)
                 if pinned.commit and entry.commit != pinned.commit:
                     raise PackageError(
                         "package-lock-stale",
@@ -465,6 +468,7 @@ class Workspace:
                     f"qvr.lock pins {pinned.name} {pinned.version.render()}, but its "
                     f"source now holds {package.describe()}",
                 )
+            check_runtime(package.manifest)
             packages.append(package)
         edges = [Edge(package=root.name, dependencies=locked.dependencies)]
         edges.extend(
@@ -508,6 +512,7 @@ class Workspace:
                 f"it is now {published.cid}: a published version never changes",
             )
         entry = published.entry
+        check_runtime(entry)
         if entry.commit != pinned.commit:
             raise PackageError(
                 "package-lock-stale",
@@ -1230,18 +1235,12 @@ class Workspace:
         """
         locked = self.require_lock()
         if offline:
-            cache = GitCache(self.cache.directory, offline=True)
-            resolver = Resolver(
-                PackageSources(self.root, cache),
-                locked=locked,
-                strict_pins=True,
-                cached_versions=load_cached_versions(cache.directory, locked),
-                standard_library_root=self.standard_library_root,
+            resolution = _offline_resolution(
+                self, locked, load_cached_versions(self.cache.directory, locked)
             )
-            resolution = resolver.resolve()
         else:
             resolution = self.resolve(locked=locked)
-        self._check_against(locked, resolution)
+            self._check_against(locked, resolution)
         for package in resolution.packages:
             pinned = locked.package(package.name)
             assert pinned is not None
@@ -1581,6 +1580,25 @@ def package_module_of(file: str | Path) -> tuple[Workspace, str] | None:
     return workspace, ".".join(parts)
 
 
+def _offline_resolution(
+    workspace: Workspace,
+    locked: Lockfile,
+    versions: Mapping[str, PublishedVersion],
+) -> Resolution:
+    """Match the manifest to the fetched snapshot without resolving live names."""
+    cache = GitCache(workspace.cache.directory, offline=True)
+    resolver = Resolver(
+        PackageSources(workspace.root, cache),
+        locked=locked,
+        strict_pins=True,
+        cached_versions=versions,
+        standard_library_root=workspace.standard_library_root,
+    )
+    resolution = resolver.resolve()
+    workspace._check_against(locked, resolution)
+    return resolution
+
+
 def package_build(workspace: Workspace) -> Resolution:
     """The build a package's modules are read in.
 
@@ -1605,7 +1623,13 @@ def package_build(workspace: Workspace) -> Resolution:
         If no build satisfies the manifest's requirements.
     """
     locked = read_lockfile(workspace.root)
-    return workspace.locked_build(locked) if locked is not None else workspace.resolve()
+    if locked is None:
+        return workspace.resolve()
+    if any(package.source == "atproto" for package in locked.packages):
+        versions = load_cached_versions(workspace.cache.directory, locked)
+        if versions:
+            return _offline_resolution(workspace, locked, versions)
+    return workspace.locked_build(locked)
 
 
 def load_package_file(

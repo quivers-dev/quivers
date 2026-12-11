@@ -36,16 +36,20 @@ premises using structural equality.
 
 ### Why the sentence LF is built in normal form
 
-One constraint in the deduction language drives the design. A rule's conclusion
-is a constructor tree over the rule's pattern variables, and the runtime
-instantiates it with
-[`instantiate`](../api/stochastic/agenda.md#quivers.stochastic.agenda.instantiate),
-which performs structural substitution and nothing else. There is no beta
-rule: a conclusion cannot call a function, no chart item is normalized on
-entry, and a `binders` declaration only alpha-renames lexical logical forms at
-compile time.
+The [agenda](../api/stochastic/agenda.md#quivers.stochastic.agenda.instantiate)
+substitutes the terms matched by the premises into a rule's conclusion.
+When a conclusion introduces a binder over a matched term, the agenda
+renames bound variables to their new levels. This operation identifies
+terms that differ only in the names of their bound variables. It leaves
+applications of abstractions to arguments unreduced.
 
-Thus a determiner cannot denote a continuation-form lambda term such as `Lam(P, Lam(Q, App(forall_t, ...)))` and rely on later beta-reduction against its arguments. Nothing would reduce the redex. The chart would carry `App(App(Lam(...), dog_LF), bark_LF)` forever, and no prover rule could pattern-match through the unreduced application to find the quantifier.
+Consider a determiner denoting `Lam(P, Lam(Q, ...))`. After combining
+it with a noun and a verb phrase, the chart would contain a term of the
+form `App(App(Lam(...), dog_LF), bark_LF)`. Its outermost constructor
+is `App`. The prover's rules match `Every` and `Some`. In the
+[quantifier scope example](quantifier-scope.md), we quote a chart item
+and normalize its meaning in a separate computation. Here we want the
+prover to use the output of the grammar directly.
 
 The grammar thus builds the sentence logical form in normal form directly, in the [generalized quantifier](https://en.wikipedia.org/wiki/Generalized_quantifier) style of Barwise and Cooper [@barwise1981quantifiers]: a determiner denotes a relation between two sets, written here as the binary constructors `Every(P, Q)` and `Some(P, Q)`. Both determiners have category `Det`. Their lexical constants distinguish their force. The shared `det_np` rule retains that constant in `App(D, P)`, and the `every_s` and `some_s` rules select the appropriate constructor by matching `every_q` or `some_q` inside that logical form. The restrictor and scope remain lambda terms. The binder declaration gives `Lam(x, App(dog_p, Var(x)))` a canonical representation shared by terms that differ only in the bound variable's name. See [@montague1973quantification] for the type-driven compositionality this fragment instantiates.
 
@@ -53,7 +57,7 @@ Two consequences follow, and both are visible in the source. First, `every` and 
 
 ### The prover
 
-The prover's items are `Claim(phi)` for `phi` a sentence logical form the grammar built, plus `Nonempty(P)` for an explicit existence premise. Read the constructors as
+The prover represents a sentence with logical form `phi` as `Claim(phi)`. An existence premise has the same outer constructor, as in `Claim(Nonempty(P))`. We interpret the three forms as follows.
 
 $$\mathtt{Every}(P, Q) \;=\; \forall x.\, P(x) \to Q(x), \qquad \mathtt{Some}(P, Q) \;=\; \exists x.\, P(x) \wedge Q(x), \qquad \mathtt{Nonempty}(P) \;=\; \exists x.\, P(x).$$
 
@@ -120,9 +124,10 @@ Every logical form printed there is in normal form: its head is `Every` or `Some
 Pass `(item, log_weight)` pairs as `extra_axioms` to the prover. A
 `Claim(premise_lf)` uses the weight of the grammar's full-span goal, so
 differentiating the hypothesis weight can update the lexical parameters.
-The third example derives *some dog barks* from *every dog barks* and the
-explicit premise `Nonempty(DOG)`, which asserts that the dog predicate
-has a witness.
+The third example derives *some dog barks* from *every dog barks*
+and the premise `Claim(Nonempty(DOG))`. We check the same inference
+without an existence premise and with a witness for *cat* alone. Neither
+case licenses the conclusion.
 
 ```python
 def noun_pred(noun):
@@ -176,6 +181,17 @@ def entailment_score(premises, nonempty_nouns, hypothesis):
     return chart.try_weight(("Claim", h_lf)), torch.logsumexp(claims, dim=0)
 
 
+# Only a witness for the restrictor licenses subalternation.
+for witnesses in ([], ["cat"], ["dog"]):
+    score, _ = entailment_score(
+        [["every", "dog", "barks"]], witnesses, ["some", "dog", "barks"]
+    )
+    if witnesses == ["dog"]:
+        assert torch.isfinite(score)
+    else:
+        assert torch.isneginf(score)
+
+
 # Touch every prover chart once so its rule-weight ParameterDicts
 # allocate every category-binding weight before the optimizer reads them.
 for premises, nonempty, hypothesis, label in nli:
@@ -202,7 +218,7 @@ for step in range(150):
             # is not entailed, has no derivation. Its share of the
             # closure is then exactly zero for every parameter value,
             # so it contributes no loss and no gradient.
-            assert not torch.isfinite(score), (
+            assert torch.isneginf(score), (
                 f"{' '.join(hypothesis)!r} is labelled not entailed but the "
                 f"prover derived it"
             )

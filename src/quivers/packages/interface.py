@@ -312,6 +312,28 @@ class _ModuleSymbols:
                     body=identity,
                     display=entry.signature,
                 )
+        # Closed index sorts keep their constructors on the sort itself.
+        # Each argument to an index constructor has the enclosing sort.
+        for sort in self.qiec.index_sorts:
+            if flat not in sort.constructors:
+                continue
+            ordinal = sort.constructors.index(flat)
+            sort_hash = self.hashes.declaration("index-sort", sort.name).hash
+            identity = tagged_digest(
+                "interface-index-constructor", [sort_hash, ordinal]
+            )
+            shape = tagged_digest(
+                "interface-index-constructor-shape", [sort_hash, sort.arities[ordinal]]
+            )
+            return InterfaceSymbol(
+                path=path,
+                kind="constructor",
+                module=self.built.path,
+                identity=identity,
+                type=shape,
+                body=identity,
+                display=entry.signature,
+            )
         raise ValueError(
             f"module {self.built.path} exports the constructor {entry.name}, which "
             "its checked core does not declare"

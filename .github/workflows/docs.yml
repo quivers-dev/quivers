@@ -24,7 +24,14 @@ jobs:
       - uses: ./.github/actions/setup-environment
         with:
           extras: docs
+          tools: node
       - run: mkdocs build --strict
+      - name: Build the package browser
+        working-directory: tools/package-index
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run build
       - run: python scripts/check_rendered_math.py site
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

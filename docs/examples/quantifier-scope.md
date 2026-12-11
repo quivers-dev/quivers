@@ -63,7 +63,7 @@ Write the subject computation as $H$ and the verb phrase computation as $\lambda
 
 An explicit rule for the applicative unit would add a second derivation of the reading that `lower_s` already derives, since $\mathrm{pure}\,f \circledast x = \mathrm{map}\,f\,x$. The Counting semiring check below verifies that each reading has one derivation. The `depth=4` bound admits every category the lexicon uses.
 
-Categories are written result first. For instance, `Fwd(A, B)` is $A/B$, and `Bwd(A, B)` is $B\backslash A$. The determiner constants `every_q` and `some_q` take a restrictor and a scope, while the relation `admire_p` takes the object before the subject. A rule conclusion introduces bound variables with `Lam`, and those occurrences are represented by de Bruijn indices when the item is quoted.
+The constructors put the result first. In the Lambek notation used here, `Fwd(A, B)` is $A/B$ and `Bwd(A, B)` is $B\backslash A$. The [CCG example](ccg.md) writes the same backward category as $A\backslash B$. The determiner constants `every_q` and `some_q` take a restrictor and a scope, while the relation `admire_p` takes the object before the subject. A rule conclusion introduces bound variables with `Lam`, and those occurrences are represented by de Bruijn indices when the item is quoted.
 
 `fit_scope` calls `QScope.run(sentence)`. The call infers the token
 extent from `sentence` and returns the chart's goal log weight, the

@@ -14,7 +14,6 @@ from pathlib import Path
 
 import didactic.api as dx
 
-import quivers
 from quivers.dsl.literate.tangle import module_stem
 from quivers.dsl.modules.identity import parse_module_path
 from quivers.dsl.modules.loader import (
@@ -22,6 +21,7 @@ from quivers.dsl.modules.loader import (
     STANDARD_LIBRARY_NAME,
     STANDARD_LIBRARY_ROOT,
 )
+from quivers.packages._runtime import runtime_version
 from quivers.packages.git import GitCache
 from quivers.packages.lockfile import LockedData, LockedModule, SourceKind
 from quivers.packages.manifest import (
@@ -180,7 +180,7 @@ def standard_library(root: Path = STANDARD_LIBRARY_ROOT) -> Package:
     """
     manifest = Manifest(
         name=STANDARD_LIBRARY_NAME,
-        version=Version.parse(quivers.__version__.split("+")[0].split(".dev")[0]),
+        version=runtime_version(),
     )
     package = Package(
         manifest=manifest,

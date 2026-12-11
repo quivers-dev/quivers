@@ -48,6 +48,7 @@ from quivers.packages.lockfile import (
     data_pin_lines,
     read_data_pin,
 )
+from quivers.packages._runtime import constraint
 from quivers.packages.manifest import ManifestError, TomlValue, package_subdir
 from quivers.packages.versions import Version, VersionError, parse_requirement
 
@@ -89,6 +90,8 @@ class IndexEntry(dx.Model):
         The package.
     version : Version
         The version.
+    quivers : str
+        Runtime version specifiers, or the empty string when unrestricted.
     url : str
         The repository holding its source.
     commit : str
@@ -112,6 +115,7 @@ class IndexEntry(dx.Model):
     data: tuple[LockedData, ...] = ()
     documentation: str = ""
     subdir: str = ""
+    quivers: str = ""
 
 
 def documentation_url(url: str) -> str:
@@ -172,6 +176,8 @@ def render_entry(entry: IndexEntry) -> str:
         f"git = {_string(entry.url)}",
         f"commit = {_string(entry.commit)}",
     ]
+    if entry.quivers:
+        lines.append(f"quivers = {_string(entry.quivers)}")
     if entry.subdir:
         lines.append(f"subdir = {_string(entry.subdir)}")
     if entry.documentation:
@@ -230,6 +236,9 @@ def parse_entry(text: str, *, where: str) -> IndexEntry:
         raise PackageIndexError(f"{where}: an index entry needs a [package] table")
     try:
         version = Version.parse(_text(package, "version", where))
+        quivers = (
+            constraint(_text(package, "quivers", where)) if "quivers" in package else ""
+        )
     except VersionError as error:
         raise PackageIndexError(f"{where}: {error}") from error
     requirements: list[IndexRequirement] = []
@@ -287,6 +296,7 @@ def parse_entry(text: str, *, where: str) -> IndexEntry:
             if "documentation" in package
             else ""
         ),
+        quivers=quivers,
         subdir=subdir,
         dependencies=tuple(requirements),
         modules=tuple(modules),

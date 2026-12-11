@@ -2,11 +2,12 @@
 
 ## Overview
 
-The lexicon of this Ajdukiewicz–Bar-Hillel (AB) fragment has a
+This fragment extends the two application rules of an
+Ajdukiewicz–Bar-Hillel (AB) grammar with harmonic composition and a
 [lexical rule](../reference/qvr/lexical-entries.md#lexical-rules) for subject
-type raising. It derives the raised category of each noun phrase. The two
-package modules separate the categories and words from the root deduction,
-which composes the raising rule with the
+type raising. The lexical rule applies to `Mary`, which enters the chart
+as an `NP`. It cannot raise `the dog`, which acquires that category by
+application. The root deduction combines the lexicon with the
 [deduction signatures](../reference/qvr/composable-deductions.md) for
 application and harmonic composition in
 [`std.grammar.ccg`](../reference/stdlib/grammar/ccg.qvr.md).
@@ -166,6 +167,14 @@ needs = {
     "forward_harmonic_1_Fwd": "the dog whom Mary saw runs",
     "backward_harmonic_1_Bwd": "the dog that runs today barks",
 }
+# A lexical rule can only raise a lexical NP.
+np, s = ("atom", "NP"), ("atom", "S")
+raised = ("Fwd", s, ("Bwd", s, np))
+assert ("span", 0, 1, raised) in dict(ded(["Mary"]).chart.items())
+derived = dict(ded(["the", "dog"]).chart.items())
+assert ("span", 0, 2, np) in derived
+assert ("span", 0, 2, raised) not in derived
+
 assert set(needs) == {rule.name for rule in ded.rules}
 for rule_name, sentence in needs.items():
     assert parses(ded, sentence), sentence

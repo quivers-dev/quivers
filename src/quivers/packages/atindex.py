@@ -60,7 +60,9 @@ from datetime import UTC, datetime
 
 import didactic.api as dx
 
+from quivers.packages._runtime import constraint
 from quivers.packages.atnames import (
+    DISCOVERY_ANCHOR,
     COLLECTION,
     ENTRY_COLLECTION,
     PACKAGE_COLLECTION,
@@ -259,6 +261,7 @@ def package_record(
     """
     return {
         "$type": PACKAGE_COLLECTION,
+        "registry": DISCOVERY_ANCHOR,
         "name": name,
         "source": source,
         "createdAt": _now(created),
@@ -347,6 +350,7 @@ def entry_record(
         "version": entry.version.render(),
         "git": entry.url,
         "commit": entry.commit,
+        **({"quivers": entry.quivers} if entry.quivers else {}),
         **({"subdir": entry.subdir} if entry.subdir else {}),
         **({"documentation": entry.documentation} if entry.documentation else {}),
         "dependencies": [
@@ -514,6 +518,9 @@ def parse_record(value: JsonValue, *, where: str, package: str) -> IndexEntry:
     dependencies: list[IndexRequirement] = []
     try:
         version = Version.parse(_text(value, "version", where))
+        quivers = (
+            constraint(_text(value, "quivers", where)) if "quivers" in value else ""
+        )
         for item in _objects(value, "dependencies", where):
             name = _text(item, "name", where)
             uri = _text(item, "package", f"{where}: dependency {name}")
@@ -557,6 +564,7 @@ def parse_record(value: JsonValue, *, where: str, package: str) -> IndexEntry:
             if "documentation" in value
             else ""
         ),
+        quivers=quivers,
         subdir=subdir,
         dependencies=tuple(sorted(dependencies, key=lambda item: item.name)),
         modules=tuple(sorted(modules, key=lambda item: item.path)),

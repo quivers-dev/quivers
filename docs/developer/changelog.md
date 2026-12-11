@@ -4,6 +4,27 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.87.0] - 2026-12-11
+
+### Added
+
+- `qvr new --literate` and `qvr init --literate` start a package with a `.qvr.md` module and an executable example. Existing modules keep their original format.
+- Projects adopting standalone grammar packages can opt into `qvr migrate --grammar-packages`. Existing imports of the bundled modules continue to work.
+- The [package index](https://quivers.dev/packages/) reads public atproto grants and community publications in parallel. It renders literate source at the selected GitHub or Tangled commit.
+- `std.math` provides nine real constants through pure computations such as `pi()`, `ln2()` and `euler_gamma()`.
+- A package can declare its Quivers runtime requirement with `quivers = ">=0.86"` in `[package]`. Both registries record the constraint, and resolution checks it for each selected release.
+- Publishers can request a short name with `qvr request-grant`. Index maintainers can run `qvr notify-grants` to receive pending reviews by email and public Bluesky mention. Each recipient has a separate delivery history.
+
+### Fixed
+
+- `quivers.dsl.load` and `load_deduction` resolve imports in a package’s build for both source formats. An explicit `roots` argument keeps the caller’s search path.
+- After `qvr fetch`, module commands such as `qvr test` and `qvr check` can read locked atproto dependencies offline.
+- Publishers can export and re-export index constructors. The package interface records each constructor’s position in the sort and its arity.
+- Recursive `qvr test` and `qvr migrate` runs skip dependencies in the project’s `.qvr` cache.
+- The grammar examples distinguish lexical from phrasal raising and test which derivations require each composition rule. The discontinuous grammar now traces a complete derivation.
+- Dependency migrations now preserve the prose, fences and line endings surrounding renamed symbols in literate modules.
+- `qvr init` recognizes an existing `.qvr.md` module and reports an ambiguity if both source formats are present.
+
 ## [0.86.0] - 2026-12-10
 
 ### Added

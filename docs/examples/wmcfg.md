@@ -3,10 +3,10 @@
 ## Overview
 
 A Multiple Context-Free Grammar (MCFG) assigns each nonterminal $A$
-a fixed rank $k(A) \ge 1$, the number of strings it derives
-[@seki1991mcfg]. The production's linear yield function places each
-premise component exactly once and in a fixed order. Rank 1 gives
-a context-free grammar, while ranks $\ge 2$ allow multiple components
+a fixed fan-out $k(A) \ge 1$, the number of strings it derives
+[@seki1991mcfg]. In this grammar, each production uses every premise
+component exactly once. Its rank counts the premises. A grammar of
+fan-out one is context-free, while fan-outs $\ge 2$ allow multiple components
 of one constituent to be separated in the string. With one learnable
 log weight per production, the chart computes the inside weight
 $\log Z(s) = \log \sum_d \exp \langle \mathbf{w}, \phi(d) \rangle$.
@@ -27,7 +27,7 @@ the $i$-th object is governed by the $i$-th verb: *lönd* ("let") takes the accu
 ## Understanding the model
 
 A [context-free chart item](pcfg.md#understanding-the-model) covers one
-continuous interval. An MCFG item of rank 2 holds two intervals that belong to
+continuous interval. An MCFG item of fan-out two holds two intervals that belong to
 one constituent. The constructor `vc` declares four integer positions. In
 `vc(I1, J1, I2, J2)`, the objects span `[I1, J1)` and their verbs span
 `[I2, J2)`.
@@ -39,12 +39,17 @@ $$
 $$
 
 which prefixes a new object to the first component and its verb to the second,
-with $np$ and $v$ agreeing in case $c$. The verb $v$ lands between the inner
-item's two components, so every `vc` item below the top of the cluster is
-discontinuous. In the example sentence the chart holds `vc(2, 4, 7, 8)`:
-`em Hans` and `hälfe`, with `es huus lönd` between them. The closing
-productions `fin_acc` and `fin_dat` add the finite verb that opens the cluster
-and make the two components adjacent, yielding an ordinary rank-1 `VC` span.
+with $np$ and $v$ agreeing in case $c$. Consider the derivation of the
+sentence above. First, `vc_acc_base` pairs *es huus* with *aastriiche*,
+yielding `vc(4, 6, 8, 9)`. Second, `vc_dat` prefixes *em Hans* to the
+objects and *hälfe* to the verbs. The resulting item, `vc(2, 6, 7, 9)`,
+has a gap of exactly one word. The finite verb *lönd* fills that gap
+when `fin_acc` adds *d'chind* and derives `span(1, 9, VC)`.
+
+The chart also contains `vc(2, 4, 7, 8)`, which pairs *em Hans* with
+*hälfe* alone. A rule can prefix an object and a verb to this pair.
+But no rule can append *es huus* and *aastriiche* to it. Thus this
+item contributes no weight to the goal.
 
 The weighted chart adds log weights along each derivation and uses
 [log-sum-exp](../getting-started/concepts.md#3-an-algebra-chooses-how-weights-combine) to combine alternative derivations of the same item. The goal
@@ -69,7 +74,7 @@ The `score_sentence` program connects the grammar to a probabilistic program: `p
 
 ### DSL features
 
-- **Tuple-valued chart items** for nonterminals of rank $\ge 2$. The `vc(I1, J1, I2, J2)` item is a four-position structural pattern. The chart engine pattern-matches it the same way it does the rank-1 `span(I, J, X)`.
+- **Tuple-valued chart items** for nonterminals of fan-out $\ge 2$. The `vc(I1, J1, I2, J2)` item is a four-position structural pattern. The chart engine pattern-matches it the same way it does the single-interval `span(I, J, X)`.
 - **Linear yield functions** as ordinary sequent rules. Concatenation and interleaving of components are expressed by where each position variable appears in the premises and the conclusion.
 - **Three-premise rules**: `vc_acc`, `vc_dat`, `fin_acc`, and `fin_dat` each combine three chart items.
 - **`#[learnable]` weights on every production**, lexicon entries and rules alike.
@@ -78,11 +83,13 @@ The `score_sentence` program connects the grammar to a probabilistic program: `p
 
 The deduction system is callable: `ded(sentence)` returns a [`ChartView`](../api/stochastic/agenda.md#quivers.stochastic.agenda.ChartView) whose `goal_weight()` is the differentiable log-weight $\log Z(s; \mathbf{w})$ summed over every derivation the start symbol licenses for the input.
 
-### Cross-serial, not nested
+### Testing the order of the verbs
 
-The grammar accepts the cross-serial order with case-matched object-verb
-pairs, and rejects the nested order of Standard German as well as a case
-mismatch. The discontinuous item of the example sentence appears in its chart.
+Reversing the entire verb cluster moves the finite verb as well. To
+isolate the effect of case, we can keep *lönd* in place and exchange
+only *hälfe* and *aastriiche*. This puts the accusative-taking
+infinitive before the dative-taking one, though the dative precedes the
+accusative among their objects.
 
 ```python
 import torch
@@ -100,7 +107,9 @@ accepted = [
     "mer d'chind em Hans es huus lönd hälfe aastriiche",
 ]
 rejected = [
-    # nested order: the verbs mirror the objects
+    # Only the infinitives exchange places.
+    "mer d'chind em Hans es huus lönd aastriiche hälfe",
+    # Reversing both verbs also puts the finite verb last.
     "mer em Hans es huus aastriiche hälfed",
     # case mismatch: hälfed takes a dative, es huus is accusative
     "mer es huus em Hans hälfed aastriiche",
@@ -115,7 +124,10 @@ for sentence in rejected:
 chart = ded("mer d'chind em Hans es huus lönd hälfe aastriiche".split())
 vc_items = sorted(item for item, _ in chart.chart.items() if item[0] == "vc")
 print(vc_items)
-assert ("vc", 2, 4, 7, 8) in vc_items  # em Hans ... hälfe
+assert ("vc", 2, 4, 7, 8) in vc_items  # a candidate
+assert ("vc", 4, 6, 8, 9) in vc_items  # es huus ... aastriiche
+assert ("vc", 2, 6, 7, 9) in vc_items  # em Hans es huus ... hälfe aastriiche
+assert ("span", 1, 9, ("atom", "VC")) in dict(chart.chart.items())
 ```
 
 ### Adding a weighted lexical fact
@@ -187,6 +199,7 @@ def cross_serial(length):
 
 
 strings = cross_serial(7)
+assert len(strings) == len(set(map(tuple, strings))) == 28
 print(len(strings), "seven-word sentences")
 assert all(parses(" ".join(s)) for s in strings)
 
@@ -245,4 +258,4 @@ identifiable, so the check is on the distribution over strings.
 
 An MCFG production with $k$-component nonterminals is a hyperedge in a directed hypergraph whose nodes are tuple-positioned chart items. When the derivation sum converges and the evaluation computes it correctly, the chart represents the total weight of derivations [@goodman1999semiring]. Each derivation contributes the sum of the log-weights of its rule firings. Cross-serial dependencies are recovered by the linear yield function that interleaves an outer object-verb pair with the two components of the inner `vc` item.
 
-The framework imposes no built-in commitment to rank-1 (CFG) items. Weighted MCFG, LCFRS, and their probabilistic variants share the same chart implementation: only the rule patterns and their conclusion arities change.
+The framework imposes no built-in commitment to single-interval (CFG) items. Weighted MCFG, LCFRS, and their probabilistic variants share the same chart implementation: only the rule patterns and their conclusion arities change.

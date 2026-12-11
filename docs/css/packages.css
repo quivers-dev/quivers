@@ -1,0 +1,50 @@
+/* The package index shares the documentation palette and reading measure. */
+#qv-packages { --gap: .8rem; margin: 1rem 0 2.4rem; font: .82rem/1.55 var(--md-text-font-family); }
+#qv-packages [data-filters][hidden] { display: none; }
+#qv-packages { scroll-margin-top: 6rem; }
+#qv-packages :is(input, select, button) { font: inherit; color: var(--qv-ink); background: var(--qv-surface); border: 1px solid var(--qv-rail); border-radius: var(--qv-radius); padding: .46rem .63rem; }
+#qv-packages :is(button, select) { cursor: pointer; }
+#qv-packages button:hover, #qv-packages a:hover { color: var(--qv-arrow); text-decoration: underline; }
+#qv-packages :focus-visible { outline: 2px solid var(--qv-arrow); outline-offset: 3px; }
+#qv-packages [data-filters] { display: grid; gap: var(--gap); grid-template-columns: minmax(0,1fr) auto; }
+#qv-packages label { font-size: .75rem; font-weight: 600; }
+#qv-packages label :is(input, select) { display: block; width: 100%; min-width: 0; height: 2.3rem; margin-top: .25rem; font-weight: 400; font-size: .82rem; }
+.qv-progress, .qv-install, .qv-package-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); margin: .65rem 0; }
+#qv-packages .qv-progress { color: var(--qv-muted); font-size: .7rem; }
+#qv-packages .qv-progress button { background: transparent; border: 0; padding: .3rem .1rem; color: var(--qv-arrow); }
+.qv-catalog { border-top: 2px solid var(--qv-arrow); }
+.qv-publication { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) 7rem 8rem; gap: var(--gap); padding: .8rem .4rem; border-bottom: 1px solid var(--qv-faint); }
+.qv-publication:focus-within, .qv-publication:hover { background: var(--qv-surface); }
+.qv-publication > span { font-size: .71rem; text-align: right; }
+.qv-publication a { font-size: 1rem; font-weight: 600; }
+.qv-publication a, .qv-package-head h2, .qv-modules a, .qv-identity, .qv-release code { overflow-wrap: anywhere; }
+.qv-granted { color: var(--qv-success); font-weight: 600; }
+.qv-version, .qv-modules { font-family: var(--md-code-font-family); }
+#qv-packages .qv-publication code, #qv-packages .qv-release code { display: block; background: transparent; color: var(--qv-muted); padding: 0; margin-top: .15rem; overflow-wrap: anywhere; white-space: normal; font-size: .68rem; }
+.qv-empty { padding: 1rem 0; }
+#qv-packages .qv-package-head h2 { margin: 0; }
+#qv-packages .qv-identity { color: var(--qv-muted); margin: .2rem 0; font-size: .73rem; }
+.qv-install { background: var(--qv-code-bg); padding: .36rem .55rem .36rem .85rem; border-radius: var(--qv-radius); }
+#qv-packages .qv-install code { background: none; padding: 0; font-size: .75rem; color: var(--qv-code-fg); overflow-wrap: anywhere; white-space: pre-wrap; }
+#qv-packages .qv-install button { font-size: .68rem; padding: .25rem .5rem; }
+#qv-packages .qv-release { font-size: .75rem; padding-bottom: .4rem; }
+.qv-modules { display: flex; flex-wrap: wrap; gap: .25rem; padding: .6rem 0; border-block: 1px solid var(--qv-rail); margin: 1rem 0; font-size: .71rem; }
+.qv-modules a { padding: .23rem .43rem; }
+.qv-modules a[aria-current] { background: var(--qv-arrow-soft); color: var(--qv-arrow); font-weight: 600; border-radius: .2rem; }
+.qv-package-doc > a, .qv-outline { font-size: .7rem; }
+.qv-outline { display: flex; gap: .35rem 1rem; flex-wrap: wrap; }
+.qv-prose { font-family: "Source Serif 4", serif; max-width: var(--qv-reading-measure); overflow-wrap: anywhere; }
+.qv-prose :is(h2, h3, h4, h5, h6) { scroll-margin-top: 6rem; }
+.qv-table { max-width: 100%; overflow-x: auto; }
+.qv-outline, .qv-modules { overflow-wrap: anywhere; }
+.qv-source small { font: .68rem var(--md-text-font-family); color: var(--qv-muted); }
+.qv-prose pre { overflow: auto; background: var(--qv-code-bg); color: var(--qv-code-fg); padding: .7rem; border-radius: var(--qv-radius); }
+#qv-packages .qv-prose pre code { color: inherit; background: transparent; }
+@media(max-width: 38rem) {
+    #qv-packages [data-filters] { grid-template-columns: 1fr; }
+    .qv-publication { grid-template-columns: minmax(0,1fr) auto; gap: .25rem; }
+    .qv-publication > div { grid-column: 1/-1; }
+    .qv-publication .qv-version { text-align: left; }
+    .qv-package-head { flex-wrap: wrap; }
+    .qv-install { align-items: flex-start; }
+}

@@ -32,6 +32,7 @@ MODULES = (
     "std.data",
     "std.fn",
     "std.layers",
+    "std.math",
     "std.semiring",
     "std.syntax.lambda",
     "std.syntax.types",

@@ -22,6 +22,7 @@ inputs:
     description: >-
       `languages` installs Chez Scheme, JAGS, stanc, Julia, Node.js and WebPPL.
       A transpile test that finds one missing fails.
+      `node` installs Node.js alone for the documentation build.
     default: ""
   stanc-version:
     description: stanc3 release to install.
@@ -153,7 +154,7 @@ runs:
         version: ${{ inputs.julia-version }}
 
     - name: Set up Node.js
-      if: inputs.tools == 'languages'
+      if: inputs.tools == 'languages' || inputs.tools == 'node'
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: ${{ inputs.node-version }}

@@ -25,6 +25,10 @@
             "maxLength": 64,
             "description": "The version, MAJOR.MINOR.PATCH."
           },
+          "quivers": {
+            "type": "string",
+            "description": "The Quivers version specifiers in package.quivers."
+          },
           "git": {
             "type": "string",
             "maxLength": 2048,

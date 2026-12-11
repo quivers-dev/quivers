@@ -1,0 +1,60 @@
+# Mathematical constants as pure computations returning a Real.
+#
+# Import std.math as M and call M.pi() for the ratio of a circle's
+# circumference to its diameter. Finite constants use binary64 precision.
+
+#! The ratio of a circle's circumference to its diameter.
+#! example "pi as a real number" [numbers=float64]:
+#!     expect pi() == 3.141592653589793 within 0.0
+export define pi() : Real !{} =
+    return 3.141592653589793
+
+#! The angle of a full turn in radians.
+#! example "tau as a real number" [numbers=float64]:
+#!     expect tau() == 6.283185307179586 within 0.0
+export define tau() : Real !{} =
+    return 6.283185307179586
+
+#! The base of the natural logarithm.
+#! example "e as a real number" [numbers=float64]:
+#!     expect e() == 2.718281828459045 within 0.0
+export define e() : Real !{} =
+    return 2.718281828459045
+
+#! The positive square root of two.
+#! example "sqrt2 as a real number" [numbers=float64]:
+#!     expect sqrt2() == 1.4142135623730951 within 0.0
+export define sqrt2() : Real !{} =
+    return 1.4142135623730951
+
+#! The natural logarithm of two.
+#! example "ln2 as a real number" [numbers=float64]:
+#!     expect ln2() == 0.6931471805599453 within 0.0
+export define ln2() : Real !{} =
+    return 0.6931471805599453
+
+#! The natural logarithm of ten.
+#! example "ln10 as a real number" [numbers=float64]:
+#!     expect ln10() == 2.302585092994046 within 0.0
+export define ln10() : Real !{} =
+    return 2.302585092994046
+
+#! The Euler–Mascheroni constant.
+#! example "euler_gamma as a real number" [numbers=float64]:
+#!     expect euler_gamma() == 0.5772156649015329 within 0.0
+export define euler_gamma() : Real !{} =
+    return 0.5772156649015329
+
+#! Positive infinity, the negative of the logarithm of zero.
+#! example "larger than a finite number" [numbers=float64]:
+#!     expect inf() > 1000000.0
+export define inf() : Real !{} =
+    return -log(0.0)
+
+#! A floating-point value that compares unequal to itself.
+#! example "an unordered comparison" [numbers=float64]:
+#!     expect not (nan() <= 0.0)
+#!     expect not (nan() > 0.0)
+export define nan() : Real !{} =
+    let infinity <- inf()
+    return infinity - infinity

@@ -63,7 +63,7 @@ The constructors are std.grammar.ccg's, written result first: `Fwd(A, B)` is `A/
 
 Composition and type raising are the standard derived rules of L [@lambek1958mathematics; @moortgat1997categorial]. The order in `curry_forward` matters: the argument adjacent to the functor, `A`, becomes the outer argument, so `C/(A*B)` becomes `(C/B)/A` and not `(C/A)/B`. The converse `(C/B)/A |- C/(A*B)` is also an L-theorem, but adding it as a rule would close a cycle between the two forms, so the library keeps one direction. `curry_backward` is its mirror image; no word of this lexicon seeks a product on its left, so it never fires here.
 
-Pattern variables (single uppercase letters such as `A`, `B`, `I`, `J`) bind at firing time. Type raising is stated at one instance because a rule's conclusion may only mention variables its premises bind: the general schema `A |- B/(A\B)` leaves `B` free, which is why the library leaves raising to the grammar. The `depth=4` option bounds the constructor depth of a rule's conclusion category. It is what keeps `product_introduction` from building ever-deeper products over a span, and the lexicon's deepest derived category, the curried `((NP\S)/NP)/NP`, sits at that bound. No rule closes a cycle, so the chart needs no `#[bounded]` rule and no convergence tolerance.
+Pattern variables (single uppercase letters such as `A`, `B`, `I`, `J`) bind at firing time. Type raising is stated at one instance because a rule's conclusion may only mention variables its premises bind: the general schema `A |- B/(A\B)` leaves `B` free, which is why the library leaves raising to the grammar. The `depth=4` option bounds the constructor depth of a rule's conclusion category. Atoms have depth zero, so the curried `((NP\S)/NP)/NP` has depth three. A product of this category with an `NP` has depth four. Forming a further product around that result would exceed the bound. Each use of `product_introduction` joins two adjacent, nonempty spans, so the input length already limits how often it can apply along a branch. No rule closes a cycle, so the chart needs no `#[bounded]` rule and no convergence tolerance.
 
 `fit_grammar` is the probabilistic program over the grammar: it parses the data parameter `sentence` and scores the chart's goal weight, $\log Z(s; \mathbf{w}) = \log \sum_d \exp \langle \mathbf{w}, \phi(d) \rangle$, the log-sum over every derivation $d$ of `S` over the whole input of the learnable log-weights it uses. The grammar is lexicalized: the library's rules carry no weight of their own, so the learned weights are the lexicon's and that of `raise_subject`, the one rule the grammar states. A learnable rule's log-weight is allocated per binding of its category variables ([§2.1](../semantics/grammar.md#21-learnable-rule-weights-learnable)), and `raise_subject` binds none, so it has one weight, shared by every firing.
 
@@ -170,15 +170,16 @@ assert not lambek_proves((prod(A, B),), B)
 ### Soundness and the fragment's limits
 
 For each positive sentence, the decision procedure verifies L-derivability
-and the parse contains an item that requires the named rule. Each negative
+and we check whether the named rule can be dispensed with. For instance,
+`Kim sleeps` still parses without backward application because `Kim`
+can raise. Each negative
 sentence would require a structural rule absent from L, so both procedures
 reject it. The soundness check tests every chart item as a theorem over its
 span. The decision procedure also accepts `NP |- (S/NP)\S`, which requires
 hypothetical reasoning beyond the chart rules.
 
 ```python
-# Positive sentences, each with the chart item that only a given rule
-# can produce.
+# When a witness is given, removing the rule must remove that item.
 positives = {
     "Kim sleeps": ("backward_application", None),
     "every linguist sleeps": ("forward_application", (0, 2, NP)),
@@ -192,10 +193,16 @@ for sentence, (rule, witness) in positives.items():
     chart = ded(words)
     assert chart.goal_items, sentence
     assert lambek_proves(types(words), S), sentence
+    rules = tuple(r for r in ded.rules if r.name != rule)
+    assert len(rules) == len(ded.rules) - 1
+    reduced = ded.with_(rules=rules)(words)
     if witness is not None:
-        i, j, category = witness
-        assert ("span", i, j, category) in dict(chart.chart.items()), (sentence, rule)
-    print(f"parses   {sentence!r:44} (uses {rule})")
+        item = ("span", *witness)
+        assert item in dict(chart.chart.items()), (sentence, rule)
+        assert item not in dict(reduced.chart.items()), (sentence, rule)
+    else:
+        assert reduced.goal_items  # subject raising plus forward application
+    print(f"parses   {sentence!r:44} (checked {rule})")
 
 # Non-theorems. A permuted order needs exchange; "Kim sleeps Lee" needs
 # weakening (Lee is never consumed); "Kim admires" as a sentence needs

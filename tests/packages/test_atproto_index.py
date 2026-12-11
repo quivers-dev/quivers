@@ -929,8 +929,10 @@ def test_records_match_the_shipped_lexicons() -> None:
         commit="0" * 40,
         dependencies=(_LOGIC,),
         data=_DATA,
+        quivers=">=0.86,<1",
     )
     value = entry_record(entry, package=_WORLDS_PACKAGE)
+    assert parse_record(value, where="version", package=WORLDS_URI) == entry
     _fits(_record_definition(COLLECTION), value)
     definitions = _definitions(COLLECTION)
     for key, name in (("dependencies", "dependency"), ("data", "data")):
@@ -938,6 +940,10 @@ def test_records_match_the_shipped_lexicons() -> None:
         assert isinstance(items, list) and items
         for item in items:
             _fits(definitions[name], item)
+    assert (
+        package_record("worlds", "https://example.org/w.git")["registry"]
+        == "https://quivers.dev/packages/"
+    )
     _fits(
         _record_definition(PACKAGE_COLLECTION),
         package_record("worlds", "https://example.org/w.git"),
@@ -1148,3 +1154,343 @@ def test_offline_build_replays_publisher_records_and_checks_manifest(
     manifest.write_text(manifest.read_text().replace("alice.test", "bob.test"))
     assert main(["build", "--offline"]) == 1
     assert "has no DID pin for bob.test" in capsys.readouterr().err
+
+
+def test_request_grant_and_notify_maintainers(
+    network: FakeNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from unittest.mock import patch
+    from lairs._aturi import is_tid
+    from quivers.packages._grant_requests import REQUEST
+
+    monkeypatch.setattr(
+        atindex,
+        "connect_owned_repository",
+        lambda url=None: network.repository(actor_of(url) if url else ALICE),
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["qvr", "request-grant", "worlds", "--index", INDEX]
+    )
+    assert main() == 1
+    assert "needs an available release" in capsys.readouterr().err
+    _publish_worlds(network, tmp_path)
+    assert main() == 0
+    [key] = [key for key in network.records if key[1] == REQUEST]
+    request = network.value(*key)
+    _fits(_record_definition(REQUEST), request)
+    assert request["index"] == INDEX_DID
+    assert request["package"] == {
+        "uri": WORLDS_URI,
+        "cid": network.cid(ALICE, PACKAGE_COLLECTION, "worlds"),
+    }
+    assert main() == 0
+    assert request == network.value(*key)
+    assert (INDEX_DID, ENTRY_COLLECTION, "worlds") not in network.records
+
+    state = tmp_path / "reviews.sqlite"
+    args = [
+        "qvr",
+        "notify-grants",
+        "--index",
+        INDEX,
+        "--publisher",
+        ALICE,
+        "--state",
+        str(state),
+        "--email",
+        "grants@quivers.dev",
+        "--mention",
+        "index.test",
+        "--bot",
+        "at://bob.test",
+    ]
+    monkeypatch.setattr(sys, "argv", [*args, "--dry-run"])
+    assert main() == 0
+    assert f"pending @{ALICE}/worlds 1.0.0" in capsys.readouterr().out
+    assert not state.exists()
+    monkeypatch.setenv("QVR_SMTP_HOST", "mail.test")
+    monkeypatch.setenv("QVR_SMTP_FROM", "registry@quivers.dev")
+    monkeypatch.setenv("QVR_SMTP_USERNAME", "registry")
+    monkeypatch.setenv("QVR_SMTP_PASSWORD", "test-password")
+    monkeypatch.setattr(sys, "argv", args)
+    with patch("smtplib.SMTP_SSL") as tls:
+        smtp = tls.return_value.__enter__.return_value
+        smtp.send_message.side_effect = [OSError("test-password"), None]
+        assert main() == 1
+        assert "test-password" not in capsys.readouterr().err
+        [post] = [k for k in network.records if k[1] == "app.bsky.feed.post"]
+        assert post[0] == BOB and is_tid(post[2])
+        value = network.value(*post)
+        assert value["text"].startswith(f"@index.test Please review @{ALICE}/worlds")
+        assert value["facets"][0]["features"][0] == {
+            "$type": "app.bsky.richtext.facet#mention",
+            "did": INDEX_DID,
+        }
+        assert value["facets"][0]["index"] == {
+            "byteStart": 0,
+            "byteEnd": len("@index.test"),
+        }
+        assert main() == main() == 0
+        assert smtp.send_message.call_count == 2
+        smtp.login.assert_called_with("registry", "test-password")
+        first, second = [call.args[0] for call in smtp.send_message.call_args_list]
+        assert first["Message-ID"] == second["Message-ID"]
+        assert str(second["To"]) == "grants@quivers.dev"
+        assert f"qvr grant at://{INDEX_DID} @{ALICE}/worlds" in second.get_content()
+        assert [k for k in network.records if k[1] == "app.bsky.feed.post"] == [post]
+        _grant(network, "@alice.test/worlds")
+        monkeypatch.setattr(sys, "argv", [*args, "--email", "another@test.example"])
+        assert main() == 0
+        assert smtp.send_message.call_count == 2
+
+
+def test_review_queue_verifies_ownership_identity_and_availability(
+    network: FakeNetwork, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from quivers.packages._grant_requests import REQUEST, pending_reviews, request_grant
+
+    _publish_worlds(network, tmp_path)
+    owner = network.repository(ALICE)
+    index = network.repository(INDEX_DID)
+    monkeypatch.setattr(atindex, "connect_owned_repository", lambda: owner)
+    uri = request_grant(INDEX, "worlds")
+    key = uri.rsplit("/", 1)[-1]
+    record = network.value(ALICE, REQUEST, key)
+    network.put(BOB, REQUEST, key, record)
+    assert not list(pending_reviews(index, network.repository(BOB)))
+    assert not list(pending_reviews(network.repository(BOB), owner))
+    for changed in (
+        {"package": {"uri": WORLDS_URI, "cid": "stale"}},
+        {"createdAt": "invalid"},
+        {"package": False},
+    ):
+        network.put(ALICE, REQUEST, key, {**record, **changed})
+        assert not list(pending_reviews(index, owner))
+    network.put(ALICE, REQUEST, key, record)
+    assert len(list(pending_reviews(index, owner))) == 1
+    Publisher(owner).yank("worlds", Version.parse("1.0.0"), yanked=True)
+    assert not list(pending_reviews(index, owner))
+
+
+def test_scan_grant_requests_follows_relay_cursors_and_deduplicates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from quivers.packages._grant_discovery import discover
+    from quivers.packages._grant_requests import REQUEST
+
+    def page(
+        client: httpx.Client, url: str, *, params: dict[str, str]
+    ) -> httpx.Response:
+        assert url.endswith("/xrpc/com.atproto.sync.listReposByCollection")
+        assert params["collection"] == REQUEST
+        data = {"repos": [{"did": ALICE}], "cursor": "next"}
+        if "cursor" in params:
+            assert params["cursor"] == "next"
+            data = {"repos": [{"did": ALICE}, {"did": "not-a-did"}, {"did": BOB}]}
+        return httpx.Response(200, json=data, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx.Client, "get", page)
+    assert list(discover("https://relay.test")) == [ALICE, BOB]
+
+
+def test_relay_publishers_cannot_redirect_scans_to_private_services(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import socket
+    from quivers.packages._grant_discovery import _PublicTransport
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *args, **kwargs: [(2, 1, 6, "", ("169.254.169.254", 443))],
+    )
+    with httpx.Client(transport=_PublicTransport()) as client:
+        with pytest.raises(PackageIndexError, match="non-public"):
+            client.get("https://pds.test/")
+
+
+def test_relay_review_retries_only_the_unacknowledged_mention(
+    network: FakeNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from contextlib import nullcontext
+    from unittest.mock import patch
+
+    from quivers.packages import _grant_discovery
+    from quivers.packages._grant_requests import request_grant
+
+    monkeypatch.setattr(
+        atindex,
+        "connect_owned_repository",
+        lambda url=None: network.repository(actor_of(url) if url else ALICE),
+    )
+    monkeypatch.setattr(_grant_discovery, "discover", lambda relay: iter([ALICE]))
+    monkeypatch.setattr(
+        _grant_discovery,
+        "discovered_repository",
+        lambda did: nullcontext(network.repository(did)),
+    )
+    _publish_worlds(network, tmp_path)
+    request_grant(INDEX, "worlds")
+    monkeypatch.setenv("QVR_SMTP_HOST", "mail.test")
+    monkeypatch.setenv("QVR_SMTP_FROM", "alerts@quivers.dev")
+    monkeypatch.delenv("QVR_SMTP_USERNAME", raising=False)
+    monkeypatch.delenv("QVR_SMTP_PASSWORD", raising=False)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "qvr",
+            "notify-grants",
+            "--index",
+            INDEX,
+            "--email",
+            "grants@quivers.dev",
+            "--mention",
+            "index.test",
+            "--bot",
+            "at://bob.test",
+            "--state",
+            str(tmp_path / "notify.db"),
+        ],
+    )
+    create = PdsRepository.create_record
+
+    def lose_reply(
+        repo: PdsRepository, collection: str, key: str, record: JsonObject
+    ) -> None:
+        create(repo, collection, key, record)
+        raise PackageIndexError("response interrupted")
+
+    monkeypatch.setattr(PdsRepository, "create_record", lose_reply)
+    with patch("smtplib.SMTP_SSL") as tls:
+        assert main() == 1
+        assert "response interrupted" in capsys.readouterr().err
+        assert main() == 0
+        tls.return_value.__enter__.return_value.send_message.assert_called_once()
+    assert sum(kind == "app.bsky.feed.post" for _, kind, _ in network.records) == 1
+
+
+def test_literate_signatures_round_trip_through_the_index(
+    network: FakeNetwork, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A downstream grammar can extend an entirely literate dependency."""
+    from quivers.dsl import load, load_deduction
+    from quivers.packages.git import GitCache
+    from quivers.packages.manifest import DEFAULT_INDEX_URL
+    from quivers.testing.runner import run_paths
+
+    monkeypatch.setattr(
+        atindex,
+        "connect_repository",
+        lambda url: network.repository(
+            INDEX_DID if url == DEFAULT_INDEX_URL else actor_of(url)
+        ),
+    )
+    src = tmp_path / "charts"
+    modules = {
+        "charts": """export deduction signature Chart
+    atoms S, span
+""",
+        "charts.rules": """import charts as C
+
+export deduction signature Predicate
+    extends C.Chart
+    atoms NP, VP
+    rule predication : span(I, K, NP), span(K, J, VP) |- span(I, J, S)
+""",
+    }
+    manifest = package_manifest("charts", "0.1.0", modules=tuple(modules))
+    plain = Workspace(write_package(tmp_path / "plain", manifest, modules))
+    resolved = plain.resolve()
+    expected = tuple(m.pin() for m in plain.build_package(resolved.root, resolved))
+    write_package(src, manifest, {})
+    for name, code in modules.items():
+        file = src.joinpath(*name.split(".")).with_suffix(".qvr.md")
+        file.parent.mkdir(exist_ok=True)
+        file.write_text(
+            f"# {name}\n\nA span covers a half-open interval.\n\n```qvr\n{code}```\n"
+        )
+    commit = commit_all(src, "Literate charts")
+    entry, _ = publish_record(
+        f"at://{ALICE}",
+        bare_clone(src, tmp_path / "charts.git"),
+        commit,
+        cache_at(tmp_path, "publisher"),
+        repository=network.repository(ALICE),
+    )
+    assert entry.modules == expected
+    _grant(network, "@alice.test/charts")
+    consumer = """import charts as C
+import charts.rules as R
+import std.semiring
+
+object Word : FinSet 4
+object Score : Real 1
+
+deduction signature Local
+    extends C.Chart, R.Predicate
+    atoms N
+    rule bare : span(I, J, N) |- span(I, J, NP)
+
+lexicon Words for Local
+    atoms birds, fly
+    "birds" : N = birds
+    "birds" : NP = birds
+    "fly" : VP = fly
+
+deduction Count[W = std.semiring.Counting] : Word -> Word [start=S, depth=4]
+    extends Local
+    lexicon Words
+
+deduction Best[W = std.semiring.Viterbi] : Word -> Word [start=S, depth=4]
+    extends Local
+    lexicon Words
+
+program count : Word -> Score
+    let chart = parse(Count, sentence)
+    score value = chart.goal_weight()
+    return value
+
+program best : Word -> Score
+    let chart = parse(Best, sentence)
+    score ok = chart.goal_weight()
+    return ok
+
+test "only the counting semiring distinguishes the two derivations" [numbers=float64] =
+    expect count(sentence=["birds", "fly"]) == 2 within 1e-9
+    expect best(sentence=["birds", "fly"]) == 0 within 1e-9
+    expect count(sentence=["fly", "birds"]) == 0 within 1e-9
+"""
+    app = write_package(
+        tmp_path / "app",
+        package_manifest("app", "0.1.0", 'charts = "0.1.0"\n'),
+        {"app.lib": consumer},
+    )
+    ws = Workspace(app)
+    lock = ws.lock()
+    charts = lock.package("charts")
+    assert charts is not None and charts.modules == expected
+    assert ws.fetch() == lock
+
+    def no_network(*args: object) -> None:
+        pytest.fail("an offline build attempted a network operation")
+
+    monkeypatch.setattr(atindex, "connect_repository", no_network)
+    monkeypatch.setattr(GitCache, "fetch", no_network)
+    rebuilt, checked = Workspace(app).build(offline=True)
+    assert rebuilt == lock
+    assert [module.path for module in checked] == ["app.lib"]
+    source = app / "app/lib.qvr.md"
+    (app / "app/lib.qvr").rename(source)
+    source.write_text(f"# A local lexicon\n\n```qvr\n{consumer}```\n")
+    assert "Count" in load(source).deductions
+    count = load_deduction(source, "Count")
+    assert float(count(["birds", "fly"]).goal_weight()) == 2
+    report = run_paths([source])
+    assert report.ok and report.counts()["passed"] == 1, report.modules[0].to_data()

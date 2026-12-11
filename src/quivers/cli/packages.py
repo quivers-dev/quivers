@@ -140,7 +140,9 @@ def _cache(directory: Path) -> GitCache:
 
 
 def _scaffold_main(args: argparse.Namespace) -> int:
-    manifest = scaffold(Path(args.directory), args.name, new=args.cmd == "new")
+    manifest = scaffold(
+        Path(args.directory), args.name, new=args.cmd == "new", literate=args.literate
+    )
     print(f"created {manifest}")
     return 0
 
@@ -183,7 +185,9 @@ def _add_main(args: argparse.Namespace) -> int:
         if version is None:
             if not (url or publisher):
                 url = _registry_url(workspace.root, None)
-            version = registry_entry(url, reference, workspace.cache).version
+            version = registry_entry(
+                url, reference, workspace.cache, for_build=True
+            ).version
         fields = {"version": version.render()}
         if args.index:
             fields["index"] = args.index
@@ -281,6 +285,8 @@ def _info_main(args: argparse.Namespace) -> int:
     if package.entry is not None:
         entry = package.entry
         print(f"release    {entry.version.render()}")
+        if entry.quivers:
+            print(f"quivers    {entry.quivers}")
         print(f"source     {entry.url} at {entry.commit}")
         if entry.subdir:
             print(f"directory  {entry.subdir}")
@@ -600,11 +606,41 @@ def publish_main(args: argparse.Namespace) -> int:
         f"{action} {entry.name} {entry.version.render()} ({entry.url} at {commit}) to {destination}"
     )
     if args.dry_run:
+        if entry.quivers:
+            print(f"quivers        {entry.quivers}")
         if entry.documentation:
             print(f"documentation  {entry.documentation}")
         for requirement in entry.dependencies:
             print(f"requires       {requirement.name} {requirement.minimum.render()}")
     return 0
+
+
+def _request_grant_main(args: argparse.Namespace) -> int:
+    from quivers.packages._grant_requests import request_grant
+
+    uri = request_grant(args.index or DEFAULT_INDEX_URL, args.name)
+    print(f"requested review at {uri}")
+    return 0
+
+
+def _notify_grants_main(args: argparse.Namespace) -> int:
+    from quivers.packages._grant_notifications import notify_grants
+
+    state = (
+        Path(args.state)
+        if args.state
+        else Path.home() / ".local/state/quivers/grants.sqlite3"
+    )
+    return notify_grants(
+        args.index or DEFAULT_INDEX_URL,
+        publishers=args.publisher or (),
+        relay=args.relay,
+        emails=args.email or (),
+        mentions=args.mention or (),
+        bot=args.bot,
+        state=state,
+        dry_run=args.dry_run,
+    )
 
 
 def grant_main(args: argparse.Namespace) -> int:
@@ -726,6 +762,8 @@ def main(args: argparse.Namespace) -> int:
         "bump": bump_main,
         "publish": publish_main,
         "grant": grant_main,
+        "request-grant": _request_grant_main,
+        "notify-grants": _notify_grants_main,
     }
     try:
         return commands[str(args.cmd)](args)

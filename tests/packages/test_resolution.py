@@ -264,3 +264,57 @@ def test_selective_updates_keep_other_versions_and_replay_the_lock(
     assert edited.package("alpha") == alpha
     assert edited.package("beta") == beta
     assert edited.package("delta") is None
+
+
+def test_runtime_constraint_checked_for_root_path_and_offline_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import quivers
+
+    monkeypatch.setattr(quivers, "__version__", "0.86.1")
+    root = _root(tmp_path / "app", 'lib = { path = "../lib" }\n')
+    library = write_package(
+        tmp_path / "lib",
+        _manifest("lib", "1.0.0").replace(
+            "[package]", '[package]\nquivers = ">=0.86,<0.87"'
+        ),
+        {"lib.lib": LIBRARY.format(value=1.0)},
+    )
+    workspace = Workspace(root)
+    lock = workspace.lock()
+    workspace.build(offline=True)
+    monkeypatch.setattr(quivers, "__version__", "0.87.0")
+    with pytest.raises(
+        ResolutionError, match="lib 1.0.0 requires Quivers >=0.86,<0.87"
+    ):
+        workspace.resolve()
+    with pytest.raises(ResolutionError, match="requires Quivers"):
+        workspace.locked_build(lock)
+    with pytest.raises(ResolutionError, match="requires Quivers"):
+        Workspace(library).lock()
+
+
+def test_runtime_constraint_applies_only_to_selected_versions(
+    registry: Registry, tmp_path: Path
+) -> None:
+    from quivers.packages.index import parse_entry, render_entry
+    from quivers.packages.registry import registry_entry
+
+    registry.published("core", "1.0.0")
+    registry.published("core", "1.1.0")
+    future = registry.release("core", "1.2.0").with_(quivers=">=999")
+    registry.entries[-1] = future
+    assert parse_entry(render_entry(future), where="core") == future
+    url = registry.publish_index()
+    root = _root(tmp_path / "app", 'core = "1.0.0"\n', url)
+    workspace = Workspace(root)
+    workspace.lock()
+    assert (
+        registry_entry(url, "core", workspace.cache, for_build=True).version.render()
+        == "1.1.0"
+    )
+    assert registry_entry(url, "core", workspace.cache).version.render() == "1.2.0"
+    assert workspace.update("core").package("core").version.render() == "1.1.0"
+    root = _root(tmp_path / "future", 'core = "1.2.0"\n', url)
+    with pytest.raises(ResolutionError, match="core 1.2.0 requires Quivers >=999"):
+        Workspace(root).resolve()

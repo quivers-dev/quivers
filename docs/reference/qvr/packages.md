@@ -19,6 +19,17 @@ you already have. Both write `qvr.toml` and start a package at version
 README and a git ignore entry for the local package cache. Pass `--name` to
 choose a package name independently of its directory.
 
+A package can consist entirely of [literate modules](literate-modules.md).
+Use `qvr new discourse --literate` or `qvr init --literate` to start with
+`src/discourse.qvr.md` and a checked example. When the module already exists,
+`qvr init` keeps its spelling and contents. Each module has one source file.
+The loader reports an ambiguity if both spellings exist.
+
+Write `import discourse` in either case. A change to prose alone leaves the
+module's content and interface hashes unchanged. A release still pins its
+source commit, so readers get the documentation for the version they selected.
+Run `qvr test src` to check the examples along with the module tests.
+
 ```bash
 qvr new discourse
 cd discourse
@@ -88,6 +99,7 @@ ewt = { layers = "at://did:plc:abc/pub.layers.corpus.corpus/ewt", path = "data/e
 | --- | --- |
 | `package.name` | a lowercase identifier, the first segment of every module path the package provides |
 | `package.version` | `MAJOR.MINOR.PATCH` |
+| `package.quivers` | optional version specifiers for the Quivers runtime, such as `>=0.86,<0.90` |
 | `package.modules` | the modules other packages may import; every other module of the package is private to it |
 | `package.source` | the directory below the package that module paths are relative to (`.` by default) |
 | `holes` | the package's [holes](linking-and-sites.md#holes), each with the module that fills it when no link does |
@@ -97,8 +109,20 @@ ewt = { layers = "at://did:plc:abc/pub.layers.corpus.corpus/ewt", path = "data/e
 | `features` | named selections of [optional dependencies and modules](#optional-features) |
 | `data` | the [data the package ships](#data-dependencies) beside its code: a file inside the package, or a Layers collection read from a Lairs dataset directory |
 
+The optional `quivers` field in `[package]` constrains the runtime
+that provides `std`. For instance, `quivers = ">=0.86"` accepts 0.86.0
+and later releases. Use comma-separated version specifiers to impose
+several conditions. Omitting the field allows any runtime. The resolver
+checks the root and every selected package, including offline builds.
+This condition is independent of the minimum versions in `[dependencies]`.
+
+Both git index entries and atproto version records carry the constraint.
+`qvr info` displays it. `qvr add NAME` chooses the latest compatible
+release, and `qvr update NAME` stays on the package's compatibility line.
+The lockfile already pins the version of `std`.
+
 A module of the package `discourse` is `discourse` or `discourse.*`, found below `source`:
-`discourse.score` is `src/discourse/score.qvr`. An unknown key, a mistyped value, a module outside
+`discourse.score` is `src/discourse/score.qvr` or `src/discourse/score.qvr.md`. An unknown key, a mistyped value, a module outside
 the namespace, a dependency that names two sources, and a version range are refused, each naming
 the key:
 
@@ -192,6 +216,22 @@ satisfies it.
 The package `std` ships with quivers, and every package depends on it without naming it. Its
 modules (`std.semiring`, ...) are found from any entry point, with or without a manifest; its
 version is the release of quivers it ships with. Naming `std` as a dependency is refused.
+
+### Moving a project to standalone grammars
+
+The bundled `std.grammar` modules remain available. If your project has
+added the standalone packages, run `qvr migrate --grammar-packages --dry-run src`,
+then `qvr migrate --grammar-packages src` to opt into the new import paths.
+This command leaves your dependency choices in `qvr.toml` alone.
+
+| Bundled import | Standalone import |
+| --- | --- |
+| `std.grammar.ccg` | `ccg`, or `categorial` for a selection of shared names such as `(Application, Category)` |
+| `std.grammar.ccg.semantics` | `ccg.semantics` |
+| `std.grammar.lambek` | `tlg` |
+
+Imports retain their aliases. Check the result with `qvr lock`, `qvr build`
+and `qvr test src` before removing any dependency.
 
 ## Resolution and the lockfile
 
@@ -303,6 +343,11 @@ Within a package, `qvr check`, `qvr run`, `qvr doc`, and `qvr transpile` read a 
 package (a file in its namespace, or a module path) in the package's build: the lockfile's, or the
 one its manifest resolves to when it has none.
 
+The Python functions `quivers.dsl.load` and `quivers.dsl.load_deduction`
+use the same build for files in the package namespace, including
+`.qvr.md` examples in subdirectories. Explicit `roots` override package
+resolution. A file outside a package defaults to its own directory.
+
 A build enforces the package boundary at every import, naming the import:
 
 | Code | Refuses |
@@ -324,7 +369,10 @@ release records needed to replay `qvr.lock`. From a workspace root it
 fetches the members' locks. `qvr build --offline` uses those cached pins
 and checks the manifest, module hashes, and data as usual. If a commit
 or release record is missing, the diagnostic names it. Run `qvr fetch`
-again after changing the lockfile.
+again after changing the lockfile. Once the atproto records have been
+fetched, `qvr test .` and `qvr check` also read package modules against
+the cached records. This lets a reader run a literate example without
+contacting its dependencies’ publishers.
 
 ## Package indexes
 
@@ -363,6 +411,22 @@ modules do not hash to what its entry publishes, or whose data does not pin to w
 publishes (`package-data-mismatch`).
 
 ## Packages on atproto
+
+The [package index](../../packages/index.md) lists grants by `quivers.dev`
+alongside publications that have no such grant. For instance, two authors
+may both publish `worlds`. Search by the publisher's DID to distinguish them.
+The browser reads each release from its publisher and shows the source
+commit, the declared dependencies and the versions the publisher has yanked.
+Selecting a module opens its `.qvr.md` documentation or its `.qvr` source
+at that commit on GitHub or Tangled.
+
+New package records link to `https://quivers.dev/packages/` in the optional
+`registry` field. The browser queries Constellation for records that link
+there and queries the relay for repositories that contain the package
+collection. The latter query also finds packages published before the
+link was introduced. Neither query grants a name. The browser checks
+the official index independently, so reading the grants need not wait
+for either query.
 
 A package can also be published to atproto, where its identity is its publisher's DID and its
 name. The publisher's repository holds one `dev.quivers.package.package` record per package, keyed
@@ -478,6 +542,59 @@ Publication options include an explicit destination, `--git URL`,
 `QVR_ATPROTO_IDENTIFIER` and `QVR_ATPROTO_APP_PASSWORD` let CI sign in
 with a secret from its runner. The session from `lairs login` also works.
 
+### Request a short name
+
+After publishing, run `qvr request-grant worlds`. For a different index,
+add `--index at://index.example`. The command writes a public
+`dev.quivers.package.grantRequest` record to the signed-in publisher's
+repository. It names the index by DID and the package by AT-URI and CID.
+One request covers the package across releases. Repeating the command
+reuses the record. The index maintainer decides whether to grant the name.
+
+### Notify index maintainers
+
+Run `qvr notify-grants --dry-run` to list pending reviews. By default the
+command queries the relay at `https://bsky.network` for repositories that
+hold grant requests, then checks the records on each publisher's PDS.
+Use `--relay URL` for another relay, or repeat `--publisher DID` to scan
+specific repositories directly. An index sees requests addressed to its
+DID for packages owned by the requesting publisher with an available
+release and a current package CID. A name with any existing grant drops
+out of the queue.
+
+Schedule the command on a host with persistent storage, for instance
+every ten minutes with cron. Run the following as the notification bot.
+Replace `alerts.example` with the bot's account and configure its session
+with `qvr login` or the atproto environment variables above.
+
+```bash
+qvr notify-grants --email grants@quivers.dev --mention quivers.dev --bot at://alerts.example
+```
+
+- For email, set `QVR_SMTP_HOST` and `QVR_SMTP_FROM`. Delivery uses SMTP
+  over TLS on `QVR_SMTP_PORT` (465 by default). For authenticated SMTP,
+  provide `QVR_SMTP_USERNAME` and `QVR_SMTP_PASSWORD` through the host's
+  secret store. The email includes the publisher-qualified inspection
+  and grant commands.
+- For atproto, `--mention` sends a **public Bluesky post** with a mention
+  facet targeting the maintainer's DID. Use a dedicated bot account
+  distinct from the index and recipient. The recipient's notification
+  settings control whether Bluesky shows the alert.
+- Use either channel or both. Repeat each option for multiple maintainers.
+  Use the same `--index` as the publisher. The default is the Quivers index.
+
+Each run records receipts by index, publisher, package and recipient in
+`~/.local/state/quivers/grants.sqlite3`. Set `--state FILE` to choose a
+persistent location. A failed delivery returns a nonzero exit status.
+The next run retries failed recipients and skips successful ones. A retry
+uses the same post key or email Message-ID. A mail server that accepts
+a message and drops the connection before acknowledging it may deliver
+a duplicate. Dry runs leave the delivery history untouched.
+
+Inspect the package with `qvr info @<did>/<name>` and check the name
+before running `qvr grant` as the index account. A grant can replace an
+existing assignment.
+
 ### Version documentation and yanks
 
 Run `qvr info worlds` to see the publisher, grant status, available and
@@ -561,6 +678,10 @@ migrated experiments/tally.qvr
 migrated runs/fit.json
 run `qvr lock` to pin worlds 2.0.0
 ```
+
+In a literate module, the migration edits the resolved names in the module's
+code blocks. It preserves Markdown, including fence indentation and line endings.
+Review any mentions in prose or example fences and run `qvr test` again.
 
 Every name that resolves to a renamed symbol is respelled, in imports, selection lists, qualified
 references, and patterns; a run record's site table and site values are rewritten to the new

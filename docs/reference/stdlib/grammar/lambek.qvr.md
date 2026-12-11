@@ -12,7 +12,7 @@ in order. The chart over adjacent spans thus derives a sound fragment of
 L. A proof that requires hypothetical reasoning falls outside that
 fragment.
 
-Type raising, A |- B/(A\B), leaves B free in its conclusion, so it is
+Type raising, `A |- B/(B\A)`, leaves B free in its conclusion, so it is
 not a chart rule; a grammar states the instances it needs, such as
 `span(I, J, NP) |- span(I, J, Fwd(S, Bwd(S, NP)))`, in its own body.
 
@@ -53,7 +53,7 @@ product.
 
 The product of L: two adjacent spans form their product, and a functor
 over a product is curried into one over its components, `C/(A*B) |-
-(C/B)/A` and `(A*B)\C |- B\(A\C)`, written here result first.
+(C/B)/A` and `C\(A*B) |- (C\A)\B`, written here result first.
 
 ## `product_clause` (computation)
 

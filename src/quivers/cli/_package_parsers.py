@@ -25,6 +25,12 @@ def add_package_parsers(
     init = sub.add_parser("init", help="Initialize a package in an existing directory.")
     init.add_argument("directory", nargs="?", default=".", metavar="DIR")
     init.add_argument("--name", help="Package name (default: derived from DIR).")
+    for command in (new, init):
+        command.add_argument(
+            "--literate",
+            action="store_true",
+            help="Write a .qvr.md starter module with a checked example.",
+        )
     add = sub.add_parser("add", help="Add a dependency to qvr.toml.")
     add.add_argument("dependency", metavar="NAME[@VERSION]")
     _package_option(add)
@@ -190,6 +196,53 @@ def add_package_parsers(
         "--dry-run",
         action="store_true",
         help="Check the release and preview its destination.",
+    )
+    request = sub.add_parser(
+        "request-grant", help="Request a short name for a published package."
+    )
+    request.add_argument("name", metavar="NAME")
+    request.add_argument(
+        "--index", metavar="AT_URL", help="Index account (default: Quivers)."
+    )
+    notify = sub.add_parser(
+        "notify-grants",
+        help="Check pending grant requests and notify index maintainers.",
+    )
+    notify.add_argument(
+        "--index", metavar="AT_URL", help="Index account (default: Quivers)."
+    )
+    notify.add_argument(
+        "--publisher",
+        action="append",
+        help="Scan this publisher instead of discovering publishers via the relay. Repeatable.",
+    )
+    notify.add_argument(
+        "--relay",
+        default="https://bsky.network",
+        help="Collection directory for publisher discovery.",
+    )
+    notify.add_argument(
+        "--email",
+        action="append",
+        help="Send email to this maintainer via SMTP. Repeatable.",
+    )
+    notify.add_argument(
+        "--mention",
+        action="append",
+        help="Publicly mention this maintainer's Bluesky handle. Repeatable.",
+    )
+    notify.add_argument(
+        "--bot", metavar="AT_URL", help="Signed-in bot account for public mentions."
+    )
+    notify.add_argument(
+        "--state",
+        metavar="FILE",
+        help="SQLite delivery history (default: ~/.local/state/quivers/grants.sqlite3).",
+    )
+    notify.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="List pending reviews without sending notifications or storing receipts.",
     )
     granting = sub.add_parser(
         "grant",
