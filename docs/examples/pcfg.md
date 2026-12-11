@@ -159,7 +159,7 @@ def cky_log_inside(
 
 ### Maximum-likelihood fitting
 
-A corpus of 300 sentences is sampled from the generating grammar and the grammar is fitted by [`adam_fit_deduction`](../api/stochastic/deduction/fit.md#quivers.stochastic.deduction.fit.adam_fit_deduction) (300 steps, learning rate 0.1). Every sentence of this grammar has one derivation, so the maximum-likelihood estimate of each production probability is its relative frequency among the derivations' uses of its left-hand side, and the corpus negative log likelihood at those frequencies is a lower bound the loss can reach. The checks: the final loss is within 0.02 nats of that bound. Each left-hand side's probabilities sum to one within 1e-6. Each fitted probability is within 0.005 of its relative frequency and within four binomial standard errors of the generating probability. And the chart's goal weight at the fitted probabilities equals the CKY reference calculation within 1e-4 on ten sentences.
+A corpus of 300 sentences is sampled from the generating grammar and the grammar is fitted by [`adam_fit_deduction`](../api/stochastic/deduction/fit.md#quivers.stochastic.deduction.fit.adam_fit_deduction) (300 steps, learning rate 0.1). Every sentence of this grammar has one derivation, so the maximum-likelihood estimate of each production probability is its relative frequency among the derivations' uses of its left-hand side, and the corpus negative log likelihood at those frequencies is a lower bound the loss can reach. The checks: the final loss is within 0.02 nats of that bound. Each left-hand side's probabilities sum to one within 1e-6. Each fitted probability is within 0.005 of its relative frequency and within four binomial standard errors of the generating probability. And the chart agrees with the CKY calculation within 1e-4 on all eight possible sentences, whose probabilities sum to one.
 
 ```python
 from collections import Counter
@@ -196,9 +196,17 @@ for lhs, prods in TRUE_GRAMMAR.items():
         assert abs(fitted - relative[lhs][label]) < 5e-3
         assert abs(fitted - truth) <= tolerance
 
-for tokens in corpus[:10]:
+from itertools import product
+
+support = list(product(["the", "a"], ["cat", "dog"], ["sleeps", "runs"]))
+total = 0.0
+for sentence in support:
+    tokens = list(sentence)
     chart = float(grammar(tokens).goal_weight().detach())
     assert abs(chart - cky_log_inside(tokens, table)) < 1e-4, tokens
+    total += math.exp(chart)
+assert abs(total - 1.0) < 1e-6
+assert float(grammar(["dog", "the", "sleeps"]).goal_weight().detach()) == -math.inf
 ```
 
 ### A Bayesian PCFG

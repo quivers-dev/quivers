@@ -6,8 +6,9 @@ Two binary `schema` declarations implement forward and backward application
 for this learnable [CKY](https://en.wikipedia.org/wiki/CYK_algorithm) parser.
 These rules form the AB core of the
 [Lambek calculus](https://doi.org/10.2307/2310058) [@lambek1958mathematics].
-A unary schema adds the directional permutation of the commutative
-Lambek calculus LP. A `bundle` names the three rules, and
+The unary schema changes `X/Y` to `X\Y`. Exchange in the commutative
+Lambek calculus (LP) licenses this change and its converse. Only the
+first direction appears in this parser. A `bundle` names the three rules, and
 `parser(...)` expands it into a
 [`ChartParser`](../api/stochastic/parsers.md#quivers.stochastic.parsers.ChartParser).
 The lexical category assignments and per-rule weights are learnable log weights.
@@ -77,6 +78,9 @@ parser = prog.morphism
 print(parser.n_rules, "binary rules;", parser.n_unary_rules, "unary rules")
 assert parser.rule_system.n_categories == 21
 assert (parser.n_rules, parser.n_unary_rules) == (18, 9)
+unary = set(parser.rule_system.unary_rules)
+assert len(unary) == 9
+assert all((source, target) not in unary for target, source in unary)
 
 # token indices: the=0, dog=1, cat=2, sleeps=3
 corpus = torch.tensor([[0, 1, 3], [0, 2, 3]])  # the dog sleeps / the cat sleeps
@@ -117,9 +121,8 @@ weights before any fitting mutates the classic module.
 A second parser with randomly drawn lexical and application weights serves as
 the ground truth. Its length-conditional distribution over the 64 three-token
 strings generates a corpus, and a freshly initialized parser is fit by
-maximizing the corpus log-likelihood under the same normalization. LP's
-permutation is a structural postulate rather than a fitted preference, so
-both parsers keep the nine unary weights at zero and the fit adjusts only the
+maximizing the corpus log-likelihood under the same normalization. We fix the weights of the nine instances of the direction change at
+zero in both parsers. Thus the fit adjusts only the
 lexical table and the application rules. The fit is judged by the
 [Kullback-Leibler divergence](https://en.wikipedia.org/wiki/Kullback%E2%80%93Leibler_divergence)
 from the true distribution, against the same divergence for the initial

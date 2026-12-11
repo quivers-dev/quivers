@@ -4,9 +4,9 @@
 # rule schemas over a free residuated category universe, rather
 # than from a deduction block. Two binary schemas give forward
 # and backward application (the AB grammar core); one unary
-# schema adds the directional permutation of the commutative
-# Lambek calculus LP. A bundle names the rule set, and
-# parser(...) splices the bundle into a differentiable chart
+# schema changes X/Y to X\Y. Exchange in LP licenses both
+# directions, but we include only this one. A bundle names the rule set,
+# and parser(...) splices the bundle into a differentiable chart
 # parser whose lexical category assignments and per-rule weights
 # are learnable log-weights.
 #
