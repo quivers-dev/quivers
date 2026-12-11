@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field as dataclass_field
+from functools import cache
 from graphlib import CycleError, TopologicalSorter
+import re
 from typing import Literal, cast
 
 import didactic.api as dx
@@ -18,7 +22,15 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.ast_nodes.declarations import ObjectDecl, TypeEnumSet, TypeFromExpr
 from quivers.dsl.ast_nodes.objects import DiscreteConstructor, TypeName
+from quivers.dsl._relation_expansion import (
+    ExpandedRelation,
+    RelationExpansionError,
+    WeightField,
+    WeightSlot,
+    expand_relation,
+)
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec._relation_layout import relation_layout
 from quivers.qiec._relation_operations import _UnaryOperation
 from quivers.qiec.contracts import ParameterId
 from quivers.qiec.relation_cascades import RelationCascadeSpec, RelationCascadeStep
@@ -42,6 +54,44 @@ type _Declaration = (
 )
 
 
+def _with_lifted(statements: Iterable[object]) -> Iterator[object]:
+    # the recipes a declaration lifts from its operands come before it, so
+    # each name is declared before it is read
+    for statement in statements:
+        if isinstance(statement, QiecRelationComposeDecl | QiecRelationTransformDecl):
+            yield from statement.nested
+        yield statement
+
+
+def relation_declarations(
+    statements: Iterable[object], *, lifted: bool = True
+) -> dict[str, _Declaration]:
+    """The relation declarations of a module by name.
+
+    Parameters
+    ----------
+    statements : Iterable[object]
+        The module's statements.
+    lifted : bool
+        Whether to include the recipes lifted from nested operands
+        (``R/k``), which only their declaration reaches.
+
+    Returns
+    -------
+    dict[str, _Declaration]
+        Every primitive, composition, and transformation, in source order
+        with each declaration's lifted recipes before it.
+    """
+    return {
+        statement.name: statement
+        for statement in (_with_lifted(statements) if lifted else statements)
+        if isinstance(
+            statement,
+            QiecRelationDecl | QiecRelationComposeDecl | QiecRelationTransformDecl,
+        )
+    }
+
+
 def _alphabet(
     name: str, objects: dict[str, ObjectDecl]
 ) -> tuple[FinSet, tuple[str, ...] | None]:
@@ -51,9 +101,20 @@ def _alphabet(
         visited.add(name)
         init = objects[name].init
         if isinstance(init, TypeEnumSet):
-            if len(set(init.elements)) != len(init.elements):
-                raise ValueError(f"relation alphabet {name!r} repeats a symbol")
-            return FinSet(name=name, cardinality=len(init.elements)), init.elements
+            symbols = init.elements
+            if len(set(symbols)) != len(symbols):
+                repeated = next(item for item in symbols if symbols.count(item) > 1)
+                raise ValueError(
+                    f"relation alphabet {name!r} repeats a symbol: {repeated!r}"
+                )
+            for symbol in symbols:
+                if not symbol or any(character.isspace() for character in symbol):
+                    raise ValueError(
+                        f"relation alphabet {name!r} has the symbol {symbol!r}; a "
+                        "symbol is nonempty and has no whitespace, since words "
+                        "separate symbols by spaces"
+                    )
+            return FinSet(name=name, cardinality=len(symbols)), symbols
         if not isinstance(init, TypeFromExpr):
             break
         expr = init.expr
@@ -74,78 +135,108 @@ def _alphabet(
     raise ValueError(f"relation tape {original!r} requires a declared finite alphabet")
 
 
-def character_alphabets(
-    syntax: Module,
-) -> dict[str, tuple[QiecRelationDecl, tuple[str, ...]]]:
-    """Read source tape alphabets that encode text as individual characters."""
-    objects = {
-        name: statement
+def symbol_alphabets(syntax: Module) -> dict[str, tuple[str, ...]]:
+    """Read the symbol names of every enumerated object, by object name.
+
+    Parameters
+    ----------
+    syntax : Module
+        The parsed module.
+
+    Returns
+    -------
+    dict[str, tuple[str, ...]]
+        The symbols of each enumerated object, in declaration order, which
+        is the order of their arc labels.
+    """
+    return {
+        name: statement.init.elements
         for statement in syntax.statements
-        if isinstance(statement, ObjectDecl)
+        if isinstance(statement, ObjectDecl) and isinstance(statement.init, TypeEnumSet)
         for name in statement.names
     }
-    result = {}
-    for declaration in syntax.statements:
-        if not isinstance(declaration, QiecRelationDecl):
-            continue
-        alphabets: list[str] = []
-        for tape in declaration.tapes:
-            try:
-                _, elements = _alphabet(tape.alphabet, objects)
-            except ValueError:
-                break
-            if elements is None or any(len(element) != 1 for element in elements):
-                break
-            alphabets.append("".join(elements))
-        else:
-            result[declaration.name] = (declaration, tuple(alphabets))
-    return result
 
 
-def _specification(
+def _expansion(
     declaration: QiecRelationDecl,
     objects: dict[str, ObjectDecl],
-    module_name: str,
-) -> RationalRelationSpec:
+    symbols: dict[str, tuple[str, ...]],
+    file_path: str,
+    read_tables: bool,
+) -> ExpandedRelation:
     count = sum(tape.direction == "input" for tape in declaration.tapes)
     order = tuple(tape.direction for tape in declaration.tapes)
     if order != ("input",) * count + ("output",) * (len(order) - count):
         raise ValueError("input relation tapes must precede output tapes")
+    alphabets = tuple(
+        _alphabet(tape.alphabet, objects)[1] for tape in declaration.tapes
+    )
+    if declaration.source is not None:
+        from quivers.dsl._relation_tables import expand_table, table_layout
+
+        if not read_tables:
+            return table_layout(declaration)
+        return expand_table(declaration, alphabets, file_path)
+    return expand_relation(declaration, symbols, alphabets)
+
+
+def _specification(
+    declaration: QiecRelationDecl,
+    expanded: ExpandedRelation,
+    objects: dict[str, ObjectDecl],
+    module_name: str,
+) -> RationalRelationSpec:
     tapes = tuple(
         StringSet(alphabet=_alphabet(tape.alphabet, objects)[0])
         for tape in declaration.tapes
     )
-    slots = tuple(
-        dict.fromkeys(
-            (
-                *(mark.weight for mark in declaration.initial),
-                *(arc.weight for arc in declaration.arcs),
-                *(mark.weight for mark in declaration.final),
-            )
-        )
-    )
+    count = sum(tape.direction == "input" for tape in declaration.tapes)
+    slots = expanded.slot_order
     positions = {name: index for index, name in enumerate(slots)}
     topology = RelationTopology(
         tapes=tapes,
         input_tapes=count,
-        n_states=declaration.n_states,
+        n_states=expanded.n_states,
         arcs=tuple(
-            Arc(arc.source, arc.target, arc.labels, positions[arc.weight])
-            for arc in declaration.arcs
+            Arc(
+                source=arc.source,
+                target=arc.target,
+                labels=arc.labels,
+                weight=positions[arc.slot],
+            )
+            for arc in expanded.arcs
         ),
         initial=tuple(
-            Boundary(mark.state, positions[mark.weight]) for mark in declaration.initial
+            Boundary(state=mark.state, weight=positions[mark.slot])
+            for mark in expanded.initial
         ),
         final=tuple(
-            Boundary(mark.state, positions[mark.weight]) for mark in declaration.final
+            Boundary(state=mark.state, weight=positions[mark.slot])
+            for mark in expanded.final
         ),
         weight_names=slots,
     )
     algebra = MARKOV if declaration.algebra == "markov" else LOG_PROB
     identities = tuple(
-        ParameterId.derive(module_name, "relation_weights", name) for name in slots
+        _slot_identity(module_name, expanded.slots.get(name), name) for name in slots
     )
-    return RationalRelationSpec.of(topology, algebra, identities)
+    # a constant is held by the specification itself, so it is not a field
+    # of the weights record any query takes
+    constants = tuple(
+        float(slot.constant)
+        if (slot := expanded.slots.get(name)) is not None and slot.constant is not None
+        else None
+        for name in slots
+    )
+    return RationalRelationSpec.of(topology, algebra, identities, constants)
+
+
+def _slot_identity(module_name: str, slot: WeightSlot | None, name: str) -> ParameterId:
+    # a scalar weight keeps the identity it has always had; an entry of an
+    # indexed weight is named by its entry; a constant is shared by value
+    if slot is not None and slot.constant is not None:
+        return ParameterId.derive(module_name, "relation_constant", name)
+    return ParameterId.derive(module_name, "relation_weights", name)
 
 
 def _transform_spec(
@@ -185,51 +276,158 @@ def _operands(declaration: _Declaration) -> tuple[str, ...]:
     return declaration.source, declaration.other
 
 
+type _ScopedRelation = tuple[str, tuple[str, ...]]
+
+
+def _scoped_relation(
+    name: str, scope: tuple[str, ...], declarations: Mapping[str, _Declaration]
+) -> _ScopedRelation:
+    """Read an instance as its source under an extended weight scope."""
+    while isinstance(declaration := declarations[name], QiecRelationTransformDecl):
+        if declaration.operation != "instantiate":
+            break
+
+        assert declaration.namespace is not None
+        scope = (*scope, declaration.namespace)
+        name = declaration.source
+
+    return name, scope
+
+
+def _scoped_operands(
+    declaration: _Declaration,
+    scope: tuple[str, ...],
+    declarations: Mapping[str, _Declaration],
+) -> tuple[_ScopedRelation, ...]:
+    """Resolve each operand in the same weight scope as the operation."""
+    return tuple(
+        _scoped_relation(operand, scope, declarations)
+        for operand in _operands(declaration)
+    )
+
+
+def _weight_namespace(declaration: QiecRelationTransformDecl) -> str:
+    """Read the single-identifier scope an instantiation declares."""
+    namespace = declaration.namespace
+    if namespace is None or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", namespace):
+        raise ValueError(f"weight namespace {namespace!r} requires a single identifier")
+    return namespace
+
+
+def _scoped_field(name: str, scope: tuple[str, ...]) -> str:
+    """The name of a live weight field and its entries under a scope."""
+    return "_".join((*scope, name))
+
+
+def _register_weight_origin(
+    origins: dict[str, tuple[str, ...]], label: str, origin: tuple[str, ...]
+) -> None:
+    """Require every flattened field label to denote one original weight."""
+    previous = origins.setdefault(label, origin)
+    if previous != origin:
+        raise ValueError(
+            f"weight namespace collision for {label!r}: "
+            f"{'.'.join(origin)!r} and {'.'.join(previous)!r}"
+        )
+
+
+def _scoped_slot(slot: WeightSlot, scope: tuple[str, ...]) -> WeightSlot:
+    """Rename a live slot's name and field, keeping its entry and axis order."""
+    if slot.field is None or not scope:
+        return slot
+
+    return slot.with_(
+        name=_scoped_field(slot.name, scope),
+        field=_scoped_field(slot.field, scope),
+    )
+
+
 def _cascade(
     root: str,
-    declarations: dict[str, _Declaration],
-    primitive: dict[str, RationalRelationSpec],
-    dependencies: dict[str, tuple[str, ...]],
+    declarations: Mapping[str, _Declaration],
+    primitive: Callable[[str, tuple[str, ...]], RationalRelationSpec],
 ) -> RelationCascadeSpec:
-    # Postorder following ordered operands makes the reachable wire independent
-    # of unrelated declarations and of source order for forward references.
-    pending = [(root, False)]
-    indices: dict[str, int] = {}
+    # postorder following ordered operands makes the reachable wire independent
+    # of unrelated declarations and of source order for forward references
+    pending = [(_scoped_relation(root, (), declarations), False)]
+    indices: dict[_ScopedRelation, int] = {}
     steps = []
     while pending:
-        name, expanded = pending.pop()
-        if name in indices:
+        key, expanded = pending.pop()
+        if key in indices:
             continue
+
+        name, scope = key
         declaration = declarations[name]
+        inputs = _scoped_operands(declaration, scope, declarations)
         if not expanded:
-            pending.append((name, True))
-            pending.extend((item, False) for item in reversed(dependencies[name]))
+            pending.append((key, True))
+            pending.extend((item, False) for item in reversed(inputs))
             continue
-        indices[name] = len(steps)
-        operands = tuple(indices[item] for item in dependencies[name])
+
+        indices[key] = len(steps)
+        operands = tuple(indices[item] for item in inputs)
+        step_name = "/".join((name, "weights", *scope)) if scope else name
         if isinstance(declaration, QiecRelationDecl):
-            step = RelationCascadeStep(name=name, primitive=primitive[name])
+            step = RelationCascadeStep(name=step_name, primitive=primitive(name, scope))
         elif isinstance(declaration, QiecRelationComposeDecl):
             step = RelationCascadeStep(
-                name=name, operation="compose", operands=operands
+                name=step_name, operation="compose", operands=operands
             )
         else:
+            assert declaration.operation != "instantiate"
             step = RelationCascadeStep(
-                name=name,
+                name=step_name,
                 operation=declaration.operation,
                 operands=operands,
                 positions=declaration.positions,
                 word=declaration.word,
                 keep_shared=declaration.keep_shared,
             )
+
         steps.append(step)
+
     return RelationCascadeSpec(steps=tuple(steps))
 
 
+def _layout_text(field: WeightField) -> str:
+    if not field.axes:
+        return "a scalar"
+    return "indexed by " + ", ".join(axis.label for axis in field.axes)
+
+
 def authored_relation_specs(
-    syntax: Module, module_name: str, file_path: str
+    syntax: Module,
+    module_name: str,
+    file_path: str,
+    expansions: dict[str, ExpandedRelation] | None = None,
+    read_tables: bool = True,
 ) -> dict[str, AuthoredRelationSpec]:
-    """Build checked primitive and derived relation specifications from source."""
+    """Build checked primitive and derived relation specifications from source.
+
+    Parameters
+    ----------
+    syntax : Module
+        The parsed module.
+    module_name : str
+        The module's name, which weight identities derive from.
+    file_path : str
+        The module's file, for diagnostics and for the tables of
+        table-backed relations, which are read relative to it.
+    expansions : dict or None
+        When given, receives each primitive relation's expansion by name.
+    read_tables : bool
+        Whether to read the files of table-backed relations. Tooling that
+        needs only each relation's tapes passes False, which gives a
+        table-backed relation its declared tapes and no arcs.
+
+    Returns
+    -------
+    dict
+        Each relation's specification, in declaration order.
+    """
+    if expansions is None:
+        expansions = {}
     objects = {
         name: statement
         for statement in syntax.statements
@@ -247,8 +445,13 @@ def authored_relation_specs(
         )
 
     declarations: dict[str, _Declaration] = {}
+    lifted = set(relation_declarations(syntax.statements)) - set(
+        relation_declarations(syntax.statements, lifted=False)
+    )
     primitive: dict[str, RationalRelationSpec] = {}
-    for declaration in syntax.statements:
+    symbols = symbol_alphabets(syntax)
+    layouts: dict[str, tuple[str, WeightField]] = {}
+    for declaration in _with_lifted(syntax.statements):
         if isinstance(
             declaration,
             QiecRelationDecl | QiecRelationComposeDecl | QiecRelationTransformDecl,
@@ -258,13 +461,47 @@ def authored_relation_specs(
                     declaration, f"duplicate authored relation {declaration.name!r}"
                 )
             declarations[declaration.name] = declaration
+
+        if (
+            isinstance(declaration, QiecRelationTransformDecl)
+            and declaration.operation == "instantiate"
+        ):
+            try:
+                _weight_namespace(declaration)
+            except ValueError as error:
+                raise diagnostic(declaration, str(error)) from error
+
         if isinstance(declaration, QiecRelationDecl):
             try:
-                primitive[declaration.name] = _specification(
-                    declaration, objects, module_name
+                expanded = _expansion(
+                    declaration, objects, symbols, file_path, read_tables
                 )
+                primitive[declaration.name] = _specification(
+                    declaration, expanded, objects, module_name
+                )
+            except RelationExpansionError as error:
+                raise QiecDiagnosticError(
+                    str(error),
+                    code="qiec-relation-declaration",
+                    file=file_path,
+                    line=error.line or declaration.line,
+                    column=error.col if error.line else declaration.col,
+                ) from error
             except (TypeError, ValueError, dx.ValidationError) as error:
                 raise diagnostic(declaration, str(error)) from error
+            expansions[declaration.name] = expanded
+            for name, used in expanded.fields.items():
+                owner, known = layouts.setdefault(name, (declaration.name, used))
+                if not known.same_layout(used):
+                    raise QiecDiagnosticError(
+                        f"weight {name!r} has one layout per module; it is "
+                        f"{_layout_text(used)} in relation {declaration.name!r} and "
+                        f"{_layout_text(known)} in relation {owner!r}",
+                        code="qiec-relation-declaration",
+                        file=file_path,
+                        line=used.line or declaration.line,
+                        column=used.col if used.line else declaration.col,
+                    )
 
     dependencies = {
         name: _operands(declaration) for name, declaration in declarations.items()
@@ -283,6 +520,29 @@ def authored_relation_specs(
             declarations[names[0]], f"cyclic authored relation: {' -> '.join(names)}"
         ) from error
 
+    origins = dict[str, tuple[str, ...]]((name, (name,)) for name in layouts)
+
+    @cache
+    def scoped_primitive(name: str, scope: tuple[str, ...]) -> RationalRelationSpec:
+        leaf = primitive[name]
+        if not scope:
+            return leaf
+
+        expanded = expansions[name]
+        for field in expanded.fields:
+            label = _scoped_field(field, scope)
+            _register_weight_origin(origins, label, (*scope, field))
+
+        slots = tuple(
+            _scoped_slot(expanded.slots[name], scope) for name in leaf.weight_names
+        )
+        return leaf.with_(
+            weight_names=tuple(slot.name for slot in slots),
+            weight_parameters=tuple(
+                _slot_identity(module_name, slot, slot.name) for slot in slots
+            ),
+        )
+
     result: dict[str, AuthoredRelationSpec] = {}
     for name in order:
         declaration = declarations[name]
@@ -291,8 +551,11 @@ def authored_relation_specs(
             continue
         operands = dependencies[name]
         try:
-            if any(operand not in primitive for operand in operands):
-                result[name] = _cascade(name, declarations, primitive, dependencies)
+            if (
+                isinstance(declaration, QiecRelationTransformDecl)
+                and declaration.operation == "instantiate"
+            ) or any(operand not in primitive for operand in operands):
+                result[name] = _cascade(name, declarations, scoped_primitive)
                 continue
             source = primitive[operands[0]]
             if isinstance(declaration, QiecRelationComposeDecl):
@@ -304,4 +567,201 @@ def authored_relation_specs(
                 result[name] = _transform_spec(declaration, source, other)
         except (TypeError, ValueError, dx.ValidationError) as error:
             raise diagnostic(declaration, str(error)) from error
-    return {name: result[name] for name in declarations}
+    # a recipe lifted from an operand is reached only through its owner
+    return {
+        name: result[name]
+        for name, declaration in declarations.items()
+        if declaration.name not in lifted
+    }
+
+
+@dataclass(frozen=True)
+class TextRelation:
+    """A relation whose tapes read and render text, with its weights layout.
+
+    Parameters
+    ----------
+    declaration : object
+        The relation's declaration.
+    spec : AuthoredRelationSpec
+        Its specification.
+    alphabets : tuple of tuple of str
+        The symbol names of each tape, in order.
+    fields : dict
+        Each weights-record field by name, over every primitive relation
+        the relation reaches.
+    slots : dict
+        Each weight slot by name, over the same primitives.
+    weight_origins : dict
+        The original namespace path and field name for each live field.
+    """
+
+    declaration: _Declaration
+    spec: AuthoredRelationSpec
+    alphabets: tuple[tuple[str, ...], ...]
+    fields: Mapping[str, WeightField]
+    slots: Mapping[str, WeightSlot]
+    weight_origins: Mapping[str, tuple[str, ...]] = dataclass_field(
+        default_factory=dict
+    )
+
+    @property
+    def flat(self) -> bool:
+        """Whether every slot is a scalar field of its own name."""
+        return set(self.fields) == set(self.slots) and all(
+            slot.field == name and not slot.position
+            for name, slot in self.slots.items()
+        )
+
+
+def _reached(
+    name: str, declarations: Mapping[str, _Declaration]
+) -> list[_ScopedRelation]:
+    """Read the primitive leaves and their weight scopes in lookup order."""
+    pending = [_scoped_relation(name, (), declarations)]
+    seen: dict[_ScopedRelation, None] = {}
+    leaves = []
+    while pending:
+        key = pending.pop()
+        if key in seen:
+            continue
+
+        seen[key] = None
+        item, scope = key
+        declaration = declarations[item]
+        if isinstance(declaration, QiecRelationDecl):
+            leaves.append(key)
+
+        pending.extend(_scoped_operands(declaration, scope, declarations))
+
+    return leaves
+
+
+def text_relations(
+    syntax: Module, module_name: str, file_path: str, read_tables: bool = True
+) -> dict[str, TextRelation]:
+    """Select the relations whose result tapes read and render text.
+
+    A relation qualifies, whether primitive or derived, when every tape
+    of its result has an enumerated alphabet.
+
+    Parameters
+    ----------
+    syntax : Module
+        The parsed module.
+    module_name : str
+        The module's name, which the weight identities derive from.
+    file_path : str
+        The file diagnostics name, which table-backed relations are read
+        relative to.
+    read_tables : bool
+        Whether to read the files of table-backed relations; see
+        `authored_relation_specs`.
+
+    Returns
+    -------
+    dict
+        Each qualifying relation with its specification, the symbol names
+        of each tape, and its weights layout, in source order.
+    """
+    declarations = relation_declarations(syntax.statements, lifted=False)
+    if not declarations:
+        return {}
+    reachable = relation_declarations(syntax.statements)
+    symbols = symbol_alphabets(syntax)
+    expansions: dict[str, ExpandedRelation] = {}
+    specs = authored_relation_specs(
+        syntax, module_name, file_path, expansions, read_tables
+    )
+    result = {}
+    for name, declaration in declarations.items():
+        tapes = relation_layout(specs[name]).tapes
+        alphabets = tuple(symbols.get(tape.alphabet.name) for tape in tapes)
+        if all(alphabet is not None for alphabet in alphabets):
+            fields: dict[str, WeightField] = {}
+            slots: dict[str, WeightSlot] = {}
+            origins: dict[str, tuple[str, ...]] = {}
+            for primitive, scope in _reached(name, reachable):
+                expanded = expansions[primitive]
+                if not scope:
+                    fields.update(expanded.fields)
+                    origins.update((field, (field,)) for field in expanded.fields)
+                    slots.update(expanded.slots)
+                    continue
+
+                for field in expanded.fields.values():
+                    label = _scoped_field(field.name, scope)
+                    fields[label] = field.with_(name=label)
+                    origins[label] = (*scope, field.name)
+
+                for slot in expanded.slots.values():
+                    scoped = _scoped_slot(slot, scope)
+                    slots[scoped.name] = scoped
+
+            result[name] = TextRelation(
+                declaration=declaration,
+                spec=specs[name],
+                alphabets=cast(tuple[tuple[str, ...], ...], alphabets),
+                fields=fields,
+                slots=slots,
+                weight_origins=origins,
+            )
+    return result
+
+
+def text_relation_members(
+    tapes: int, outputs: bool, primitive: bool = False
+) -> tuple[tuple[str, Literal["family", "constructor", "computation"]], ...]:
+    """Name the members a text relation generates.
+
+    Parameters
+    ----------
+    tapes : int
+        The number of tapes.
+    outputs : bool
+        Whether the relation has an output tape.
+    primitive : bool
+        Whether the relation is declared by its arcs, which gives it
+        expected traversals by arc.
+
+    Returns
+    -------
+    tuple of pairs
+        Each member's name below the relation and its kind.
+    """
+    members: list[tuple[str, Literal["family", "constructor", "computation"]]] = []
+    for index in range(tapes):
+        members.extend(
+            (
+                (f"Tape{index}", "family"),
+                (f"tape{index}", "constructor"),
+                (f"tape{index}_split", "constructor"),
+                (f"any{index}", "constructor"),
+                (f"text{index}", "computation"),
+                (f"tape{index}_symbols", "computation"),
+                (f"symbols{index}", "computation"),
+            )
+        )
+    members.extend(
+        (name, "computation")
+        for name in TEXT_RELATION_QUERIES
+        if (outputs or name != "log_prob")
+        and (primitive or name != "expected_arc_counts")
+    )
+    return tuple(members)
+
+
+TEXT_RELATION_QUERIES = (
+    "weight",
+    "log_prob",
+    "expected_counts",
+    "expected_arc_counts",
+    "best",
+    "sample",
+    "entropy",
+)
+"""The queries of text relations, in declaration order.
+
+`log_prob` needs an output tape, and `expected_arc_counts` a relation
+declared by its arcs.
+"""

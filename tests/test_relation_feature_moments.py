@@ -34,21 +34,21 @@ _STOP_FEATURES = ((6, 1, 0), (0, 5, 0))
 
 def _fixture():
     return RelationTopology(
-        (_TAPE,),
-        1,
-        5,
-        (
-            Arc(0, 1, (None,), 1),
-            Arc(0, 1, (None,), 1),
-            Arc(1, 1, (0,), 1),
-            Arc(0, 2, (0,), 2),
-            Arc(2, 3, (0,), 3),
-            Arc(0, 2, (0,), 4),
-            Arc(4, 0, (None,), 0),
+        tapes=(_TAPE,),
+        input_tapes=1,
+        n_states=5,
+        arcs=(
+            Arc(source=0, target=1, labels=(None,), weight=1),
+            Arc(source=0, target=1, labels=(None,), weight=1),
+            Arc(source=1, target=1, labels=(0,), weight=1),
+            Arc(source=0, target=2, labels=(0,), weight=2),
+            Arc(source=2, target=3, labels=(0,), weight=3),
+            Arc(source=0, target=2, labels=(0,), weight=4),
+            Arc(source=4, target=0, labels=(None,), weight=0),
         ),
-        (Boundary(4, 3),),
-        (Boundary(1, 3), Boundary(3, 3)),
-        ("entrance", "same", "alternate", "one", "zero"),
+        initial=(Boundary(state=4, weight=3),),
+        final=(Boundary(state=1, weight=3), Boundary(state=3, weight=3)),
+        weight_names=("entrance", "same", "alternate", "one", "zero"),
     )
 
 
@@ -195,13 +195,13 @@ def test_feature_moments_zero_empty_and_cyclic_support():
     # an edge consumes a symbol. A productive epsilon cycle still needs
     # a separate carrier closure, even when the scalar star is permitted.
     loop = RelationTopology(
-        (_TAPE,),
-        1,
-        1,
-        (Arc(0, 0, (None,), 1),),
-        (Boundary(0, 0),),
-        (Boundary(0, 0),),
-        ("unit", "loop"),
+        tapes=(_TAPE,),
+        input_tapes=1,
+        n_states=1,
+        arcs=(Arc(source=0, target=0, labels=(None,), weight=1),),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=0, weight=0),),
+        weight_names=("unit", "loop"),
     )
     cyclic = RationalRelation(
         loop, torch.tensor([1.0, 0.25], dtype=torch.float64), algebra=MARKOV

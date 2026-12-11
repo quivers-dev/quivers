@@ -22,6 +22,7 @@ from quivers.qiec.substitution import (
     substitute_static,
 )
 from quivers.qiec.types import (
+    AbstractAxisExtent,
     EffectRef,
     EffectVariable,
     FunctionType,
@@ -145,7 +146,12 @@ def apply(
     for name, value in solution.items():
         if isinstance(
             value,
-            IndexVariable | IndexLiteral | IndexConstructor | IndexSum | ShapeIndex,
+            IndexVariable
+            | IndexLiteral
+            | AbstractAxisExtent
+            | IndexConstructor
+            | IndexSum
+            | ShapeIndex,
         ):
             indices.append((name, value))
         elif isinstance(value, EffectRef | EffectVariable):

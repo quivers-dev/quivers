@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import pytest
 
-from quivers.dsl import check_signature_laws, interpret_source, loads
+from quivers.dsl import check_signature_laws, loads
+from quivers.dsl.modules import interpret_source
 from quivers.dsl.modules import ModuleError
 
 MONOID = """\

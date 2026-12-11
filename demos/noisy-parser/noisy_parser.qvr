@@ -78,9 +78,10 @@ export program meaning_probability : Token -> Result
     return mass
 
 export define channel_a() : Real * Real !{} =
-    let weights = [1.0, 0.5, 0.25, 0.25]
-    let log_a <- channel.conditional_log_prob(channel.tape0("a"), channel.tape1("a"), weights, 32, 64)
-    let log_b <- channel.conditional_log_prob(channel.tape0("a"), channel.tape1("b"), weights, 32, 64)
+    let weights = {one = 1.0, keep = 0.5, rewrite = 0.25, substitute = 0.25}
+    let limits = {states = 32, work = 64, closure = 0}
+    let log_a <- channel.log_prob(channel.tape0("a"), channel.tape1("a"), weights, limits)
+    let log_b <- channel.log_prob(channel.tape0("a"), channel.tape1("b"), weights, limits)
     return (exp(weight_value(log_a)), exp(weight_value(log_b)))
 
 experiment channel_baseline

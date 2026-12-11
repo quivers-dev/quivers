@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from functools import partial
-from hashlib import sha256
 from typing import Literal
 
 import torch
@@ -90,9 +89,9 @@ def _relation_score_handler_id(
     """
     path = ("relation_scores", name, operation)
     if relation is not None:
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
-        fingerprint = sha256(dumps(relation).encode("utf-8")).hexdigest()
+        fingerprint = fingerprint(relation)
         path += ("authored_topology", fingerprint)
     return HandlerId.derive(module, *path, "handler")
 
@@ -326,6 +325,9 @@ class FixedRelationRuntimeProvider:
             return
         self._operation = request.operation
         self._relation_spec = request.relation
+        if isinstance(request, FixedTransformedRelationRequest) and request.has_support:
+            self._score = lambda: request.plan(parameters).weight()
+            return
         if isinstance(
             request, FixedComposedRelationRequest | FixedTransformedRelationRequest
         ):

@@ -94,9 +94,8 @@ def _package_module(
 ) -> tuple[Workspace, str] | None:
     """The package build and module path a program argument names, if any.
 
-    Without ``--root``, a file that is a module of a package (a ``.qvr`` file
-    in the package's namespace below its module root) and a module path
-    given inside a package are read in the package's build.
+    Without ``--root``, a module file in a package's namespace or a module
+    path given inside a package is read in the package's build.
     """
     if roots is not None:
         return None

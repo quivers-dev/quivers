@@ -44,28 +44,28 @@ def _operands(
     algebra: Semiring, *, cycle: bool = False
 ) -> tuple[RationalRelationSpec, RationalRelationSpec]:
     left_arcs = (
-        Arc(0, 1, (0, None), 0),
-        Arc(0, 1, (0, None), 0),
-        Arc(1, 2, (None, 0), 1),
+        Arc(source=0, target=1, labels=(0, None), weight=0),
+        Arc(source=0, target=1, labels=(0, None), weight=0),
+        Arc(source=1, target=2, labels=(None, 0), weight=1),
     )
     if cycle:
-        left_arcs = (*left_arcs, Arc(0, 0, (None, None), 0))
+        left_arcs = (*left_arcs, Arc(source=0, target=0, labels=(None, None), weight=0))
     right_arcs = (
-        Arc(0, 1, (None, 0), 0),
-        Arc(0, 1, (None, 0), 0),
-        Arc(1, 2, (0, None), 1),
+        Arc(source=0, target=1, labels=(None, 0), weight=0),
+        Arc(source=0, target=1, labels=(None, 0), weight=0),
+        Arc(source=1, target=2, labels=(0, None), weight=1),
     )
 
     def spec(tapes, arcs):
         return RationalRelationSpec.of(
             RelationTopology(
-                tapes,
-                1,
-                3,
-                arcs,
-                (Boundary(0, 1),),
-                (Boundary(2, 1),),
-                ("shared", "one"),
+                tapes=tapes,
+                input_tapes=1,
+                n_states=3,
+                arcs=arcs,
+                initial=(Boundary(state=0, weight=1),),
+                final=(Boundary(state=2, weight=1),),
+                weight_names=("shared", "one"),
             ),
             algebra,
             (_WEIGHT, _ONE),

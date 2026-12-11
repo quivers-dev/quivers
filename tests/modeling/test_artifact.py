@@ -2,11 +2,13 @@
 
 import hashlib
 import json
+from fractions import Fraction
 
 import numpy as np
 import pytest
 import torch
 
+from quivers.effects.checked_program import CheckedProgram
 from quivers.inference import (
     AutoNormalGuide,
     MCMC,
@@ -14,6 +16,7 @@ from quivers.inference import (
     NUTSKernel,
     PriorDraws,
     SVI,
+    trace,
 )
 from quivers.modeling import (
     ProgramSource,
@@ -25,6 +28,7 @@ from quivers.modeling import (
     load_fit,
     save_fit,
 )
+from quivers.incremental.fits import value_digest
 from quivers.modeling._artifact_codec import _Codec, _module_state, _restore_module
 
 SOURCE = """object Row : FinSet _
@@ -101,6 +105,57 @@ def test_normal_guide_restores_exact_state_joint_and_fresh_scores_without_draws(
     )
     assert restored.refit_recipe.method.num_steps == 0
     assert restored.refit_recipe.method.seed == 11
+
+
+CHECKED = """object One : FinSet 1
+object Out : Real 1
+define shift(x : Real) : Real !{} =
+    if x <= 0.0 then
+        return 0.0
+    else
+        let rest <- shift(x - 1.0)
+        return x + rest
+program checked(x : Real, y : Real) : One -> Out
+    let s <- shift(x)
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    let mu = b * s
+    observe y <- Normal(loc=mu, scale=1.0)
+    return b
+export checked
+"""
+
+
+def test_a_checked_program_fit_with_an_observed_datum_reloads_its_guide(
+    tmp_path, monkeypatch
+):
+    # the recursive call makes the program run on the reference machine, whose
+    # run answers its own observations; the strict replay of a reload must
+    # leave the observed datum to the run, which scores it once
+    data = {"x": torch.tensor(2.0), "y": torch.tensor(0.5)}
+    fitted = Model(CHECKED).fit(data, method=VariationalMethod(num_steps=0, seed=11))
+    assert isinstance(fitted.model.require_tensor_program(), CheckedProgram)
+    with torch.no_grad():
+        fitted.posterior.loc_b.fill_(0.375)
+        fitted.posterior.log_scale_b.fill_(-0.8)
+    path = tmp_path / "checked.pt"
+    save_fit(fitted, path)
+    _no_inference(monkeypatch)
+    restored = load_fit(path)
+    assert type(restored.posterior) is AutoNormalGuide
+    assert restored.posterior.registry.names == ("b",)
+    for name, value in fitted.posterior.state_dict().items():
+        assert torch.equal(value, restored.posterior.state_dict()[name])
+    b = torch.tensor([0.4], requires_grad=True)
+    bound = restored.model
+    score = trace(
+        bound.require_tensor_program(), bound.input, {**bound.tensor_data(), "b": b}
+    ).log_joint
+    # shift(2.0) = 2.0 + 1.0 + 0.0, so the observation's location is 3 b, and
+    # the observation is scored once
+    expected = torch.distributions.Normal(0.0, 1.0).log_prob(
+        b
+    ) + torch.distributions.Normal(3.0 * b, 1.0).log_prob(torch.tensor(0.5))
+    torch.testing.assert_close(score, expected)
 
 
 def test_mcmc_preserves_all_retained_tensors_counts_and_raw_likelihood(
@@ -339,6 +394,16 @@ def test_safe_codec_preserves_numpy_dtype_and_exact_values(values):
     restored = codec.decode(codec.encode(values))
     assert values.dtype == restored.dtype
     np.testing.assert_array_equal(values, restored)
+
+
+def test_safe_codec_keeps_an_exact_number_exact():
+    codec = _Codec()
+    value = Fraction(2**70 + 1, 3)
+    restored = codec.decode(codec.encode((value, 0.5)))
+    assert restored == (value, 0.5) and type(restored[0]) is Fraction
+    # the digest tells the exact number from the nearest float
+    assert value_digest(Fraction(1, 3)) != value_digest(1 / 3)
+    assert value_digest(Fraction(1, 3)) == value_digest(Fraction(2, 6))
 
 
 class _CustomGuide(AutoNormalGuide):

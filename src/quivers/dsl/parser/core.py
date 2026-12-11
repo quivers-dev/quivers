@@ -10,17 +10,25 @@ import panproto
 from quivers.dsl.ast_nodes import (
     ExportDecl,
     ExprIdent,
-    ImportDecl,
     Module,
-    OpenDecl,
     Statement,
 )
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.parser._registry import ParseError, _Tree, _registry
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
+from quivers.dsl.parser.axes import (
+    walk_fin_type,
+    walk_reduction,
+    walk_tabulation,
+    walk_tensor_type,
+)
 from quivers.dsl.parser.experiments import EXPERIMENT_KIND, walk_experiment_decl
+from quivers.dsl.parser.expressions import _QIEC_VALUE_WALKERS
+from quivers.dsl.parser.imports import walk_import, walk_open
 from quivers.dsl.parser.linking import LINKING_WALKERS
 from quivers.dsl.parser.names import local_name_view
+from quivers.dsl.parser.notation import walk_quotation
+from quivers.dsl.parser.qiec import _QIEC_TYPE_WALKERS
 from quivers.dsl.parser.scopes import (
     FileNames,
     ImportedName,
@@ -29,6 +37,16 @@ from quivers.dsl.parser.scopes import (
 )
 from quivers.dsl.parser.statements import _walk_statement
 from quivers.dsl.parser.testing import TEST_KINDS, doc_examples, walk_test_decl
+
+# The walkers of finite axes and quotations are defined in modules that
+# import the type and expression walkers, so the tables those walkers
+# dispatch through are completed here, by the module every parse enters.
+_QIEC_TYPE_WALKERS["qiec_fin_type"] = walk_fin_type
+_QIEC_TYPE_WALKERS["qiec_tensor_type"] = walk_tensor_type
+_QIEC_VALUE_WALKERS["let_tabulation"] = walk_tabulation
+_QIEC_VALUE_WALKERS["let_reduction"] = walk_reduction
+_QIEC_VALUE_WALKERS["quotation"] = walk_quotation
+
 
 _SNIPPET_MAX = 60
 
@@ -70,6 +88,7 @@ _BINDER_FIELDS: dict[str, tuple[str, str]] = {
     "let_step": ("name", "let binding"),
     "call_step": ("vars", "call binding"),
     "score_step": ("name", "score"),
+    "report_step": ("name", "report"),
     "let_factor_binder": ("var", "factor binder"),
     "let_lambda": ("param", "lambda parameter"),
     "program_decl": ("params", "program parameter"),
@@ -303,9 +322,9 @@ def _walk_top_level(
     """Walk one top-level statement, module statements included."""
     kind = tree.kind(vid)
     if kind == "import_decl":
-        return [_walk_import(tree, vid, reexport=False)]
+        return [walk_import(tree, vid, reexport=False)]
     if kind == "open_decl":
-        return [_walk_open(tree, vid)]
+        return [walk_open(tree, vid)]
     if kind in LINKING_WALKERS:
         return [LINKING_WALKERS[kind](tree, vid)]
     if kind == "exported_decl":
@@ -313,7 +332,7 @@ def _walk_top_level(
         if inner is None:
             raise ParseError(f"{file_path}: exported_decl without a declaration")
         if tree.kind(inner) == "import_decl":
-            return [_walk_import(tree, inner, reexport=True)]
+            return [walk_import(tree, inner, reexport=True)]
         declared = [item for item in names.declarations if item.statement == index]
         line, col = tree.line_col(vid)
         if not declared:
@@ -338,70 +357,6 @@ def _walk_top_level(
 
 def _imported_names(items: tuple[ImportedName, ...]) -> tuple[str, ...]:
     return tuple(item.name for item in items)
-
-
-def _walk_import(tree: _Tree, vid: str, *, reexport: bool) -> ImportDecl:
-    """Walk an ``import`` statement."""
-    path_vid = tree.field(vid, "path")
-    if path_vid is None:
-        raise ParseError(f"import without a module path at {vid}")
-    alias_vid = tree.field(vid, "alias")
-    items_vid = tree.field(vid, "items")
-    hidden_vid = tree.field(vid, "hidden")
-    line, col = tree.line_col(vid)
-    return ImportDecl(
-        path=_raw_text(tree, path_vid),
-        alias=_raw_text(tree, alias_vid) if alias_vid is not None else None,
-        items=_list_names(tree, items_vid) if items_vid is not None else None,
-        hidden=_list_names(tree, hidden_vid) if hidden_vid is not None else (),
-        reexport=reexport,
-        docs=_docs(tree, vid),
-        line=line,
-        col=col,
-    )
-
-
-def _walk_open(tree: _Tree, vid: str) -> OpenDecl:
-    """Walk an ``open`` statement."""
-    module_vid = tree.field(vid, "module")
-    if module_vid is None:
-        raise ParseError(f"open without a module at {vid}")
-    items_vid = tree.field(vid, "items")
-    hidden_vid = tree.field(vid, "hidden")
-    line, col = tree.line_col(vid)
-    return OpenDecl(
-        module=_raw_text(tree, module_vid),
-        items=_list_names(tree, items_vid) if items_vid is not None else None,
-        hidden=_list_names(tree, hidden_vid) if hidden_vid is not None else (),
-        line=line,
-        col=col,
-    )
-
-
-def _raw_text(tree: _Tree, vid: str) -> str:
-    """A module-statement token as written; resolution never renames it."""
-    consts = tree.consts(vid)
-    return tree.source[int(consts["start-byte"]) : int(consts["end-byte"])].decode(
-        "utf-8"
-    )
-
-
-def _list_names(tree: _Tree, vid: str) -> tuple[str, ...]:
-    return tuple(_raw_text(tree, name) for name in tree.fields(vid, "names"))
-
-
-def _docs(tree: _Tree, vid: str) -> tuple[str, ...]:
-    group = tree.field(vid, "docs")
-    if group is None:
-        return ()
-    lines: list[str] = []
-    for line_vid in tree.positional(group):
-        if tree.kind(line_vid) != "doc_comment":
-            continue
-        text = tree.text(line_vid)
-        body = text[2:] if text.startswith("#!") else text
-        lines.append((body[1:] if body.startswith(" ") else body).rstrip())
-    return tuple(lines)
 
 
 def _parse_doc_example(source: bytes, line: int, file_path: str) -> TestDecl:

@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import time
 from pathlib import Path
 
@@ -496,6 +495,10 @@ class ArtifactStore:
             label=label,
         )
         self.root.mkdir(parents=True, exist_ok=True)
+        ignore = self.root / ".gitignore"
+        if not ignore.exists():
+            # a cache inside a repository is never committed
+            ignore.write_text("*\n", encoding="utf-8")
         with exclusive_file_lock(self.root / "entries.lock"):
             with atomic_output(payload_path) as staging:
                 staging.write_bytes(payload)
@@ -543,9 +546,57 @@ class ArtifactStore:
             return self._entries(namespace)
 
     def _entries(self, namespace: str | None = None) -> tuple[StoreEntry, ...]:
-        pattern = f"{namespace or '*'}/*/*.json"
-        found = [self._read_entry(path) for path in self._entries_root.glob(pattern)]
+        """Read the metadata of every entry, most recently used first.
+
+        Parameters
+        ----------
+        namespace : str or None
+            The namespace to list, or None for every namespace.
+
+        Returns
+        -------
+        tuple[StoreEntry, ...]
+            The entries, sorted by descending access time and then by key.
+
+        Raises
+        ------
+        StoreError
+            If an entry's metadata is corrupt.
+        """
+        found = [
+            self._read_entry(self._paths(*address)[1])
+            for address in self._addresses(namespace)
+        ]
         return tuple(sorted(found, key=lambda entry: (-entry.accessed, entry.key)))
+
+    def _addresses(self, namespace: str | None = None) -> list[tuple[str, str]]:
+        """The address of every entry the store holds.
+
+        An entry is a metadata file at the path `_paths` gives its
+        namespace and key. Any other file under the store, such as an
+        operating system's sidecar beside a written file, is not an
+        entry, and is neither read nor removed.
+
+        Parameters
+        ----------
+        namespace : str or None
+            The namespace to list, or None for every namespace.
+
+        Returns
+        -------
+        list[tuple[str, str]]
+            Each entry's namespace and key.
+        """
+        addresses: list[tuple[str, str]] = []
+        for metadata in self._entries_root.glob(f"{namespace or '*'}/*/*.json"):
+            address = (metadata.parent.parent.name, metadata.stem)
+            if (
+                _NAMESPACE.fullmatch(address[0]) is not None
+                and _KEY.fullmatch(address[1]) is not None
+                and self._paths(*address)[1] == metadata
+            ):
+                addresses.append(address)
+        return addresses
 
     def remove(self, namespace: str, key: str) -> bool:
         """Delete one entry.
@@ -583,6 +634,10 @@ class ArtifactStore:
     def clear(self, namespace: str | None = None) -> int:
         """Delete every entry, or every entry of one namespace.
 
+        An entry whose metadata is corrupt is deleted too. A file under the
+        store that is not an entry is left in place, and so is a directory
+        that holds one.
+
         Parameters
         ----------
         namespace : str or None
@@ -603,15 +658,18 @@ class ArtifactStore:
         if not self._entries_root.exists():
             return 0
         with exclusive_file_lock(self.root / "entries.lock"):
-            removed = len(self._entries(namespace))
-            target = (
-                self._entries_root
-                if namespace is None
-                else self._entries_root / namespace
-            )
-            if target.exists():
-                shutil.rmtree(target)
-            return removed
+            addresses = self._addresses(namespace)
+            directories: set[Path] = set()
+            for address in addresses:
+                payload_path, metadata_path = self._paths(*address)
+                self._remove(payload_path, metadata_path)
+                directories.update((metadata_path.parent, metadata_path.parent.parent))
+            # the store's own directories go once nothing is left in them,
+            # deepest first
+            for directory in sorted(directories, key=lambda path: -len(path.parts)):
+                if not any(directory.iterdir()):
+                    directory.rmdir()
+            return len(addresses)
 
     def prune(
         self,

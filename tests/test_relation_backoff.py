@@ -1,6 +1,5 @@
 """Independent fully expanded oracle for sparse fixed-word backoff."""
 
-from dataclasses import replace
 from fractions import Fraction
 from itertools import product
 
@@ -25,19 +24,19 @@ def _fixture():
     tape = StringSet(alphabet=FinSet(name="LargeAlphabet", cardinality=1 << 30))
     names = ("unit", "a", "b", "c", "fallback0", "fallback1", "zero")
     topology = RelationTopology(
-        (tape,),
-        0,
-        3,
-        (
-            Arc(0, 1, (0,), 1),
-            Arc(1, 1, (0,), 6),
-            Arc(1, 0, (1,), 2),
-            Arc(2, 1, (2,), 3),
-            Arc(2, 0, (0,), 0),
+        tapes=(tape,),
+        input_tapes=0,
+        n_states=3,
+        arcs=(
+            Arc(source=0, target=1, labels=(0,), weight=1),
+            Arc(source=1, target=1, labels=(0,), weight=6),
+            Arc(source=1, target=0, labels=(1,), weight=2),
+            Arc(source=2, target=1, labels=(2,), weight=3),
+            Arc(source=2, target=0, labels=(0,), weight=0),
         ),
-        (Boundary(0, 0),),
-        (Boundary(0, 0), Boundary(1, 0)),
-        names,
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=0, weight=0), Boundary(state=1, weight=0)),
+        weight_names=names,
     )
     weights = nn.Parameter(
         torch.tensor(
@@ -106,8 +105,11 @@ def test_backoff_requires_deterministic_labels_acyclic_fallback_and_actual_work(
             max_states=16,
             max_work=16,
         )
-    for added in (Arc(0, 1, (0,), 0), Arc(0, 1, (None,), 0)):
-        topology = replace(relation.topology, arcs=relation.topology.arcs + (added,))
+    for added in (
+        Arc(source=0, target=1, labels=(0,), weight=0),
+        Arc(source=0, target=1, labels=(None,), weight=0),
+    ):
+        topology = relation.topology.with_(arcs=relation.topology.arcs + (added,))
         nondeterministic = RationalRelation(topology, relation.module(), algebra=MARKOV)
         with pytest.raises(ValueError, match="epsilon-free deterministic"):
             backoff_query(nondeterministic, failures, (2,), max_states=16, max_work=16)

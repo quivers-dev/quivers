@@ -179,6 +179,7 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "v0.83.0",
         "v0.84.0",
         "v0.85.0",
+        "v0.86.0",
         "HEAD",
     )
     assert CHAIN[-len(recent_revisions) :] == recent_revisions
@@ -1027,7 +1028,9 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
 """
     assert _manifest.snapshot_for("v0.78.0") == "v0.78.0"
     assert _manifest.snapshot_for("v0.79.0") == "v0.78.0"
-    assert commit_id("v0.77.0") != commit_id("v0.78.0") == commit_id("HEAD")
+    # The v0.86.0 grammar extends the schema used since v0.78.0.
+    assert commit_id("v0.77.0") != commit_id("v0.78.0") != commit_id("HEAD")
+    assert commit_id("v0.84.0") == commit_id("v0.78.0")
     assert commit_id("v0.79.0") == commit_id("v0.78.0")
     assert ("v0.77.0", "v0.78.0") not in IDENTITY_PAIRS
     assert ("v0.78.0", "v0.79.0") in IDENTITY_PAIRS
@@ -1037,11 +1040,13 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
     assert ("v0.82.0", "v0.83.0") in IDENTITY_PAIRS
     assert ("v0.83.0", "v0.84.0") not in IDENTITY_PAIRS
     assert ("v0.84.0", "v0.85.0") in IDENTITY_PAIRS
-    assert ("v0.85.0", "HEAD") in IDENTITY_PAIRS
     assert _manifest.snapshot_for("v0.85.0") == "v0.84.0"
     assert commit_id("v0.85.0") == commit_id("v0.84.0")
     assert compose_migration("v0.84.0", "v0.85.0")(source) == source
-    assert compose_migration("v0.85.0", "HEAD")(source) == source
+    assert ("v0.85.0", "v0.86.0") not in IDENTITY_PAIRS
+    assert ("v0.86.0", "HEAD") in IDENTITY_PAIRS
+    assert _manifest.snapshot_for("v0.86.0") == "v0.86.0"
+    assert commit_id("v0.86.0") == commit_id("HEAD")
     assert compose_migration("v0.78.0", "HEAD")(source) == source
     assert compose_migration("v0.79.0", "HEAD")(source) == source
     assert _manifest.snapshot_for("v0.80.0") == "v0.78.0"
@@ -1056,3 +1061,6 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
     assert _manifest.snapshot_for("v0.83.0") == "v0.78.0"
     assert commit_id("v0.83.0") == commit_id("v0.82.0")
     assert compose_migration("v0.83.0", "HEAD")(source) == source
+    assert compose_migration("v0.84.0", "HEAD")(source) == source
+    assert compose_migration("v0.85.0", "HEAD")(source) == source
+    assert compose_migration("v0.86.0", "HEAD")(source) == source

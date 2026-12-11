@@ -94,7 +94,10 @@ module Discourse(W : WorldModel)
         )
     assert caught.value.code == "module-abstraction"
     message = str(caught.value)
-    assert "expected main.Discourse#W:World, got main.Boolean:World" in message
+    assert (
+        "constructor 'main.Boolean:Here' builds main.Boolean:World, "
+        "but main.Discourse#W:World is expected"
+    ) in message
 
 
 def test_generic_code_cannot_inspect_an_abstract_family() -> None:

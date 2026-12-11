@@ -1,9 +1,10 @@
-"""A vector family's index annotation is its event axis unless its arguments fix another.
+"""A vector family's index annotation is its event axis unless an argument fixes the event.
 
 ``let w : K <- sample Dirichlet(concentration=2.0)`` is one point of the
 ``K``-simplex on the checked path and on the compiled runtime; a list
-argument of another length makes the annotation a plate. A draw whose
-event size nothing determines is refused at compile time with its
+argument makes the annotation a plate whatever its length, and a draw that
+means one point over ``K`` with a list argument states ``[over=K]``. A draw
+whose event size nothing determines is refused at compile time with its
 location, never sized by a default.
 """
 
@@ -40,12 +41,17 @@ def _checked_shape(program) -> tuple[int, ...]:  # type: ignore[no-untyped-def]
 
 
 @pytest.mark.parametrize(
-    "concentration", ["2.0", "[2.0, 2.0, 2.0, 2.0, 2.0]"], ids=["scalar", "list"]
+    "step",
+    [
+        "let w : K <- sample Dirichlet(concentration=2.0)",
+        "let w : K <- sample Dirichlet(concentration=[2.0, 2.0, 2.0, 2.0, 2.0]) [over=K]",
+    ],
+    ids=["scalar", "list-over"],
 )
 def test_an_annotated_dirichlet_is_one_point_of_the_annotated_simplex(
-    concentration: str,
+    step: str,
 ) -> None:
-    program = _program(f"let w : K <- sample Dirichlet(concentration={concentration})")
+    program = _program(step)
     assert _checked_shape(program) == (5,)
     w = trace(program.morphism, torch.zeros(1, 1)).sites["w"].value
     assert w.numel() == 5
@@ -65,9 +71,22 @@ def test_a_list_of_another_length_makes_the_annotation_a_plate() -> None:
     torch.testing.assert_close(w.sum(-1), torch.ones(4))
 
 
+def test_a_list_of_the_annotations_length_also_makes_it_a_plate() -> None:
+    program = _program(
+        "let w : K <- sample Dirichlet(concentration=[2.0, 2.0, 2.0, 2.0, 2.0])"
+    )
+    assert _checked_shape(program) == (5, 5)
+    w = trace(program.morphism, torch.zeros(1, 1)).sites["w"].value
+    assert tuple(w.shape) == (5, 5)
+    torch.testing.assert_close(w.sum(-1), torch.ones(5))
+    joint = program.morphism.log_joint(torch.zeros(1, 1), {"w": w})
+    expected = D.Dirichlet(torch.full((5,), 2.0)).log_prob(w).sum()
+    torch.testing.assert_close(joint.sum(), expected)
+
+
 def test_an_annotated_one_hot_categorical_is_one_vector_over_the_classes() -> None:
     program = _program(
-        "let w : K <- sample OneHotCategorical(probs=[0.1, 0.2, 0.3, 0.2, 0.2])"
+        "let w : K <- sample OneHotCategorical(probs=[0.1, 0.2, 0.3, 0.2, 0.2]) [over=K]"
     )
     w = trace(program.morphism, torch.zeros(1, 1)).sites["w"].value
     assert w.numel() == 5

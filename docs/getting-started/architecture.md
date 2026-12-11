@@ -140,7 +140,7 @@ The QVR front end.
 - **`qiec_lowering.py`, `program_elaboration.py`, `structural_elaboration.py`, `deduction_elaboration.py`, `qiec_tooling.py`:** elaborate a module to QIEC, check it, and report diagnostics to the CLI, the REPL, and the language server.
 - **Program parameters:** `program name[G : FinSet](scale : Real) : dom -> cod` separates static object specialization from runtime values. Static templates are instantiated at each call site with fresh names, so each call contributes its own factors to the joint density. Typed runtime parameters also state external input contracts, without adding effects. `program_templates.py` specializes templates at calls; QIEC checks their value parameters.
 - **`program_theory.py`:** extracts a panproto schema from a compiled module (`extract_program_schema`), so that panproto's diff and migration tools apply to `.qvr` programs.
-- **`constraints.py`, `emit.py`, `pygments_lexer.py`, `_grammar_build.py`, `_grammar_introspection.py`:** checks run after parsing, printing an AST back to source, the Pygments lexer, loading the packaged parser, and syntax metadata shared by the editors.
+- **`constraints.py`, `emit.py`, `pygments_lexer.py`, `_grammar_introspection.py`:** checks run after parsing, printing an AST back to source, the Pygments lexer, and syntax metadata shared by the editors. The packaged parser is loaded, or built in a source checkout, by `quivers._grammar_build`, which the wheel build also runs on its own.
 
 `quivers.dsl` exports the entry points `load()`, `loads()`, `parse()`, and `parse_file()`, the `Compiler` and `Module` classes, and the QIEC lowering (`lower_qvr_to_qiec()`). The [probabilistic programs reference](../reference/qvr/probabilistic-programs.md) specifies the program syntax.
 

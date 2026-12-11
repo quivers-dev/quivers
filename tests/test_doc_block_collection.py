@@ -1,8 +1,23 @@
 """Explicit example markers extend the tutorial execution contract to all docs."""
 
 import re
+import subprocess
+import sys
+from pathlib import Path
 
 from tests import test_doc_blocks as examples
+
+
+def _track(root: Path) -> None:
+    """Make ``root`` a git work tree that tracks every file now in it.
+
+    Parameters
+    ----------
+    root : Path
+        The directory.
+    """
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
 
 
 def test_qvr_collection_checks_gallery_source_includes(tmp_path, monkeypatch):
@@ -14,6 +29,7 @@ def test_qvr_collection_checks_gallery_source_includes(tmp_path, monkeypatch):
     (gallery / "one.md").write_text(
         '<!-- compile: qiec -->\n```qvr\n--8<-- "docs/examples/one.qvr"\n```\n'
     )
+    _track(tmp_path)
     monkeypatch.setattr(examples, "_REPO_ROOT", tmp_path)
     monkeypatch.setattr(examples, "_DOC_ROOTS", (docs,))
     assert examples._collect_qvr_blocks() == [
@@ -57,6 +73,7 @@ def test_python_collection_respects_page_defaults_and_explicit_markers(
             "<!-- python: run -->\n```python\nexplicit = 3\n```\n\n"
             "<!-- python: run -->\n```python\nassert explicit == 3\n```\n"
         )
+    _track(root)
     monkeypatch.setattr(examples, "_REPO_ROOT", root)
     monkeypatch.setattr(examples, "_DOC_ROOTS", (docs, readme))
     monkeypatch.setattr(examples, "_TUTORIAL_ROOT", tutorial.parent)
@@ -71,3 +88,74 @@ def test_python_collection_respects_page_defaults_and_explicit_markers(
             (2, "explicit = 3"),
             (3, "assert explicit == 3"),
         ]
+
+
+def test_a_file_the_repository_does_not_track_is_not_a_doc(tmp_path, monkeypatch):
+    """An untracked sidecar or draft under a doc root is not collected.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        The test's directory.
+    monkeypatch : pytest.MonkeyPatch
+        Points the collector at the test's repository.
+    """
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    page = docs / "page.md"
+    page.write_text(
+        "<!-- compile: qiec -->\n```qvr\ndefine one() : Int !{} =\n    return 1\n```\n"
+    )
+    _track(tmp_path)
+    # a sidecar the operating system writes beside the page, and a draft
+    (docs / "._page.md").write_bytes(b"\x00\x05\x16\x07\xb0 not utf-8 \xff")
+    (docs / "draft.md").write_text("```qvr\nnot qvr at all\n```\n")
+    monkeypatch.setattr(examples, "_REPO_ROOT", tmp_path)
+    monkeypatch.setattr(examples, "_DOC_ROOTS", (docs,))
+    assert examples._iter_md_files() == [page]
+    assert [name for name, *_ in examples._collect_qvr_blocks()] == ["docs/page.md"]
+
+
+def test_a_page_runs_its_python_blocks_in_order_in_one_namespace():
+    """A block reads what earlier blocks define; a failure starts afresh."""
+    assert (
+        examples.run_python_page("page.md", [(0, "x = 1"), (1, "assert x == 1")]) == []
+    )
+    failures = examples.run_python_page(
+        "page.md", [(0, "x = 1"), (1, "raise ValueError('boom')"), (2, "y = x")]
+    )
+    # after a failure the rest run in a fresh namespace
+    assert [failure.splitlines()[0] for failure in failures] == [
+        "page.md:pyblk1",
+        "page.md:pyblk2",
+    ]
+    assert "ValueError: boom" in failures[0]
+    assert "NameError" in failures[1]
+
+
+def test_a_page_whose_blocks_build_on_each_other_passes_on_two_workers():
+    """A page's blocks are one test, so two workers cannot split them."""
+    # model-refits.md's later blocks read names its earlier blocks define
+    page = "docs/guides/model-refits.md"
+    assert len(examples._PY_PAGES[page]) > 1
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-n",
+            "2",
+            str(Path(examples.__file__)),
+            "-k",
+            "test_python_doc_page and model-refits",
+        ],
+        cwd=examples._REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "1 passed" in done.stdout

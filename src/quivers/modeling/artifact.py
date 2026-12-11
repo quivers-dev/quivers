@@ -36,6 +36,11 @@ from quivers.modeling._artifact_codec import (
 )
 from quivers.modeling.model import Model, ModelFit
 from quivers.modeling.source import ProgramSource
+from quivers.effects.clamp import ClampHandler
+from quivers.inference.registry import LatentRegistry
+from quivers.inference import trace
+from quivers.inference.predictive import _require_replayed_sites
+from quivers.inference._posterior import constrained_draws
 
 __all__ = ["ArtifactContext", "ArtifactFactory", "save_fit", "load_fit"]
 
@@ -148,7 +153,6 @@ def _restore_posterior(payload: dict, codec: _Codec, context: ArtifactContext):
         return value
     if payload["kind"] != "normal":
         raise ValueError("unknown artifact posterior contract")
-    from quivers.inference.registry import LatentRegistry
 
     anchors = codec.decode(payload["anchors"])
     recorded = _strict_trace(context, anchors)
@@ -209,9 +213,6 @@ def _strict_trace(context: ArtifactContext, anchors: dict[str, torch.Tensor]):
     ValueError
         If an anchor is not reached or a random request has no saved value.
     """
-    from quivers.effects.clamp import ClampHandler
-    from quivers.inference import trace
-    from quivers.inference.predictive import _require_replayed_sites
     from quivers.qiec.builtins import MissingValuePolicy
 
     observed = context.program.observed_names
@@ -249,8 +250,6 @@ def _validate_recorded(
     ValueError
         If axes, sample names, or reached sites disagree with the model.
     """
-    from quivers.inference._posterior import constrained_draws
-    from quivers.inference.registry import LatentRegistry
 
     try:
         registry = LatentRegistry.from_model(context.program, set(context.observations))

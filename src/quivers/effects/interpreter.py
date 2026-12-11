@@ -90,7 +90,8 @@ from quivers.qiec.builtins import (
     score_handler,
 )
 from quivers.qiec.effects import EffectRequest, EffectRow, HandlerDef
-from quivers.qiec.numbers import host_index
+from quivers.qiec.axes import product_components
+from quivers.qiec.numbers import NumberKind, host_index, number_kind
 from quivers.qiec.evaluator import (
     ClauseContext,
     Evaluator,
@@ -117,6 +118,7 @@ from quivers.qiec.types import (
     IndexLiteral,
     IndexTerm,
     IndexVariable,
+    RecordType,
     TypeExpr,
     render_static,
 )
@@ -136,10 +138,32 @@ type HostValue = (
     | str
     | TorchSampleable
     | tuple[HostValue, ...]
+    | list[HostValue]
     | None
 )
 """A value a host step produces or consumes: a tensor, a number, a
-string, a sampleable, ``None``, or a tuple of such values."""
+string, a sampleable, ``None``, a tuple of such values (a product), or a
+list of them (a collection whose items have no tensor form)."""
+
+type HostDatum = (
+    torch.Tensor
+    | int
+    | float
+    | bool
+    | str
+    | None
+    | tuple[HostDatum, ...]
+    | list[HostDatum]
+    | Mapping[str, HostDatum]
+)
+"""A host datum as a run is given it: a tensor, or parsed JSON."""
+
+_NUMBER_DTYPES: dict[NumberKind, Callable[[], torch.dtype]] = {
+    "real": torch.get_default_dtype,
+    "integer": lambda: torch.long,
+    "truth": lambda: torch.bool,
+}
+"""The tensor dtype a number of each kind inside a structured datum takes."""
 
 type RunValue = torch.Tensor | tuple[RunValue, ...]
 """A let or score value computed from one run's bindings: a tensor or a
@@ -158,11 +182,11 @@ def host_value(value: object) -> TypeIs[HostValue]:
     -------
     bool
         True for tensors, numbers, strings, sampleables, ``None``, and
-        tuples of such values. The kernel checks the terms statically;
+        tuples and lists of such values. The kernel checks the terms statically;
         the host convention is that every tensor carries the batch axis
         in front of the shape its type names.
     """
-    if isinstance(value, tuple):
+    if isinstance(value, tuple | list):
         return all(host_value(item) for item in value)
     return value is None or isinstance(
         value, torch.Tensor | int | float | bool | str | TorchSampleable
@@ -2158,6 +2182,7 @@ def check_host_data(
     TypeError
         If a datum's element type is not the one its checked type names.
     """
+    from quivers.qiec.numbers import number_kind
     from quivers.qiec.types import IndexSum
     from quivers.qiec.index_arithmetic import infer_index_extents
 
@@ -2183,6 +2208,14 @@ def check_host_data(
             # Text has no tensor form: a sentence is a sequence of tokens,
             # a corpus a sequence of equally long sentences.
             supplied = _string_shape(name, data[name], rendered)
+            value = None
+        elif number_kind(element) is None:
+            # records, variants, tuples, and families have no tensor form
+            # either: the datum is nested sequences of their JSON forms,
+            # read at the element type when the program runs
+            supplied = _structured_shape(
+                name, data[name], len(dimensions) + (1 if runs else 0), rendered
+            )
             value = None
         else:
             try:
@@ -2258,6 +2291,179 @@ def check_host_data(
                     f"index datum {name!r} must contain indices in [0, {size})"
                 )
     return per_run_data
+
+
+def _compiled_datum(
+    program: MonadicProgram, name: str, value: HostDatum, per_run: bool
+) -> HostDatum:
+    """A run's host datum in the form the compiled runtime reads.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program, whose ``host_data_types`` give the checked types.
+    name : str
+        The datum's name.
+    value : HostDatum
+        The datum as the run is given it.
+    per_run : bool
+        Whether it leads with the input batch's axis, one value per run.
+
+    Returns
+    -------
+    HostDatum
+        A datum of numbers as given (a tensor); a structured datum as
+        `compiled_host_datum` reads it, each run's value read alone when
+        it leads with the batch axis.
+
+    Raises
+    ------
+    TypeError
+        If a structured datum does not read at its checked type.
+    """
+    expected = program.host_data_types.get(name)
+    if expected is None or number_kind(expected) is not None:
+        return value
+    if per_run and isinstance(value, list | tuple):
+        return [compiled_host_datum(expected, item, f"${name}") for item in value]
+    return compiled_host_datum(expected, value, f"${name}")
+
+
+def compiled_host_datum(type_: TypeExpr, value: HostDatum, path: str) -> HostDatum:
+    """A structured host datum in the form the compiled runtime reads.
+
+    The compiled runtime holds a record as the product of its fields in
+    label order, and a record of one field as that field; a product as
+    the tuple of its components; a number as a tensor; and a tensor whose
+    elements are not numbers as the list of its items (nested once per
+    axis), as a collection of such items evaluates. A tuple thus always
+    means a product. A value of another type (text, a variant, a family
+    value) is read in the form it is given.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The datum's checked type.
+    value : HostDatum
+        The datum, a tensor or parsed JSON (with arrays as lists or
+        tuples).
+    path : str
+        The datum's path, ``$name`` then each field and position, for
+        refusals.
+
+    Returns
+    -------
+    HostDatum
+        The datum in the compiled runtime's form.
+
+    Raises
+    ------
+    TypeError
+        If a record is not an object of exactly its fields, a tensor or a
+        product is not an array, or a number is not a number.
+    """
+    rendered = render_static(type_)
+    kind = number_kind(type_)
+    if kind is not None:
+        if isinstance(value, torch.Tensor):
+            return value
+        try:
+            return torch.as_tensor(value, dtype=_NUMBER_DTYPES[kind]())
+        except (TypeError, ValueError, RuntimeError) as error:
+            raise TypeError(
+                f"host datum {path} is read at {rendered}, and {value!r} is not "
+                f"one: {error}"
+            ) from error
+    if isinstance(type_, RecordType):
+        if not isinstance(value, Mapping):
+            raise TypeError(
+                f"host datum {path} is read at the record {rendered}, which is "
+                "an object of its fields"
+            )
+        labels = [field.label for field in type_.row.fields]
+        missing = [label for label in labels if label not in value]
+        unknown = sorted(str(key) for key in value if key not in labels)
+        if missing or unknown:
+            parts = [
+                *(["missing " + ", ".join(missing)] if missing else []),
+                *(["unknown " + ", ".join(unknown)] if unknown else []),
+            ]
+            raise TypeError(
+                f"host datum {path} is read at the record {rendered}: "
+                + "; ".join(parts)
+            )
+        fields = tuple(
+            compiled_host_datum(field.type, value[field.label], f"{path}.{field.label}")
+            for field in type_.row.fields
+        )
+        return fields[0] if len(fields) == 1 else fields
+    components = product_components(type_)
+    if components is not None:
+        if not isinstance(value, list | tuple) or len(value) != len(components):
+            raise TypeError(
+                f"host datum {path} is read at {rendered}, an array of "
+                f"{len(components)} components"
+            )
+        return tuple(
+            compiled_host_datum(component, item, f"{path}[{index}]")
+            for index, (component, item) in enumerate(
+                zip(components, value, strict=True)
+            )
+        )
+    shape = tensor_shape(type_)
+    if shape is not None and shape[1] and shape[0] != STRING:
+        element, dimensions = shape
+        if not isinstance(value, list | tuple):
+            raise TypeError(
+                f"host datum {path} is read at {rendered}, an array of its items"
+            )
+        inner = tensor_type(element, dimensions[1:]) if dimensions[1:] else element
+        return [
+            compiled_host_datum(inner, item, f"{path}[{index}]")
+            for index, item in enumerate(value)
+        ]
+    return value
+
+
+def _structured_shape(
+    name: str, value: object, depth: int, rendered: str
+) -> tuple[int, ...]:
+    """The shape of nested sequences of structured elements.
+
+    Parameters
+    ----------
+    name : str
+        The datum's name, for the diagnostic.
+    value : object
+        The datum: an element, or a sequence (list or tuple) of data of one
+        shape.
+    depth : int
+        The most levels of nesting the checked type can account for; an
+        element that is itself a sequence (a list) lies below them.
+    rendered : str
+        The checked type, for the diagnostic.
+
+    Returns
+    -------
+    tuple[int, ...]
+        The lengths of its nesting levels, at most ``depth`` of them.
+
+    Raises
+    ------
+    ValueError
+        If the sequences at one level differ in length.
+    """
+    if depth == 0 or not isinstance(value, list | tuple):
+        return ()
+    shapes = {_structured_shape(name, item, depth - 1, rendered) for item in value}
+    if len(shapes) > 1:
+        raise ValueError(
+            f"host datum {name!r} holds sequences of different lengths, but the "
+            f"checked program reads it at type {rendered}; a ragged collection is "
+            "a list of records or a tensor of options"
+        )
+    inner = shapes.pop() if shapes else ()
+    return (len(value), *inner)
 
 
 def _string_shape(name: str, value: object, rendered: str) -> tuple[int, ...]:
@@ -3030,7 +3236,13 @@ def _run_once(
     module, registry = _checked_run_module(program, kernel, installations)
     wrapper = module.computations[-1]
     body, parameters = wrapper.body, wrapper.parameters
-    arguments = [x, *(data[name] for name in kernel.data)]
+    arguments = [
+        x,
+        *(
+            _compiled_datum(program, name, data[name], per_run_data.get(name, False))
+            for name in kernel.data
+        ),
+    ]
     attachments = RuntimeAttachments()
     for installation in installations:
         attachments.bind_handler(installation.runtime)

@@ -48,19 +48,22 @@ def _spelling(algebra):
         arc
         for state in (0, 1)
         for arc in (
-            *(Arc(state, state, (symbol, symbol), 0) for symbol in symbols.values()),
-            Arc(state, state, (letter_l, EPSILON), 1),
-            Arc(state, state, (letter_l, EPSILON), 2),
+            *(
+                Arc(source=state, target=state, labels=(symbol, symbol), weight=0)
+                for symbol in symbols.values()
+            ),
+            Arc(source=state, target=state, labels=(letter_l, EPSILON), weight=1),
+            Arc(source=state, target=state, labels=(letter_l, EPSILON), weight=2),
         )
-    ) + (Arc(0, 1, (EPSILON, letter_l), 3),)
+    ) + (Arc(source=0, target=1, labels=(EPSILON, letter_l), weight=3),)
     topology = RelationTopology(
-        tapes,
-        1,
-        2,
-        arcs,
-        (Boundary(0, 4),),
-        (Boundary(0, 4), Boundary(1, 4)),
-        ("copy", "delete", "tied_delete", "insert", "boundary"),
+        tapes=tapes,
+        input_tapes=1,
+        n_states=2,
+        arcs=arcs,
+        initial=(Boundary(state=0, weight=4),),
+        final=(Boundary(state=0, weight=4), Boundary(state=1, weight=4)),
+        weight_names=("copy", "delete", "tied_delete", "insert", "boundary"),
     )
     owners = tuple(
         ParameterId.derive("spelling", name)
@@ -282,17 +285,17 @@ def test_portable_conditioning_keeps_the_two_layers_coordinate_spaces():
     )
     changed = tuple(int(left != right) for left, right in zip(*texts, strict=True))
     arcs = tuple(
-        Arc(i, i + 1, pair, changed[i])
+        Arc(source=i, target=i + 1, labels=pair, weight=changed[i])
         for i, pair in enumerate(zip(*encoded, strict=True))
     )
     topology = RelationTopology(
-        domains,
-        1,
-        len(arcs) + 1,
-        arcs,
-        (Boundary(0, 0),),
-        (Boundary(len(arcs), 0),),
-        ("unit", "spelling"),
+        tapes=domains,
+        input_tapes=1,
+        n_states=len(arcs) + 1,
+        arcs=arcs,
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=len(arcs), weight=0),),
+        weight_names=("unit", "spelling"),
     )
     relation = RationalRelationSpec.of(
         topology,

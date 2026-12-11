@@ -87,6 +87,12 @@ module.exports = grammar({
     [$.qiec_constructor_value, $.let_var],
     [$._theory_term, $.theory_instantiation],
     [$.object_atom, $.object_features],
+    // ``arc q -> s[x] [labels=...]``: a ``[`` after a state name opens
+    // either the state's indices or the entry's option bracket, which the
+    // next token decides
+    [$._relation_state, $.relation_state_ref],
+    [$.relation_decl, $.relation_spec],
+    [$._relation_entry, $.relation_spec],
   ],
 
 
@@ -115,7 +121,7 @@ module.exports = grammar({
 
     _composition_params: $ => bracketedList($, '(', field('params', $.identifier), ')'),
 
-    _enum_elements: $ => bracketedList($, '{', field('elements', $.identifier), '}'),
+    _enum_elements: $ => bracketedList($, '{', field('elements', choice($.identifier, $.string)), '}'),
 
     _contraction_inputs: $ => bracketedList($, '(', field('inputs', $.contraction_input), ')'),
 
@@ -672,25 +678,62 @@ module.exports = grammar({
     interpretation_clause_kind: _ => choice('rule', 'axiom'),
 
 
+    /* A primitive relation. ``states=N`` numbers the states 0..N-1;
+     * without it the body declares named states. ``from "PATH"`` reads
+     * the arcs from a table that an ``entries`` or ``arcs`` clause
+     * describes. The optional parts are hidden rules so that every
+     * declaration without them keeps its parse tree. */
     relation_decl: $ => seq(
       optional(field('docs', $.doc_comment_group)),
       'relation',
       field('name', $.identifier),
       '[', 'algebra', '=', field('algebra', $.relation_algebra),
-      ',', 'states', '=', field('states', $.integer), ']',
+      optional($._relation_state_count), ']',
+      optional($._relation_source),
       $._newline,
       $._indent,
       repeat1(choice(field('entries', $._relation_entry), $._newline)),
       $._dedent,
     ),
 
+    _relation_state_count: $ => seq(',', 'states', '=', field('states', $.integer)),
+
+    _relation_source: $ => seq(
+      'from', field('source', $.string), optional(field('pin', $.content_pin)),
+    ),
+
     relation_compose_decl: $ => seq(
       optional(field('docs', $.doc_comment_group)),
       'relation',
       field('name', $.identifier),
-      '=', 'compose', '(', field('left', $.identifier),
-      ',', field('right', $.identifier), ')',
+      '=', 'compose', '(', field('left', $._relation_operand),
+      ',', field('right', $._relation_operand), ')',
       $._newline,
+    ),
+
+    /* An operand of a recipe is a relation's name or, nested to any depth,
+     * another recipe, which elaborates as a named intermediate would. */
+    _relation_operand: $ => choice(
+      $.identifier,
+      // a relation may be named like a recipe; before `,` or `)` the
+      // word names it, before `(` it starts a nested recipe
+      alias(choice(
+        'invert', 'trim', 'closure', 'project', 'condition', 'auto_intersect',
+        'union', 'concatenate', 'intersect', 'join', 'compose', 'instantiate', 'support',
+      ), $.identifier),
+      $.relation_unary_recipe,
+      $.relation_projection_recipe,
+      $.relation_instance_recipe,
+      $.relation_conditioning_recipe,
+      $.relation_auto_intersection_recipe,
+      $.relation_binary_recipe,
+      $.relation_join_recipe,
+      $.relation_compose_recipe,
+    ),
+
+    relation_compose_recipe: $ => seq(
+      'compose', '(', field('left', $._relation_operand),
+      ',', field('right', $._relation_operand), ')',
     ),
 
     relation_transform_decl: $ => seq(
@@ -699,6 +742,7 @@ module.exports = grammar({
       field('recipe', choice(
         $.relation_unary_recipe,
         $.relation_projection_recipe,
+        $.relation_instance_recipe,
         $.relation_conditioning_recipe,
         $.relation_auto_intersection_recipe,
         $.relation_binary_recipe,
@@ -709,18 +753,23 @@ module.exports = grammar({
 
     relation_unary_recipe: $ => seq(
       field('operation', $.relation_unary_operation),
-      '(', field('source', $.identifier), ')',
+      '(', field('source', $._relation_operand), ')',
     ),
 
-    relation_unary_operation: _ => choice('invert', 'trim', 'closure'),
+    relation_unary_operation: _ => choice('invert', 'trim', 'closure', 'support'),
 
     relation_projection_recipe: $ => seq(
-      'project', '(', field('source', $.identifier), ',',
+      'project', '(', field('source', $._relation_operand), ',',
       $._relation_positions, ')',
     ),
 
+    relation_instance_recipe: $ => seq(
+      'instantiate', '(', field('source', $._relation_operand), ',',
+      field('namespace', $.string), ')',
+    ),
+
     relation_conditioning_recipe: $ => seq(
-      'condition', '(', field('source', $.identifier), ',',
+      'condition', '(', field('source', $._relation_operand), ',',
       field('positions', $.integer), ',',
       field('word', $.relation_conditioning_word), ')',
     ),
@@ -728,19 +777,21 @@ module.exports = grammar({
     relation_conditioning_word: $ => parenthesizedList($, field('symbols', $.integer)),
 
     relation_auto_intersection_recipe: $ => seq(
-      'auto_intersect', '(', field('source', $.identifier), ',',
+      'auto_intersect', '(', field('source', $._relation_operand), ',',
       field('positions', $.integer), ',', field('positions', $.integer), ')',
     ),
 
     relation_binary_recipe: $ => seq(
       field('operation', $.relation_binary_operation),
-      '(', field('source', $.identifier), ',', field('other', $.identifier), ')',
+      '(', field('source', $._relation_operand), ',',
+      field('other', $._relation_operand), ')',
     ),
 
     relation_binary_operation: _ => choice('union', 'concatenate', 'intersect'),
 
     relation_join_recipe: $ => seq(
-      'join', '(', field('source', $.identifier), ',', field('other', $.identifier), ',',
+      'join', '(', field('source', $._relation_operand), ',',
+      field('other', $._relation_operand), ',',
       field('positions', $.integer), ',', field('positions', $.integer),
       optional(seq(',', 'keep_shared', '=', field('keep_shared', $.let_bool))), ')',
     ),
@@ -751,7 +802,118 @@ module.exports = grammar({
       $.relation_tape_decl,
       $.relation_boundary_decl,
       $.relation_arc_decl,
+      $.relation_state_decl,
+      $.relation_schema,
+      $.relation_table_decl,
     ),
+
+    /* ``state q, s[x : Sigma, k : 0..3]`` declares named states and
+     * families of states indexed by symbols and integers. */
+    relation_state_decl: $ => seq(
+      'state', commaSep1(field('states', $.relation_state)), $._newline,
+    ),
+
+    relation_state: $ => seq(
+      field('name', $.identifier), optional($._relation_state_binders),
+    ),
+
+    _relation_state_binders: $ => bracketedList($, '[', field('binders', $.relation_state_binder), ']'),
+
+    relation_state_binder: $ => seq(
+      field('name', $.identifier), ':', field('domain', $._relation_domain),
+    ),
+
+    _relation_domain: $ => choice($.identifier, $.relation_range),
+
+    relation_range: $ => seq(field('low', $.integer), '..', field('high', $.integer)),
+
+    /* ``for x in A, y in B when GUARD`` repeats its indented entries for
+     * every binding the guard accepts, the first binder varying slowest. */
+    relation_schema: $ => seq(
+      'for', commaSep1(field('binders', $.relation_schema_binder)),
+      optional(seq('when', field('guard', $._relation_guard))),
+      $._newline,
+      $._indent,
+      repeat1(choice(field('entries', $._relation_schema_entry), $._newline)),
+      $._dedent,
+    ),
+
+    _relation_schema_entry: $ => choice(
+      $.relation_boundary_decl,
+      $.relation_arc_decl,
+      $.relation_schema,
+    ),
+
+    relation_schema_binder: $ => seq(
+      field('name', $.identifier), 'in', field('domain', $._relation_domain),
+    ),
+
+    _relation_guard: $ => choice(
+      $.relation_guard_or,
+      $.relation_guard_and,
+      $.relation_guard_not,
+      $.relation_guard_compare,
+      $.relation_guard_member,
+      $.relation_guard_group,
+    ),
+
+    relation_guard_or: $ => prec.left(1, seq(
+      field('left', $._relation_guard), '||', field('right', $._relation_guard),
+    )),
+
+    relation_guard_and: $ => prec.left(2, seq(
+      field('left', $._relation_guard), '&&', field('right', $._relation_guard),
+    )),
+
+    relation_guard_not: $ => prec(3, seq('not', field('operand', $._relation_guard))),
+
+    relation_guard_compare: $ => seq(
+      field('left', $._relation_term),
+      field('operator', $.relation_compare_operator),
+      field('right', $._relation_term),
+    ),
+
+    relation_compare_operator: _ => choice('==', '!=', '<', '<=', '>', '>='),
+
+    relation_guard_member: $ => seq(
+      field('element', $._relation_term), 'in', field('set', $.identifier),
+    ),
+
+    relation_guard_group: $ => seq('(', field('guard', $._relation_guard), ')'),
+
+    /* A symbol, a schema variable, an integer, or a variable plus or
+     * minus an integer, in a guard or an index. */
+    _relation_term: $ => choice(
+      $.identifier, $.string, $.integer, $.relation_offset,
+    ),
+
+    relation_offset: $ => seq(
+      field('base', $.identifier),
+      field('operator', $.relation_offset_operator),
+      field('offset', $.integer),
+    ),
+
+    relation_offset_operator: _ => choice('+', '-'),
+
+    relation_state_ref: $ => seq(field('name', $.identifier), $._relation_indices),
+
+    _relation_indices: $ => bracketedList($, '[', field('indices', $._relation_term), ']'),
+
+    relation_indexed_weight: $ => seq(field('name', $.identifier), $._relation_indices),
+
+    _relation_state: $ => choice($.integer, $.identifier, $.relation_state_ref),
+
+    _relation_weight: $ => choice($.identifier, $.relation_indexed_weight, $.signed_number),
+
+    /* ``entries [...]`` reads one accepting path per row of the file;
+     * ``arcs [...]`` reads one arc per row. */
+    relation_table_decl: $ => seq(
+      field('form', $.relation_table_form),
+      field('options', $.option_block),
+      $._newline,
+    ),
+
+    relation_table_form: _ => choice('entries', 'arcs'),
 
     relation_tape_decl: $ => seq(
       field('direction', $.relation_tape_direction),
@@ -763,23 +925,23 @@ module.exports = grammar({
 
     relation_boundary_decl: $ => seq(
       field('boundary', $.relation_boundary_kind),
-      field('state', $.integer),
-      '[', 'weight', '=', field('weight', $.identifier), ']',
+      field('state', $._relation_state),
+      '[', 'weight', '=', field('weight', $._relation_weight), ']',
       $._newline,
     ),
 
     relation_boundary_kind: _ => choice('initial', 'final'),
 
     relation_arc_decl: $ => seq(
-      'arc', field('source', $.integer), '->', field('target', $.integer),
+      'arc', field('source', $._relation_state), '->', field('target', $._relation_state),
       '[', 'labels', '=',
       $._relation_labels,
-      ',', 'weight', '=', field('weight', $.identifier),
+      ',', 'weight', '=', field('weight', $._relation_weight),
       ']',
       $._newline,
     ),
 
-    relation_label: $ => choice($.integer, 'eps'),
+    relation_label: $ => choice($.integer, 'eps', $.identifier, $.string),
 
     relation_score_operation: _ => choice(
       'pair_weight', 'conditional_log_prob', 'path_entropy', 'expected_path_cost',
@@ -805,7 +967,13 @@ module.exports = grammar({
       $._newline,
     ),
 
-    string_graph_observation: $ => parenthesizedList($, field('symbols', $.integer)),
+    /* A fixed word's symbols, each an index into the variable's alphabet
+     * or, for an enumerated alphabet, a symbol name: ``(0, 1)``, ``(a, b)``,
+     * or ``("ʃ", a)``. */
+    string_graph_observation: $ => parenthesizedList(
+      $,
+      field('symbols', choice($.integer, $.identifier, $.string)),
+    ),
 
     string_graph_factor: $ => seq(
       'factor', field('relation', $.identifier),
@@ -933,7 +1101,9 @@ module.exports = grammar({
     ),
 
     /* Records and variants share one row syntax: entries ``label : T``,
-     * where a bare label carries ``Unit``, and an optional tail ``| r``. */
+     * where a bare label carries ``Unit``, and an optional tail ``| r``. A
+     * field of a ``record`` declaration may give a default, ``label : T =
+     * EXPR``, which a record value at that type may omit. */
     qiec_record_type: $ => seq('{', optional($._qiec_row), '}'),
     qiec_variant_type: $ => seq('<', optional($._qiec_row), '>'),
 
@@ -949,6 +1119,7 @@ module.exports = grammar({
     qiec_row_field: $ => seq(
       field('label', $.identifier),
       optional(seq(':', field('type', $._qiec_type_expr))),
+      optional(seq('=', field('default', $._let_arith))),
     ),
 
     /* A non-arrow, non-product type factor. Declaration signatures use this
@@ -1337,6 +1508,7 @@ module.exports = grammar({
     _qiec_pattern_atom: $ => choice(
       $.qiec_wildcard_pattern,
       $.qiec_name_pattern,
+      $.qiec_symbol_pattern,
       $.qiec_constructor_pattern,
       $.qiec_literal_pattern,
       $.qiec_tuple_pattern,
@@ -1356,6 +1528,10 @@ module.exports = grammar({
     ),
 
     qiec_wildcard_pattern: _ => '_',
+
+    /* ``Sigma."tʃ"`` matches the symbol ``tʃ`` of the enumerated object
+     * ``Sigma``. */
+    qiec_symbol_pattern: $ => field('name', $.symbol_name),
 
     /* A bare name is a nullary constructor when the scrutinee's type
      * declares one of that name, and a variable otherwise. */
@@ -1650,6 +1826,8 @@ module.exports = grammar({
 
     /* ``data responses <- "responses.json" @blake3:9f2c...`` reads a
      * parameter's value from a file whose content hash is pinned;
+     * ``data pairs <- experiment simulate [select=mean]`` binds the value
+     * of another experiment's run, or a projection of its fit;
      * ``data trials <- dependency "trials"`` reads it from the entry of the
      * package's ``[data]`` table that ``qvr.lock`` pins. */
     experiment_data: $ => seq(
@@ -1657,7 +1835,15 @@ module.exports = grammar({
       field('name', $.identifier),
       '<-',
       choice(
-        seq(field('path', $.string), optional(field('pin', $.content_pin))),
+        seq(
+          field('path', $.string),
+          optional(field('pin', $.content_pin)),
+        ),
+        seq(
+          'experiment',
+          field('experiment', $.identifier),
+          optional(field('options', $.option_block)),
+        ),
         seq('dependency', field('dependency', $.string)),
       ),
       $._newline,
@@ -2184,7 +2370,7 @@ module.exports = grammar({
           $._newline,
           $._indent,
           repeat1(choice(
-            field('items', $._statement),
+            field('items', choice($._statement, $.alphabet_spec, $.relation_spec)),
             field('laws', $.syntax_equations),
             $._newline,
           )),
@@ -2192,6 +2378,30 @@ module.exports = grammar({
         ),
       ),
     ),
+
+    /* An enumerated object specified without its sequence of symbols. */
+    alphabet_spec: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'alphabet',
+      field('name', $.identifier),
+      optional(field('decoding', $.alphabet_decoding_spec)),
+      $._newline,
+    ),
+
+    alphabet_decoding_spec: _ => seq('[', 'decoding', '=', 'unique', ']'),
+
+    /* A relation interface names tapes and live weights without a topology. */
+    relation_spec: $ => prec.dynamic(1, seq(
+      optional(field('docs', $.doc_comment_group)),
+      'relation',
+      field('name', $.identifier),
+      '[', 'algebra', '=', field('algebra', $.relation_algebra), ']',
+      $._newline,
+      $._indent,
+      repeat1(choice(field('tapes', $.relation_tape_decl), $._newline)),
+      optional(seq('weights', ':', field('weights', $.qiec_record_type), $._newline)),
+      $._dedent,
+    )),
 
     /* A family specified by its kind alone (abstract), or by a type it
      * equals (manifest): ``family T : Type`` / ``family T : Type = Real``. */
@@ -3407,7 +3617,7 @@ module.exports = grammar({
       optional(field('options', $.option_block)),
       $._newline,
       $._indent,
-      repeat(choice(field('steps', $._program_step), $._newline)),
+      repeat(choice(field('steps', choice($._program_step, $.report_step)), $._newline)),
       $.return_step,
       $._dedent,
     ),
@@ -3528,6 +3738,17 @@ module.exports = grammar({
     // from a chart goal weight or any other tensor expression).
     score_step: $ => seq(
       'score',
+      field('name', $.identifier),
+      '=',
+      field('value', $._let_arith),
+      $._newline,
+    ),
+
+    // Report step: ``report NAME = EXPR``, written only at the top level of
+    // a program body. It binds NAME as a ``let`` step does, and a fit of the
+    // program evaluates and summarizes the value at each retained draw.
+    report_step: $ => seq(
+      'report',
       field('name', $.identifier),
       '=',
       field('value', $._let_arith),
@@ -3784,6 +4005,7 @@ module.exports = grammar({
     /* Numeric option values are signed, mirroring draw arguments. */
     _option_value: $ => choice(
       $.option_list,
+      $.option_tuple,
       $.option_call,
       $.identifier,
       $.signed_number,
@@ -3798,6 +4020,12 @@ module.exports = grammar({
       )))),
       ')',
     )),
+
+    option_tuple: $ => seq(
+      '(',
+      commaSep1(field('item', choice($.identifier, $.string, $.signed_number))),
+      ')',
+    ),
 
     option_list: $ => seq(
       '[',
@@ -4017,10 +4245,16 @@ module.exports = grammar({
       $.let_string,
       $.let_bool,
       $.let_unit,
+      $.let_symbol,
       $.let_var,
       $.let_literal,
       $.quotation,
     ),
+
+    /* ``Sigma."tʃ"`` names the symbol ``tʃ`` of the enumerated object
+     * ``Sigma``, as ``Sigma.a`` names the symbol ``a``; the quoted form
+     * names a symbol that is not an identifier. */
+    let_symbol: $ => field('name', $.symbol_name),
 
     /* ``(a, b)`` builds a finite product; a parenthesized single
      * expression is grouping, not a one-tuple. A component is selected
@@ -4284,6 +4518,18 @@ module.exports = grammar({
      * prefix names a module or a declaration and which trailing segments
      * select members of a value (methods, projections, postfix forms). */
     identifier: _ => /[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*/,
+    /* A name whose last member is a string literal, ``Sigma."tʃ"``. It is
+     * one token, as a dotted identifier is, so no space is written
+     * around its ``.``. */
+    symbol_name: _ => token(seq(
+      /[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*/,
+      '."',
+      repeat(choice(
+        /[^"\\\n]/,
+        seq('\\', /./),
+      )),
+      '"',
+    )),
     integer: _ => /[0-9]+/,
     /* Floats admit trailing-dot (``1.``), leading-dot (``.5``), and
      * exponent-only (``1e-3``) forms alongside ``1.0`` and

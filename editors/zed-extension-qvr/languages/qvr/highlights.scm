@@ -23,7 +23,9 @@
   "aff"
   "algebra"
   "along"
+  "alphabet"
   "arc"
+  "arcs"
   "as"
   "assert"
   "assume"
@@ -57,6 +59,7 @@
   "curry_right"
   "dagger"
   "decoder"
+  "decoding"
   "deduction"
   "define"
   "dependency"
@@ -69,6 +72,7 @@
   "effect_law"
   "else"
   "encoder"
+  "entries"
   "eps"
   "equations"
   "estimator"
@@ -105,6 +109,7 @@
   "initial"
   "input"
   "instance"
+  "instantiate"
   "interpret"
   "intersect"
   "introduces"
@@ -168,6 +173,7 @@
   "refines"
   "relation"
   "renaming"
+  "report"
   "resume"
   "resumes"
   "return"
@@ -185,10 +191,12 @@
   "signature"
   "sorts"
   "start"
+  "state"
   "states"
   "static"
   "string_graph"
   "structure"
+  "support"
   "sweep"
   "syntax"
   "template"
@@ -206,6 +214,7 @@
   "true"
   "unary"
   "union"
+  "unique"
   "unknown"
   "update"
   "using"
@@ -215,6 +224,7 @@
   "via"
   "view"
   "weight"
+  "weights"
   "when"
   "where"
   "with"
@@ -468,6 +478,7 @@
   "--"
   "->"
   "."
+  ".."
   "..."
   "/"
   ":"
@@ -501,6 +512,7 @@
 ; ---------------------------------------------------------------------------
 
 (object_decl "object" @keyword)
+(alphabet_spec "alphabet" @keyword name: (identifier) @type)
 (index_decl "index" @keyword)
 (index_map_decl ["index" "map"] @keyword)
 (category_decl    names: (identifier) @type)
@@ -567,12 +579,14 @@
 (relation_binary_operation) @keyword
 (relation_unary_recipe source: (identifier) @type)
 (relation_projection_recipe "project" @keyword source: (identifier) @type)
+(relation_instance_recipe "instantiate" @keyword source: (identifier) @type)
 (relation_conditioning_recipe "condition" @keyword source: (identifier) @type)
 (relation_auto_intersection_recipe "auto_intersect" @keyword source: (identifier) @type)
 (relation_binary_recipe source: (identifier) @type other: (identifier) @type)
 (relation_join_recipe ["join" "keep_shared"] @keyword source: (identifier) @type other: (identifier) @type)
 (relation_algebra) @type.builtin
 (relation_tape_direction) @keyword
+(relation_spec name: (identifier) @function)
 (relation_tape_decl alphabet: (identifier) @type)
 (relation_boundary_kind) @keyword
 (relation_boundary_decl weight: (identifier) @variable.parameter)

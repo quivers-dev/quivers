@@ -160,12 +160,14 @@ def auto_intersect(
 
     states: list[_State] = [(mark.state, (), ()) for mark in topology.initial]
     indexes = {state: i for i, state in enumerate(states)}
-    initial = tuple(Boundary(i, mark.weight) for i, mark in enumerate(topology.initial))
+    initial = tuple(
+        Boundary(state=i, weight=mark.weight) for i, mark in enumerate(topology.initial)
+    )
     final: list[Boundary] = []
     arcs: list[Arc] = []
     for source, (state, a, b) in enumerate(states):
         if not a and not b and (slot := topology._final_slots.get(state)) is not None:
-            final.append(Boundary(source, slot))
+            final.append(Boundary(state=source, weight=slot))
         for arc in native.get(state, ()):
             if remaining == 0:
                 raise RelationLimitError("auto-intersection exceeds max_work")
@@ -186,15 +188,17 @@ def auto_intersect(
                     raise RelationLimitError("auto-intersection exceeds max_states")
                 indexes[config] = target
                 states.append(config)
-            arcs.append(Arc(source, target, arc.labels, arc.weight))
+            arcs.append(
+                Arc(source=source, target=target, labels=arc.labels, weight=arc.weight)
+            )
     checked = RelationTopology(
-        topology.tapes,
-        topology.input_tapes,
-        len(states),
-        tuple(arcs),
-        initial,
-        tuple(final),
-        topology.weight_names,
+        tapes=topology.tapes,
+        input_tapes=topology.input_tapes,
+        n_states=len(states),
+        arcs=tuple(arcs),
+        initial=initial,
+        final=tuple(final),
+        weight_names=topology.weight_names,
     )
     return RationalRelation(checked, relation.module(), algebra=relation.algebra)
 

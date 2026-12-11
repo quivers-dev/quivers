@@ -358,6 +358,7 @@ def _describe(step: ProgramStep) -> str:
         "observe_step": "an `observe` step",
         "marginalize_step": "a `marginalize` block",
         "let_step": "a `let` step",
+        "report_step": "a `report` step",
         "call_step": "a call",
         "score_step": "a `score` step",
     }.get(str(step.kind), "a step")

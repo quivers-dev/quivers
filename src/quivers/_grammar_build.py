@@ -10,6 +10,8 @@ build fallback.
 
 from __future__ import annotations
 
+# the wheel build runs this module on its own, before quivers is importable,
+# so it hashes with the standard library rather than quivers.qiec.digests
 import hashlib
 import json
 import os
@@ -28,7 +30,7 @@ _NATIVE_LIBRARY_STEM = "qvr_grammar"
 
 
 def _packaged_grammar_dir() -> Path:
-    return Path(__file__).resolve().parent / "_grammar_data"
+    return Path(__file__).resolve().parent / "dsl" / "_grammar_data"
 
 
 def _development_grammar_dir() -> Path | None:
@@ -210,7 +212,7 @@ def _validate_native_manifest(
 def _bundled_shared_lib() -> Path | None:
     """Return the verified wheel-native parser, or ``None`` in source trees."""
 
-    native_dir = Path(__file__).resolve().parent / "_grammar_native"
+    native_dir = Path(__file__).resolve().parent / "dsl" / "_grammar_native"
     library = native_dir / f"{_NATIVE_LIBRARY_STEM}{_shared_lib_extension()}"
     manifest = native_dir / "manifest.json"
     if not library.exists() and not manifest.exists():

@@ -73,7 +73,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/quivers
-        key: grammar-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('grammars/qvr/src/**', 'src/quivers/dsl/_grammar_build.py') }}
+        key: grammar-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('grammars/qvr/src/**', 'src/quivers/_grammar_build.py') }}
 
     - name: Compile grammar
       shell: bash
@@ -91,23 +91,58 @@ runs:
     # generator release that produced the checked-in files.
     - name: Install the tree-sitter generator
       shell: bash
-      run: npm install --global tree-sitter-cli@0.26.7
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        version=0.26.7
+        if npm install --global "tree-sitter-cli@$version" && tree-sitter --version; then
+          exit 0
+        fi
+
+        # retry the same pinned binary via the GitHub releases API
+        gh release download "v$version" --repo tree-sitter/tree-sitter \
+          --pattern tree-sitter-linux-x64.gz --output "$RUNNER_TEMP/tree-sitter.gz" --clobber
+        gzip -df "$RUNNER_TEMP/tree-sitter.gz"
+        chmod +x "$RUNNER_TEMP/tree-sitter"
+        "$RUNNER_TEMP/tree-sitter" --version
+        printf '%s\n' "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
     - name: Install Chez Scheme and JAGS
       if: inputs.tools == 'languages'
       shell: bash
       run: |
-        sudo apt-get -o Acquire::Retries=5 update
-        sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends chezscheme jags
+        options=(-o Acquire::Retries=5)
+        sudo apt-get "${options[@]}" update
+        # some GitHub-hosted Ubuntu runners lack the Ubuntu archive in APT
+        if ! apt-cache show chezscheme >/dev/null 2>&1 || ! apt-cache show jags >/dev/null 2>&1; then
+          . /etc/os-release
+          test "$ID" = ubuntu
+          sources=$(mktemp -d "$RUNNER_TEMP/quivers-apt.XXXXXX")
+          cat > "$sources/ubuntu.sources" <<EOF
+        Types: deb
+        URIs: https://archive.ubuntu.com/ubuntu/
+        Suites: $VERSION_CODENAME $VERSION_CODENAME-updates $VERSION_CODENAME-security
+        Components: main universe
+        Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+        EOF
+          chmod a+rx "$sources"
+          options+=(-o Dir::Etc::sourcelist=/dev/null -o "Dir::Etc::sourceparts=$sources")
+          sudo apt-get "${options[@]}" update
+        fi
+        sudo apt-get "${options[@]}" install -y --no-install-recommends chezscheme jags
 
     - name: Install stanc
       if: inputs.tools == 'languages'
       shell: bash
       env:
         STANC_VERSION: ${{ inputs.stanc-version }}
+        GH_TOKEN: ${{ github.token }}
       run: |
-        curl -fsSL --retry 5 -o "$RUNNER_TEMP/stanc" \
-          "https://github.com/stan-dev/stanc3/releases/download/${STANC_VERSION}/linux-stanc"
+        if ! curl -fsSL --retry 5 -o "$RUNNER_TEMP/stanc" \
+          "https://github.com/stan-dev/stanc3/releases/download/${STANC_VERSION}/linux-stanc"; then
+          gh release download "$STANC_VERSION" --repo stan-dev/stanc3 \
+            --pattern linux-stanc --output "$RUNNER_TEMP/stanc" --clobber
+        fi
         sudo install -m 0755 "$RUNNER_TEMP/stanc" /usr/local/bin/stanc
         stanc --version
 

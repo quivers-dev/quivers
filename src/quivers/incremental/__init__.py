@@ -15,7 +15,11 @@ Every key that depends on the engine includes
 [`engine_identity`][quivers.incremental.engine.engine_identity].
 """
 
-from quivers.incremental.engine import engine_identity
+from quivers.incremental.engine import (
+    backend_identities,
+    engine_identity,
+    source_fingerprint,
+)
 from quivers.incremental.fits import (
     ArrayLike,
     CachedRun,
@@ -26,6 +30,7 @@ from quivers.incremental.fits import (
     FitKey,
     FitKind,
     KeyedDigest,
+    entry_source_digest,
     program_source_digest,
     value_digest,
 )
@@ -35,6 +40,8 @@ from quivers.incremental.identity import (
     SourceHash,
     StatementHash,
     check_source,
+    entry_statements,
+    entry_statements_digest,
     head_grammar,
     identify,
     source_hash,
@@ -128,9 +135,13 @@ __all__ = [
     "check_migration_invariance",
     "check_source",
     "corpus_files",
+    "entry_statements",
+    "entry_statements_digest",
     "default_cache_directory",
     "default_hops",
+    "backend_identities",
     "engine_identity",
+    "source_fingerprint",
     "find_project_root",
     "head_grammar",
     "identify",
@@ -138,6 +149,7 @@ __all__ = [
     "specialization_key",
     "statement_hashes",
     "statements_digest",
+    "entry_source_digest",
     "program_source_digest",
     "value_digest",
 ]

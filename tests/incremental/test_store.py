@@ -161,3 +161,58 @@ def test_refreshing_a_pointer_never_exposes_a_mixed_record(tmp_path: Path) -> No
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(replace, range(32)))
+
+
+def _foreign_files(store: ArtifactStore) -> list[Path]:
+    """Write files the store never writes, beside the ones it does.
+
+    Parameters
+    ----------
+    store : ArtifactStore
+        A store holding at least one ``fit`` entry.
+
+    Returns
+    -------
+    list[Path]
+        The foreign files, including binary sidecars named after an entry.
+    """
+    metadata = next((store.root / "v1" / "fit").rglob("*.json"))
+    shard = metadata.parent
+    foreign = [
+        shard / f"._{metadata.name}",
+        shard / f"._{metadata.stem}.bin",
+        shard / "notes.json",
+        shard / f"{key('elsewhere')}.json",
+        store.root / "v1" / "._fit",
+        store.root / "v1" / "fit" / "xx" / f"{key('misplaced')}.json",
+        store.root / "v1" / "Upper" / shard.name / metadata.name,
+    ]
+    for path in foreign:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"\x00\x05\x16\x07\xb0 not utf-8 \xff")
+    return foreign
+
+
+def test_files_the_store_did_not_write_are_not_entries(tmp_path: Path) -> None:
+    store = ArtifactStore(tmp_path)
+    store.put("fit", key("a"), b"payload")
+    foreign = _foreign_files(store)
+    assert [entry.key for entry in store.entries()] == [key("a")]
+    assert store.usage().entries == 1
+    store.put("fit", key("b"), b"other")
+    assert store.prune(max_bytes=10**9) == ()
+    assert {entry.key for entry in store.entries("fit")} == {key("a"), key("b")}
+    assert store.clear() == 2
+    assert store.entries() == ()
+    assert all(path.exists() for path in foreign)
+
+
+def test_clearing_removes_a_corrupt_entry(tmp_path: Path) -> None:
+    store = ArtifactStore(tmp_path)
+    store.put("fit", key("a"), b"payload")
+    next((tmp_path / "v1" / "fit").rglob("*.json")).write_text("{")
+    with pytest.raises(StoreError, match="corrupt cache entry"):
+        store.entries()
+    assert store.clear("fit") == 1
+    assert store.entries() == ()
+    assert not (tmp_path / "v1" / "fit").exists()

@@ -3134,12 +3134,14 @@ type QiecFeature = Literal[
     "deduction-outcomes",
     "deduction-linear-goal",
     "text-relation-query",
+    "string-graph-query",
     "deduction-rule-guard",
     "rule-log-weight",
     "bounded-index",
     "reduction",
     "projective-tree-partition",
     "dpp-log-prob",
+    "symbolic-traverse",
     "directed-tree-log-partition",
     "rowwise",
     "cholesky-factor",
@@ -4082,6 +4084,13 @@ def _dpp_bodies(module: QiecModule) -> tuple[StableId, ...]:
     return _native_term_bodies(module, lambda node: isinstance(node, tm.DppLogProb))
 
 
+def _traverse_bodies(module: QiecModule) -> tuple[StableId, ...]:
+    """Find traversals over a symbolic extent in computations and handlers."""
+    return _native_term_bodies(
+        module, lambda node: isinstance(node, tm.Traverse | tm.IndexFold)
+    )
+
+
 def _interval_handlers(module: QiecModule) -> tuple[StableId, ...]:
     """Find the nominal native interval handlers in a checked module."""
     return tuple(
@@ -4138,7 +4147,10 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
         _OUTCOME_SEMANTICS
         | fo.DeductionLinearGoal
         | fo.DeductionBooleanChart
-        | fo.TextRelationQuery,
+        | fo.TextRelationQuery
+        | fo.TapeSymbols
+        | fo.StringGraphQuery
+        | fo.StringGraphBeliefQuery,
         (
             *computed_weights,
             *_guarded_deduction_bodies(module),
@@ -4206,9 +4218,16 @@ def outcome_capability_diagnostics(
             "has no checked runtime for certified linear deduction goals",
         ),
         (
-            _outcome_dependents(module, fo.TextRelationQuery),
+            _outcome_dependents(module, fo.TextRelationQuery | fo.TapeSymbols),
             "text-relation-query",
             "has no checked runtime for sparse text relations",
+        ),
+        (
+            _outcome_dependents(
+                module, fo.StringGraphQuery | fo.StringGraphBeliefQuery
+            ),
+            "string-graph-query",
+            "has no checked runtime for string graph queries",
         ),
         (
             _outcome_dependents(module, fo.DeductionBooleanChart),
@@ -4231,6 +4250,11 @@ def outcome_capability_diagnostics(
             "has no checked runtime for finite DPP inventory likelihoods",
         ),
         (
+            _outcome_dependents(module, None, _traverse_bodies(module)),
+            "symbolic-traverse",
+            "has no checked runtime for a traversal over a data-sized extent",
+        ),
+        (
             _outcome_dependents(module, None, _directed_tree_bodies(module)),
             "directed-tree-log-partition",
             "has no checked runtime for directed tree log partitions",
@@ -4245,7 +4269,14 @@ def outcome_capability_diagnostics(
     for affected, feature, detail in queries:
         roots = (
             affected
-            if feature in ("resumption-interval", "text-relation-query") and not entries
+            if feature
+            in (
+                "resumption-interval",
+                "text-relation-query",
+                "string-graph-query",
+                "symbolic-traverse",
+            )
+            and not entries
             else entries & affected
         )
         diagnostics.extend(

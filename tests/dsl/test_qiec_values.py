@@ -483,3 +483,57 @@ def _inline(value: object, bindings: dict[str, object]) -> object:
     if isinstance(value, ConstructorValue):
         return value.with_(fields=tuple(_inline(f, bindings) for f in value.fields))
     return value
+
+
+@pytest.mark.parametrize(
+    "call",
+    ["kept(p.copy)", "by_record({copy = p.copy})"],
+    ids=["projection", "record"],
+)
+def test_an_extent_binder_is_read_off_a_tensor_argument_s_shape(call: str) -> None:
+    module = _module(
+        f"""\
+record Weights {{copy : Real[Fin 3]}}
+
+define kept[s : Nat](copy : Real[Fin s]) : Real[Fin s] !{{}} =
+    return copy
+
+define by_record[s : Nat](r : {{copy : Real[Fin s]}}) : Real[Fin s] !{{}} =
+    return r.copy
+
+define made() : Weights !{{}} =
+    return {{copy = [0.1, 0.2, 0.3]}}
+
+define main() : Real[Fin 3] !{{}} =
+    let p <- made()
+    let t <- {call}
+    return t
+""",
+        declarations="",
+    )
+    # main checks at Real[Fin 3] only if the call solved s = 3
+    value = run_named(module, "main", ()).value
+    assert isinstance(value, torch.Tensor)
+    assert value.tolist() == pytest.approx([0.1, 0.2, 0.3])
+
+
+def test_an_extent_binder_read_off_two_shapes_must_agree() -> None:
+    with pytest.raises(QiecDiagnosticError) as raised:
+        _module(
+            """\
+define paired[s : Nat](a : Real[Fin s], b : Real[Fin s]) : Real !{} =
+    return 0.0
+
+define main() : Real !{} =
+    let t <- paired([1.0, 2.0], [1.0, 2.0, 3.0])
+    return t
+""",
+            declarations="",
+        )
+    # the first argument fixes s = 2, so the second, checked against
+    # Real[Fin 2], is refused at its own literal
+    assert (
+        "list literal has 3 entries where Real[Fin 2] is expected"
+        in raised.value.message
+    )
+    assert ":6:32:" in str(raised.value)

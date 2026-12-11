@@ -296,7 +296,7 @@ def _check_refused(unit: DocumentUnit, root: Path) -> None:
         its marker names.
     """
     try:
-        loads(unit.source, roots=(root,))
+        loads(unit.source, roots=(root,), file_path=unit.document)
         flat = interpret_source(unit.source, label=unit.document, roots=(root,))
         check_module_language(
             flat, module_name=module_stem(unit.document), file_path=unit.document
@@ -385,7 +385,7 @@ def compile_unit(unit: DocumentUnit) -> None:
             elif route == "refused":
                 _check_refused(unit, root)
             elif route == "module":
-                loads(unit.source, roots=(root,))
+                loads(unit.source, roots=(root,), file_path=unit.document)
             else:
                 lower_flat_to_qiec(
                     interpret_source(unit.source, label=unit.document, roots=(root,)),

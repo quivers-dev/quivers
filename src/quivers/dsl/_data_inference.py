@@ -35,6 +35,7 @@ from quivers.dsl.ast_nodes import (
     SampleStep,
 )
 from quivers.dsl.compiler._prelude import CompileError
+from quivers.qiec.structures import StructureDecl
 from quivers.qiec import (
     Call,
     Gather,
@@ -208,17 +209,289 @@ def infer_data_objects(
     families: FamilyCatalog | None = None,
 ) -> Module:
     """Replace ``FinSet _`` when the checked inputs provide consistent evidence."""
+    extents = data_object_extents(
+        module, data, checked_source=checked_source, families=families
+    )
+    return _specialize_program_parameters(
+        with_data_object_extents(module, extents), data, families=families
+    )
+
+
+def with_data_object_extents(module: Module, extents: Mapping[str, int]) -> Module:
+    """Write each open object's solved size into its declaration.
+
+    Parameters
+    ----------
+    module : Module
+        The module, declaring objects as ``FinSet _``.
+    extents : Mapping[str, int]
+        The solved size of each open object.
+
+    Returns
+    -------
+    Module
+        The module with ``FinSet N`` for each solved object, or the module
+        itself when there is none.
+    """
+    if not extents:
+        return module
+    statements = []
+    for statement in module.statements:
+        if isinstance(statement, ObjectDecl) and any(
+            name in extents for name in statement.names
+        ):
+            for name in statement.names:
+                statements.append(
+                    statement.with_(
+                        names=(name,),
+                        init=TypeFromExpr(
+                            expr=DiscreteConstructor(
+                                constructor="FinSet", args=(str(extents[name]),)
+                            )
+                        ),
+                    )
+                )
+        else:
+            statements.append(statement)
+    return module.with_(statements=tuple(statements))
+
+
+def specialize_data_extents(
+    checked: QiecModule,
+    extents: Mapping[str, int],
+    structures: Sequence[StructureDecl],
+) -> QiecModule | None:
+    """Specialize a checked module at the solved sizes of its open objects.
+
+    An open object ``object A : FinSet _`` is a static index binder of each
+    program that reads it, in the program's computation and its entry. The
+    specialized module substitutes the size for the binder and drops it,
+    as a run specializes a static telescope, so the checked body is used
+    as it is: a collection form over the object stays one loop, and the
+    module's size does not depend on the data.
+
+    Parameters
+    ----------
+    checked : QiecModule
+        The module checked with its objects open.
+    extents : Mapping[str, int]
+        The solved size of each open object.
+    structures : Sequence[StructureDecl]
+        The structure declarations of the module with the sizes written,
+        whose object declarations replace the open ones.
+
+    Returns
+    -------
+    QiecModule or None
+        The specialized module, or ``None`` when a binder of an object's
+        name appears anywhere but a telescope's top level (a nested binder
+        that would capture the substitution), which re-elaboration handles.
+    """
+    from quivers.qiec.kinds import IndexBinder, NatSort
+    from quivers.qiec.substitution import (
+        StaticSubstitution,
+        substitute_computation,
+        substitute_index,
+        substitute_predicate,
+        substitute_row,
+        substitute_type,
+    )
+    from quivers.qiec.types import IndexLiteral
+
+    substitution = StaticSubstitution(
+        indices=tuple(
+            (name, IndexLiteral(value=size, sort=NatSort()))
+            for name, size in sorted(extents.items())
+        )
+    )
+
+    def opens(telescope: tuple[object, ...]) -> bool:
+        return any(
+            isinstance(binder, IndexBinder) and binder.name in extents
+            for binder in telescope
+        )
+
+    def kept(telescope: tuple[object, ...]) -> tuple[object, ...]:
+        return tuple(
+            binder
+            for binder in telescope
+            if not (isinstance(binder, IndexBinder) and binder.name in extents)
+        )
+
+    def nested_binders(term: object) -> bool:
+        from quivers.qiec.module import _children
+
+        pending = [term]
+        while pending:
+            node = pending.pop()
+            if isinstance(node, IndexBinder) and node.name in extents:
+                return True
+            pending.extend(_children(node))
+        return False
+
+    # only a program reads the module's object: a define naming an open
+    # object binds its own extent, which each call instantiates
+    programs = {entry.computation for entry in checked.entries}
+    computations = []
+    for computation in checked.computations:
+        if computation.id not in programs or not opens(computation.telescope):
+            computations.append(computation)
+            continue
+        if nested_binders(computation.body):
+            return None
+        computations.append(
+            computation.with_(
+                telescope=kept(computation.telescope),
+                parameters=tuple(
+                    parameter.with_(type=substitute_type(parameter.type, substitution))
+                    for parameter in computation.parameters
+                ),
+                body=substitute_computation(computation.body, substitution),
+                type=computation.type.with_(
+                    effects=substitute_row(computation.type.effects, substitution),
+                    result=substitute_type(computation.type.result, substitution),
+                ),
+                predicates=tuple(
+                    substitute_predicate(item, substitution)
+                    for item in computation.predicates
+                ),
+            )
+        )
+    entries = []
+    for entry in checked.entries:
+        if not opens(entry.telescope):
+            entries.append(entry)
+            continue
+        entries.append(
+            entry.with_(
+                telescope=kept(entry.telescope),
+                parameters=tuple(
+                    parameter.with_(type=substitute_type(parameter.type, substitution))
+                    for parameter in entry.parameters
+                ),
+                sites=tuple(
+                    site.with_(
+                        batch=tuple(
+                            axis.with_(size=substitute_index(axis.size, substitution))
+                            for axis in site.batch
+                        ),
+                        event=tuple(
+                            axis.with_(size=substitute_index(axis.size, substitution))
+                            for axis in site.event
+                        ),
+                    )
+                    for site in entry.sites
+                ),
+            )
+        )
+    written = {
+        structure.name: structure
+        for structure in structures
+        if structure.kind == "object" and structure.name in extents
+    }
+    return checked.with_(
+        computations=tuple(computations),
+        entries=tuple(entries),
+        structures=tuple(
+            written.get(structure.name, structure)
+            if structure.kind == "object"
+            else structure
+            for structure in checked.structures
+        ),
+    )
+
+
+class UnsizedObjectError(CompileError):
+    """An open object that the bound entry reaches and no datum sizes.
+
+    Parameters
+    ----------
+    entry : str
+        The entry the data are bound to.
+    objects : tuple[str, ...]
+        The unsized objects, in name order.
+    """
+
+    def __init__(self, entry: str, objects: tuple[str, ...]) -> None:
+        self.entry = entry
+        self.objects = objects
+        listed = ", ".join(repr(name) for name in objects)
+        noun = "object" if len(objects) == 1 else "objects"
+        super().__init__(
+            f"no datum of {entry!r} determines the size of its open {noun} "
+            f"{listed}; supply data whose checked shape or index range "
+            "determines it, or replace `FinSet _` with an explicit size"
+        )
+
+
+def data_object_extents(
+    module: Module,
+    data: Mapping[str, object],
+    *,
+    entry_name: str | None = None,
+    checked_source: tuple[Module, QiecModule] | None = None,
+    families: FamilyCatalog | None = None,
+) -> dict[str, int]:
+    """Solve the size of each open object from the checked inputs.
+
+    With an entry, the objects solved are exactly the open objects the
+    checked entry's telescope binds, which are the ones its parameters and
+    body reach, in its own module or an imported one, and a datum sizes
+    an object only through a parameter of that entry. An open object no
+    entry of the binding reaches keeps its open declaration.
+
+    Parameters
+    ----------
+    module : Module
+        The module, declaring objects as ``FinSet _``.
+    data : Mapping[str, object]
+        The data by parameter name.
+    entry_name : str or None
+        The entry the data are bound to; None binds every entry's
+        parameters and solves every open object.
+    checked_source : tuple[Module, QiecModule] or None
+        The module checked with its objects open, reused when it is the
+        same source.
+    families : FamilyCatalog or None
+        The native families the module is checked with.
+
+    Returns
+    -------
+    dict[str, int]
+        Each solved object's size; empty when the module declares none.
+
+    Raises
+    ------
+    UnsizedObjectError
+        If the entry reaches an open object no datum sizes.
+    CompileError
+        If the data give inconsistent sizes, an index outside a size, no
+        entry of the given name, or, without an entry, no size for an
+        open object.
+    """
     inferred = _inferred_objects(module)
     if not inferred:
-        return _specialize_program_parameters(
-            module, data, checked_source=checked_source, families=families
-        )
+        return {}
     checked = _checked_source(module, checked_source, families)
+    entries = checked.entries
+    if entry_name is not None:
+        bound = next((item for item in entries if item.name == entry_name), None)
+        if bound is None:
+            raise CompileError(f"entry {entry_name!r} has no checked input contract")
+        entries = (bound,)
+        reached = {binder.name for binder in bound.telescope if binder.name in inferred}
+        inferred = {
+            name: declaration
+            for name, declaration in inferred.items()
+            if name in reached
+        }
+        if not inferred:
+            return {}
     evidence: dict[str, tuple[int, str]] = {}
     affine_equations: list[tuple[IndexTerm, int]] = []
     affine_sources: set[str] = set()
     lower_bounds: dict[str, tuple[int, str]] = {}
-    for entry in checked.entries:
+    for entry in entries:
         for dimension, size, source in _shape_equations(entry, data, inferred):
             affine_equations.append((dimension, size))
             affine_sources.add(source)
@@ -273,6 +546,8 @@ def infer_data_objects(
             )
         evidence.setdefault(axis, (minimum, source))
     if missing := sorted(set(inferred) - set(evidence)):
+        if entry_name is not None:
+            raise UnsizedObjectError(entry_name, tuple(missing))
         name = missing[0]
         declaration = inferred[name]
         raise CompileError(
@@ -280,27 +555,7 @@ def infer_data_objects(
             declaration.line,
             declaration.col,
         )
-    statements = []
-    for statement in module.statements:
-        if isinstance(statement, ObjectDecl) and any(
-            name in inferred for name in statement.names
-        ):
-            for name in statement.names:
-                statements.append(
-                    statement.with_(
-                        names=(name,),
-                        init=TypeFromExpr(
-                            expr=DiscreteConstructor(
-                                constructor="FinSet", args=(str(evidence[name][0]),)
-                            )
-                        ),
-                    )
-                )
-        else:
-            statements.append(statement)
-    return _specialize_program_parameters(
-        module.with_(statements=tuple(statements)), data, families=families
-    )
+    return {name: evidence[name][0] for name in inferred}
 
 
 def _specialize_program_parameters(

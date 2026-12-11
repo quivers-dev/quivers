@@ -19,7 +19,13 @@ define clamp(x : Real, low : Real, high : Real) : Real !{} =
 ```
 
 A call is checked against the signature, and the body is checked to return the declared type and
-to perform no effect outside the row.
+to perform no effect outside the row. Each argument is checked against its parameter's declared
+type, under the call's static arguments, so a literal takes its type from the parameter: `half(3)`
+passes the `Real` `3.0`, a list literal passed for a `Real[Place]` parameter lists one entry per
+element of `Place`, and `D.None` passed for a `D.Option[Int]` parameter is that option, with no
+annotation. A record literal passed for an open record parameter, such as the weights of a
+relation query, elaborates each field the callee requires against that field's type. An argument
+of another type is refused, naming the call and the argument.
 
 ## Declaration form
 
@@ -49,6 +55,23 @@ define identity[A : Type](value : A) : A !{} =
 define four() : Int !{} =
     let value <- identity[Int](4)
     return value
+```
+
+An object is an extent by its size wherever an index is: with `object Row : FinSet 3`,
+`Real[Fin Row]` is `Real[Fin 3]`, in a signature, a body, or a record's field. An object declared
+`FinSet _` has no size of its own, so a define whose parameter, result, or effect types name it is
+generic in it: the object's name becomes a `Nat` binder of the define, after the declared ones,
+which a call infers from its operands and a run reads off its arguments. Below, `counted` runs on
+any number of messages, and a program over the same object calls it at the size its data fix.
+Anywhere else, such as a record's field or a body's annotation in a define whose signature does not
+name it, an open object is refused.
+
+<!-- compile: qiec -->
+```qvr
+object Message : FinSet _
+
+define counted(messages : String[Fin Message]) : Real[Fin Message] !{} =
+    return map(messages, m -> 1.0)
 ```
 
 A body may be followed by a `where` block of indented `define`s, visible only in that body and
@@ -121,6 +144,22 @@ define zeros[n : Nat]() : Real[Fin n] !{} =
 
 define three_zeros() : Real[Fin 3] !{} =
     zeros()
+```
+
+An operand's type determines an extent through the shape of a tensor anywhere in it, a record
+field's included: a `Real[Fin 3]` argument fixes `s` to `3` for a parameter `copy : Real[Fin s]` or
+`r : {copy : Real[Fin s]}`, and two operands that fix one binder to different extents are refused.
+
+<!-- compile: qiec -->
+```qvr
+record Weights {copy : Real[Fin 3]}
+
+define copies[s : Nat](r : {copy : Real[Fin s]}) : Real[Fin s] !{} =
+    return r.copy
+
+define read_copies(w : Weights) : Real[Fin 3] !{} =
+    let c <- copies({copy = w.copy})
+    return c
 ```
 
 Effect requests also use their operands and expected result. Handler applications also use the

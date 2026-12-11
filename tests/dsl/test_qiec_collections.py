@@ -275,3 +275,30 @@ def test_collection_delimiters_accept_hanging_indents() -> None:
 """
     )
     assert host_value(run_named(module, "hanging", ()).value) == (2.0, 4.0)
+
+
+def test_a_traverse_nested_in_a_traversed_function_runs() -> None:
+    # each traversal names its item calls afresh, so the inner traversal's
+    # locals never rebind the outer one's
+    module = _module(
+        """define scaled(x : Real, s : Real) : Real !{} =
+    return x * s
+
+define picked(x : Real) : Real !{} =
+    return x + 1.0
+
+define table(xs : Real[Fin 3]) : Real[Fin 2, Fin 3] !{} =
+    let rs <- traverse([1.0, 2.0], s -> traverse(xs, x -> scaled(x, s)))
+    return rs
+
+define repeated(xs : Real[Fin 3]) : Real[Fin 3, Fin 3] !{} =
+    let rs <- traverse([1, 2, 3], i -> traverse(xs, x -> picked(x)))
+    return rs
+"""
+    )
+    xs = (torch.tensor([1.0, 2.0, 3.0]),)
+    assert host_value(run_named(module, "table", xs).value) == (
+        (1.0, 2.0, 3.0),
+        (2.0, 4.0, 6.0),
+    )
+    assert host_value(run_named(module, "repeated", xs).value) == ((2.0, 3.0, 4.0),) * 3

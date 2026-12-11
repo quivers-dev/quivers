@@ -97,6 +97,38 @@ qvr run vectors.qvr total 1.0 2.0 3.0 --static n=3
 A static value is a closed type, index, effect application, or, for a `Nat` binder, an integer. No
 source variable may remain free in it.
 
+A `Nat` binder that shapes an axis of a parameter's type may be left out: the run reads it off the
+argument, as a program's run reads an extent off its data: for `define ones[n : Nat](messages :
+String[Fin n])`, `qvr run model.qvr ones '["a", "b", "c"]'` fixes `n` at 3. A binder that is given
+must agree with the arguments it shapes, and a binder no parameter's axis shapes must be given.
+
+### JSON arguments {#json-arguments}
+
+A JSON argument, a `--data` binding, an experiment's `data` file, and a fit's input are read at the
+parameter's checked type:
+
+| Checked type | JSON form |
+| --- | --- |
+| `Unit` | `null` |
+| a number, a truth value, or a tensor of them | a number, a Boolean, or nested arrays of them |
+| `String`, or a tensor of strings | a string, or nested arrays of strings |
+| a record `{a : A, b : B}` | an object with exactly those keys |
+| a variant `<a : A, b : B>` | an object with one key, the label, holding the payload |
+| a product `A * B` | an array with one item per component |
+| a family shaped like a list (a constructor with no fields and one taking an element and the family, as `std.data.List`) | an array of elements |
+| a family shaped like an option (a constructor with no fields and one with one field, as `std.data.Option`) | `null` for the empty case, the payload otherwise |
+| any other family without indices | an object with one key, a constructor, holding an array of its fields |
+| a tensor of records, variants, products, or families | nested arrays of their forms |
+
+A family's form is read off its constructors, never its name, so a family of one's own with the
+shape of a list or an option reads like `std.data.List` or `std.data.Option`. A ragged collection
+is a list of records, or a tensor of options (`(Option[Real])[Fin n]` with `null` where a value is
+missing). A value that does not read is refused with the argument's position, parameter, and
+checked type, then the path into it and the type expected there:
+`argument 0 (r) does not inhabit {hyp : String, refs : Seq[{text : String, who : String}], score :
+Maybe[Real]}: $r.refs[0] does not read as {text : String, who : String}: missing text`; an experiment
+refuses a data file at its `data` clause, `cannot bind 'r' from 'r.json': ...`.
+
 `--exact` runs a computation over the rationals instead of `float64`. A float argument is the
 decimal it spells, and the result is exact:
 
@@ -116,6 +148,26 @@ value is reported as indeterminate, and a program run is still refused:
 qvr run --holes holed.qvr use 4
 # use = indeterminate, stopped where ?helper is needed : Int
 ```
+
+Inside a project (a directory with `qvr.toml`, `.qvr`, or `.git`, or with `$QVR_CACHE_DIR` set),
+`qvr run FILE` keeps the checked module in the project cache. A later run of the same file reads it
+instead of checking the module graph again, as long as the file, every module it imports, every
+table a relation reads, and the package's manifest and lockfile are unchanged and the same version
+of Quivers runs it; any change checks again. A fit checks its program once: the program is
+lowered under a placeholder module name, with a record of every identity derived from that name,
+and the experiment plan (which names the module after its file) and the fit (which names it
+`source`) each give it their name by re-deriving those identities. The result equals checking the
+module under that name, so every hash an experiment record or lockfile holds is unchanged. The
+lowering is kept in the project cache under the program's sources, the tables it reads, and the
+engine, with no module name in the key.
+
+A kept module is stored as a Python pickle, which runs code when it is read, so each entry is
+signed with a key kept in the user's own configuration directory (`$XDG_CONFIG_HOME/quivers/cache-key`,
+by default `~/.config/quivers/cache-key`, made on first use and readable by its owner alone). An
+entry is read only when its signature is that key's: an unsigned entry, or one signed with another
+key, such as a cache shipped inside someone else's project, is never loaded; it is removed and the
+module checked again. A key file that cannot be read or does not hold a key stops the run with
+`qiec-run-cache`, naming the file.
 
 ### Program data and sites
 
@@ -178,7 +230,7 @@ qvr test --mutate grammar.qvr
 | `--fuel STEPS` | stop after `STEPS` evaluation steps with `qiec-run-fuel` |
 | `--trace` | print the execution trace events to stderr (without `--json`) |
 | `--json` | print, on success, the value, result type, runtime label, trace, entry kind, and for a program the log joint, or, on failure, the diagnostics |
-| `--runtime FILE.json` | use the provider configuration in `FILE.json` |
+| `--runtime FILE.json` | use the provider configuration in `FILE.json` instead of the entry's default runtime |
 
 *Fuel* is a bound on the number of evaluation steps. Without `--fuel` a run has no bound, so a
 recursive `define` or a generated [deduction](../../guides/deduction.md#the-framework) that does
@@ -207,6 +259,29 @@ A provider configuration names providers and their options:
 The `core` provider gives the reference machine, the distribution families, the standard
 [handlers](effects-and-handlers.md#handler-declarations), search, weights, and parameter lookup. An
 installed package may register another provider under the `quivers.qiec_runtime` entry-point group.
+
+A configuration is the whole runtime of a run: a handler it does not bind stays unbound, and a run
+that reaches it is refused with "no runtime clauses are attached". A *foreign* handler, such as the
+enumeration of a `marginalize` block, the search or settlement of a deduction, or a query of a
+text relation, states in its declaration what it computes, and the core provider serves it by that
+statement when the configuration names it with `{"kind": "declared"}` under `handlers`:
+
+```json
+{
+  "providers": [
+    {"name": "core", "options": {"handlers": {"Linear.query_linear_goal": {"kind": "declared"}}}}
+  ]
+}
+```
+
+A computation's *default runtime*,
+[`computation_runtime`][quivers.qiec.program_runtime.computation_runtime], is the core provider
+configured this way for every foreign handler the computation may reach. Without `--runtime`,
+`qvr run` and the REPL run each entry under its default runtime; so do `qvr test`,
+`qvr experiment`, meta evaluation, and law checks.
+[`run_named`][quivers.qiec.execution.run_named] called without a configuration attaches the core
+provider alone.
+
 When a structural program is invoked through `Program.run`, the core provider is composed with the
 attachments for its compiled encoders and decoders.
 

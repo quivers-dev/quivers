@@ -84,7 +84,7 @@ from pathlib import Path
 
 import torch
 from quivers.dsl import load, loads
-from quivers.qiec.structural_runtime import host_result
+from quivers.structural.runtime import host_result
 from quivers.structural import Term
 
 PACKAGE = Path("docs/examples/source/quantifier_scope")

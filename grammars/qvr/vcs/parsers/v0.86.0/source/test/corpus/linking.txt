@@ -1,0 +1,104 @@
+================================================================================
+holes, links, and shared sites
+================================================================================
+
+hole Worlds : sigs.WorldModel
+hole world.model : WorldModel
+
+link Worlds = worlds.boolean
+
+share A.fit.prior with B.fit.prior
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (hole_decl
+    (identifier)
+    (identifier))
+  (hole_decl
+    (identifier)
+    (identifier))
+  (link_decl
+    (identifier)
+    (identifier))
+  (share_decl
+    (identifier)
+    (identifier)))
+
+================================================================================
+hole, link, and share stay names outside their statements
+================================================================================
+
+object Obs : FinSet 4
+
+define link(hole : Real) : Real !{} =
+    let share <- link(hole)
+    return share + 1.0
+
+program share : Obs -> Obs
+    let hole <- sample Normal(loc=0.0, scale=1.0)
+    let link <- shift(hole, 2.0)
+    return link
+export share
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_decl
+    (identifier)
+    (discrete_constructor
+      (integer)))
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_bind_computation
+      (qiec_local_binding
+        (identifier))
+      (qiec_call_computation
+        (identifier)
+        (let_var
+          (identifier)))
+      (qiec_return_computation
+        (let_binop
+          (let_var
+            (identifier))
+          (let_literal
+            (float))))))
+  (program_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (sample_step
+      (identifier)
+      (identifier)
+      (identifier)
+      (named_draw_arg
+        (identifier)
+        (signed_number
+          (float)))
+      (named_draw_arg
+        (identifier)
+        (signed_number
+          (float))))
+    (call_step
+      (identifier)
+      (qiec_call_computation
+        (identifier)
+        (let_var
+          (identifier))
+        (let_literal
+          (float))))
+    (return_step
+      (identifier)))
+  (export_decl
+    (expr_ident
+      (identifier))))

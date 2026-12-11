@@ -194,7 +194,7 @@ _IW_PROGRAM = """
 object Row : FinSet 6
 object K : FinSet 2
 program p : Row -> Row
-    let S : K <- sample InverseWishart(df=5.0, scale_tril=[[1.0, 0.0], [0.3, 0.8]])
+    let S : K <- sample InverseWishart(df=5.0, scale_tril=[[1.0, 0.0], [0.3, 0.8]]) [over=[K, K]]
     observe y : Row <- MultivariateNormal(loc=[0.0, 0.0], covariance_matrix=S) [over=K]
     return y
 export p

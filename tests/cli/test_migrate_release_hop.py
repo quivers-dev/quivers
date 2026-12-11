@@ -23,6 +23,7 @@ from quivers.cli.migrations import v0_72_0_to_v0_73_0 as release
 from quivers.cli.migrations import v0_76_0_to_v0_77_0 as arrow_release
 from quivers.cli.migrations import v0_77_0_to_v0_78_0 as tensor_release
 from quivers.cli.migrations import v0_83_0_to_v0_84_0 as data_release
+from quivers.cli.migrations import v0_85_0_to_v0_86_0 as working_release
 from quivers.cli.migrations._common import SchemaView, parse_validated_source
 from quivers.cli.migrations._features import (
     Cut,
@@ -409,6 +410,30 @@ def test_data_dependency_hop_remains_a_registered_release_edge() -> None:
     assert MIGRATORS[edge] is data_release.migrate
     assert COVERAGE[edge] == data_release.SOURCE_RULE_COVERAGE == frozenset()
     assert edge not in IDENTITY_PAIRS
+
+
+def test_core_hop_follows_the_identity_registry_release() -> None:
+    release = (working_release.SOURCE_REVISION, working_release.TARGET_REVISION)
+    assert CHAIN[-4:] == ("v0.84.0", "v0.85.0", "v0.86.0", "HEAD")
+    assert release == ("v0.85.0", "v0.86.0")
+    assert MIGRATORS[release] is working_release.migrate
+    assert COVERAGE[release] == working_release.SOURCE_RULE_COVERAGE
+    assert ("v0.84.0", "v0.85.0") in IDENTITY_PAIRS
+    assert release not in IDENTITY_PAIRS
+    assert ("v0.86.0", "HEAD") in IDENTITY_PAIRS
+
+
+def test_positive_support_preserves_released_names_and_adds_a_recipe() -> None:
+    feature = next(f for f in working_release.FEATURES if f.name == "positive_support")
+    for probe in feature.probes:
+        before = parse_at(working_release.SOURCE_REVISION, probe.source)
+        after = parse_at(working_release.TARGET_REVISION, probe.source)
+        assert tree_signature(before) == tree_signature(after)
+        assert working_release.migrate(probe.source) == probe.source
+    source = b"relation accepted = support(language)\n"
+    with pytest.raises(MigrationError, match=r"v0\.85\.0"):
+        parse_at(working_release.SOURCE_REVISION, source)
+    parse_at(working_release.TARGET_REVISION, source)
 
 
 @pytest.mark.parametrize(

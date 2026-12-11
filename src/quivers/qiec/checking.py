@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Callable, Generator, Mapping
 from contextvars import ContextVar
 from functools import cached_property
@@ -97,6 +98,7 @@ from quivers.qiec.rows import (
     EMPTY_ROW_THEORY,
     RowCombination,
     RowContainment,
+    RowOptional,
     RowPredicate,
     RowTheory,
     entails,
@@ -110,7 +112,10 @@ from quivers.qiec.terms import (
     HoleValue,
     Lambda,
     LetRec,
+    IndexFold,
+    Traverse,
     RecordConcat,
+    RecordDefaults,
     RecordRestriction,
     RecordValue,
     VariantCase,
@@ -198,6 +203,7 @@ from quivers.qiec.types import (
     IndexSum,
     IndexLiteral,
     IndexVariable,
+    AbstractAxisExtent,
     RecordType,
     ShapeIndex,
     StaticArgument,
@@ -1661,6 +1667,7 @@ def check_static(
             index_nodes = (
                 IndexVariable,
                 IndexLiteral,
+                AbstractAxisExtent,
                 IndexConstructor,
                 IndexSum,
                 ShapeIndex,
@@ -1705,6 +1712,9 @@ def check_static(
         index_sort(term)
         for dimension in term.dimensions:
             check_static(dimension, scope)
+        return
+    if isinstance(term, AbstractAxisExtent):
+        check_static(term.axis, scope)
         return
     if isinstance(term, IndexVariable):
         if scope is not None:
@@ -1800,7 +1810,14 @@ def _check_binder_argument(
     if isinstance(binder, IndexBinder):
         if not isinstance(
             argument,
-            (IndexVariable, IndexLiteral, IndexConstructor, IndexSum, ShapeIndex),
+            (
+                IndexVariable,
+                IndexLiteral,
+                AbstractAxisExtent,
+                IndexConstructor,
+                IndexSum,
+                ShapeIndex,
+            ),
         ):
             raise KernelError(f"{subject} must be an index argument")
         if not _sort_matches(binder.sort, index_sort(argument)):
@@ -1973,6 +1990,8 @@ def _computation_static_scopes(computation: Computation) -> tuple[StaticScopeId,
         elif isinstance(term, LetRec):
             pending.append(term.body)
             pending.extend(binding.function.body for binding in term.bindings)
+        elif isinstance(term, Traverse):
+            pending.append(term.body)
         elif not isinstance(term, Apply):
             raise KernelError(f"unknown computation term {term!r}")
     return tuple(scopes)
@@ -3129,6 +3148,29 @@ def infer_value(
             )
         _check_static_variable_scope(expected, context, subject="comprehension type")
         return expected
+    if isinstance(value, IndexFold):
+        if len(value.binders) != 2 or value.binders[1].type != INT:
+            raise KernelError(
+                "an index fold binds an accumulator and an Int index",
+                "qiec-primitive",
+            )
+        registry.validate_type(value.result_type)
+        state = value.binders[0]
+        initial = infer_value(value.initial, registry, context)
+        body = infer_value(
+            value.body, registry, context.extend(state).extend(value.binders[1])
+        )
+        for part, found in (("initial value", initial), ("step", body)):
+            if found != state.type or found != value.result_type:
+                raise KernelError(
+                    f"an index fold's {part} has type {render_static(found)}, and "
+                    f"its accumulator {render_static(state.type)}",
+                    "qiec-primitive",
+                )
+        _check_static_variable_scope(
+            value.result_type, context, subject="index fold type"
+        )
+        return value.result_type
     if isinstance(value, LetValue):
         if not value.bindings:
             raise KernelError("a let binds at least one value", "qiec-primitive")
@@ -3214,6 +3256,7 @@ def infer_value(
         | FieldProjection
         | RecordRestriction
         | RecordConcat
+        | RecordDefaults
         | VariantInjection
         | VariantEmbed
         | Lambda,
@@ -3473,10 +3516,65 @@ def infer_computation(
         unify, or if a rigid variable escapes the branch that introduced
         it.
     """
+    # a hole observer learns of every hole the check meets, so a check
+    # under one always runs; otherwise the result is a function of the
+    # immutable term, registry, and context, and is remembered
+    observed = HOLE_OBSERVER.get() is not None
+    memo = None if observed else _INFERRED.get(registry)
+    key = _memo_key(computation, context)
+    if memo is not None:
+        remembered = memo.get(key)
+        if remembered is not None:
+            return remembered
     static_scopes = _computation_static_scopes(computation)
     if len(set(static_scopes)) != len(static_scopes):
         raise KernelError("case branch static scopes must be globally fresh")
-    return _infer_computation(computation, registry, context)
+    inferred = _infer_computation(computation, registry, context)
+    if not observed:
+        if memo is None:
+            memo = _INFERRED.setdefault(registry, {})
+        if len(memo) >= _INFERRED_LIMIT:
+            del memo[next(iter(memo))]
+        memo[key] = inferred
+    return inferred
+
+
+_INFERRED: weakref.WeakKeyDictionary[
+    KernelRegistry, dict[tuple[Computation, CheckContext], ComputationType]
+] = weakref.WeakKeyDictionary()
+"""Successful checks of `infer_computation`, per registry.
+
+Terms, registries, and contexts are immutable values, so a check that
+succeeded once succeeds again with the same type; a run of an entry
+checks its body on every call, and this is what makes the second call
+free. A registry that is collected takes its entries with it, and a
+changed module has a different registry and body, so it misses. Only
+successes are kept: a failing check is repeated and raises again.
+"""
+
+_INFERRED_LIMIT = 4096
+"""The most checks remembered per registry; the oldest goes first."""
+
+
+def _memo_key(
+    computation: Computation, context: CheckContext
+) -> tuple[Computation, CheckContext]:
+    """The key a check is remembered under: the term and its whole context.
+
+    Parameters
+    ----------
+    computation : Computation
+        The term checked.
+    context : CheckContext
+        The bindings and evidence it was checked in; the same term checks
+        differently, or not at all, in another context.
+
+    Returns
+    -------
+    tuple[Computation, CheckContext]
+        The key.
+    """
+    return (computation, context)
 
 
 def _infer_computation(
@@ -3863,7 +3961,64 @@ def _infer_computation(
         return _infer_resume(computation, registry, context)
     if isinstance(computation, Apply | VariantCase | VariantSplit | LetRec):
         return _infer_row_or_function_computation(computation, registry, context)
+    if isinstance(computation, Traverse):
+        return _infer_traverse(computation, registry, context)
     raise KernelError(f"unknown computation term {computation!r}")
+
+
+def _infer_traverse(
+    computation: Traverse,
+    registry: KernelRegistry,
+    context: CheckContext,
+) -> ComputationType:
+    """Check a traversal: its body once, at a symbolic index.
+
+    The body is checked once with the binder an ``Int`` in scope, whatever
+    the extent, so the check does not grow with the extent. The result is
+    the body's result type along a new leading axis of the extent, and
+    the effects are the body's.
+
+    Parameters
+    ----------
+    computation : Traverse
+        The traversal.
+    registry : KernelRegistry
+        Declarations in scope.
+    context : CheckContext
+        Bindings in scope.
+
+    Returns
+    -------
+    ComputationType
+        The tensor of results and the body's effects.
+
+    Raises
+    ------
+    KernelError
+        If the binder is not an ``Int``, the extent is not a nat index
+        term in scope, or the claimed result type is not the body's result
+        along the extent.
+    """
+    if computation.binder.type != INT:
+        raise KernelError("a traversal's binder is an Int index", "qiec-primitive")
+    registry.validate_type(computation.result_type)
+    body = _infer_computation(
+        computation.body, registry, context.extend(computation.binder)
+    )
+    inner = tensor_shape(body.result)
+    expected = (
+        tensor_type(body.result, (computation.extent,))
+        if inner is None
+        else tensor_type(inner[0], (computation.extent, *inner[1]))
+    )
+    if computation.result_type != expected:
+        raise KernelError(
+            f"traversal has type {render_static(expected)}, not the claimed "
+            f"{render_static(computation.result_type)}",
+            "qiec-primitive",
+        )
+    _check_static_variable_scope(expected, context, subject="traversal type")
+    return _checked_computation_type(body.effects, expected, registry, context)
 
 
 def _check_handler_arguments(
@@ -4283,6 +4438,8 @@ def _predicate_rows(predicate: RowPredicate) -> tuple[TypeRow, ...]:
     """
     if isinstance(predicate, RowContainment):
         return (predicate.smaller, predicate.larger)
+    if isinstance(predicate, RowOptional):
+        return (predicate.optional, predicate.larger)
     return (predicate.left, predicate.right, predicate.result)
 
 
@@ -4476,6 +4633,7 @@ def _infer_row_or_function_value(
     | FieldProjection
     | RecordRestriction
     | RecordConcat
+    | RecordDefaults
     | VariantInjection
     | VariantEmbed
     | Lambda,
@@ -4486,7 +4644,7 @@ def _infer_row_or_function_value(
 
     Parameters
     ----------
-    value : RecordValue or FieldProjection or RecordRestriction or RecordConcat or VariantInjection or VariantEmbed or Lambda
+    value : RecordValue or FieldProjection or RecordRestriction or RecordConcat or RecordDefaults or VariantInjection or VariantEmbed or Lambda
         The value.
     registry : KernelRegistry
         Declarations types are resolved against.
@@ -4551,6 +4709,44 @@ def _infer_row_or_function_value(
         kept = _record_row(value.result_type, "a restriction")
         _require_entailed(
             RowContainment(smaller=kept, larger=source), context, "a restriction"
+        )
+        return value.result_type
+    if isinstance(value, RecordDefaults):
+        source = _record_row(
+            infer_value(value.record, registry, context), "a defaulted value"
+        )
+        defaults = _record_row(
+            infer_value(value.defaults, registry, context), "the defaults"
+        )
+        result = _record_row(value.result_type, "a defaulted record")
+        if not defaults.closed or not result.closed:
+            raise KernelError(
+                "a record completed with defaults has closed defaults and a "
+                f"closed result, not {render_type_row(defaults)} and "
+                f"{render_type_row(result)}",
+                "qiec-row",
+            )
+        for field in defaults.fields:
+            if result.lookup(field.label) != field.type:
+                raise KernelError(
+                    f"the default {field.label!r} : {render_static(field.type)} is "
+                    f"not a field of {render_static(value.result_type)}",
+                    "qiec-row",
+                )
+        required = TypeRow(
+            fields=tuple(
+                field for field in result.fields if field.label not in defaults.labels
+            )
+        )
+        _require_entailed(
+            RowContainment(smaller=required, larger=source),
+            context,
+            "a record completed with defaults",
+        )
+        _require_entailed(
+            RowOptional(optional=defaults, larger=source),
+            context,
+            "a record completed with defaults",
         )
         return value.result_type
     if isinstance(value, RecordConcat):
@@ -4884,6 +5080,10 @@ def resumption_use(computation: Computation) -> ResumptionUse:
         return NEVER
     if isinstance(computation, LetRec):
         return resumption_use(computation.body)
+    if isinstance(computation, Traverse):
+        # the body runs once per index, any number of times
+        body = resumption_use(computation.body)
+        return body.then(body)
     if isinstance(computation, VariantCase | VariantSplit):
         bodies = (
             [branch.body for branch in computation.branches]

@@ -165,7 +165,7 @@ program score_term : Code -> Out
 Here `x` is the program's input vector, and the observations include the
 term `t`. A checked `sample` or `observe` takes a typed law.
 For a first-order decoder with a discrete carrier,
-[`FiniteDecoderSupport`][quivers.qiec.structural_runtime.FiniteDecoderSupport]
+[`FiniteDecoderSupport`][quivers.structural.runtime.FiniteDecoderSupport]
 builds such a law on a bounded candidate set $S$ of distinct terms.
 
 $$

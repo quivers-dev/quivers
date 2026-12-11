@@ -21,11 +21,12 @@ import json
 from pathlib import Path
 import weakref
 from types import MappingProxyType
-from typing import Literal, NoReturn, Protocol, cast
+from typing import TYPE_CHECKING, Literal, NoReturn, Protocol, cast
 
 import didactic.api as dx
 import torch
 
+from quivers._lazy import lazy_module
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.evaluator import (
@@ -67,9 +68,25 @@ from quivers.qiec.canonical import (
 )
 from quivers.qiec.contracts import ContractNotMet, FailurePolicy
 from quivers.qiec.effects import HandlerDef, ResumptionGrade
+from quivers.qiec._boolean_chart import boolean_chart_handler
+from quivers.qiec._boolean_deduction_outcomes import deduction_boolean_outcomes_handler
+from quivers.qiec.deduction_outcomes import (
+    deduction_outcomes_handler,
+    deduction_proofs_handler,
+    outcome_grouping_handler,
+    outcome_law_handler,
+)
+from quivers.qiec.host_values import HostValueError, typed_host_value
+from quivers.qiec.linear_deduction import linear_goal_handler
+from quivers.qiec.relation_capped_path_law import CappedRelationPathLaw
+from quivers.qiec.relation_path_law import RelationPathLaw
+from quivers.qiec.structured_sampleables import FiniteSampleable
 from quivers.qiec.foreign import (
+    StringGraphBeliefQuery,
+    StringGraphQuery,
     DeductionLinearGoal,
     DeductionBooleanChart,
+    TapeSymbols,
     TextRelationQuery,
     DeductionBooleanOutcomes,
     DeductionOutcomeGrouping,
@@ -82,7 +99,11 @@ from quivers.qiec.foreign import (
     Settlement,
 )
 from quivers.qiec.evidence import BranchGiven, Reflexivity
-from quivers.qiec.identifiers import EffectInstanceId, OperationId, SourceOrigin
+from quivers.qiec.identifiers import (
+    EffectInstanceId,
+    OperationId,
+    SourceOrigin,
+)
 from quivers.qiec.kinds import (
     EffectBinder,
     IndexBinder,
@@ -95,7 +116,12 @@ from quivers.qiec.distributions import DistributionBackend
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.goals import HoleGoal, check_filling, hole_goals
 from quivers.qiec.holes import holes_in
-from quivers.qiec.module import NamedComputation, QiecModule, validate_module
+from quivers.qiec.module import (
+    NamedComputation,
+    QiecModule,
+    declaration_registry,
+    validate_module,
+)
 from quivers.qiec.numbers import (
     NumberDomain,
     NumberKind,
@@ -137,6 +163,16 @@ from quivers.qiec.types import (
     VariantType,
     product_type,
 )
+
+if TYPE_CHECKING:
+    from quivers.qiec import _string_graph_queries, _tape_symbols, _text_relation
+else:
+    # the query runtimes of relations and string graphs load the relation
+    # engine, and with it NumPy, when a handler is installed for a run;
+    # importing and checking a module reads only their contracts
+    _string_graph_queries = lazy_module("quivers.qiec._string_graph_queries")
+    _tape_symbols = lazy_module("quivers.qiec._tape_symbols")
+    _text_relation = lazy_module("quivers.qiec._text_relation")
 
 
 type TraceObserver = Callable[["ExecutionTraceEvent"], None]
@@ -700,20 +736,18 @@ class CoreRuntimeProvider(QiecModel):
                 "Random",
             )
         if isinstance(semantics, DeductionLinearGoal):
-            from quivers.qiec.linear_deduction import linear_goal_handler
-
             return linear_goal_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
             )
         if isinstance(semantics, TextRelationQuery):
-            from quivers.qiec._text_relation import text_relation_handler
-
-            return text_relation_handler(definition, semantics)
+            return _text_relation.text_relation_handler(definition, semantics)
+        if isinstance(semantics, TapeSymbols):
+            return _tape_symbols.tape_symbols_handler(definition, semantics)
+        if isinstance(semantics, StringGraphQuery | StringGraphBeliefQuery):
+            return _string_graph_queries.string_graph_handler(definition, semantics)
         if isinstance(semantics, DeductionBooleanChart):
-            from quivers.qiec._boolean_chart import boolean_chart_handler
-
             return boolean_chart_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
@@ -721,26 +755,18 @@ class CoreRuntimeProvider(QiecModel):
                 module.constructors,
             )
         if isinstance(semantics, DeductionBooleanOutcomes):
-            from quivers.qiec._boolean_deduction_outcomes import (
-                deduction_boolean_outcomes_handler,
-            )
-
             return deduction_boolean_outcomes_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
             )
         if isinstance(semantics, DeductionOutcomes):
-            from quivers.qiec.deduction_outcomes import deduction_outcomes_handler
-
             return deduction_outcomes_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
             )
         if isinstance(semantics, DeductionOutcomeGrouping):
-            from quivers.qiec.deduction_outcomes import outcome_grouping_handler
-
             return outcome_grouping_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
@@ -748,8 +774,6 @@ class CoreRuntimeProvider(QiecModel):
                 module=module,
             )
         if isinstance(semantics, DeductionOutcomeLaw):
-            from quivers.qiec.deduction_outcomes import outcome_law_handler
-
             return outcome_law_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
@@ -757,8 +781,6 @@ class CoreRuntimeProvider(QiecModel):
                 _registry_of(module),
             )
         if isinstance(semantics, DeductionProofs):
-            from quivers.qiec.deduction_outcomes import deduction_proofs_handler
-
             return deduction_proofs_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
@@ -1591,6 +1613,94 @@ def load_runtime_configuration(path: str | Path) -> RuntimeConfiguration:
     return runtime_configuration_from_data(data)
 
 
+def parse_static_assignments(
+    module: QiecModule,
+    computation: str,
+    assignments: tuple[str, ...],
+) -> tuple[StaticArgument | None, ...]:
+    """Resolve ``NAME=TERM`` specializations, some binders left open.
+
+    The terms are read as `parse_static_arguments` reads them; a binder
+    no assignment names is left open, for a run to read off its
+    arguments.
+
+    Parameters
+    ----------
+    module
+        The module declaring ``computation`` and the names its terms may use.
+    computation
+        The named computation whose telescope is being instantiated.
+    assignments
+        ``NAME=TERM`` strings, at most one per telescope binder, in any
+        order.
+
+    Returns
+    -------
+    tuple[StaticArgument | None, ...]
+        One entry per telescope binder, in the telescope's order: the
+        parsed argument, or ``None`` for a binder no assignment names.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-computation`` if the computation is unknown, or
+        ``qiec-run-static`` if an assignment is malformed, repeated, names a
+        binder the telescope lacks, or does not parse at the binder's sort.
+    """
+
+    selected = next(
+        (
+            candidate
+            for candidate in module.computations
+            if candidate.name == computation
+        ),
+        None,
+    )
+    if selected is None:
+        _fail("qiec-run-computation", f"unknown QIEC computation {computation!r}")
+    assert selected is not None
+    values: dict[str, str] = {}
+    for assignment in assignments:
+        name, separator, value = assignment.partition("=")
+        if not separator or not name or not value:
+            _fail(
+                "qiec-run-static",
+                f"static argument {assignment!r} must have the form NAME=TERM",
+                computation,
+                selected.origin,
+            )
+        if name in values:
+            _fail(
+                "qiec-run-static",
+                f"static argument {name!r} was supplied more than once",
+                computation,
+                selected.origin,
+            )
+        values[name] = value
+    unknown = set(values) - {binder.name for binder in selected.telescope}
+    if unknown:
+        _fail(
+            "qiec-run-static",
+            f"invalid static specialization: unknown {', '.join(sorted(unknown))}",
+            computation,
+            selected.origin,
+        )
+    try:
+        return tuple(
+            _parse_static(module, binder, values[binder.name])
+            if binder.name in values
+            else None
+            for binder in selected.telescope
+        )
+    except (TypeError, ValueError) as error:
+        _fail(
+            "qiec-run-static",
+            f"invalid static specialization for {computation!r}: {error}",
+            computation,
+            selected.origin,
+        )
+
+
 def parse_static_arguments(
     module: QiecModule,
     computation: str,
@@ -1625,63 +1735,23 @@ def parse_static_arguments(
         binder the telescope lacks, omits one it has, or does not parse at
         the binder's sort.
     """
-
+    parsed = parse_static_assignments(module, computation, assignments)
     selected = next(
-        (
-            candidate
-            for candidate in module.computations
-            if candidate.name == computation
-        ),
-        None,
+        candidate for candidate in module.computations if candidate.name == computation
     )
-    if selected is None:
-        _fail("qiec-run-computation", f"unknown QIEC computation {computation!r}")
-    assert selected is not None
-    values: dict[str, str] = {}
-    for assignment in assignments:
-        name, separator, value = assignment.partition("=")
-        if not separator or not name or not value:
-            _fail(
-                "qiec-run-static",
-                f"static argument {assignment!r} must have the form NAME=TERM",
-                computation,
-                selected.origin,
-            )
-        if name in values:
-            _fail(
-                "qiec-run-static",
-                f"static argument {name!r} was supplied more than once",
-                computation,
-                selected.origin,
-            )
-        values[name] = value
-    expected = {binder.name for binder in selected.telescope}
-    unknown = set(values) - expected
-    missing = expected - set(values)
-    if unknown or missing:
-        detail: list[str] = []
-        if missing:
-            detail.append(f"missing {', '.join(sorted(missing))}")
-        if unknown:
-            detail.append(f"unknown {', '.join(sorted(unknown))}")
+    missing = [
+        binder.name
+        for binder, argument in zip(selected.telescope, parsed, strict=True)
+        if argument is None
+    ]
+    if missing:
         _fail(
             "qiec-run-static",
-            "invalid static specialization: " + "; ".join(detail),
+            f"invalid static specialization: missing {', '.join(sorted(missing))}",
             computation,
             selected.origin,
         )
-    try:
-        return tuple(
-            _parse_static(module, binder, values[binder.name])
-            for binder in selected.telescope
-        )
-    except (TypeError, ValueError) as error:
-        _fail(
-            "qiec-run-static",
-            f"invalid static specialization for {computation!r}: {error}",
-            computation,
-            selected.origin,
-        )
+    return tuple(argument for argument in parsed if argument is not None)
 
 
 class HoleRun(QiecModel):
@@ -1956,6 +2026,38 @@ def run_named(
             selected.origin,
         )
 
+    # the arguments are read against the module's declarations before the
+    # module is validated (below, where a failure is `qiec-run-module`), so
+    # an argument's refusal still comes first
+    try:
+        declarations = _REGISTRIES.get(module) or declaration_registry(module)
+    except Exception:
+        declarations = None
+    if declarations is not None:
+        read: list[object] = []
+        for position, (parameter, value) in enumerate(
+            zip(specialized_parameters, arguments, strict=True)
+        ):
+            try:
+                read.append(
+                    typed_host_value(
+                        declarations,
+                        parameter.type,
+                        value,
+                        f"${parameter.name}",
+                        attachments.numbers,
+                    )
+                )
+            except HostValueError as error:
+                _fail(
+                    "qiec-run-argument",
+                    f"argument {position} ({parameter.name}) does not inhabit "
+                    f"{_render_type(parameter.type)}: {error.path} does not read "
+                    f"as {error.expected}: {error.detail}",
+                    selected.name,
+                    selected.origin,
+                )
+        arguments = tuple(read)
     arguments = tuple(
         machine_value(parameter.type, value, attachments.numbers)
         for parameter, value in zip(specialized_parameters, arguments, strict=True)
@@ -2239,6 +2341,30 @@ _REGISTRIES: weakref.WeakKeyDictionary[QiecModule, KernelRegistry] = (
     weakref.WeakKeyDictionary()
 )
 """The validated registry of each module a run has been given."""
+
+
+def trust_validated(module: QiecModule) -> KernelRegistry:
+    """Resolve the registry of a module that was validated when it was stored.
+
+    A checked module read back from the project cache was validated
+    before it was written, and the store checks its bytes; a run of it
+    resolves its declarations without checking every body again.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module.
+
+    Returns
+    -------
+    KernelRegistry
+        Its registry.
+    """
+    registry = _REGISTRIES.get(module)
+    if registry is None:
+        registry = declaration_registry(module)
+        _REGISTRIES[module] = registry
+    return registry
 
 
 def _registry_of(module: QiecModule) -> KernelRegistry:
@@ -2794,10 +2920,6 @@ def _core_validator(type_: TypeExpr) -> RuntimeValidator | None:
         return lambda value: isinstance(value, str)
     if isinstance(type_, TypeApplication):
         if type_.constructor == SAMPLEABLE_CONSTRUCTOR:
-            from quivers.qiec.relation_capped_path_law import CappedRelationPathLaw
-            from quivers.qiec.relation_path_law import RelationPathLaw
-            from quivers.qiec.structured_sampleables import FiniteSampleable
-
             return lambda value: (
                 value.element == type_.arguments[0]
                 if isinstance(
@@ -2820,7 +2942,14 @@ def _core_validator(type_: TypeExpr) -> RuntimeValidator | None:
                 return None
             return _tensor_validator(element_validator, shape[1])
         if type_.constructor.name.startswith("Product"):
-            type_nodes = (TypeVariable, TypeApplication, FunctionType, EqualityType)
+            type_nodes = (
+                TypeVariable,
+                TypeApplication,
+                FunctionType,
+                EqualityType,
+                RecordType,
+                VariantType,
+            )
             if not all(isinstance(item, type_nodes) for item in type_.arguments):
                 return None
             validators = tuple(
@@ -3106,7 +3235,8 @@ def _render_type(type_: TypeExpr) -> str:
     -------
     str
         Source-like text: variable names, ``Head[args]`` applications,
-        ``A -> B`` functions, and ``Eq[l, r]`` equalities.
+        ``A -> B`` functions, ``Eq[l, r]`` equalities, and records and
+        variants by their rows.
     """
     if isinstance(type_, TypeVariable):
         return type_.name
@@ -3121,7 +3251,7 @@ def _render_type(type_: TypeExpr) -> str:
         return f"{_render_type(type_.parameter)} -> {_render_type(type_.result)}"
     if isinstance(type_, EqualityType):
         return f"Eq[{_render_static(type_.left)}, {_render_static(type_.right)}]"
-    return repr(type_)
+    return render_static(type_)
 
 
 def _render_static(argument: StaticArgument) -> str:
@@ -3142,8 +3272,6 @@ def _render_static(argument: StaticArgument) -> str:
     ):
         return _render_type(argument)
     if isinstance(argument, IndexSum):
-        from quivers.qiec.types import render_static
-
         return render_static(argument)
     if isinstance(argument, IndexConstructor):
         if not argument.arguments:
@@ -3177,7 +3305,8 @@ def _json_value(value: object) -> object:
         JSON scalars unchanged; an exact rational as its ``p/q`` text, so it
         is never rounded; bytes as a hex object; tuples and lists as
         lists; mappings and runtime records as objects with string keys;
-        runtime constructors as objects naming their constructor, static
+        runtime variants as objects with one key, the label, holding the
+        payload; runtime constructors as objects naming their constructor, static
         arguments, fields, and result type; and anything else as its Python
         type name and ``repr``.
     """
@@ -3200,6 +3329,8 @@ def _json_value(value: object) -> object:
             label: _json_value(item)
             for label, item in zip(value.labels, value.values, strict=True)
         }
+    if isinstance(value, RuntimeVariant):
+        return {value.label: _json_value(value.payload)}
     if isinstance(value, Indeterminate):
         return {
             "indeterminate": {
@@ -3244,6 +3375,7 @@ __all__ = [
     "available_runtime_providers",
     "load_runtime_configuration",
     "parse_static_arguments",
+    "parse_static_assignments",
     "register_runtime_provider",
     "resume_run",
     "run_named",

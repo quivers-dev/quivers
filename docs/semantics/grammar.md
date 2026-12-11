@@ -910,11 +910,81 @@ the shared tape with `keep_shared=true`. Operands may refer to
 other relation declarations. Forward references are allowed when
 their dependency graph is acyclic.
 
+`instantiate(R, "scope")` checks the tapes and operations of `R` as written.
+For each primitive leaf it assigns every live weight field the current namespace
+path and prefixes the field and its slot names with that path, joined by
+underscores. The canonical slot identities derive from the renamed slots, so
+two occurrences with the same path and field share a parameter. The index
+axes, constant slots, and arc-to-slot indices are preserved. Nested instances
+extend the path in outer-to-inner order. A visible label identifying different
+paths or an ordinary weight and a scoped weight is refused. The instance
+elaborates into the same sparse cascade operations over the scoped leaves.
+
+A relation $R$, primitive or derived, whose result tapes all have
+enumerated alphabets generates queries over observations. For each tape $k$ the nominal family `R.Tapek` has the
+constructors `R.tapek(text)`, `R.tapek_split(text)`, and `R.anyk`. Let
+$C$ be the carrier of the algebra (`Real` for Markov, `LogWeight` for
+LogProb) and $W$ be the closed record with one field per live weight
+name of the primitive relations $R$ reaches. A scalar field has type $C$.
+An indexed weight is a tensor
+of $C$ over its declared index axes. A numeric constant has no field.
+
+Let $B = \{\mathit{states} : \mathtt{Int}, \mathit{work} : \mathtt{Int}, \mathit{closure} : \mathtt{Int}\}$
+be the bounds and
+$S = \{\mathit{tolerance} : \mathtt{Real}, \mathit{iterations} : \mathtt{Int}\}$
+be the solve settings. Each query $q$ has the type
+
+$$
+q : [r : \mathtt{Row},\ l : \mathtt{Row},\ W \le r,\ B \le l,\ S \le^{?} l]\ (\texttt{R.Tape0}, \ldots, \texttt{R.Tape}n, \{\,|\,r\}, \{\,|\,l\}) \to T_q
+$$
+
+where $S \le^{?} l$ holds when every field of $S$ that $l$ has is at its
+type in $S$; the request receives the limits completed with the engine's
+default for each solve setting $l$ omits.
+
+with $T_q$ equal to $C$ for `weight`, `LogWeight` for `log_prob`,
+`R.Counts` for `expected_counts`, `Real[Fin A]` for `expected_arc_counts`
+(for a primitive relation with `A` arcs, the expected traversals of each
+arc in declaration order), `R.Path` for `best` and `sample`, and
+`Real` for `entropy`; `sample` performs `random`. Write $P(o)$ for the
+accepting paths of $R$ whose word on each observed tape is the observed
+word, with an unobserved tape unconstrained, $w(\pi)$ for the product of
+the weights along $\pi$, and $n_f(\pi)$ for the number of occurrences
+along $\pi$, boundary marks included, that carry the weight $f$. Then
+`weight` is $Z(o) = \sum_{\pi \in P(o)} w(\pi)$, `log_prob` is
+$\log Z(o) - \log Z(o')$ where $o'$ leaves every output tape unobserved,
+`expected_counts` is $\mathbb{E}[n_f(\pi)]$ under $w(\pi)/Z(o)$, `entropy`
+is the entropy of that law in nats, `best` is a path of maximum $w(\pi)$,
+and `sample` is a path drawn from that law. Since
+$w(\pi) = \prod_f w_f^{n_f(\pi)}$, $\mathbb{E}[n_f] = \partial \log Z / \partial \log w_f$
+for primitive and derived relations alike.
+
 A `string_graph` declares nominal variables and orders its sparse factor
 occurrences. A variable can hold a fixed word, including the empty
 word. Each factor names a primitive or derived relation and lists
 one distinct variable per tape. A typed score binding can name this
 graph as the operand of a tree query.
+
+When every variable of a graph $G$ has an enumerated alphabet, $G$
+generates queries of the same shape as a relation's, with one record
+$O$ of observations in place of the words:
+
+$$
+q : [r : \mathtt{Row},\ l : \mathtt{Row},\ W \le r,\ B \le l,\ S \le^{?} l]\ (O, \{\,|\,r\}, \{\,|\,l\}) \to T_q,
+$$
+
+where $O$ has a field of type `G.v.Word` for each variable $v$ without a
+fixed word, defaulting to the unobserved word. With $Z(e)$ as below,
+`weight` is $Z(e)$, `v.log_prob` is $\log Z(e) - \log Z(e \setminus v)$
+where $e \setminus v$ leaves $v$ unobserved, and `expected_counts`,
+`entropy`, `best`, and `sample` are taken under the law on joint
+accepting paths of the factors that weighs a path by the product of its
+factors' weights. Each connected component is the relation obtained by
+joining its factors in source order on the one variable each shares
+with the factors before it, keeping that tape, so on a forest these
+queries are the relation queries of the components: $Z$ is the product of
+the components' weights, and the counts and entropy are sums. A graph
+with a cycle has no such join, and its queries are refused.
 
 When a typed score binding names an authored relation, its identity fixes
 the ordered topology, scalar algebra, and weight identities. The host

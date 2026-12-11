@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import replace
 
 import torch
 from torch import nn
@@ -178,13 +177,14 @@ def _compile(
         return slots.setdefault((base, matching), len(slots))
 
     initial = tuple(
-        Boundary(i, slot(mark.weight, ())) for i, mark in enumerate(topology.initial)
+        Boundary(state=i, weight=slot(mark.weight, ()))
+        for i, mark in enumerate(topology.initial)
     )
     arcs: list[Arc] = []
     final: list[Boundary] = []
     for source, (state, suffix) in enumerate(states):
         if (weight := topology._final_slots.get(state)) is not None:
-            final.append(Boundary(source, slot(weight, ())))
+            final.append(Boundary(state=source, weight=slot(weight, ())))
         for arc in outgoing.get(state, ()):
             symbol = arc.labels[0]
             next_suffix = (
@@ -200,9 +200,15 @@ def _compile(
                     raise RelationLimitError("n-gram message exceeds max_states")
                 identifiers[config] = target
                 states.append(config)
-            arcs.append(Arc(source, target, arc.labels, slot(arc.weight, matching)))
-    compiled = replace(
-        topology,
+            arcs.append(
+                Arc(
+                    source=source,
+                    target=target,
+                    labels=arc.labels,
+                    weight=slot(arc.weight, matching),
+                )
+            )
+    compiled = topology.with_(
         n_states=len(states),
         arcs=tuple(arcs),
         initial=initial,

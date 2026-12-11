@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import json
 import math
+import re
+from collections.abc import Mapping
 
 from quivers.dsl._grammar_introspection import DECLARATION_KEYWORDS
 from quivers.dsl.ast_nodes.axes import (
@@ -69,6 +71,8 @@ from quivers.dsl.ast_nodes.modules import ImportDecl, OpenDecl
 from quivers.dsl.ast_nodes.linking import HoleDecl, LinkDecl, ShareDecl
 from quivers.dsl.ast_nodes.module_language import (
     MODULE_LANGUAGE_STATEMENT_TYPES,
+    AlphabetSpec,
+    RelationSpec,
     DeductionSpec,
     ImplicitDecl,
     ModuleApplication,
@@ -122,6 +126,7 @@ from quivers.dsl.ast_nodes.declarations import (
     OptionName,
     OptionNumber,
     OptionString,
+    OptionTuple,
     OptionValue,
     ProgramDecl,
     ProgramParam,
@@ -204,6 +209,7 @@ from quivers.dsl.ast_nodes.notation import (
 from quivers.structural.patterns import PatternSyntax
 from quivers.dsl.ast_nodes.experiments import (
     ExperimentDataDependency,
+    ExperimentDataExperiment,
     ExperimentDataFile,
     ExperimentDataSource,
     ExperimentDecl,
@@ -238,6 +244,7 @@ from quivers.dsl.ast_nodes.program_steps import (
     GroupedMarginalizeStep,
     CallStep,
     LetStep,
+    ReportStep,
     MarginalizeStep,
     ObserveStep,
     PlateDrawStep,
@@ -258,7 +265,23 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecInterpretationDecl,
     QiecRelationComposeDecl,
     QiecRelationTransformDecl,
+    QiecRelationArc,
+    QiecRelationBinder,
     QiecRelationDecl,
+    QiecRelationGuard,
+    QiecRelationGuardAll,
+    QiecRelationGuardAny,
+    QiecRelationGuardCompare,
+    QiecRelationGuardMember,
+    QiecRelationGuardNot,
+    QiecRelationItem,
+    QiecRelationMark,
+    QiecRelationSchema,
+    QiecRelationStateRef,
+    QiecRelationStates,
+    QiecRelationTable,
+    QiecRelationTerm,
+    QiecRelationWeight,
     QiecRelationScoreDecl,
     QiecStringGraphDecl,
     QiecStringGraphScoreDecl,
@@ -406,13 +429,17 @@ def _emit_data_source(source: ExperimentDataSource) -> str:
     Returns
     -------
     str
-        ``dependency "NAME"``, or the file's path followed by its pin.
+        ``dependency "NAME"``, ``experiment NAME`` with its ``select``
+        option when it has one, or the file's path followed by its pin.
 
     Raises
     ------
     EmitError
-        If the source is neither a file nor a dependency.
+        If the source is none of a file, a dependency, and an experiment.
     """
+    if isinstance(source, ExperimentDataExperiment):
+        select = "" if source.select is None else f" [select={source.select}]"
+        return f"experiment {source.experiment}{select}"
     if isinstance(source, ExperimentDataDependency):
         return f"dependency {_emit_experiment_string(source.name)}"
     if isinstance(source, ExperimentDataFile):
@@ -623,12 +650,192 @@ def _emit_option_value(value: OptionValue) -> str:
         return _emit_string(value.value)
     if isinstance(value, OptionList):
         return "[" + ", ".join(_emit_option_value(v) for v in value.items) + "]"
+    if isinstance(value, OptionTuple):
+        return "(" + ", ".join(_emit_option_value(v) for v in value.items) + ")"
     if isinstance(value, OptionCall):
         args = ", ".join(_emit_option_value(v) for v in value.args)
         return f"{value.func}({args})"
     if isinstance(value, OptionFlag):
         raise EmitError("emit: OptionFlag is only valid as a bare option key")
     raise EmitError(f"emit: unknown OptionValue kind {type(value).__name__!r}")
+
+
+# ---------------------------------------------------------------------------
+# relation declarations
+# ---------------------------------------------------------------------------
+
+
+def _emit_relation_term(term: QiecRelationTerm) -> str:
+    if term.form == "eps":
+        return "eps"
+    if term.form == "integer":
+        return str(term.value)
+    if term.form == "symbol":
+        return _quote(term.name)
+    if term.value > 0:
+        return f"{term.name} + {term.value}"
+    if term.value < 0:
+        return f"{term.name} - {-term.value}"
+    return term.name
+
+
+def _emit_relation_indices(terms: tuple[QiecRelationTerm, ...]) -> str:
+    return "[" + ", ".join(map(_emit_relation_term, terms)) + "]"
+
+
+def _emit_relation_state(state: QiecRelationStateRef) -> str:
+    if state.number is not None:
+        return str(state.number)
+    if state.indices:
+        return state.name + _emit_relation_indices(state.indices)
+    return state.name
+
+
+def _emit_relation_weight(weight: QiecRelationWeight) -> str:
+    if weight.constant is not None:
+        return weight.constant
+    if weight.indices:
+        return weight.name + _emit_relation_indices(weight.indices)
+    return weight.name
+
+
+def _emit_relation_binder(binder: QiecRelationBinder, separator: str) -> str:
+    domain = binder.domain
+    text = (
+        domain.object if domain.object is not None else f"{domain.low}..{domain.high}"
+    )
+    return f"{binder.name}{separator}{text}"
+
+
+_GUARD_PRECEDENCE: dict[type[QiecRelationGuard], int] = {
+    QiecRelationGuardAny: 1,
+    QiecRelationGuardAll: 2,
+    QiecRelationGuardNot: 3,
+}
+"""How tightly each connective binds; a comparison or membership binds tightest."""
+
+
+def _emit_relation_guard(guard: QiecRelationGuard, required: int = 0) -> str:
+    precedence = _GUARD_PRECEDENCE.get(type(guard), 4)
+    if isinstance(guard, QiecRelationGuardAny | QiecRelationGuardAll):
+        operator = "||" if isinstance(guard, QiecRelationGuardAny) else "&&"
+        text = (
+            f"{_emit_relation_guard(guard.left, precedence)} {operator} "
+            f"{_emit_relation_guard(guard.right, precedence + 1)}"
+        )
+    elif isinstance(guard, QiecRelationGuardNot):
+        text = f"not {_emit_relation_guard(guard.operand, precedence)}"
+    elif isinstance(guard, QiecRelationGuardMember):
+        text = f"{_emit_relation_term(guard.element)} in {guard.object}"
+    elif isinstance(guard, QiecRelationGuardCompare):
+        text = (
+            f"{_emit_relation_term(guard.left)} {guard.operator} "
+            f"{_emit_relation_term(guard.right)}"
+        )
+    else:
+        raise EmitError(f"emit: unknown relation guard {type(guard).__name__!r}")
+    return f"({text})" if precedence < required else text
+
+
+def _emit_relation_item(item: QiecRelationItem, indent: int) -> list[str]:
+    pad = _pad(indent)
+    if isinstance(item, QiecRelationMark):
+        return [
+            f"{pad}{item.boundary} {_emit_relation_state(item.state)} "
+            f"[weight={_emit_relation_weight(item.weight)}]"
+        ]
+    if isinstance(item, QiecRelationArc):
+        labels = ", ".join(map(_emit_relation_term, item.labels))
+        return [
+            f"{pad}arc {_emit_relation_state(item.source)} -> "
+            f"{_emit_relation_state(item.target)} [labels=({labels}), "
+            f"weight={_emit_relation_weight(item.weight)}]"
+        ]
+    if isinstance(item, QiecRelationStates):
+        states = ", ".join(
+            name
+            + (
+                "["
+                + ", ".join(_emit_relation_binder(binder, " : ") for binder in binders)
+                + "]"
+                if binders
+                else ""
+            )
+            for name, binders in zip(item.names, item.binders, strict=True)
+        )
+        return [f"{pad}state {states}"]
+    if isinstance(item, QiecRelationSchema):
+        head = "for " + ", ".join(
+            _emit_relation_binder(binder, " in ") for binder in item.binders
+        )
+        if item.guard is not None:
+            head += f" when {_emit_relation_guard(item.guard)}"
+        lines = [f"{pad}{head}"]
+        for entry in item.body:
+            lines.extend(_emit_relation_item(entry, indent + 1))
+        return lines
+    if isinstance(item, QiecRelationTable):
+        return [f"{pad}{item.form}{_emit_options(item.options)}"]
+    raise EmitError(f"emit: unknown relation entry {type(item).__name__!r}")
+
+
+def _emit_relation_recipe(
+    stmt: QiecRelationComposeDecl | QiecRelationTransformDecl,
+    lifted: Mapping[str, QiecRelationComposeDecl | QiecRelationTransformDecl],
+) -> str:
+    """Render a recipe, writing each lifted operand back as its recipe.
+
+    Parameters
+    ----------
+    stmt : QiecRelationComposeDecl | QiecRelationTransformDecl
+        The recipe.
+    lifted : Mapping[str, QiecRelationComposeDecl | QiecRelationTransformDecl]
+        The recipes its declaration lifted from nested operands, by name.
+
+    Returns
+    -------
+    str
+        The recipe expression.
+    """
+
+    def operand(name: str) -> str:
+        nested = lifted.get(name)
+        return name if nested is None else _emit_relation_recipe(nested, lifted)
+
+    if isinstance(stmt, QiecRelationComposeDecl):
+        return f"compose({operand(stmt.left)}, {operand(stmt.right)})"
+    arguments = [operand(stmt.source)]
+    if stmt.other is not None:
+        arguments.append(operand(stmt.other))
+    if stmt.operation == "project":
+        arguments.append(f"({', '.join(map(str, stmt.positions))})")
+    else:
+        arguments.extend(map(str, stmt.positions))
+    if stmt.word is not None:
+        arguments.append(f"({', '.join(map(str, stmt.word))})")
+    if stmt.keep_shared:
+        arguments.append("keep_shared=true")
+    if stmt.namespace is not None:
+        arguments.append(_quote(stmt.namespace))
+    return f"{stmt.operation}({', '.join(arguments)})"
+
+
+def _emit_relation_decl(stmt: QiecRelationDecl, indent: int) -> str:
+    lines = _doc_lines(stmt.docs, indent)
+    header = f"relation {stmt.name} [algebra={stmt.algebra}"
+    if stmt.n_states is not None:
+        header += f", states={stmt.n_states}"
+    header += "]"
+    if stmt.source is not None:
+        header += f" from {_quote(stmt.source)}"
+        if stmt.pin is not None:
+            header += f" {stmt.pin}"
+    lines.append(f"{_pad(indent)}{header}")
+    pad = _pad(indent + 1)
+    lines.extend(f"{pad}{tape.direction} {tape.alphabet}" for tape in stmt.tapes)
+    for item in stmt.body:
+        lines.extend(_emit_relation_item(item, indent + 1))
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -716,9 +923,24 @@ def _emit_constructor_kwarg(value: float | int | str) -> str:
     return repr(value)
 
 
+_SYMBOL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
+
+
+def _emit_symbol(symbol: str) -> str:
+    """Write a symbol bare when it reads as a name, otherwise quoted."""
+    if _SYMBOL_NAME.fullmatch(symbol):
+        return symbol
+    return _quote(symbol)
+
+
+def _quote(text: str) -> str:
+    """Write decoded text as a string literal, escaping quotes and backslashes."""
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def _emit_type_init(init: TypeInitializer) -> str:
     if isinstance(init, TypeEnumSet):
-        return "{" + ", ".join(init.elements) + "}"
+        return "{" + ", ".join(map(_emit_symbol, init.elements)) + "}"
     if isinstance(init, TypeFreeMonoid):
         return f"FreeMonoid({init.generators}, max_length={init.max_length})"
     if isinstance(init, TypeFreeResiduated):
@@ -1337,7 +1559,8 @@ def _emit_program_step(step: ProgramStep, indent: int) -> list[str]:
             lines.extend(_emit_program_step(inner, indent + 1))
         return lines
     if isinstance(step, LetStep):
-        return [f"{_pad(indent)}let {step.name} = {_emit_let_expr(step.value)}"]
+        keyword = "report" if isinstance(step, ReportStep) else "let"
+        return [f"{_pad(indent)}{keyword} {step.name} = {_emit_let_expr(step.value)}"]
     if isinstance(step, CallStep):
         return [
             f"{_pad(indent)}let {step.name} <- {_emit_qiec_inline_computation(step.call)}"
@@ -1555,42 +1778,14 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         )
         return "\n".join(lines)
     if isinstance(stmt, QiecRelationDecl):
-        lines = _doc_lines(stmt.docs, indent)
-        lines.append(
-            f"{_pad(indent)}relation {stmt.name} [algebra={stmt.algebra}, states={stmt.n_states}]"
-        )
-        pad = _pad(indent + 1)
-        lines.extend(f"{pad}{tape.direction} {tape.alphabet}" for tape in stmt.tapes)
-        lines.extend(
-            f"{pad}initial {mark.state} [weight={mark.weight}]" for mark in stmt.initial
-        )
-        for arc in stmt.arcs:
-            encoded = ", ".join(
-                "eps" if label is None else str(label) for label in arc.labels
-            )
-            lines.append(
-                f"{pad}arc {arc.source} -> {arc.target} [labels=({encoded}), weight={arc.weight}]"
-            )
-        lines.extend(
-            f"{pad}final {mark.state} [weight={mark.weight}]" for mark in stmt.final
-        )
-        return "\n".join(lines)
-    if isinstance(stmt, QiecRelationComposeDecl):
-        text = f"relation {stmt.name} = compose({stmt.left}, {stmt.right})"
-        return _with_docs(stmt.docs, indent, text)
-    if isinstance(stmt, QiecRelationTransformDecl):
-        arguments = [stmt.source]
-        if stmt.other is not None:
-            arguments.append(stmt.other)
-        if stmt.operation == "project":
-            arguments.append(f"({', '.join(map(str, stmt.positions))})")
-        else:
-            arguments.extend(map(str, stmt.positions))
-        if stmt.word is not None:
-            arguments.append(f"({', '.join(map(str, stmt.word))})")
-        if stmt.keep_shared:
-            arguments.append("keep_shared=true")
-        text = f"relation {stmt.name} = {stmt.operation}({', '.join(arguments)})"
+        return _emit_relation_decl(stmt, indent)
+    if isinstance(stmt, QiecRelationComposeDecl | QiecRelationTransformDecl):
+        lifted = {
+            item.name: item
+            for item in stmt.nested
+            if isinstance(item, QiecRelationComposeDecl | QiecRelationTransformDecl)
+        }
+        text = f"relation {stmt.name} = {_emit_relation_recipe(stmt, lifted)}"
         return _with_docs(stmt.docs, indent, text)
     if isinstance(stmt, QiecStringGraphDecl):
         lines = _doc_lines(stmt.docs, indent)
@@ -1599,7 +1794,12 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         for variable in stmt.variables:
             observed = ""
             if variable.observed is not None:
-                word = ", ".join(map(str, variable.observed))
+                # a name is written quoted, which reads as the same symbol
+                # whether or not the name is an identifier
+                word = ", ".join(
+                    str(symbol) if isinstance(symbol, int) else _quote(symbol)
+                    for symbol in variable.observed
+                )
                 observed = f" [observed=({word})]"
             lines.append(
                 f"{pad}variable {variable.name} : {variable.alphabet}{observed}"
@@ -1770,12 +1970,15 @@ def _emit_row_entries(fields: tuple[QiecRowField, ...], tail: str | None) -> str
     Returns
     -------
     str
-        ``l : T, m | r``.
+        ``l : T, m | r``, with `` = EXPR`` after an entry that has a default.
     """
     entries = ", ".join(
-        field.label
-        if field.type is None
-        else f"{field.label} : {_emit_qiec_type(field.type)}"
+        (
+            field.label
+            if field.type is None
+            else f"{field.label} : {_emit_qiec_type(field.type)}"
+        )
+        + ("" if field.default is None else f" = {_emit_let_expr(field.default)}")
         for field in fields
     )
     if tail is None:
@@ -2616,6 +2819,17 @@ def _emit_module_language(stmt: Statement, indent: int) -> str:
         return _emit_module_decl(stmt, indent)
     if isinstance(stmt, ImplicitDecl):
         return _emit_module_decl(stmt.declaration, indent, "implicit ")
+    if isinstance(stmt, RelationSpec):
+        lines = _doc_lines(stmt.docs, indent)
+        lines.append(f"{_pad(indent)}relation {stmt.name} [algebra={stmt.algebra}]")
+        pad = _pad(indent + 1)
+        lines.extend(f"{pad}{tape.direction} {tape.alphabet}" for tape in stmt.tapes)
+        if stmt.weights.fields or stmt.weights.tail is not None:
+            lines.append(f"{pad}weights : {_emit_qiec_type(stmt.weights)}")
+        return "\n".join(lines)
+    if isinstance(stmt, AlphabetSpec):
+        decoding = " [decoding=unique]" if stmt.uniquely_decodable else ""
+        return _with_docs(stmt.docs, indent, f"alphabet {stmt.name}{decoding}")
     if isinstance(stmt, QiecFamilySpec):
         head = f"family {stmt.name}{_emit_qiec_telescope(stmt.parameters)}"
         head += _emit_qiec_index_telescope(stmt.indices)

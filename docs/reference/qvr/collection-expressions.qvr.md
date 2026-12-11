@@ -10,9 +10,9 @@ starting the next.
 | Form | Position | Result | Main restriction |
 | --- | --- | --- | --- |
 | `map(xs, x -> body)` | pure expression | tensor with the leading extent of `xs` | `body` is pure |
-| `traverse(xs, x -> computation(...))` | right side of `<-` | tensor of computation results | leading extent is known statically |
-| `fold(xs, init, acc -> x -> body)` | pure expression | type of `init` | leading extent is known statically |
-| `length(xs)` | pure expression | `Int` | leading extent is a literal |
+| `traverse(xs, x -> computation(...))` | right side of `<-` | tensor of computation results | leading extent is a literal or an index term |
+| `fold(xs, init, acc -> x -> body)` | pure expression | type of `init` | leading extent is a literal or an index term |
+| `length(xs)` | pure expression | `Int` | leading extent is a literal or an index term |
 | `logsumexp_over(xs, x -> score)` | pure expression | `Real` | `score` returns one `Real` per item |
 
 All five operations run along the leading axis. In the function position of `map`, `fold`,
@@ -63,12 +63,151 @@ expect center_all([1.0, 2.0, 3.0], 2.0) == [-1, 0, 1] exactly
 
 The lambda body is one call of a named computation, and the callee's
 [effect row](effects-and-handlers.md#effect-rows) joins the row of the enclosing computation. QIEC
-expands a fixed collection into calls and bindings in source order, which gives each call its own
-stable structural path, so interpreters and transpilers need no separate `traverse` primitive.
+expands a collection of literal extent into calls and bindings in source order, which gives each
+call its own stable structural path.
+
+### Data-sized collections
+
+A computation can be generic over the number of items: its leading extent is a static binder
+(`[n : Nat]`), or the extent of an object declared `FinSet _` whose size the data decides, in a
+program's body or in a computation it calls. `traverse` then checks its call once, at a symbolic
+index `i : Int`, and the checked term is one loop (`Traverse` in the core), whatever the data: a
+module bound to ten rows and the same module bound to ten thousand have the same checked
+computation, since binding data specializes the checked module by substituting the object's size
+([programs](../../semantics/programs.md)) rather than elaborating it again. `fold`, `map`,
+`logsumexp_over`, and `length` take such an extent too.
+
+<!-- compile: qiec-cumulative -->
+```qvr
+define clipped(x : Real) : Real !{} =
+    return min(x, 1.0)
+
+define clip_all[n : Nat](xs : Real[Fin n]) : Real[Fin n] !{} =
+    let ys <- traverse(xs, x -> clipped(x))
+    return ys
+
+define clipped_mean[n : Nat](xs : Real[Fin n]) : Real !{} =
+    let ys <- clip_all[n](xs)
+    return fold(ys, 0.0, total -> y -> total + y) / length(ys)
+
+define four() : Real !{} =
+    let mean <- clipped_mean[4]([0.5, 2.0, 1.0, 0.5])
+    return mean
+```
+
+```qvr example
+expect four() == 3/4 within 1e-12
+```
+
+#### Traversals of relation queries
+
+A data-sized `traverse` whose call is one [relation query](relation-declarations.qvr.md)
+(`R.weight`, `R.log_prob`, `R.entropy`, `R.expected_counts`, `R.expected_arc_counts`), with weights
+and limits that do not depend on the item, is evaluated as one batched request to the relation
+engine: one engine call and one node of the gradient graph for all the items, instead of one per
+item. Its answers are the loop's; a traversal whose items carry their own weights, or of another
+query, runs as a loop.
+
+#### Order of effects
+
+The reference machine runs a traversal's call at index `0`, then `1`, and so on, completing each
+run, its requests and their answers, before starting the next: the requests of item `i` are made
+before those of item `i + 1`, at a literal extent and at a symbolic one alike. A handler that
+records what it is asked sees the items in order:
+
+<!-- compile: qiec-cumulative -->
+```qvr
+effect Writer
+    tell : Int -> Unit
+
+instance writer : Writer
+
+handler digits[A : Type] for Writer : A -> A * Int with (written : Int) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return (x, written)
+    tell(v : Int) resumes 1 =>
+        resume() with (written * 10 + v)
+
+define noted(v : Int) : Int !{writer} =
+    perform writer.tell(v)
+    return v
+
+define in_order[n : Nat](xs : Int[Fin n]) : Int[Fin n] * Int !{} =
+    handle writer with digits[Int[Fin n]](0) in
+        let ys <- traverse(xs, x -> noted(x))
+        return ys
+
+define told() : Int !{} =
+    let result <- in_order[3]([1, 2, 3])
+    return result[1]
+```
+
+```qvr example
+expect told() == 123 exactly
+```
+
+A handler clause that captures the continuation of a request made inside a traversal captures
+the rest of the traversal with it: resuming runs the remaining items, and a clause that resumes
+more than once (`resumes omega`) runs them once per resumption, each run starting from the results
+of the items before the request.
+
+A `fold` over a symbolic extent keeps one accumulator type (its initial value's), and refuses
+another with `qiec-primitive`. A `traverse` over one may `resume` a handler clause's
+continuation once per item, as `traverse(options, o -> resume(o))` does; since the number of
+resumptions is then fixed only by the data, the clause has to be declared `resumes omega`, and a
+clause of any other grade is refused with `qiec-resumption`, naming the clause and its grade. A
+data-sized traversal or fold runs on the reference machine; a transpile target refuses it with
+the capability `symbolic-traverse`.
 
 The lambda's callee receives no static arguments. When the callee has a static
 [telescope](types-and-indexed-families.md#kinds-and-binders), wrap the specialized call in a helper
 with none.
+
+## Tensors of records, tuples, and variants
+
+The items of a collection may be records, tuples, or variants: a tensor `R[Fin n]` of a record
+type `R` is indexed (`rs[i].field`), mapped, folded, counted, and traversed like a tensor of
+numbers, at a literal extent or a symbolic one, and a JSON argument reads into it as an array of
+objects ([JSON arguments](execution-and-tooling.md#json-arguments)).
+
+<!-- compile: qiec-cumulative -->
+```qvr
+record Reading {who : String, text : String}
+record Tagged {name : String, size : Int}
+
+define tagged(r : Reading) : Tagged !{} =
+    return {name = r.who, size = 1}
+
+define tag_all[n : Nat](rs : Reading[Fin n]) : Tagged[Fin n] !{} =
+    let ts <- traverse(rs, r -> tagged(r))
+    return ts
+
+define names[n : Nat](rs : Reading[Fin n]) : String !{} =
+    return fold(rs, "", acc -> r -> acc + r.who)
+
+define described(v : <count : Int, label : String>) : String !{} =
+    case v
+        count(k) =>
+            return string(k)
+        label(s) =>
+            return s
+
+define describe_all[n : Nat](vs : (<count : Int, label : String>)[Fin n]) : String[Fin n] !{} =
+    let ss <- traverse(vs, v -> described(v))
+    return ss
+
+define readings() : String * Int * String !{} =
+    let rs = [{who = "a", text = "x"}, {who = "b", text = "y"}]
+    let ts <- tag_all[2](rs)
+    let joined <- names[2](rs)
+    let pairs = [(1, "p"), (2, "q")]
+    let seconds = map(pairs, p -> p[1])
+    return (joined, ts[1].size + length(rs), seconds[0])
+```
+
+```qvr example
+expect readings() == ("ab", 3, "p") exactly
+```
 
 ## Function values
 
@@ -143,8 +282,8 @@ define normalize(log_joint : Real[Fin 3]) : Real[Fin 3] !{} =
 expect normalize([0.0, 0.0, 0.0]) == [1/3, 1/3, 1/3] within 1e-12
 ```
 
-`length(xs)` returns the leading extent as an `Int`. An extent bound by a static binder is an index
-term, not a runtime integer, so it is specialized before `length` or `fold` can use it.
+`length(xs)` returns the leading extent as an `Int`, for a literal extent and for an index term
+alike.
 
 ## Dynamic filtering
 
@@ -164,8 +303,8 @@ define positives(xs : Real[Fin 3]) : Real[Fin 3] !{} =
 ## Diagnostics and target support
 
 Collection errors are ordinary checked diagnostics. A wrong arity, a source that is not a tensor, a
-function argument that is not a function of the item, an effectful function in a pure operation, a
-leading extent known only at run time, or a result of the wrong type fails during `qvr check`. A program that cannot elaborate is reported as
+function argument that is not a function of the item, an effectful function in a pure operation,
+or a result of the wrong type fails during `qvr check`. A program that cannot elaborate is reported as
 `qiec-program-gap` and is never omitted from the checked module without a diagnostic.
 
 The reference machine runs every checked collection form. What each transpile target accepts is

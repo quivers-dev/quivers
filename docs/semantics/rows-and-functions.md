@@ -37,7 +37,10 @@ A declaration's telescope may state predicates over its rows:
 - *containment* $\rho_1 \lesssim \rho_2$ (surface `{...} <= r`): every entry of $\rho_1$ is an entry
   of $\rho_2$;
 - *combination* $\rho_1 \odot \rho_2 \sim \rho_3$ (surface `r ++ s ~ t`): $\rho_1$ and $\rho_2$ have
-  disjoint labels and their union is $\rho_3$.
+  disjoint labels and their union is $\rho_3$;
+- *optional containment* $\rho_1 \mathrel{\lesssim^?} \rho_2$, with $\rho_1$ closed: every label of
+  $\rho_1$ that $\rho_2$ has, it has at the same type. No surface form states it; generated
+  computations state it of the records they complete (§3).
 
 For closed rows, each predicate has its set-theoretic meaning. For open rows, a predicate holds
 when it holds at every closed instantiation of its row variables that respects the lacks sets. Let
@@ -51,7 +54,11 @@ $\Theta \vdash \pi$ syntactically:
 - $\Theta \vdash \rho_1 \odot \rho_2 \sim \rho_3$ when the predicate is in $\Theta$, or when each explicit
   entry of either part is an explicit entry of $\rho_3$ and provably absent from the other part, and
   the two tails combine into the rest of $\rho_3$: both absent with nothing left; one absent and the
-  other equal to the rest; or both present and related by a stated combination.
+  other equal to the rest; or both present and related by a stated combination;
+- $\Theta \vdash \rho_1 \mathrel{\lesssim^?} \rho_2$ when, for each entry $\ell : \tau$ of $\rho_1$,
+  either $\rho_2$ has $\ell : \tau$ explicitly (or in its tail by a stated containment), or $\ell$ is
+  not explicit in $\rho_2$ and its tail is absent, lacks $\ell$, or is the larger row of a stated
+  optional containment whose smaller row has $\ell : \tau$.
 
 **Proposition 1 (soundness and completeness).** If $\Theta \vdash \pi$ then $\pi$ holds at every
 instantiation satisfying $\Theta$. If every row of $\pi$ is closed, then $\Theta \vdash \pi$ exactly
@@ -89,6 +96,21 @@ $$
      {\Gamma;\Theta \vdash v \setminus \ell : \{\rho'\}}
 $$
 
+Completion fills the fields a record omits from a record of defaults. For a closed result row
+$\rho$ and closed defaults row $\delta \lesssim \rho$, write $\rho \setminus \delta$ for the entries
+of $\rho$ whose labels $\delta$ lacks:
+
+$$
+\frac{\Gamma;\Theta \vdash v : \{\rho_v\} \quad \Gamma;\Theta \vdash d : \{\delta\} \quad
+       \Theta \vdash \rho \setminus \delta \lesssim \rho_v \quad \Theta \vdash \delta \mathrel{\lesssim^?} \rho_v}
+     {\Gamma;\Theta \vdash \mathrm{complete}(v, d) : \{\rho\}}
+$$
+
+Its value has, for each label of $\rho$, the field of $v$ when $v$ has the label and the field of
+$d$ otherwise. The rule needs $\rho_v$ only up to its tail: a computation over a record
+$\{\mid r\}$ that states both predicates completes whatever record a call passes, and the copy at
+the call's closed row (§6) reads each label from one side.
+
 Extension $\{v \;\mathtt{with}\; \ell = w\}$ is $\{\ell = w\} \mathbin{+\!\!+} v$. Variants are dual:
 an injection $\langle \ell = v \rangle$ has type $\langle \rho \rangle$ whenever
 $\Theta \vdash (\ell : \tau) \lesssim \rho$; a case function over the closed row $\rho$ has type
@@ -121,6 +143,19 @@ with Rémy's rule, which refuses to bind a tail to a row holding a label in its 
 concatenation adds its combination predicate to the scheme. The scheme is principal: every type
 the expression has is an instance of it. It is instantiated at each use.
 
+### Field defaults {#field-defaults}
+
+A field of a `record` declaration may give a default, `record Opts {a : Int, b : Real = 0.5}`.
+The default is a closed value of the field's type, written as any pure expression, and may
+mention the declaration's static binders. Wherever a closed record type is expected, at a
+return, an annotated binding, or a call argument, a record value whose fields are some of that
+type's at their types, and which omits only defaulted fields, is completed with the defaults of
+the declaration that names the type, instantiated at the expected type. A declaration names a
+type rather than introducing one, so the defaults apply to every value expected at the type,
+whether it is written `Opts` or spelled out. Two declarations that name one type with different
+defaults leave the completion ambiguous, and a value relying on it is refused naming both. A
+default anywhere other than a field of a `record` declaration is refused.
+
 ## 4. Evidence {#4-evidence}
 
 At a closed row, a predicate has evidence:
@@ -128,7 +163,10 @@ At a closed row, a predicate has evidence:
 - the evidence of $\rho_1 \lesssim \rho_2$ is the tuple $(\mathrm{pos}_{\rho_2}(\ell))_{\ell \in \mathrm{lab}(\rho_1)}$;
 - the evidence of $\rho_1 \odot \rho_2 \sim \rho_3$ is the pair of tuples
   $(\mathrm{pos}_{\rho_3}(\ell))_{\ell \in \mathrm{lab}(\rho_1)}$ and
-  $(\mathrm{pos}_{\rho_3}(\ell))_{\ell \in \mathrm{lab}(\rho_2)}$.
+  $(\mathrm{pos}_{\rho_3}(\ell))_{\ell \in \mathrm{lab}(\rho_2)}$;
+- the evidence of $\rho_1 \mathrel{\lesssim^?} \rho_2$ is, for each label of $\rho_1$, its position
+  in $\rho_2$ when $\rho_2$ has it and nothing otherwise, so a completion reads each label of its
+  result from the record or from the defaults.
 
 Projection, restriction, and concatenation of records become tuple projections and tuple
 constructions at these offsets; an injection becomes the constructor at its label's position; and a

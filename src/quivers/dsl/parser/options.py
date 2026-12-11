@@ -22,6 +22,7 @@ from quivers.dsl.ast_nodes import (
     OptionName,
     OptionNumber,
     OptionString,
+    OptionTuple,
     OptionValue,
 )
 from quivers.dsl.parser._registry import ParseError, _Tree
@@ -75,6 +76,10 @@ def _walk_option_value(t: _Tree, vid: str) -> OptionValue:
         items_vids = t.fields(vid, "item")
         return OptionList(
             items=tuple(_walk_option_value(t, iv) for iv in items_vids),
+        )
+    if k == "option_tuple":
+        return OptionTuple(
+            items=tuple(_walk_option_value(t, item) for item in t.fields(vid, "item")),
         )
     if k == "option_call":
         func_vid = t.field(vid, "func")

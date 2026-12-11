@@ -22,9 +22,8 @@ counting algebra refuses its own closure, and a truth value is ``0`` or
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from functools import cached_property
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
 import didactic.api as dx
@@ -32,14 +31,6 @@ import torch
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.core.algebras import (
-    BOOLEAN,
-    COUNTING,
-    GODEL,
-    LOG_PROB,
-    MARKOV,
-    MAX_PLUS,
-    REAL,
-    TROPICAL,
     Semiring,
 )
 from quivers.core.laws import (
@@ -52,7 +43,9 @@ from quivers.core.laws import (
     Law,
 )
 from quivers._positions import demand
+from quivers.qiec._kernel_algebras import KERNEL_ALGEBRAS
 from quivers.qiec._models import QiecModel
+from quivers.qiec._relation_layout import relation_layout
 from quivers.qiec.contracts import ParameterId, PresentationId
 from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.numbers import NumberDomain, machine_value
@@ -72,23 +65,6 @@ if TYPE_CHECKING:
     from quivers.qiec.rules import RulePresentation
     from quivers.stochastic.planning import Plan, RuleJoin
 
-
-KERNEL_ALGEBRAS: Mapping[str, Semiring] = MappingProxyType(
-    {
-        member.subject.name: member
-        for member in (
-            LOG_PROB,
-            MAX_PLUS,
-            TROPICAL,
-            BOOLEAN,
-            GODEL,
-            COUNTING,
-            REAL,
-            MARKOV,
-        )
-    }
-)
-"""The shipped semirings with a scalar carrier, by the subject of their claims."""
 
 KERNEL_CARRIERS: tuple[TypeExpr, ...] = (LOG_WEIGHT, REAL_TYPE, BOOL, INT)
 """The kernel types that hold the element of a kernel semiring."""
@@ -1093,26 +1069,58 @@ class DeductionOutcomeLaw(QiecModel):
 
 
 class TextRelationQuery(QiecModel):
-    """A sparse query over checked words in source-declared character alphabets.
+    """A sparse query over checked words of a source-declared relation.
+
+    The relation is the authored specification: a primitive relation or
+    a derived recipe over primitive relations. Its weights are the
+    fields of one record, each the live value of an original weight
+    identity, and its observations are values of one nominal family per
+    tape.
 
     Parameters
     ----------
-    relation : RationalRelationSpec
-        The source-declared sparse topology and weight identities.
-    alphabets : tuple[str, ...]
-        One character string per tape, in arc label order.
-    words : tuple[ConstructorId, ...]
-        The nominal text constructor of each tape.
+    relation : object
+        The authored `RationalRelationSpec`, `ComposedRelationSpec`,
+        `UnaryRelationTransformSpec`, `BinaryRelationTransformSpec`, or
+        `RelationCascadeSpec`.
+    alphabets : tuple[tuple[str, ...], ...]
+        The symbol names of each tape, in arc label order.
+    words : tuple[tuple[ConstructorId, ConstructorId, ConstructorId], ...]
+        The text, split, and unobserved constructors of each tape's family.
+    fields : tuple[str, ...]
+        The labels of the weights record, in canonical order.
+    owners : tuple[ParameterId, ...]
+        The original weight identity of each field.
     operation : str
         The query evaluated by the handler.
+    tape : int or None
+        The tape a rendering reads; None for a query.
     tag : str
         The serialization discriminator.
     """
 
     relation: object = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    alphabets: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    words: tuple[ConstructorId, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    operation: Literal["pair_weight", "conditional_log_prob", "expected_edit_count"]
+    alphabets: tuple[tuple[str, ...], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    words: tuple[tuple[ConstructorId, ConstructorId, ConstructorId], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    fields: tuple[str, ...] = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
+    owners: tuple[ParameterId, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    operation: Literal[
+        "weight",
+        "log_prob",
+        "expected_counts",
+        "expected_arc_counts",
+        "best",
+        "sample",
+        "entropy",
+        "text",
+    ]
+    tape: int | None = None
     tag: Literal["text-relation-query"] = "text-relation-query"
 
     @dx.model_validator()
@@ -1125,29 +1133,424 @@ class TextRelationQuery(QiecModel):
             A tape, alphabet, relation, or query is incompatible with the
             request.
         """
-        from quivers.qiec.relations import RationalRelationSpec
-
-        if not isinstance(self.relation, RationalRelationSpec):
-            raise ValueError("a text relation query requires a rational relation")
+        layout = relation_layout(self.relation)
         if (
-            len(self.alphabets) != len(self.relation.tapes)
-            or len(self.words) != len(self.relation.tapes)
-            or len(set(self.words)) != len(self.words)
+            len(self.alphabets) != len(layout.tapes)
+            or len(self.words) != len(layout.tapes)
+            or len({word for tape in self.words for word in tape})
+            != 3 * len(self.words)
         ):
-            raise ValueError("expected one nominal word type and alphabet per tape")
+            raise ValueError("expected one nominal word family and alphabet per tape")
         if any(
-            len(alphabet) != size or len(set(alphabet)) != size
-            for alphabet, (_, size) in zip(
-                self.alphabets, self.relation.tapes, strict=True
-            )
+            len(alphabet) != tape.alphabet.cardinality
+            or len(set(alphabet)) != len(alphabet)
+            for alphabet, tape in zip(self.alphabets, layout.tapes, strict=True)
         ):
             raise ValueError(
-                "text relation alphabets need one distinct character per symbol"
+                "text relation alphabets need one distinct name per symbol"
             )
-        if self.operation == "conditional_log_prob" and not (
-            0 < self.relation.input_tapes < len(self.relation.tapes)
+        if len(self.fields) != len(self.owners) or tuple(sorted(self.fields)) != (
+            self.fields
         ):
-            raise ValueError("conditional likelihood requires input and output tapes")
+            raise ValueError("expected one weight identity per sorted weights field")
+        if self.operation == "log_prob" and layout.input_tapes == len(layout.tapes):
+            raise ValueError("a conditional log probability requires an output tape")
+        if self.operation == "expected_arc_counts" and type(self.relation).__name__ != (
+            "RationalRelationSpec"
+        ):
+            raise ValueError("expected counts by arc require a primitive relation")
+        if (self.operation == "text") != (self.tape is not None) or (
+            self.tape is not None and not 0 <= self.tape < len(layout.tapes)
+        ):
+            raise ValueError("a rendering names one tape and a query names none")
+
+
+class TapeSymbols(QiecModel):
+    """A conversion between a tape's words and lists of its symbol names.
+
+    ``symbols`` reads an observed word as the list of its symbols' names;
+    ``from_symbols`` reads a list of symbol names as the word that spells
+    them, refusing a name outside the alphabet.
+
+    Parameters
+    ----------
+    relation : str
+        The relation the tape belongs to, as a refusal names it.
+    tape : int
+        The tape.
+    alphabet_name : str
+        The name of the tape's alphabet.
+    alphabet : tuple[str, ...]
+        The symbol names of the tape's alphabet, in arc label order.
+    words : tuple[ConstructorId, ConstructorId, ConstructorId]
+        The text, split, and unobserved constructors of the tape's family.
+    word_type : TypeApplication
+        The tape's word family.
+    sequence : tuple[ConstructorId, ConstructorId]
+        The empty and the extending constructor of the list of names.
+    sequence_type : TypeApplication
+        The type of the list of names.
+    operation : str
+        ``symbols`` or ``from_symbols``.
+    tag : str
+        The serialization discriminator.
+    """
+
+    relation: str
+    tape: int
+    alphabet_name: str
+    alphabet: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    words: tuple[ConstructorId, ConstructorId, ConstructorId] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    word_type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    sequence: tuple[ConstructorId, ConstructorId] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    sequence_type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    operation: Literal["symbols", "from_symbols"]
+    tag: Literal["tape-symbols"] = "tape-symbols"
+
+    @dx.model_validator()
+    def _validate_conversion(self) -> None:
+        """Check the alphabet and the constructors.
+
+        Raises
+        ------
+        ValueError
+            The alphabet repeats or is empty, or a constructor repeats.
+        """
+        if not self.alphabet or len(set(self.alphabet)) != len(self.alphabet):
+            raise ValueError("a tape's alphabet needs one distinct name per symbol")
+        if self.tape < 0:
+            raise ValueError("a tape is a nonnegative position")
+        constructors = (*self.words, *self.sequence)
+        if len(set(constructors)) != len(constructors):
+            raise ValueError("a tape's word and list constructors must be distinct")
+
+
+class StringGraphQuery(QiecModel):
+    """A query over the observations of a source-declared string graph.
+
+    Each connected component of the graph is one derived relation whose
+    tapes are the component's variables, joined factor by factor on the
+    one variable each factor shares with the factors before it. A
+    variable in no factor belongs to no component. The graph's
+    observations are one record over its variables, its weights the
+    union of its components' weights, and its answer combines the
+    components' answers: the components are independent, so weights
+    multiply, and counts and entropies add.
+
+    Parameters
+    ----------
+    variables : tuple[str, ...]
+        The variables, in declaration order.
+    alphabet_names : tuple[str, ...]
+        The name of each variable's alphabet.
+    alphabets : tuple[tuple[str, ...], ...]
+        The symbol names of each variable's alphabet, in arc label order.
+    words : tuple[tuple[ConstructorId, ConstructorId, ConstructorId], ...]
+        The text, split, and unobserved constructors of each variable's
+        family.
+    word_types : tuple[TypeApplication, ...]
+        The observation type of each variable.
+    observed : tuple[tuple[int, ...] | None, ...]
+        The word a declaration fixes for each variable, or None.
+    components : tuple[TextRelationQuery, ...]
+        The weight query of each component's relation; its words are the
+        constructors of the variables on its tapes.
+    placement : tuple[tuple[int, int] | None, ...]
+        The component and tape of each variable, or None for a variable in
+        no factor.
+    fields : tuple[str, ...]
+        The labels of the weights record, in canonical order.
+    owners : tuple[ParameterId, ...]
+        The original weight identity of each field.
+    operation : str
+        The query evaluated by the handler.
+    variable : int or None
+        The variable a log probability, ranking, or rendering reads; None
+        otherwise.
+    ranked : tuple[ConstructorId, ConstructorId] or None
+        The empty and the extending constructor of the list a ranking
+        returns; None for every other query.
+    ranked_list : TypeApplication or None
+        The type of that list; None for every other query.
+    tag : str
+        The serialization discriminator.
+    """
+
+    variables: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    alphabet_names: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    alphabets: tuple[tuple[str, ...], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    words: tuple[tuple[ConstructorId, ConstructorId, ConstructorId], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    word_types: tuple[TypeApplication, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    observed: tuple[tuple[int, ...] | None, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    components: tuple[TextRelationQuery, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    placement: tuple[tuple[int, int] | None, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    fields: tuple[str, ...] = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
+    owners: tuple[ParameterId, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    operation: Literal[
+        "weight",
+        "log_prob",
+        "expected_counts",
+        "best",
+        "sample",
+        "entropy",
+        "text",
+        "rank",
+    ]
+    variable: int | None = None
+    ranked: tuple[ConstructorId, ConstructorId] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    ranked_list: TypeApplication | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    tag: Literal["string-graph-query"] = "string-graph-query"
+
+    @dx.model_validator()
+    def _validate_query(self) -> None:
+        """Check that the components cover the variables and the weights.
+
+        Raises
+        ------
+        ValueError
+            A variable, component, placement, or field is inconsistent.
+        """
+        count = len(self.variables)
+        if (
+            len(set(self.variables)) != count
+            or len(self.alphabet_names) != count
+            or len(self.alphabets) != count
+            or any(len(set(item)) != len(item) for item in self.alphabets)
+            or len(self.words) != count
+            or len(self.word_types) != count
+            or len(self.observed) != count
+            or len(self.placement) != count
+            or len({word for item in self.words for word in item}) != 3 * count
+        ):
+            raise ValueError(
+                "expected distinct variables, each with one alphabet, word family, "
+                "and placement"
+            )
+        if any(
+            word is not None
+            and any(
+                type(symbol) is not int or not 0 <= symbol < len(alphabet)
+                for symbol in word
+            )
+            for word, alphabet in zip(self.observed, self.alphabets, strict=True)
+        ):
+            raise ValueError("a fixed word has a symbol outside its alphabet")
+        if not self.components and self.operation != "text":
+            # a rendering reads one word and needs no factor
+            raise ValueError("a string graph query requires a component")
+        placed: dict[tuple[int, int], int] = {}
+        for index, place in enumerate(self.placement):
+            if place is None:
+                continue
+            component, tape = place
+            if not 0 <= component < len(self.components) or not 0 <= tape < len(
+                self.components[component].words
+            ):
+                raise ValueError(f"variable {self.variables[index]!r} has no tape")
+            reader = self.components[component]
+            if (
+                reader.words[tape] != self.words[index]
+                or reader.alphabets[tape] != self.alphabets[index]
+            ):
+                raise ValueError(
+                    f"tape {tape} of component {component} does not read "
+                    f"variable {self.variables[index]!r}"
+                )
+            placed[place] = index
+        if len(placed) != sum(len(item.words) for item in self.components):
+            raise ValueError("every component tape reads one variable")
+        owners: dict[str, ParameterId] = {}
+        for component in self.components:
+            if component.operation != "weight":
+                raise ValueError("a component is described by its weight query")
+            for label, owner in zip(component.fields, component.owners, strict=True):
+                if owners.setdefault(label, owner) != owner:
+                    raise ValueError(f"weight {label!r} names two weight identities")
+        if tuple(sorted(owners)) != self.fields or tuple(
+            owners[label] for label in self.fields
+        ) != (self.owners):
+            raise ValueError("the weights record is the union of the components'")
+        reads = self.operation in ("log_prob", "text", "rank")
+        if reads != (self.variable is not None) or (
+            self.variable is not None and not 0 <= self.variable < count
+        ):
+            raise ValueError(
+                "a log probability, ranking, or rendering names one variable and "
+                "a query none"
+            )
+        if not (
+            (self.operation == "rank")
+            == (self.ranked is not None)
+            == (self.ranked_list is not None)
+        ):
+            raise ValueError("a ranking, and only a ranking, names its list")
+
+
+class StringGraphBeliefQuery(QiecModel):
+    """Approximate beliefs of one variable of a string graph on finite supports.
+
+    The graph's factors are tabulated on each variable's candidate words,
+    and the pruned message schedule of `FiniteStringBeliefSchedule` runs
+    over the tables, on any graph, cyclic or not. The answer is each
+    candidate of the queried variable with its approximate posterior log
+    probability, normalized over the candidates.
+
+    Parameters
+    ----------
+    variables : tuple[str, ...]
+        The variables, in declaration order.
+    alphabet_names : tuple[str, ...]
+        The name of each variable's alphabet.
+    alphabets : tuple[tuple[str, ...], ...]
+        The symbol names of each variable's alphabet, in arc label order.
+    words : tuple[tuple[ConstructorId, ConstructorId, ConstructorId], ...]
+        The text, split, and unobserved constructors of each variable's
+        family.
+    word_types : tuple[TypeApplication, ...]
+        The observation type of each variable.
+    observed : tuple[tuple[int, ...] | None, ...]
+        The word a declaration fixes for each variable, or None.
+    factors : tuple[TextRelationQuery, ...]
+        The weight query of each factor's relation, in source order; its
+        words are the constructors of the variables on its tapes.
+    scopes : tuple[tuple[int, ...], ...]
+        The variable on each tape of each factor.
+    fields : tuple[str, ...]
+        The labels of the weights record, in canonical order.
+    owners : tuple[ParameterId, ...]
+        The original weight identity of each field.
+    variable : int
+        The variable whose beliefs the query returns.
+    ranked : tuple[ConstructorId, ConstructorId]
+        The empty and the extending constructor of the returned list.
+    ranked_list : TypeApplication
+        The type of the returned list.
+    tag : str
+        The serialization discriminator.
+    """
+
+    variables: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    alphabet_names: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    alphabets: tuple[tuple[str, ...], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    words: tuple[tuple[ConstructorId, ConstructorId, ConstructorId], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    word_types: tuple[TypeApplication, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    observed: tuple[tuple[int, ...] | None, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    factors: tuple[TextRelationQuery, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    scopes: tuple[tuple[int, ...], ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    fields: tuple[str, ...] = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
+    owners: tuple[ParameterId, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    variable: int
+    ranked: tuple[ConstructorId, ConstructorId] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    ranked_list: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["string-graph-belief-query"] = "string-graph-belief-query"
+
+    @property
+    def operation(self) -> Literal["beliefs"]:
+        """Name the query this descriptor serves.
+
+        Returns
+        -------
+        Literal["beliefs"]
+            The approximate beliefs of one variable.
+        """
+        return "beliefs"
+
+    @dx.model_validator()
+    def _validate_query(self) -> None:
+        """Check that the factors read the variables and cover the weights.
+
+        Raises
+        ------
+        ValueError
+            A variable, factor, scope, or field is inconsistent.
+        """
+        count = len(self.variables)
+        if (
+            len(set(self.variables)) != count
+            or len(self.alphabet_names) != count
+            or len(self.alphabets) != count
+            or any(len(set(item)) != len(item) for item in self.alphabets)
+            or len(self.words) != count
+            or len(self.word_types) != count
+            or len(self.observed) != count
+            or len({word for item in self.words for word in item}) != 3 * count
+        ):
+            raise ValueError(
+                "expected distinct variables, each with one alphabet and word family"
+            )
+        if any(
+            word is not None
+            and any(
+                type(symbol) is not int or not 0 <= symbol < len(alphabet)
+                for symbol in word
+            )
+            for word, alphabet in zip(self.observed, self.alphabets, strict=True)
+        ):
+            raise ValueError("a fixed word has a symbol outside its alphabet")
+        if not self.factors or len(self.scopes) != len(self.factors):
+            raise ValueError("a string graph belief query requires its factors")
+        owners: dict[str, ParameterId] = {}
+        for index, (factor, scope) in enumerate(
+            zip(self.factors, self.scopes, strict=True)
+        ):
+            if factor.operation != "weight":
+                raise ValueError("a factor is described by its weight query")
+            if (
+                len(scope) != len(factor.words)
+                or len(set(scope)) != len(scope)
+                or any(not 0 <= item < count for item in scope)
+                or any(
+                    factor.words[tape] != self.words[item]
+                    or factor.alphabets[tape] != self.alphabets[item]
+                    for tape, item in enumerate(scope)
+                )
+            ):
+                raise ValueError(f"factor {index} does not read its variables")
+            for label, owner in zip(factor.fields, factor.owners, strict=True):
+                if owners.setdefault(label, owner) != owner:
+                    raise ValueError(f"weight {label!r} names two weight identities")
+        if tuple(sorted(owners)) != self.fields or tuple(
+            owners[label] for label in self.fields
+        ) != (self.owners):
+            raise ValueError("the weights record is the union of the factors'")
+        if not 0 <= self.variable < count:
+            raise ValueError("a belief query names one of its variables")
 
 
 type ForeignSemantics = (
@@ -1163,11 +1566,15 @@ type ForeignSemantics = (
     | DeductionOutcomeGrouping
     | DeductionOutcomeLaw
     | TextRelationQuery
+    | TapeSymbols
+    | StringGraphQuery
+    | StringGraphBeliefQuery
 )
 """What a foreign handler computes."""
 
 
 __all__ = [
+    "TapeSymbols",
     "TextRelationQuery",
     "DeductionBooleanChart",
     "DeductionBooleanOutcomes",
@@ -1191,4 +1598,6 @@ __all__ = [
     "SemiringProduct",
     "SemiringSum",
     "Settlement",
+    "StringGraphBeliefQuery",
+    "StringGraphQuery",
 ]

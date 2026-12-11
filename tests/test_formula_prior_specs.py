@@ -519,3 +519,19 @@ def test_shared_sd_shrinkage_retains_correlated_distributional_replay(parameteri
     assert prior.posterior_predict(
         new_data=pd.DataFrame({"x": [0.0], "g": ["a"]})
     ).shape == (1, 2, 1)
+
+
+@pytest.mark.parametrize("group", [False, True])
+def test_r2d2_allocation_is_one_simplex_over_the_coefficient_axis(group):
+    """The allocation's explicit concentration does not make its axis a plate."""
+    *_, checked, _program, _observations = _model(
+        R2D2(mean_R2=0.4, prec_R2=3.0, cons_D2=0.7), group=group, bounded=False
+    )
+    (site,) = [
+        site
+        for entry in checked.entries
+        for site in entry.sites
+        if site.name == "prior_shared_allocation"
+    ]
+    assert site.batch == ()
+    assert [axis.size.value for axis in site.event] == [3 if group else 2]

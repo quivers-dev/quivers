@@ -84,12 +84,24 @@ def _plan(args: argparse.Namespace) -> ExperimentPlan:
     )
 
 
+def _experiment_of(run: PointRun) -> str:
+    """The name of the experiment a point's record belongs to."""
+    record = run.record
+    assert isinstance(record, dict)
+    return str(record["experiment"])
+
+
 def _report_point(run: PointRun, json_output: bool) -> None:
     if json_output:
         return
     state = "stored" if run.hit else "computed"
     label = f" [{run.point.label}]" if run.point.label else ""
     sys.stdout.write(f"point {run.point.hash}{label}: {state}\n")
+    for upstream in run.upstream:
+        read = "stored" if upstream.hit else "computed"
+        sys.stdout.write(
+            f"    reads {_experiment_of(upstream)} point {upstream.point.hash}: {read}\n"
+        )
     sys.stdout.write(f"    run {run.ref.record}\n")
     for line in render_result((run,)):
         sys.stdout.write(f"    {line}\n")
@@ -118,6 +130,20 @@ def _run(args: argparse.Namespace) -> int:
                             "stored": run.hit,
                             "record": run.record,
                             "run": asdict(run.ref),
+                            **(
+                                {
+                                    "upstream": [
+                                        {
+                                            "experiment": _experiment_of(item),
+                                            "hash": item.point.hash,
+                                            "stored": item.hit,
+                                        }
+                                        for item in run.upstream
+                                    ]
+                                }
+                                if run.upstream
+                                else {}
+                            ),
                         }
                         for run in runs
                     ],
@@ -249,8 +275,9 @@ def _list(args: argparse.Namespace) -> int:
 
 def _lock(args: argparse.Namespace) -> int:
     target = parse_target(str(args.target))
-    path = _file(str(args.target), search_roots(args.root))
-    lock = lock_experiment(path, target.entry, update=bool(args.update))
+    roots = search_roots(args.root)
+    path = _file(str(args.target), roots)
+    lock = lock_experiment(path, target.entry, update=bool(args.update), roots=roots)
     sys.stdout.write(f"wrote {lock}\n")
     return 0
 

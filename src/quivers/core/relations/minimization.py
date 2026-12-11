@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from fractions import Fraction
 from graphlib import CycleError, TopologicalSorter
 from math import gcd, lcm
@@ -132,8 +132,7 @@ def _static_support(
             "static minimization requires nontrainable floating-point weights"
         )
     values = list(map(Fraction, weights.tolist()))
-    nonzero = replace(
-        topology,
+    nonzero = topology.with_(
         arcs=tuple(arc for arc in topology.arcs if values[arc.weight]),
         initial=tuple(mark for mark in topology.initial if values[mark.weight]),
         final=tuple(mark for mark in topology.final if values[mark.weight]),
@@ -158,26 +157,29 @@ def _quotient(
         return slots.setdefault(value, len(slots))
 
     initial = tuple(
-        Boundary(class_of[mark.state], slot(values[mark.weight] * divisors[mark.state]))
+        Boundary(
+            state=class_of[mark.state],
+            weight=slot(values[mark.weight] * divisors[mark.state]),
+        )
         for mark in topology.initial
     )
     final: list[Boundary] = []
     edges: list[Arc] = []
     for source, (accept, outgoing) in enumerate(classes):
         if accept:
-            final.append(Boundary(source, slot(accept)))
+            final.append(Boundary(state=source, weight=slot(accept)))
         edges.extend(
-            Arc(source, target, (label,), slot(weight))
+            Arc(source=source, target=target, labels=(label,), weight=slot(weight))
             for label, weight, target in outgoing
         )
     minimized = RelationTopology(
-        topology.tapes,
-        topology.input_tapes,
-        len(classes),
-        tuple(edges),
-        initial,
-        tuple(final),
-        tuple(f"coefficient:{i}" for i in range(len(slots))),
+        tapes=topology.tapes,
+        input_tapes=topology.input_tapes,
+        n_states=len(classes),
+        arcs=tuple(edges),
+        initial=initial,
+        final=tuple(final),
+        weight_names=tuple(f"coefficient:{i}" for i in range(len(slots))),
     )
     return RationalRelation(
         minimized, _render_exact(list(slots), weights), algebra=MARKOV

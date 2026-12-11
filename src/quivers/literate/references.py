@@ -27,6 +27,7 @@ from quivers.dsl.modules.identity import HoleModule, ModuleIdentity
 from quivers.dsl.modules.interface import ModuleInterface
 from quivers.dsl.modules.interpret import FlatProgram, symbol_flat_name
 from quivers.dsl.modules.resolve import file_scope, resolve_occurrence
+from quivers.dsl.qiec_tooling import qiec_binding_map
 from quivers.dsl.parser.scopes import Occurrence
 from quivers.qiec.module import QiecModule
 from quivers.qiec.names import member_name
@@ -65,13 +66,21 @@ def declared_names(flat: FlatProgram, module: QiecModule | None) -> frozenset[st
     frozenset[str]
         The names of the flat program's statements and of the core's
         families, constructors, index sorts, computations, entries,
-        effects, instances, handlers, and structure declarations.
+        effects, instances, handlers, and structure declarations, and every
+        member a declaration generates, including the relation and
+        string-graph members the core declares only when they are used.
     """
+    # Prose uses a generic module's source identity. The runtime program
+    # omits unfilled modules and names linked instances by their fillings.
     names: set[str] = set()
-    for statement in flat.module.statements:
-        name = getattr(statement, "name", None)
-        if isinstance(name, str):
-            names.add(name)
+    for source in (flat.module, flat.checking):
+        if source is None:
+            continue
+        names.update(qiec_binding_map(source))
+        for statement in source.statements:
+            name = getattr(statement, "name", None)
+            if isinstance(name, str):
+                names.add(name)
     if module is not None:
         names.update(family.name for family in module.families)
         names.update(constructor.name for constructor in module.constructors)

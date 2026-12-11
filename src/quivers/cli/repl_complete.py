@@ -39,7 +39,6 @@ from quivers.dsl.qiec_tooling import (
     effect_operation_names,
     instance_effect_name,
 )
-from quivers.transpile import available_targets
 from quivers._observation import EVENT_OPTIONS
 from quivers._family_schemas import _family_signature
 
@@ -148,6 +147,8 @@ def _transpile_target_completions(prefix: str) -> list[Completion]:
         return []
     typed = prefix[len(head) :]
     out: list[Completion] = []
+    from quivers.transpile import available_targets
+
     for target in available_targets():
         if target.startswith(typed):
             out.append(

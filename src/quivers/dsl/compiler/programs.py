@@ -46,6 +46,7 @@ from quivers.dsl._deduction_outcomes import NATIVE_DEDUCTION_CALLS
 from quivers.dsl.latent_weights import latent_kernel_draw_refusal, latent_weight_layout
 from quivers.dsl.program_elaboration import (
     LATENT_WEIGHT_HEADS,
+    _axis_name,
     _bound_names,
     _marginal_draw,
 )
@@ -232,6 +233,7 @@ from quivers.qiec import (
     ProgramParameter,
     ProgramEntry,
     NAT,
+    PlateAxis,
     PlateShape,
     StaticSubstitution,
     substitute_computation,
@@ -266,6 +268,8 @@ from quivers.dsl.compiler._prelude import (
     _numel_shape,
 )
 from quivers.qiec.names import target_identifier
+from quivers.continuous.inline import _raw_distribution_value
+from quivers.continuous._measure_queries import log_mass
 
 
 def _arg_names(args: tuple) -> tuple[str, ...]:
@@ -299,6 +303,49 @@ def _arg_names(args: tuple) -> tuple[str, ...]:
         elif isinstance(arg, DrawArgName):
             names.append(arg.text)
     return tuple(names)
+
+
+def _literal_extents(axes: tuple[PlateAxis, ...]) -> tuple[int, ...] | None:
+    """The extents of plate axes whose sizes are integer literals.
+
+    Parameters
+    ----------
+    axes : tuple[PlateAxis, ...]
+        The axes.
+
+    Returns
+    -------
+    tuple[int, ...] | None
+        Each axis's extent, or ``None`` when one is not a literal.
+    """
+    extents: list[int] = []
+    for axis in axes:
+        size = axis.size
+        if not isinstance(size, IndexLiteral) or not isinstance(size.value, int):
+            return None
+        extents.append(size.value)
+    return tuple(extents)
+
+
+def _plated(family: ContinuousMorphism, batch: tuple[int, ...]) -> ContinuousMorphism:
+    """A family drawn once per element of a plate's batch axes.
+
+    Parameters
+    ----------
+    family : ContinuousMorphism
+        The family of one element's variate.
+    batch : tuple[int, ...]
+        The batch axes' extents, outermost first; empty for one draw.
+
+    Returns
+    -------
+    ContinuousMorphism
+        The family itself when the batch is empty, else a `PlateDraw`
+        whose value holds the batch axes before the variate's.
+    """
+    if not batch:
+        return family
+    return PlateDraw(math.prod(batch), family, domain=family.domain, index_shape=batch)
 
 
 def _per_row_parameters(
@@ -1217,6 +1264,35 @@ type LetValue = (
 )
 
 
+def _factor_value(flat: list[LetValue], sizes: tuple[int, ...]) -> LetValue:
+    """The value of a factor expression from its body's values.
+
+    A body of tensors gives the tensor with the binders' axes in front of
+    the body's shape. A body of values with no tensor form (records,
+    products, text) gives the nested lists a collection of them is held
+    as, one level per binder.
+
+    Parameters
+    ----------
+    flat : list[LetValue]
+        The body's value at each tuple of indices, in lexicographic order.
+    sizes : tuple[int, ...]
+        The size of each binder's axis.
+
+    Returns
+    -------
+    LetValue
+        The tensor or the nested lists.
+    """
+    if flat and all(isinstance(item, torch.Tensor) for item in flat):
+        stacked = torch.stack(cast(list[torch.Tensor], flat), dim=0)
+        return stacked.reshape(*sizes, *stacked.shape[1:])
+    nested: list[LetValue] = list(flat)
+    for size in reversed(sizes[1:]):
+        nested = [nested[i : i + size] for i in range(0, len(nested), size)]
+    return nested
+
+
 def _collection_value(items: list[LetValue]) -> torch.Tensor | list[LetValue]:
     """The eager value of a list literal or a ``map``.
 
@@ -2061,6 +2137,7 @@ class _ProgramsMixin:
     _program_templates: dict[str, ProgramDecl]
     _instantiated_program_contracts: dict[str, tuple[ProgramEntry, StaticSubstitution]]
     _call_refusals: dict[str, CompileError]
+    _lowered_site_plates: dict[str, dict[str, PlateShape]]
     _parameter_space_stack: list[dict[str, AnySpace]]
     _sampleable_context_stack: list[
         dict[tuple[str, str], tuple[ContinuousMorphism, str]]
@@ -3172,9 +3249,7 @@ class _ProgramsMixin:
             for step in expanded_body
         )
 
-    def _inline_pure_calls(
-        self, program: str, steps: tuple[ProgramStep, ...]
-    ) -> tuple[ProgramStep, ...]:
+    def _inline_pure_calls(self, decl: ProgramDecl) -> tuple[ProgramStep, ...]:
         """Lower every call of a computation to compiled runtime steps.
 
         A call of a pure computation becomes let steps (its calls of pure
@@ -3187,12 +3262,14 @@ class _ProgramsMixin:
         in place, and its located refusal is kept under the program's
         name, which fitting the program or instantiating it raises.
 
+        A let that builds a record or reads a field of a bound record is
+        lowered from its checked form too, which holds the record as the
+        product of its fields.
+
         Parameters
         ----------
-        program : str
-            The program's name.
-        steps : tuple[ProgramStep, ...]
-            The program's steps, searched through marginalization
+        decl : ProgramDecl
+            The program, whose steps are searched through marginalization
             scopes.
 
         Returns
@@ -3200,9 +3277,13 @@ class _ProgramsMixin:
         tuple[ProgramStep, ...]
             The steps with every lowerable call lowered.
         """
+        program, steps = decl.name, decl.draws
+        parameters = frozenset(
+            parameter.name for parameter in decl.value_parameters
+        ) | frozenset(decl.params or ())
         if not _calls_a_computation(
             steps, getattr(self, "_deductions", None)
-        ) and not has_structural_lets(steps):
+        ) and not has_structural_lets(steps, parameters):
             return steps
         module = self._available_qiec_module()
         if module is None or module.gap:
@@ -3212,9 +3293,12 @@ class _ProgramsMixin:
             for name, obj in self._objects.items()
             if isinstance(obj, FinSet)
         }
-        lowered, refusal = lower_calls(program, steps, module, cards, _names_in(steps))
+        lowered, refusal, site_plates = lower_calls(
+            program, steps, module, cards, _names_in(steps)
+        )
         if refusal is not None:
             self._call_refusals[program] = refusal
+        self._lowered_site_plates[program] = site_plates
         return lowered
 
     def _refuse_computation_calls(
@@ -4448,7 +4532,7 @@ class _ProgramsMixin:
                     decl.col,
                 )
             self._program_templates[decl.name] = decl.with_(
-                draws=self._inline_pure_calls(decl.name, decl.draws)
+                draws=self._inline_pure_calls(decl)
             )
             if any(
                 not isinstance(parameter, ScalarParam) for parameter in decl.type_params
@@ -4477,7 +4561,7 @@ class _ProgramsMixin:
                     decl.col,
                 )
         decl, scan_effects = self._expand_cell_scans(decl)
-        decl = decl.with_(draws=self._inline_pure_calls(decl.name, decl.draws))
+        decl = decl.with_(draws=self._inline_pure_calls(decl))
         sampleable_contexts: dict[tuple[str, str], tuple[ContinuousMorphism, str]] = {}
         decl = decl.with_(
             draws=self._latent_kernel_draws(
@@ -4546,8 +4630,13 @@ class _ProgramsMixin:
         self._parameter_space_stack.append(parameter_spaces)
         self._sampleable_context_stack.append(sampleable_contexts)
         self._value_extents_stack.append(self._checked_value_extents(decl.name))
-        checked_batch_shapes = {}
+        checked_plates: dict[str, PlateShape] = {}
+        # tooling's recovery pass and a module with a recorded lowering
+        # gap have no checked draw sites. Their draws use the runtime's
+        # reading. A checked module without a gap must account for the draw
+        # through its entry or the instantiated template's entry.
         checked_module = self._available_qiec_module()
+        native = checked_module is None
         if checked_module is not None:
             instantiated = self._instantiated_program_contracts.get(decl.name)
             checked_entry = (
@@ -4562,21 +4651,23 @@ class _ProgramsMixin:
                     None,
                 )
             )
-            if checked_entry is not None:
+            if checked_entry is None:
+                native = checked_module.gap is not None
+                if not native:
+                    raise CompileError(
+                        f"the checked module has no entry for program {decl.name!r}",
+                        decl.line,
+                        decl.col,
+                    )
+
+            else:
                 for site in checked_entry.sites:
                     plate = PlateShape(batch=site.batch, event=site.event)
                     if instantiated is not None:
                         plate = substitute_plate(plate, instantiated[1])
-                    batch_shape: list[int] = []
-                    for axis in plate.batch:
-                        size = axis.size
-                        if not isinstance(size, IndexLiteral) or not isinstance(
-                            size.value, int
-                        ):
-                            break
-                        batch_shape.append(size.value)
-                    else:
-                        checked_batch_shapes[site.name] = tuple(batch_shape)
+                    checked_plates[site.name] = plate
+        # a site a lowered call draws is the callee's, named in the program
+        checked_plates.update(self._lowered_site_plates.get(decl.name, {}))
         steps: list[Step] = []
         # A grouped latent is an enumeration axis, even when its extent
         # coincides with an observation plate. Track its lexical uses,
@@ -4646,16 +4737,39 @@ class _ProgramsMixin:
                     step.line,
                     step.col,
                 )
+                # The checked site fixes the draw's plate: its batch axes
+                # are the value's leading axes, and the annotation is the
+                # plate exactly when it leads them.
+                if native:
+                    batch, annotation_is_plate = self._native_draw_plate(
+                        step, idx_space, bound_vars
+                    )
+                else:
+                    checked_plate = self._checked_site_plate(
+                        checked_plates, step.name, step.line, step.col
+                    )
+                    batch = self._plate_extents(
+                        checked_plate.batch, step.name, step.line, step.col
+                    )
+                    annotation_is_plate = bool(checked_plate.batch) and (
+                        checked_plate.batch[0].name == _axis_name(step.index)
+                    )
+                if step.name in bound_vars:
+                    raise CompileError(
+                        f"variable {step.name!r} already bound in program",
+                        step.line,
+                        step.col,
+                    )
+                step_axes = getattr(step, "axes", None)
+                event_clause = (
+                    step_axes.with_(iid_over=())
+                    if step_axes is not None and step_axes.over
+                    else None
+                )
                 annotated_event = self._annotation_is_event_axis(
-                    step, idx_space, bound_vars
+                    step, annotation_is_plate
                 )
                 if annotated_event is not None:
-                    if step.name in bound_vars:
-                        raise CompileError(
-                            f"variable {step.name!r} already bound in program",
-                            step.line,
-                            step.col,
-                        )
                     family, step_args = self._resolve_draw_morphism(
                         DrawStep(
                             vars=(step.name,),
@@ -4679,50 +4793,35 @@ class _ProgramsMixin:
                             step.line,
                             step.col,
                         )
-                    bound_vars[step.name] = family.codomain
+                    morph = _plated(family, batch)
+                    bound_vars[step.name] = morph.codomain
                     steps.append(
-                        Draw(names=(step.name,), morphism=family, args=step_args)
+                        Draw(names=(step.name,), morphism=morph, args=step_args)
                     )
                     continue
                 array = self._independent_over_axes(
-                    step.morphism, getattr(step, "axes", None), step.line, step.col
+                    step.morphism, step_axes, step.line, step.col
                 )
-                checked_batch = checked_batch_shapes.get(step.name)
-                if checked_batch and len(checked_batch) > 1:
-                    array = (checked_batch[1:], None if array is None else array[1])
                 if array is not None:
-                    array_shape, event_axes = array
                     family, step_args = self._resolve_draw_morphism(
                         DrawStep(
                             vars=(step.name,),
                             morphism=step.morphism,
                             args=step.args,
                             is_observed=False,
-                            axes=event_axes,
+                            axes=array[1],
                             line=step.line,
                             col=step.col,
                         ),
                         bound_vars,
                         Euclidean(name=f"_{step.name}", dim=1),
-                        plate_rows=idx_space.size,
-                        batch_ndims=1 + len(array_shape),
+                        plate_rows=idx_space.size if annotation_is_plate else None,
+                        batch_ndims=len(batch),
                     )
-                    if step.name in bound_vars:
-                        raise CompileError(
-                            f"variable {step.name!r} already bound in program",
-                            step.line,
-                            step.col,
-                        )
-                    index_shape = (idx_space.size, *array_shape)
-                    plate = PlateDraw(
-                        math.prod(index_shape),
-                        family,
-                        domain=family.domain,
-                        index_shape=index_shape,
-                    )
-                    bound_vars[step.name] = plate.codomain
+                    morph = _plated(family, batch)
+                    bound_vars[step.name] = morph.codomain
                     steps.append(
-                        Draw(names=(step.name,), morphism=plate, args=step_args)
+                        Draw(names=(step.name,), morphism=morph, args=step_args)
                     )
                     continue
                 # The per-row codomain `B` is either a declared object /
@@ -4744,31 +4843,21 @@ class _ProgramsMixin:
                 # event axis; promote it over the placeholder
                 # ``codomain`` so families like Dirichlet pick up the
                 # correct simplex dimension.
-                axes_cod = self._axes_codomain(getattr(step, "axes", None))
+                axes_cod = self._axes_codomain(event_clause)
                 if axes_cod is not None:
                     cod_space = axes_cod
-                # A matrix-valued family draws one `K x K` variate, not
-                # a plate of them: the index annotation supplies the
-                # matrix dimension `K` (there is no other width in
-                # scope) and the step compiles to a single draw rather
-                # than a plate.
+                # A matrix-valued family whose annotation is not its plate
+                # draws `K x K` variates: the index annotation supplies
+                # the matrix dimension `K`, unless an ``[over=...]``
+                # clause states the event, which the annotation then
+                # restates. Otherwise the annotation is the plate, and
+                # each row draws a matrix whose shape the arguments or the
+                # ``[over=...]`` axes fix.
                 matrix_spec = self._matrix_family_spec(step.morphism)
                 is_matrix_draw = (
                     matrix_spec is not None or step.morphism == "InverseWishart"
-                )
-                if is_matrix_draw:
-                    if axes_cod is not None:
-                        raise CompileError(
-                            f"matrix-valued family {step.morphism!r} takes a "
-                            f"single width, and {step.name!r} names two: the "
-                            f"index annotation and the ``[over=...]`` axis. "
-                            f"Write one of them: the index annotation for "
-                            f"``{step.name} : Dim <- {step.morphism}(...)``, "
-                            f"or the axis for ``{step.name} <- "
-                            f"{step.morphism}(...) [over=Dim]``",
-                            step.line,
-                            step.col,
-                        )
+                ) and not annotation_is_plate
+                if is_matrix_draw and axes_cod is None:
                     cod_space = idx_space
                 # Synthesize a DrawStep so we can reuse the inline /
                 # family-registry resolution logic. The synthetic step
@@ -4779,7 +4868,7 @@ class _ProgramsMixin:
                     morphism=step.morphism,
                     args=step.args,
                     is_observed=False,
-                    axes=getattr(step, "axes", None),
+                    axes=event_clause,
                     line=step.line,
                     col=step.col,
                 )
@@ -4787,23 +4876,12 @@ class _ProgramsMixin:
                     _synth,
                     bound_vars,
                     cod_space,
-                    plate_rows=None if is_matrix_draw else idx_space.size,
+                    plate_rows=idx_space.size if annotation_is_plate else None,
+                    batch_ndims=len(batch) if annotation_is_plate else None,
                 )
-                if step.name in bound_vars:
-                    raise CompileError(
-                        f"variable {step.name!r} already bound in program",
-                        step.line,
-                        step.col,
-                    )
-                if is_matrix_draw:
-                    bound_vars[step.name] = family.codomain
-                    steps.append(
-                        Draw(names=(step.name,), morphism=family, args=step_args)
-                    )
-                    continue
-                plate = PlateDraw(idx_space.size, family, domain=family.domain)
-                bound_vars[step.name] = plate.codomain
-                steps.append(Draw(names=(step.name,), morphism=plate, args=step_args))
+                morph = _plated(family, batch)
+                bound_vars[step.name] = morph.codomain
+                steps.append(Draw(names=(step.name,), morphism=morph, args=step_args))
                 continue
             if isinstance(step, GroupedLatentInitStep):
                 # Initialise the latent's environment slot to
@@ -5019,7 +5097,12 @@ class _ProgramsMixin:
                     step.morphism, step.axes, step.line, step.col
                 )
                 array_shape = () if array is None else array[0]
-                checked_batch = checked_batch_shapes.get(step.response_var)
+                observed_plate = checked_plates.get(step.response_var)
+                checked_batch = (
+                    None
+                    if observed_plate is None
+                    else _literal_extents(observed_plate.batch)
+                )
                 if checked_batch and len(checked_batch) > 1:
                     array_shape = checked_batch[1:]
                 _synth = DrawStep(
@@ -5425,27 +5508,15 @@ class _ProgramsMixin:
             # a free name in a let is: the run reads it from the
             # bindings visible where the program runs, else from the
             # conditioning data.
-            array = (
-                self._independent_over_axes(
-                    draw.morphism, draw.axes, draw.line, draw.col
-                )
-                if isinstance(draw, DrawStep)
+            if (
+                isinstance(draw, DrawStep)
                 and not draw.is_observed
                 and len(draw.vars) == 1
-                else None
-            )
-            if array is not None and isinstance(draw, DrawStep):
-                array_shape, event_axes = array
-                family, step_args = self._resolve_draw_morphism(
-                    draw.with_(axes=event_axes),
-                    bound_vars,
-                    Euclidean(name=f"_{draw.vars[0]}", dim=1),
-                )
-                morph = PlateDraw(
-                    math.prod(array_shape),
-                    family,
-                    domain=family.domain,
-                    index_shape=array_shape,
+                and get_inline_param_names(draw.morphism, self._family_catalog)
+                is not None
+            ):
+                morph, step_args = self._checked_inline_draw(
+                    draw, bound_vars, codomain, None if native else checked_plates
                 )
             else:
                 morph, step_args = self._resolve_draw_morphism(
@@ -7408,22 +7479,289 @@ class _ProgramsMixin:
             return _checked_local_extents(parameters, body)
         return _checked_local_extents(computation.parameters, computation.body)
 
+    def _checked_site_plate(
+        self, plates: Mapping[str, PlateShape], name: str, line: int, col: int
+    ) -> PlateShape:
+        """The plate the checked program gives a draw's site.
+
+        Parameters
+        ----------
+        plates : Mapping[str, PlateShape]
+            The plate of each site of the checked program.
+        name : str
+            The drawn variable.
+        line : int
+            The draw's source line, for diagnostics.
+        col : int
+            The draw's source column, for diagnostics.
+
+        Returns
+        -------
+        PlateShape
+            The site's plate.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the checked program failed to lower, with its diagnostic.
+        CompileError
+            If the checked program has no site for the draw.
+        """
+        if name not in plates:
+            # A checked program that fails to lower says why first.
+            _ = self.qiec_module
+            raise CompileError(
+                f"the checked program has no site for the draw of {name!r}",
+                line,
+                col,
+            )
+        return plates[name]
+
+    def _plate_extents(
+        self, axes: tuple[PlateAxis, ...], name: str, line: int, col: int
+    ) -> tuple[int, ...]:
+        """The extents of a checked draw's batch axes.
+
+        An axis the checked program sizes by a literal has that extent;
+        one it sizes by a declared finite object, that object's size.
+
+        Parameters
+        ----------
+        axes : tuple[PlateAxis, ...]
+            The batch axes.
+        name : str
+            The drawn variable, for diagnostics.
+        line : int
+            The draw's source line, for diagnostics.
+        col : int
+            The draw's source column, for diagnostics.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The extents, outermost first.
+
+        Raises
+        ------
+        CompileError
+            If an axis has neither a literal extent nor a finite object.
+        """
+        extents: list[int] = []
+        for axis in axes:
+            literal = _literal_extents((axis,))
+            obj = self._objects.get(axis.name)
+            if literal is not None:
+                extents.extend(literal)
+            elif isinstance(obj, SetObject):
+                extents.append(int(obj.size))
+            else:
+                raise CompileError(
+                    f"the draw of {name!r} is batched over {axis.name!r}, "
+                    f"whose extent the checked program leaves open",
+                    line,
+                    col,
+                )
+        return tuple(extents)
+
     def _annotation_is_event_axis(
+        self, step: PlateDrawStep, annotation_is_plate: bool
+    ) -> str | None:
+        """The object an index annotation names as a vector family's event axis.
+
+        The checked elaboration decides what an annotation names: a draw
+        whose checked batch does not lead with its annotation reads the
+        annotation ``w : K`` as its event axis
+        (``Dirichlet(concentration=1.0)`` annotated ``: K`` is one point
+        of the ``K``-simplex, per element of any ``iid_over`` axes).
+
+        Parameters
+        ----------
+        step : PlateDrawStep
+            The annotated draw.
+        annotation_is_plate : bool
+            Whether the draw's checked batch leads with the annotation.
+
+        Returns
+        -------
+        str | None
+            The annotation's object name when it is the event axis of a
+            family of event rank one; ``None`` when it is the plate, when
+            the family has no event axis of rank one, or when the draw
+            states its event axes.
+        """
+        record = self._distribution_families.get(step.morphism)
+        axes = getattr(step, "axes", None)
+        if (
+            record is None
+            or record.event_rank != 1
+            or get_inline_param_names(step.morphism, self._family_catalog) is None
+            or (axes is not None and axes.over)
+            or not isinstance(step.index, TypeName)
+            or annotation_is_plate
+        ):
+            return None
+        return step.index.name
+
+    def _checked_inline_draw(
+        self,
+        draw: DrawStep,
+        bound_vars: dict[str, AnySpace | None],
+        codomain: SetObject | ContinuousSpace | None,
+        plates: Mapping[str, PlateShape] | None,
+    ) -> tuple[ContinuousMorphism, tuple[StepArgument, ...] | None]:
+        """Compile an unannotated inline draw at its checked site's plate.
+
+        The checked site's batch axes lead the value, in the order the
+        checked program reads them: the ``iid_over`` axes, then the
+        ``over`` axes beyond the family's event rank, or else the axes
+        an argument carries beyond its parameter's rank. The family is
+        built once for one element of that batch, reading an argument
+        over the batch one entry per element: ``Normal(loc=mu)`` with
+        ``mu`` a vector draws one normal per entry of ``mu``, and
+        ``Dirichlet(concentration=c)`` with ``c`` a ``(B, K)`` matrix
+        one ``K``-simplex point per row of ``c``.
+
+        Parameters
+        ----------
+        draw : DrawStep
+            The draw, of one variable from an inline family.
+        bound_vars : dict[str, AnySpace | None]
+            The variables bound so far and their spaces.
+        codomain : SetObject | ContinuousSpace | None
+            The program's declared codomain, for type inference.
+        plates : Mapping[str, PlateShape] | None
+            The plate of each site of the checked program; ``None`` for
+            a program the checked module holds no entry for, whose draw
+            keeps the runtime's own reading (`_native_draw_plate`).
+
+        Returns
+        -------
+        tuple[ContinuousMorphism, tuple[StepArgument, ...] | None]
+            The draw's morphism and its step arguments.
+
+        Raises
+        ------
+        CompileError
+            If the checked program has no site for the draw or leaves a
+            batch axis's extent open.
+        """
+        if plates is None:
+            batch, _ = self._native_draw_plate(draw, None, bound_vars)
+        else:
+            plate = self._checked_site_plate(plates, draw.vars[0], draw.line, draw.col)
+            batch = self._plate_extents(plate.batch, draw.vars[0], draw.line, draw.col)
+        array = self._independent_over_axes(
+            draw.morphism, draw.axes, draw.line, draw.col
+        )
+        if array is not None:
+            family, step_args = self._resolve_draw_morphism(
+                draw.with_(axes=array[1]),
+                bound_vars,
+                Euclidean(name=f"_{draw.vars[0]}", dim=1),
+            )
+            return _plated(family, batch), step_args
+        stated = draw.axes is not None and bool(draw.axes.over or draw.axes.iid_over)
+        if batch and not stated and self._holds_batch_as_coordinates(draw):
+            # a real scalar family holds the batch its arguments carry as
+            # its own coordinates, one variate per entry, as it broadcasts
+            # a vector binding: the value keeps the run's axis, so a draw
+            # whose arguments vary by run (a scan cell's state) is one
+            # variate per run and entry
+            width = math.prod(batch)
+            typed = {
+                **bound_vars,
+                **{
+                    name: Euclidean(name=f"_{name}", dim=width)
+                    for name in self._batched_arguments(draw, batch)
+                },
+            }
+            family, step_args = self._resolve_draw_morphism(draw, typed, codomain)
+            if getattr(family.codomain, "dim", None) != width:
+                raise CompileError(
+                    f"{draw.morphism} draw of {draw.vars[0]!r} is one variate per "
+                    f"entry of its {width}-entry arguments, but the runtime builds "
+                    f"the family at {getattr(family.codomain, 'dim', None)} entries",
+                    draw.line,
+                    draw.col,
+                )
+            return family, step_args
+        family, step_args = self._resolve_draw_morphism(
+            draw.with_(
+                axes=draw.axes.with_(iid_over=())
+                if draw.axes is not None and draw.axes.over
+                else None
+            ),
+            bound_vars,
+            codomain,
+            plate_rows=math.prod(batch) if batch else None,
+        )
+        return _plated(family, batch), step_args
+
+    def _native_draw_plate(
+        self,
+        step: PlateDrawStep | DrawStep,
+        index: SetObject | None,
+        bound_vars: Mapping[str, AnySpace | None],
+    ) -> tuple[tuple[int, ...], bool]:
+        """The batch a draw takes in a program with no checked entry.
+
+        Such a program has no checked site to read, so the runtime reads
+        the draw itself: the ``over`` axes beyond the family's event rank
+        are independent axes; an annotation is the plate before them,
+        except on a matrix family, whose annotation sizes the matrix, and
+        on a vector family whose arguments fix no other event size, whose
+        annotation is its event axis (`_annotation_fixes_the_event`).
+
+        Parameters
+        ----------
+        step : PlateDrawStep | DrawStep
+            The draw.
+        index : SetObject | None
+            The annotation's object; ``None`` for an unannotated draw.
+        bound_vars : Mapping[str, AnySpace | None]
+            The spaces of the names bound so far.
+
+        Returns
+        -------
+        tuple[tuple[int, ...], bool]
+            The batch extents, outermost first, and whether the
+            annotation is the plate.
+
+        Raises
+        ------
+        CompileError
+            If a matrix-valued family names independent axes, or an axis
+            names no finite object.
+        """
+        axes = getattr(step, "axes", None)
+        array = self._independent_over_axes(step.morphism, axes, step.line, step.col)
+        shape = () if array is None else array[0]
+        if index is None or not isinstance(step, PlateDrawStep):
+            return shape, False
+        matrix = (
+            self._matrix_family_spec(step.morphism) is not None
+            or step.morphism == "InverseWishart"
+        )
+        if matrix or self._annotation_fixes_the_event(step, index, bound_vars):
+            return (), False
+        return (int(index.size), *shape), True
+
+    def _annotation_fixes_the_event(
         self,
         step: PlateDrawStep,
         index: SetObject,
         bound_vars: Mapping[str, AnySpace | None],
-    ) -> str | None:
-        """The object an index annotation names as a vector family's event axis.
+    ) -> bool:
+        """Whether an annotation names a vector family's event in a native draw.
 
         A vector family's draw annotated ``w : K`` with no axis-role
         clause is one variate over ``K`` unless its arguments fix an
-        event of another size, as the checked elaboration reads it:
-        ``Dirichlet(concentration=1.0)`` annotated ``: K`` is one point
-        of the ``K``-simplex, while ``Dirichlet(concentration=[1.0, 2.0,
-        3.0])`` annotated ``: Item`` is one three-simplex point per item.
-        An argument fixes the event when it is a list, whose length is
-        the event's size, or a name bound to a vector.
+        event of another size: ``Dirichlet(concentration=1.0)``
+        annotated ``: K`` is one point of the ``K``-simplex, while
+        ``Dirichlet(concentration=[1.0, 2.0, 3.0])`` annotated ``: Item``
+        is one three-simplex point per item. An argument fixes the event
+        when it is a list, whose length is the event's size, or a name
+        bound to a vector.
 
         Parameters
         ----------
@@ -7436,10 +7774,8 @@ class _ProgramsMixin:
 
         Returns
         -------
-        str | None
-            The annotation's object name when it is the event axis;
-            ``None`` when it is the plate, when the family has no event
-            axis of rank one, or when the draw states its axes.
+        bool
+            Whether the annotation is the draw's event axis.
         """
         record = self._distribution_families.get(step.morphism)
         if (
@@ -7449,7 +7785,7 @@ class _ProgramsMixin:
             or getattr(step, "axes", None) is not None
             or not isinstance(step.index, TypeName)
         ):
-            return None
+            return False
         sizes: set[int] = set()
         for argument in step.args or ():
             value = argument.value if isinstance(argument, DrawArgNamed) else argument
@@ -7466,9 +7802,61 @@ class _ProgramsMixin:
                     dim = getattr(space, "dim", None)
                     if isinstance(dim, int) and dim > 1:
                         sizes.add(dim)
-        if sizes and sizes != {int(index.size)}:
-            return None
-        return step.index.name
+        return not sizes or sizes == {int(index.size)}
+
+    def _holds_batch_as_coordinates(self, draw: DrawStep) -> bool:
+        """Whether a draw's family holds an argument batch as its coordinates.
+
+        A real-valued scalar family's value is a vector of coordinates,
+        so it draws one variate per entry of a batched argument by
+        widening its codomain; any other family draws one variate per
+        batch element as a plate.
+
+        Parameters
+        ----------
+        draw : DrawStep
+            The draw.
+
+        Returns
+        -------
+        bool
+            Whether the family is real-valued with event rank zero.
+        """
+        record = self._distribution_families.get(draw.morphism)
+        return record is not None and record.event_rank == 0 and not record.discrete
+
+    def _batched_arguments(self, draw: DrawStep, batch: tuple[int, ...]) -> set[str]:
+        """The bindings a draw's arguments read whose leading axes are its batch.
+
+        Parameters
+        ----------
+        draw : DrawStep
+            The draw, from an inline family.
+        batch : tuple[int, ...]
+            The extents of the draw's checked batch axes.
+
+        Returns
+        -------
+        set[str]
+            The names of the bindings filling a parameter whose checked
+            extents are the batch followed by the parameter's own rank.
+        """
+        record = self._distribution_families.get(draw.morphism)
+        names = get_inline_param_names(draw.morphism, self._family_catalog)
+        if record is None or names is None or draw.args is None:
+            return set()
+        extents = self._value_extents_stack[-1] if self._value_extents_stack else {}
+        found: set[str] = set()
+        for parameter, value in bind_family_arguments(draw.morphism, draw.args, names):
+            if not isinstance(value, DrawArgName) or parameter not in (
+                record.parameter_names
+            ):
+                continue
+            checked = tuple(extents.get(value.text, ()))
+            rank = record.parameter(parameter).rank
+            if len(checked) == len(batch) + rank and checked[: len(batch)] == batch:
+                found.add(value.text)
+        return found
 
     def _independent_over_axes(
         self, family: str, axes: AxisSpec | None, line: int, col: int
@@ -7975,6 +8363,10 @@ class _ProgramsMixin:
         elif family == "Dirichlet":
             # Inline Dirichlet's simplex dimension:
             #
+            # * the ``[over=K]`` axis, when one is written;
+            # * else the extent the checked program gives the
+            #   concentration or the draw, so a concentration of fixed
+            #   width fixes the simplex;
             # * ``Dirichlet([a_1, …, a_K])`` (parser flattens the
             #   bracketed numeric sequence into K positional literal
             #   floats) → K-simplex.
@@ -7983,13 +8375,19 @@ class _ProgramsMixin:
             #   codomain (``dim`` for a ContinuousSpace,
             #   ``cardinality`` for a SetObject) of at least one; a
             #   draw that fixes none is refused.
-            sim_dim: int | None = None
+            sim_dim: int | None = (
+                event_size
+                if event_size is not None
+                else checked_event[-1]
+                if checked_event is not None
+                else None
+            )
             n_literals = sum(
                 1
                 for a in args
                 if isinstance(a, (int, float)) or isinstance(a, DrawArgScalar)
             )
-            if n_literals >= 2:
+            if sim_dim is None and n_literals >= 2:
                 sim_dim = n_literals
             if sim_dim is None:
                 for a in args:
@@ -8640,8 +9038,6 @@ class _ProgramsMixin:
                         raise ValueError("a lazy conditional requires a scalar Boolean")
                     return arg_fns[1 if condition else 2](env)
                 if func_name == DISTRIBUTION_CALL:
-                    from quivers.continuous.inline import _raw_distribution_value
-
                     family, event, plate, *pairs = [fn(env) for fn in arg_fns]
                     values = {
                         str(pairs[i]): pairs[i + 1] for i in range(0, len(pairs), 2)
@@ -8659,8 +9055,6 @@ class _ProgramsMixin:
                         else None,
                     )
                 if func_name == LOG_MASS_CALL:
-                    from quivers.continuous._measure_queries import log_mass
-
                     return log_mass(arg_fns[0](env), batch_axes=int(arg_fns[1](env)))
                 if func_name == LOG_PROB_CALL:
                     return _family_log_prob([fn(env) for fn in arg_fns])
@@ -8966,12 +9360,24 @@ class _ProgramsMixin:
                 ]
                 binder_var = node.binders[0].var
 
-                def _eval_pattern(env: dict) -> torch.Tensor:
-                    pieces = []
-                    for i, fn in enumerate(case_fns):
-                        extended = {**env, binder_var: torch.tensor(i)}
-                        pieces.append(cast(torch.Tensor, fn(extended)))
-                    return torch.stack(pieces, dim=0)
+                def _eval_pattern(env: dict) -> LetValue:
+                    """Evaluate each case at its label and lay the values out.
+
+                    Parameters
+                    ----------
+                    env : dict
+                        The environment the factor is evaluated in.
+
+                    Returns
+                    -------
+                    LetValue
+                        The tensor, or the nested lists, over the binder.
+                    """
+                    pieces = [
+                        fn({**env, binder_var: torch.tensor(i)})
+                        for i, fn in enumerate(case_fns)
+                    ]
+                    return _factor_value(pieces, (len(pieces),))
 
                 return _eval_pattern
 
@@ -8991,13 +9397,22 @@ class _ProgramsMixin:
             local_binders = tuple(binder_names)
             local_sizes = tuple(sizes)
 
-            def _eval_uniform(env: dict) -> torch.Tensor:
-                # Build a (size_1, ..., size_n, *body_shape) tensor
-                # by evaluating body at each index tuple and
-                # reshaping.  We iterate in lexicographic order and
-                # reshape at the end so torch.stack only needs to
-                # see a flat list of body tensors.
-                flat: list[torch.Tensor] = []
+            def _eval_uniform(env: dict) -> LetValue:
+                """Evaluate the body at each tuple of indices.
+
+                Parameters
+                ----------
+                env : dict
+                    The environment the factor is evaluated in.
+
+                Returns
+                -------
+                LetValue
+                    The tensor, or the nested lists, over the binders' axes.
+                """
+                # evaluate the body at each index tuple in lexicographic
+                # order, then lay the values out over the binders' axes
+                flat: list[LetValue] = []
                 for tup in _cartesian_product(*(range(s) for s in local_sizes)):
                     extended = {
                         **env,
@@ -9006,9 +9421,8 @@ class _ProgramsMixin:
                             for name, val in zip(local_binders, tup)
                         },
                     }
-                    flat.append(cast(torch.Tensor, body_fn(extended)))
-                stacked = torch.stack(flat, dim=0)
-                return stacked.reshape(*local_sizes, *stacked.shape[1:])
+                    flat.append(body_fn(extended))
+                return _factor_value(flat, local_sizes)
 
             return _eval_uniform
         if isinstance(node, LetExprIndex):
@@ -9032,6 +9446,18 @@ class _ProgramsMixin:
                             "a tuple component is selected by one integer"
                         )
                     return arr[int(idx_tensors[0].reshape(()).item())]
+                if isinstance(arr, list):
+                    # a collection of items with no tensor form holds one
+                    # nested list per axis, read one integer at a time
+                    item: LetValue = arr
+                    for position in idx_tensors:
+                        if not isinstance(item, list) or position.numel() != 1:
+                            raise CompileError(
+                                "a collection of records, products, or text is "
+                                "indexed by one integer per axis"
+                            )
+                        item = item[int(position.reshape(()).item())]
+                    return item
                 tensor = cast(torch.Tensor, arr)
                 long_idx = tuple(
                     ix.to(torch.long) if ix.dtype != torch.long else ix

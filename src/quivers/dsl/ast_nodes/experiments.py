@@ -52,10 +52,12 @@ class ContentPin(dx.Model):
 class ExperimentDataSource(dx.TaggedUnion, discriminator="kind"):
     """Where an experiment's data clause reads its value from.
 
-    Two shapes: `ExperimentDataFile`, a file beside the module whose content
-    hash the clause or ``qvr.experiments.lock`` pins, and
+    Three shapes: `ExperimentDataFile`, a file beside the module whose
+    content hash the clause or ``qvr.experiments.lock`` pins;
     `ExperimentDataDependency`, an entry of the package's ``[data]`` table,
-    whose content hash ``qvr.lock`` pins.
+    whose content hash ``qvr.lock`` pins; and `ExperimentDataExperiment`,
+    the result of another experiment, identified by the hash of the point
+    it reads rather than by a pin.
     """
 
 
@@ -89,6 +91,26 @@ class ExperimentDataDependency(ExperimentDataSource):
     kind: Literal["dependency"] = "dependency"
 
 
+class ExperimentDataExperiment(ExperimentDataSource):
+    """``experiment OTHER [select=S]``: another experiment's result.
+
+    Parameters
+    ----------
+    experiment
+        The experiment whose result it is: a name of the reader's module, or
+        ``M.NAME`` for the experiment ``NAME`` of the module the reader
+        imports as ``M``.
+    select
+        The projection of a fit, in its canonical spelling (``mean``,
+        ``mean(SITE)``, ``draws(K)``, or ``draws(K, SITE)``), or None for
+        the value of a run.
+    """
+
+    experiment: str
+    select: str | None = None
+    kind: Literal["experiment"] = "experiment"
+
+
 class ExperimentData(dx.Model):
     """``data NAME <- SOURCE``: a parameter read from data.
 
@@ -97,7 +119,8 @@ class ExperimentData(dx.Model):
     name
         The program parameter (or site) the data's value is given to.
     source
-        Where the value is read from: a file, or a package data dependency.
+        Where the value is read from: a file, a package data dependency, or
+        another experiment's result.
     line
         The 1-based source line.
     col
@@ -258,7 +281,9 @@ class ExperimentDecl(dx.Model):
     program_line
         The line of the ``program`` clause.
     data
-        Its data clauses, in source order.
+        Its data clauses, in source order: those that read content (a file
+        or a package data dependency) and those that read another
+        experiment's result.
     fixed
         Its ``fix`` clauses, in source order.
     infer
@@ -304,11 +329,42 @@ class ExperimentDecl(dx.Model):
     line: int = 0
     col: int = 0
 
+    def content_data(self) -> tuple[ExperimentData, ...]:
+        """The data clauses that read content: a file or a data dependency.
+
+        Returns
+        -------
+        tuple[ExperimentData, ...]
+            Those clauses, in source order; each is pinned by a content hash.
+        """
+        return tuple(
+            item
+            for item in self.data
+            if not isinstance(item.source, ExperimentDataExperiment)
+        )
+
+    def upstream_data(
+        self,
+    ) -> tuple[tuple[ExperimentData, ExperimentDataExperiment], ...]:
+        """The data clauses that read another experiment's result.
+
+        Returns
+        -------
+        tuple[tuple[ExperimentData, ExperimentDataExperiment], ...]
+            Each such clause with its source, in source order.
+        """
+        return tuple(
+            (item, item.source)
+            for item in self.data
+            if isinstance(item.source, ExperimentDataExperiment)
+        )
+
 
 __all__ = [
     "ContentPin",
     "ExperimentData",
     "ExperimentDataDependency",
+    "ExperimentDataExperiment",
     "ExperimentDataFile",
     "ExperimentDataSource",
     "ExperimentDecl",

@@ -43,6 +43,7 @@ posterior is computed by an [inference driver](../../guides/inference-foundation
 | `observe y <- FAMILY(...)` | `Score.add(log_prob(FAMILY(...), y))` |
 | `score name = expression` | add the `LogWeight` `expression` |
 | `let x = expression` | pure binding |
+| `report x = expression` | pure binding whose value a fit reports at each draw |
 | `let x <- program template[static](args)` | instantiate a program in the caller and bind its return |
 | `let x <- apply recipe` | apply a static morphism recipe or a morphism parameter |
 | `let x <- computation(args)` | bind the result of an addressed call |
@@ -51,7 +52,16 @@ posterior is computed by an [inference driver](../../guides/inference-foundation
 | `return expression` | the program's value |
 
 A program body is sequential, and a name is available to the steps after its binding. A name that
-an expression reads but no step binds is a data input of the program.
+an expression reads but no step binds is a data input of the program. A path `x.l.m` whose head `x`
+a step or a parameter binds reads the fields of the record `x`, as in a `define`, wherever a name
+may stand: in a `let`, `score` or `report` expression, an argument of a call or of a draw, or a
+field of a record literal. The same holds inside a function: in `traverse(ws, w -> f(w.copy,
+p.stop))`, `w.copy` reads a field of each item of `ws` and `p.stop` a field of the program's record
+`p`, and `traverse(bag.items, ...)` runs over a field of a record. Such a program still runs on
+the compiled runtime, which holds a record as the product of its fields in label order and reads
+each item's fields by the type of the traversed name. A traversal whose source is any other
+expression and whose function reads fields of its items runs on the reference machine; binding
+the source with `let` first lets it compile.
 
 A `sample` operation checks the distribution in the current model and binds the
 result at the site's address. The name can denote a distribution family or a
@@ -66,6 +76,86 @@ An `observe` step associates an observation with a checked law and scores that
 value. Its binding identifies the observation in the model’s entry interface.
 A `score` step adds the weight of its expression without introducing an
 observation input.
+
+A `report` step binds its name exactly as `let` does, and is written only at the top level of a
+program body. It declares a derived quantity: a fit of the program in an
+[experiment](experiments.md#reports) evaluates it at each retained draw and summarizes it beside
+the sites. A report that names a site or a parameter of the program, or a name reported twice, is
+refused.
+
+### Batched parameters
+
+A parameter takes a value of the rank its family declares: a scalar for `Normal`'s `loc`, a vector
+for `Dirichlet`'s `concentration`. An argument with more axes than that rank carries its leading
+axes as a batch, as the torch runtime broadcasts them, and a draw without a plate of its own draws
+one variate per entry of the batch:
+
+```qvr
+object A : FinSet 2
+object Val : Real 1
+
+program batched : A -> Val
+    let mu = [0.0, 1.0, 2.0]
+    let x <- sample Normal(loc=mu, scale=1.0)
+    let c = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    let w <- sample Dirichlet(concentration=c)
+    let total = x[0] + w[1, 2]
+    return total
+export batched
+```
+
+Here `x` is a `Real[3]` of independent normals, and `w` is a `2 x 3` array that holds one point of
+the 3-simplex per row of `c`, scored as the sum of the rows' densities. Arguments whose batches
+differ are refused at the draw, since they do not broadcast to one extent.
+
+### A draw's shape
+
+A sampled value holds its batch axes, then its event axes. The event axes are the variate's own:
+the `over` axes up to the family's event rank, else the axes the arguments, the morphism or the
+annotation fix. The batch axes read in a fixed order:
+
+1. the annotation, when it is the plate the draws repeat over rather than the variate's own axis;
+2. each `iid_over` axis the annotation does not already name;
+3. the `over` axes beyond the family's event rank, in the order written;
+4. the axes an argument carries beyond its parameter's rank, as [batched
+   parameters](#batched-parameters) describes, read only when nothing before them gives the draw
+   a batch.
+
+The first three take precedence over the fourth. When the annotation, `iid_over` or `over` gives
+the draw a batch, an argument whose leading axes are that batch's rows is read one entry per plate
+row: `observe time : n <- BernsteinHazard(..., log_rate=log_rate) [iid_over=n]` with `log_rate :
+Real[Fin n]` scores each row at its own rate.
+
+An annotation names a vector or matrix family's event axis when the step writes no `over` and
+no argument written as a tensor fixes the event, and it is the plate otherwise, whatever the size
+of the event the arguments fix: `let s : Dim <- sample Wishart(df=4.0, covariance_matrix=m)`
+with `m : Real[Fin 2, Fin 2]` draws one `2 x 2` matrix per element of `Dim`, even when `Dim` has
+two elements. A single number spread over the annotated axis, such as `concentration=1.0`, and a
+data input the draw itself types fix no event. A draw that means one variate over the annotated
+axis states it, `[over=[Dim, Dim]]` for a matrix family or `[over=K]` for a vector family, and an
+annotation that names an `over` or `iid_over` axis restates that axis, which the value holds
+once. The checked program
+and the compiled runtime read every draw in this order:
+
+```qvr
+object A : FinSet 2
+object I : FinSet 3
+object B : FinSet 4
+object K : FinSet 5
+object Val : Real 1
+
+program shaped : A -> Val
+    let x : A <- sample Normal(loc=0.0, scale=1.0) [over=[B, K], iid_over=I]
+    let p : K <- sample Dirichlet(concentration=1.0) [iid_over=I]
+    let total = x[1, 2, 3, 4] + p[2, 4]
+    return total
+export shaped
+```
+
+Here `x` is a `2 x 3 x 4 x 5` array of independent normals, its batch the annotation `A`, the
+`iid_over` axis `I` and the `over` axes `B` and `K`, since a scalar family has no event axis. The
+annotation `K` of `p` names the event of a `Dirichlet` whose arguments fix no event, so `p`
+holds one point of the 5-simplex per element of `I`, a `3 x 5` array.
 
 ## Local finite-arrow composition
 
@@ -166,6 +256,21 @@ export program paired_readout() : State -> Out
 The trace leaves an arrow from `State` to `State`. Its composite with
 `channels` has domain `State` and codomain `Left * Right`. Both
 `feedback` and `channels` reuse the tables bound by `left` and `right`.
+
+On a rank-two `Real` or `Int` tensor, `table.trace()` sums the main
+diagonal up to the shorter axis and returns a scalar of the element type.
+The checked program gathers the entries at equal row and column positions
+and reduces them by ordinary addition.
+
+<!-- compile: qiec -->
+```qvr
+object Row : FinSet 2
+object Total : Real 1
+
+export program total_of_diagonal(table : Real[Fin 2, Fin 3]) : Row -> Total
+    let total = table.trace()
+    return total
+```
 
 ## Data inputs {#host-data}
 

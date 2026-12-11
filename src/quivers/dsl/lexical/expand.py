@@ -81,7 +81,7 @@ from quivers.dsl.lexical.refinement import (
     transport_weight,
 )
 from quivers.dsl.lexical.semantics import SemanticTypes, judgment_systems
-from quivers.dsl.lexical.synthesis import SynthesisCall, synthesize
+import quivers.dsl.lexical.synthesis as synthesis
 from quivers.dsl.lexical.terms import Node, Term, from_object, render, to_object
 from quivers.dsl.lexical.universe import (
     attested_categories,
@@ -499,7 +499,7 @@ class _Expander:
                 )
             return cache[bound]
 
-        calls: list[SynthesisCall] = []
+        calls: list[synthesis.SynthesisCall] = []
         pending: dict[int, LetExprNode] = {}
 
         def synthesize_later(
@@ -517,7 +517,7 @@ class _Expander:
                 _forget(category, features, refinement), line, col
             )
             calls.append(
-                SynthesisCall(
+                synthesis.SynthesisCall(
                     generator=generator,
                     argument=argument,
                     owner=where,
@@ -543,7 +543,7 @@ class _Expander:
                 )
             )
         if calls:
-            meanings = synthesize(
+            meanings = synthesis.synthesize(
                 self.module,
                 calls,
                 module_name=self.module_name,

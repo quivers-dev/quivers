@@ -41,6 +41,10 @@ class QiecRowField(dx.Model):
         The entry's label.
     type
         Its type, or None for a bare label.
+    default
+        The value a record of a declared record type takes for the field
+        when it omits it, written ``label : T = EXPR``; None when the field
+        has no default. Only a field of a ``record`` declaration has one.
     line
         The 1-based source line, or 0 when unknown.
     col
@@ -49,6 +53,7 @@ class QiecRowField(dx.Model):
 
     label: str
     type: QiecTypeExpr | None = None
+    default: LetExprNode | None = None
     line: int = 0
     col: int = 0
 

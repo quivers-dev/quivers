@@ -165,7 +165,10 @@ Flags:
   drawing every other site. Repeatable. A site the run never reaches is an
   error.
 - `--seed N`: seed the reference generator a program run draws with, so two
-  runs seeded alike draw alike.
+  runs seeded alike draw alike. A `define` whose effects include the module's
+  `random` instance (one that calls a relation's `sample` member, say) draws
+  from the same generator when run directly, as it would when a program calls
+  it; without `--seed` it continues the generator's current state.
 - `--runtime FILE.json`: select runtime providers and their options through a
   non-executable JSON configuration.
 - `--fuel STEPS`: bound the number of evaluation steps.
@@ -342,10 +345,15 @@ pin for every declared data and reference file.
 
 Write the results of the experiments named by the `{experiment}` directives of each
 [literate module](../reference/qvr/literate-modules.md), with their hashes
-([`weave_document`][quivers.literate.weave.weave_document]), running an experiment only when its
-records are not stored. `--check` writes nothing: it refuses a stale or unwoven result, a directive
-naming no experiment, and a prose reference naming no declaration, each as
+([`weave_document`][quivers.literate.weave.weave_document]). A directive whose woven result is
+current is left as it is; for a missing or stale one, an experiment is run only when its records
+are not stored. `--check` writes nothing: it refuses every stale or unwoven result, directive whose experiment
+does not plan, and prose reference naming no declaration, each as
 `FILE:LINE:COLUMN: error[CODE]: ...` ([`check_document`][quivers.literate.weave.check_document]).
+Each directive is checked on its own, so one problem does not hide another, and a stale result's
+diagnostic names its experiment and the hash inputs that changed
+([`stale_inputs`][quivers.literate.weave.stale_inputs]): its program, a data file, an upstream
+experiment whose result is stale, or otherwise its settings.
 `--rerun` computes every run. The command exits with 0 when every document is woven or checks,
 and 1 otherwise.
 

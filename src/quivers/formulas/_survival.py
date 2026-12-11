@@ -14,6 +14,7 @@ from quivers.formulas._ast import (
     _mul,
     _call,
     _real_tensor_literal,
+    stated_event,
 )
 from quivers.dsl.ast_nodes import (
     DiscreteConstructor,
@@ -25,9 +26,6 @@ from quivers.dsl.ast_nodes import (
     SampleStep,
     TypeFromExpr,
     TypeName,
-    AxisSpec,
-    OptionEntry,
-    OptionName,
 )
 
 from quivers.formulas._group_law import LevelSite
@@ -143,6 +141,8 @@ def baseline_steps(
     prior : SampleStep or None
         Parsed prior, using the existing auxiliary-prior lowering. A scalar
         Dirichlet concentration expands over basis coordinates; the default is uniform.
+        The draw states the basis axis as its event with ``over``, since a
+        concentration written as a vector makes an annotation the plate.
     group : str or None
         QVR grouping object. Profiles are normalized separately at each level;
         contraction is shared by rows through the existing group index input.
@@ -220,18 +220,10 @@ def baseline_steps(
             name="baseline_coefficients",
             value=_real_tensor_literal(basis.m_coefficients),
         ),
-        prior.with_(
-            index=TypeName(name=names[1] if group is None else group),
-            axes=prior.axes
-            if group is None
-            else AxisSpec(over=(names[1],), iid_over=(group,)),
-            options=prior.options
-            if group is None
-            else (
-                *prior.options,
-                OptionEntry(key="over", value=OptionName(value=names[1])),
-                OptionEntry(key="iid_over", value=OptionName(value=group)),
-            ),
+        stated_event(
+            prior.with_(index=TypeName(name=names[1] if group is None else group)),
+            (names[1],),
+            () if group is None else (group,),
         ),
         LetStep(
             name="baseline_controls" if group is None else "baseline_profiles",

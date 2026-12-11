@@ -79,20 +79,22 @@ def test_bounded_delay_equality_matches_independent_path_table():
 def test_zero_net_productive_cycle_needs_no_approximate_lag_cutoff():
     active = 19
     transient = 27
-    marks = (Boundary(active, 2),)
+    marks = (Boundary(state=active, weight=2),)
     topology = RelationTopology(
-        (_SHARED, _SHARED),
-        1,
-        1 << 30,
-        (
-            Arc(active, transient, (0, None), 0),
-            Arc(transient, active, (None, 0), 0),
-            Arc(transient, active, (None, 1), 1),
-            Arc(1, 1, (0, None), 0),  # unreachable drift is not productive
+        tapes=(_SHARED, _SHARED),
+        input_tapes=1,
+        n_states=1 << 30,
+        arcs=(
+            Arc(source=active, target=transient, labels=(0, None), weight=0),
+            Arc(source=transient, target=active, labels=(None, 0), weight=0),
+            Arc(source=transient, target=active, labels=(None, 1), weight=1),
+            Arc(
+                source=1, target=1, labels=(0, None), weight=0
+            ),  # unreachable drift is not productive
         ),
-        marks,
-        marks,
-        ("half", "incompatible", "unit"),
+        initial=marks,
+        final=marks,
+        weight_names=("half", "incompatible", "unit"),
     )
     slots = nn.Parameter(torch.tensor([0.5, 0.25, 1.0], dtype=torch.float64))
     filtered = auto_intersect(
@@ -114,15 +116,15 @@ def test_zero_net_productive_cycle_needs_no_approximate_lag_cutoff():
 
 
 def test_unilateral_drift_is_filtered_independently_of_the_current_weight():
-    mark = (Boundary(0, 1),)
+    mark = (Boundary(state=0, weight=1),)
     topology = RelationTopology(
-        (_SHARED, _SHARED),
-        1,
-        1,
-        (Arc(0, 0, (0, None), 0),),
-        mark,
-        mark,
-        ("arc", "unit"),
+        tapes=(_SHARED, _SHARED),
+        input_tapes=1,
+        n_states=1,
+        arcs=(Arc(source=0, target=0, labels=(0, None), weight=0),),
+        initial=mark,
+        final=mark,
+        weight_names=("arc", "unit"),
     )
     weights = nn.Parameter(torch.tensor([0.0, 1.0]))
     source = RationalRelation(topology, weights, algebra=MARKOV)
@@ -137,13 +139,16 @@ def test_unilateral_drift_is_filtered_independently_of_the_current_weight():
 
 def _machine(arcs, initial, final):
     topology = RelationTopology(
-        (_SHARED, _SHARED),
-        1,
-        1 << 25,
-        tuple(Arc(*arc) for arc in arcs),
-        tuple(Boundary(q, 2) for q in initial),
-        tuple(Boundary(q, 2) for q in final),
-        ("p", "q", "unit"),
+        tapes=(_SHARED, _SHARED),
+        input_tapes=1,
+        n_states=1 << 25,
+        arcs=tuple(
+            Arc(source=source, target=target, labels=labels, weight=weight)
+            for source, target, labels, weight in arcs
+        ),
+        initial=tuple(Boundary(state=q, weight=2) for q in initial),
+        final=tuple(Boundary(state=q, weight=2) for q in final),
+        weight_names=("p", "q", "unit"),
     )
     weights = nn.Parameter(torch.tensor([0.25, 0.5, 1.0], dtype=torch.float64))
     return RationalRelation(topology, weights, algebra=MARKOV), weights

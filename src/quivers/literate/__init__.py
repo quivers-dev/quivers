@@ -35,9 +35,11 @@ from quivers.literate.references import (
 from quivers.literate.weave import (
     DocumentProblem,
     ProblemCode,
+    StaleInputs,
     WeaveResult,
     check_document,
     render_result,
+    stale_inputs,
     weave_document,
 )
 
@@ -54,6 +56,7 @@ __all__ = [
     "PackageFile",
     "ProblemCode",
     "ReferenceProblem",
+    "StaleInputs",
     "UnitRoute",
     "WeaveResult",
     "check_document",
@@ -64,5 +67,6 @@ __all__ = [
     "document_units",
     "literate_source",
     "render_result",
+    "stale_inputs",
     "weave_document",
 ]

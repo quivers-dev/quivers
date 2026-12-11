@@ -16,6 +16,8 @@ from typing import cast
 
 import didactic.api as dx
 
+from quivers.qiec._json import JsonValue
+from quivers.qiec.digests import digest_text
 from quivers.qiec.coverage import (
     BranchPattern,
     BranchRefinement,
@@ -274,6 +276,9 @@ from quivers.qiec.foreign import (
     DeductionLinearGoal,
     DeductionBooleanChart,
     TextRelationQuery,
+    TapeSymbols,
+    StringGraphQuery,
+    StringGraphBeliefQuery,
     DeductionBooleanOutcomes,
     DeductionOutcomeGrouping,
     DeductionOutcomeLaw,
@@ -386,6 +391,7 @@ from quivers.qiec.terms import (
 )
 from quivers.qiec.types import (
     AxisExtent,
+    AbstractAxisExtent,
     EffectRef,
     EffectVariable,
     EqualityType,
@@ -408,15 +414,18 @@ from quivers.stochastic.planning import (
 )
 
 from quivers.qiec.kinds import DataRowKind
-from quivers.qiec.rows import RowCombination, RowContainment
+from quivers.qiec.rows import RowCombination, RowContainment, RowOptional
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.terms import (
     Apply,
+    Traverse,
+    IndexFold,
     FieldProjection,
     HoleValue,
     Lambda,
     LetRec,
     RecordConcat,
+    RecordDefaults,
     RecordFieldValue,
     RecordRestriction,
     RecordValue,
@@ -452,11 +461,6 @@ from quivers.qiec.structures import (
 
 QIEC_WIRE_FORMAT = "qiec-json/v3"
 """The format tag every encoded document carries, checked on decoding."""
-
-type JsonValue = (
-    None | bool | int | float | str | list[JsonValue] | dict[str, JsonValue]
-)
-"""A JSON document as ``json.loads`` returns it and ``json.dumps`` accepts it."""
 
 
 class SerializationError(ValueError):
@@ -589,6 +593,7 @@ _NODE_CLASSES = (
     IndexVariable,
     IndexLiteral,
     AxisExtent,
+    AbstractAxisExtent,
     IndexConstructor,
     IndexSum,
     ShapeIndex,
@@ -630,6 +635,9 @@ _NODE_CLASSES = (
     IndexMapClause,
     DeductionBooleanChart,
     TextRelationQuery,
+    TapeSymbols,
+    StringGraphQuery,
+    StringGraphBeliefQuery,
     DeductionBooleanOutcomes,
     _TermGuard,
     DeductionOutcomeGrouping,
@@ -746,11 +754,13 @@ _NODE_CLASSES = (
     VariantType,
     RowContainment,
     RowCombination,
+    RowOptional,
     RecordFieldValue,
     RecordValue,
     FieldProjection,
     RecordRestriction,
     RecordConcat,
+    RecordDefaults,
     VariantInjection,
     VariantEmbed,
     Lambda,
@@ -762,6 +772,8 @@ _NODE_CLASSES = (
     VariantSplit,
     RecursiveBinding,
     LetRec,
+    Traverse,
+    IndexFold,
     # contract records
     Rational,
     Citation,
@@ -957,11 +969,36 @@ def _encode(value: object) -> JsonValue:
                     ),
                 }
                 for name in type(value).__field_specs__
+                if not _omitted(value, name)
             ],
         }
     raise SerializationError(
         f"runtime or unregistered value of type {type(value).__module__}.{type(value).__qualname__} "
         "cannot enter stable QIEC"
+    )
+
+
+def _omitted(value: object, name: str) -> bool:
+    """Whether a field is left out of a node's encoding.
+
+    Parameters
+    ----------
+    value : object
+        The node.
+    name : str
+        One of its fields.
+
+    Returns
+    -------
+    bool
+        True for the empty ``constants`` of a relation specification, which
+        keeps every specification without constants encoded, and hashed,
+        as before the field existed.
+    """
+    return (
+        isinstance(value, RationalRelationSpec)
+        and name == "constants"
+        and not value.constants
     )
 
 
@@ -1092,6 +1129,10 @@ def _decode(value: JsonValue) -> object:
                 raise SerializationError(f"duplicate kernel field {name!r}")
             actual_names.append(name)
             arguments[name] = _decode(encoded_field["value"])
+        if class_ is RationalRelationSpec and "constants" not in actual_names:
+            # a specification without constants is encoded as before they
+            # existed, so its content identity is unchanged
+            expected_names = [name for name in expected_names if name != "constants"]
         if actual_names != expected_names:
             raise SerializationError(
                 f"fields for {tag!r} must be {expected_names!r}, got {actual_names!r}"
@@ -1226,6 +1267,29 @@ def dumps(value: object) -> str:
     )
 
 
+def fingerprint(value: object) -> str:
+    """The SHA-256 digest of a value's canonical serialization.
+
+    Parameters
+    ----------
+    value : object
+        A value `dumps` accepts.
+
+    Returns
+    -------
+    str
+        The 64-digit hex digest of ``dumps(value)``, made by
+        `quivers.qiec.digests.digest_text` so a recorded module name reaches
+        it.
+
+    Raises
+    ------
+    SerializationError
+        If the value may not cross the boundary.
+    """
+    return digest_text(dumps(value))
+
+
 def loads(text: str | bytes | bytearray) -> object:
     """Deserialize one canonical QIEC JSON document.
 
@@ -1286,6 +1350,7 @@ __all__ = [
     "QIEC_WIRE_FORMAT",
     "SerializationError",
     "dumps",
+    "fingerprint",
     "from_data",
     "loads",
     "to_data",

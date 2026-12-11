@@ -108,7 +108,7 @@ from quivers.dsl.qiec_tooling import (
     qiec_local_bindings,
     qualified_operation_signature,
 )
-from quivers.lsp.document import DocumentState, decl_names
+from quivers.lsp.document import DocumentState, SymbolSite, decl_names
 from quivers.lsp.holes import (
     fill_candidates,
     fill_edit,
@@ -127,6 +127,7 @@ from quivers.lsp.workspace import (
 from quivers.qiec.effects import render_row
 from quivers.qiec.entries import entry_points, render_entry
 from quivers.qiec.module import inferred_computation_type
+from quivers.qiec.names import quoted_member_name
 
 SERVER_NAME = "qvr-lsp"
 """The server name reported to clients and attached to diagnostics."""
@@ -353,6 +354,13 @@ def build_server(*, target: str | None = None) -> LanguageServer:
                         kind=lsp.MarkupKind.Markdown, value=render_goal(goal)
                     )
                 )
+        symbol = doc.symbol_at(position.line, position.character)
+        if symbol is not None:
+            return lsp.Hover(
+                contents=lsp.MarkupContent(
+                    kind=lsp.MarkupKind.Markdown, value=render_symbol_hover(symbol)
+                )
+            )
         scoped = _scoped_ref_at(doc, position.line, position.character)
         if scoped is not None:
             return lsp.Hover(
@@ -436,6 +444,28 @@ def build_server(*, target: str | None = None) -> LanguageServer:
         )
         if production is not None:
             return [_notation_location(doc, production)]
+        symbol = doc.symbol_at(position.line, position.character)
+        if symbol is not None:
+            declared = doc.symbol_declaration(symbol.root, symbol.symbol)
+            if declared is None:
+                return None
+            return [
+                lsp.Location(
+                    uri=doc.uri,
+                    range=lsp.Range(
+                        start=_wire_position(
+                            doc.source,
+                            declared.line,
+                            doc.character_column(declared.line, declared.start),
+                        ),
+                        end=_wire_position(
+                            doc.source,
+                            declared.line,
+                            doc.character_column(declared.line, declared.end),
+                        ),
+                    ),
+                )
+            ]
         scoped = _scoped_ref_at(doc, position.line, position.character)
         if scoped is not None:
             target = _scoped_ref_position(doc, scoped)
@@ -1136,6 +1166,31 @@ def _scoped_ref_position(doc: DocumentState, ref: ScopedRef) -> tuple[int, int] 
     pattern = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(ref.name)}(?![A-Za-z0-9_])")
     match = pattern.search(text, start)
     return node_line - 1, match.start() if match is not None else start
+
+
+def render_symbol_hover(site: SymbolSite) -> str:
+    """The hover of a symbol of an enumerated object.
+
+    Parameters
+    ----------
+    site : SymbolSite
+        A spelling of the symbol.
+
+    Returns
+    -------
+    str
+        Markdown naming the symbol as a value of its object's type, the
+        member, its position among the object's symbols, and the object,
+        with the alias it was written through when that differs.
+    """
+    through = f", written through `{site.owner}`" if site.owner != site.root else ""
+    return (
+        "**Symbol**\n\n```qvr\n"
+        + quoted_member_name(site.root, site.symbol)
+        + f" : {site.root}\n```\n\nThe member `{site.symbol}`, symbol "
+        + f"{site.index + 1} of {site.count} of the enumerated object "
+        + f"`{site.root}`{through}."
+    )
 
 
 def _render_scoped_hover(doc: DocumentState, ref: ScopedRef) -> str:

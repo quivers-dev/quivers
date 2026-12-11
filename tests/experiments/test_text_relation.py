@@ -88,8 +88,8 @@ def test_generated_tape_names_resolve_to_their_relation_and_check_nominal_types(
     bindings = qiec_binding_map(parse(source))
     assert bindings["spelling.Tape0"].kind == "family"
     assert bindings["spelling.tape1"].kind == "constructor"
-    assert bindings["spelling.pair_weight"].kind == "computation"
-    assert bindings["spelling.pair_weight"].owner == bindings["spelling"].owner
+    assert bindings["spelling.weight"].kind == "computation"
+    assert bindings["spelling.weight"].owner == bindings["spelling"].owner
     reversed_words = source.replace(
         "spelling.tape0(canonical), spelling.tape1(observed)",
         "spelling.tape1(canonical), spelling.tape0(observed)",

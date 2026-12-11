@@ -30,7 +30,7 @@ from math import prod
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NoReturn, cast
 
-from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.dsl._deduction_outcomes import (
     LINEAR_CODE,
@@ -88,6 +88,7 @@ from quivers.dsl.ast_nodes import (
     OptionValue,
     ProgramDecl,
     ProgramStep,
+    ReportStep,
     ReturnStep,
     QiecAnnotatedValue,
     QiecTypeApplication,
@@ -104,6 +105,7 @@ from quivers.dsl.ast_nodes import (
     MorphismParam,
     ScalarParam,
     ScoreStep,
+    TypeAbstractAlphabet,
     TypeEnumSet,
     TypeFromExpr,
     TypeName,
@@ -195,6 +197,8 @@ from quivers.qiec.terms import (
     Perform,
     PlateAxis,
     PlateShape,
+    RecordFieldValue,
+    RecordValue,
     Reduction,
     Return,
     SegmentSum,
@@ -218,10 +222,13 @@ from quivers.qiec.types import (
     IndexTerm,
     IndexVariable,
     IndexSum,
+    RecordType,
+    RowField,
     ShapeIndex,
     StaticArgument,
     TypeApplication,
     TypeExpr,
+    TypeRow,
     TypeVariable,
     product_type,
     render_static,
@@ -237,6 +244,7 @@ from quivers.dsl.composite_lets import (
 )
 from quivers.dsl.family_schemas import PARAMETER_ALIASES
 from quivers.dsl.let_expr_traversal import (
+    free_let_callees,
     free_let_names,
     let_expr_children,
     map_let_expr,
@@ -701,6 +709,35 @@ class _Scope(QiecModel):
                 return local
             scope = scope.outer
         return None
+
+    def reads(self, name: str) -> Local | None:
+        """The binding a name in an expression reads.
+
+        A name is a local itself, or a path of fields ``p.l.m`` of the
+        record local ``p``, which a define resolves the same way. A name
+        whose head is not bound reads nothing here.
+
+        Parameters
+        ----------
+        name : str
+            The name, dotted or not.
+
+        Returns
+        -------
+        Local | None
+            The local itself, the record local the path starts at, or
+            ``None``.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the binding is a caller's behind an input barrier, as for
+            `lookup`.
+        """
+        local = self.lookup(name)
+        if local is not None or "." not in name:
+            return local
+        return self.lookup(name.partition(".")[0])
 
     def input_barriers(self) -> list[_InputBarrier]:
         """Every input barrier on this scope and the scopes enclosing it.
@@ -1183,6 +1220,65 @@ def _option_axes(options: tuple[OptionEntry, ...], key: str) -> tuple[str, ...]:
                 if isinstance(item, OptionName | OptionString)
             )
     return ()
+
+
+def _step_over(step: SampleStep | ObserveStep | MarginalizeStep) -> tuple[str, ...]:
+    """The axes a step's ``over`` clause names.
+
+    Parameters
+    ----------
+    step : SampleStep | ObserveStep | MarginalizeStep
+        The step.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The axis names, from the axis-role clause or the option block;
+        empty when the step names none.
+    """
+    if isinstance(step, SampleStep | ObserveStep) and step.axes is not None:
+        return tuple(step.axes.over)
+    return _option_axes(step.options, "over")
+
+
+def _step_iid_over(
+    step: SampleStep | ObserveStep | MarginalizeStep,
+) -> tuple[str, ...]:
+    """The axes a step's ``iid_over`` clause names.
+
+    Parameters
+    ----------
+    step : SampleStep | ObserveStep | MarginalizeStep
+        The step.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The axis names, from the axis-role clause or the option block;
+        empty when the step names none.
+    """
+    if isinstance(step, SampleStep | ObserveStep) and step.axes is not None:
+        return tuple(step.axes.iid_over)
+    return _option_axes(step.options, "iid_over")
+
+
+def _annotation_is_iid(step: SampleStep | ObserveStep | MarginalizeStep) -> bool:
+    """Whether a step's annotation names one of its ``iid_over`` axes.
+
+    Such an annotation restates the axis: it is the plate the draws
+    repeat over, never the variate's own axis.
+
+    Parameters
+    ----------
+    step : SampleStep | ObserveStep | MarginalizeStep
+        The step.
+
+    Returns
+    -------
+    bool
+        Whether the annotation is a type name among the ``iid_over`` axes.
+    """
+    return isinstance(step.index, TypeName) and step.index.name in _step_iid_over(step)
 
 
 def _factors(expr: ObjectExpr) -> tuple[ObjectExpr, ...]:
@@ -2781,6 +2877,25 @@ class _Spread(dx.Model):
     dimension: int
 
 
+class _LoweredArguments(ValueModel):
+    """A draw's family arguments, lowered, with the ones its plate sized.
+
+    Parameters
+    ----------
+    arguments : tuple[tuple[str, Value], ...]
+        Each parameter's name and lowered value, in order.
+    plate_sized : frozenset[str]
+        The parameters whose argument the draw's plate sized rather than
+        its own type: a single literal spread over a vector parameter, and
+        a free name the draw's extents type.
+    """
+
+    arguments: tuple[tuple[str, Value], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    plate_sized: frozenset[str]
+
+
 def _literal(value: int | float, integral: bool) -> LiteralValue:
     """A numeric literal at the type a parameter expects.
 
@@ -3218,12 +3333,48 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self._unify_result_extents(declaration, scope, state)
         result, result_type = self._program_return(declaration, scope, state)
         body = self._fold_steps(scope, Return(value=result))
+        reported = self._program_reports(declaration, scope, state)
+        report_type: TypeExpr | None = None
+        report_body: Computation | None = None
+        if reported:
+            record_type = RecordType(
+                row=TypeRow(
+                    fields=tuple(
+                        RowField(label=label, type=local.type)
+                        for label, local in reported
+                    )
+                )
+            )
+            report_type = product_type(result_type, record_type)
+            report_body = self._fold_steps(
+                scope,
+                Return(
+                    value=TupleValue(
+                        items=(
+                            result,
+                            RecordValue(
+                                fields=tuple(
+                                    RecordFieldValue(
+                                        label=label, value=Var(local=local)
+                                    )
+                                    for label, local in reported
+                                ),
+                                result_type=record_type,
+                            ),
+                        ),
+                        result_type=report_type,
+                    )
+                ),
+            )
         if state.extent_solution:
             # Steps elaborated before an extent was fixed read it open;
             # the body, its sites, and the telescope take the fixed one.
             substitution = self._extent_substitution(state)
             body = substitute_computation(body, substitution)
             result_type = substitute_type(result_type, substitution)
+            if report_body is not None and report_type is not None:
+                report_body = substitute_computation(report_body, substitution)
+                report_type = substitute_type(report_type, substitution)
             for name in state.extent_solution:
                 state.extents.pop(name, None)
             state.sites[:] = [
@@ -3343,7 +3494,111 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self._program_state = None
         for name in state.template_objects:
             del self._program_objects[name]
-        return (computation, *state.helpers)
+        if report_body is None or report_type is None:
+            return (computation, *state.helpers)
+        reports = self._report_computation(
+            declaration, parameters, telescope, row, report_body, report_type
+        )
+        return (computation, reports, *state.helpers)
+
+    def _report_computation(
+        self: _Elaborator,
+        declaration: ProgramDecl,
+        parameters: tuple[Local, ...],
+        telescope: tuple[TelescopeBinder, ...],
+        row: EffectRow,
+        body: Computation,
+        result_type: TypeExpr,
+    ) -> NamedComputation:
+        """The computation a fit runs at each draw to read a program's reports.
+
+        It is the program's body returning the pair of its result and the
+        record of its ``report`` values, named ``NAME.reports`` so no source
+        name can refer to it; an experiment runs it as the program, with the
+        same parameters, sites, and effects.
+
+        Parameters
+        ----------
+        declaration : ProgramDecl
+            The program.
+        parameters : tuple[Local, ...]
+            The program's parameters.
+        telescope : tuple[TelescopeBinder, ...]
+            The program's telescope.
+        row : EffectRow
+            The program's effect row.
+        body : Computation
+            The body returning the result and the record of reported values.
+        result_type : TypeExpr
+            The pair's type.
+
+        Returns
+        -------
+        NamedComputation
+            The checked computation.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the computation does not check.
+        """
+        name = f"{declaration.name}.reports"
+        identity = ComputationId.derive(self.source.module_name, "computation", name)
+        signature = ComputationSignature(
+            id=identity,
+            name=name,
+            telescope=telescope,
+            parameters=tuple(parameter.type for parameter in parameters),
+            result=result_type,
+            effects=row,
+        )
+        try:
+            self.registry.register_computation(signature)
+            infer_computation(body, self.registry, CheckContext(locals=parameters))
+        except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
+            self._fail_kernel(declaration, error, fallback="qiec-program")
+        self.computation_signatures[name] = signature
+        return NamedComputation(
+            id=identity,
+            name=name,
+            telescope=telescope,
+            parameters=parameters,
+            body=body,
+            type=ComputationType(effects=row, result=result_type),
+            origin=_origin_at(self, ("programs", declaration.name), "computation"),
+        )
+
+    def _program_reports(
+        self: _Elaborator, declaration: ProgramDecl, scope: _Scope, state: _ProgramState
+    ) -> tuple[tuple[str, Local], ...]:
+        """The values a program's ``report`` steps report, each with its name.
+
+        Parameters
+        ----------
+        declaration : ProgramDecl
+            The program.
+        scope : _Scope
+            The body's scope, after its steps.
+        state : _ProgramState
+            The program's accumulating state.
+
+        Returns
+        -------
+        tuple[tuple[str, Local], ...]
+            Each reported name with the local holding its value, in step
+            order; empty when the program has no ``report`` step.
+        """
+        del state
+        # a report that rebinds a site, a parameter, or another report is
+        # refused when it is elaborated as the let it also is
+        reported: list[tuple[str, Local]] = []
+        for step in declaration.draws:
+            if not isinstance(step, ReportStep):
+                continue
+            local = scope.lookup(step.name)
+            assert local is not None
+            reported.append((step.name, local))
+        return tuple(reported)
 
     def _program_parameters(
         self: _Elaborator, declaration: ProgramDecl, scope: _Scope, state: _ProgramState
@@ -6352,7 +6607,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         for position, argument in enumerate(step.call.arguments):
             for name in _free_let_names(argument):
                 if (
-                    scope.lookup(name) is not None
+                    scope.reads(name) is not None
                     or name in self._lambda_macros
                     or self._names_a_constant(name)
                 ):
@@ -6806,11 +7061,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         def checked_trace(call: LetExprMethodCall) -> bool:
             nonlocal has_local_trace
-            accepted = (
-                call.method == "trace"
-                and bool(call.args)
-                and self._arrow_orientation(call.receiver, context) is not None
-            )
+            if call.method != "trace":
+                return False
+            if not call.args:
+                return True
+            accepted = self._arrow_orientation(call.receiver, context) is not None
             has_local_trace |= accepted
             return accepted
 
@@ -6845,6 +7100,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             known=lambda call: self._intrinsic_fan(call, context),
         )
         if unknown is not None:
+            local = scope.lookup(unknown)
+            if (
+                local is not None
+                and local.type in (REAL, INT)
+                and unknown in free_let_callees(expr)
+            ):
+                self._fail(
+                    node,
+                    f"let-expression callee {unknown!r} has numeric type "
+                    f"{self._render(local.type)} and cannot be called",
+                    code="qiec-program",
+                )
             self._fail(
                 node,
                 f"let:call:unknown:{unknown}; the call `{unknown}(...)` names no "
@@ -6859,7 +7126,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 expr,
                 lambda term: (
                     term.with_(args=())
-                    if isinstance(term, LetExprMethodCall) and checked_trace(term)
+                    if isinstance(term, LetExprMethodCall)
+                    and term.args
+                    and checked_trace(term)
                     else term
                 ),
             )
@@ -6867,7 +7136,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         free = frozenset(
             name
             for name in free_names
-            if scope.lookup(name) is None
+            if scope.reads(name) is None
             and name not in self._lambda_macros
             and not self._names_a_constant(name)
             and not (
@@ -6884,7 +7153,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             lambda name: self._batch_of(name, state),
         )
         for name in free_names:
-            if name not in free or scope.lookup(name) is not None:
+            if name not in free or scope.reads(name) is not None:
                 continue
             inferred = state.input_shapes.get(name)
             axis = inferred[1] if inferred is not None else None
@@ -7796,6 +8065,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             """
             found: set[str] = set()
             for name in _free_let_names(expr):
+                # a path of fields reads the record local it starts at
+                head = name.partition(".")[0]
+                if name not in depends and name not in bound and head in bound:
+                    name = head
                 if name in depends:
                     found |= depends[name]
                 elif (
@@ -9037,12 +9310,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 record, morphism, step, plate, scope, state
             )
         else:
-            arguments = self._family_arguments(
+            lowered = self._family_arguments(
                 record, resolved, step, plate, scope, state, via, group, morphism
             )
-            plate = self._annotated_plate(
-                record, step, morphism, plate, arguments, scope
-            )
+            arguments = list(lowered.arguments)
+            plate = self._annotated_plate(record, step, morphism, plate, lowered, scope)
             plate = self._broadcast_plate(record, step, plate, arguments, scope)
         if refinement is not None:
             ranks = {parameter.name: parameter.rank for parameter in record.parameters}
@@ -9204,10 +9476,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         Event axes come from the step's ``over``, else the morphism's
         ``[over=...]``, else a multivariate family's codomain factors;
-        batch axes from ``iid_over``, else the ``: Axis`` annotation and
-        a ``Real N`` codomain's width for a scalar family. An annotation
-        beside an ``over`` is the plate its event is repeated over. A
-        grouped marginalization's latent is batched over its group.
+        batch axes from the ``: Axis`` annotation, a ``Real N``
+        codomain's width for a scalar family, and the ``iid_over`` axes
+        (`_iid_plate`). An annotation beside an ``over`` is the plate
+        its event is repeated over. A grouped marginalization's latent
+        is batched over its group.
 
         Parameters
         ----------
@@ -9241,34 +9514,47 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     # which is the grouping when the block groups by it.
                     batch.append(axis)
             return PlateShape(batch=tuple(batch), event=tuple(event))
-        axes = step.axes
-        over = (
-            tuple(axes.over) if axes is not None else _option_axes(step.options, "over")
-        )
-        iid_over = (
-            tuple(axes.iid_over)
-            if axes is not None
-            else _option_axes(step.options, "iid_over")
-        )
-        if over or iid_over:
-            batch_axes = tuple(self._axis(name, step) for name in iid_over)
-            if (
-                not iid_over
-                and step.index is not None
-                and not (isinstance(step.index, TypeName) and step.index.name in over)
+        return self._iid_plate(self._declared_plate(step, record, morphism), step)
+
+    def _declared_plate(
+        self: _Elaborator,
+        step: SampleStep | ObserveStep,
+        record: DistributionFamily,
+        morphism: MorphismDecl | None,
+    ) -> PlateShape:
+        """The plate a step's annotation, ``over`` and morphism give it.
+
+        An annotation naming an ``iid_over`` axis restates that axis,
+        which `_iid_plate` places, and is read here as absent.
+
+        Parameters
+        ----------
+        step : SampleStep | ObserveStep
+            The step.
+        record : DistributionFamily
+            The family.
+        morphism : MorphismDecl | None
+            The declared morphism the step draws through, if any.
+
+        Returns
+        -------
+        PlateShape
+            The plate before the ``iid_over`` axes.
+        """
+        index = None if _annotation_is_iid(step) else step.index
+        over = _step_over(step)
+        if over:
+            batch_axes: tuple[PlateAxis, ...] = ()
+            if index is not None and not (
+                isinstance(index, TypeName) and index.name in over
             ):
                 # The annotation is the plate the event axes' draws are
                 # repeated over: ``let p : Row <- sample Dirichlet(concentration=1.0)
                 # [over=Col]`` draws one simplex point per row. An
                 # annotation naming an event axis restates it.
-                batch_axes = (self._object_axis(step.index, step),)
+                batch_axes = (self._object_axis(index, step),)
             rank = record.event_rank
-            if (
-                isinstance(step, SampleStep | ObserveStep)
-                and rank <= 1
-                and len(over) > rank
-                and not (rank == 0 and len(over) == 1)
-            ):
+            if rank <= 1 and len(over) > rank and not (rank == 0 and len(over) == 1):
                 # The leading axes beyond the family's event rank index
                 # an independent array of variates, sampled or observed:
                 # ``Normal`` over
@@ -9326,9 +9612,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 width = PlateAxis(
                     name=morphism.codomain.name, size=_extent(info.real_width)
                 )
-        batch = []
-        if step.index is not None:
-            axis = self._object_axis(step.index, step)
+        batch: list[PlateAxis] = []
+        if index is not None:
+            axis = self._object_axis(index, step)
             if record.event_rank > 0:
                 # A matrix family draws one square variate whose side is
                 # the annotated axis; a vector family one vector over it.
@@ -9340,23 +9626,74 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             batch.append(width)
         return PlateShape(batch=tuple(batch), event=())
 
+    def _iid_plate(
+        self: _Elaborator,
+        plate: PlateShape,
+        step: SampleStep | ObserveStep,
+    ) -> PlateShape:
+        """Place a step's ``iid_over`` axes in its plate's batch.
+
+        The batch reads in a fixed order: the annotation when it is the
+        plate, then each ``iid_over`` axis it does not already name, then
+        the ``over`` axes beyond the family's event rank; the axes an
+        argument carries beyond its parameter's rank are the batch only
+        of a draw nothing else plates (`_broadcast_plate`). ``let x : A <- sample Normal(loc=0.0,
+        scale=1.0) [over=[B, K], iid_over=I]`` has batch ``(A, I, B)``
+        and event ``K``.
+
+        Parameters
+        ----------
+        plate : PlateShape
+            The plate the annotation, ``over`` and morphism give.
+        step : SampleStep | ObserveStep
+            The step.
+
+        Returns
+        -------
+        PlateShape
+            The plate with the ``iid_over`` axes after the annotation's.
+        """
+        iid = tuple(
+            axis
+            for axis in (self._axis(name, step) for name in _step_iid_over(step))
+            if axis not in plate.batch
+        )
+        if not iid:
+            return plate
+        index = step.index
+        lead = (
+            1
+            if index is not None
+            and not _annotation_is_iid(step)
+            and plate.batch[:1] == (self._object_axis(index, step),)
+            else 0
+        )
+        return PlateShape(
+            batch=(*plate.batch[:lead], *iid, *plate.batch[lead:]), event=plate.event
+        )
+
     def _annotated_plate(
         self: _Elaborator,
         record: DistributionFamily,
         step: SampleStep | ObserveStep | MarginalizeStep,
         morphism: MorphismDecl | None,
         plate: PlateShape,
-        arguments: list[tuple[str, Value]],
+        lowered: _LoweredArguments,
         scope: _Scope,
     ) -> PlateShape:
-        """Read a ``: Axis`` annotation on a vector family against its arguments.
+        """Read a ``: Axis`` annotation on an event family against its arguments.
 
-        The annotation names the variate's own axis when nothing else
-        fixes it: ``let pi : K <- sample Dirichlet(concentration=1.0)`` draws one point of
-        the ``K``-simplex. When the arguments fix a different event
-        shape, as ``let pc : Item <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])`` does
-        with three entries, the annotation is the plate the draws are
-        repeated over instead.
+        The annotation names the variate's own axes when nothing else
+        fixes them: ``let pi : K <- sample Dirichlet(concentration=1.0)``
+        draws one point of the ``K``-simplex, the single literal spread
+        over ``K``. When the arguments written as tensors fix the event,
+        the annotation is the plate the draws are repeated over, whatever
+        its extent: ``let pc : Item <- sample Dirichlet(concentration=[1.0,
+        2.0, 3.0])`` draws one point of the three-simplex per element of
+        ``Item``, and ``let s : Dim <- sample Wishart(df=4.0,
+        covariance_matrix=S)`` one matrix per element of ``Dim``. An
+        argument the plate sized (a spread literal, a free name typed by
+        the draw) is not such evidence.
 
         Parameters
         ----------
@@ -9368,8 +9705,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The declared morphism the step draws through, if any.
         plate : PlateShape
             The plate as the annotation alone reads.
-        arguments : list[tuple[str, Value]]
-            The lowered arguments.
+        lowered : _LoweredArguments
+            The lowered arguments, with those the plate sized.
         scope : _Scope
             The scope.
 
@@ -9377,29 +9714,39 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         -------
         PlateShape
             The plate, the annotated axis moved to the batch when the
-            arguments fix the event shape otherwise.
+            arguments written as tensors fix the event.
         """
         if (
             step.index is None
             or isinstance(step, MarginalizeStep)
-            or step.axes is not None
+            or _step_over(step)
+            or _annotation_is_iid(step)
             or record.event_rank == 0
             or not record.event_sources
-            or _option_axes(step.options, "over")
-            or _option_axes(step.options, "iid_over")
             or (morphism is not None and _option_axes(morphism.options, "over"))
         ):
             return plate
-        actual = self._family_argument_shapes(record, arguments, scope, step)
+        actual = self._family_argument_shapes(
+            record,
+            [
+                (name, value)
+                for name, value in lowered.arguments
+                if name not in lowered.plate_sized
+            ],
+            scope,
+            step,
+        )
         try:
             natural = match_family_shapes(record.effective_shape_signature, actual)
         except ValueError:
             return plate
         if not all(isinstance(size, IndexLiteral) for size in natural):
             return plate
-        if natural == tuple(axis.size for axis in plate.event):
-            return plate
-        return PlateShape(batch=(self._object_axis(step.index, step),), event=())
+        annotation = self._object_axis(step.index, step)
+        return PlateShape(
+            batch=(annotation, *(axis for axis in plate.batch if axis != annotation)),
+            event=(),
+        )
 
     def _broadcast_plate(
         self: _Elaborator,
@@ -9409,12 +9756,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         arguments: list[tuple[str, Value]],
         scope: _Scope,
     ) -> PlateShape:
-        """Read an unplated scalar family's plate off a tensor argument.
+        """Read an unplated draw's plate off a tensor argument.
 
-        ``Normal(mu, 0.5)`` with ``mu`` a vector draws one coordinate
-        per entry of ``mu``, as the torch runtime broadcasts it: the
-        argument's axes are the batch, named after the argument when it
-        is a binding.
+        An argument's axes beyond the rank its parameter takes are the
+        batch, as the torch runtime broadcasts them, named after the
+        argument when it is a binding: ``Normal(mu, 0.5)`` with ``mu`` a
+        vector draws one coordinate per entry of ``mu``, and
+        ``Dirichlet(concentration=c)`` with ``c`` a matrix one simplex
+        point per row of ``c``.
 
         Parameters
         ----------
@@ -9432,28 +9781,27 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Returns
         -------
         PlateShape
-            The plate unchanged when the step fixes one or the family
-            has an event; else the widest tensor argument's axes.
+            The plate unchanged when the step fixes one or no argument
+            has axes beyond its parameter's rank; else those axes.
 
         Raises
         ------
         QiecDiagnosticError
             If two tensor arguments disagree in shape.
         """
-        if plate.batch or plate.event or record.event_rank > 0:
+        if plate.batch or plate.event:
             return plate
         ranks = {parameter.name: parameter.rank for parameter in record.parameters}
         axes: tuple[PlateAxis, ...] | None = None
         for name, value in arguments:
-            if ranks.get(name, 0) != 0:
-                continue
             shape = tensor_shape(self._value_type(value, scope.context(), step))
-            if shape is None or not shape[1]:
+            rank = ranks.get(name, 0)
+            if shape is None or len(shape[1]) <= rank:
                 continue
             stem = value.local.name if isinstance(value, Var) else name
             found = tuple(
                 PlateAxis(name=stem if index == 0 else f"{stem}_{index}", size=size)
-                for index, size in enumerate(shape[1])
+                for index, size in enumerate(shape[1][: len(shape[1]) - rank])
             )
             if axes is None:
                 axes = found
@@ -9591,7 +9939,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         via: tuple[str, ...] | None,
         group: PlateAxis | None,
         morphism: MorphismDecl | None,
-    ) -> list[tuple[str, Value]]:
+    ) -> _LoweredArguments:
         """Lower a step's arguments to the family's named parameters.
 
         The step's own arguments keep their structure; positions the
@@ -9624,8 +9972,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         Returns
         -------
-        list[tuple[str, Value]]
-            The named arguments in registry order.
+        _LoweredArguments
+            The named arguments in registry order, with those the plate
+            sized.
 
         Raises
         ------
@@ -9709,7 +10058,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state: _ProgramState,
         via: tuple[str, ...] | None,
         group: PlateAxis | None,
-    ) -> list[tuple[str, Value]]:
+    ) -> _LoweredArguments:
         """Bind a keyword-only construction to one complete family schema.
 
         Parameters
@@ -9735,8 +10084,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         Returns
         -------
-        list[tuple[str, Value]]
-            Lowered named arguments in canonical constructor order.
+        _LoweredArguments
+            Lowered named arguments in canonical constructor order, with
+            those the plate sized.
         """
         try:
             bound = bind_family_arguments(
@@ -9780,7 +10130,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state: _ProgramState,
         via: tuple[str, ...] | None,
         group: PlateAxis | None,
-    ) -> list[tuple[str, Value]]:
+    ) -> _LoweredArguments:
         """Lower each argument against its parameter, sizing free names by the draw.
 
         The family's dependent shape signature relates intrinsic parameter
@@ -9810,8 +10160,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         Returns
         -------
-        list[tuple[str, Value]]
-            The named arguments, in the order of ``pairs``.
+        _LoweredArguments
+            The named arguments, in the order of ``pairs``, with the
+            parameters whose argument the plate sized: a spread literal and
+            a free name typed by the draw's extents.
         """
         hints = {}
         signature = record.effective_shape_signature
@@ -9949,7 +10301,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if via is not None and group is not None:
                 value = self._grouped(value, via, group, plate, scope, state, step)
             arguments.append((parameter.name, value))
-        return arguments
+        return _LoweredArguments(
+            arguments=tuple(arguments),
+            plate_sized=frozenset(
+                parameter.name
+                for position, (parameter, argument) in enumerate(pairs)
+                if position in tied or isinstance(argument, _Spread)
+            ),
+        )
 
     def _provisional_event(
         self: _Elaborator,
@@ -9959,8 +10318,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         """Whether a draw's event axes come from an annotation its arguments may override.
 
         A vector family's ``: Axis`` annotation, with no axis-role
-        clause, names the event axis only when the arguments fix no other
-        event size; otherwise it is the plate the draws repeat over.
+        clause, names the event axis only when no argument written as a
+        tensor fixes the event; otherwise it is the plate the draws repeat
+        over, whatever the event's size.
 
         Parameters
         ----------
@@ -9977,11 +10337,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if (
             step.index is None
             or isinstance(step, MarginalizeStep)
-            or step.axes is not None
+            or _step_over(step)
+            or _annotation_is_iid(step)
             or record.event_rank == 0
             or not record.event_sources
-            or _option_axes(step.options, "over")
-            or _option_axes(step.options, "iid_over")
         ):
             return False
         morphism = self._program_morphisms.get(step.morphism)
@@ -10379,6 +10738,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         local = scope.lookup(name)
         if local is not None:
             return Var(local=local)
+        if scope.reads(name) is not None:
+            # a path of fields of a record local, read as a define reads it
+            member = self._member_value(name, scope.context())
+            assert member is not None
+            return member[0]
         if any(
             isinstance(binder, QiecIndexBinder) and binder.name == name
             for binder in state.declaration.binders
@@ -13581,6 +13945,12 @@ def _object_table(statements: Sequence[object]) -> dict[str, ObjectInfo]:
         info: ObjectInfo | None = None
         if isinstance(statement.init, TypeEnumSet):
             info = ObjectInfo(extent=len(statement.init.elements), finite=True)
+        elif isinstance(statement.init, TypeAbstractAlphabet):
+            for name in statement.names:
+                table[name] = ObjectInfo(
+                    extent=IndexVariable(name=name, sort=NAT), finite=True
+                )
+            continue
         elif isinstance(statement.init, TypeFromExpr):
             expr = statement.init.expr
             if isinstance(expr, DiscreteConstructor) and expr.args == ("_",):

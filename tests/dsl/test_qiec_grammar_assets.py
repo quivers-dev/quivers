@@ -5,10 +5,13 @@ from __future__ import annotations
 import importlib.util
 import shutil
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
+import panproto
+
 from quivers import _grammar_manifest as _manifest
-from tools.grammar_assets import parse_actions
+from tools.grammar_assets import HistoryEntry, parse_actions, unshipped_store_objects
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -79,3 +82,60 @@ def test_head_snapshot_is_current_and_matches_manifest() -> None:
     ):
         assert (snapshot / relative).read_bytes() == (generated / relative).read_bytes()
     _manifest.verify_snapshot("HEAD", snapshot)
+
+
+_OBJECTS = "grammars/qvr/vcs/.panproto/objects"
+
+
+def _store() -> tuple[Sequence[HistoryEntry], dict[str, str]]:
+    """The schema history and every commit pinned in or by it."""
+    repository = panproto.Repository.open(str(GRAMMAR_ROOT / "vcs"))
+    pins = {
+        **{
+            f"SCHEMA_COMMITS[{name!r}]": c
+            for name, c in _manifest.SCHEMA_COMMITS.items()
+        },
+        **{f"tag {name}": commit for name, commit in repository.list_tags()},
+        **{f"branch {name}": commit for name, commit in repository.list_branches()},
+    }
+    return repository.log(), pins
+
+
+def _tracked() -> frozenset[str]:
+    """The store objects git tracks."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--", _OBJECTS],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return frozenset(path for path in listed.split("\0") if path)
+
+
+def test_a_clean_checkout_serves_every_pinned_schema_commit() -> None:
+    history, pins = _store()
+    assert unshipped_store_objects(history, pins, _tracked(), _OBJECTS) == []
+
+
+def test_an_untracked_object_of_the_history_is_named() -> None:
+    history, pins = _store()
+    head = history[0]
+    for key in ("id", "schema_id"):
+        item = str(head[key])
+        path = f"{_OBJECTS}/{item[:2]}/{item[2:]}"
+        problems = unshipped_store_objects(history, pins, _tracked() - {path}, _OBJECTS)
+        assert problems == [
+            f"object {item[:12]} of the schema history is not tracked by git: {path}"
+        ]
+
+
+def test_a_pin_outside_the_history_is_named() -> None:
+    history, pins = _store()
+    stray = "0" * 64
+    problems = unshipped_store_objects(
+        history, {**pins, "SCHEMA_COMMITS['v9.9.9']": stray}, _tracked(), _OBJECTS
+    )
+    assert problems == [
+        "SCHEMA_COMMITS['v9.9.9'] pins 000000000000, which is not in the schema history"
+    ]

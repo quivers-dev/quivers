@@ -13,7 +13,7 @@ private body leaves every importer's view unchanged.
 
 from __future__ import annotations
 
-import hashlib
+from quivers.qiec.digests import digest_bytes
 import json
 
 import didactic.api as dx
@@ -152,7 +152,7 @@ class ModuleInterface(dx.Model):
         str
             The hex digest.
         """
-        return hashlib.sha256(self.to_artifact()).hexdigest()
+        return digest_bytes(self.to_artifact())
 
 
 __all__ = ["InterfaceEntry", "ModuleInterface"]

@@ -12,7 +12,6 @@ import didactic.api as dx
 
 from typing import Literal
 
-from quivers.qiec.effects import EffectRequest, EffectRow
 from quivers.qiec.evidence import EqualityEvidence
 from quivers.qiec.identifiers import (
     AttachmentId,
@@ -606,6 +605,38 @@ class Comprehension(QiecModel):
     tag: Literal["comprehension"] = "comprehension"
 
 
+class IndexFold(QiecModel):
+    """A value folded over every index of an axis, in order.
+
+    The accumulator starts at ``initial``; at each index ``0, 1, ...,
+    extent - 1`` the body is evaluated with the accumulator and the index
+    bound, and its value is the next accumulator. The extent is an index
+    term, so the term's size does not depend on it.
+
+    Parameters
+    ----------
+    binders
+        The accumulator local and the ``Int`` index local, in that order.
+    extent
+        The axis's extent, an index term of the nat sort.
+    initial
+        The first accumulator, outside the binders' scope.
+    body
+        The next accumulator, read with both binders in scope.
+    result_type
+        The accumulator's type, which ``initial`` and ``body`` share.
+    tag
+        The serialization discriminator; always ``"index_fold"``.
+    """
+
+    binders: tuple[Local, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    extent: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    initial: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    body: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["index_fold"] = "index_fold"
+
+
 class ConditionalValue(QiecModel):
     """Evaluate exactly one pure branch selected by a scalar Boolean.
 
@@ -973,6 +1004,32 @@ class RecordConcat(QiecModel):
     tag: Literal["record_concat"] = "record_concat"
 
 
+class RecordDefaults(QiecModel):
+    """A record completed with defaults for the fields it lacks.
+
+    Parameters
+    ----------
+    record
+        The record. Its row must contain every label of the result that
+        ``defaults`` does not give, and may have each label ``defaults``
+        gives, at the default's type.
+    defaults
+        A record of the fields that may be absent, each with the value it
+        takes when ``record`` lacks it.
+    result_type
+        The closed record type of the result: the fields ``record`` must
+        have, and those of ``defaults``, each read from ``record`` when it
+        has the label and from ``defaults`` otherwise.
+    tag
+        The serialization discriminator; always ``"record_defaults"``.
+    """
+
+    record: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    defaults: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["record_defaults"] = "record_defaults"
+
+
 class VariantInjection(QiecModel):
     """A variant value: one label with its payload.
 
@@ -1111,12 +1168,14 @@ type Value = (
     | Rowwise
     | CholeskyFactor
     | Comprehension
+    | IndexFold
     | ConditionalValue
     | LetValue
     | RecordValue
     | FieldProjection
     | RecordRestriction
     | RecordConcat
+    | RecordDefaults
     | VariantInjection
     | VariantEmbed
     | Lambda
@@ -1680,6 +1739,38 @@ class LetRec(QiecModel):
     tag: Literal["let_rec"] = "let_rec"
 
 
+class Traverse(QiecModel):
+    """Run a computation at every index of an axis and collect the results.
+
+    The effectful counterpart of :class:`Comprehension`: ``body`` runs
+    once per index ``0, 1, ..., extent - 1``, in order, each run's effects
+    performed before the next starts, and the results form a tensor along
+    a new leading axis. The extent is an index term, so the term's size
+    does not depend on it: a traversal of a data set whose length is a
+    static binder or an open finite object is one term, checked once.
+
+    Parameters
+    ----------
+    binder
+        The ``Int`` local the body reads the index through.
+    extent
+        The axis's extent, an index term of the nat sort.
+    body
+        The computation run at each index.
+    result_type
+        ``T[Fin extent]`` for the body's result type ``T``, or, when that
+        is itself a tensor, the tensor with ``extent`` prepended.
+    tag
+        The serialization discriminator; always ``"traverse"``.
+    """
+
+    binder: Local = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    extent: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    body: Computation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["traverse"] = "traverse"
+
+
 class Mask(QiecModel):
     """Route one instance's requests past the innermost handler of it.
 
@@ -1727,6 +1818,7 @@ type Computation = (
     | VariantCase
     | VariantSplit
     | LetRec
+    | Traverse
     | Mask
 )
 """A computation term: every term that may perform effects or control flow."""
@@ -1752,6 +1844,7 @@ __all__ = [
     "DppLogProb",
     "EvidenceValue",
     "FieldProjection",
+    "IndexFold",
     "Gather",
     "Handle",
     "HandlerClauseAddress",
@@ -1776,6 +1869,7 @@ __all__ = [
     "PrimitiveApplication",
     "Projection",
     "RecordConcat",
+    "RecordDefaults",
     "RecordFieldValue",
     "RecordRestriction",
     "RecordValue",
@@ -1793,6 +1887,7 @@ __all__ = [
     "TableMap",
     "TensorValue",
     "TransportValue",
+    "Traverse",
     "TupleValue",
     "Value",
     "Var",
@@ -1805,3 +1900,11 @@ __all__ = [
     "WeightSum",
     "WithTraceAddresses",
 ]
+
+# A request term carries an effect request, and the request's arguments are
+# values defined above, so `effects` and this module refer to each other.
+# Both import the other's records at their foot, after their own records
+# are defined, so either may be imported first: the annotations naming the
+# other module's records are read when a record is serialized, by which
+# time both modules are complete.
+from quivers.qiec.effects import EffectRequest, EffectRow  # noqa: E402

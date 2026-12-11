@@ -15,18 +15,19 @@ Its dataset schema uses PyArrow to preserve the types of the projected
 columns, including when the projection returns no rows.
 """
 
-from quivers.data.encoding import (
-    ColumnRole,
-    MissingPolicy,
-    encode_column,
-)
-from quivers.data.layers import (
-    LayersProjectionProvenance,
-    LayersRowProvenance,
-    ProjectedLayers,
-    project_layers,
-)
-from quivers.data.schema import DatasetSchema, compose
+from typing import TYPE_CHECKING
+
+from quivers._lazy import lazy_package
+
+if TYPE_CHECKING:
+    from quivers.data.encoding import ColumnRole, MissingPolicy, encode_column
+    from quivers.data.layers import (
+        LayersProjectionProvenance,
+        LayersRowProvenance,
+        ProjectedLayers,
+        project_layers,
+    )
+    from quivers.data.schema import DatasetSchema, compose
 
 __all__ = [
     "ColumnRole",
@@ -39,3 +40,5 @@ __all__ = [
     "encode_column",
     "project_layers",
 ]
+
+__getattr__, __dir__ = lazy_package(__name__)

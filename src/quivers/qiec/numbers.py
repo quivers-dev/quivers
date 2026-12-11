@@ -35,9 +35,14 @@ from typing import TYPE_CHECKING, Literal
 import didactic.api as dx
 import torch
 
+from quivers._lazy import lazy_module
+
 if TYPE_CHECKING:
     import numpy as np
     import numpy.typing as npt
+else:
+    # an exact domain builds object arrays of fractions only when it runs
+    np = lazy_module("numpy")
 
 from quivers._positions import depends_on_position
 from quivers.qiec._models import QiecModel
@@ -267,8 +272,6 @@ class NumberDomain(QiecModel):
             reals.
         """
         if kind == "real" and self.is_exact:
-            import numpy as np
-
             return RationalTensor(np.zeros(shape, dtype=object))
         return torch.zeros(shape, dtype=self.dtype(kind), device=self.torch_device)
 
@@ -597,8 +600,6 @@ def _decimal_entries(value: torch.Tensor) -> npt.NDArray[np.object_]:
     numpy.ndarray
         Its entries as fractions.
     """
-    import numpy as np
-
     host = value.detach().cpu().to(torch.float64)
     flat = [exact_scalar(float(item)) for item in host.reshape(-1).tolist()]
     entries = np.empty(len(flat), dtype=object)
@@ -642,8 +643,6 @@ def _exact_number(type_: TypeExpr, value: object) -> object:
                 except InexactOperation, ValueError:
                     return value
         return value
-    import numpy as np
-
     tensor = RationalTensor(np.asarray(_host_rationals(value), dtype=object))
     shape = static_shape(type_)
     if shape is not None and tensor.numel() == 0 and len(shape) > tensor.dim():

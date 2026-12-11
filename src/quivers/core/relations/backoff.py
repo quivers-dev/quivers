@@ -107,7 +107,7 @@ def backoff_query(
     if topology.initial:
         initial = topology.initial[0]
         state = initial.state
-        marks = (Boundary(0, initial.weight),)
+        marks = (Boundary(state=0, weight=initial.weight),)
         n_states = 1
         if max_states == 0:
             raise RelationLimitError("backoff exceeds max_states")
@@ -129,23 +129,30 @@ def backoff_query(
                 break
             if n_states == max_states:
                 raise RelationLimitError("backoff exceeds max_states")
-            arcs.append(Arc(n_states - 1, n_states, (label,), move.weight))
+            arcs.append(
+                Arc(
+                    source=n_states - 1,
+                    target=n_states,
+                    labels=(label,),
+                    weight=move.weight,
+                )
+            )
             n_states += 1
             state = move.target
         if (
             offset == len(word)
             and (weight := topology._final_slots.get(state)) is not None
         ):
-            finals = (Boundary(n_states - 1, weight),)
+            finals = (Boundary(state=n_states - 1, weight=weight),)
 
     observed = RelationTopology(
-        topology.tapes,
-        topology.input_tapes,
-        n_states,
-        tuple(arcs),
-        marks,
-        finals,
-        topology.weight_names,
+        tapes=topology.tapes,
+        input_tapes=topology.input_tapes,
+        n_states=n_states,
+        arcs=tuple(arcs),
+        initial=marks,
+        final=finals,
+        weight_names=topology.weight_names,
     )
     return RationalRelation(
         observed, relation.module(), algebra=relation.algebra

@@ -127,25 +127,29 @@ def _score_specification(
 
 def declare_relation_scores(elaborator: _Elaborator) -> tuple[_RelationScore, ...]:
     """Register score signatures and their checked foreign declarations."""
+    from quivers.dsl._text_relation_scores import _split_relations
+
+    declarations = tuple(
+        statement
+        for statement in elaborator.source.syntax.statements
+        if isinstance(statement, QiecRelationScoreDecl | QiecStringGraphScoreDecl)
+    )
+    if not declarations:
+        return ()
     routes: list[_RelationScore] = []
+    concrete, _ = _split_relations(elaborator.source.syntax)
     specs = authored_relation_specs(
-        elaborator.source.syntax,
+        concrete,
         elaborator.source.module_name,
         elaborator.source.file_path,
     )
-    graphs = authored_string_graph_specs(
-        elaborator.source.syntax, specs, elaborator.source.file_path
-    )
+    graphs = authored_string_graph_specs(concrete, specs, elaborator.source.file_path)
     declared_handlers = {
         statement.name
         for statement in elaborator.source.syntax.statements
         if isinstance(statement, QiecHandlerDecl)
     }
-    for declaration in elaborator.source.syntax.statements:
-        if not isinstance(
-            declaration, QiecRelationScoreDecl | QiecStringGraphScoreDecl
-        ):
-            continue
+    for declaration in declarations:
         name = declaration.name
         is_graph = isinstance(declaration, QiecStringGraphScoreDecl)
         path = (

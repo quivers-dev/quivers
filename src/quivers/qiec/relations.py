@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
 from functools import cached_property
 from math import isfinite
 from typing import Literal, cast
@@ -39,7 +38,7 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
 from quivers.qiec.kinds import NAT
 from quivers.qiec.contracts import ParameterId
-from quivers.qiec.foreign import KERNEL_ALGEBRAS
+from quivers.qiec._kernel_algebras import KERNEL_ALGEBRAS
 from quivers.qiec.types import REAL, AxisExtent, IndexLiteral, TypeExpr
 
 
@@ -236,6 +235,13 @@ class RationalRelationSpec(QiecModel):
         The stable parameter identity for each slot.
     algebra : ClaimSubject
         The trusted identity of the scalar semiring.
+    constants : tuple of float or None
+        Empty when every slot is live; otherwise one entry per slot, the
+        fixed value of a constant slot in the algebra's carrier (a
+        probability for Markov, a log probability for LogProb) or None for
+        a live slot. A constant slot is still bound by its identity, so the
+        Python binding contract is unchanged; queries generated from QVR
+        supply the value themselves, and the slot is not a weights field.
     """
 
     tapes: tuple[tuple[str, int], ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -251,6 +257,9 @@ class RationalRelationSpec(QiecModel):
         opaque=True, extras=OPAQUE_BY_VALUE
     )
     algebra: ClaimSubject
+    constants: tuple[float | None, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     @dx.model_validator()
     def _validate_spec(self) -> None:
@@ -267,7 +276,44 @@ class RationalRelationSpec(QiecModel):
             )
         if len(self.weight_parameters) != len(self.weight_names):
             raise ValueError("relation requires one parameter identity per weight slot")
+        if self.constants:
+            if len(self.constants) != len(self.weight_names):
+                raise ValueError("relation constants require one entry per weight slot")
+            fixed: dict[ParameterId, float | None] = {}
+            for identity, value in zip(
+                self.weight_parameters, self.constants, strict=True
+            ):
+                if value is not None and (
+                    type(value) is not float or not isfinite(value)
+                ):
+                    raise ValueError(
+                        "a constant relation weight must be a finite float, "
+                        f"got {value!r}"
+                    )
+                if fixed.setdefault(identity, value) != value:
+                    raise ValueError(
+                        "one weight identity is both constant and live, or two constants"
+                    )
+            if all(value is None for value in self.constants):
+                raise ValueError("relation constants are empty when every slot is live")
+            if self._algebra is MARKOV and any(
+                value is not None and value < 0 for value in self.constants
+            ):
+                raise ValueError(
+                    "a constant Markov relation weight must be nonnegative"
+                )
         _ = self.topology
+
+    @property
+    def slot_constants(self) -> tuple[float | None, ...]:
+        """The fixed value of each slot, None for a live one.
+
+        Returns
+        -------
+        tuple of float or None
+            One entry per slot, in slot order.
+        """
+        return self.constants or (None,) * len(self.weight_names)
 
     @property
     def _algebra(self) -> Semiring | None:
@@ -287,6 +333,7 @@ class RationalRelationSpec(QiecModel):
         topology: RelationTopology,
         algebra: Semiring,
         weight_parameters: tuple[ParameterId, ...],
+        constants: tuple[float | None, ...] = (),
     ) -> RationalRelationSpec:
         """Describe a sparse topology and its weight identities as QIEC data.
 
@@ -302,6 +349,9 @@ class RationalRelationSpec(QiecModel):
             The registered scalar semiring of the relation.
         weight_parameters : tuple of ParameterId
             One stable identity per weight slot.
+        constants : tuple of float or None
+            Empty when every slot is live, otherwise the fixed value of each
+            slot or None (see the class).
 
         Returns
         -------
@@ -346,6 +396,7 @@ class RationalRelationSpec(QiecModel):
             final=tuple((mark.state, mark.weight) for mark in topology.final),
             weight_names=topology.weight_names,
             weight_parameters=weight_parameters,
+            constants=tuple(constants) if any(c is not None for c in constants) else (),
             algebra=algebra.subject,
         )
 
@@ -365,9 +416,16 @@ class RationalRelationSpec(QiecModel):
             ),
             input_tapes=self.input_tapes,
             n_states=self.n_states,
-            arcs=tuple(Arc(*record) for record in self.arcs),
-            initial=tuple(Boundary(*record) for record in self.initial),
-            final=tuple(Boundary(*record) for record in self.final),
+            arcs=tuple(
+                Arc(source=source, target=target, labels=labels, weight=weight)
+                for source, target, labels, weight in self.arcs
+            ),
+            initial=tuple(
+                Boundary(state=state, weight=weight) for state, weight in self.initial
+            ),
+            final=tuple(
+                Boundary(state=state, weight=weight) for state, weight in self.final
+            ),
             weight_names=self.weight_names,
         )
 
@@ -791,11 +849,9 @@ class ConditionedRelation(QiecModel):
                 "conditional output likelihood requires input and output tapes"
             )
         epsilon = (None,) * (len(topology.tapes) - split)
-        erased = replace(
-            topology,
+        erased = topology.with_(
             arcs=tuple(
-                replace(arc, labels=arc.labels[:split] + epsilon)
-                for arc in topology.arcs
+                arc.with_(labels=arc.labels[:split] + epsilon) for arc in topology.arcs
             ),
         )
         return _compile_paths(
@@ -836,8 +892,9 @@ class FixedRelationRequest(QiecModel):
     words. The `path_entropy` operation returns the conditional
     entropy of the accepting paths in nats. For `best_path_weight`,
     the highest-weight positive path supplies its original scalar
-    weight. This objective requires an acyclic productive graph.
-    The wire contains the
+    weight; a cyclic productive graph is ranked when the request grants
+    closure, and a cycle whose weight exceeds one, which leaves no path of
+    maximum weight, is refused. The wire contains the
     request and stable relation specification. The provider binds
     its live scalar parameters.
 
@@ -885,10 +942,6 @@ class FixedRelationRequest(QiecModel):
             self.max_work,
             self.max_closure_size,
         )
-        if self.operation == "best_path_weight" and self.max_closure_size is not None:
-            raise ValueError(
-                "best path weight requires an acyclic query without closure"
-            )
         topology = self.relation.topology
         if self.operation == "conditional_log_prob" and not (
             0 < topology.input_tapes < len(topology.tapes)

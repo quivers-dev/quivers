@@ -39,6 +39,31 @@ wheels = [
 ]
 
 [[package]]
+name = "arcweight"
+version = "0.4.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b3/97/e7f5c2632e06a1a669c804f1111152ef1affb834011095b08f80ed0b1788/arcweight-0.4.0.tar.gz", hash = "sha256:0a9447719938cfb2b3bbe21bcb7caa4807dafc94077e9100877d3fc10f6b765f", size = 915617, upload-time = "2026-12-10T20:29:02.877Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/78/ee/36fa3dcd774036ec1340ca1eebebe5b105cf51198356dd14fec8374c623a/arcweight-0.4.0-cp311-abi3-macosx_10_12_x86_64.whl", hash = "sha256:a8da217c07746e0bfd781aaebdadd79f58b0d10db5e8fe3c7c83ef2f1c6ba6e1", size = 4312574, upload-time = "2026-12-10T20:28:36.487Z" },
+    { url = "https://files.pythonhosted.org/packages/3b/87/e809efe633d1dc33320e4ba6a45a3e32e6bf912176e338cef007053b3564/arcweight-0.4.0-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:0e2d3caf7e797ae092dae8308534fb690a50b3b974e32567c658b3160028b1e4", size = 3892845, upload-time = "2026-12-10T20:28:38.244Z" },
+    { url = "https://files.pythonhosted.org/packages/17/8f/4334253f3f285df905cab41d840598694398847c1efd61c8adb44c806851/arcweight-0.4.0-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:fb3872013c06b8828fa3d6cd3aa40a7512703417fd0e177bba887ddf7f7373bc", size = 3855891, upload-time = "2026-12-10T20:28:40.417Z" },
+    { url = "https://files.pythonhosted.org/packages/31/e8/67f2fa2e1d8a5608ae3d2589b5f2fc3c93f8b3ee03783043be7fdaf7e7ee/arcweight-0.4.0-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:fb9e660c283c47398a43f37b9268778684ded8fce8ab2dcd42296aaa95e86a45", size = 4429091, upload-time = "2026-12-10T20:28:42.114Z" },
+    { url = "https://files.pythonhosted.org/packages/e3/ff/4845a7a8d9887d468ac17a1640c96f68b1e63ae1df42cfcaa1c2ce3b64ee/arcweight-0.4.0-cp311-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:6d45ab17009e1a51628b54ee63c101b50cf173574eb5e256eb4ab0479a8bfb30", size = 3918293, upload-time = "2026-12-10T20:28:43.962Z" },
+    { url = "https://files.pythonhosted.org/packages/fb/00/cc4cf63899d07f2b69c39cc99de0cf5cfabf290fe086027460ce19884cfc/arcweight-0.4.0-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:71b06a462518f1ba959cd99fc3a0734cfd8a9ac8e60e7dca4ad66d7e57b4f90e", size = 4517935, upload-time = "2026-12-10T20:28:45.676Z" },
+    { url = "https://files.pythonhosted.org/packages/18/29/ec6e97d602713df139cd3a1622c0920f42427339e86b1e33927a2cb86040/arcweight-0.4.0-cp311-abi3-win_amd64.whl", hash = "sha256:3e6b1bb53ef9df880205be335a27414f65e3f02cc39bd236a73f5a4502c4fab5", size = 4417093, upload-time = "2026-12-10T20:28:47.502Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/97/9355bcd3b3a78fa970d3da193616a950233eb46bbf7abe5a015df4671df1/arcweight-0.4.0-cp314-cp314t-macosx_10_12_x86_64.whl", hash = "sha256:043820ec961a601dfb1676f1d6f4664785510b87d36672dba90adb615a786146", size = 4319308, upload-time = "2026-12-10T20:28:49.214Z" },
+    { url = "https://files.pythonhosted.org/packages/43/22/b4cbd75db82410b1b849824a109164dd18f44fddabd7480454ebb74f0096/arcweight-0.4.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:a3b51aabf5914ad686795709be0addfa63106e509964b5006b763fdafffc1db5", size = 3868459, upload-time = "2026-12-10T20:28:50.939Z" },
+    { url = "https://files.pythonhosted.org/packages/db/bc/a51f4de937163b6b2120e6d15a7c5ddf3b178b77aa51173f1533f154df6f/arcweight-0.4.0-cp314-cp314t-manylinux_2_28_aarch64.whl", hash = "sha256:756502d6fc7989f22a212c67e7c4c731411d47dc9d152d79516647a2d7de8f5d", size = 3828460, upload-time = "2026-12-10T20:28:52.958Z" },
+    { url = "https://files.pythonhosted.org/packages/57/f3/4236d06996a4c3089fd3166baaafe096edfff3c2f88b8b9a5b9dec4fc08d/arcweight-0.4.0-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:07e77a09d4ba33b8882436702af3b1a4320e81cf2db185afa78176c649961d0c", size = 4407231, upload-time = "2026-12-10T20:28:54.868Z" },
+    { url = "https://files.pythonhosted.org/packages/a6/56/bee0c81252b3c38f2906dde72deea666a4d9982ef6b0c8b0421dbf22d683/arcweight-0.4.0-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:b8484b9955d0e0ea40de68d4102947237092c451b7f81e81a447b8eef807eaff", size = 3896377, upload-time = "2026-12-10T20:28:56.742Z" },
+    { url = "https://files.pythonhosted.org/packages/75/5b/e37cc8a69bec3de42cfa3fbd3a154c0450b05d67385b0c4c51ace04d3d3a/arcweight-0.4.0-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:3501998bdfda8e05e863e5649c0b6f6f7ab77de6be0edd649864ce55351f7c0c", size = 4496744, upload-time = "2026-12-10T20:28:59.037Z" },
+    { url = "https://files.pythonhosted.org/packages/97/82/41bc07a77d8216689e8d2e21fcac1b96201217e2ee161d0ab261eb13a800/arcweight-0.4.0-cp314-cp314t-win_amd64.whl", hash = "sha256:701f40d426769d09329a1560e1032bf8633a6df9a89cc128a16f071867166279", size = 4389383, upload-time = "2026-12-10T20:29:00.986Z" },
+]
+
+[[package]]
 name = "arviz"
 version = "1.3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2394,7 +2419,7 @@ wheels = [
 
 [[package]]
 name = "quivers"
-version = "0.85.0"
+version = "0.86.0"
 source = { editable = "." }
 dependencies = [
     { name = "blake3" },
@@ -2409,6 +2434,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+arcweight = [
+    { name = "arcweight" },
+]
 data = [
     { name = "narwhals" },
     { name = "pyarrow" },
@@ -2477,6 +2505,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "arcweight", marker = "extra == 'arcweight'", specifier = ">=0.4" },
     { name = "arviz", marker = "extra == 'diagnostics'", specifier = ">=1.3" },
     { name = "arviz", marker = "extra == 'formulas'", specifier = ">=1.3" },
     { name = "blake3", specifier = ">=1.0.11" },
@@ -2529,7 +2558,7 @@ requires-dist = [
     { name = "xarray", marker = "extra == 'diagnostics'", specifier = ">=2025.1" },
     { name = "xarray", marker = "extra == 'formulas'", specifier = ">=2025.1" },
 ]
-provides-extras = ["dev", "docs", "layers", "data", "diagnostics", "formulas", "repl", "lsp", "targets"]
+provides-extras = ["arcweight", "dev", "docs", "layers", "data", "diagnostics", "formulas", "repl", "lsp", "targets"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.0.3" }]

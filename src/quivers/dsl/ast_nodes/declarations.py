@@ -43,6 +43,7 @@ from quivers.dsl.ast_nodes._shared import (
     OptionName,
     OptionNumber,
     OptionString,
+    OptionTuple,
     OptionValue,
 )
 from quivers.dsl.ast_nodes.deduction_parts import (
@@ -205,6 +206,13 @@ class TypeInitializer(dx.TaggedUnion, discriminator="kind"):
     The grammar's ``_object_value`` choice corresponds 1:1 to this
     union.
     """
+
+
+class TypeAbstractAlphabet(TypeInitializer):
+    """The abstract alphabet of a module checked against its signature."""
+
+    uniquely_decodable: bool = False
+    kind: Literal["type_abstract_alphabet"] = "type_abstract_alphabet"
 
 
 class TypeEnumSet(TypeInitializer):
@@ -821,6 +829,7 @@ __all__ = [
     "OptionName",
     "OptionNumber",
     "OptionString",
+    "OptionTuple",
     "OptionValue",
     "ProgramDecl",
     "ProgramParam",

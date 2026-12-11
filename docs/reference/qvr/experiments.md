@@ -31,6 +31,8 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 | --- | --- |
 | `program E` | the entry the experiment runs: a `program` or a `define` of the module, or `M.e` of an imported module `M` |
 | `data x <- "PATH"` | bind the file's value to `x` |
+| `data x <- experiment E` | bind the value of the run experiment `E` to `x`; `E` is an experiment of the module, or `M.e` of an imported module `M` |
+| `data x <- experiment E [select=S]` | bind the projection `S` of the fit experiment `E` to `x` |
 | `data x <- dependency "NAME"` | bind the value of the package's [data dependency](#package-data) `NAME` to `x` |
 | `fix x = V` | `x` takes the literal value `V` |
 | `let x = EXPR` | bind the value of an expression before running the entry |
@@ -44,6 +46,10 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 | `handle I with H` | the handler `H` is installed for the instance `I` around the entry |
 
 The values in `fix`, `sweep`, inference options, and tolerances use literal syntax.
+A computation's static `Nat` extent is read off the data that fills the parameter it shapes, so
+`define ones[n : Nat](messages : String[Fin n])` runs from `fix messages = ["a", "b", "c"]` alone.
+An extent no parameter's axis shapes is given by `fix n = 3` or `sweep n in [2, 3]`, with a natural
+number; a `data`, upstream, or `let` clause fills a parameter, never an extent.
 The right-hand side of `let x = EXPR` can be a value expression. Paths are relative to
 the module's directory.
 
@@ -63,14 +69,24 @@ statements: compiling, transpiling, and hashing the module never read it.
 ## Data and lockfiles
 
 Run `qvr experiment lock model.qvr:posterior` to write the BLAKE3 digests of the
-experiment's data and reference files to `qvr.experiments.lock`. Use `--update` after changing
+experiment's data and reference files, and those of every experiment it
+[reads](#reading-another-experiment), to `qvr.experiments.lock`. Use `--update` after changing
 a pinned file. Quivers checks data pins even when it uses a cached run.
 
 Pass `--locked` to `run`, `check`, `hash`, or `export` to require a pin for every declared file.
 Otherwise, Quivers hashes an unpinned file when it needs the digest. If a file has both an
 inline `@blake3:HEX` pin and a lockfile pin, they must agree.
 
-A file is read by the reader its suffix selects. A `.json` file is its JSON value. A `.csv` file
+The lockfile also pins the table of every [table-backed relation](relation-declarations.qvr.md#relations-read-from-tables)
+in the experiment's module graph, under the module that declares the relation and the relation's
+name, so the experiments of a project that reach one relation share its pin. A table pinned in
+the lockfile must keep its locked content for every run, with or without `--locked`; under
+`--locked`, a table with neither an inline pin nor a lockfile pin is refused.
+
+A file is read by the reader its suffix selects. A `.json` file is its JSON value, read at the
+type of the parameter it fills ([JSON arguments](execution-and-tooling.md#json-arguments)): a
+record, a list, an option, and tensors of them bind as `qvr run` binds them, for a run and for every
+fit method. A `.csv` file
 with a header row is one list per column, keyed by the column's header, with numeric cells read as
 numbers; a file with one column is that column's list. A program parameter of a type with
 [named axes](finite-axes.md) is given its data by label, as `qvr run` gives it.
@@ -222,6 +238,122 @@ Each point evaluates the second binding with its own value of
 cached artifact. A local can have a type annotation, as in
 `let x : Real = raw - 4.0`.
 
+## Reading another experiment
+
+A `data` clause can read another experiment of the same module in place of a file. The
+experiment it reads is its *upstream*.
+
+```qvr
+object Obs : FinSet 4
+
+export define simulate(n : Int) : Real[Fin 4] !{} =
+    let x = n * 0.1
+    return [x, x + 0.1, x + 0.2, x + 0.3]
+
+export program regression(scale : Real) : Obs -> Obs
+    let a <- sample Normal(loc=0.0, scale=scale)
+    observe y : Obs <- Normal(loc=a, scale=0.5)
+    return a
+
+export define shifted(a : Real) : Real !{} =
+    return a + 1.0
+
+experiment simulated
+    program simulate
+    sweep n in [1, 2]
+    infer sample
+    seed 11
+
+experiment fitted
+    program regression
+    data y <- experiment simulated
+    fix scale = 1.0
+    sweep n in [1, 2]
+    infer svi(steps = 400)
+    seed 3
+
+experiment shifted_mean
+    program shifted
+    data a <- experiment fitted [select=mean(a)]
+    sweep n in [1, 2]
+    infer sample
+    seed 1
+```
+
+The upstream `simulated` is a run, and `data y <- experiment simulated` binds the value it
+returned, read at its checked type as a data file's value is read at the parameter's type, so a
+record, a list, an option, and tensors of them bind as they were returned. An extent the entry
+leaves open, as the axis of a program's `object Row : FinSet _`, is read off the value, as it is
+read off a data file, so a run returning `Real[Fin 48]` fills a parameter `ys : Real[Fin Row]`. A
+value of another type than the parameter it fills is refused at the clause. A projection of a run is refused: project
+a field with a `let` binding instead.
+
+The upstream `fitted` is a fit, whose result is a posterior, so the clause chooses what to read
+with `select`:
+
+| Projection | Value |
+| --- | --- |
+| `select=mean(SITE)` | the posterior mean of the site `SITE` |
+| `select=mean` | a record of the posterior mean of every site, labelled by site |
+| `select=draws(K, SITE)` | `K` draws of the site `SITE`, stacked on a new leading axis |
+| `select=draws(K)` | a record of `K` draws of every site, labelled by site |
+
+Of the $N$ draws of the fit, chains first, `draws(K)` takes those at positions
+$\lfloor iN/K \rfloor$ for $i = 0, \ldots, K - 1$, so the draws are spread over every chain. A
+fit without a projection, a site the program does not have, and more draws than the fit kept are
+refused. Reading a learning experiment is refused.
+
+An upstream with sweeps is read point by point: the reading experiment sweeps the same names over
+the same values, and each of its points reads the upstream point with the same values. A sweep
+that the entry does not take, such as `n` in `fitted`, only indexes the upstream's points. An
+upstream sweep the reading experiment does not repeat, or repeats over other values, is refused,
+and so are experiments that read one another.
+
+An upstream may be an experiment of another module. `data recordings <- experiment
+Study.recordings` reads the experiment `recordings` of the module the reader imports as `Study`,
+and with `import studies.example.study` and no alias, `studies.example.study.recordings` names
+the same experiment. The upstream is planned at its own file, exactly as `qvr experiment run
+studies/example/study.qvr:recordings` plans it: its points have the same hashes, so the reader
+reads the records that run stored; its data clauses, including `dependency` clauses, resolve
+against its own file and package; and `qvr experiment lock` writes its pins to its own module's
+lockfile. An experiment is identified by its module and its name, so the reader may declare an
+experiment `recordings` of its own. A qualifier that names no import, an import of a hole (whose
+module a link chooses, and which declares no experiments), and a module without the experiment
+are refused at the clause.
+
+<!-- compile: file studies/example/study.qvr -->
+```qvr
+export define levels(k : Int) : Real[Fin 3] !{} =
+    let v = k * 1.0
+    return [v, v + 1.0, v + 2.0]
+
+experiment recordings
+    program levels
+    fix k = 2
+    infer sample
+    seed 1
+```
+
+<!-- compile: file simulations/reader.qvr -->
+```qvr
+import studies.example.study as Study
+
+export define echo(ys : Real[Fin 3]) : Real[Fin 3] !{} =
+    return ys
+
+experiment echoed
+    program echo
+    data ys <- experiment Study.recordings
+    infer sample
+    seed 4
+```
+
+Running an experiment reads its upstream's stored records, and runs the upstream first when a
+record is absent; `qvr experiment run` prints each upstream point it reads, with whether it was
+stored or computed. The upstream point's hash enters the reading point's hash, so a change
+anywhere upstream runs the reading point again, and its record names each upstream point and
+record it read, with the module that declares it.
+
 ## Inference methods
 
 | Method | Runs | Options (defaults) |
@@ -243,6 +375,40 @@ value is conditioned on. A fitting method fits a program from any module graph: 
 compiled from the program's [`ProgramSource`][quivers.modeling.source.ProgramSource], the root
 module with every module it imports and the holes the experiment fills, so a program spread over
 modules fits exactly as the same program written in one file does.
+
+## Reports
+
+A fit summarizes each sample site of the program, and also each value the program *reports*: the
+value of each `report` step, and the program's returned value.
+
+```qvr
+object Obs : FinSet 4
+
+export program regression(scale : Real) : Obs -> Obs
+    let a <- sample Normal(loc=0.0, scale=scale)
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    let mu = a + b
+    report gap = a - b
+    observe y : Obs <- Normal(loc=mu, scale=0.5)
+    return (effect: a, location: mu)
+
+experiment fit_regression
+    program regression
+    data y <- "data/y.json"
+    fix scale = 1.0
+    infer svi(steps = 400)
+    seed 7
+```
+
+The fit evaluates each reported value at each retained draw, running the program on the reference
+machine with the draw's sites given, and stores its draws and summary beside the sites' under its
+name: here `gap`, and the returned `effect` and `location`. An item of a labelled return is
+reported under its label, an item of an unlabelled return under its name, and a returned site or
+parameter under its own name is not reported again. Reports are selected as sites are: by
+`select=mean(gap)` in an upstream clause, and by `summary.gap.mean` or `quantile.gap.95` in a
+[literate document](#literate-documents). A reported value must be a number or a tensor of
+numbers, and a return label that names a site is refused. The reported names enter the point
+hash.
 
 ## Sweeps
 
@@ -374,7 +540,11 @@ selects the document’s own experiment.
 Native selectors start at `result.value` or `result.log_joint`. Append
 field names or zero-based coordinates for structured values. A fit offers
 `summary.SITE.STATISTIC` and `quantile.SITE.PERCENTILE`, with event coordinates
-after the statistic or percentile where needed. A learning run offers
+after the statistic or percentile where needed. A statistic is the posterior `mean` or `sd`, or
+a convergence diagnostic of the retained draws: the rank-normalized split R-hat `r_hat` (null for
+one chain), the bulk and tail effective sample sizes `ess_bulk` and `ess_tail`, or the Monte Carlo
+standard errors of the mean and of the standard deviation, `mcse_mean` and `mcse_sd`. These are
+the estimators of [`quivers.diagnostics.convergence`](../../api/diagnostics/convergence.md), computed on split chains. A learning run offers
 `metrics.NAME`, `exact.NAME` when the provider has an exact result, and
 `losses.INDEX`. A second line in the request fence is an optional frozen
 display. The verifier compares it with the selected value and formatter.

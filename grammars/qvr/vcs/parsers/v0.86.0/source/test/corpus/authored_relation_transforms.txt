@@ -1,0 +1,132 @@
+======================
+Authored relation transformations
+======================
+
+relation keep = project(base, (0, 2))
+relation empty = condition(base, 0, ())
+relation identical = auto_intersect(base, 0, 2)
+relation reverse = invert(base)
+relation recognized = support(support)
+relation together = union(base, base)
+relation synced = join(base, cover, 1, 0, keep_shared=true)
+define alignment : Real = pair_weight(synced)
+
+---
+
+(source_file
+  (relation_transform_decl
+    (identifier)
+    (relation_projection_recipe
+      (identifier)
+      (integer)
+      (integer)))
+  (relation_transform_decl
+    (identifier)
+    (relation_conditioning_recipe
+      (identifier)
+      (integer)
+      (relation_conditioning_word)))
+  (relation_transform_decl
+    (identifier)
+    (relation_auto_intersection_recipe
+      (identifier)
+      (integer)
+      (integer)))
+  (relation_transform_decl
+    (identifier)
+    (relation_unary_recipe
+      (relation_unary_operation)
+      (identifier)))
+  (relation_transform_decl
+    (identifier)
+    (relation_unary_recipe
+      (relation_unary_operation)
+      (identifier)))
+  (relation_transform_decl
+    (identifier)
+    (relation_binary_recipe
+      (relation_binary_operation)
+      (identifier)
+      (identifier)))
+  (relation_transform_decl
+    (identifier)
+    (relation_join_recipe
+      (identifier)
+      (identifier)
+      (integer)
+      (integer)
+      (let_bool)))
+  (score_binding_decl
+    (identifier)
+    (qiec_type_name (identifier))
+    (relation_score_operation)
+    (identifier)))
+
+======================
+Nested relation recipes and operands named like recipes
+======================
+
+relation prefer = concatenate(closure(concatenate(go, pieces)), halt)
+relation chain = compose(compose(a, invert(b)), project(c, (0)))
+relation named = union(trim, closure)
+
+---
+
+(source_file
+  (relation_transform_decl
+    (identifier)
+    (relation_binary_recipe
+      (relation_binary_operation)
+      (relation_unary_recipe
+        (relation_unary_operation)
+        (relation_binary_recipe
+          (relation_binary_operation)
+          (identifier)
+          (identifier)))
+      (identifier)))
+  (relation_compose_decl
+    (identifier)
+    (relation_compose_recipe
+      (identifier)
+      (relation_unary_recipe
+        (relation_unary_operation)
+        (identifier)))
+    (relation_projection_recipe
+      (identifier)
+      (integer)))
+  (relation_transform_decl
+    (identifier)
+    (relation_binary_recipe
+      (relation_binary_operation)
+      (identifier)
+      (identifier))))
+
+======================
+Relation weight instances
+======================
+
+relation left = instantiate(Reference, "left")
+relation both = join(left, instantiate(Reference, "right"), 0, 0)
+relation contextual = compose(instantiate, left)
+
+---
+
+(source_file
+  (relation_transform_decl
+    (identifier)
+    (relation_instance_recipe
+      (identifier)
+      (string)))
+  (relation_transform_decl
+    (identifier)
+    (relation_join_recipe
+      (identifier)
+      (relation_instance_recipe
+        (identifier)
+        (string))
+      (integer)
+      (integer)))
+  (relation_compose_decl
+    (identifier)
+    (identifier)
+    (identifier)))

@@ -18,6 +18,7 @@ from quivers.learning.plan import (
 from quivers.qiec.content_hash import ModuleContent
 from quivers.qiec.entries import invoke_entry
 from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.program_runtime import computation_runtime
 from quivers.qiec.execution import host_value, run_named
 from quivers.qiec.foreign import DeductionProofs, TextRelationQuery
 from quivers.qiec.module import QiecModule
@@ -32,7 +33,7 @@ def _query(module, spec):
         (
             handler.foreign
             for handler in module.handlers
-            if handler.name == f"{spec.channel}.conditional_log_prob.handler"
+            if handler.name == f"{spec.channel}.log_prob.handler"
         ),
         None,
     )
@@ -146,6 +147,7 @@ def _proofs(module, spec, word):
                 spec.interpretation,
                 (proof,),
                 static_arguments=proof.result_type.arguments,
+                runtime=computation_runtime(module, spec.interpretation),
             ).value
         )
         if type(meaning) is not bool:

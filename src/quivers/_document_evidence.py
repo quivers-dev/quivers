@@ -24,11 +24,21 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 _FENCE = re.compile(r"^([ \t]*)(`{3,}|~{3,})(.*)$")
 
 
+EXAMPLE_OPTIONS = r"\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\]"
+"""An example's option block on one line, as ``[numbers=float64, seed=3]``.
+
+The example forms written in a fence's info string and in a doc comment pass
+it verbatim into the ``example`` declaration they spell, whose grammar reads
+it."""
+
 QVR_FENCE = re.compile(
-    r"^(?P<indent>[ \t]*)```(?:qvr|R)(?P<example> example)?\r?\n(?P<body>.*?)^(?P=indent)```",
+    r"^(?P<indent>[ \t]*)```(?:qvr|R)"
+    rf"(?P<example> example(?: (?P<options>{EXAMPLE_OPTIONS}))?)?"
+    r"\r?\n(?P<body>.*?)^(?P=indent)```",
     re.M | re.S,
 )
-"""A fenced QVR block: its indentation, whether it is an example, and its body."""
+"""A fenced QVR block: its indentation, whether it is an example and the
+example's option block, and its body."""
 
 QVR_MARKER = re.compile(
     r"<!--\s*compile:\s*"
@@ -284,11 +294,17 @@ def _field(value, key):
     raise ValueError(f"observable field or coordinate {key!r} is unavailable")
 
 
+# the statistics a fit's summary stores for each site and reported value
+_FIT_STATISTICS = frozenset(
+    {"mean", "sd", "r_hat", "ess_bulk", "ess_tail", "mcse_mean", "mcse_sd"}
+)
+
+
 def _fit_projection(output, selector):
     table, *rest = selector
     if table == "summary" and len(rest) >= 2:
         site, statistic, *indices = rest
-        if statistic in {"mean", "sd", "r_hat", "ess_bulk", "ess_tail"}:
+        if statistic in _FIT_STATISTICS:
             value = _field(_field(_field(output, table), site), statistic)
             for index in indices:
                 value = _field(value, index)

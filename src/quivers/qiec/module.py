@@ -9,11 +9,14 @@ from __future__ import annotations
 
 from quivers._values import HeldValue, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
+from quivers.qiec._string_graph_contract import validate_string_graph
+from quivers.qiec._text_relation_contract import validate_text_relation
 import didactic.api as dx
 
 from collections.abc import Mapping
 from functools import lru_cache
-from typing import get_args
+from typing import TYPE_CHECKING, get_args
+import weakref
 
 from quivers.qiec.checking import (
     ComputationSignature,
@@ -28,6 +31,9 @@ from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
     DeductionBooleanChart,
+    StringGraphBeliefQuery,
+    StringGraphQuery,
+    TapeSymbols,
     TextRelationQuery,
     DeductionBooleanOutcomes,
     DeductionOutcomeGrouping,
@@ -45,6 +51,7 @@ from quivers.qiec.effects import (
     render_row,
 )
 from quivers.qiec.programs import ProgramEntry
+from quivers._lazy import lazy_module
 from quivers.qiec.structures import StructureDecl, validate_structures
 from quivers.qiec.identifiers import (
     ComputationId,
@@ -70,6 +77,7 @@ from quivers.qiec.terms import (
     ApplyPure,
     Lambda,
     LetRec,
+    Traverse,
     VariantCase,
     VariantSplit,
     Bind,
@@ -101,6 +109,13 @@ from quivers.qiec.types import (
     render_static,
 )
 from quivers.qiec.names import member_name
+
+if TYPE_CHECKING:
+    from quivers.qiec import _text_relation_contract
+else:
+    # the relation contracts import the relation interfaces, which import
+    # this module; they are read only when a module holds such a handler
+    _text_relation_contract = lazy_module("quivers.qiec._text_relation_contract")
 
 
 type _BinderMaps = tuple[
@@ -530,7 +545,7 @@ def _structural_children(term: Computation) -> tuple[Computation, ...]:
         nested = tuple(branch.body for branch in term.branches)
     elif isinstance(term, If):
         nested = (term.then, term.otherwise)
-    elif isinstance(term, NewInstance | WithTraceAddresses | Mask):
+    elif isinstance(term, NewInstance | WithTraceAddresses | Mask | Traverse):
         nested = (term.body,)
     elif isinstance(term, VariantCase):
         nested = tuple(branch.body for branch in term.branches)
@@ -646,8 +661,25 @@ def reached_handlers(module: QiecModule, root: ComputationId) -> frozenset[Handl
     frozenset[HandlerId]
         The identity of every handler installed along the way.
     """
-    _, handlers = _execution_reachability(module, root)
-    return frozenset(handlers)
+    remembered = _REACHED_HANDLERS.get(module)
+    if remembered is None:
+        remembered = _REACHED_HANDLERS.setdefault(module, {})
+    found = remembered.get(root)
+    if found is None:
+        _, handlers = _execution_reachability(module, root)
+        found = frozenset(handlers)
+        remembered[root] = found
+    return found
+
+
+_REACHED_HANDLERS: weakref.WeakKeyDictionary[
+    QiecModule, dict[ComputationId, frozenset[HandlerId]]
+] = weakref.WeakKeyDictionary()
+"""The handlers each computation of each module seen may install.
+
+A module is an immutable value, so the walk of one root never changes; a
+changed module is a different key and is walked afresh.
+"""
 
 
 def _execution_reachability(
@@ -893,9 +925,13 @@ def validate_module(module: QiecModule) -> KernelRegistry:
 
                 validate_linear_goal(handler, handler.foreign, registry, module.module)
             elif isinstance(handler.foreign, TextRelationQuery):
-                from quivers.qiec._text_relation import validate_text_relation
-
                 validate_text_relation(handler, handler.foreign, registry)
+            elif isinstance(handler.foreign, TapeSymbols):
+                _text_relation_contract.validate_tape_symbols(
+                    handler, handler.foreign, registry
+                )
+            elif isinstance(handler.foreign, StringGraphQuery | StringGraphBeliefQuery):
+                validate_string_graph(handler, handler.foreign, registry)
             elif isinstance(handler.foreign, DeductionBooleanChart):
                 from quivers.qiec._boolean_chart import validate_boolean_chart
 

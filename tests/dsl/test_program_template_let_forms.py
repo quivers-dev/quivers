@@ -33,7 +33,7 @@ from quivers.dsl.ast_nodes import (
     ProgramStep,
 )
 from quivers.dsl.compiler import Compiler
-from quivers.dsl.compiler._prelude import CompileError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.let_expr_traversal import map_let_expr, substitute_let_expr
 
 HEAD = """
@@ -265,8 +265,12 @@ program bad(tau : Real) : Row -> Val
 export bad
 """
     )
-    with pytest.raises(CompileError, match="'tau' is a parameter that takes"):
+    with pytest.raises(
+        QiecDiagnosticError, match="'tau' has numeric type Real"
+    ) as error:
         loads(source).bad(tau=TAU)
+    assert error.value.code == "qiec-program"
+    assert "tau(effect)" in source.splitlines()[error.value.line - 1]
 
 
 CALLING_TEMPLATE = (

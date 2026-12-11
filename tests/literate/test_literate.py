@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from quivers.cli import main
+
 from quivers.dsl import Compiler
 from quivers.dsl.literate import prose_references, scan_blocks, tangle
 from quivers.dsl.modules import ModuleError, interpret, interpret_file, load_file_graph
@@ -24,6 +26,7 @@ from quivers.literate import (
     document_examples,
     document_units,
 )
+from quivers.packages.workspace import Workspace
 from quivers.qiec.content_hash import module_hashes
 from quivers.qiec.entries import invoke_entry
 from quivers.testing import run_paths
@@ -109,6 +112,39 @@ def test_a_literate_module_is_imported_and_imports_like_a_qvr_module(
     _, plain = _checked(tmp_path / "plain.qvr")
     assert plain is not None
     assert invoke_entry(plain, "sixteen").value == 16
+
+
+def test_literate_package_discovers_pins_and_tests_its_modules(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest = tmp_path / "qvr.toml"
+    manifest.write_text('[package]\nname = "pkg"\nversion = "0.1.0"\n')
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg/arith.qvr.md").write_text(ARITH)
+    user = tmp_path / "pkg/user.qvr.md"
+    user.write_text(USER + "\n```qvr example\nexpect eight() == 8\n```\n")
+
+    workspace = Workspace(tmp_path)
+    workspace.lock()
+    _, built = workspace.build()
+    assert {module.path for module in built} == {"pkg.arith", "pkg.user"}
+    assert main(["test", str(user), "--no-cache"]) == 0
+    assert "1 passed (0 cached)" in capsys.readouterr().out
+
+
+def test_literate_tests_resolve_imports_at_explicit_roots(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _project(tmp_path)
+    suite = tmp_path / "examples"
+    suite.mkdir()
+    user = suite / "user.qvr.md"
+    user.write_text(USER + "\n```qvr example\nexpect eight() == 8\n```\n")
+
+    assert main(["test", str(user), "--no-cache"]) == 1
+    assert "module-unknown" in capsys.readouterr().out
+    assert main(["test", str(user), "--root", str(tmp_path), "--no-cache"]) == 0
+    assert "1 passed (0 cached)" in capsys.readouterr().out
 
 
 def test_a_diagnostic_names_the_document_line(tmp_path: Path) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
 
@@ -46,6 +47,7 @@ from quivers.dsl.ast_nodes import (
     TheoryDecl,
     ViewDecl,
     ObjectDecl,
+    TypeAbstractAlphabet,
     ObjectExpr,
 )
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
@@ -107,6 +109,7 @@ from quivers.dsl.lexical import LexicalError, expand_lexical
 from quivers.qiec import (
     ClosedInterpretationBinding,
     PackedBooleanInterpretationBinding,
+    PlateShape,
     QiecModule,
 )
 from quivers.qiec.bernoulli_completion import (
@@ -210,6 +213,9 @@ class Compiler(
         already produced a diagnostic.
     families : FamilyCatalog or None
         Immutable custom family contracts and native implementations.
+    members : Iterable[str]
+        Generated relation and string-graph members to declare although the
+        module does not write their names, such as the entry a caller runs.
     """
 
     def __init__(
@@ -220,8 +226,10 @@ class Compiler(
         file_path: str = "<source>",
         lower_qiec: bool = True,
         families: FamilyCatalog | None = None,
+        members: Iterable[str] = (),
     ) -> None:
         self._family_catalog = families
+        self._members = tuple(members)
         self._distribution_families = families if families is not None else FAMILIES
         _check_named_law_calls(module, self._distribution_families, file_path)
         try:
@@ -322,6 +330,7 @@ class Compiler(
         # The located refusal of the first call each program keeps
         # because it cannot be lowered to compiled runtime steps.
         self._call_refusals: dict[str, CompileError] = {}
+        self._lowered_site_plates: dict[str, dict[str, PlateShape]] = {}
         # Every ``program`` declaration of the module by name, parametric
         # or not: the scope model a program's sites are addressed through.
         self._program_decls: dict[str, ProgramDecl] = {}
@@ -470,8 +479,12 @@ class Compiler(
             if self._qiec_module is None:
                 self.qiec_module
             else:
-                # A caller reused the checked core without its source companions.
-                checked = self._lower_qiec_with_companions(self._qiec_source)
+                # A caller reused the checked core without its source
+                # companions; a module specialized at its data's sizes has
+                # the same arrow programs as its open source.
+                checked = self._lower_qiec_with_companions(
+                    getattr(self, "_qiec_open_source", None) or self._qiec_source
+                )
                 self._qiec_local_arrow_programs = checked.local_arrow_programs
         return program in (self._qiec_local_arrow_programs or ())
 
@@ -990,6 +1003,7 @@ class Compiler(
                 module_name=self._qiec_module_name,
                 file_path=self._qiec_file_path,
                 families=self._family_catalog,
+                members=self._members,
             )
         except QiecDiagnosticError as error:
             if error.code != GAP_CODE:
@@ -1000,6 +1014,7 @@ class Compiler(
                 file_path=self._qiec_file_path,
                 elaborate_programs=False,
                 families=self._family_catalog,
+                members=self._members,
             )
             return checked.with_(module=checked.module.with_(gap=error.message))
 
@@ -1046,11 +1061,63 @@ class Compiler(
         CompileError
             On semantic errors, as `compile` raises them.
         """
-        self._specialize_data_objects()
-        self._build_program()
+        alphabets = {
+            name
+            for statement in self._module.statements
+            if isinstance(statement, ObjectDecl)
+            and isinstance(statement.init, TypeAbstractAlphabet)
+            for name in statement.names
+        }
+        # The signature checking program has no runtime data when checked
+        # generically. Its open sizes stay in the checked entry telescopes.
+        if not alphabets or getattr(self, "_data_bindings", {}):
+            self._specialize_data_objects()
 
-    def _build_program(self) -> Program:
-        """Compile every statement and assemble the Program.
+        deferred = (
+            self._inferred_dependency_projection(alphabets)
+            if alphabets
+            else frozenset()
+        )
+        if deferred:
+            from quivers.dsl.program_elaboration import _object_table
+
+            objects = _object_table(self._module.statements)
+            module = self.qiec_module
+            entries = (
+                set() if module is None else {entry.name for entry in module.entries}
+            )
+            for index in sorted(deferred):
+                statement = self._module.statements[index]
+                if isinstance(statement, ObjectDecl) and all(
+                    name in objects for name in statement.names
+                ):
+                    continue
+                if isinstance(statement, ProgramDecl) and statement.name in entries:
+                    continue
+                if (
+                    isinstance(statement, ExportDecl)
+                    and isinstance(statement.expr, ExprIdent)
+                    and statement.expr.name in entries
+                ):
+                    continue
+                detail = f": {module.gap}" if module is not None and module.gap else ""
+                raise CompileError(
+                    "declarations over an abstract alphabet require checked "
+                    f"elaboration{detail}",
+                    statement.line,
+                    statement.col,
+                )
+
+        self._build_program(defer=deferred)
+
+    def _build_program(self, *, defer: frozenset[int] = frozenset()) -> Program:
+        """Compile every concrete statement and assemble the Program.
+
+        Parameters
+        ----------
+        defer : frozenset[int]
+            Statements whose abstract alphabets make them meaningful only
+            in the checked module.
 
         Returns
         -------
@@ -1062,9 +1129,27 @@ class Compiler(
         CompileError
             On semantic errors.
         """
-        for stmt in self._module.statements:
+        # data bound to one entry size exactly the open objects it reaches;
+        # an open object it does not reach, and every declaration that
+        # depends on one, is not part of this binding's runtime
+        deferred = defer
+        if getattr(self, "_data_entry", None) is not None:
+            deferred |= self._inferred_dependency_projection()
+
+        self._deferred_statements = tuple(
+            statement
+            for index, statement in enumerate(self._module.statements)
+            if index in deferred
+        )
+        compiled = []
+        for index, stmt in enumerate(self._module.statements):
+            if index in deferred:
+                if isinstance(stmt, ProgramDecl):
+                    self._program_decls[stmt.name] = stmt
+                continue
             self._compile_statement(stmt)
-        self._finish_object_languages(tuple(self._module.statements))
+            compiled.append(stmt)
+        self._finish_object_languages(tuple(compiled))
         self._finish_theories()
         self._finish_semirings()
         qiec_module = self.qiec_module
@@ -1167,19 +1252,68 @@ class Compiler(
         return program
 
     def _specialize_data_objects(self) -> None:
-        from quivers.dsl._data_inference import infer_data_objects
+        """Specialize the module at the sizes its data give its open objects.
+
+        The sizes of ``FinSet _`` objects are solved from the bound data.
+        The checked module is specialized by substitution
+        (`specialize_data_extents`): it is checked once with its objects
+        open, and binding data does not elaborate it again, so its size and
+        its check time do not depend on the data. The structure statements
+        the runtime is built from are rewritten with the sizes. A program's
+        own static binders solved from data, and an object binder captured
+        by a nested binder, are specialized by elaborating the rewritten
+        source instead.
+        """
+        from quivers.dsl._data_inference import (
+            _specialize_program_parameters,
+            data_object_extents,
+            has_inferred_objects,
+            specialize_data_extents,
+            with_data_object_extents,
+        )
 
         source = self._qiec_source if self._qiec_source is not None else self._module
-        resolved = infer_data_objects(
+        data = getattr(self, "_data_bindings", {})
+        entry = getattr(self, "_data_entry", None)
+        checked = (
+            self.qiec_module
+            if self._qiec_source is not None
+            and self._qiec_source is source
+            and has_inferred_objects(source)
+            else self._qiec_module
+        )
+        reused = (source, checked) if checked is not None else None
+        extents = data_object_extents(
             source,
-            getattr(self, "_data_bindings", {}),
-            checked_source=(source, self._qiec_module)
-            if self._qiec_module is not None
-            else None,
+            data,
+            entry_name=entry,
+            checked_source=reused,
             families=self._family_catalog,
+        )
+        written = with_data_object_extents(source, extents)
+        resolved = _specialize_program_parameters(
+            written, data, entry_name=entry, families=self._family_catalog
         )
         if resolved is source:
             return
+        if (
+            checked is not None
+            and extents
+            and resolved is written
+            and self._qiec_source is not None
+        ):
+            module_name = self._qiec_module_name or _module_name(self._qiec_file_path)
+            specialized = specialize_data_extents(
+                checked,
+                extents,
+                structure_layer(written, module_name=module_name).structures,
+            )
+            if specialized is not None:
+                self._qiec_module = specialized
+                self._qiec_open_source = source
+                self._qiec_source = resolved
+                self._module = non_qiec_projection(self._read_structures(resolved))
+                return
         self._qiec_module = None
         self._closed_interpretations = ()
         self._packed_interpretations = ()
@@ -1339,12 +1473,19 @@ class Compiler(
         """
         return self._deferred_statements
 
-    def _inferred_dependency_projection(self) -> frozenset[int]:
+    def _inferred_dependency_projection(
+        self, symbolic_objects: set[str] | None = None
+    ) -> frozenset[int]:
         """Defer unresolved objects and their transitive runtime dependents.
 
         The original source and checked QIEC module stay intact. Existing
         morphism-expression dependency analysis supplies value edges; checked
         entry telescopes supply program extent dependencies.
+
+        Parameters
+        ----------
+        symbolic_objects : set[str] or None
+            Abstract alphabets in a signature's checking program.
 
         Returns
         -------
@@ -1357,7 +1498,10 @@ class Compiler(
         from quivers.dsl.step_resolution import _expr_ident_names
         from quivers.dsl.program_templates import static_program_parameters
 
-        inferred = _inferred_objects(self._module)
+        inferred = set(_inferred_objects(self._module))
+        if symbolic_objects is not None:
+            inferred.update(symbolic_objects)
+
         if not inferred:
             return frozenset()
         graph = _references(self._module)

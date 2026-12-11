@@ -11,6 +11,7 @@ from quivers.continuous._ordinal import OrdinalDistribution
 from quivers.continuous.measure import Mixture
 from quivers.inference.trace import Trace
 from quivers.qiec.structured_sampleables import FiniteSampleable
+from quivers.continuous._interval import _reference
 
 
 def response_sample(recorded: Trace, response: str) -> torch.Tensor:
@@ -121,7 +122,6 @@ def category_probabilities(distribution: Distribution, categories: int) -> torch
     """
     if isinstance(distribution, OrdinalDistribution):
         return distribution.category_probs()
-    from quivers.continuous._interval import _reference
 
     reference = _reference(distribution)
     codes = torch.arange(categories, device=reference.device)

@@ -202,6 +202,43 @@ def prov_document(record: JsonValue) -> dict[str, JsonValue]:
             "prov:activity": activity,
         }
         usages.append(identifier)
+    for index, upstream in enumerate(_list(inputs.get("upstream", []), "upstream")):
+        item = _object(upstream, "upstream")
+        identifier = f"run:{run_hash}.upstream{index}"
+        name = _text(item.get("name"), "upstream name")
+        point = _text(item.get("hash"), "upstream point hash")
+        bindings[name] = identifier
+        select = item.get("select")
+        entities[identifier] = {
+            "prov:type": {"$": "qvr:UpstreamResult", "type": "prov:QUALIFIED_NAME"},
+            "prov:label": name,
+            "qvr:experiment": _text(item.get("experiment"), "upstream experiment"),
+            "qvr:pointHash": point,
+            "qvr:recordKey": _text(item.get("record"), "upstream record"),
+            **(
+                {"qvr:select": _text(select, "upstream projection")}
+                if select is not None
+                else {}
+            ),
+            # a record names the declaring module of an upstream; a record
+            # without one read an experiment of its own module
+            **(
+                {"qvr:module": _text(item.get("module"), "upstream module")}
+                if "module" in item
+                else {}
+            ),
+        }
+        # the value read is the result the upstream point's bundle generated
+        derived[f"_:upstream{index}_from_result"] = {
+            "prov:generatedEntity": identifier,
+            "prov:usedEntity": f"run:{point}.result",
+        }
+        derived[f"_:result_from_upstream{index}"] = {
+            "prov:generatedEntity": result,
+            "prov:usedEntity": identifier,
+            "prov:activity": activity,
+        }
+        usages.append(identifier)
     for index, prepared in enumerate(
         _list(inputs.get("preparation", []), "preparation")
     ):

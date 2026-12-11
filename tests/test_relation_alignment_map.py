@@ -1,7 +1,6 @@
 """Exhaustive alignment and dual certificate checks for sparse string factors."""
 
 from collections import defaultdict
-from dataclasses import replace
 from fractions import Fraction
 from itertools import product
 
@@ -43,19 +42,19 @@ def _unary(words_and_scores):
     for word, score in words_and_scores:
         prior = 0
         for symbol in word:
-            arcs.append(Arc(prior, state, (symbol,), 0))
+            arcs.append(Arc(source=prior, target=state, labels=(symbol,), weight=0))
             prior = state
             state += 1
-        ends.append(Boundary(prior, len(scores)))
+        ends.append(Boundary(state=prior, weight=len(scores)))
         scores.append(score)
     topology = RelationTopology(
-        (_TAPE,),
-        0,
-        state,
-        tuple(arcs),
-        (Boundary(0, 0),),
-        tuple(ends),
-        tuple(f"score{i}" for i in range(len(scores))),
+        tapes=(_TAPE,),
+        input_tapes=0,
+        n_states=state,
+        arcs=tuple(arcs),
+        initial=(Boundary(state=0, weight=0),),
+        final=tuple(ends),
+        weight_names=tuple(f"score{i}" for i in range(len(scores))),
     )
     return RationalRelation(
         topology, torch.tensor(scores, dtype=torch.float64), algebra=LOG_PROB
@@ -214,13 +213,17 @@ class _LiveScores(nn.Module):
 def test_observed_tapes_constrain_each_local_trace_and_shared_source_reads_once():
     scores = _LiveScores()
     topology = RelationTopology(
-        (_TAPE, _TAPE),
-        1,
-        2,
-        (Arc(0, 1, (0, 0), 2), Arc(0, 1, (0, 1), 1), Arc(0, 1, (1, 0), 2)),
-        (Boundary(0, 0),),
-        (Boundary(1, 0),),
-        ("unit", "better", "worse"),
+        tapes=(_TAPE, _TAPE),
+        input_tapes=1,
+        n_states=2,
+        arcs=(
+            Arc(source=0, target=1, labels=(0, 0), weight=2),
+            Arc(source=0, target=1, labels=(0, 1), weight=1),
+            Arc(source=0, target=1, labels=(1, 0), weight=2),
+        ),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=1, weight=0),),
+        weight_names=("unit", "better", "worse"),
     )
     relation = RationalRelation(topology, scores, algebra=LOG_PROB)
     factors = (StringFactor(("x", "y"), relation), StringFactor(("x", "z"), relation))
@@ -245,7 +248,9 @@ def test_productive_cycles_and_unsupported_algebra_are_refused():
     with pytest.raises(RelationLimitError, match="max_work"):
         dual_alignment_map(graph, **(_SETTINGS | dict(max_work=0)))
     old = unary.topology
-    cyclic_topology = replace(old, arcs=old.arcs + (Arc(1, 1, (None,), 0),))
+    cyclic_topology = old.with_(
+        arcs=old.arcs + (Arc(source=1, target=1, labels=(None,), weight=0),)
+    )
     cyclic = RationalRelation(cyclic_topology, unary.module(), algebra=LOG_PROB)
     graph = StringFactorGraph(
         (StringVariable("x", _TAPE),), (StringFactor(("x",), cyclic),)

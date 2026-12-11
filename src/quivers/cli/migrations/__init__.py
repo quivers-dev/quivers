@@ -69,6 +69,7 @@ from quivers.cli.migrations import v0_75_0_to_v0_76_0 as _hop_75_76
 from quivers.cli.migrations import v0_76_0_to_v0_77_0 as _hop_76_77
 from quivers.cli.migrations import v0_77_0_to_v0_78_0 as _hop_77_78
 from quivers.cli.migrations import v0_83_0_to_v0_84_0 as _hop_83_84
+from quivers.cli.migrations import v0_85_0_to_v0_86_0 as _hop_85_86
 from quivers.cli.migrations._common import MigrationError
 from quivers._grammar_manifest import SCHEMA_COMMITS, revisions_are_identical
 from quivers.cli.migrations._vcs import (
@@ -129,7 +130,8 @@ CHAIN: tuple[str, ...] = (
     "v0.82.0",
     _hop_83_84.SOURCE_REVISION,
     _hop_83_84.TARGET_REVISION,
-    "v0.85.0",
+    _hop_85_86.SOURCE_REVISION,
+    _hop_85_86.TARGET_REVISION,
     "HEAD",
 )
 """The QVR grammar releases a migration can start or end at, oldest
@@ -278,11 +280,12 @@ MIGRATORS: dict[tuple[str, str], _Migrator] = {
     ),
     (_hop_83_84.SOURCE_REVISION, _hop_83_84.TARGET_REVISION): _hop_83_84.migrate,
     # The registry release reuses the v0.84.0 parser assets and schema commit.
-    (_hop_83_84.TARGET_REVISION, "v0.85.0"): _identity.migrator(
-        _hop_83_84.TARGET_REVISION, "v0.85.0", resolve_commit=commit_id
+    (_hop_83_84.TARGET_REVISION, _hop_85_86.SOURCE_REVISION): _identity.migrator(
+        _hop_83_84.TARGET_REVISION, _hop_85_86.SOURCE_REVISION, resolve_commit=commit_id
     ),
-    ("v0.85.0", "HEAD"): _identity.migrator(
-        "v0.85.0", "HEAD", resolve_commit=commit_id
+    (_hop_85_86.SOURCE_REVISION, _hop_85_86.TARGET_REVISION): _hop_85_86.migrate,
+    (_hop_85_86.TARGET_REVISION, "HEAD"): _identity.migrator(
+        _hop_85_86.TARGET_REVISION, "HEAD", resolve_commit=commit_id
     ),
 }
 """The one-hop migrator registered for each adjacent pair of `CHAIN`,
@@ -352,8 +355,13 @@ COVERAGE: dict[tuple[str, str], frozenset[str]] = {
     (_hop_83_84.SOURCE_REVISION, _hop_83_84.TARGET_REVISION): (
         _hop_83_84.SOURCE_RULE_COVERAGE
     ),
-    (_hop_83_84.TARGET_REVISION, "v0.85.0"): _identity.SOURCE_RULE_COVERAGE,
-    ("v0.85.0", "HEAD"): _identity.SOURCE_RULE_COVERAGE,
+    (_hop_83_84.TARGET_REVISION, _hop_85_86.SOURCE_REVISION): (
+        _identity.SOURCE_RULE_COVERAGE
+    ),
+    (_hop_85_86.SOURCE_REVISION, _hop_85_86.TARGET_REVISION): (
+        _hop_85_86.SOURCE_RULE_COVERAGE
+    ),
+    (_hop_85_86.TARGET_REVISION, "HEAD"): _identity.SOURCE_RULE_COVERAGE,
 }
 """The source-side grammar rules each hop's converters cover, keyed by
 adjacent pair of `CHAIN`. `vcs_coverage_report` checks these against
@@ -398,10 +406,10 @@ their registered migrator returns its source unchanged."""
 _SEMANTIC_PAIRS = frozenset({("v0.62.0", "v0.64.2")})
 """Option-vocabulary migrations with byte-identical grammar assets."""
 
-_OPEN_PAIRS = (
-    frozenset({(_hop_83_84.SOURCE_REVISION, _hop_83_84.TARGET_REVISION)})
-    if _hop_83_84.TARGET_REVISION == "HEAD"
-    else frozenset()
+_OPEN_PAIRS = frozenset(
+    (hop.SOURCE_REVISION, hop.TARGET_REVISION)
+    for hop in (_hop_77_78, _hop_83_84, _hop_85_86)
+    if hop.TARGET_REVISION == "HEAD"
 )
 """The release hop's edge while it targets the working grammar, which may
 still equal the released grammar."""

@@ -1,6 +1,5 @@
 """Exact finite word and site-scale checks for sparse regular EP."""
 
-from dataclasses import replace
 from itertools import product
 from math import log
 
@@ -35,13 +34,16 @@ _BASE_POLICY = dict(
 def _relation(arity, scores):
     words = tuple(product(range(2), repeat=arity))
     topology = RelationTopology(
-        (_TAPE,) * arity,
-        0,
-        2,
-        tuple(Arc(0, 1, symbols, i) for i, symbols in enumerate(words)),
-        (Boundary(0, len(words)),),
-        (Boundary(1, len(words)),),
-        tuple(str(i) for i in range(len(words) + 1)),
+        tapes=(_TAPE,) * arity,
+        input_tapes=0,
+        n_states=2,
+        arcs=tuple(
+            Arc(source=0, target=1, labels=symbols, weight=i)
+            for i, symbols in enumerate(words)
+        ),
+        initial=(Boundary(state=0, weight=len(words)),),
+        final=(Boundary(state=1, weight=len(words)),),
+        weight_names=tuple(str(i) for i in range(len(words) + 1)),
     )
     return RationalRelation(
         topology, torch.tensor([*scores, 0.0], dtype=torch.float64), algebra=LOG_PROB
@@ -109,7 +111,7 @@ def test_unpenalized_regular_ep_exact_on_representable_tree_fixture(observed):
 def test_regular_ep_mixed_orientation_preserves_sites_and_moment_budget(observed):
     graph, bases, features, (pair, left, right) = _graph(observed)
     mixed_pair = RationalRelation(
-        replace(pair.topology, input_tapes=1), pair.module(), algebra=LOG_PROB
+        pair.topology.with_(input_tapes=1), pair.module(), algebra=LOG_PROB
     )
     mixed_graph = StringFactorGraph(
         (StringVariable("x", _TAPE), StringVariable("y", _TAPE, observed)),
@@ -173,7 +175,7 @@ def test_unary_orientation_preserves_occurrences_and_live_weight_derivatives():
     source = RationalRelation(raw.topology, parameter, algebra=LOG_PROB)
     oriented = invert(source)
     assert oriented.module() is source.module()
-    assert oriented.topology == replace(source.topology, input_tapes=1)
+    assert oriented.topology == source.topology.with_(input_tapes=1)
     query = oriented.query(((0,),), max_states=10, max_work=20)
     for log_weight in (0.75, -1.0):
         with torch.no_grad():

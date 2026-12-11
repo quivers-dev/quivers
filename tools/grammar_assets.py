@@ -41,10 +41,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
+
+import panproto
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,7 +61,7 @@ ZED_HIGHLIGHTS = (
 )
 VSCODE = ROOT / "editors" / "vscode-qvr"
 MANIFEST = ROOT / "src" / "quivers" / "_grammar_manifest.py"
-GRAMMAR_BUILD = ROOT / "src" / "quivers" / "dsl" / "_grammar_build.py"
+GRAMMAR_BUILD = ROOT / "src" / "quivers" / "_grammar_build.py"
 SNAPSHOT_FILES = (
     "grammar.json",
     "node-types.json",
@@ -532,6 +534,92 @@ def zed_pin(report: Report) -> None:
         report.ok("Zed grammar pin", check.stdout.strip())
 
 
+type JsonValue = (
+    str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
+)
+"""A value of a schema history entry, as panproto decodes it."""
+
+type HistoryEntry = Mapping[str, JsonValue]
+"""One commit of the schema history, as `panproto.Repository.log` lists it."""
+
+
+def unshipped_store_objects(
+    history: Sequence[HistoryEntry],
+    pins: Mapping[str, str],
+    tracked: frozenset[str],
+    objects: str,
+) -> list[str]:
+    """The pinned commits and reachable objects a clean checkout would lack.
+
+    Parameters
+    ----------
+    history : sequence of mapping
+        The schema history from its head, newest first: each commit's
+        ``id``, ``schema_id``, ``migration_id``, and ``data_ids``.
+    pins : mapping of str to str
+        Each pinned commit by what pins it: a revision of
+        ``SCHEMA_COMMITS``, a tag, or a branch.
+    tracked : frozenset of str
+        The paths git tracks, from the repository root.
+    objects : str
+        The store's object directory, from the repository root.
+
+    Returns
+    -------
+    list of str
+        One line per pin that names no commit of the history and per
+        object of the history whose file git does not track; empty when a
+        clean checkout serves every pin.
+    """
+    problems: list[str] = []
+    commits = {str(entry["id"]) for entry in history}
+    problems.extend(
+        f"{name} pins {commit[:12]}, which is not in the schema history"
+        for name, commit in pins.items()
+        if commit not in commits
+    )
+    reached: set[str] = set()
+    for entry in history:
+        data = entry.get("data_ids")
+        values = [entry.get(key) for key in ("id", "schema_id", "migration_id")]
+        values.extend(data if isinstance(data, list) else ())
+        reached.update(value for value in values if isinstance(value, str) and value)
+    problems.extend(
+        f"object {item[:12]} of the schema history is not tracked by git: "
+        f"{objects}/{item[:2]}/{item[2:]}"
+        for item in sorted(reached)
+        if f"{objects}/{item[:2]}/{item[2:]}" not in tracked
+    )
+    return problems
+
+
+def verify_store_tracked(report: Report) -> None:
+    """Fail when a clean checkout lacks an object the schema history needs."""
+    repository = panproto.Repository.open(str(VCS))
+    pins = {
+        **{
+            f"SCHEMA_COMMITS[{name!r}]": commit
+            for name, commit in _manifest_module().SCHEMA_COMMITS.items()
+        },
+        **{f"tag {name}": commit for name, commit in repository.list_tags()},
+        **{f"branch {name}": commit for name, commit in repository.list_branches()},
+    }
+    objects = (VCS / ".panproto" / "objects").relative_to(ROOT).as_posix()
+    listed = _run(["git", "ls-files", "-z", "--", objects])
+    if listed.returncode:
+        report.fail("schema store tracked", _tail(listed))
+        return
+    tracked = frozenset(path for path in listed.stdout.split("\0") if path)
+    problems = unshipped_store_objects(repository.log(), pins, tracked, objects)
+    if problems:
+        report.fail(
+            "schema store tracked",
+            "\n".join(problems) + "\ncommit the objects with `git add`",
+        )
+        return
+    report.ok("schema store tracked", f"{len(pins)} pins served by tracked objects")
+
+
 def asset_tests(report: Report) -> None:
     """Run the test modules that pin the grammar assets."""
     result = _run(
@@ -568,6 +656,7 @@ def _check(report: Report) -> None:
     report_parse_actions(report, GENERATED / "parser.c")
     verify_copies(report)
     verify_highlight_render(report)
+    verify_store_tracked(report)
     zed_pin(report)
 
 

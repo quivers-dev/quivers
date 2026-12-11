@@ -22,6 +22,7 @@ import json
 from pathlib import Path
 import sys
 
+from quivers.cli._targets import search_roots
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.testing.cache import ResultCache
 from quivers.testing.mutation import OPERATORS, MutationReport, Operator, mutate_module
@@ -136,6 +137,7 @@ def main(args: argparse.Namespace) -> int:
         0 when every test passes (and no mutant survives); 1 otherwise.
     """
     paths = [Path(item) for item in args.paths]
+    roots = search_roots(getattr(args, "root", None))
     try:
         modules = discover(paths)
     except FileNotFoundError as error:
@@ -146,7 +148,9 @@ def main(args: argparse.Namespace) -> int:
         if chosen is None:
             return 1
         targets = tuple(args.mutate_module or ())
-        reports = [mutate_module(path, chosen, targets) for path in modules]
+        reports = [
+            mutate_module(path, chosen, targets, roots=roots) for path in modules
+        ]
         if args.json:
             sys.stdout.write(
                 json.dumps(
@@ -179,7 +183,10 @@ def main(args: argparse.Namespace) -> int:
         return match is None or match in test.name
 
     report = run_paths(
-        paths, cache=None if args.no_cache else ResultCache(), select=select
+        paths,
+        cache=None if args.no_cache else ResultCache(),
+        select=select,
+        roots=roots,
     )
     if args.json:
         sys.stdout.write(json.dumps(report.to_data(), indent=2) + "\n")

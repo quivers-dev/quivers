@@ -28,18 +28,23 @@ def _unary_plan(*weights, support=_WORDS):
     # Each word has one path whose boundary is the supplied weight.
     # The fourth path uses a unit epsilon-free intermediate arc.
     topology = RelationTopology(
-        (_INPUT,),
-        0,
-        5,
-        (
-            Arc(0, 1, (0,), 4),
-            Arc(0, 2, (1,), 4),
-            Arc(0, 3, (0,), 4),
-            Arc(3, 4, (1,), 4),
+        tapes=(_INPUT,),
+        input_tapes=0,
+        n_states=5,
+        arcs=(
+            Arc(source=0, target=1, labels=(0,), weight=4),
+            Arc(source=0, target=2, labels=(1,), weight=4),
+            Arc(source=0, target=3, labels=(0,), weight=4),
+            Arc(source=3, target=4, labels=(1,), weight=4),
         ),
-        (Boundary(0, 4),),
-        (Boundary(0, 0), Boundary(1, 1), Boundary(2, 2), Boundary(4, 3)),
-        ("empty", "a", "b", "ab", "unit"),
+        initial=(Boundary(state=0, weight=4),),
+        final=(
+            Boundary(state=0, weight=0),
+            Boundary(state=1, weight=1),
+            Boundary(state=2, weight=2),
+            Boundary(state=4, weight=3),
+        ),
+        weight_names=("empty", "a", "b", "ab", "unit"),
     )
     factors = tuple(
         StringFactor(("x",), RationalRelation(topology, value, algebra=MARKOV))

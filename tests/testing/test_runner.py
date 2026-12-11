@@ -297,7 +297,7 @@ def test_the_reference_page_examples_run_as_documented(tmp_path: Path) -> None:
         for block in _FENCE.findall(page)
         if re.search(r"^(test|property|example) |^#! example", block, re.M)
     ]
-    assert len(blocks) == 7
+    assert len(blocks) == 8
     failing: list[TestResult] = []
     for index, block in enumerate(blocks):
         module = tmp_path / f"block{index}.qvr"

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from hashlib import sha256
 from typing import Literal
 
 import didactic.api as dx
@@ -127,10 +126,10 @@ class JointAlignmentMapRequest(QiecModel):
         str
             The canonical name used in the source Compute declaration.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
         declared = self.graph, self.solver, self.word_capacity
-        return "__joint_alignment_map_" + sha256(dumps(declared).encode()).hexdigest()
+        return "__joint_alignment_map_" + fingerprint(declared)
 
     @property
     def result_type(self) -> TypeExpr:

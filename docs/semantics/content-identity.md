@@ -223,15 +223,33 @@ renames inconsistently, or changes a constant fails the gate even when every par
 ## What a fit is keyed by
 
 A fit ([`FitCache`](../api/incremental/fits.md)) is keyed by the core hash of its entry point and
-of the interpretation bindings it runs with, the digest of the source's statement hashes, the
-entry's free names (its site labels, the names of parameters bound by name at run time, and
+of the interpretation bindings it runs with, the digest of the source hashes of the statements the
+entry reaches, the entry's free names (its site labels, the names of parameters bound by name at run time, and
 returned names, which key the values of the stored result), the data by parameter position, the
 fixed sites by ordinal, the inference method and every option of the fit, the seeds, and the
-engine identity (the quivers version, the kernel ABI, the hash format, the torch and Python
-versions, and the platform). Renaming a computation, a family, a handler, a local, a domain
+engine identity ([`engine_identity`][quivers.incremental.engine.engine_identity]: the quivers
+version, the kernel ABI, the hash format, the grammar revision, the content of every file of the
+installed package, the numerical backends the engine can load, the Python version, and the
+platform). The package's files are its modules and package data: every file under its directory
+except hidden entries, where filesystems keep their own metadata (the AppleDouble `._*` files of a
+non-Apple volume), and bytecode caches. Each is read by content, so a file touched without change
+keeps every stored fit and a one-byte edit misses them. The backends are torch, NumPy, and
+ArcWeight, named by its version and the content of its installed files, or as absent, read
+through the same function the relation engine chooses its backend with. Renaming a computation, a family, a handler, a local, a domain
 parameter, or the program itself, reordering declarations, and
 editing comments or formatting leave the key unchanged, and the stored fit is returned exactly as
-it was saved. The cache refuses fits whose content it cannot identify. These include fits with
+it was saved.
+
+The statements an entry reaches
+([`entry_statements`](../api/incremental/identity.md#quivers.incremental.identity.entry_statements))
+are its own declaration and every statement declaring a name a reached statement refers to, in the
+same module or in an imported one, as the module system resolves the reference (a name of a filled
+hole resolves into its filler), with the `import`, `open`, `hole`, and `link` statements of every
+module that has a reached statement. A statement that declares nothing, such as an experiment or a
+test, reads the program rather than defining it, and is never reached. So removing another program,
+adding an unrelated declaration, or editing an imported statement the entry does not use keeps the
+key, as it keeps the hash of a run, while editing any reached statement, in the root or in an
+imported module, changes it. The cache refuses fits whose content it cannot identify. These include fits with
 native family implementations, programmatic runtime providers, or an unseeded method.
 
 ## Incremental compilation

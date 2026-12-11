@@ -15,6 +15,8 @@ fails with the same codes however it is reached.
 from __future__ import annotations
 
 import json
+import weakref
+from fractions import Fraction
 from collections.abc import Mapping, Sequence
 from typing import Literal, NoReturn, cast
 
@@ -31,10 +33,22 @@ from quivers.qiec.execution import (
     RuntimeSelection,
     TraceObserver,
     parse_static_arguments,
+    parse_static_assignments,
     run_named,
 )
 from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
+from quivers.qiec.builtins import RANDOM_SAMPLE
 from quivers.qiec.distributions import seed_reference_rng
+from quivers.qiec.effects import (
+    ComputationType,
+    EffectRow,
+    HandlerClauseDef,
+    HandlerDef,
+    ResumptionGrade,
+    RowEntry,
+)
+from quivers.qiec.identifiers import ComputationId, HandlerId, SourceOrigin
+from quivers.qiec.terms import Call, Handle, Local, Var
 from quivers.qiec.evaluator import (
     RuntimeClosure,
     RuntimeConstructor,
@@ -42,29 +56,35 @@ from quivers.qiec.evaluator import (
     RuntimeVariant,
 )
 from quivers.qiec.holes import HoleError, refuse_holes
+from quivers.qiec.host_values import ExactJson
 from quivers.qiec.numbers import NumberDomain, host_value
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.kinds import IndexBinder
 from quivers.qiec.program_runtime import (
-    _reached,
     broadcast_shared_data,
-    foreign_handler_configuration,
+    computation_runtime,
     program_entry,
     sample_program,
     static_arguments_for,
 )
 from quivers.qiec.programs import ProgramEntry
-from quivers.qiec.serialization import JsonValue
 from quivers.qiec.substitution import StaticSubstitution, substitute_type
-from quivers.qiec.types import IndexTerm, render_static
+from quivers.qiec.types import (
+    IndexTerm,
+    IndexVariable,
+    StaticArgument,
+    render_static,
+)
 
 type EntryKind = Literal["computation", "program"]
 """How an entry point is declared: with ``define`` or with ``program``."""
 
 type HostValue = (
-    bool
+    None
+    | bool
     | int
     | float
+    | Fraction
     | str
     | torch.Tensor
     | RuntimeClosure
@@ -75,7 +95,9 @@ type HostValue = (
     | Mapping[str, "HostValue"]
 )
 """A value the reference machine takes or returns: a scalar, a tensor, a
-family value, or a tuple or record of such values.
+family value, or a tuple or record of such values. ``None`` reads as Unit
+and as an option's empty case, and a `fractions.Fraction` is an exact
+number.
 
 A family value (`RuntimeConstructor`) is the result of evaluating a
 constructor. Functions such as ``deduction_item`` also build these values
@@ -277,6 +299,9 @@ def entry_points(module: QiecModule) -> tuple[EntryPoint, ...]:
         computation a program elaborated to appears once, as the program,
         and a marginalization helper not at all.
     """
+    remembered = _ENTRY_TABLES.get(module)
+    if remembered is not None:
+        return remembered
     programs = {entry.computation: entry for entry in module.entries}
     helpers = {
         computation.id
@@ -290,7 +315,19 @@ def entry_points(module: QiecModule) -> tuple[EntryPoint, ...]:
             points.append(_program_entry_point(program, computation))
         elif computation.id not in helpers:
             points.append(_computation_entry(module, computation))
-    return tuple(points)
+    table = tuple(points)
+    _ENTRY_TABLES[module] = table
+    return table
+
+
+_ENTRY_TABLES: weakref.WeakKeyDictionary[QiecModule, tuple[EntryPoint, ...]] = (
+    weakref.WeakKeyDictionary()
+)
+"""The entry table of each module seen, built once.
+
+A module is an immutable value, so its table never changes; a changed
+module is a different key and gets its own table.
+"""
 
 
 def entry_point(module: QiecModule, name: str) -> EntryPoint:
@@ -327,31 +364,208 @@ def entry_point(module: QiecModule, name: str) -> EntryPoint:
     )
 
 
-def _computation_runtime(module: QiecModule, name: str) -> RuntimeConfiguration:
-    """Select the declared handlers of a checked computation's default runtime.
+DRAW_WRAPPER_PREFIX = "__draw_"
+"""The name prefix of the wrapper that runs a ``define`` drawing from ``random``."""
+
+DRAW_HANDLER = "__define_draw"
+"""The name of the wrapper's handler of the canonical ``random`` instance."""
+
+_DRAW_WRAPPERS: weakref.WeakKeyDictionary[
+    QiecModule, dict[str, tuple[QiecModule, str] | None]
+] = weakref.WeakKeyDictionary()
+"""The draw wrapper of each computation of each module seen, or ``None``."""
+
+
+def _canonical_random(module: QiecModule) -> RowEntry | None:
+    """The module's canonical ``random`` instance, which a program's draws use.
 
     Parameters
     ----------
     module : QiecModule
-        The checked module of the entry.
-    name : str
-        The name of the computation being invoked.
+        The module.
 
     Returns
     -------
-    RuntimeConfiguration
-        The core runtime with reachable declared handlers.
+    RowEntry | None
+        The instance named ``random`` of the effect ``Random``, or ``None``
+        when the module declares none.
     """
-    handlers = foreign_handler_configuration(module, reached=_reached(module, name))
-    return (
-        RuntimeConfiguration(
-            selections=(
-                RuntimeSelection(provider="core", options={"handlers": handlers}),
-            )
-        )
-        if handlers
-        else RuntimeConfiguration()
+    for instance in module.instances:
+        if instance.name == "random" and instance.entry.effect.name == "Random":
+            return instance.entry
+    return None
+
+
+def _draw_wrapper(module: QiecModule, name: str) -> tuple[QiecModule, str] | None:
+    """Extend a module with a wrapper drawing a computation's ``random`` requests.
+
+    A ``define`` whose row names the module's canonical ``random`` instance
+    (a generated ``R.sample`` performs on it) leaves that instance to its
+    caller. Run directly, the wrapper is that caller: it takes the
+    computation's parameters, calls it, and handles the instance with a
+    total, linear foreign handler that the core provider serves with its
+    ``draw`` kind, so every draw comes from the reference generator a
+    seeded run seeds. A program calling the computation keeps its own
+    handlers, since the wrapper is built only for a computation run as the
+    entry. Built once per module and computation.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    name : str
+        The computation's name.
+
+    Returns
+    -------
+    tuple[QiecModule, str] | None
+        The extended module and the wrapper's name, or ``None`` when the
+        computation's row does not name the canonical ``random`` instance
+        or its telescope binds anything but index variables.
+    """
+    built = _DRAW_WRAPPERS.setdefault(module, {})
+    if name in built:
+        return built[name]
+    found = _build_draw_wrapper(module, name)
+    built[name] = found
+    return found
+
+
+def _build_draw_wrapper(module: QiecModule, name: str) -> tuple[QiecModule, str] | None:
+    """Build the wrapper of [`_draw_wrapper`][quivers.qiec.entries._draw_wrapper].
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    name : str
+        The computation's name.
+
+    Returns
+    -------
+    tuple[QiecModule, str] | None
+        The extended module and the wrapper's name, or ``None``.
+    """
+    random = _canonical_random(module)
+    computation = next(
+        (item for item in module.computations if item.name == name), None
     )
+    if random is None or computation is None:
+        return None
+    row = computation.type.effects
+    if all(entry.instance != random.instance for entry in row.entries):
+        return None
+    if not all(isinstance(binder, IndexBinder) for binder in computation.telescope):
+        return None
+    statics: tuple[StaticArgument, ...] = tuple(
+        IndexVariable(name=binder.name, sort=binder.sort)
+        for binder in computation.telescope
+        if isinstance(binder, IndexBinder)
+    )
+    answer = computation.type.result
+    handler = HandlerDef(
+        id=HandlerId.derive(module.module, "handler", DRAW_HANDLER),
+        name=DRAW_HANDLER,
+        effect=random.effect,
+        clauses=(
+            HandlerClauseDef(operation=RANDOM_SAMPLE, grade=ResumptionGrade.LINEAR),
+        ),
+        input_type=answer,
+        output_type=answer,
+        introduced=EffectRow(),
+        total=True,
+        implementation="foreign",
+        telescope=computation.telescope,
+    )
+    parameters = tuple(
+        Local(name=parameter.name, type=parameter.type)
+        for parameter in computation.parameters
+    )
+    wrapper_name = f"{DRAW_WRAPPER_PREFIX}{name}"
+    call = Call(
+        callee=computation.id,
+        name=computation.name,
+        static_arguments=statics,
+        arguments=tuple(Var(local=parameter) for parameter in parameters),
+        result_type=answer,
+        effects=row,
+        origin=SourceOrigin(
+            module=module.module,
+            structural_path=("computations", name, "draw", "call"),
+            role="call",
+            source_protocol=module.source_protocol,
+        ),
+    )
+    body = Handle(
+        instance=random.instance,
+        handler=handler.id,
+        computation=call,
+        static_arguments=statics,
+    )
+    wrapper = NamedComputation(
+        id=ComputationId.derive(module.module, "computation", wrapper_name),
+        name=wrapper_name,
+        telescope=computation.telescope,
+        parameters=parameters,
+        body=body,
+        type=ComputationType(
+            effects=EffectRow(
+                entries=tuple(
+                    entry for entry in row.entries if entry.instance != random.instance
+                )
+            ),
+            result=answer,
+        ),
+        origin=SourceOrigin(
+            module=module.module,
+            structural_path=("computations", name, "draw"),
+            role="computation",
+            source_protocol=module.source_protocol,
+        ),
+    )
+    extended = module.with_(
+        handlers=(*module.handlers, handler),
+        computations=(*module.computations, wrapper),
+    )
+    return extended, wrapper_name
+
+
+def _with_draw_handler(runtime: RuntimeConfiguration) -> RuntimeConfiguration | None:
+    """Add the draw wrapper's handler to a runtime's core selection.
+
+    Parameters
+    ----------
+    runtime : RuntimeConfiguration
+        The runtime a computation would run under.
+
+    Returns
+    -------
+    RuntimeConfiguration | None
+        The same providers with the core selection also serving the
+        wrapper's handler by the ``draw`` kind; ``None`` when the runtime
+        has selections but no core selection, which the wrapper leaves
+        alone.
+    """
+    draw = {DRAW_HANDLER: {"kind": "draw"}}
+    if not runtime.selections and not runtime.providers:
+        return RuntimeConfiguration(
+            selections=(RuntimeSelection(provider="core", options={"handlers": draw}),)
+        )
+    selections = list(runtime.selections)
+    for position, selection in enumerate(selections):
+        if selection.provider != "core":
+            continue
+        handlers = selection.options.get("handlers", {})
+        if not isinstance(handlers, Mapping):
+            return None
+        selections[position] = RuntimeSelection(
+            provider="core",
+            options={**selection.options, "handlers": {**handlers, **draw}},
+        )
+        return RuntimeConfiguration(
+            selections=tuple(selections), providers=runtime.providers
+        )
+    return None
 
 
 def invoke_entry(
@@ -403,7 +617,11 @@ def invoke_entry(
     seed : int | None
         A seed for the reference generator every draw of the run uses;
         two runs seeded alike draw alike. ``None`` continues the
-        generator's current state.
+        generator's current state. A computation whose row names the
+        module's canonical ``random`` instance draws from this generator
+        through a wrapper handling the instance (by the core provider's
+        ``draw`` kind), as a program calling it would; a runtime with
+        selections but no core selection leaves the instance unhandled.
     observer : TraceObserver | None
         A callback receiving every trace event as it is emitted.
     numbers : NumberDomain | None
@@ -435,13 +653,28 @@ def invoke_entry(
             _refuse(name, "a computation takes its arguments positionally")
         if sites:
             _refuse(name, "a computation has no sites to condition on")
-        statics = parse_static_arguments(module, name, tuple(static_arguments))
         arguments = aligned_arguments(module, name, arguments)
-        if runtime is None:
-            runtime = _computation_runtime(module, name)
-        result = run_named(
+        statics = computation_statics(
             module,
             name,
+            arguments,
+            parse_static_assignments(module, name, tuple(static_arguments)),
+        )
+        target, target_name = module, name
+        wrapped = _draw_wrapper(module, name)
+        if wrapped is not None:
+            # the computation leaves the canonical `random` instance to its
+            # caller, and run directly that caller is the draw wrapper
+            drawing = _with_draw_handler(
+                computation_runtime(*wrapped) if runtime is None else runtime
+            )
+            if drawing is not None:
+                (target, target_name), runtime = wrapped, drawing
+        if runtime is None:
+            runtime = computation_runtime(module, name)
+        result = run_named(
+            target,
+            target_name,
             tuple(arguments),
             static_arguments=statics,
             runtime=runtime,
@@ -449,6 +682,8 @@ def invoke_entry(
             fuel=fuel,
             numbers=numbers,
         )
+        if target_name != name:
+            result = result.with_(computation=name)
         return EntryRun(
             entry=entry,
             value=result.value,
@@ -568,6 +803,60 @@ def invoke_entry(
         log_joint=run.log_joint,
         result=result,
     )
+
+
+def computation_statics(
+    module: QiecModule,
+    name: str,
+    arguments: Sequence[HostValue],
+    given: Sequence[StaticArgument | None],
+) -> tuple[StaticArgument, ...]:
+    """A computation's static arguments, its open extents read off its data.
+
+    A binder no assignment names is fixed by the axis it shapes in a
+    parameter's type, read off the argument given for that parameter, as
+    a program's extents are read off its data.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    name : str
+        The computation's name.
+    arguments : Sequence[HostValue]
+        Its arguments, in order.
+    given : Sequence[StaticArgument | None]
+        The assigned static arguments in telescope order, ``None`` for an
+        open binder.
+
+    Returns
+    -------
+    tuple[StaticArgument, ...]
+        One argument per telescope binder, in telescope order.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-static`` if an open binder shapes no
+        parameter, or an assigned extent disagrees with the data.
+    """
+    computation = next(item for item in module.computations if item.name == name)
+    if not computation.telescope:
+        return ()
+    data = {
+        parameter.name: value
+        for parameter, value in zip(computation.parameters, arguments)
+    }
+    try:
+        return static_arguments_for(computation, data, given)
+    except KeyError as error:
+        raise ExecutionFailure(
+            ExecutionDiagnostic(
+                code="qiec-run-static",
+                message=str(error.args[0]),
+                computation=name,
+            )
+        ) from error
 
 
 def aligned_arguments(
@@ -721,13 +1010,14 @@ def parse_bindings(items: Sequence[str]) -> dict[str, HostValue]:
     return bindings
 
 
-def json_value(value: JsonValue) -> HostValue:
+def json_value(value: ExactJson) -> HostValue:
     """Read a parsed JSON value as a host value.
 
     Parameters
     ----------
-    value : JsonValue
-        The parsed JSON.
+    value : ExactJson
+        The parsed JSON, whose exact numbers may be fractions (as a stored
+        run's value reads back).
 
     Returns
     -------
@@ -735,13 +1025,9 @@ def json_value(value: JsonValue) -> HostValue:
         The value with every list read as a tuple, which is how the
         runtime carries a tensor.
 
-    Raises
-    ------
-    ValueError
-        If the value is ``null``, which no host type inhabits.
+    ``null`` stays ``None``, which reads only at an option-shaped family
+    (`quivers.qiec.host_values.typed_host_value`).
     """
-    if value is None:
-        raise ValueError("null is not a host value")
     if isinstance(value, list):
         return tuple(json_value(item) for item in value)
     if isinstance(value, dict):
@@ -776,6 +1062,7 @@ def render_entry(entry: EntryPoint) -> str:
 
 
 __all__ = [
+    "computation_statics",
     "aligned_arguments",
     "aligned_data",
     "EntryKind",

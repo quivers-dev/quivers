@@ -14,7 +14,20 @@ from pathlib import Path
 import sys
 from typing import cast
 
-from quivers.cli._targets import interpret_target, parse_target, search_roots
+from quivers.cli._module_cache import (
+    CheckedTarget,
+    checked_files,
+    module_key,
+    read_checked,
+    write_checked,
+)
+from quivers.cli._project_cache import current_store
+from quivers.cli._targets import (
+    ProgramTarget,
+    interpret_target,
+    parse_target,
+    search_roots,
+)
 from quivers.dsl import Compiler, ParseError
 from quivers.dsl.modules import ModuleError, module_display
 from quivers.dsl.modules.sites import (
@@ -27,7 +40,6 @@ from quivers.dsl.modules.sites import (
 from quivers.qiec import (
     ExecutionDiagnostic,
     ExecutionFailure,
-    RuntimeConfiguration,
     entry_point,
     entry_points,
     invoke_entry,
@@ -227,6 +239,55 @@ def _program_sites(
     return table, resolved
 
 
+def _checked(
+    target: ProgramTarget, path: Path, roots: tuple[Path, ...] | None, entry: str
+) -> CheckedTarget | None:
+    """The checked module a run of a target uses, from the project cache when kept.
+
+    Parameters
+    ----------
+    target : ProgramTarget
+        The parsed file or module argument.
+    path : Path
+        The argument as a path.
+    roots : tuple[Path, ...] or None
+        The ``--root`` directories.
+    entry : str
+        The entry the run names, or ``""``. A generated relation or
+        string-graph member the module never writes is declared for it.
+
+    Returns
+    -------
+    CheckedTarget or None
+        The checked module, its root's display path, and its site ties;
+        ``None`` when the module has no checked entry points.
+    """
+    members = (entry,) if entry else ()
+    current = current_store()
+    key = (
+        module_key(path, roots, current[1], "run", members)
+        if current is not None and target.is_file
+        else None
+    )
+    if current is not None and key is not None:
+        kept = read_checked(current[0], key)
+        if kept is not None:
+            return kept
+    flat = interpret_target(target, roots)
+    compiler = Compiler(
+        flat.module, module_name=path.stem, file_path=str(path), members=members
+    )
+    module = compiler.qiec_module
+    if module is None:
+        return None
+    checked = CheckedTarget(
+        module=module, root=module_display(flat.root), ties=site_ties(flat.module)
+    )
+    if current is not None and key is not None:
+        write_checked(current[0], key, checked, checked_files(flat, path), path)
+    return checked
+
+
 def main(args: object) -> int:
     """Execute parsed argparse ``run`` arguments.
 
@@ -254,9 +315,10 @@ def main(args: object) -> int:
         computation = target.entry
     name = str(computation) if computation is not None else ""
     try:
-        flat = interpret_target(target, search_roots(getattr(args, "root", None)))
-        compiler = Compiler(flat.module, module_name=path.stem, file_path=str(path))
-        module = compiler.qiec_module
+        checked = _checked(
+            target, path, search_roots(getattr(args, "root", None)), name
+        )
+        module = checked.module if checked is not None else None
         if module is None:
             raise ExecutionFailure(
                 ExecutionDiagnostic(
@@ -309,11 +371,9 @@ def main(args: object) -> int:
                 "is not one; drop --cache or fill the holes"
             )
         runtime_path = getattr(args, "runtime", None)
-        runtime = (
-            load_runtime_configuration(runtime_path)
-            if runtime_path
-            else RuntimeConfiguration()
-        )
+        # without a configuration file the entry runs under its own default
+        # runtime, which serves the foreign handlers it reaches
+        runtime = load_runtime_configuration(runtime_path) if runtime_path else None
         arguments = cast(
             tuple[HostValue, ...], tuple(_argument(item) for item in positional)
         )
@@ -321,8 +381,8 @@ def main(args: object) -> int:
         table, site_json = _program_sites(
             module,
             name,
-            module_display(flat.root),
-            site_ties(flat.module),
+            checked.root,
+            checked.ties,
             list(getattr(args, "site", ()) or ()),
             getattr(args, "replay", None),
         )

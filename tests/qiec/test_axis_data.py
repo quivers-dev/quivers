@@ -114,6 +114,23 @@ def test_arrays_tables_and_their_dictionary_forms_align_alike(module) -> None:
     assert align_value(frame, y, declarations, name="y") == CANONICAL
 
 
+def test_a_labeled_tensor_aligns_as_a_tensor_that_keeps_its_gradient(module) -> None:
+    y = _y_type(module)
+    data = torch.tensor([[2.0, 1.0], [6.0, 5.0], [4.0, 3.0]], requires_grad=True)
+    labeled = {
+        "dims": ["Subject", "Item"],
+        "coords": {"Subject": ["Ann", "Cy", "Bo"], "Item": ["I2", "I1"]},
+        "data": data,
+    }
+    aligned = align_value(labeled, y, ModuleDeclarations(module), name="y")
+    assert isinstance(aligned, torch.Tensor)
+    assert aligned.tolist() == [list(row) for row in CANONICAL]
+    # each given entry reaches the cell it labels, once
+    (aligned * torch.arange(6.0).reshape(2, 3)).sum().backward()
+    assert data.grad is not None
+    assert data.grad.tolist() == [[3.0, 0.0], [5.0, 2.0], [4.0, 1.0]]
+
+
 def test_a_record_axis_reads_one_column_per_field(module) -> None:
     computation = next(item for item in module.computations if item.name == "weigh")
     world = computation.parameters[0].type

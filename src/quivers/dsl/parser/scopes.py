@@ -93,6 +93,7 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("handler_decl", "name"): "handler",
     ("interpretation_decl", "name"): "computation",
     ("relation_decl", "name"): "relation",
+    ("relation_spec", "name"): "relation",
     ("relation_compose_decl", "name"): "relation",
     ("relation_transform_decl", "name"): "relation",
     ("string_graph_decl", "name"): "string_graph",
@@ -102,6 +103,7 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("pattern_synonym_decl", "name"): "pattern",
     ("record_decl", "name"): "record",
     ("signature_decl", "name"): "signature",
+    ("alphabet_spec", "name"): "object",
     ("family_spec", "name"): "family",
     ("computation_spec", "name"): "computation",
     ("deduction_spec", "name"): "deduction",
@@ -145,6 +147,7 @@ BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("call_step", "vars"),
         ("let_step", "name"),
         ("score_step", "name"),
+        ("report_step", "name"),
         ("marginalize_step", "var"),
         ("var_tuple", "<child>"),
         ("rule_decl", "variables"),
@@ -184,6 +187,30 @@ BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
 
 LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
+        # A relation body names its own states, schema variables, and
+        # symbols; a bare name in a label, an index, or a guard is a schema
+        # variable or a symbol of the tape's alphabet, which no module
+        # scope binds.
+        ("relation_arc_decl", "source"),
+        ("relation_arc_decl", "target"),
+        ("relation_boundary_decl", "state"),
+        ("relation_guard_compare", "left"),
+        ("relation_guard_compare", "right"),
+        ("relation_guard_member", "element"),
+        ("relation_indexed_weight", "indices"),
+        ("relation_label", "<child>"),
+        ("relation_offset", "base"),
+        # a string graph's fixed word names symbols of its variable's
+        # alphabet, which no module scope binds either
+        ("string_graph_observation", "symbols"),
+        ("relation_schema_binder", "name"),
+        ("relation_state", "name"),
+        ("relation_state_binder", "name"),
+        ("relation_state_ref", "indices"),
+        ("relation_state_ref", "name"),
+        # A string graph's fixed word names symbols of its variable's
+        # alphabet, read against that variable, not module scope.
+        ("string_graph_observation", "symbols"),
         # The mapped source sort resolves this constructor.
         ("qiec_index_map_clause", "constructor"),
         # A quotation's tokens are object-language names, read by the
@@ -204,6 +231,9 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         # they are read against the entry it runs.
         ("experiment_decl", "name"),
         ("experiment_data", "name"),
+        # an upstream data clause names an experiment of the same module,
+        # which no declaration in scope is
+        ("experiment_data", "experiment"),
         ("experiment_fix", "name"),
         # A fixed value is a literal; `true` and `false` lex as identifiers.
         ("experiment_fix", "value"),
@@ -414,6 +444,7 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("option_call", "func"),
         ("option_entry", "value"),
         ("option_list", "item"),
+        ("option_tuple", "item"),
         ("parser_arg", "value"),
         ("qiec_call_computation", "callee"),
         ("qiec_constructor_pattern", "constructor"),
@@ -446,11 +477,18 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("relation_boundary_decl", "weight"),
         ("relation_compose_decl", "left"),
         ("relation_compose_decl", "right"),
+        ("relation_compose_recipe", "left"),
+        ("relation_compose_recipe", "right"),
         ("relation_conditioning_recipe", "source"),
+        ("relation_instance_recipe", "source"),
         ("relation_join_recipe", "other"),
         ("relation_join_recipe", "source"),
         ("relation_projection_recipe", "source"),
         ("relation_tape_decl", "alphabet"),
+        ("relation_guard_member", "set"),
+        ("relation_indexed_weight", "name"),
+        ("relation_schema_binder", "domain"),
+        ("relation_state_binder", "domain"),
         ("relation_unary_recipe", "source"),
         ("return_label_entry", "var"),
         ("return_step", "return"),

@@ -29,6 +29,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl._symbol_families import symbol_family
 from quivers.dsl.pure_builtins import HOST_ONLY_BUILTINS, PURE_BUILTINS
 from quivers.dsl.patterns.coverage import Clause, Redundancy, check_coverage
 from quivers.dsl.patterns.decision import (
@@ -86,7 +87,12 @@ from quivers.qiec.identifiers import (
     StaticVariableId,
 )
 from quivers.qiec.kinds import IndexBinder, Telescope, TelescopeBinder
-from quivers.qiec.names import module_qualified, split_module
+from quivers.qiec.names import (
+    MEMBER_SEPARATOR,
+    module_qualified,
+    split_member,
+    split_module,
+)
 from quivers.qiec.substitution import (
     StaticSubstitution,
     instantiate_telescope,
@@ -509,12 +515,23 @@ class _PatternElaboration:
         for constructor in self.constructors.values():
             if constructor.name == name and constructor not in found:
                 found.append(constructor)
-        if found or "." not in name:
+        parts = split_member(name)
+        if found or parts is None:
             return tuple(found)
-        family_name, bare = name.rsplit(".", 1)
+        family_name, bare = parts
         family = self.families.get(family_name)
         if family is None:
-            return ()
+            symbols = symbol_family(self, family_name)
+            if symbols is None:
+                return ()
+            # a symbol of an enumerated object, `Sigma.a` or `Sigma."tʃ"`,
+            # read through any object declared as it
+            target = f"{symbols.name}{MEMBER_SEPARATOR}{bare}"
+            return tuple(
+                constructor
+                for constructor in self.constructors.values()
+                if constructor.name == target and constructor.family == symbols.id
+            )
         module, _ = split_module(family_name)
         target = bare if module is None else module_qualified(module, bare)
         return tuple(
@@ -633,6 +650,13 @@ class _PatternElaboration:
             type, a field does not check, or a static argument cannot be
             inferred.
         """
+        # a generated constructor whose declared property refuses it (the
+        # text reading of an alphabet that is not uniquely decodable)
+        # names the property where it is applied
+        for candidate in candidates:
+            refusal = self.refused_constructors.get(candidate.id)
+            if refusal is not None:
+                self._fail(authored, refusal, code="qiec-relation-word")
         # Inside a branch, types are read under the index equations the
         # branch established, as the checker reads them.
         givens = given_equations(context.givens)

@@ -18,6 +18,7 @@ from quivers.core.relations import (
     intersect,
     invert,
     join,
+    positive_support,
     project,
     trim,
     union,
@@ -27,7 +28,7 @@ from quivers.core.relations.topology import _validate_tape_words
 from quivers.qiec.relations import RationalRelationSpec
 
 type _UnaryOperation = Literal[
-    "project", "condition", "invert", "trim", "closure", "auto_intersect"
+    "project", "condition", "invert", "trim", "closure", "auto_intersect", "support"
 ]
 type _BinaryOperation = Literal["compose", "union", "concatenate", "intersect", "join"]
 _UNARY_OPERATIONS = (
@@ -37,16 +38,17 @@ _UNARY_OPERATIONS = (
     "trim",
     "closure",
     "auto_intersect",
+    "support",
 )
 
 
 @dataclass(frozen=True, slots=True)
-class _RelationInterface:
+class _RelationInterface[Tape = StringSet]:
     """The typed boundary of a sparse relation.
 
     Parameters
     ----------
-    tapes : tuple of StringSet
+    tapes : tuple of Tape
         Nominal tape types in order.
     input_tapes : int
         The number of leading input tapes.
@@ -54,12 +56,12 @@ class _RelationInterface:
         The trusted scalar algebra for all paths.
     """
 
-    tapes: tuple[StringSet, ...]
+    tapes: tuple[Tape, ...]
     input_tapes: int
     algebra: Semiring
 
     @classmethod
-    def of(cls, source: RationalRelationSpec) -> _RelationInterface:
+    def of(cls, source: RationalRelationSpec) -> _RelationInterface[StringSet]:
         """Read a primitive declaration's typed boundary.
 
         Parameters
@@ -74,9 +76,9 @@ class _RelationInterface:
         """
         algebra = source._algebra
         assert algebra is not None
-        return cls(source.topology.tapes, source.input_tapes, algebra)
+        return _RelationInterface(source.topology.tapes, source.input_tapes, algebra)
 
-    def select(self, order: tuple[int, ...]) -> _RelationInterface:
+    def select(self, order: tuple[int, ...]) -> _RelationInterface[Tape]:
         """Retain tapes in their relative order.
 
         Parameters
@@ -96,12 +98,12 @@ class _RelationInterface:
         )
 
 
-def _unary_layout(
-    source: _RelationInterface,
+def _unary_layout[Tape](
+    source: _RelationInterface[Tape],
     operation: _UnaryOperation,
     positions: tuple[int, ...],
     word: tuple[int, ...] | None,
-) -> _RelationInterface:
+) -> _RelationInterface[Tape]:
     """Check a unary recipe and infer its result tape layout.
 
     Parameters
@@ -138,9 +140,11 @@ def _unary_layout(
                 "conditioning requires one fixed tape word and a remaining tape"
             )
         (tape,) = positions
-        _validate_tape_words(
-            source.tapes, tuple(word if index == tape else () for index in range(count))
-        )
+        alphabet = source.tapes[tape]
+        if isinstance(alphabet, StringSet):
+            _validate_tape_words((alphabet,), (word,))
+        elif word:
+            raise ValueError("conditioning on integer labels needs a concrete alphabet")
         return source.select(tuple(index for index in range(count) if index != tape))
     if word is not None:
         raise ValueError("only conditioning accepts a fixed tape word")
@@ -157,6 +161,11 @@ def _unary_layout(
         return source
     if positions:
         raise ValueError("this transformed relation operation takes no tape positions")
+    if operation == "support":
+        if count != 1:
+            raise ValueError("support requires a one-tape relation")
+        if source.algebra not in (MARKOV, LOG_PROB):
+            raise TypeError("support requires the Markov or LogProb algebra")
     if operation == "invert":
         split = source.input_tapes
         return _RelationInterface(
@@ -165,13 +174,13 @@ def _unary_layout(
     return source
 
 
-def _binary_layout(
-    left: _RelationInterface,
-    right: _RelationInterface,
+def _binary_layout[Tape](
+    left: _RelationInterface[Tape],
+    right: _RelationInterface[Tape],
     operation: _BinaryOperation,
     shared_tapes: tuple[int, ...] | None,
     keep_shared: bool,
-) -> _RelationInterface:
+) -> _RelationInterface[Tape]:
     """Check a binary recipe and infer its result tape layout.
 
     Parameters
@@ -301,6 +310,8 @@ def _apply_unary(
             return trim(source)
         case "closure":
             return closure(source)
+        case "support":
+            return positive_support(source, max_states=max_states, max_work=max_work)
         case "auto_intersect":
             first, second = positions
             return auto_intersect(

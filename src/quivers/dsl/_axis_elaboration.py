@@ -42,6 +42,7 @@ from quivers.dsl.ast_nodes.axes import (
     QiecFinType,
     QiecTensorType,
 )
+from quivers.dsl._symbol_families import enumerated_object, symbol_family
 from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl.let_expr_traversal import substitute_let_expr
 from quivers.qiec._models import QiecModel
@@ -88,6 +89,7 @@ from quivers.qiec.types import (
     INT,
     UNIT,
     AxisExtent,
+    AbstractAxisExtent,
     AxisType,
     IndexConstructor,
     IndexLiteral,
@@ -139,7 +141,9 @@ class _AxisBinding(QiecModel):
         a literal position for an item a collection operation unrolls.
     """
 
-    dimension: AxisExtent = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    dimension: AxisExtent | AbstractAxisExtent = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
     ordinal: Var | LiteralValue = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
@@ -377,7 +381,7 @@ class _AxisElaboration:
         )
         return tuple(
             axis_name(dimension)
-            if isinstance(dimension, AxisExtent)
+            if isinstance(dimension, AxisExtent | AbstractAxisExtent)
             else next(positional, None)
             for dimension in dimensions
         )
@@ -398,6 +402,8 @@ class _AxisElaboration:
             checked when the axis is formed.
         """
         if name in self.index_sorts or name in {"Bool", "Unit"}:
+            return True
+        if enumerated_object(self, name) is not None:
             return True
         if name in self.families:
             family = self.families[name]
@@ -470,10 +476,21 @@ class _AxisElaboration:
         axis: AxisType | None = None
         if isinstance(authored, surface.QiecTypeName):
             name = authored.name
-            if any(
-                isinstance(binder, IndexBinder) and binder.name == name
-                for binder in scope
-            ) or isinstance((static_bindings or {}).get(name), _INDEX_TERMS):
+            family = symbol_family(self, name)
+            if family is not None and not family.closed:
+                return AbstractAxisExtent(
+                    axis=TypeApplication(constructor=family.type_constructor),
+                    label=name,
+                )
+            # an enumerated object is the type of its symbols even where
+            # its size is also an extent in scope, as in a program header
+            if enumerated_object(self, name) is None and (
+                any(
+                    isinstance(binder, IndexBinder) and binder.name == name
+                    for binder in scope
+                )
+                or isinstance((static_bindings or {}).get(name), _INDEX_TERMS)
+            ):
                 self._fail(
                     authored,
                     f"{name!r} is an extent; a positional axis of {name} positions "
@@ -620,7 +637,7 @@ class _AxisElaboration:
         split = tensor_shape(source_type)
         leading = split[1][0] if split is not None and split[1] else None
         selector = index
-        if isinstance(leading, AxisExtent):
+        if isinstance(leading, AxisExtent | AbstractAxisExtent):
             # The binder's name is unique across the module, so it stays
             # registered for every later lowering of the item.
             binder = self._shared_local("collection_item", INT, context)
@@ -1393,7 +1410,9 @@ class _AxisElaboration:
         value_type = self._value_type(value, context, index)
         if value_type == INT:
             for position in free:
-                if not isinstance(dimensions[position], AxisExtent):
+                if not isinstance(
+                    dimensions[position], AxisExtent | AbstractAxisExtent
+                ):
                     return position, value
             self._fail(
                 index,

@@ -76,6 +76,8 @@ from quivers.qiec.module import (
 from quivers.qiec.rows import (
     combination_evidence,
     containment_evidence,
+    entails_optional,
+    render_type_row,
 )
 from quivers.qiec.substitution import (
     StaticSubstitution,
@@ -104,6 +106,7 @@ from quivers.qiec.terms import (
     Local,
     Projection,
     RecordConcat,
+    RecordDefaults,
     RecordFieldValue,
     RecordRestriction,
     RecordValue,
@@ -143,6 +146,7 @@ _ROW_TERMS = (
     FieldProjection,
     RecordRestriction,
     RecordConcat,
+    RecordDefaults,
     VariantInjection,
     VariantEmbed,
     Lambda,
@@ -1295,6 +1299,14 @@ class _RowDesugarer:
         -------
         object
             The rewritten node.
+
+        Raises
+        ------
+        ValueError
+            If a restriction's or a completion's source row does not contain
+            the fields it is read at.
+        EliminationError
+            If a completion's source has a defaulted field at another type.
         """
         if isinstance(node, RecordRestriction):
             source = cast(RecordType, _annotated_type(node.record))
@@ -1304,6 +1316,33 @@ class _RowDesugarer:
                 ((node.record, source),),
                 tuple((field.label, 0) for field in target.row.fields),
                 target,
+            )
+        if isinstance(node, RecordDefaults):
+            source = cast(RecordType, _annotated_type(node.record))
+            defaults = cast(RecordType, _annotated_type(node.defaults))
+            result = cast(RecordType, node.result_type)
+            # the source row is closed once its template is specialized, so
+            # whether each defaulted field is present is known here
+            required = TypeRow(
+                fields=tuple(
+                    field
+                    for field in result.row.fields
+                    if field.label not in defaults.row.labels
+                )
+            )
+            containment_evidence(required, source.row)
+            if not entails_optional(defaults.row, source.row):
+                raise EliminationError(
+                    f"{render_type_row(source.row)} has a defaulted field of "
+                    f"{render_type_row(defaults.row)} at another type"
+                )
+            return self._rebuilt_record(
+                ((node.record, source), (node.defaults, defaults)),
+                tuple(
+                    (field.label, 0 if field.label in source.row.labels else 1)
+                    for field in result.row.fields
+                ),
+                result,
             )
         if isinstance(node, RecordConcat):
             left = cast(RecordType, _annotated_type(node.left))

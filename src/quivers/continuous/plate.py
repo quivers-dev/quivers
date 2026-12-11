@@ -133,7 +133,8 @@ _MATRIX_SPACES = (
     Orthogonal,
     Stiefel,
 )
-"""Spaces whose ``dim`` is a matrix size and whose ``shape`` is flat."""
+"""Spaces whose ``dim`` is a matrix size, whose ``shape`` is flat, and
+whose ``matrix_shape`` is the shape a plate keeps each row's element in."""
 
 _CLASS_SPACES = (FinSet, EnumSet)
 """Finite sets a discrete family draws one class index of per row.
@@ -312,7 +313,7 @@ class PlateDraw(ContinuousMorphism):
             per_row_shape = ()
             per_row_dim = 1
         elif isinstance(family.codomain, _MATRIX_SPACES):
-            per_row_shape = family.codomain.shape
+            per_row_shape = family.codomain.matrix_shape
             per_row_dim = math.prod(per_row_shape)
         elif isinstance(family.codomain, ContinuousSpace):
             per_row_shape = family.codomain.event_shape

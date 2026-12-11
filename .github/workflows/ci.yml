@@ -214,6 +214,30 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The ordinary suite exercises the fallback without the optional package.
+  # Run the same engine tests with ArcWeight and require both environments.
+  arcweight-backend:
+    name: Test (ArcWeight backend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-environment
+        with:
+          extras: arcweight,data,dev,diagnostics,docs,formulas,layers,lsp,repl,targets
+          dependencies: ${{ env.DEPENDENCIES }}
+      - name: Check that the optional backend is importable
+        run: python -c "import arcweight"
+      - name: Run the engine's backend tests
+        run: >-
+          python -m pytest -n 2 -m "not slow and not probe"
+          tests/relation_engine
+          tests/dsl/test_string_graph_rankings.py
+          tests/dsl/test_text_relation_members.py
+          tests/dsl/test_relation_tables.py
+        env:
+          QUIVERS_SKIP_DOCKER: "1"
+
   # The probe gates drive eleven real PPLs in containers.
   probe:
     name: Probe (${{ matrix.job.name }})
@@ -321,6 +345,7 @@ jobs:
       - type-check
       - build-docs
       - test-wheel
+      - arcweight-backend
       - test
       - probe
       - coverage

@@ -18,7 +18,7 @@ from quivers.qiec.effects import (
 )
 from quivers.qiec.evidence import BranchGiven, EqualityEvidence, Reflexivity
 from quivers.qiec.identifiers import RowVariableId, StaticVariableId
-from quivers.qiec.rows import RowCombination, RowContainment, RowPredicate
+from quivers.qiec.rows import RowCombination, RowContainment, RowOptional, RowPredicate
 from quivers.qiec.terms import (
     HoleValue,
     Apply,
@@ -26,6 +26,7 @@ from quivers.qiec.terms import (
     Lambda,
     LetRec,
     RecordConcat,
+    RecordDefaults,
     RecordFieldValue,
     RecordRestriction,
     RecordValue,
@@ -84,6 +85,8 @@ from quivers.qiec.terms import (
     Rowwise,
     CholeskyFactor,
     Comprehension,
+    Traverse,
+    IndexFold,
     LetBinding,
     LetValue,
     Value,
@@ -482,6 +485,11 @@ def substitute_predicate(
     if isinstance(predicate, RowContainment):
         return RowContainment(
             smaller=substitute_type_row(predicate.smaller, substitution),
+            larger=substitute_type_row(predicate.larger, substitution),
+        )
+    if isinstance(predicate, RowOptional):
+        return RowOptional(
+            optional=substitute_type_row(predicate.optional, substitution),
             larger=substitute_type_row(predicate.larger, substitution),
         )
     return RowCombination(
@@ -909,6 +917,17 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
             value=substitute_value(value.value, substitution),
             result_type=substitute_type(value.result_type, substitution),
         )
+    if isinstance(value, IndexFold):
+        return IndexFold(
+            binders=tuple(
+                Local(name=binder.name, type=substitute_type(binder.type, substitution))
+                for binder in value.binders
+            ),
+            extent=substitute_index(value.extent, substitution),
+            initial=substitute_value(value.initial, substitution),
+            body=substitute_value(value.body, substitution),
+            result_type=substitute_type(value.result_type, substitution),
+        )
     if isinstance(value, Comprehension):
         return Comprehension(
             binder=Local(
@@ -990,6 +1009,12 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
     if isinstance(value, RecordRestriction):
         return RecordRestriction(
             record=substitute_value(value.record, substitution),
+            result_type=substitute_type(value.result_type, substitution),
+        )
+    if isinstance(value, RecordDefaults):
+        return RecordDefaults(
+            record=substitute_value(value.record, substitution),
+            defaults=substitute_value(value.defaults, substitution),
             result_type=substitute_type(value.result_type, substitution),
         )
     if isinstance(value, RecordConcat):
@@ -1152,6 +1177,7 @@ def substitute_computation(
             | VariantCase
             | VariantSplit
             | LetRec
+            | Traverse
             | Mask,
         )
         and not substitution.types
@@ -1312,6 +1338,13 @@ def substitute_computation(
                 for binding in computation.bindings
             ),
             body=substitute_computation(computation.body, substitution),
+        )
+    if isinstance(computation, Traverse):
+        return Traverse(
+            binder=substitute_local(computation.binder, substitution),
+            extent=substitute_index(computation.extent, substitution),
+            body=substitute_computation(computation.body, substitution),
+            result_type=substitute_type(computation.result_type, substitution),
         )
     raise TypeError(f"unknown computation term {computation!r}")
 

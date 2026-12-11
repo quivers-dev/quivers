@@ -232,6 +232,7 @@ nav:
         - Effects and handlers: reference/qvr/effects-and-handlers.md
         - Probabilistic programs: reference/qvr/probabilistic-programs.md
         - Generated computation graphs: reference/qvr/generated-computations.md
+        - Relation declarations: reference/qvr/relation-declarations.qvr.md
       - Object languages:
         - "Syntax, equations, and judgments": reference/qvr/object-languages.md
         - Notation and quotation: reference/qvr/notation.md
@@ -388,6 +389,7 @@ nav:
       - std.layers: reference/stdlib/layers.qvr.md
       - std.learning: reference/stdlib/learning.qvr.md
       - std.semiring: reference/stdlib/semiring.qvr.md
+      - std.strings: reference/stdlib/strings.qvr.md
       - std.syntax.lambda: reference/stdlib/syntax/lambda.qvr.md
       - std.syntax.typed_lambda: reference/stdlib/syntax/typed_lambda.qvr.md
       - std.syntax.typed_lambda.derive: reference/stdlib/syntax/typed_lambda/derive.qvr.md
@@ -405,6 +407,7 @@ nav:
       - Spanning trees: api/core/spanning.md
       - Carriers: api/core/carriers.md
       - Morphisms: api/core/morphisms.md
+      - Relation engine: api/core/relation-engine.md
       - Tensor Operations: api/core/tensor_ops.md
       - Utilities: api/core/util.md
       - Transformations: api/core/transformations.md
@@ -537,6 +540,7 @@ nav:
       - Encoders: api/structural/encoder.md
       - Decoders: api/structural/decoder.md
       - Loss registry: api/structural/losses.md
+      - Structural runtime: api/structural/runtime.md
       - Shapes: api/structural/shapes.md
     - CLI: api/cli.md
     - Inference:
@@ -665,6 +669,8 @@ nav:
     - Indexed Effect Core:
       - Overview: api/qiec/index.md
       - Identifiers: api/qiec/identifiers.md
+      - Digests: api/qiec/digests.md
+      - Module names: api/qiec/module_names.md
       - Qualified names: api/qiec/names.md
       - Kinds: api/qiec/kinds.md
       - Types: api/qiec/types.md
@@ -694,11 +700,11 @@ nav:
       - Execution: api/qiec/execution.md
       - Programs: api/qiec/programs.md
       - Program runtime: api/qiec/program_runtime.md
-      - Structural runtime: api/qiec/structural_runtime.md
       - Entry points: api/qiec/entries.md
       - Content hashes: api/qiec/content_hash.md
       - Finite axes: api/qiec/axes.md
       - Labeled data: api/qiec/axis_data.md
+      - Host values: api/qiec/host_values.md
       - Typed holes: api/qiec/holes.md
       - Hole goals: api/qiec/goals.md
       - Structure declarations: api/qiec/structures.md
@@ -706,6 +712,7 @@ nav:
     - Overview: developer/contributing.md
     - Public API and Exports: developer/public-api.md
     - Model Interface Capability Audit: developer/model-interface-roadmap.md
+    - Check Cache Benchmark: developer/check-cache-benchmark.md
     - Quivers Indexed Effect Core: developer/qiec.md
     - Reindexed proof interpretations: developer/reindexed-proof-interpretations.md
     - Changing the QVR language: developer/language-changes.md

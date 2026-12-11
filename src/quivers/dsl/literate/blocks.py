@@ -28,7 +28,8 @@ sets the block's compile mode:
 
 A fence written ```` ```qvr example ```` holds the steps of an ``example``
 (``let`` and ``expect`` lines): it is a test of the document's module, not
-part of its code, and its mode is ``example``. A block whose body is a single
+part of its code, and its mode is ``example``. Its info string may carry the
+example's option block, ```` ```qvr example [numbers=float64] ````. A block whose body is a single
 ``--8<-- "docs/examples/....qvr"`` line includes a corpus file for display.
 
 Every reader of fenced QVR blocks (the literate tangler, ``qvr migrate``,
@@ -98,6 +99,9 @@ class FencedBlock(dx.Model):
         The package path of a ``file`` block, or empty.
     refusal : str
         The text a ``refused`` block's diagnostic contains, or empty.
+    options : str
+        An example fence's option block, as written after ``example``, or
+        empty.
     """
 
     line: int
@@ -110,6 +114,7 @@ class FencedBlock(dx.Model):
     reason: str = ""
     path: str = ""
     refusal: str = ""
+    options: str = ""
 
     @property
     def first_body_line(self) -> int:
@@ -297,6 +302,7 @@ def scan_blocks(text: str, *, literate: bool) -> tuple[FencedBlock, ...]:
                 end=match.end("body"),
                 body=body,
                 include="" if include is None else include.group(1),
+                options=match.group("options") or "",
                 reason=marker_reason_before(text, match.start())
                 if mode == "false"
                 else "",

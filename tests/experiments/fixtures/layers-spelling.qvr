@@ -46,9 +46,10 @@ define word(snapshot : L.Snapshot, uri : String, index : Int) : String !{} =
 
 export define score(canonical : spelling.Tape0, observed : spelling.Tape1, weights : Real[Fin 4]) : Real * LogWeight * Real !{} =
     let edit_counts : Int[Fin 17] = [0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1]
-    let pair <- spelling.pair_weight(canonical, observed, weights, 1024, 4096)
-    let conditional <- spelling.conditional_log_prob(canonical, observed, weights, 1024, 4096)
-    let edits <- spelling.expected_edit_count(canonical, observed, weights, 1024, 4096, edit_counts)
+    let pair <- spelling.weight(canonical, observed, {one = weights[0], copy = weights[1], delete = weights[2], insert = weights[3]}, {states = 1024, work = 4096, closure = 0})
+    let conditional <- spelling.log_prob(canonical, observed, {one = weights[0], copy = weights[1], delete = weights[2], insert = weights[3]}, {states = 1024, work = 4096, closure = 0})
+    let edits_arc_counts <- spelling.expected_arc_counts(canonical, observed, {one = weights[0], copy = weights[1], delete = weights[2], insert = weights[3]}, {states = 1024, work = 4096, closure = 0})
+    let edits = sum(edits_arc_counts * edit_counts)
     return (pair, conditional, edits)
 
 experiment spelling_channel

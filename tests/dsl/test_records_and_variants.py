@@ -144,6 +144,118 @@ define main() : Real !{} =
     assert _run(source) == pytest.approx(2.5, rel=1e-12)
 
 
+DEFAULTS = """
+record Opts {a : Int, b : Real = 0.5, c : Int = 3}
+
+define three() : Opts !{} =
+    return {a = 1}
+
+define get(o : Opts) : Real !{} =
+    return o.b + o.c
+
+define main() : Real !{} =
+    let o <- three()
+    let given <- get({a = 2, c = 7, b = 0.25})
+    let partial <- get({a = 2, c = 10})
+    let first <- get(o)
+    return first + 100.0 * given + 10000.0 * partial
+"""
+
+
+def test_a_record_value_may_omit_the_fields_its_declaration_defaults() -> None:
+    first, given, partial = 0.5 + 3, 0.25 + 7, 0.5 + 10
+    assert _run(DEFAULTS) == pytest.approx(
+        first + 100.0 * given + 10000.0 * partial, rel=1e-12
+    )
+
+
+def test_a_parameterized_record_defaults_at_every_instance() -> None:
+    source = """
+record Tagged[r : Row] {tag : Int, weight : Real = 0.5 | r}
+
+define make() : Tagged[{z : Real}] !{} =
+    return {tag = 1, z = 4.0}
+
+define main() : Real !{} =
+    let t <- make()
+    return t.weight + t.z
+"""
+    assert _run(source) == pytest.approx(4.5, rel=1e-12)
+
+
+def test_omitting_a_field_without_a_default_is_refused() -> None:
+    error = _refused(
+        """
+record Opts {a : Int, b : Real = 0.5}
+
+define main() : Opts !{} =
+    return {b = 1.0}
+"""
+    )
+    assert "{a : Int, b : Real}" in str(error)
+
+
+def test_a_value_with_a_field_outside_the_type_is_not_completed() -> None:
+    error = _refused(
+        """
+record Opts {a : Int, b : Real = 0.5}
+
+define main() : Opts !{} =
+    return {a = 1, z = 2}
+"""
+    )
+    assert "z : Int" in str(error)
+
+
+def test_a_default_of_the_wrong_type_is_refused() -> None:
+    error = _refused(
+        """
+record Opts {a : Int, b : Int = 0.5}
+
+define main() : Opts !{} =
+    return {a = 1}
+"""
+    )
+    assert "default of field 'b'" in str(error) and "Real" in str(error)
+
+
+def test_a_default_reading_a_local_is_refused() -> None:
+    error = _refused(
+        """
+record Opts {a : Int, b : Real = x}
+
+define main() : Opts !{} =
+    return {a = 1}
+"""
+    )
+    assert "'x'" in str(error)
+
+
+def test_a_default_outside_a_record_declaration_is_refused() -> None:
+    error = _refused(
+        """
+define main(o : {a : Int = 1}) : Int !{} =
+    return o.a
+"""
+    )
+    assert "outside a record declaration" in str(error)
+
+
+def test_declarations_of_one_type_with_different_defaults_are_ambiguous() -> None:
+    source = """
+record Opts {a : Int, b : Real = 0.5}
+record Other {a : Int, b : Real = DEFAULT}
+
+define main() : Opts !{} =
+    return {a = 1}
+"""
+    error = _refused(source.replace("DEFAULT", "0.25"))
+    assert "Opts, Other" in str(error) and "different field defaults" in str(error)
+    # the same defaults under two names are one completion
+    value = run_named(_module(source.replace("DEFAULT", "0.5")), "main").value
+    assert float(value.values[1]) == 0.5
+
+
 def test_a_record_declaration_cannot_reuse_a_family_name() -> None:
     error = _refused(
         "family Box : Type\n    constructor Box_of : Real -> Box\n\nrecord Box {a : Real}\n"

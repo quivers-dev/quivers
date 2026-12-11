@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from quivers.cli.migrations import _grammar as migration_grammar
-from quivers.dsl import _grammar_build as grammar_build
+from quivers import _grammar_build as grammar_build
 
 
 def test_verified_bundled_parser_wins_before_source_build(

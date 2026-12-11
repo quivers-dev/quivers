@@ -25,6 +25,7 @@ from quivers.experiments.errors import ExperimentError
 from quivers.experiments.plan import (
     ExperimentPlan,
     plan_experiment,
+    read_files,
     read_planned_bytes,
 )
 from quivers.experiments.records import read_run
@@ -46,8 +47,8 @@ def _checked_point(plan, request, ref):
 
 def _inputs(plan):
     # Read bytes and verify pins without dispatching a data decoder or provider.
-    for item in plan.data:
-        read_planned_bytes(plan.file, item)
+    for file, item in read_files(plan):
+        read_planned_bytes(file, item)
 
 
 def verify_document(

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from hashlib import sha256
 
 import didactic.api as dx
 
@@ -104,10 +103,10 @@ class FixedRankedOTRelationRequest(QiecModel):
             A digest of the ordered original topology, words, violations,
             and caps. Limits are independent invocation settings.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
         owner = (self.relation, self.words, self.violations, self.caps)
-        digest = sha256(dumps(owner).encode("utf-8")).hexdigest()
+        digest = fingerprint(owner)
         return f"{_RANKED_OT_HANDLER_PREFIX}{digest}"
 
     @property

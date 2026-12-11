@@ -34,13 +34,16 @@ class _UnarySource(nn.Module):
 
 def _two_words(tape):
     return RelationTopology(
-        (tape,),
-        0,
-        2,
-        (Arc(0, 1, (0,), 0), Arc(0, 1, (1,), 1)),
-        (Boundary(0, 2),),
-        (Boundary(1, 2),),
-        ("a", "b", "unit"),
+        tapes=(tape,),
+        input_tapes=0,
+        n_states=2,
+        arcs=(
+            Arc(source=0, target=1, labels=(0,), weight=0),
+            Arc(source=0, target=1, labels=(1,), weight=1),
+        ),
+        initial=(Boundary(state=0, weight=2),),
+        final=(Boundary(state=1, weight=2),),
+        weight_names=("a", "b", "unit"),
     )
 
 
@@ -49,19 +52,19 @@ def _graph(algebra, observed=None):
     data = torch.tensor([0.25, 0.5, 0.125, 0.75, 1.0], dtype=torch.float64)
     channel = RationalRelation(
         RelationTopology(
-            (_INPUT, _OUTPUT),
-            1,
-            3,
-            (
-                Arc(0, 1, (0, 0), 0),
-                Arc(0, 2, (0, None), 1),
-                Arc(0, 2, (0, None), 1),
-                Arc(2, 1, (None, 1), 2),
-                Arc(0, 1, (1, 1), 3),
+            tapes=(_INPUT, _OUTPUT),
+            input_tapes=1,
+            n_states=3,
+            arcs=(
+                Arc(source=0, target=1, labels=(0, 0), weight=0),
+                Arc(source=0, target=2, labels=(0, None), weight=1),
+                Arc(source=0, target=2, labels=(0, None), weight=1),
+                Arc(source=2, target=1, labels=(None, 1), weight=2),
+                Arc(source=0, target=1, labels=(1, 1), weight=3),
             ),
-            (Boundary(0, 4),),
-            (Boundary(1, 4),),
-            ("same_a", "lead", "tail", "same_b", "unit"),
+            initial=(Boundary(state=0, weight=4),),
+            final=(Boundary(state=1, weight=4),),
+            weight_names=("same_a", "lead", "tail", "same_b", "unit"),
         ),
         data.log() if algebra is LOG_PROB else data,
         algebra=algebra,
@@ -176,13 +179,13 @@ def test_a_free_unary_leaf_projects_every_word_and_the_tree_partition_is_invaria
 
 def test_tree_mass_accepts_a_productive_relation_cycle_under_the_closure_contract():
     topology = RelationTopology(
-        (_INPUT,),
-        0,
-        1,
-        (Arc(0, 0, (0,), 0),),
-        (Boundary(0, 1),),
-        (Boundary(0, 2),),
-        ("step", "unit", "stop"),
+        tapes=(_INPUT,),
+        input_tapes=0,
+        n_states=1,
+        arcs=(Arc(source=0, target=0, labels=(0,), weight=0),),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=0, weight=2),),
+        weight_names=("step", "unit", "stop"),
     )
     weights = nn.Parameter(torch.tensor([0.25, 1.0, 0.75], dtype=torch.float64))
     factor = StringFactor(("x",), RationalRelation(topology, weights, algebra=MARKOV))

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from functools import cached_property
-from hashlib import sha256
+from quivers.qiec.digests import digest_bytes
 from typing import Literal
 
 import didactic.api as dx
@@ -185,7 +185,7 @@ class FiniteStringEPRequest(QiecModel):
         str
             The handler identity, including the solver and initialization choices.
         """
-        from quivers.qiec.serialization import dumps
+        from quivers.qiec.serialization import fingerprint
 
         static = (
             self.graph,
@@ -199,7 +199,7 @@ class FiniteStringEPRequest(QiecModel):
             self.projection_max_backtracks,
             self.initial_sites,
         )
-        return "__string_graph_finite_ep_" + sha256(dumps(static).encode()).hexdigest()
+        return "__string_graph_finite_ep_" + fingerprint(static)
 
     @property
     def result_type(self) -> TypeExpr:
@@ -289,7 +289,7 @@ class HigherOrderFiniteStringEPRequest(QiecModel):
             The higher-order handler identity.
         """
         static = f"{self.schedule.handler_name}:{self.order}"
-        return "__string_graph_finite_ngram_ep_" + sha256(static.encode()).hexdigest()
+        return "__string_graph_finite_ngram_ep_" + digest_bytes(static.encode("utf-8"))
 
     @property
     def result_type(self) -> TypeExpr:

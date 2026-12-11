@@ -21,12 +21,14 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes._shared import Statement
 from quivers.dsl.ast_nodes.objects import ObjectExpr
+from quivers.dsl.ast_nodes.rows import QiecRecordType
 from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.ast_nodes.qiec import (
     QiecBinder,
     QiecEffectRow,
     QiecIndexBinder,
     QiecKindExpr,
+    QiecRelationTape,
     QiecTypeExpr,
     QiecValueParameter,
 )
@@ -236,6 +238,47 @@ class ImplicitDecl(Statement):
     kind: Literal["implicit_decl"] = "implicit_decl"
 
 
+class RelationSpec(Statement):
+    """The ordered tapes, scalar algebra, and closed live weights of a relation.
+
+    A signature exposes this boundary independently of where the relation's
+    arcs come from. Omitting the weights specifies an empty record.
+    """
+
+    name: str
+    algebra: Literal["markov", "logprob"]
+    tapes: tuple[QiecRelationTape, ...]
+    weights: QiecRecordType
+    realization: str | None = None
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["relation_spec"] = "relation_spec"
+
+
+class AlphabetSpec(Statement):
+    """``alphabet A`` specifies an enumerated object in a signature.
+
+    Attributes
+    ----------
+    name : str
+        The object's name.
+    uniquely_decodable : bool
+        Whether the signature requires raw text to have at most one decoding.
+    docs : tuple[str, ...]
+        Doc-comment lines.
+    line, col : int
+        The location of the declaration.
+    """
+
+    name: str
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    uniquely_decodable: bool = False
+    kind: Literal["alphabet_spec"] = "alphabet_spec"
+
+
 class QiecFamilySpec(Statement):
     """``family T[params](indices) : Type [= U]``, a family without constructors.
 
@@ -332,6 +375,8 @@ MODULE_LANGUAGE_STATEMENT_TYPES: tuple[type[Statement], ...] = (
     SignatureDecl,
     ModuleDecl,
     ImplicitDecl,
+    AlphabetSpec,
+    RelationSpec,
     QiecComputationSpec,
     DeductionSpec,
 )
@@ -339,6 +384,8 @@ MODULE_LANGUAGE_STATEMENT_TYPES: tuple[type[Statement], ...] = (
 
 
 __all__ = [
+    "AlphabetSpec",
+    "RelationSpec",
     "DeductionSpec",
     "ImplicitDecl",
     "MODULE_LANGUAGE_STATEMENT_TYPES",

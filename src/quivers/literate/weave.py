@@ -20,19 +20,23 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers.dsl import Compiler
+from quivers.dsl import Compiler, check_module_language
+from quivers.dsl.compiler import CompileError
 from quivers.dsl.literate.directives import (
+    ExperimentDirective,
     experiment_directives,
     weave_directives,
     woven_body,
 )
 from quivers.dsl.literate.prose import prose_references
 from quivers.dsl.literate.tangle import is_literate_path, module_stem
-from quivers.dsl.modules import interpret, load_file_graph
+from quivers.dsl.modules import ModuleError, interpret, load_file_graph
+from quivers.dsl.parser import ParseError
 from quivers.experiments.errors import ExperimentError
 from quivers.experiments.plan import (
     ExperimentPlan,
     plan_experiment,
+    read_files,
     read_planned_bytes,
 )
 from quivers.experiments.runner import PointRun, run_experiment, stored_records
@@ -67,6 +71,13 @@ class DocumentProblem(dx.Model):
         What the problem is about.
     message : str
         What is wrong and what to do.
+    experiment : str
+        The experiment a directive problem is about; empty for a prose
+        reference.
+    changed : tuple[str, ...]
+        For a stale result, the inputs of the experiment's hash that changed
+        since it was woven: ``program``, ``data NAME``, ``upstream NAME``,
+        or ``settings`` when neither the program nor the data changed.
     """
 
     file: str
@@ -74,6 +85,8 @@ class DocumentProblem(dx.Model):
     column: int
     code: ProblemCode
     message: str
+    experiment: str = ""
+    changed: tuple[str, ...] = ()
 
     def render(self) -> str:
         """The problem as one diagnostic line.
@@ -176,9 +189,11 @@ class WeaveResult(dx.Model):
     text : str
         The woven document.
     woven : tuple[str, ...]
-        The experiments woven, in document order.
+        The experiments woven, in document order; an experiment whose woven
+        result was current is not among them.
     computed : int
-        How many runs were computed rather than read from the store.
+        How many runs were computed rather than read from the store,
+        counting the runs of the experiments they read.
     """
 
     text: str
@@ -204,12 +219,16 @@ def weave_document(
     store : ArtifactStore | None
         Where experiment records are kept; the project's store when None.
     rerun : bool
-        Compute every run even when its record is stored.
+        Compute every run, and rewrite every directive, even when its
+        record is stored and its woven result is current.
 
     Returns
     -------
     WeaveResult
-        The woven text; the file is not written.
+        The woven text; the file is not written. A directive whose woven
+        result records the experiment's current hash is left as it is and
+        nothing of its experiment is run or read, so a weave computes only
+        the results `check_document` reports missing or stale.
 
     Raises
     ------
@@ -223,6 +242,8 @@ def weave_document(
     computed = 0
     for directive in experiment_directives(text):
         plan = plan_experiment(path, directive.experiment, roots=roots)
+        if not rerun and directive.recorded_hash == plan.hash:
+            continue
         if plan.kind == "learn":
             runs = tuple(
                 run for run in stored_records(plan, store=store) if run is not None
@@ -237,12 +258,122 @@ def weave_document(
                 )
         else:
             runs = run_experiment(plan, store=store, rerun=rerun)
-        computed += sum(1 for run in runs if not run.hit)
+        computed += len({item.key for run in runs for item in run.computed()})
         bodies[directive.line] = woven_body(_fields(plan), render_result(runs))
         woven.append(directive.experiment)
     return WeaveResult(
         text=weave_directives(text, bodies), woven=tuple(woven), computed=computed
     )
+
+
+_PLANNING_ERRORS = (
+    ExperimentError,
+    CompileError,
+    ModuleError,
+    ParseError,
+    ValueError,
+    OSError,
+)
+"""The errors planning one experiment raises, reported against its directive."""
+
+
+class StaleInputs(dx.Model):
+    """What changed in a stale woven result's hash inputs.
+
+    Parameters
+    ----------
+    changed : tuple[str, ...]
+        The inputs that changed: ``program``, ``data NAME``,
+        ``upstream NAME``, or ``settings``.
+    reasons : tuple[str, ...]
+        One sentence per changed input, naming the recorded and the current
+        digest where the body records one.
+    """
+
+    changed: tuple[str, ...]
+    reasons: tuple[str, ...]
+
+
+def _short(digest: str) -> str:
+    return digest.split(":")[-1][:12] if digest else "nothing"
+
+
+def stale_inputs(
+    directive: ExperimentDirective,
+    plan: ExperimentPlan,
+    stale_experiments: frozenset[str],
+) -> StaleInputs:
+    """Which hash inputs of a stale woven result changed.
+
+    A woven body records the experiment's hash, its program's content hash,
+    and the pin of each data clause, so a change in the program or in a data
+    file is named exactly. An experiment the result reads through an
+    upstream data clause is named when its own directive in the document is
+    stale. Any other change is in the experiment's settings: its fixed and
+    swept values, method, options, seed, preparation stages, or reports.
+
+    Parameters
+    ----------
+    directive : ExperimentDirective
+        The stale directive.
+    plan : ExperimentPlan
+        The experiment's current plan.
+    stale_experiments : frozenset[str]
+        The experiments of the document whose woven results are stale; an
+        experiment of another module is not among them.
+
+    Returns
+    -------
+    StaleInputs
+        The changed inputs, each with its reason.
+    """
+    changed: list[str] = []
+    reasons: list[str] = []
+    recorded_program = directive.recorded("program")
+    if recorded_program != (plan.entry_hash,):
+        changed.append("program")
+        reasons.append(
+            f"its program {plan.program} hashes {_short(plan.entry_hash)}, "
+            f"not the recorded {_short(recorded_program[0] if recorded_program else '')}"
+        )
+    recorded_data = dict(
+        value.split("@", 1) for value in directive.recorded("data") if "@" in value
+    )
+    current_data = {
+        item.name: f"{item.pin.algorithm}:{item.pin.digest}"
+        for item in plan.data
+        if item.pin is not None
+    }
+    for name in sorted(set(recorded_data) | set(current_data)):
+        if recorded_data.get(name) == current_data.get(name):
+            continue
+        changed.append(f"data {name}")
+        if name not in current_data:
+            reasons.append(f"it no longer reads data {name}")
+        elif name not in recorded_data:
+            reasons.append(f"it reads data {name}, which the result does not record")
+        else:
+            reasons.append(
+                f"data {name} pins {_short(current_data[name])}, "
+                f"not the recorded {_short(recorded_data[name])}"
+            )
+    for upstream in plan.upstream_plans:
+        if (
+            Path(upstream.file).resolve() == Path(plan.file).resolve()
+            and upstream.name in stale_experiments
+        ):
+            changed.append(f"upstream {upstream.name}")
+            reasons.append(
+                f"it reads experiment {upstream.name}, whose woven result is stale"
+            )
+    if not changed:
+        changed.append("settings")
+        reasons.append(
+            "its program and data are unchanged, so its settings changed: its "
+            "values, method, options, seed, preparation stages, reports, or an "
+            "experiment it reads"
+        )
+    return StaleInputs(changed=tuple(changed), reasons=tuple(reasons))
 
 
 def check_document(
@@ -259,13 +390,19 @@ def check_document(
         A ``.qvr.md`` document.
     roots : tuple[str | Path, ...] | None
         The directories module paths are relative to.
+    verify_content : bool
+        Also check that each current result's data files read and that its
+        body is the one its stored records render.
 
     Returns
     -------
     tuple[DocumentProblem, ...]
         Every prose reference that names no declaration, every directive
-        that names no experiment, and every woven result that is missing or
-        stale, in document order; empty when the document checks.
+        whose experiment does not plan, and every woven result that is
+        missing or stale, in document order; empty when the document
+        checks. Each directive is checked on its own, so one problem does
+        not hide another, and a stale result names the hash inputs that
+        changed.
 
     Raises
     ------
@@ -282,9 +419,14 @@ def check_document(
     text = Path(path).read_text(encoding="utf-8")
     graph = load_file_graph(path, roots=roots)
     flat = interpret(graph)
-    module = Compiler(
-        flat.module, module_name=module_stem(path), file_path=file
-    ).qiec_module
+    if flat.unfilled:
+        module = check_module_language(
+            flat, module_name=module_stem(path), file_path=file
+        )
+    else:
+        module = Compiler(
+            flat.module, module_name=module_stem(path), file_path=file
+        ).qiec_module
     problems = [
         DocumentProblem(
             file=file,
@@ -297,19 +439,36 @@ def check_document(
             prose_references(text), graph, declared_names(flat, module)
         )
     ]
-    for directive in experiment_directives(text):
+    directives = experiment_directives(text)
+    plans: dict[int, ExperimentPlan] = {}
+    for directive in directives:
         try:
-            plan = plan_experiment(path, directive.experiment, roots=roots)
-        except ExperimentError as error:
+            plans[directive.line] = plan_experiment(
+                path, directive.experiment, roots=roots
+            )
+        except _PLANNING_ERRORS as error:
             problems.append(
                 DocumentProblem(
                     file=file,
                     line=directive.line,
                     column=directive.column,
                     code="woven-experiment",
-                    message=error.message,
+                    message=error.message
+                    if isinstance(error, ExperimentError)
+                    else f"experiment {directive.experiment} does not plan: {error}",
+                    experiment=directive.experiment,
                 )
             )
+    stale = frozenset(
+        directive.experiment
+        for directive in directives
+        if directive.line in plans
+        and directive.recorded_hash
+        and directive.recorded_hash != plans[directive.line].hash
+    )
+    for directive in directives:
+        plan = plans.get(directive.line)
+        if plan is None:
             continue
         if not directive.recorded_hash:
             problems.append(
@@ -320,9 +479,11 @@ def check_document(
                     code="woven-missing",
                     message=f"the result of experiment {directive.experiment} is "
                     f"not woven; run qvr weave {file}",
+                    experiment=directive.experiment,
                 )
             )
         elif directive.recorded_hash != plan.hash:
+            inputs = stale_inputs(directive, plan, stale)
             problems.append(
                 DocumentProblem(
                     file=file,
@@ -330,16 +491,18 @@ def check_document(
                     column=directive.column,
                     code="woven-stale",
                     message=f"the woven result of experiment {directive.experiment} "
-                    f"is stale: it was produced by experiment hash "
-                    f"{directive.recorded_hash}, and the experiment now hashes "
-                    f"{plan.hash}; run qvr weave {file}",
+                    f"is stale: {'; '.join(inputs.reasons)}. It was produced by "
+                    f"experiment hash {directive.recorded_hash}, and the experiment "
+                    f"now hashes {plan.hash}; run qvr weave {file}",
+                    experiment=directive.experiment,
+                    changed=inputs.changed,
                 )
             )
         elif verify_content:
             code: ProblemCode = "evidence-corrupt"
             try:
-                for item in plan.data:
-                    read_planned_bytes(plan.file, item)
+                for read, item in read_files(plan):
+                    read_planned_bytes(read, item)
                 runs = tuple(run for run in stored_records(plan) if run is not None)
                 if len(runs) != len(plan.points):
                     code = "evidence-missing"
@@ -358,6 +521,7 @@ def check_document(
                         column=directive.column,
                         code=code,
                         message=str(error),
+                        experiment=directive.experiment,
                     )
                 )
     return tuple(sorted(problems, key=lambda item: (item.line, item.column)))
@@ -366,8 +530,10 @@ def check_document(
 __all__ = [
     "DocumentProblem",
     "ProblemCode",
+    "StaleInputs",
     "WeaveResult",
     "check_document",
     "render_result",
+    "stale_inputs",
     "weave_document",
 ]

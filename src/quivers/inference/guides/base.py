@@ -348,4 +348,33 @@ class Guide(nn.Module, ABC):
         ...
 
 
+_ESCAPE = "\u2024"
+
+
+def _site_attribute(prefix: str, name: str) -> str:
+    """Name the guide attribute of a latent site.
+
+    A module attribute cannot contain a period, and a site of a generated
+    or imported computation can. The name is written with a prefix-free
+    escape: a period becomes the one-dot leader followed by ``a``, a
+    one-dot leader becomes the leader followed by ``b``, and every other
+    character is kept, so a name with neither character is unchanged and
+    distinct names give distinct attributes.
+
+    Parameters
+    ----------
+    prefix : str
+        The role of the attribute, such as ``loc_``.
+    name : str
+        The latent site's name.
+
+    Returns
+    -------
+    str
+        The attribute name.
+    """
+    escaped = name.replace(_ESCAPE, _ESCAPE + "b").replace(".", _ESCAPE + "a")
+    return f"{prefix}{escaped}"
+
+
 __all__ = ["Guide", "GuideDraw"]

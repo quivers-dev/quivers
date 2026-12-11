@@ -13,6 +13,7 @@ import torch
 
 from quivers.dsl.ast_nodes import Module, QiecCallComputation, QiecReturnComputation
 from quivers.dsl.ast_nodes.experiments import ExperimentBinding, ExperimentDecl
+from quivers.dsl._row_elaboration import match_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import QvrQiecSource, _Elaborator
 from quivers.dsl.row_inference import InferenceError, _Inference
@@ -55,6 +56,7 @@ from quivers.qiec.types import (
     STRING,
     FunctionType,
     RecordType,
+    StaticArgument,
     TypeExpr,
     product_type,
     render_static,
@@ -247,8 +249,40 @@ def check_experiment_bindings(
     experiment: ExperimentDecl,
     *,
     entry: str | None = None,
+    upstream_types: Mapping[str, TypeExpr] | None = None,
 ) -> tuple[QiecModule, tuple[PlannedPreparation, ...]]:
-    """Check the experiment's let clauses using declarations and literals only."""
+    """Check the experiment's let clauses using declarations and literals only.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module the entry runs in.
+    syntax : Module
+        The module's syntax, which the clauses' expressions are read in.
+    file : str
+        The file declaring the experiment, for diagnostics.
+    experiment : ExperimentDecl
+        The experiment.
+    entry : str | None
+        The entry it runs, when it is not the ``program`` clause's (the
+        computation installing its handlers).
+    upstream_types : Mapping[str, TypeExpr] | None
+        The checked type of each value an upstream data clause binds from
+        a run; a projection of a fit has none and is read at the types it
+        fills.
+
+    Returns
+    -------
+    tuple[QiecModule, tuple[PlannedPreparation, ...]]
+        The module with one computation per let clause, and the clauses'
+        stages in order.
+
+    Raises
+    ------
+    ExperimentError
+        If the entry is not in the module, a typed input's type differs
+        from the parameter it fills, or a let clause does not check.
+    """
     target_name = experiment.program if entry is None else entry
     program = next((item for item in module.entries if item.name == target_name), None)
     target = (
@@ -266,8 +300,12 @@ def check_experiment_bindings(
             line=experiment.program_line,
         )
     parameters = {parameter.name: parameter.type for parameter in target.parameters}
+    # an extent the entry leaves open, as a program's ``FinSet _`` object,
+    # is read off the value that fills it, so a source of any one extent fits
+    open_extents = frozenset(binder.name for binder in target.telescope)
+    solved: dict[str, StaticArgument] = {}
     source_types = {}
-    for item in experiment.data:
+    for item in experiment.content_data():
         reader = checked_data_reader(content_path(file, item))
         if reader is None:
             continue
@@ -282,7 +320,9 @@ def check_experiment_bindings(
                 column=item.col,
             ) from error
         expected = parameters.get(item.name)
-        if expected is not None and type_ != expected:
+        if expected is not None and not match_static(
+            expected, type_, open_extents, solved
+        ):
             raise ExperimentError(
                 "experiment-data-read",
                 f"data {item.name} binds {render_static(type_)}, "
@@ -292,6 +332,24 @@ def check_experiment_bindings(
                 column=item.col,
             )
         source_types[item.name] = type_
+    for upstream, source in experiment.upstream_data():
+        type_ = (upstream_types or {}).get(upstream.name)
+        if type_ is None:
+            continue
+        expected = parameters.get(upstream.name)
+        if expected is not None and not match_static(
+            expected, type_, open_extents, solved
+        ):
+            raise ExperimentError(
+                "experiment-upstream",
+                f"data {upstream.name} <- experiment {source.experiment} binds "
+                f"{render_static(type_)}, but the entry expects "
+                f"{render_static(expected)}",
+                file=file,
+                line=upstream.line,
+                column=upstream.col,
+            )
+        source_types[upstream.name] = type_
     return plan_preparation(
         module,
         syntax,
@@ -299,7 +357,11 @@ def check_experiment_bindings(
         experiment.bindings,
         {
             item.name
-            for item in (*experiment.data, *experiment.fixed, *experiment.sweeps)
+            for item in (
+                *experiment.data,
+                *experiment.fixed,
+                *experiment.sweeps,
+            )
         },
         parameters,
         {

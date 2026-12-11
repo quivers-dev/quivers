@@ -13,6 +13,7 @@ import torch
 import torch.distributions as D
 import torch.nn as nn
 
+from quivers.inference.guides.base import _site_attribute
 from quivers.continuous.programs import MonadicProgram
 from quivers.inference.guides.base import Guide
 from quivers.inference.registry import LatentRegistry, LatentSite
@@ -124,11 +125,11 @@ class AutoNormalGuide(Guide):
 
         for site in self._registry.sites.values():
             self.register_parameter(
-                f"loc_{site.name}",
+                _site_attribute("loc_", site.name),
                 nn.Parameter(torch.zeros(site.unconstrained_shape)),
             )
             self.register_parameter(
-                f"log_scale_{site.name}",
+                _site_attribute("log_scale_", site.name),
                 nn.Parameter(torch.full(site.unconstrained_shape, init_log_scale)),
             )
         if initial_values:
@@ -157,7 +158,7 @@ class AutoNormalGuide(Guide):
         torch.Tensor
             Site parameters retaining the guide's autograd connection.
         """
-        return getattr(self, f"loc_{name}")
+        return getattr(self, _site_attribute("loc_", name))
 
     def _log_scale(self, name: str) -> torch.Tensor:
         """Return one site's unconstrained log scale.
@@ -172,7 +173,7 @@ class AutoNormalGuide(Guide):
         torch.Tensor
             Site parameters retaining the guide's autograd connection.
         """
-        return getattr(self, f"log_scale_{name}")
+        return getattr(self, _site_attribute("log_scale_", name))
 
     def _scale(self, name: str) -> torch.Tensor:
         """Return one site's numerically bounded positive Normal scale.

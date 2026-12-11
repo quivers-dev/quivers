@@ -35,8 +35,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from itertools import product as cartesian
-from typing import Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
+from quivers._lazy import lazy_module
 from quivers.qiec.axes import (
     Declarations,
     TensorAxis,
@@ -55,6 +56,11 @@ from quivers.qiec.types import (
     RecordType,
     TypeExpr,
 )
+
+if TYPE_CHECKING:
+    import torch
+else:
+    torch = lazy_module("torch")
 
 type Scalar = bool | int | float | str
 """One entry or one coordinate of a labeled value."""
@@ -587,8 +593,10 @@ def align_value(
     -------
     object
         The entries in canonical order as nested tuples, for labeled data;
-        the datum itself for positional data of a tensor with positional
-        axes only, or of a type that is not a tensor.
+        a tensor of them, for labeled data whose entries are a tensor, so
+        a gradient reaches the given tensor; the datum itself for
+        positional data of a tensor with positional axes only, or of a
+        type that is not a tensor.
 
     Raises
     ------
@@ -617,6 +625,19 @@ def align_value(
         raise AxisDataError(
             f"{name}: labeled data needs every axis's extent fixed by the type"
         )
+    if isinstance(value, Mapping) and isinstance(
+        entries := cast(Mapping[str, object], value).get("data"), torch.Tensor
+    ):
+        # align the positions of the entries, then gather the entries by
+        # them, so the result is a function of the given tensor
+        positions = torch.arange(entries.numel()).reshape(entries.shape)
+        aligned = align_axes(
+            {**cast(Mapping[str, object], value), "data": positions},
+            axes,
+            name=name,
+            dimensions=dimensions,
+        )
+        return entries.reshape(-1)[torch.tensor(aligned, dtype=torch.long)]
     return align_axes(value, axes, name=name, dimensions=dimensions)
 
 

@@ -130,14 +130,14 @@ def _topology():
         input_tapes=1,
         n_states=4,
         arcs=(
-            Arc(0, 1, (0, None), 0),
-            Arc(0, 1, (0, None), 0),
-            Arc(1, 3, (None, 1), 0),
-            Arc(0, 2, (None, None), 1),
-            Arc(2, 3, (0, 1), 3),
+            Arc(source=0, target=1, labels=(0, None), weight=0),
+            Arc(source=0, target=1, labels=(0, None), weight=0),
+            Arc(source=1, target=3, labels=(None, 1), weight=0),
+            Arc(source=0, target=2, labels=(None, None), weight=1),
+            Arc(source=2, target=3, labels=(0, 1), weight=3),
         ),
-        initial=(Boundary(0, 1),),
-        final=(Boundary(0, 2), Boundary(3, 2)),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=0, weight=2), Boundary(state=3, weight=2)),
         weight_names=("tied", "start", "stop", "other"),
     )
 
@@ -354,17 +354,21 @@ def test_packed_log_path_sum_and_edge_gradients_match_enumeration():
         n_states=5,
         arcs=tuple(
             Arc(
-                arc.source,
-                arc.target,
-                (None if arc.labels == (None,) else 0,),
-                slot[arc.name],
+                source=arc.source,
+                target=arc.target,
+                labels=(None if arc.labels == (None,) else 0,),
+                weight=slot[arc.name],
             )
             for arc in arcs
         ),
         initial=tuple(
-            Boundary(mark.state, slot[mark.weight]) for mark in oracle.initial
+            Boundary(state=mark.state, weight=slot[mark.weight])
+            for mark in oracle.initial
         ),
-        final=tuple(Boundary(mark.state, slot[mark.weight]) for mark in oracle.final),
+        final=tuple(
+            Boundary(state=mark.state, weight=slot[mark.weight])
+            for mark in oracle.final
+        ),
         weight_names=names,
     )
     logits = nn.Parameter(
@@ -405,12 +409,18 @@ def test_packed_path_work_at_fixed_depth_and_skewed_indegrees():
         input_tapes=1,
         n_states=sink + 1,
         arcs=(
-            *(Arc(0, state, (None,), 0) for state in range(1, sink)),
-            *(Arc(0, 1, (None,), 0) for _ in range(width)),
-            *(Arc(state, sink, (0,), 0) for state in range(1, sink)),
+            *(
+                Arc(source=0, target=state, labels=(None,), weight=0)
+                for state in range(1, sink)
+            ),
+            *(Arc(source=0, target=1, labels=(None,), weight=0) for _ in range(width)),
+            *(
+                Arc(source=state, target=sink, labels=(0,), weight=0)
+                for state in range(1, sink)
+            ),
         ),
-        initial=(Boundary(0, 0),),
-        final=(Boundary(sink, 0),),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=sink, weight=0),),
         weight_names=("shared",),
     )
     weights = nn.Parameter(torch.ones(1, dtype=torch.float64))
@@ -450,14 +460,14 @@ def test_fixed_word_plan_matches_an_emitting_cycle_and_refuses_a_live_silent_cyc
         input_tapes=1,
         n_states=4,
         arcs=(
-            Arc(0, 1, (0,), 0),
-            Arc(1, 1, (0,), 0),
-            Arc(0, 2, (None,), 1),
-            Arc(2, 2, (None,), 2),
-            Arc(2, 3, (1,), 0),
+            Arc(source=0, target=1, labels=(0,), weight=0),
+            Arc(source=1, target=1, labels=(0,), weight=0),
+            Arc(source=0, target=2, labels=(None,), weight=1),
+            Arc(source=2, target=2, labels=(None,), weight=2),
+            Arc(source=2, target=3, labels=(1,), weight=0),
         ),
-        initial=(Boundary(0, 1),),
-        final=(Boundary(1, 1), Boundary(3, 1)),
+        initial=(Boundary(state=0, weight=1),),
+        final=(Boundary(state=1, weight=1), Boundary(state=3, weight=1)),
         weight_names=("emit", "unit", "zero"),
     )
     machine = RationalRelation(topology, torch.tensor([2.0, 1.0, 0.0]))
@@ -478,9 +488,11 @@ def test_label_index_skips_unmatched_arcs_and_enforces_exact_construction_limits
         tapes=(tape,),
         input_tapes=1,
         n_states=1 << 32,
-        arcs=tuple(Arc(0, 1, (index,), 0) for index in range(size)),
-        initial=(Boundary(0, 0),),
-        final=(Boundary(1, 0),),
+        arcs=tuple(
+            Arc(source=0, target=1, labels=(index,), weight=0) for index in range(size)
+        ),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=1, weight=0),),
         weight_names=("unit",),
     )
     machine = RationalRelation(topology, torch.tensor([1.0]))
@@ -504,9 +516,9 @@ def test_multi_tape_restriction_preserves_order_and_tape_specific_symbols():
         tapes=(unary, binary, binary),
         input_tapes=2,
         n_states=2,
-        arcs=(Arc(0, 1, (0, 1, 0), 0),),
-        initial=(Boundary(0, 0),),
-        final=(Boundary(1, 0),),
+        arcs=(Arc(source=0, target=1, labels=(0, 1, 0), weight=0),),
+        initial=(Boundary(state=0, weight=0),),
+        final=(Boundary(state=1, weight=0),),
         weight_names=("unit",),
     )
     machine = RationalRelation(topology, torch.tensor([1.0]))

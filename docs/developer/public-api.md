@@ -45,8 +45,12 @@ appears in one of them.
    subpackage is a package in its own right, so `P` may re-export a
    subpackage's names but need not. Two leaf modules of one package
    thus cannot export different objects under one name. A package
-   may bind a re-export lazily through a module-level `__getattr__`
-   when an eager import would create a cycle.
+   declares its re-exports as imports inside an `if TYPE_CHECKING:`
+   block of its `__init__.py` and ends with
+   `__getattr__, __dir__ = lazy_package(__name__)` from `quivers._lazy`,
+   which binds each name from its leaf module when it is first used.
+   The type checker and the API reference read the same imports, so
+   the list is written once.
 
 4. **No private names in `__all__`.** An underscore-prefixed name is
    never listed, and a list holds no duplicates.
@@ -81,6 +85,35 @@ appears in one of them.
    the module that defines it. `tools/check_api_reference.py` reads the
    built site and fails on any public name without an anchor at one of
    those paths.
+
+## Import order
+
+Importing one leaf module of a package loads that module and what it
+imports, and not the package's other modules, because the package binds
+its re-exports lazily. A lower package can thus use one module of a
+higher package without importing the higher package's imports of the
+lower one, which is how most import cycles between packages arise.
+
+`tests/test_import_floor.py` reads the module-level import graph of the
+source tree, which leaves out imports inside functions and under
+`TYPE_CHECKING`, and checks four properties of `quivers.continuous`,
+`quivers.effects`, `quivers.inference`, `quivers.dsl`, and
+`quivers.modeling`:
+
+- each imports in a fresh interpreter, as does every module on an
+  import cycle that touches one of them;
+- no import cycle runs between two of them;
+- no import inside a function crosses from one of them to another;
+- each loads no package above it (`continuous` below `effects`,
+  `effects` below `inference`, `dsl` below `modeling`, and the command
+  line above all of them), apart from the import edges the test lists.
+
+Two modules that need each other at run time, such as the meta phase
+and the lowering it runs, import each other as modules
+(`import quivers.dsl.meta.phase as meta_phase`) and read the names they
+need when they run. A record type that both need when their classes are
+built moves to a module that neither imports back, as
+`GeneratedDeclaration` sits with its provenance.
 
 ## Deciding what is public
 

@@ -11,8 +11,8 @@ surely for $0\leq p<1$.
 ## QVR source
 
 The `geometric` relation defines the length prior. The `deletion` relation
-generates a `conditional_log_prob` query that scores an observed word given
-a source word. Joining the two relations keeps the source string available
+generates a `log_prob` query that scores an observed word given a source
+word. Joining the two relations keeps the source string available
 for posterior queries.
 
 <!-- compile: qiec -->

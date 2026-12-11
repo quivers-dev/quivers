@@ -12,7 +12,9 @@ experiment (or ``qvr run --cache``) computed is reused too.
 
 Every data file is read and checked against its pin on every invocation,
 including a cached one: a file whose content no longer matches its pin is
-refused rather than silently answered from the store.
+refused rather than silently answered from the store. A data clause that
+reads another experiment reads that experiment's stored record, running the
+experiment first when the record is absent.
 
 A record holds the experiment's inputs (entry, content hashes, data
 digests, values, method, seed, links, handlers, and the source files with
@@ -40,6 +42,7 @@ from quivers import __version__
 from quivers._document_evidence import RunRef, literate_code_digest
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.diagnostics.convergence import summary
+from quivers.dsl._data_inference import UnsizedObjectError
 from quivers.experiments._lockfile import update_command
 from quivers.experiments._preparation import PreparationRun, prepare_values
 from quivers.experiments._data_sources import CHECKED_READERS
@@ -51,6 +54,9 @@ from quivers.experiments.plan import (
     ExperimentPlan,
     ExperimentPoint,
     PlannedData,
+    PlannedUpstream,
+    read_files,
+    selected_site,
     read_planned_bytes,
 )
 from quivers.experiments.records import retain_run
@@ -59,18 +65,29 @@ from quivers.incremental.fits import ExternalValue, FitCache
 from quivers.incremental.store import ArtifactStore
 from quivers.inference import MCMCResult
 from quivers.modeling.model import ModelFit
+from quivers.learning.executor import run_plan
+from quivers.learning.qvr import check_qvr_plan
 from quivers.qiec.content_hash import content_digest, tagged_digest
-from quivers.qiec.entries import HostValue, entry_point, json_value
+from quivers.qiec.entries import HostValue, entry_point, invoke_entry, json_value
+from quivers.qiec.evaluator import RuntimeRecord
+from quivers.qiec.numbers import host_value
+from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.host_values import (
+    ExactJson,
+    HostValueError,
+    stored_host_value,
+    typed_host_value,
+)
+from quivers.qiec.module import declaration_registry
 from quivers.qiec.serialization import JsonValue
+from quivers.qiec.axes import product_components
 from quivers.qiec.types import (
     BOOL,
     INT,
     REAL,
     STRING,
     RecordType,
-    TypeApplication,
     TypeExpr,
-    product_type,
 )
 
 RECORD_FORMAT = "qvr-experiment-record/v1"
@@ -93,6 +110,10 @@ class PointRun(ValueModel):
         Whether the record came from the store.
     record : JsonValue
         The record as mutable JSON data, compared by identity.
+    upstream : tuple[PointRun, ...]
+        The upstream points this point read when it was computed, in the
+        order of its upstream data clauses; empty for a stored record,
+        which read none.
     """
 
     @property
@@ -104,6 +125,31 @@ class PointRun(ValueModel):
     key: str
     hit: bool
     record: JsonValue = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    upstream: tuple[PointRun, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    def computed(self) -> tuple[PointRun, ...]:
+        """Every run computed for this point, itself and its upstream points.
+
+        Returns
+        -------
+        tuple[PointRun, ...]
+            The runs not read from the store, each record once, upstream
+            points first.
+        """
+        seen: set[str] = set()
+        found: list[PointRun] = []
+
+        def visit(run: PointRun) -> None:
+            for item in run.upstream:
+                visit(item)
+            if not run.hit and run.key not in seen:
+                seen.add(run.key)
+                found.append(run)
+
+        visit(self)
+        return tuple(found)
 
 
 def record_key(point_hash: str, engine: str) -> str:
@@ -195,22 +241,210 @@ def read_data(plan: ExperimentPlan) -> dict[str, _DataValue]:
     return {item.name: _read_input(plan, item) for item in plan.data}
 
 
+def _flat_draws(value: JsonValue) -> list[JsonValue]:
+    """A site's draws, chains first, as one sequence of draws."""
+    assert isinstance(value, list)
+    return [draw for chain in value for draw in cast(list[JsonValue], chain)]
+
+
+def _upstream_value(
+    plan: ExperimentPlan,
+    upstream: PlannedUpstream,
+    source: ExperimentPlan,
+    record: JsonValue,
+) -> ExactJson:
+    """The value an upstream data clause binds, read from the upstream record.
+
+    Parameters
+    ----------
+    plan : ExperimentPlan
+        The experiment reading it.
+    upstream : PlannedUpstream
+        The data clause.
+    source : ExperimentPlan
+        The experiment it reads.
+    record : JsonValue
+        The record of the upstream point it reads.
+
+    Returns
+    -------
+    ExactJson
+        A run's value, in the form a data file gives it, an exact number as
+        a `fractions.Fraction`; for a fit, a
+        site's posterior mean or ``K`` of its draws, or a record of these
+        over every site.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-upstream`` if the upstream run failed, its
+        value does not read at its type, the fit has fewer draws than
+        asked for, or the fit stored no draws of a site.
+    """
+    assert isinstance(record, dict)
+    outputs = record["outputs"]
+    assert isinstance(outputs, dict)
+    located = {"file": plan.file, "line": upstream.line, "column": upstream.column}
+    prefix = f"data {upstream.name} <- experiment {upstream.experiment}: "
+    if upstream.select is None:
+        result = outputs["result"]
+        assert isinstance(result, dict)
+        if not result.get("ok"):
+            raise ExperimentError(
+                "experiment-upstream",
+                f"{prefix}the run of {upstream.experiment} failed, so it has no value",
+                **located,
+            )
+        assert upstream.value_type is not None
+        try:
+            return stored_host_value(
+                declaration_registry(source.module),
+                upstream.value_type,
+                result["value"],
+                f"${upstream.name}",
+            )
+        except HostValueError as error:
+            raise ExperimentError(
+                "experiment-upstream", f"{prefix}{error}", **located
+            ) from error
+    summaries = outputs["summary"]
+    draws = outputs["draws"]
+    assert isinstance(summaries, dict) and isinstance(draws, dict)
+    site = selected_site(upstream.select)
+    sites = sorted(summaries) if site is None else [site]
+    missing = [name for name in sites if name not in summaries or name not in draws]
+    if missing:
+        raise ExperimentError(
+            "experiment-upstream",
+            f"{prefix}the fit stored no draws of {', '.join(missing)}",
+            **located,
+        )
+    if upstream.select.startswith("mean"):
+        means: dict[str, JsonValue] = {}
+        for name in sites:
+            entry = summaries[name]
+            assert isinstance(entry, dict)
+            means[name] = entry["mean"]
+        return means[sites[0]] if site is not None else cast(JsonValue, means)
+    count = int(upstream.select.partition("(")[2].rstrip(")").split(",")[0])
+    chosen: dict[str, JsonValue] = {}
+    for name in sites:
+        flat = _flat_draws(draws[name])
+        if count > len(flat):
+            raise ExperimentError(
+                "experiment-upstream",
+                f"{prefix}select asks for {count} draws of {name}, but the fit "
+                f"kept {len(flat)}",
+                **located,
+            )
+        # evenly spaced over the chains in order, so the draws do not
+        # crowd into the first chain
+        chosen[name] = [flat[(index * len(flat)) // count] for index in range(count)]
+    return chosen[sites[0]] if site is not None else cast(JsonValue, chosen)
+
+
+def _consumer_types(plan: ExperimentPlan) -> dict[str, list[TypeExpr]]:
+    """The checked types each experiment value is read at.
+
+    A value is read by the preparation stages that take it and by the
+    experiment's entry, when it names one of the entry's parameters.
+
+    Parameters
+    ----------
+    plan : ExperimentPlan
+        The planned experiment.
+
+    Returns
+    -------
+    dict[str, list[TypeExpr]]
+        Each value's name with the types of the parameters it fills.
+    """
+    computations = {item.name: item for item in plan.module.computations}
+    types: dict[str, list[TypeExpr]] = {}
+    for stage in plan.preparation:
+        computation = computations.get(stage.entry)
+        if computation is None:
+            continue
+        for dependency, parameter in zip(
+            stage.arguments, computation.parameters, strict=False
+        ):
+            types.setdefault(dependency, []).append(parameter.type)
+    program = next(
+        (item for item in plan.module.entries if item.name == plan.entry), None
+    )
+    parameters = (
+        tuple((item.name, item.type) for item in program.parameters)
+        if program is not None
+        else tuple(
+            (item.name, item.type)
+            for item in getattr(computations.get(plan.entry), "parameters", ())
+        )
+    )
+    for name, type_ in parameters:
+        types.setdefault(name, []).append(type_)
+    return types
+
+
+def _written(source: PlannedData | PlannedUpstream) -> str:
+    """How a data clause names where its value comes from."""
+    if isinstance(source, PlannedData):
+        return repr(source.written)
+    select = "" if source.select is None else f" [select={source.select}]"
+    return f"experiment {source.experiment}{select}"
+
+
+def _labeled(value: object) -> bool:
+    """Whether a value is labeled data: an xarray dictionary or a table."""
+    return isinstance(value, Mapping) and (
+        {"dims", "data"} <= set(value) or "columns" in value
+    )
+
+
 def _host_values(
-    plan: ExperimentPlan, point: ExperimentPoint, data: Mapping[str, _DataValue]
+    plan: ExperimentPlan,
+    point: ExperimentPoint,
+    data: Mapping[str, _DataValue],
+    upstream: Mapping[str, ExactJson],
 ) -> dict[str, HostValue]:
-    clauses = {item.name: item for item in plan.data}
+    clauses: dict[str, PlannedData | PlannedUpstream] = {
+        **{item.name: item for item in plan.data},
+        **{item.name: item for item in plan.upstreams},
+    }
+    consumers: dict[str, list[TypeExpr]] | None = None
     values = {}
-    for name, value in {**data, **_values(plan, point)}.items():
+    for name, value in {**data, **upstream, **_values(plan, point)}.items():
+        if name in plan.indexing:
+            continue
         source = clauses.get(name)
-        if source is not None and source.reader_identity is not None:
+        if isinstance(source, PlannedData) and source.reader_identity is not None:
             values[name] = cast(HostValue, value)
             continue
+        if source is not None:
+            # a data file's value is read at the types it fills, and a value
+            # that does not read is refused at its data clause
+            if consumers is None:
+                consumers = _consumer_types(plan)
+            registry = declaration_registry(plan.module)
+            for type_ in consumers.get(name, ()):
+                if _labeled(value) and tensor_shape(type_) is not None:
+                    # labeled data is aligned to the type's axes later
+                    continue
+                try:
+                    typed_host_value(registry, type_, value, f"${name}")
+                except HostValueError as error:
+                    raise ExperimentError(
+                        "experiment-data-read",
+                        f"cannot bind {name!r} from {_written(source)}: {error}",
+                        file=plan.file,
+                        line=source.line,
+                        column=source.column,
+                    ) from error
         if value is None and not plan.preparation:
             continue
         try:
             values[name] = json_value(cast(JsonValue, value))
         except ValueError as error:
-            path = f" from {source.written!r}" if source is not None else ""
+            path = f" from {_written(source)}" if source is not None else ""
             raise ExperimentError(
                 "experiment-data-read",
                 f"cannot bind {name!r}{path}: {error}",
@@ -235,14 +469,12 @@ def _carrier(type_: TypeExpr) -> JsonValue:
             "family": "Record",
             "fields": {field.label: _carrier(field.type) for field in type_.row.fields},
         }
-    if isinstance(type_, TypeApplication) and type_.constructor.name.startswith(
-        "Product"
-    ):
-        if type_.constructor == product_type(*type_.arguments).constructor:
-            return {
-                "family": "Product",
-                "fields": [_carrier(item) for item in type_.arguments],
-            }
+    components = product_components(type_)
+    if components is not None:
+        return {
+            "family": "Product",
+            "fields": [_carrier(item) for item in components],
+        }
     return {"family": "QIEC"}
 
 
@@ -263,7 +495,33 @@ def _run_outputs(
     plan: ExperimentPlan,
     given: Mapping[str, HostValue],
     cache: FitCache,
+    fixed: Mapping[str, JsonValue],
 ) -> JsonValue:
+    """Run one point of a sampling experiment through the run cache.
+
+    Parameters
+    ----------
+    plan : ExperimentPlan
+        The experiment.
+    given : Mapping[str, HostValue]
+        The entry's inputs at the point, by name.
+    cache : FitCache
+        The cache the run is stored in and read from.
+    fixed : Mapping[str, JsonValue]
+        The point's ``fix`` and ``sweep`` values, by name, from which a
+        computation's fixed static extents are read.
+
+    Returns
+    -------
+    JsonValue
+        The run's outputs: its key, its result, and its result's schema.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-method`` if the method does not run an
+        entry.
+    """
     method = experiment_method(plan.method)
     if method is None or method.build_run is None:
         raise ExperimentError("experiment-method", f"{plan.method} is not a run method")
@@ -273,8 +531,16 @@ def _run_outputs(
     arguments: tuple[HostValue, ...] = ()
     data: dict[str, HostValue] = {}
     sites: dict[str, HostValue] = {}
+    statics: tuple[str, ...] = ()
     if point.kind == "computation":
         arguments = tuple(given[name] for name in parameters)
+        # an extent the experiment fixes or sweeps; the run reads the
+        # others off the arguments they shape
+        statics = tuple(
+            f"{name}={json.dumps(fixed[name])}"
+            for name in point.statics
+            if name in fixed
+        )
     else:
         data = {name: value for name, value in given.items() if name in parameters}
         sites = {name: value for name, value in given.items() if name not in parameters}
@@ -284,6 +550,7 @@ def _run_outputs(
         arguments,
         data=data,
         sites=sites,
+        static_arguments=statics,
         fuel=settings.fuel,
         seed=plan.seed,
         numbers=settings.numbers,
@@ -294,6 +561,110 @@ def _run_outputs(
         "result": _finite(cached.payload),
         "schema": _result_carrier(plan),
     }
+
+
+def _report_draws(
+    plan: ExperimentPlan,
+    given: Mapping[str, HostValue],
+    draws: Mapping[str, torch.Tensor],
+) -> dict[str, torch.Tensor]:
+    """A fit's reported values at each retained draw.
+
+    The report entry runs on the reference machine once per draw, with the
+    program's data and every sample site the draws hold given, so each
+    report is the deterministic value the program computes at that draw.
+
+    Parameters
+    ----------
+    plan : ExperimentPlan
+        The fit.
+    given : Mapping[str, HostValue]
+        The program's parameters by name.
+    draws : Mapping[str, torch.Tensor]
+        The retained draws, each with leading chain and draw axes.
+
+    Returns
+    -------
+    dict[str, torch.Tensor]
+        Each report's values with the same leading axes; empty when the
+        program reports nothing.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-report`` if the fit kept no draws to read
+        the reports at.
+    """
+    if plan.report_entry is None:
+        return {}
+    entry = next(item for item in plan.module.entries if item.name == plan.report_entry)
+    if not draws:
+        raise ExperimentError(
+            "experiment-report",
+            f"{plan.program} reports values, but the fit kept no draws to read them at",
+            file=plan.file,
+            line=plan.line,
+        )
+    names = {parameter.name for parameter in entry.parameters}
+    data = {name: value for name, value in given.items() if name in names}
+    latent = [
+        site.name
+        for site in entry.sites
+        if site.kind == "sample" and site.name in draws
+    ]
+    chains, count = next(iter(draws.values())).shape[:2]
+    companion = plan.report_entry != plan.entry
+    several = len(entry.return_names) > 1
+    values: dict[str, list[torch.Tensor]] = {item.name: [] for item in plan.reports}
+    for chain in range(chains):
+        for position in range(count):
+            run = invoke_entry(
+                plan.module,
+                plan.report_entry,
+                data=data,
+                sites={name: draws[name][chain, position] for name in latent},
+                seed=plan.seed,
+            )
+            value = run.value
+            result, record = (
+                cast(tuple[HostValue, RuntimeRecord], value)
+                if companion
+                else (value, None)
+            )
+            for item in plan.reports:
+                if item.item is None:
+                    assert record is not None
+                    reported = record.values[record.labels.index(item.name)]
+                else:
+                    reported = (
+                        cast(tuple[HostValue, ...], result)[item.item]
+                        if several
+                        else result
+                    )
+                values[item.name].append(
+                    torch.as_tensor(host_value(reported), dtype=torch.float64)
+                )
+    return {
+        name: torch.stack(items).reshape(chains, count, *items[0].shape)
+        for name, items in values.items()
+    }
+
+
+def _objects(names: tuple[str, ...]) -> str:
+    """Name open objects in a refusal.
+
+    Parameters
+    ----------
+    names : tuple[str, ...]
+        The objects.
+
+    Returns
+    -------
+    str
+        ``object 'A'`` or ``objects 'A', 'B'``.
+    """
+    listed = ", ".join(repr(name) for name in names)
+    return f"object {listed}" if len(names) == 1 else f"objects {listed}"
 
 
 def _fit_outputs(
@@ -321,15 +692,26 @@ def _fit_outputs(
             for name, value in given.items()
         },
     )
-    fit = cache.fit(
-        plan.model,
-        data,
-        method=fit_method,
-        seed=plan.seed,
-        lineage=lineage,
-        refresh=refresh,
-        retain=True,
-    )
+    try:
+        fit = cache.fit(
+            plan.model,
+            data,
+            method=fit_method,
+            seed=plan.seed,
+            lineage=lineage,
+            refresh=refresh,
+            retain=True,
+        )
+    except UnsizedObjectError as error:
+        raise ExperimentError(
+            "experiment-data-read",
+            f"no datum of {plan.program} determines the size of the open "
+            f"{_objects(error.objects)} it reaches; supply data whose shape or "
+            "index range determines it, or replace `FinSet _` with an explicit "
+            "size",
+            file=plan.file,
+            line=plan.program_line,
+        ) from error
     if not isinstance(fit, ModelFit):
         raise ExperimentError(
             "experiment-method", f"{plan.method} did not return a posterior fit"
@@ -339,6 +721,7 @@ def _fit_outputs(
         num_samples=draws_option if isinstance(draws_option, int) else None,
         seed=plan.seed,
     )
+    draws = {**draws, **_report_draws(plan, given, draws)}
     summaries = summary(draws)
     posterior = fit.posterior
     diagnostics: JsonValue = {}
@@ -383,6 +766,8 @@ def _fit_outputs(
                 "r_hat": _tensor_json(item.r_hat),
                 "ess_bulk": _tensor_json(item.ess_bulk),
                 "ess_tail": _tensor_json(item.ess_tail),
+                "mcse_mean": _tensor_json(item.mcse_mean),
+                "mcse_sd": _tensor_json(item.mcse_sd),
             }
             for site, item in summaries.items()
         },
@@ -440,6 +825,7 @@ def _record(
     log: list[str],
     preparation: list[PreparationRun],
     portable_inputs: dict[str, JsonValue],
+    upstream: list[JsonValue],
 ) -> JsonValue:
     base = Path(plan.file).resolve().parent
     return {
@@ -479,6 +865,7 @@ def _record(
                 }
                 for item in plan.data
             ],
+            **({"upstream": upstream} if upstream else {}),
             "values": _values(plan, point),
             **(
                 {
@@ -627,6 +1014,14 @@ def run_experiment(
             "experiment-method", "fit refresh requires a fit or learning experiment"
         )
     data = read_data(plan)
+    # the files of the experiments this one reads are checked against their
+    # pins too, since a stored record of this one stands on them
+    for file, item in {
+        (item.path, item.line, item.column): (file, item)
+        for source in plan.upstream_plans
+        for file, item in read_files(source)
+    }.values():
+        read_planned_bytes(file, item)
     provenance = {
         item.name: tagged_digest(
             "experiment-data-input",
@@ -651,7 +1046,8 @@ def run_experiment(
     cache = FitCache(artifacts, engine=identity)
     runs: list[PointRun] = []
     portable_inputs = None
-    for point in plan.points:
+    upstream_runs: list[tuple[PointRun, ...]] | None = None
+    for position, point in enumerate(plan.points):
         key = record_key(point.hash, identity)
         stored = (
             None
@@ -665,7 +1061,28 @@ def run_experiment(
             continue
         if portable_inputs is None:
             portable_inputs = _portable_inputs(plan)
-        given = _host_values(plan, point, data)
+        if upstream_runs is None:
+            # an upstream experiment runs only when a point needs it, reusing
+            # its stored records
+            upstream_runs = [
+                run_experiment(source, store=artifacts, engine=identity)
+                for source in plan.upstream_plans
+            ]
+        read = [
+            (item, source, upstream_run[item.points[position]])
+            for item, source, upstream_run in zip(
+                plan.upstreams, plan.upstream_plans, upstream_runs, strict=True
+            )
+        ]
+        given = _host_values(
+            plan,
+            point,
+            data,
+            {
+                item.name: _upstream_value(plan, item, source, run.record)
+                for item, source, run in read
+            },
+        )
         started = datetime.now(UTC)
         clock = time.perf_counter()
         before = len(cache.log)
@@ -690,10 +1107,8 @@ def run_experiment(
             *(run.key for run in preparation),
         )
         learning_log: list[str] = []
+        complete = True
         if plan.kind == "learn":
-            from quivers.learning import run_plan
-            from quivers.learning.qvr import check_qvr_plan
-
             checked = check_qvr_plan(plan, given, artifacts, identity)
             try:
                 outputs, hit = run_plan(
@@ -718,12 +1133,13 @@ def run_experiment(
             learning_log.append(
                 f"learn {outputs['key']}: {'reused' if hit else 'computed'}"
             )
+            complete = outputs["complete"] is True
         elif plan.kind == "fit":
             outputs = _fit_outputs(
                 plan, given, cache, lineage=lineage, refresh=refresh_fit
             )
         else:
-            outputs = _run_outputs(plan, given, cache)
+            outputs = _run_outputs(plan, given, cache, _values(plan, point))
         ended = datetime.now(UTC)
         log = [
             *learning_log,
@@ -747,16 +1163,35 @@ def run_experiment(
             log,
             preparation,
             portable_inputs,
+            [
+                {
+                    "name": item.name,
+                    "module": item.module,
+                    "experiment": item.experiment,
+                    "select": item.select,
+                    "hash": run.point.hash,
+                    "record": run.key,
+                }
+                for item, _, run in read
+            ],
         )
         retain_run(artifacts, record)
-        if plan.kind != "learn" or outputs["complete"]:
+        if complete:
             artifacts.put(
                 RECORD_NAMESPACE,
                 key,
                 json.dumps(record, sort_keys=True, allow_nan=False).encode("utf-8"),
                 label=f"experiment {plan.name} {point.label}".rstrip(),
             )
-        runs.append(PointRun(point=point, key=key, hit=False, record=record))
+        runs.append(
+            PointRun(
+                point=point,
+                key=key,
+                hit=False,
+                record=record,
+                upstream=tuple(run for _, _, run in read),
+            )
+        )
     return tuple(runs)
 
 

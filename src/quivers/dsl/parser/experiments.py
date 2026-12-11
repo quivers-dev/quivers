@@ -16,6 +16,7 @@ from quivers.dsl.ast_nodes.experiments import (
     ContentPin,
     ExperimentData,
     ExperimentDataDependency,
+    ExperimentDataExperiment,
     ExperimentDataFile,
     ExperimentDataSource,
     ExperimentDecl,
@@ -100,14 +101,23 @@ def _data_source(t: _Tree, vid: str) -> ExperimentDataSource:
     Returns
     -------
     ExperimentDataSource
-        A package data dependency when the clause names one, else the file
-        with its pin.
+        Another experiment's result when the clause names one, with its
+        ``select`` option; a package data dependency when it names one;
+        else the file with its pin.
 
     Raises
     ------
     ParseError
-        If the clause has neither a path nor a dependency.
+        If the clause has none of a path, a dependency, and an experiment,
+        or its ``select`` option is malformed.
     """
+    experiment = t.field(vid, "experiment")
+    if experiment is not None:
+        block = t.field(vid, "options")
+        return ExperimentDataExperiment(
+            experiment=_raw(t, experiment),
+            select=None if block is None else _select(t, block),
+        )
     dependency = t.field(vid, "dependency")
     if dependency is not None:
         return ExperimentDataDependency(name=string_content(_raw(t, dependency)))
@@ -197,6 +207,80 @@ def _option(t: _Tree, vid: str) -> ExperimentValue:
     if value is None:
         raise _located(t, vid, f"option {key!r} needs a value: write {key} = VALUE")
     return ExperimentValue(name=key, value=literal_json(t, value), line=line, col=col)
+
+
+_SELECTORS = "select=mean, select=mean(SITE), select=draws(K), or select=draws(K, SITE)"
+
+
+def _select(t: _Tree, block: str) -> str:
+    """The canonical spelling of an upstream data clause's projection.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    block : str
+        The clause's ``option_block`` vertex.
+
+    Returns
+    -------
+    str
+        ``mean``, ``mean(SITE)``, ``draws(K)``, or ``draws(K, SITE)``.
+
+    Raises
+    ------
+    ParseError
+        If the block holds another option, no ``select``, or a projection
+        of another form; located at the option.
+    """
+    entries = [
+        child for child in t.positional(block) if t.kind(child) == "option_entry"
+    ]
+    select: str | None = None
+    for entry in entries:
+        key = _raw(t, _required_field(t, entry, "key"))
+        if key != "select":
+            raise _located(
+                t,
+                entry,
+                f"an upstream data clause takes the option select, not {key!r}",
+            )
+        if select is not None:
+            raise _located(t, entry, "select is given twice")
+        value = t.field(entry, "value")
+        if value is None:
+            raise _located(t, entry, f"select needs a value: write {_SELECTORS}")
+        kind = t.kind(value)
+        if kind == "identifier" and _raw(t, value) == "mean":
+            select = "mean"
+            continue
+        if kind == "option_call":
+            head = _raw(t, _required_field(t, value, "func"))
+            arguments = t.fields(value, "args")
+            kinds = [t.kind(item) for item in arguments]
+            texts = [_raw(t, item) for item in arguments]
+            if head == "mean" and kinds == ["identifier"]:
+                select = f"mean({texts[0]})"
+                continue
+            if (
+                head == "draws"
+                and kinds[:1] == ["signed_number"]
+                and re.fullmatch(r"[1-9][0-9]*", texts[0])
+                and kinds[1:] in ([], ["identifier"])
+            ):
+                select = f"draws({', '.join(texts)})"
+                continue
+        raise _located(
+            t,
+            value,
+            f"select is {_raw(t, value)!r}; a projection of a fit is written "
+            f"{_SELECTORS}, with K a positive integer",
+        )
+    if select is None:
+        raise _located(
+            t, block, f"the option block names no projection: write {_SELECTORS}"
+        )
+    return select
 
 
 def _handler(t: _Tree, vid: str) -> ExperimentHandler:
