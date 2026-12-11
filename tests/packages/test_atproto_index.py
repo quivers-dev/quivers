@@ -1370,3 +1370,116 @@ def test_relay_review_retries_only_the_unacknowledged_mention(
         assert main() == 0
         tls.return_value.__enter__.return_value.send_message.assert_called_once()
     assert sum(kind == "app.bsky.feed.post" for _, kind, _ in network.records) == 1
+
+
+def test_literate_signatures_round_trip_through_the_index(
+    network: FakeNetwork, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A downstream grammar can extend an entirely literate dependency."""
+    from quivers.packages.git import GitCache
+    from quivers.packages.manifest import DEFAULT_INDEX_URL
+    from quivers.testing.runner import run_paths
+
+    monkeypatch.setattr(
+        atindex,
+        "connect_repository",
+        lambda url: network.repository(
+            INDEX_DID if url == DEFAULT_INDEX_URL else actor_of(url)
+        ),
+    )
+    src = tmp_path / "charts"
+    modules = {
+        "charts": """export deduction signature Chart
+    atoms S, span
+""",
+        "charts.rules": """import charts as C
+
+export deduction signature Predicate
+    extends C.Chart
+    atoms NP, VP
+    rule predication : span(I, K, NP), span(K, J, VP) |- span(I, J, S)
+""",
+    }
+    manifest = package_manifest("charts", "0.1.0", modules=tuple(modules))
+    plain = Workspace(write_package(tmp_path / "plain", manifest, modules))
+    resolved = plain.resolve()
+    expected = tuple(m.pin() for m in plain.build_package(resolved.root, resolved))
+    write_package(src, manifest, {})
+    for name, code in modules.items():
+        file = src.joinpath(*name.split(".")).with_suffix(".qvr.md")
+        file.parent.mkdir(exist_ok=True)
+        file.write_text(
+            f"# {name}\n\nA span covers a half-open interval.\n\n```qvr\n{code}```\n"
+        )
+    commit = commit_all(src, "Literate charts")
+    entry, _ = publish_record(
+        f"at://{ALICE}",
+        bare_clone(src, tmp_path / "charts.git"),
+        commit,
+        cache_at(tmp_path, "publisher"),
+        repository=network.repository(ALICE),
+    )
+    assert entry.modules == expected
+    _grant(network, "@alice.test/charts")
+    consumer = """import charts as C
+import charts.rules as R
+import std.semiring
+
+object Word : FinSet 4
+object Score : Real 1
+
+deduction signature Local
+    extends C.Chart, R.Predicate
+    atoms N
+    rule bare : span(I, J, N) |- span(I, J, NP)
+
+lexicon Words for Local
+    atoms birds, fly
+    "birds" : N = birds
+    "birds" : NP = birds
+    "fly" : VP = fly
+
+deduction Count[W = std.semiring.Counting] : Word -> Word [start=S, depth=4]
+    extends Local
+    lexicon Words
+
+deduction Best[W = std.semiring.Viterbi] : Word -> Word [start=S, depth=4]
+    extends Local
+    lexicon Words
+
+program count : Word -> Score
+    let chart = parse(Count, sentence)
+    score value = chart.goal_weight()
+    return value
+
+program best : Word -> Score
+    let chart = parse(Best, sentence)
+    score ok = chart.goal_weight()
+    return ok
+
+test "only the counting semiring distinguishes the two derivations" [numbers=float64] =
+    expect count(sentence=["birds", "fly"]) == 2 within 1e-9
+    expect best(sentence=["birds", "fly"]) == 0 within 1e-9
+    expect count(sentence=["fly", "birds"]) == 0 within 1e-9
+"""
+    app = write_package(
+        tmp_path / "app",
+        package_manifest("app", "0.1.0", 'charts = "0.1.0"\n'),
+        {"app.lib": consumer},
+    )
+    ws = Workspace(app)
+    lock = ws.lock()
+    charts = lock.package("charts")
+    assert charts is not None and charts.modules == expected
+    assert ws.fetch() == lock
+    report = run_paths([app / "app/lib.qvr"])
+    assert report.ok and report.counts()["passed"] == 1, report.modules[0].to_data()
+
+    def no_network(*args: object) -> None:
+        pytest.fail("an offline build attempted a network operation")
+
+    monkeypatch.setattr(atindex, "connect_repository", no_network)
+    monkeypatch.setattr(GitCache, "fetch", no_network)
+    rebuilt, checked = Workspace(app).build(offline=True)
+    assert rebuilt == lock
+    assert [module.path for module in checked] == ["app.lib"]
