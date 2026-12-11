@@ -58,3 +58,4 @@ Select a version to read its documentation at the recorded source commit.
 
 [Create a package](../reference/qvr/packages.md#create-a-project-and-add-dependencies)
 or [publish a version](../reference/qvr/packages.md#packages-on-atproto).
+The [CLI reference](../api/cli.md) lists the commands for installing and managing releases.
