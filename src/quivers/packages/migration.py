@@ -39,6 +39,7 @@ import didactic.api as dx
 
 from quivers.cli.migrations._common import SchemaView
 from quivers.cli.migrations._features import Edit, Feature, migrate_with
+from quivers.dsl.literate.tangle import is_literate_path, tangle
 from quivers.dsl.modules import (
     ModuleGraph,
     Resolution as NameResolution,
@@ -158,9 +159,41 @@ class DependencyMigration(dx.Model):
         written: list[str] = []
         for migrated in self.files:
             if migrated.changed:
-                Path(migrated.path).write_text(migrated.text, encoding="utf-8")
+                Path(migrated.path).write_bytes(migrated.text.encode("utf-8"))
                 written.append(migrated.path)
         return tuple(written)
+
+
+def _literate_rewrite(path: Path, source: str, migrated: str) -> str:
+    """Put token-local renames back into a document, preserving its original bytes elsewhere."""
+    document = path.read_bytes().decode("utf-8")
+
+    # The module loader reads with universal newlines. Tangling preserves line
+    # numbers, strips the fence indent and drops trailing whitespace.
+    def code(text: str) -> str:
+        return tangle(text.replace("\r\n", "\n").replace("\r", "\n"))
+
+    if code(document) != source:
+        raise DependencyMigrationError(f"{path} changed while migrating it")
+    lines = document.splitlines(keepends=True)
+    before, after = source.split("\n"), migrated.split("\n")
+    if len(before) != len(after):
+        raise DependencyMigrationError(f"renaming in {path} changed its line count")
+    for i, (old, new) in enumerate(zip(before, after, strict=True)):
+        if old == new:
+            continue
+        line = lines[i]
+        end = len(line.rstrip())
+        start = end - len(old)
+        if not old or start < 0 or line[start:end] != old:
+            raise DependencyMigrationError(
+                f"cannot locate the renamed code at {path}:{i + 1}"
+            )
+        lines[i] = line[:start] + new + line[end:]
+    result = "".join(lines)
+    if code(result) != migrated:
+        raise DependencyMigrationError(f"rewriting {path} changed the module")
+    return result
 
 
 def file_resolutions(graph: ModuleGraph) -> tuple[NameResolution, ...]:
@@ -366,9 +399,12 @@ class DependencyMigrator:
                 continue
             new_text = self._rewrite(outcome, places[outcome.member], text)
             migrated_texts[outcome.member] = new_text
-            files.append(
-                MigratedFile(path=path, text=new_text, changed=new_text != text)
+            output = (
+                _literate_rewrite(Path(path), text, new_text)
+                if is_literate_path(path)
+                else new_text
             )
+            files.append(MigratedFile(path=path, text=output, changed=new_text != text))
         if not reports:
             self._check_captures(migrated_texts, outcomes)
         for record in records:
