@@ -129,7 +129,7 @@ def _walk_inputs(
                 directories[:] = sorted(
                     directory
                     for directory in directories
-                    if not is_excluded(current_path / directory)
+                    if directory != ".qvr" and not is_excluded(current_path / directory)
                 )
                 for filename in sorted(files):
                     child = current_path / filename

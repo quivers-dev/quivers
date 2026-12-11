@@ -1243,6 +1243,8 @@ def discover(paths: Sequence[Path]) -> tuple[Path, ...]:
     -------
     tuple[Path, ...]
         The module files, each once, directories expanded in sorted order.
+        Recursive discovery skips the project's ``.qvr`` cache. A file or
+        directory in that cache can still be named explicitly.
 
     Raises
     ------
@@ -1254,11 +1256,15 @@ def discover(paths: Sequence[Path]) -> tuple[Path, ...]:
         if not path.exists():
             raise FileNotFoundError(f"{path} does not exist")
         if path.is_dir():
-            found.extend(
-                item
-                for item in sorted(path.rglob("*"))
-                if item.is_file() and _loader_for(item) is not None
-            )
+            files: list[Path] = []
+            for directory, children, names in path.walk():
+                if ".qvr" in children:
+                    children.remove(".qvr")
+                for name in names:
+                    item = directory / name
+                    if _loader_for(item) is not None and item.is_file():
+                        files.append(item)
+            found.extend(sorted(files))
         else:
             found.append(path)
     unique: list[Path] = []

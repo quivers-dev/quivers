@@ -44,3 +44,20 @@ def test_migration_rewrites_paths_without_rewriting_prose_or_strings(
 def test_migration_rejects_a_conflicting_import_binding() -> None:
     with pytest.raises(MigrationError, match="already bound"):
         migrate_grammar_imports(b"import models as ccg\nimport std.grammar.ccg\n")
+
+
+def test_migrating_a_directory_leaves_cached_releases_intact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cached = tmp_path / ".qvr/packages/src/library/lib.qvr.md"
+    cached.parent.mkdir(parents=True)
+    local = tmp_path / "chapter.qvr.md"
+    original = "```qvr\nimport std.grammar.lambek as L\n```\n"
+    for path in (cached, local):
+        path.write_text(original)
+    monkeypatch.setattr(
+        sys, "argv", ["qvr", "migrate", "--grammar-packages", str(tmp_path)]
+    )
+    assert main() == 0
+    assert local.read_text() == original.replace("std.grammar.lambek", "tlg")
+    assert cached.read_text() == original

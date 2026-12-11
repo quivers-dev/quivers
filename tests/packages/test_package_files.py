@@ -20,7 +20,7 @@ from quivers.packages.workspace import (
     load_package_file,
     package_module_of,
 )
-from quivers.testing.runner import run_paths
+from quivers.testing.runner import discover, run_paths
 
 from tests.packages._support import package_manifest
 
@@ -186,3 +186,18 @@ def test_a_literate_dependency_pins_code_and_keeps_private_modules_private(
     module.with_suffix("").write_text(PRIOR)
     with pytest.raises(ModuleError, match="ambiguous|more than one"):
         ws.lock()
+
+
+def test_project_discovery_skips_downloaded_dependency_tests(tmp_path: Path) -> None:
+    source = tmp_path / "coins.qvr.md"
+    source.write_text(f"# Coins\n\n```qvr\n{PRIOR}```\n")
+    cached = tmp_path / ".qvr/packages/src/library"
+    cached.mkdir(parents=True)
+    dependency = cached / "examples.qvr.md"
+    failing = PRIOR.replace("== 2", "== 3")
+    dependency.write_text(f"# Library\n\n```qvr\n{failing}```\n")
+    (cached / "private.qvr").write_text("invalid program")
+    assert discover([tmp_path]) == (source,)
+    assert discover([dependency]) == (dependency,)
+    report = run_paths([tmp_path])
+    assert report.ok and report.counts()["passed"] == 1
