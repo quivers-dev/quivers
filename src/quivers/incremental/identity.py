@@ -52,6 +52,7 @@ from quivers.dsl.modules.identity import (
     module_display,
 )
 from quivers.dsl.modules.interpret import symbol_flat_name
+from quivers.dsl.modules.linking import linked_identity, unfilled
 from quivers.dsl.modules.resolve import Symbol
 from quivers.dsl.qiec_tooling import analyze_module
 from quivers.qiec.content_hash import (
@@ -735,7 +736,8 @@ def entry_statements(
         The checked module graph.
     entry : str
         The entry's flat-program name: a root declaration's own name, or
-        ``module:name`` (see
+        ``module:name``, including a linked instance such as
+        ``model(study):fit`` (see
         [`symbol_flat_name`][quivers.dsl.modules.interpret.symbol_flat_name]);
         a member a declaration generates, ``name.member``, is reached
         through that declaration.
@@ -753,11 +755,20 @@ def entry_statements(
         name no statement declares.
     """
     declared: dict[tuple[ModuleIdentity, str], _StatementNode] = {}
+    fillings = graph.fillings()
+    closure = graph.hole_closure() if fillings else {}
     for identity, checked in graph.checked.items():
+        # An imported program runs under its linked name. References in
+        # the source graph still point to the original declaration.
+        linked = identity
+        if identity != graph.root and not unfilled(closure, fillings, identity):
+            linked = linked_identity(identity, closure, fillings)
         for item in checked.names.declarations:
-            declared.setdefault(
+            node = declared.setdefault(
                 (identity, item.name), (checked.source.identity, item.statement)
             )
+            if linked != identity:
+                declared[linked, item.name] = node
     edges: dict[_StatementNode, set[_StatementNode]] = {}
     for checked in graph.checked.values():
         file = checked.source.identity

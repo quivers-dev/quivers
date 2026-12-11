@@ -17,7 +17,7 @@ import pytest
 import torch
 
 from quivers.experiments import ExperimentPlan, plan_experiment, run_experiment
-from quivers.incremental.fits import program_source_digest
+from quivers.incremental.fits import entry_source_digest, program_source_digest
 from quivers.modeling import Model, ModelFit, ProgramSource, load_fit, save_fit
 from quivers.modeling.methods import VariationalMethod
 
@@ -39,7 +39,7 @@ WIDE = """export define scale() : Real !{} =
     return 2.0
 """
 
-ROOT = """import sigs
+REGRESSOR = """import sigs
 import Priors
 import noise
 
@@ -51,7 +51,11 @@ export program regression : Obs -> Obs
     let a <- sample Normal(loc=0.0, scale=s)
     observe y : Obs <- Normal(loc=a, scale=e)
     return a
+"""
 
+ROOT = (
+    REGRESSOR
+    + """
 experiment posterior
     program regression
     data y <- "y.json" {pin}
@@ -59,6 +63,7 @@ experiment posterior
     seed 11
     link Priors = priors.wide
 """
+)
 
 SINGLE = """object Obs : FinSet 4
 
@@ -180,6 +185,57 @@ def test_editing_an_imported_module_runs_the_fit_again(tmp_path: Path) -> None:
     assert not first.hit and not second.hit
     (tmp_path / "noise.qvr").write_text(NOISE.replace("0.5", "0.6") + "\n# a comment\n")
     assert plan_experiment(module).points[0].hash == after.points[0].hash
+
+
+@pytest.mark.parametrize(
+    ("module_link", "experiment_link"),
+    [("link Priors = priors.wide", ""), ("", "    link Priors = priors.wide")],
+    ids=["module", "experiment"],
+)
+def test_an_imported_fit_reaches_its_study_filling(
+    tmp_path: Path, module_link: str, experiment_link: str
+) -> None:
+    path = _package(tmp_path, "svi")
+    (tmp_path / "regressor.qvr").write_text(REGRESSOR)
+    data = tmp_path / "y.json"
+    study = tmp_path / "priors" / "wide.qvr"
+    experiment = f"""import sigs
+import regressor as R
+{module_link}
+
+experiment posterior
+    program R.regression
+    data y <- "y.json" {pin_of(data)}
+    infer svi(steps = 5, draws = 5)
+    seed 11
+{experiment_link}
+"""
+    path.write_text(experiment)
+    plan = plan_experiment(path)
+    assert plan.entry == "regressor(priors.wide):regression"
+    assert plan.data[0].path == str(data.resolve())
+    assert plan.model is not None
+    source = plan.model.source
+    assert entry_source_digest(source, plan.entry) == entry_source_digest(
+        source, "regressor:regression"
+    )
+
+    study.write_text(WIDE + "\ndefine unused() : Real !{} =\n    return 3.0\n")
+    assert plan_experiment(path).hash == plan.hash
+    study.write_text(WIDE.replace("2.0", "1.5"))
+    assert plan_experiment(path).entry_hash != plan.entry_hash
+
+    study.write_text(WIDE)
+    (study.parent / "narrow.qvr").write_text(WIDE.replace("2.0", "0.2"))
+    path.write_text(experiment.replace("priors.wide", "priors.narrow"))
+    assert plan_experiment(path).entry_hash != plan.entry_hash
+
+    old_pin = pin_of(data)
+    data.write_text(DATA.replace("0.3", "0.7"))
+    path.write_text(experiment.replace(old_pin, pin_of(data)))
+    changed = plan_experiment(path)
+    assert changed.entry_hash == plan.entry_hash
+    assert changed.hash != plan.hash
 
 
 def test_a_one_file_program_is_the_program_source_with_only_a_root(
