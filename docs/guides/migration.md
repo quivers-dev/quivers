@@ -157,7 +157,7 @@ source. Several releases may share one grammar, and then one parser serves them 
 `qvr migrate --check` lists every hop.
 
 The frozen 0.72.0 to 0.73.0 hop records the grammar changes between those
-releases. Releases 0.74.0, 0.79.0 through 0.83.0, and 0.85.0 each keep the
+releases. Releases 0.74.0, 0.79.0 through 0.83.0, 0.85.0, and 0.87.0 each keep the
 grammar of the preceding release. Their identity hops check the source and
 preserve its bytes. Release 0.84.0 adds package data dependencies. Besides the
 forms the 0.86.0 grammar adds, the `v0.85.0` to `v0.86.0` hop rewrites calls
