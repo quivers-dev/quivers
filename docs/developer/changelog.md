@@ -8,6 +8,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 - The package index uses the documentation lexer's syntax highlighting for QVR source and tests. Its module and package graphs follow imports, dependencies, and dependents for the selected release.
 
+### Changed
+
+- `qvr lock` reuses published module pins and leaves root compilation to the build. Checks for local and git dependencies run in parallel, as do the full checks requested by `qvr lock --check`.
+
 ### Fixed
 
 - Package index navigation preserves scroll position across views and restores it with Back and Forward. Package help stays in the catalogue, and the site header distinguishes the index from the documentation sections.

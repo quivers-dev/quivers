@@ -2,7 +2,7 @@
 
 Surface::
 
-    qvr lock                      # resolve qvr.toml, check every package, write qvr.lock
+    qvr lock                      # resolve qvr.toml and write qvr.lock
     qvr build                     # check the package against qvr.lock and its pins
     qvr bump --against v1.2.0     # classify the interface change, check the version
     qvr bump --against v1.2.0 --write
@@ -198,6 +198,7 @@ def _add_main(args: argparse.Namespace) -> int:
         lambda text: dependency_edit(text, name, fields, where=str(path)),
         relock=not args.no_lock,
         adding=True,
+        jobs=_lock_jobs(args),
     )
     print(f"added {name} to {path}")
     if lock is not None:
@@ -211,6 +212,7 @@ def _remove_main(args: argparse.Namespace) -> int:
     lock = workspace.edit_dependencies(
         lambda text: dependency_edit(text, args.name, where=str(path)),
         relock=not args.no_lock,
+        jobs=_lock_jobs(args),
     )
     print(f"removed {args.name} from {path}")
     if lock is not None:
@@ -221,7 +223,7 @@ def _remove_main(args: argparse.Namespace) -> int:
 def _update_main(args: argparse.Namespace) -> int:
     workspace = _workspace(args)
     old = read_lockfile(workspace.root) if args.dry_run else None
-    lock = workspace.update(args.name, dry_run=args.dry_run)
+    lock = workspace.update(args.name, dry_run=args.dry_run, jobs=_lock_jobs(args))
     if args.dry_run and old is not None:
         _print_update(old, lock)
         return 0
@@ -381,11 +383,18 @@ def lock_main(args: argparse.Namespace) -> int:
             ):
                 selected.append("default")
             features = tuple(selected)
-        plans.append((workspace, workspace.plan_lock(features=features)))
+        lockfile = workspace.plan_lock(
+            features=features, check=args.check, jobs=_lock_jobs(args)
+        )
+        plans.append((workspace, lockfile))
     for workspace, locked in plans:
         workspace.write_lock(locked)
         _print_lock(workspace, locked)
     return 0
+
+
+def _lock_jobs(args: argparse.Namespace) -> int:
+    return args.jobs if args.jobs is not None else min(4, os.process_cpu_count() or 1)
 
 
 def _workspaces(args: argparse.Namespace) -> tuple[Workspace, ...]:

@@ -13,9 +13,10 @@ from pathlib import Path
 
 import pytest
 
+from quivers.dsl.modules import ModuleError
 from quivers.experiments.data import file_digest
 from quivers.packages.index import PackageIndexError, parse_entry, render_entry
-from quivers.packages.lockfile import read_lockfile
+from quivers.packages.lockfile import read_lockfile, render_lockfile
 from quivers.packages.release import publish
 from quivers.packages.workspace import PackageError, Workspace
 from quivers.qiec.entries import invoke_entry
@@ -131,6 +132,26 @@ def test_three_packages_resolve_lock_with_pins_build_and_run(
     assert modules[0].qiec is not None
     value = invoke_entry(modules[0].qiec, "main").to_data()["value"]
     assert value == 0.5
+
+
+def test_parallel_checks_preserve_linked_package_pins_and_diagnostics(
+    registry: Registry, tmp_path: Path
+) -> None:
+    root = _example(registry, tmp_path)
+    workspace = Workspace(root)
+    serial = workspace.lock()
+    assert render_lockfile(workspace.plan_lock(jobs=2)) == render_lockfile(serial)
+    assert render_lockfile(workspace.plan_lock(check=False, jobs=2)) == render_lockfile(
+        serial
+    )
+
+    (root / "experiments" / "run.qvr").write_text("import missing\n", encoding="utf-8")
+    with pytest.raises(ModuleError) as serial_error:
+        workspace.plan_lock()
+    with pytest.raises(ModuleError) as parallel_error:
+        workspace.plan_lock(jobs=2)
+    assert parallel_error.value.diagnostic == serial_error.value.diagnostic
+    assert read_lockfile(root) == serial
 
 
 def test_a_locked_build_needs_no_network(registry: Registry, tmp_path: Path) -> None:

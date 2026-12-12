@@ -43,17 +43,20 @@ def add_package_parsers(
     origin.add_argument("--git", metavar="URL", help="Use a git repository.")
     add.add_argument("--rev", metavar="REV", help="Select a git revision with --git.")
     add.add_argument("--no-lock", action="store_true", help="Edit qvr.toml alone.")
+    _lock_jobs_option(add)
     remove = sub.add_parser(
         "remove", help="Remove a dependency and refresh its lockfile."
     )
     remove.add_argument("name", metavar="NAME")
     remove.add_argument("--no-lock", action="store_true", help="Edit qvr.toml alone.")
     _package_option(remove)
+    _lock_jobs_option(remove)
     update = sub.add_parser(
         "update", help="Update one dependency within its compatibility line."
     )
     update.add_argument("name", metavar="NAME")
     _package_option(update)
+    _lock_jobs_option(update)
     update.add_argument(
         "--dry-run", action="store_true", help="Preview lockfile changes."
     )
@@ -86,9 +89,15 @@ def add_package_parsers(
     sub.add_parser("logout", help="Remove the saved atproto session.")
     lock = sub.add_parser(
         "lock",
-        help="Resolve qvr.toml, check every package of the build, and write qvr.lock.",
+        help="Resolve qvr.toml and write qvr.lock.",
     )
     _package_option(lock)
+    _lock_jobs_option(lock)
+    lock.add_argument(
+        "--check",
+        action="store_true",
+        help="Compile the root and verify published modules against their pins.",
+    )
     lock.add_argument(
         "--workspace", action="store_true", help="Lock every workspace member."
     )
@@ -274,6 +283,23 @@ def _package_option(parser: argparse.ArgumentParser) -> None:
         help="The package directory (default: the one containing the working "
         "directory).",
     )
+
+
+def _lock_jobs_option(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "-j",
+        "--jobs",
+        type=_positive_jobs,
+        metavar="N",
+        help="Use at most N workers for module checks (default: up to 4).",
+    )
+
+
+def _positive_jobs(value: str) -> int:
+    count = int(value)
+    if count < 1:
+        raise argparse.ArgumentTypeError("jobs must be at least one")
+    return count
 
 
 __all__: list[str] = []
