@@ -1,0 +1,13 @@
+{
+  "client_id": "https://quivers.dev/packages/client-metadata.json",
+  "client_name": "Quivers Package Index",
+  "client_uri": "https://quivers.dev/packages/",
+  "logo_uri": "https://quivers.dev/assets/quivers-mark.svg",
+  "application_type": "web",
+  "redirect_uris": ["https://quivers.dev/packages/"],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none",
+  "dpop_bound_access_tokens": true,
+  "scope": "atproto repo:dev.quivers.actor.profile?action=create&action=update"
+}

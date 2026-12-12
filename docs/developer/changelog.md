@@ -4,9 +4,17 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Added
+
+- The package index shows package descriptions, verified publisher handles, and direct dependent counts. Browse packages as a list or dependency graph, and visit a publisher’s profile to see their packages. Publishers can edit their profiles with their AT Protocol accounts.
+
 ### Changed
 
 - The semantics gallery shows how published grammar packages combine with QVR models of quantifier scope, entailment, reading time, and term reconstruction.
+
+### Fixed
+
+- Literate package documentation renders inline and displayed mathematics. Code blocks and tables share the surrounding text’s reading width. Long lines and wide tables scroll inside their blocks.
 
 ## [0.88.0] - 2026-12-11
 

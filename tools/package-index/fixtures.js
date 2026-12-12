@@ -1,4 +1,4 @@
-import { ENTRY, INDEX, PACKAGE, RELEASE, YANK } from "./catalog.js";
+import { ENTRY, INDEX, PACKAGE, RELEASE, YANK, PROFILE } from "./catalog.js";
 
 export const ALICE = "did:plc:" + "a".repeat(24);
 export const BOB = "did:web:bob.example";
@@ -22,15 +22,24 @@ export function fixture(did, name = "grammar") {
 
 export function respond(url) {
     const { hostname, pathname, searchParams: q } = new URL(url);
-    if (hostname === "plc.directory" || hostname === "bob.example")
-        return { id: hostname === "plc.directory" ? pathname.slice(1) : BOB, service: [
+    if (hostname === "plc.directory" || hostname === "bob.example") {
+        const id = hostname === "plc.directory" ? pathname.slice(1) : BOB;
+        return { id, alsoKnownAs: [id === ALICE ? "at://alice.example" : "at://bob.example"], service: [
             { id: "#atproto_pds", type: "AtprotoPersonalDataServer", serviceEndpoint: "https://pds.example" },
         ] };
+    }
+    if (hostname === "public.api.bsky.app")
+        return { did: q.get("handle") === "alice.example" ? ALICE : BOB };
     if (hostname === "constellation.microcosm.blue")
         return { linking_records: [{ did: BOB, collection: PACKAGE, rkey: "grammar" }] };
     if (hostname === "bsky.network") return { repos: [{ did: ALICE }, { did: BOB }] };
     if (hostname !== "pds.example") throw new Error("Unexpected origin");
     const did = q.get("repo");
+    if (pathname.endsWith("/com.atproto.repo.getRecord")) {
+        if (q.get("collection") !== PROFILE || did !== ALICE) return { error: "RecordNotFound" };
+        return { uri: `at://${ALICE}/${PROFILE}/self`, cid: "profile1",
+            value: { $type: PROFILE, displayName: "Alice", description: "Grammars for example languages.", website: "https://alice.example/" } };
+    }
     const { pkg, releases, yank } = fixture(did);
     return { records: ({
         [ENTRY]: [fixture(ALICE).grant], [PACKAGE]: [pkg], [RELEASE]: releases, [YANK]: [yank],

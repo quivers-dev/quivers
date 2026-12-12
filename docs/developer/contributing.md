@@ -146,7 +146,7 @@ quivers/
 │   └── references.bib             # Bibliography
 ├── editors/                       # Editor extensions (VS Code, Zed)
 ├── grammars/qvr/                  # Tree-sitter grammar for QVR
-│   ├── grammar.js                 # Grammar source of truth
+│   ├── grammar.js                 # Handwritten grammar definition
 │   ├── src/                       # Generated grammar.json, parser.c, node-types.json
 │   ├── test/corpus/               # Tree-sitter fixtures
 │   ├── queries/                   # Editor highlight queries
