@@ -255,6 +255,26 @@ body {
   opacity: 1;
 }
 
+/* Mobile search fills the viewport. Fade its backdrop in place so a search
+   opened at desktop width can cross the breakpoint without widening the page. */
+@media screen and (max-width: 59.984375em) {
+  .md-header .md-search__overlay,
+  [data-md-toggle="search"]:checked ~ .md-header .md-search__overlay {
+    position: fixed;
+    inset: 0;
+    width: auto;
+    height: auto;
+    border-radius: 0;
+    transform: none;
+    transition: opacity 0.2s;
+  }
+
+  [dir="ltr"] .md-header .md-search__inner,
+  [dir="rtl"] .md-header .md-search__inner {
+    transform: none;
+  }
+}
+
 /* Three-rail reading shell */
 
 .md-main__inner {
@@ -371,8 +391,8 @@ body {
   background: var(--qv-arrow);
 }
 
-/* Article grid: prose occupies the middle measure; formal objects can use the
-   whole center canvas. */
+/* Prose, code, and tables share the middle column. Figures and diagrams can use
+   the whole center canvas. */
 
 .md-content {
   min-width: 0;
@@ -394,10 +414,8 @@ body {
 }
 
 .md-content__inner > :is(
-  .md-typeset__table,
   .mermaid,
-  figure,
-  .doc
+  figure
 ) {
   grid-column: 1 / -1;
 }
@@ -721,8 +739,14 @@ body {
   border-radius: 0 var(--qv-radius) var(--qv-radius) 0;
 }
 
-.doc-contents > :is(p, ul, ol, blockquote) {
-  max-width: var(--qv-reading-measure);
+.md-typeset :is(.md-typeset__scrollwrap, .md-typeset__table, pre) {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.md-typeset pre code {
+  overflow-wrap: normal;
+  white-space: pre;
 }
 
 /* Formal objects */
@@ -1237,9 +1261,6 @@ body.qv-focus .md-content__inner {
     font-size: 1.3rem;
   }
 
-  .md-typeset .highlight,
-  .md-typeset .tabbed-set,
-  .md-typeset__table,
   .md-typeset .qv-diagram-frame {
     width: calc(100% + 1rem);
     margin-right: -0.5rem;

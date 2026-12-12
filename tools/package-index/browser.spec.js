@@ -5,8 +5,8 @@ import { test, expect } from "@playwright/test";
 import { ALICE, BOB, SHA, respond, fixture } from "./fixtures.js";
 
 test.use({ channel: "chrome", serviceWorkers: "block" });
-const root = fileURLToPath(new URL("../../site/", import.meta.url));
-const mime = { ".wasm": "application/wasm", ".css": "text/css", ".js": "text/javascript", ".html": "text/html", ".svg": "image/svg+xml" };
+const root = process.env.QVR_SITE_DIR || fileURLToPath(new URL("../../site/", import.meta.url));
+const mime = { ".wasm": "application/wasm", ".css": "text/css", ".js": "text/javascript", ".html": "text/html", ".svg": "image/svg+xml", ".json": "application/json" };
 
 for (const width of [1280, 375, 320]) test(`browse versions and sources at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 820 });
@@ -33,7 +33,7 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
             const body = url.pathname.endsWith("/qvr.toml")
                 ? '[package]\nname="grammar"\nversion="0.10.0"'
                 : url.pathname.endsWith("/README.md")
-                ? "# Grammar\n\n[Application](grammar/rules.qvr.md#application)"
+                ? "# Grammar\n\nShared grammar types and rules for annotated examples.\n\n[Application](grammar/rules.qvr.md#application)"
                 : "# Chart rules\n\n## Application\n\n```qvr\nimport grammar as G\nexport deduction signature Chart\n    extends G.Chart\n```\n\n" +
                   "| Mode | Preferred direction | Application | Harmonic B | Crossed B |\n" +
                   "| --- | --- | --- | --- | --- |\n| CrossRight | Right | Yes | No | Yes |\n\n" +
@@ -41,7 +41,7 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
             return route.fulfill({ body, contentType: "text/plain" });
         }
         if (["constellation.microcosm.blue", "bsky.network"].includes(url.hostname)) await community.promise;
-        if (["plc.directory", "bob.example", "pds.example", "constellation.microcosm.blue", "bsky.network"].includes(url.hostname)) {
+        if (["plc.directory", "bob.example", "pds.example", "constellation.microcosm.blue", "bsky.network", "public.api.bsky.app"].includes(url.hostname)) {
             const data = respond(url.href);
             if (url.searchParams.get("collection")?.endsWith(".version")) {
                 data.records[1].value.modules.push({ path: "grammar.coordination" }, { path: "grammar.dependencies" });
@@ -49,7 +49,7 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
             if (url.searchParams.get("repo") === BOB && url.searchParams.get("collection")?.endsWith(".version")) {
                 data.records[1].value.dependencies = [{ package: fixture(ALICE).pkg.uri, name: "grammar", minimum: "0.10.0" }];
             }
-            return route.fulfill({ json: data });
+            return route.fulfill({ status: data.error ? 400 : 200, json: data });
         }
         return route.abort();
     });
@@ -64,30 +64,34 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
         await expect(drawerEntry).toHaveCSS("border-top-width", "1px");
     }
     const help = page.locator("[data-catalog-help]");
-    await expect(help.getByText("Publishing and discovery")).toBeVisible();
-    await expect(help.getByRole("link", { name: "Create a package" })).toBeHidden();
-    await help.locator("summary").press("Enter");
-    await expect(help.getByRole("link", { name: "Create a package" })).toBeVisible();
+    await expect(help.getByRole("link", { name: "Use a package" })).toBeVisible();
+    await expect(help.getByRole("link", { name: "Publish a package" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Quivers docs" })).toBeVisible();
+    await expect(page.locator(".qv-index-account").getByRole("button", { name: "Sign in" })).toBeVisible();
+    await expect(page.locator(".md-header__source")).toBeHidden();
+    await expect(page.locator(".qv-focus-toggle")).toBeHidden();
+    await expect(page.locator(".md-search")).toBeHidden();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText("Official");
     await expect(rows.first()).toContainText("0.10.0");
     community.resolve();
     await expect(rows).toHaveCount(2);
-    await expect(rows.first()).toContainText(ALICE);
-    await expect(rows.last()).toContainText(BOB);
+    await expect(rows.first()).toContainText("@alice.example");
+    await expect(rows.first()).toContainText("Shared grammar types and rules for annotated examples.");
+    await expect(rows.first()).toContainText("Used by 1");
+    await expect(rows.last()).toContainText("@bob.example");
     await expect(rows.last()).toContainText("Community");
-    const search = page.locator("#qv-packages input");
+    const search = page.getByRole("searchbox", { name: "Find a package" });
     await search.fill("grammar.rules");
     await expect(rows).toHaveCount(2);
     await search.fill("bob.example");
     await expect(rows).toHaveCount(1);
-    await search.clear();
-    await page.locator("#qv-packages [data-filters] select").selectOption("official");
+    await page.getByRole("button", { name: "Clear" }).click();
+    await page.locator("[data-scope]").selectOption("official");
     await expect(rows).toHaveCount(1);
     if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("catalog.png") });
-    await rows.first().getByRole("link").click();
+    await rows.first().locator(".qv-package-link").click();
     await expect(page.locator(".qv-install code")).toHaveText("qvr add grammar@0.10.0");
-    await expect(help).toBeHidden();
     await expect(page.getByRole("heading", { name: "Which package am I installing?" })).toHaveCount(0);
     const release = page.locator(".qv-release");
     await release.locator("summary").press("Enter");
@@ -180,24 +184,253 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     await center.click();
     await expect(page.locator(".qv-prose .highlight .mi")).toHaveText("2");
     await page.getByRole("link", { name: "Package graph" }).click();
-    await expect(page.getByRole("group", { name: "Required by" })).toContainText(BOB);
+    await expect(page.getByRole("group", { name: "Required by" })).toContainText("@bob.example");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.locator(".qv-before .qv-node").click();
-    await expect(page.locator(".qv-identity")).toContainText(BOB);
-    await expect(page.getByRole("group", { name: "Requires" })).toContainText(ALICE);
+    await expect(page.locator(".qv-identity")).toContainText("@bob.example");
+    await expect(page.getByRole("group", { name: "Requires" })).toContainText("@alice.example");
     await page.goBack();
-    await expect(page.locator(".qv-identity")).toContainText(ALICE);
+    await expect(page.locator(".qv-identity")).toContainText("@alice.example");
     await page.getByLabel("Package version").selectOption("1.0.0");
     await expect(page.locator("[data-results]")).toContainText("Yanked release");
     await expect(page.locator(".qv-install")).toHaveCount(0);
     await page.getByText("‹ All packages").click();
-    const scope = page.locator("#qv-packages [data-filters] select");
+    const scope = page.locator("[data-scope]");
     await expect(scope).toHaveValue("official");
     await expect(rows).toHaveCount(1);
     await scope.selectOption("all");
     await expect(rows).toHaveCount(2);
-    await rows.last().getByRole("link").click();
+    const indexViews = page.getByRole("navigation", { name: "Index views" });
+    await indexViews.getByRole("link", { name: "Dependency graph" }).click();
+    await expect(page.locator(".qv-center")).toContainText("grammar");
+    await page.getByRole("group", { name: "Required by" }).getByRole("link").press("Enter");
+    await expect(page.locator(".qv-center")).toContainText("@bob.example");
+    await expect(page.getByRole("group", { name: "Requires" })).toContainText("@alice.example");
+    await indexViews.getByRole("link", { name: "Publishers" }).click();
+    await expect(page.locator(".qv-publisher-row")).toHaveCount(2);
+    await page.getByRole("link", { name: "@alice.example" }).click();
+    await expect(page.getByRole("heading", { name: "Alice", exact: true })).toBeVisible();
+    await expect(page.getByText("Grammars for example languages.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Edit profile" })).toHaveCount(0);
+    await indexViews.getByRole("link", { name: "Packages", exact: true }).click();
+    await rows.last().locator(".qv-package-link").click();
     await expect(page.locator(".qv-install code")).toHaveText("qvr add @" + BOB + "/grammar@0.10.0");
     expect(requests.filter(path => path === "/packages/")).toHaveLength(1);
     expect(errors).toEqual([]);
+});
+
+test("account header, narrow profile editing, fallback initials, and palette persistence", async ({ page }) => {
+    const writes = [];
+    await page.addInitScript(did => localStorage.setItem("qv-index-account", did), ALICE);
+    await page.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (url.origin === "https://quivers.dev") {
+            if (/\/oauth-[^/]+\.js$/.test(url.pathname)) {
+                const body = `export async function profileOAuth() {
+                    return { client: { signIn: async (id, options) => {
+                        window.mockSignIn = { id, options };
+                        throw Error("mock sign-in");
+                    } }, restored: { session: {
+                        sub: ${JSON.stringify(ALICE)},
+                        getTokenInfo: async () => ({ scope: "atproto repo:dev.quivers.actor.profile?action=create&action=update" }),
+                        signOut: async () => { window.mockSignedOut = true; },
+                        fetchHandler: async (path, options) => {
+                            const response = await fetch(path, options);
+                            return response;
+                        }
+                    } } };
+                }`;
+                return route.fulfill({ contentType: "text/javascript", body });
+            }
+            if (url.pathname === "/xrpc/com.atproto.repo.putRecord") {
+                const body = route.request().postDataJSON();
+                writes.push(body);
+                return route.fulfill({ json: { uri: `at://${ALICE}/dev.quivers.actor.profile/self`, cid: "mock-saved" } });
+            }
+            const path = resolve(root, "." + url.pathname, url.pathname.endsWith("/") ? "index.html" : "");
+            try { return route.fulfill({ body: await readFile(path), contentType: mime[extname(path)] }); }
+            catch { return route.fulfill({ status: 404 }); }
+        }
+        if (["plc.directory", "bob.example", "pds.example", "constellation.microcosm.blue", "bsky.network",
+            "public.api.bsky.app"].includes(url.hostname)) {
+            const data = respond(url.href);
+            return route.fulfill({ status: data.error ? 400 : 200, json: data });
+        }
+        return route.abort();
+    });
+    await page.goto("https://quivers.dev/packages/");
+    await expect(page.locator(".qv-account-menu .qv-avatar")).toHaveText("AE");
+    await page.getByLabel("Account menu for @alice.example").press("Enter");
+    await page.getByRole("link", { name: "Publisher profile" }).click();
+    await page.getByRole("button", { name: "Edit profile" }).click();
+    await page.getByLabel("Bio", { exact: true }).fill("Updated profile.");
+    await page.getByRole("button", { name: "Save profile" }).click();
+    await expect(page.getByText("Updated profile.")).toBeVisible();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ repo: ALICE, collection: "dev.quivers.actor.profile", rkey: "self", swapRecord: "profile1" });
+
+    const dark = page.getByTitle("Use dark mode", { exact: true });
+    await dark.click();
+    await expect(page.locator("body")).toHaveAttribute("data-md-color-scheme", "slate");
+    await page.reload();
+    await expect(page.locator("body")).toHaveAttribute("data-md-color-scheme", "slate");
+    await page.getByRole("navigation", { name: "Index views" }).getByRole("link", { name: "Publishers" }).click();
+    await page.getByRole("link", { name: "@bob.example" }).click();
+    await expect(page.getByRole("heading", { name: "@bob.example", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Edit profile" })).toHaveCount(0);
+    await page.getByLabel("Account menu for @alice.example").press("Enter");
+    await page.getByRole("button", { name: "Sign out" }).click();
+    const signIn = page.locator(".qv-index-account").getByRole("button", { name: "Sign in" });
+    await expect(signIn).toBeVisible();
+    await expect(page.getByRole("button", { name: "Edit profile" })).toHaveCount(0);
+    expect(await page.evaluate(() => window.mockSignedOut)).toBe(true);
+    await signIn.click();
+    await page.getByLabel("AT Protocol handle").fill("alice.example");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Could not start sign-in. Check the handle and try again.")).toBeVisible();
+    expect(await page.evaluate(() => window.mockSignIn)).toEqual({
+        id: "alice.example", options: { scope: "atproto", state: "" },
+    });
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("link", { name: "Quivers docs" }).click();
+    await expect(page.locator(".md-header__source")).toBeVisible();
+    await expect(page.locator(".qv-index-account")).toHaveCount(0);
+    await expect(page.locator("body")).toHaveAttribute("data-md-color-scheme", "slate");
+});
+
+test("literate recurrence math survives module navigation and preserves text, code, and provenance", async ({ page }) => {
+    const math = new URL("./node_modules/mathjax/es5/", import.meta.url);
+    const content = String.raw`# Recurrence
+
+## Products
+
+Given token embeddings $E_i$, update $h_t = \tanh(W_x E_i + W_h h_{t-1})$.
+This line is part of the same paragraph.${"  "}
+This one follows an explicit line break. It costs \$4.
+
+$$
+h_t = \tanh(W_x E_i + W_h h_{t-1})
+$$
+
+$\href{https://unsafe.example/}{x}$
+
+~~~qvr
+-- $literal$
+-- ${"width ".repeat(60)}
+~~~
+`;
+    await page.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (url.origin === "https://quivers.dev") {
+            const path = resolve(root, "." + url.pathname, url.pathname.endsWith("/") ? "index.html" : "");
+            try { return route.fulfill({ body: await readFile(path), contentType: mime[extname(path)] }); }
+            catch { return route.fulfill({ status: 404 }); }
+        }
+        const cdn = "/ajax/libs/mathjax/3.2.2/es5/";
+        if (url.hostname === "cdnjs.cloudflare.com" && url.pathname.startsWith(cdn)) {
+            try {
+                const path = new URL(url.pathname.slice(cdn.length), math);
+                const type = url.pathname.endsWith(".woff") ? "font/woff" : "text/javascript";
+                return route.fulfill({ body: await readFile(path), contentType: type });
+            } catch { return route.fulfill({ status: 404 }); }
+        }
+        if (url.hostname === "raw.githubusercontent.com") {
+            const body = url.pathname.endsWith("/qvr.toml")
+                ? '[package]\nname="grammar"\nversion="0.10.0"'
+                : url.pathname.endsWith("/rules.qvr.md") ? content : "# Grammar\n\nRead the recurrence in the next module.";
+            return route.fulfill({ body, contentType: "text/plain" });
+        }
+        if (["plc.directory", "bob.example", "pds.example", "constellation.microcosm.blue", "bsky.network",
+            "public.api.bsky.app"].includes(url.hostname)) {
+            const data = respond(url.href);
+            return route.fulfill({ status: data.error ? 400 : 200, json: data });
+        }
+        return route.abort();
+    });
+    const params = new URLSearchParams({ package: fixture(ALICE).pkg.uri, module: "grammar.rules" });
+    await page.goto("https://quivers.dev/packages/?" + params + "#qvr-doc-products");
+    const prose = page.locator(".qv-prose");
+    await expect(prose.locator("span.arithmatex mjx-container")).toHaveCount(3);
+    await expect(prose.locator("div.arithmatex mjx-container")).toHaveCount(1);
+    await expect(prose.locator('a[href*="unsafe.example"]')).toHaveCount(0);
+    await expect(prose.getByText("Given token embeddings", { exact: false })).toContainText("It costs $4.");
+    await expect(prose.locator("p br")).toHaveCount(1);
+    await expect(prose.locator("pre code")).toContainText("-- $literal$");
+    const source = page.getByRole("link", { name: "View source at " + SHA.slice(0, 10) });
+    await expect(source).toHaveAttribute("href", new RegExp(SHA + "/grammar/rules.qvr.md$"));
+    const measure = () => prose.evaluate(el => {
+        const para = el.querySelector("p").getBoundingClientRect();
+        const pre = el.querySelector("pre");
+        const fence = pre.getBoundingClientRect();
+        return [Math.abs(para.left - fence.left), Math.abs(para.right - fence.right), pre.scrollWidth > pre.clientWidth,
+            document.documentElement.scrollWidth <= innerWidth];
+    });
+    for (const width of [1280, 375]) {
+        await page.setViewportSize({ width, height: 800 });
+        expect(await measure()).toEqual([0, 0, true, true]);
+    }
+    const modules = page.getByRole("navigation", { name: "Published modules" });
+    await modules.getByRole("link", { name: "Readme" }).click();
+    await expect(prose.locator("mjx-container")).toHaveCount(0);
+    await modules.getByRole("link", { name: "grammar.rules" }).click();
+    await expect(prose.locator("span.arithmatex mjx-container")).toHaveCount(3);
+    await expect(prose.locator("div.arithmatex mjx-container")).toHaveCount(1);
+});
+
+test("documentation search and ordinary MathJax retain their controls and rendering", async ({ page }) => {
+    const math = new URL("./node_modules/mathjax/es5/", import.meta.url);
+    await page.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (url.origin === "https://quivers.dev") {
+            const path = resolve(root, "." + url.pathname, url.pathname.endsWith("/") ? "index.html" : "");
+            try { return route.fulfill({ body: await readFile(path), contentType: mime[extname(path)] }); }
+            catch { return route.fulfill({ status: 404 }); }
+        }
+        const cdn = "/ajax/libs/mathjax/3.2.2/es5/";
+        if (url.hostname === "cdnjs.cloudflare.com" && url.pathname.startsWith(cdn)) {
+            try {
+                const path = new URL(url.pathname.slice(cdn.length), math);
+                const type = url.pathname.endsWith(".woff") ? "font/woff" : "text/javascript";
+                return route.fulfill({ body: await readFile(path), contentType: type });
+            } catch { return route.fulfill({ status: 404 }); }
+        }
+        return route.abort();
+    });
+    await page.goto("https://quivers.dev/examples/vanilla-rnn-lm/");
+    await expect(page.locator(".md-header__source")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Enter focus mode" })).toBeVisible();
+    await expect(page.locator("article span.arithmatex mjx-container").first()).toBeVisible();
+    const search = page.locator(".md-search__input");
+    await search.fill("category");
+    await expect(page.locator(".md-search-result__meta")).toHaveText(/\d+ matching documents/, { timeout: 15_000 });
+    await page.getByTitle("Clear", { exact: true }).click();
+    await expect(search).toHaveValue("");
+    const widths = () => page.locator(".md-content__inner").evaluate(el => {
+        const p = el.querySelector(":scope > p").getBoundingClientRect();
+        const pre = el.querySelector(":scope > .highlight pre").getBoundingClientRect();
+        return Math.abs(p.left - pre.left) < 1 && Math.abs(p.right - pre.right) < 1;
+    });
+    await expect.poll(widths).toBe(true);
+    const toggle = page.locator("[data-md-toggle=search]");
+    await expect(toggle).toBeChecked();
+    for (const width of [375, 320]) {
+        await page.setViewportSize({ width, height: 800 });
+        const viewport = await page.locator(".md-search").evaluate(async search => {
+            // Sample frames during the desktop-to-mobile transition, including
+            // the transformed overlay even if root scrolling is locked.
+            let documentWidth = 0, overlayWidth = 0, panelRight = 0;
+            for (let frame = 0; frame < 24; frame++) {
+                await new Promise(requestAnimationFrame);
+                documentWidth = Math.max(documentWidth, document.documentElement.scrollWidth);
+                overlayWidth = Math.max(overlayWidth, search.querySelector(".md-search__overlay").getBoundingClientRect().width);
+                panelRight = Math.max(panelRight, search.querySelector(".md-search__inner").getBoundingClientRect().right);
+            }
+            return { documentWidth, overlayWidth, panelRight };
+        });
+        expect(viewport).toEqual({ documentWidth: width, overlayWidth: width, panelRight: width });
+        await expect.poll(widths).toBe(true);
+    }
+    await search.press("Escape");
+    await expect(toggle).not.toBeChecked();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });

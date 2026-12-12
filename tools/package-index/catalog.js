@@ -6,6 +6,8 @@ export const ENTRY = "dev.quivers.index.entry";
 export const PACKAGE = "dev.quivers.package.package";
 export const RELEASE = "dev.quivers.package.version";
 export const YANK = "dev.quivers.package.yank";
+export const PROFILE = "dev.quivers.actor.profile";
+export const PROFILE_KEY = "self";
 const NAME = /^[a-z_][a-z0-9_]{0,255}$/;
 const VERSION = /^(0|[1-9]\d{0,14})\.(0|[1-9]\d{0,14})\.(0|[1-9]\d{0,14})$/;
 const PLC = /^did:plc:[a-z2-7]{24}$/;
@@ -38,26 +40,58 @@ export function reference(uri) {
     return identity(did) && NAME.test(name) ? { did, name, uri } : null;
 }
 
+export function handleName(value) {
+    if (typeof value !== "string" || value.length > 253 || value.endsWith(".") || !publicURL("https://" + value)) return null;
+    const labels = value.split(".");
+    if (labels.some(label => !/^[a-z0-9-]{1,63}$/i.test(label) || label.startsWith("-") || label.endsWith("-"))) return null;
+    return value.toLowerCase();
+}
+
+export async function resolveHandle(fetcher, handle, signal) {
+    if (handleName(handle) !== handle) return null;
+    const endpoint = "https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle";
+    const { did } = JSON.parse(await readText(fetcher, endpoint + "?" + new URLSearchParams({ handle }), signal, 8_000));
+    return identity(did) ? did : null;
+}
+
+export function profileURI(did) {
+    return `at://${did}/${PROFILE}/${PROFILE_KEY}`;
+}
+
 export async function readText(fetcher, url, signal, bytes = 2_000_000) {
     const r = await fetcher(url, {
         credentials: "omit", referrerPolicy: "no-referrer", redirect: "error",
         signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
     });
-    if (!r.ok) throw new Error("Request failed (" + r.status + ")");
-    if (Number(r.headers.get("content-length")) > bytes || !r.body) throw new Error("Invalid response size");
-    const reader = r.body.getReader();
-    const decoder = new TextDecoder("utf-8", { fatal: true });
-    let text = "";
+    if (!r.ok) {
+        let data;
+        // XRPC reports a missing record with an error name. Keep transport failures distinct.
+        try { data = JSON.parse(await readBody(r, 8_000)); } catch { /* invalid error body */ }
+        throw Object.assign(new Error("Request failed (" + r.status + ")"), { status: r.status, code: data?.error });
+    }
+    return readBody(r, bytes);
+}
+
+async function* readChunks(response, bytes) {
+    if (Number(response.headers.get("content-length")) > bytes || !response.body) throw new Error("Invalid response size");
+    const reader = response.body.getReader();
     while (true) {
         const { done, value } = await reader.read();
-        if (done) return text + decoder.decode();
+        if (done) return;
         bytes -= value.byteLength;
         if (bytes < 0) {
             await reader.cancel();
             throw new Error("Response too large");
         }
-        text += decoder.decode(value, { stream: true });
+        yield value;
     }
+}
+
+async function readBody(response, bytes) {
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let text = "";
+    for await (const chunk of readChunks(response, bytes)) text += decoder.decode(chunk, { stream: true });
+    return text + decoder.decode();
 }
 
 function newer(a, b) {
@@ -108,7 +142,8 @@ export function publications(did, packages, releases, yanks) {
         owner.versions.push({
             version: v.version, name: v.name, git: v.git, commit: v.commit, uri, cid,
             subdir: v.subdir ?? "", quivers: typeof v.quivers === "string" ? v.quivers : "",
-            documentation: publicURL(v.documentation)?.href, dependencies,
+            documentation: publicURL(v.documentation)?.href,
+            description: typeof v.description === "string" ? v.description.slice(0, 1024) : "", dependencies,
             modules: [...new Set(modules)].sort(), yanked: unavailable.get(uri) === cid,
         });
     }
@@ -118,7 +153,7 @@ export function publications(did, packages, releases, yanks) {
 }
 
 export function registry(fetcher, signal) {
-    const identities = new Map(), publishers = new Map();
+    const identities = new Map(), handles = new Map(), publishers = new Map();
     const json = async address => JSON.parse(await readText(fetcher, address, signal, 5_000_000));
     async function resolve(did) {
         const url = identity(did);
@@ -129,8 +164,61 @@ export function registry(fetcher, signal) {
         const endpoint = publicURL(service?.serviceEndpoint);
         if (doc.id !== did || !endpoint || endpoint.pathname !== "/" || endpoint.search || endpoint.hash)
             throw new Error("Invalid public repository endpoint");
-        return endpoint.origin;
+        const alias = array(doc.alsoKnownAs).find(value => typeof value === "string" && value.startsWith("at://"));
+        return { base: endpoint.origin, alias: alias && handleName(alias.slice(5)) };
     }
+    function account(did) {
+        if (!identities.has(did)) identities.set(did, resolve(did));
+        return identities.get(did);
+    }
+    function handle(did) {
+        if (!handles.has(did)) handles.set(did, account(did).then(async ({ alias }) =>
+            alias && await resolveHandle(fetcher, alias, signal) === did ? alias : null).catch(() => null));
+        return handles.get(did);
+    }
+    async function profile(did) {
+        const { base } = await account(did);
+        const query = new URLSearchParams({ repo: did, collection: PROFILE, rkey: PROFILE_KEY });
+        let record;
+        try {
+            record = JSON.parse(await readText(fetcher, base + "/xrpc/com.atproto.repo.getRecord?" + query, signal, 32_000));
+        } catch (error) {
+            if (error.code === "RecordNotFound") return null;
+            throw error;
+        }
+        if (record?.uri !== profileURI(did) || record.value?.$type !== PROFILE || typeof record.cid !== "string" || !record.cid)
+            throw new Error("Invalid publisher profile record");
+        return record;
+    }
+    async function avatar(did) {
+        try {
+            const { base } = await account(did);
+            const collection = "app.bsky.actor.profile";
+            const query = new URLSearchParams({ repo: did, collection, rkey: "self" });
+            const record = JSON.parse(await readText(fetcher, base + "/xrpc/com.atproto.repo.getRecord?" + query, signal, 32_000));
+            const avatar = record?.value?.avatar;
+            if (record?.uri !== `at://${did}/${collection}/self` || record.value.$type !== collection ||
+                avatar?.$type !== "blob" || !/^b[a-z2-7]{20,120}$/.test(avatar.ref?.$link || "") ||
+                !["image/jpeg", "image/png", "image/webp"].includes(avatar.mimeType) ||
+                !Number.isInteger(avatar.size) || avatar.size < 1 || avatar.size > 1_000_000) return null;
+            const blobQuery = new URLSearchParams({ did, cid: avatar.ref.$link });
+            const response = await fetcher(base + "/xrpc/com.atproto.sync.getBlob?" + blobQuery, {
+                credentials: "omit", referrerPolicy: "no-referrer", redirect: "error",
+                signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+            });
+            if (!response.ok || response.headers.get("content-type")?.split(";")[0] !== avatar.mimeType) return null;
+            const chunks = [];
+            let size = 0;
+            for await (const chunk of readChunks(response, avatar.size)) {
+                chunks.push(chunk);
+                size += chunk.byteLength;
+            }
+            return size === avatar.size ? new Blob(chunks, { type: avatar.mimeType }) : null;
+        } catch {
+            return null;
+        }
+    }
+
     async function* pages(base, args, field) {
         const cursors = new Set();
         let cursor;
@@ -148,8 +236,7 @@ export function registry(fetcher, signal) {
         } while (!signal.aborted);
     }
     async function* records(did, collection) {
-        if (!identities.has(did)) identities.set(did, resolve(did));
-        const base = await identities.get(did);
+        const { base } = await account(did);
         yield* pages(base + "/xrpc/com.atproto.repo.listRecords", { repo: did, collection }, "records");
     }
     async function list(did, collection) {
@@ -220,5 +307,5 @@ export function registry(fetcher, signal) {
             }
         }));
     }
-    return { scan, publisher };
+    return { scan, publisher, handle, profile, avatar };
 }

@@ -104,6 +104,7 @@ hooks:
   - docs/hooks/register_qvr_lexer.py
   - docs/hooks/sync_changelog.py
   - docs/hooks/bibliography.py
+  - docs/hooks/search_index.py
 
 plugins:
   - search

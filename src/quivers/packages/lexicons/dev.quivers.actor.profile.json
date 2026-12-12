@@ -1,0 +1,32 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.actor.profile",
+  "description": "A public package publisher profile stored in the publisher's repository.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "literal:self",
+      "record": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "maxLength": 256,
+            "maxGraphemes": 64
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1024,
+            "maxGraphemes": 256
+          },
+          "website": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "description": "The publisher's HTTPS website."
+          }
+        }
+      }
+    }
+  }
+}

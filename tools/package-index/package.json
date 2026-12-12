@@ -9,12 +9,14 @@
     "syntax": "python build_syntax.py"
   },
   "dependencies": {
+    "@atproto/oauth-client-browser": "0.6.0",
     "markdown-it": "15.0.3",
     "smol-toml": "1.9.1",
     "web-tree-sitter": "0.26.7"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "mathjax": "3.2.2"
   }
 }
