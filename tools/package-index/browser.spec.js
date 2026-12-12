@@ -58,6 +58,11 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     const registryTab = page.locator(".md-tabs .qv-site-index:last-child a");
     await expect(registryTab).toHaveText("Package index");
     await expect(registryTab).toHaveAttribute("aria-current", "page");
+    if (width < 1280) {
+        const drawerEntry = page.locator(".md-nav--primary > .md-nav__list > .md-nav__item:last-child > a");
+        await expect(drawerEntry).toHaveText("Package index");
+        await expect(drawerEntry).toHaveCSS("border-top-width", "1px");
+    }
     const help = page.locator("[data-catalog-help]");
     await expect(help.getByText("Publishing and discovery")).toBeVisible();
     await expect(help.getByRole("link", { name: "Create a package" })).toBeHidden();

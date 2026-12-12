@@ -230,7 +230,8 @@ body {
   border-color: var(--qv-arrow);
 }
 
-.md-nav--primary > .md-nav__list > .md-nav__item > .md-nav__link[href$="packages/"] {
+/* Package index is the last top-level item in the mobile drawer. */
+.md-nav--primary > .md-nav__list > .md-nav__item:last-child > .md-nav__link {
   color: var(--qv-arrow);
   font-weight: 600;
   border-block-start: 1px solid var(--qv-faint);
