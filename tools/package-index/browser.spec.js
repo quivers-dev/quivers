@@ -379,9 +379,14 @@ $\href{https://unsafe.example/}{x}$
 
 test("documentation search and ordinary MathJax retain their controls and rendering", async ({ page }) => {
     const math = new URL("./node_modules/mathjax/es5/", import.meta.url);
+    const textRequests = new Set();
     await page.route("**/*", async route => {
         const url = new URL(route.request().url());
         if (url.origin === "https://quivers.dev") {
+            if (["/search/search_index.json", "/sitemap.xml"].includes(url.pathname)) {
+                if (route.request().resourceType() !== "fetch") return route.abort();
+                textRequests.add(url.pathname);
+            }
             const path = resolve(root, "." + url.pathname, url.pathname.endsWith("/") ? "index.html" : "");
             try { return route.fulfill({ body: await readFile(path), contentType: mime[extname(path)] }); }
             catch { return route.fulfill({ status: 404 }); }
@@ -403,6 +408,7 @@ test("documentation search and ordinary MathJax retain their controls and render
     const search = page.locator(".md-search__input");
     await search.fill("category");
     await expect(page.locator(".md-search-result__meta")).toHaveText(/\d+ matching documents/, { timeout: 15_000 });
+    expect(textRequests).toEqual(new Set(["/search/search_index.json", "/sitemap.xml"]));
     await page.getByTitle("Clear", { exact: true }).click();
     await expect(search).toHaveValue("");
     const widths = () => page.locator(".md-content__inner").evaluate(el => {
