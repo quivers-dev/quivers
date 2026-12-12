@@ -556,6 +556,32 @@ Publication options include an explicit destination, `--git URL`,
 `QVR_ATPROTO_IDENTIFIER` and `QVR_ATPROTO_APP_PASSWORD` let CI sign in
 with a secret from its runner. The session from `lairs login` also works.
 
+### Describe a package in the index
+
+The package index uses the description in the publisher's metadata record
+when it lists the package. The README still provides the documentation for
+its selected version. Set the description after publishing the first
+version.
+
+```bash
+qvr metadata worlds --description "Operations on finite possible worlds."
+```
+
+A tag can have a label alone or refer to a concept in another knowledge
+base. Use a concept's HTTPS URI or a DID-based AT URI for a concept stored
+in an atproto repository. The index includes tag labels and URIs when
+matching a package search. Passing tags replaces the current set.
+
+```bash
+qvr metadata worlds --tag semantics \
+    --grounded-tag Logic https://www.wikidata.org/entity/Q8078
+```
+
+Use an empty description or the option `--clear-tags` to clear the
+corresponding field. The catalog record lives in the publisher's
+repository beside the package record. Editing it leaves the package
+identity, version records, and lockfile pins intact.
+
 ### Request a short name
 
 After publishing, run `qvr request-grant worlds`. For a different index,

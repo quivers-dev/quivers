@@ -236,7 +236,12 @@ class PdsRepository:
         return StoredRecord(rkey=rkey, cid=result.cid, value=dict(value))
 
     def put_record(
-        self, collection: str, rkey: str, value: Mapping[str, JsonValue]
+        self,
+        collection: str,
+        rkey: str,
+        value: Mapping[str, JsonValue],
+        *,
+        swap_record: str | None = None,
     ) -> StoredRecord:
         """Create or replace the record at a key.
 
@@ -260,17 +265,45 @@ class PdsRepository:
             If the PDS refuses the write, or does not report the written
             record's CID.
         """
-        writer = WriteClient(self.endpoint, self._did, client=self.client)
         where = f"at://{self._did}/{collection}/{rkey}"
         record = {key: _wire(item) for key, item in value.items()}
-        try:
-            result = writer.put_record(collection, rkey, record)
-        except WriteError as error:
-            raise PackageIndexError(f"{where}: {error}") from error
-
-        if not result.cid:
+        if swap_record is None:
+            writer = WriteClient(self.endpoint, self._did, client=self.client)
+            try:
+                cid = writer.put_record(collection, rkey, record).cid
+            except WriteError as error:
+                raise PackageIndexError(f"{where}: {error}") from error
+        else:
+            # Lairs' putRecord wrapper does not expose swapRecord.
+            try:
+                response = self.client.post(
+                    f"{self.endpoint}/xrpc/com.atproto.repo.putRecord",
+                    json={
+                        "repo": self._did,
+                        "collection": collection,
+                        "rkey": rkey,
+                        "record": record,
+                        "swapRecord": swap_record,
+                    },
+                )
+                response.raise_for_status()
+                result = response.json()
+            except httpx.HTTPStatusError as error:
+                try:
+                    failure = error.response.json()
+                except ValueError:
+                    failure = None
+                if isinstance(failure, dict) and failure.get("error") == "InvalidSwap":
+                    raise PackageIndexError(
+                        f"{where}: the record changed; retry the edit"
+                    ) from error
+                raise PackageIndexError(f"{where}: {error}") from error
+            except (httpx.RequestError, ValueError) as error:
+                raise PackageIndexError(f"{where}: {error}") from error
+            cid = result.get("cid") if isinstance(result, dict) else None
+        if not isinstance(cid, str) or not cid:
             raise PackageIndexError(f"{where}: the PDS did not report the record's CID")
-        return StoredRecord(rkey=rkey, cid=result.cid, value=dict(value))
+        return StoredRecord(rkey=rkey, cid=cid, value=dict(value))
 
 
 def open_repository(url: str) -> PdsRepository:

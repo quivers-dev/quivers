@@ -206,6 +206,31 @@ def add_package_parsers(
         action="store_true",
         help="Check the release and preview its destination.",
     )
+    metadata = sub.add_parser(
+        "metadata", help="Edit a published package's catalog entry."
+    )
+    metadata.add_argument(
+        "name", metavar="NAME", help="Package owned by the signed-in account."
+    )
+    metadata.add_argument(
+        "--description",
+        metavar="TEXT",
+        help="Set the description. Pass an empty string to clear it.",
+    )
+    metadata.add_argument(
+        "--tag",
+        metavar="LABEL",
+        action="append",
+        help="Add a plain tag to the replacement tag list.",
+    )
+    metadata.add_argument(
+        "--grounded-tag",
+        metavar=("LABEL", "URI"),
+        nargs=2,
+        action="append",
+        help="Add a tag linked to a concept URI to the replacement tag list.",
+    )
+    metadata.add_argument("--clear-tags", action="store_true", help="Remove all tags.")
     request = sub.add_parser(
         "request-grant", help="Request a short name for a published package."
     )

@@ -179,6 +179,11 @@ class FakeNetwork:
             key = (did, payload["collection"], payload["rkey"])
             if method.endswith("createRecord") and key in self.records:
                 return httpx.Response(400, json={"error": "InvalidRequest"})
+            if (
+                "swapRecord" in payload
+                and self.records.get(key, (None,))[0] != payload["swapRecord"]
+            ):
+                return httpx.Response(400, json={"error": "InvalidSwap"})
             self.put(*key, payload["record"])
             return httpx.Response(200, json=self._record(*key))
         return httpx.Response(501, json={"error": "MethodNotImplemented"})
@@ -1525,3 +1530,90 @@ test "only the counting semiring distinguishes the two derivations" [numbers=flo
     assert float(count(["birds", "fly"]).goal_weight()) == 2
     report = run_paths([source])
     assert report.ok and report.counts()["passed"] == 1, report.modules[0].to_data()
+
+
+def test_package_metadata_edit_preserves_version_refs_and_unedited_fields(
+    network: FakeNetwork,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from quivers.packages.atindex import package_record
+    from quivers.packages.atnames import METADATA_COLLECTION
+
+    repo = network.repository(ALICE)
+    identity = repo.create_record(
+        PACKAGE_COLLECTION,
+        "worlds",
+        package_record("worlds", "https://git.test/worlds"),
+    )
+    release = repo.create_record(
+        COLLECTION,
+        "worlds:1.0.0",
+        {
+            "name": "worlds",
+            "package": {"uri": WORLDS_URI, "cid": identity.cid},
+        },
+    )
+    monkeypatch.setattr("quivers.cli.packages.connect_owned_repository", lambda _: repo)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "qvr",
+            "metadata",
+            "worlds",
+            "--description",
+            "A finite world model",
+            "--tag",
+            "logic",
+            "--grounded-tag",
+            "Possible world",
+            "https://www.wikidata.org/entity/Q3021321",
+        ],
+    )
+    assert main() == 0
+    assert f"at://{ALICE}/{METADATA_COLLECTION}/worlds" in capsys.readouterr().out
+    metadata = network.value(ALICE, METADATA_COLLECTION, "worlds")
+    assert metadata["package"] == WORLDS_URI
+    assert metadata["description"] == "A finite world model"
+    assert metadata["tags"] == [
+        {"label": "logic"},
+        {"label": "Possible world", "uri": "https://www.wikidata.org/entity/Q3021321"},
+    ]
+    metadata["futureField"] = "preserved"
+    network.put(ALICE, METADATA_COLLECTION, "worlds", metadata)
+    monkeypatch.setattr(
+        sys, "argv", ["qvr", "metadata", "worlds", "--description", "Revised"]
+    )
+    assert main() == 0
+    new = network.value(ALICE, METADATA_COLLECTION, "worlds")
+    assert new == {**metadata, "description": "Revised"}
+    assert network.cid(ALICE, PACKAGE_COLLECTION, "worlds") == identity.cid
+    assert network.cid(ALICE, COLLECTION, "worlds:1.0.0") == release.cid
+
+    monkeypatch.setattr(sys, "argv", ["qvr", "metadata", "worlds", "--clear-tags"])
+    assert main() == 0
+    assert network.value(ALICE, METADATA_COLLECTION, "worlds")["tags"] == []
+    with pytest.raises(PackageIndexError, match="record changed"):
+        repo.put_record(METADATA_COLLECTION, "worlds", new, swap_record=identity.cid)
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "javascript:alert(1)",
+        "https://somebody@example.org/id",
+        "at://alice.test/chive.example.node/tag",
+    ],
+)
+def test_package_metadata_rejects_unsafe_or_handle_based_tag_uris(
+    network: FakeNetwork,
+    uri: str,
+) -> None:
+    from quivers.packages.metadata import write_package_metadata
+
+    repo = network.repository(ALICE)
+    with pytest.raises(
+        PackageIndexError, match="HTTPS concept URL or a DID-based AT URI"
+    ):
+        write_package_metadata(repo, "worlds", description=None, tags=[("Topic", uri)])

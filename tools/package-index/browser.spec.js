@@ -3,6 +3,7 @@ import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect } from "@playwright/test";
 import { ALICE, BOB, SHA, respond, fixture } from "./fixtures.js";
+import { METADATA } from "./catalog.js";
 
 test.use({ channel: "chrome", serviceWorkers: "block" });
 const root = process.env.QVR_SITE_DIR || fileURLToPath(new URL("../../site/", import.meta.url));
@@ -43,6 +44,15 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
         if (["constellation.microcosm.blue", "bsky.network"].includes(url.hostname)) await community.promise;
         if (["plc.directory", "bob.example", "pds.example", "constellation.microcosm.blue", "bsky.network", "public.api.bsky.app"].includes(url.hostname)) {
             const data = respond(url.href);
+            if (url.searchParams.get("collection") === METADATA && url.searchParams.get("repo") === ALICE) {
+                data.records = [{
+                    uri: `at://${ALICE}/${METADATA}/grammar`,
+                    value: { $type: METADATA, package: fixture(ALICE).pkg.uri,
+                        description: "Types for describing grammatical derivations.",
+                        tags: [{ label: "Linguistics", uri: "https://www.wikidata.org/entity/Q8162" }],
+                    },
+                }];
+            }
             if (url.searchParams.get("collection")?.endsWith(".version")) {
                 data.records[1].value.modules.push({ path: "grammar.coordination" }, { path: "grammar.dependencies" });
             }
@@ -77,13 +87,17 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     community.resolve();
     await expect(rows).toHaveCount(2);
     await expect(rows.first()).toContainText("@alice.example");
-    await expect(rows.first()).toContainText("Shared grammar types and rules for annotated examples.");
+    await expect(rows.first()).toContainText("Types for describing grammatical derivations.");
+    await expect(rows.last()).toContainText("Shared grammar types and rules for annotated examples.");
     await expect(rows.first()).toContainText("Used by 1");
     await expect(rows.last()).toContainText("@bob.example");
     await expect(rows.last()).toContainText("Community");
     const search = page.getByRole("searchbox", { name: "Find a package" });
     await search.fill("grammar.rules");
     await expect(rows).toHaveCount(2);
+    await search.fill("linguistics");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("@alice.example");
     await search.fill("bob.example");
     await expect(rows).toHaveCount(1);
     await page.getByRole("button", { name: "Clear" }).click();
@@ -92,6 +106,9 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("catalog.png") });
     await rows.first().locator(".qv-package-link").click();
     await expect(page.locator(".qv-install code")).toHaveText("qvr add grammar@0.10.0");
+    await expect(page.locator(".qv-package-summary")).toHaveText("Types for describing grammatical derivations.");
+    await expect(page.getByRole("link", { name: "Linguistics" })).toHaveAttribute("href", "https://www.wikidata.org/entity/Q8162");
+
     await expect(page.getByRole("heading", { name: "Which package am I installing?" })).toHaveCount(0);
     const release = page.locator(".qv-release");
     await release.locator("summary").press("Enter");

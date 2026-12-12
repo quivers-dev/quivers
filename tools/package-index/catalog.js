@@ -4,6 +4,7 @@ export const INDEX = "did:plc:f5ikyd5ukm7tugfwrqb5mbpq";
 export const ANCHOR = "https://quivers.dev/packages/";
 export const ENTRY = "dev.quivers.index.entry";
 export const PACKAGE = "dev.quivers.package.package";
+export const METADATA = "dev.quivers.package.metadata";
 export const RELEASE = "dev.quivers.package.version";
 export const YANK = "dev.quivers.package.yank";
 export const PROFILE = "dev.quivers.actor.profile";
@@ -110,7 +111,29 @@ export function asGrant(record) {
 
 function array(value) { return Array.isArray(value) ? value : []; }
 
-export function publications(did, packages, releases, yanks) {
+function metadataFields(value) {
+    const encoder = new TextEncoder();
+    const line = (value, bytes) => typeof value === "string" &&
+        encoder.encode(value).length <= bytes && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ? value.trim() : "";
+    const tags = [];
+    const seen = new Set();
+    for (const tag of array(value.tags).slice(0, 12)) {
+        const label = line(tag?.label, 128);
+        if (!label) continue;
+        const target = line(tag.uri, 2048);
+        const at = /^at:\/\/(did:[a-z]+:[a-zA-Z0-9._:%-]+)\/[a-zA-Z][a-zA-Z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9-]*){2,}\/([a-zA-Z0-9._~:-]{1,512})$/.exec(target);
+        const url = publicURL(target);
+        const uri = !/\s/u.test(target) && (url || (at && at[2] !== "." && at[2] !== ".."))
+            ? target : undefined;
+        const key = uri ? "uri:" + uri : "label:" + label.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        tags.push({ label, uri });
+    }
+    return { description: line(value.description, 640), tags };
+}
+
+export function publications(did, packages, releases, yanks, metadata = []) {
     if (!identity(did)) return [];
     const byURI = new Map();
     const unavailable = new Map();
@@ -124,6 +147,11 @@ export function publications(did, packages, releases, yanks) {
         if (ref?.did !== did || ref.name !== value?.name || value.$type !== PACKAGE ||
             typeof value.source !== "string" || typeof cid !== "string" || !cid) continue;
         byURI.set(uri, { ...ref, versions: [], cid });
+    }
+    for (const { uri, value } of metadata) {
+        const owner = byURI.get(value?.package);
+        if (owner && value.$type === METADATA && uri === `at://${did}/${METADATA}/${owner.name}`)
+            owner.metadata = metadataFields(value);
     }
     for (const { uri, value: v, cid } of releases) {
         const owner = byURI.get(v?.package?.uri);
@@ -246,8 +274,10 @@ export function registry(fetcher, signal) {
     }
     function publisher(did) {
         if (!publishers.has(did)) publishers.set(did,
-            Promise.all([PACKAGE, RELEASE, YANK].map(c => list(did, c)))
-                .then(([p, r, y]) => publications(did, p, r, y)));
+            Promise.all([
+                list(did, PACKAGE), list(did, RELEASE), list(did, YANK),
+                list(did, METADATA).catch(() => []),
+            ]).then(([p, r, y, m]) => publications(did, p, r, y, m)));
         return publishers.get(did);
     }
     async function* backlinks() {

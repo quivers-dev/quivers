@@ -39,7 +39,7 @@ export function packageRows(items, { nodes, summary, publisherLink, open, versio
         const heading = el("div", null, "qv-list-heading");
         heading.append(title, by);
         main.append(heading);
-        const description = newest && summary(newest);
+        const description = item.metadata?.description || (newest && summary(newest));
         if (description) main.append(el("p", description));
         const metrics = el("div", null, "qv-list-meta");
         const count = nodes.get(item.uri)?.incoming.length ?? 0;

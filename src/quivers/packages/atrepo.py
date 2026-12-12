@@ -90,9 +90,14 @@ class RecordRepository(Protocol):
         ...
 
     def put_record(
-        self, collection: str, rkey: str, value: Mapping[str, JsonValue]
+        self,
+        collection: str,
+        rkey: str,
+        value: Mapping[str, JsonValue],
+        *,
+        swap_record: str | None = None,
     ) -> StoredRecord:
-        """Create or replace the record at a key."""
+        """Create or replace the record, optionally requiring its current CID."""
         ...
 
 

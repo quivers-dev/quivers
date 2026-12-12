@@ -262,8 +262,10 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         } else {
             const list = available.filter(item =>
                 (scope.value === "all" || (scope.value === "official") === Boolean(item.status)) &&
-                (!needle || nameMatches(item.did) || [item.name, ...(latestRelease(item)?.modules ?? [])]
-                    .some(value => value.toLowerCase().includes(needle)))).sort(packageOrder(nodes, sort.value));
+                (!needle || nameMatches(item.did) || [
+                    item.name, item.metadata?.description || "", ...(latestRelease(item)?.modules ?? []),
+                    ...(item.metadata?.tags ?? []).flatMap(tag => [tag.label, tag.uri || ""]),
+                ].some(value => value.toLowerCase().includes(needle)))).sort(packageOrder(nodes, sort.value));
             if (catalogView === "graph") graphListing(container, list, nodes);
             else if (list.length) {
                 const page = pageSlice(list, pageNumber);
@@ -443,7 +445,26 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             meta.open = previous.querySelector(".qv-release").open;
         const back = link("‹ All packages", pathname);
         back.className = "qv-back";
-        page.append(back, head, label, install, meta, tabs);
+        page.append(back, head, label);
+        if (item.metadata?.description)
+            page.append(el("p", item.metadata.description, "qv-package-summary"));
+        if (item.metadata?.tags.length) {
+            const topics = el("ul", null, "qv-package-topics");
+            topics.setAttribute("aria-label", "Package topics");
+            for (const { label, uri } of item.metadata.tags) {
+                const topic = el("li");
+                const url = publicURL(uri);
+                if (url) topic.append(link(label, url.href));
+                else {
+                    const text = el("span", label);
+                    if (uri) text.title = uri;
+                    topic.append(text);
+                }
+                topics.append(topic);
+            }
+            page.append(topics);
+        }
+        page.append(install, meta, tabs);
         if (!graphView) {
             const navigation = el("nav", null, "qv-modules");
             navigation.setAttribute("aria-label", "Published modules");
