@@ -4,6 +4,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Changed
+
+- The semantics gallery shows how published grammar packages combine with QVR models of quantifier scope, entailment, reading time, and term reconstruction.
+
 ## [0.88.0] - 2026-12-11
 
 ### Added
