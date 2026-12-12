@@ -101,6 +101,52 @@
 }
 .qv-sign-in::backdrop { background: #121b34a0; }
 #qv-packages .qv-sign-in h2 { margin: 0 0 .65rem; }
+#qv-packages .qv-handle-field label { margin: 0 0 .25rem; }
+#qv-packages .qv-handle-field input { width: 100%; }
+#qv-packages .qv-handle-options {
+    list-style: none;
+    max-height: 9rem;
+    overflow: auto;
+    margin: .2rem 0 0;
+    padding: .15rem;
+    border: 1px solid var(--qv-rail);
+    border-radius: var(--qv-radius);
+}
+#qv-packages .qv-handle-options [role="option"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .2rem .45rem;
+    margin: 0;
+    padding: .35rem .45rem;
+    border-radius: .2rem;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+#qv-packages .qv-handle-options [role="option"]:is(:hover, [aria-selected="true"]) {
+    background: var(--qv-arrow-soft);
+    color: var(--qv-arrow);
+}
+#qv-packages .qv-field-hint { margin: -.28rem 0 .55rem; color: var(--qv-muted); font-size: .7rem; }
+
+#qv-packages .qv-profile-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem .9rem;
+    list-style: none;
+    margin: .35rem 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+}
+#qv-packages .qv-profile-links li { margin: 0; }
+.qv-profile-link-fields {
+    min-inline-size: 0;
+    margin: .75rem 0;
+    padding: .65rem;
+    border: 1px solid var(--qv-rail);
+    border-radius: var(--qv-radius);
+}
+.qv-profile-link-fields legend { padding-inline: .22rem; }
+.qv-profile-link-row { margin-bottom: .65rem; padding-bottom: .6rem; border-bottom: 1px solid var(--qv-faint); }
 .qv-index-active :is(.md-search, .md-header__button[for="__search"], .qv-focus-toggle, .md-header__source, .md-tabs) { display: none; }
 .qv-index-account { position: relative; margin-inline: .25rem .45rem; color: var(--qv-ink); font-size: .73rem; }
 .qv-index-account button { font: inherit; color: inherit; cursor: pointer; }

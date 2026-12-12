@@ -128,7 +128,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     const results = new Map(), grants = new Map(), failed = new Set(), finished = new Map();
     const handles = new Map(), summaries = new Map(), profiles = new Map(), readers = new Map();
     let query, selected, publisher, catalogView, selection = 0, pageController, position, displayedSearch;
-    let pageNumber = 1, editing, graphController, resolvedSearch = null;
+    let pageNumber = 1, editing, pendingEditor, graphController, resolvedSearch = null;
     const output = root.querySelector("[data-results]");
     const status = root.querySelector("[data-status]");
     const search = root.querySelector("input[type=search]");
@@ -333,13 +333,27 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         page.append(link("‹ Publishers", "?view=publishers"), heading);
         if (profile.displayName) page.append(el("p", publisherName(did), "qv-identity"));
         if (profile.description) page.append(el("p", profile.description, "qv-publisher-bio"));
-        if (profile.website) page.append(link(new URL(profile.website).hostname, profile.website));
+        const links = [];
+        if (profile.website) links.push({ url: profile.website, label: new URL(profile.website).hostname });
+        links.push(...profile.links);
+        if (links.length) {
+            const list = el("ul", null, "qv-profile-links");
+            list.setAttribute("aria-label", "Publisher links");
+            for (const { url, label } of links) {
+                const entry = el("li");
+                entry.append(link(label || new URL(url).hostname, url));
+                list.append(entry);
+            }
+            page.append(list);
+        }
         if (state?.error) page.append(el("p", "Could not read the publisher profile."));
         const editor = el("div", null, "qv-profile-editor");
-        if (releases.length && account.session()?.sub === did && state && !state.error) {
+        const ownsProfile = account.session()?.sub === did;
+        let openEditor;
+        if (ownsProfile && state && !state.error) {
             const edit = el("button", "Edit profile");
             edit.type = "button";
-            edit.onclick = () => {
+            openEditor = () => {
                 if (!account.editable(did)) { account.authorize(did); return; }
                 editing = did;
                 editProfile(editor, state.record, async fields => {
@@ -359,6 +373,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                     output.querySelector(".qv-profile-editor button")?.focus();
                 }, () => account.authorize(did));
             };
+            edit.onclick = openEditor;
             editor.append(edit);
         }
         page.append(editor, el("h2", "Packages"));
@@ -367,6 +382,10 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             empty(finished.has("selected") ? "No published packages found for this account." : "Reading published packages…"));
         withPagination(page, paged);
         replaceBrowse(page);
+        if (pendingEditor === did && openEditor && account.editable(did)) {
+            pendingEditor = undefined;
+            openEditor();
+        }
         loadDescriptions();
     }
 
@@ -696,7 +715,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         show({ top: event.detail?.y ?? (location.hash ? undefined : 0) });
     }, { signal: controller.signal });
     const account = indexAccount({ root, registry: client, load: oauth, publisherRoute, navigate, signal,
-        changed: () => { editing = undefined; schedule(); } });
+        changed: editDid => { editing = undefined; pendingEditor = editDid; schedule(); } });
     show();
     void client.scan(update);
     return () => {

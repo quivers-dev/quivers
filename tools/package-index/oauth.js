@@ -19,7 +19,11 @@ export function profileOAuth() {
     }).then(async client => {
         let restored, error;
         try { restored = await client.init(); }
-        catch (problem) { error = problem; }
+        catch (problem) {
+            error = problem;
+            // Canceling an edit grant can leave a valid identity-only session.
+            restored = await client.initRestore().catch(() => undefined);
+        }
         return { client, restored, error };
     }).catch(error => { boot = undefined; throw error; });
     return boot;

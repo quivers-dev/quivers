@@ -4,7 +4,7 @@ import { pageSlice } from "./browse.js";
 import { registry, PROFILE } from "./catalog.js";
 import { packageConnections, packageOrder, shortDescription } from "./discovery.js";
 import { readmeDescription, render } from "./reader.js";
-import { mayEditProfile, PROFILE_SCOPE, saveProfile } from "./profile.js";
+import { mayEditProfile, PROFILE_SCOPE, readProfileLinks, saveProfile } from "./profile.js";
 import { ALICE, BOB, fixture, respond } from "./fixtures.js";
 
 test("ranks packages by distinct current dependents and preserves the official-first default", () => {
@@ -121,6 +121,50 @@ test("writes the authenticated publisher’s own record with the actual narrow g
     assert.equal(writes[0].swapRecord, null);
     assert.deepEqual(writes[1], { repo: ALICE, collection: PROFILE, rkey: "self", swapRecord: "old",
         record: { $type: PROFILE, displayName: "Alice", description: "A test profile.", website: "https://alice.example/" } });
+});
+
+test("profile link edits preserve unknown fields and reject unsafe URLs and oversized labels", async () => {
+    const uri = `at://${ALICE}/${PROFILE}/self`;
+    const existing = { uri, cid: "previous", value: {
+        $type: PROFILE, website: "https://alice.example/", note: "Retain this property.",
+        links: [{ url: "https://bsky.app/profile/alice.example", configuration: { value: 1 } }],
+    } };
+    const writes = [];
+    const session = {
+        sub: ALICE,
+        getTokenInfo: async () => ({ scope: PROFILE_SCOPE }),
+        fetchHandler: async (_, { body }) => {
+            writes.push(JSON.parse(body));
+            return Response.json({ cid: "updated", uri });
+        },
+    };
+    const fields = { displayName: "Alice", description: "Links to Quivers projects.", website: "https://alice.example/" };
+    for (const link of [
+        { url: "http://alice.example/", label: "" },
+        { url: "https://alice:secret@alice.example/", label: "" },
+        { url: "https://alice.example/" + "a".repeat(2048), label: "" },
+        { url: "https://alice.example/", label: "a".repeat(65) },
+        { url: "https://alice.example/", label: "👩‍💻".repeat(32) },
+    ]) {
+        await assert.rejects(saveProfile(session, ALICE, { ...fields, links: [link] }, existing), /HTTPS URL/);
+    }
+    await assert.rejects(saveProfile(session, ALICE, { ...fields,
+        links: Array(13).fill({ url: "https://alice.example/", label: "" }),
+    }, existing), /12 links/);
+    assert.equal(writes.length, 0);
+    const saved = await saveProfile(session, ALICE, { ...fields,
+        links: [{ index: 0, url: "https://bsky.app/profile/alice.example", label: "Bluesky" },
+            { url: "https://other.example:8443/tools", label: "" }],
+    }, existing);
+    assert.equal(writes[0].swapRecord, "previous");
+    assert.equal(saved.value.note, existing.value.note);
+    assert.deepEqual(saved.value.links, [
+        { url: "https://bsky.app/profile/alice.example", label: "Bluesky", configuration: { value: 1 } },
+        { url: "https://other.example:8443/tools" },
+    ]);
+    assert.deepEqual(readProfileLinks([{ url: "javascript:alert(1)" }, ...saved.value.links]),
+        [{ url: "https://bsky.app/profile/alice.example", label: "Bluesky", index: 1 },
+            { url: "https://other.example:8443/tools", label: "", index: 2 }]);
 });
 
 test("renders literate mathematics while leaving code, currency, and TeX HTML inert", () => {

@@ -1,5 +1,6 @@
 import { el } from "./dom.js";
 import { PAGE_SIZE, latestRelease, profileFields } from "./discovery.js";
+import { MAX_PROFILE_LINKS } from "./profile.js";
 
 export function empty(message) {
     return el("p", message, "qv-empty");
@@ -64,13 +65,58 @@ export function publisherRows(items, { publisherLink }) {
     return table;
 }
 
+function linkEditor(links) {
+    const fieldset = el("fieldset", null, "qv-profile-link-fields");
+    const rows = el("div");
+    const add = el("button", "Add a link");
+    add.type = "button";
+    const fields = new Map();
+    function append({ index, label = "", url = "" } = {}) {
+        const row = el("div", null, "qv-profile-link-row");
+        const inputs = {};
+        for (const [key, title, value, type, maximum] of [
+            ["url", "HTTPS URL", url, "url", 2048],
+            ["label", "Link label (optional)", label, "text", 256],
+        ]) {
+            const group = el("label", title);
+            const field = el("input");
+            field.type = type;
+            field.value = value;
+            field.maxLength = maximum;
+            group.append(field);
+            row.append(group);
+            inputs[key] = field;
+        }
+        const remove = el("button", "Remove link");
+        remove.type = "button";
+        remove.onclick = () => {
+            const next = row.nextElementSibling ?? row.previousElementSibling;
+            row.remove();
+            fields.delete(row);
+            add.disabled = false;
+            (next?.querySelector("input") ?? add).focus();
+        };
+        row.append(remove);
+        rows.append(row);
+        fields.set(row, { ...inputs, index });
+        add.disabled = fields.size >= MAX_PROFILE_LINKS;
+        return inputs.url;
+    }
+    for (const link of links) append(link);
+    add.onclick = () => append().focus();
+    fieldset.append(el("legend", "Profile links"), rows, add);
+    const values = () => Array.from(fields.values(), ({ index, label, url }) =>
+        ({ index, label: label.value, url: url.value }));
+    return { fieldset, values };
+}
+
 export function editProfile(container, record, save, cancel, authorize) {
     const current = profileFields(record);
     const form = el("form", null, "qv-edit-profile");
     const fields = {};
     for (const [key, label, type, maximum] of [
         ["displayName", "Display name", "text", 64],
-        ["description", "Bio", "textarea", 256],
+        ["description", "Publisher description", "textarea", 256],
         ["website", "HTTPS website", "url", 2048],
     ]) {
         const group = el("label", label);
@@ -82,8 +128,16 @@ export function editProfile(container, record, save, cancel, authorize) {
         input.name = key;
         group.append(input);
         form.append(group);
+        if (key === "description") {
+            const hint = el("p", "Shown on your Quivers publisher profile.", "qv-field-hint");
+            hint.id = "qv-publisher-description-hint";
+            input.setAttribute("aria-describedby", hint.id);
+            form.append(hint);
+        }
         fields[key] = input;
     }
+    const links = linkEditor(current.links);
+    form.append(links.fieldset);
     const actions = el("div", null, "qv-form-actions");
     const submit = el("button", "Save profile");
     const back = el("button", "Cancel");
@@ -102,6 +156,7 @@ export function editProfile(container, record, save, cancel, authorize) {
         submit.disabled = true;
         status.textContent = "Saving profile…";
         const values = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value]));
+        values.links = links.values();
         try { await save(values); }
         catch (error) {
             status.textContent = error.message;

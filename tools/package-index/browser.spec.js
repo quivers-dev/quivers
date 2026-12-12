@@ -268,6 +268,12 @@ test("account header, narrow profile editing, fallback initials, and palette per
             try { return route.fulfill({ body: await readFile(path), contentType: mime[extname(path)] }); }
             catch { return route.fulfill({ status: 404 }); }
         }
+        if (url.pathname === "/xrpc/app.bsky.actor.searchActorsTypeahead") {
+            expect(url.searchParams.get("limit")).toBe("8");
+            const query = url.searchParams.get("q");
+            return route.fulfill({ json: { actors: query?.startsWith("ali") ?
+                [{ did: ALICE, handle: "alice.example", displayName: "Alice Example" }] : [] } });
+        }
         if (["plc.directory", "bob.example", "pds.example", "constellation.microcosm.blue", "bsky.network",
             "public.api.bsky.app"].includes(url.hostname)) {
             const data = respond(url.href);
@@ -280,7 +286,7 @@ test("account header, narrow profile editing, fallback initials, and palette per
     await page.getByLabel("Account menu for @alice.example").press("Enter");
     await page.getByRole("link", { name: "Publisher profile" }).click();
     await page.getByRole("button", { name: "Edit profile" }).click();
-    await page.getByLabel("Bio", { exact: true }).fill("Updated profile.");
+    await page.getByLabel("Publisher description", { exact: true }).fill("Updated profile.");
     await page.getByRole("button", { name: "Save profile" }).click();
     await expect(page.getByText("Updated profile.")).toBeVisible();
     expect(writes).toHaveLength(1);
@@ -302,7 +308,23 @@ test("account header, narrow profile editing, fallback initials, and palette per
     await expect(page.getByRole("button", { name: "Edit profile" })).toHaveCount(0);
     expect(await page.evaluate(() => window.mockSignedOut)).toBe(true);
     await signIn.click();
-    await page.getByLabel("AT Protocol handle").fill("alice.example");
+    const handle = page.getByRole("combobox", { name: "AT Protocol handle" });
+    await handle.fill("ali");
+    const option = page.getByRole("option", { name: "Alice Example @alice.example" });
+    await expect(option).toBeVisible();
+    await handle.press("ArrowDown");
+    await expect(option).toHaveAttribute("aria-selected", "true");
+    await expect(handle).toHaveAttribute("aria-activedescendant", await option.getAttribute("id"));
+    await handle.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Sign in to Quivers" })).toBeVisible();
+    await expect(option).toHaveCount(0);
+    await handle.press("ArrowDown");
+    await expect(option).toBeVisible();
+    await handle.press("ArrowDown");
+    await handle.press("Enter");
+    await expect(handle).toHaveValue("alice.example");
+    await expect(handle).toBeFocused();
+    expect(await page.evaluate(() => window.mockSignIn)).toBeUndefined();
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByText("Could not start sign-in. Check the handle and try again.")).toBeVisible();
     expect(await page.evaluate(() => window.mockSignIn)).toEqual({
@@ -450,4 +472,97 @@ test("documentation search and ordinary MathJax retain their controls and render
     await search.press("Escape");
     await expect(toggle).not.toBeChecked();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
+test("the owner can create a profile before publishing, and consent opens the editor", async ({ page }) => {
+    const owner = "did:plc:" + "c".repeat(24);
+    const profile = "dev.quivers.actor.profile";
+    const scope = "atproto repo:" + profile + "?action=create&action=update";
+    const writes = [];
+    await page.addInitScript(did => localStorage.setItem("qv-index-account", did), owner);
+    await page.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (url.origin === "https://quivers.dev") {
+            if (/\/oauth-[^/]+\.js$/.test(url.pathname)) return route.fulfill({
+                contentType: "text/javascript", body: `
+                    export async function profileOAuth() {
+                        const subject = ${JSON.stringify(owner)};
+                        const options = JSON.parse(sessionStorage.getItem("mockGrant"));
+                        const session = {
+                            sub: subject,
+                            getTokenInfo: async () => ({ scope: options?.scope || "atproto" }),
+                            fetchHandler: (path, request) => fetch(path, request),
+                        };
+                        return { client: { signIn: async (did, grant) => {
+                            sessionStorage.setItem("mockGrant", JSON.stringify({ did, ...grant }));
+                            location.reload();
+                        } }, restored: { session, state: options?.state } };
+                    }`,
+            });
+            if (url.pathname === "/xrpc/com.atproto.repo.putRecord") {
+                const body = route.request().postDataJSON();
+                writes.push(body);
+                return route.fulfill({ json: { uri: `at://${owner}/${profile}/self`, cid: "mock-profile" } });
+            }
+            const path = resolve(root, "." + url.pathname, url.pathname.endsWith("/") ? "index.html" : "");
+            try { return route.fulfill({ body: await readFile(path), contentType: mime[extname(path)] }); }
+            catch { return route.fulfill({ status: 404 }); }
+        }
+        if (url.hostname === "plc.directory" && url.pathname === "/" + owner) return route.fulfill({ json: {
+            id: owner, alsoKnownAs: ["at://new.example"], service: [
+                { id: "#atproto_pds", type: "AtprotoPersonalDataServer", serviceEndpoint: "https://pds.example" },
+            ],
+        } });
+        if (url.hostname === "public.api.bsky.app" && url.searchParams.get("handle") === "new.example")
+            return route.fulfill({ json: { did: owner } });
+        if (url.hostname === "pds.example" && url.searchParams.get("repo") === owner) {
+            const collection = url.searchParams.get("collection");
+            if (url.pathname.endsWith("/listRecords")) return route.fulfill({ json: { records: [] } });
+            if (collection === "app.bsky.actor.profile") return route.fulfill({ json: {
+                uri: `at://${owner}/app.bsky.actor.profile/self`,
+                value: { $type: collection, description: "Only on Bluesky." },
+            } });
+            return route.fulfill({ status: 400, json: { error: "RecordNotFound" } });
+        }
+        if (["plc.directory", "bob.example", "pds.example", "constellation.microcosm.blue", "bsky.network",
+            "public.api.bsky.app"].includes(url.hostname)) {
+            const data = respond(url.href);
+            return route.fulfill({ status: data.error ? 400 : 200, json: data });
+        }
+        return route.abort();
+    });
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ publisher: owner }));
+    await expect(page.getByRole("heading", { name: "@new.example" })).toBeVisible();
+    await expect(page.getByText("No published packages found for this account.")).toBeVisible();
+    await expect(page.getByText("Only on Bluesky.")).toHaveCount(0);
+    await page.getByRole("button", { name: "Edit profile" }).click();
+    await expect(page.getByLabel("Display name")).toBeFocused();
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("mockGrant")))).toEqual({
+        did: owner, scope, state: owner,
+    });
+    await page.getByLabel("Display name").fill("New publisher");
+    await page.getByLabel("Publisher description").fill("About my Quivers packages.");
+    await page.getByRole("button", { name: "Add a link" }).click();
+    await expect(page.getByLabel("HTTPS URL", { exact: true })).toBeFocused();
+    await page.getByLabel("HTTPS URL", { exact: true }).fill("https://bsky.app/profile/new.example");
+    await page.getByLabel("Link label (optional)", { exact: true }).fill("Bluesky");
+    await page.getByRole("button", { name: "Add a link" }).click();
+    await page.getByLabel("HTTPS URL", { exact: true }).last().fill("https://example.org/projects");
+    await page.getByRole("button", { name: "Save profile" }).click();
+    await expect(page.getByRole("heading", { name: "New publisher" })).toBeVisible();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ repo: owner, collection: profile, rkey: "self", swapRecord: null,
+        record: { links: [{ url: "https://bsky.app/profile/new.example", label: "Bluesky" }, { url: "https://example.org/projects" }] } });
+    const links = page.getByRole("list", { name: "Publisher links" });
+    await expect(links.getByRole("link", { name: "Bluesky" })).toHaveAttribute("href", "https://bsky.app/profile/new.example");
+    await expect(links.getByRole("link", { name: "example.org" })).toHaveAttribute("href", "https://example.org/projects");
+    await page.getByRole("button", { name: "Edit profile" }).click();
+    await page.getByRole("button", { name: "Remove link" }).last().click();
+    await page.getByRole("button", { name: "Save profile" }).click();
+    await expect(links.getByRole("link", { name: "example.org" })).toHaveCount(0);
+    expect(writes[1].swapRecord).toBe("mock-profile");
+    expect(writes[1].record.links).toHaveLength(1);
+    await page.getByRole("link", { name: "Publishers", exact: true }).click();
+    await expect(page.locator(".qv-publisher-row")).toHaveCount(2);
+    await expect(page.locator(".qv-publisher-row").getByText("@new.example")).toHaveCount(0);
 });

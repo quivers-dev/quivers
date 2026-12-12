@@ -1,4 +1,5 @@
 import { el } from "./dom.js";
+import { handleInput } from "./handle-input.js";
 import { handleName, identity } from "./catalog.js";
 import { mayEditProfile, PROFILE_SCOPE } from "./profile.js";
 
@@ -38,12 +39,15 @@ export function indexAccount({ root, registry, load, publisherRoute, navigate, c
     const dialog = el("dialog", null, "qv-sign-in");
     dialog.setAttribute("aria-label", "Sign in to Quivers");
     const form = el("form");
-    const label = el("label", "AT Protocol handle");
     const identifier = el("input");
+    identifier.type = "text";
+    identifier.spellcheck = false;
+    identifier.autocapitalize = "none";
     identifier.required = true;
     identifier.placeholder = "you.example";
     identifier.autocomplete = "username";
-    label.append(identifier);
+    const handle = handleInput(identifier, signal);
+    dialog.addEventListener("close", handle.close, { signal });
     const actions = el("div", null, "qv-form-actions");
     const submit = el("button", "Continue");
     submit.type = "submit";
@@ -53,7 +57,7 @@ export function indexAccount({ root, registry, load, publisherRoute, navigate, c
     const message = el("p", "");
     message.setAttribute("role", "status");
     actions.append(submit, cancel);
-    form.append(el("h2", "Sign in to Quivers"), label, actions, message);
+    form.append(el("h2", "Sign in to Quivers"), handle.group, actions, message);
     dialog.append(form);
     root.append(dialog);
 
@@ -145,6 +149,7 @@ export function indexAccount({ root, registry, load, publisherRoute, navigate, c
     }
     form.onsubmit = async event => {
         event.preventDefault();
+        handle.close();
         const input = identifier.value.trim().replace(/^@/, "");
         const subject = handleName(input) || (identity(input) && input);
         if (!subject) {
@@ -161,11 +166,12 @@ export function indexAccount({ root, registry, load, publisherRoute, navigate, c
     };
     paint();
     const callback = new URLSearchParams(location.hash.slice(1));
-    if (storedAccount() || (callback.has("state") && (callback.has("code") || callback.has("error")))) {
+    const previousAccount = storedAccount();
+    if (previousAccount || (callback.has("state") && (callback.has("code") || callback.has("error")))) {
         void initialize().then(async ({ restored, error }) => {
             if (signal.aborted) return;
             const incoming = restored?.session;
-            if (error || !identity(incoming?.sub) || (restored.state && restored.state !== incoming.sub)) {
+            if (!identity(incoming?.sub) || (restored.state && restored.state !== incoming.sub)) {
                 storedAccount(null);
                 if (error || incoming) notify("Sign-in did not complete. Check your account and try again.");
                 return;
@@ -181,11 +187,12 @@ export function indexAccount({ root, registry, load, publisherRoute, navigate, c
             session = incoming;
             storedAccount(session.sub);
             paint();
-            changed();
-            if (restored.state) {
-                if (!writable) notify("You signed in, but did not grant permission to edit your profile.");
-                navigate(publisherRoute(session.sub), ".qv-publisher h1");
-            }
+            const editAfterSignIn = restored.state && writable ? session.sub : undefined;
+            changed(editAfterSignIn);
+            if (error || (restored.state && !writable))
+                notify("Profile editing permission was not granted.");
+            if (restored.state || (error && previousAccount === session.sub))
+                navigate(publisherRoute(session.sub), editAfterSignIn ? undefined : ".qv-publisher h1");
         }).catch(() => {
             if (!signal.aborted) notify("Could not restore the account session. Sign in again.");
         });
