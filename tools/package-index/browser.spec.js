@@ -411,7 +411,26 @@ test("documentation search and ordinary MathJax retain their controls and render
         return Math.abs(p.left - pre.left) < 1 && Math.abs(p.right - pre.right) < 1;
     });
     await expect.poll(widths).toBe(true);
-    await page.setViewportSize({ width: 375, height: 800 });
-    await expect.poll(widths).toBe(true);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const toggle = page.locator("[data-md-toggle=search]");
+    await expect(toggle).toBeChecked();
+    for (const width of [375, 320]) {
+        await page.setViewportSize({ width, height: 800 });
+        const viewport = await page.locator(".md-search").evaluate(async search => {
+            // Sample frames during the desktop-to-mobile transition, including
+            // the transformed overlay even if root scrolling is locked.
+            let documentWidth = 0, overlayWidth = 0, panelRight = 0;
+            for (let frame = 0; frame < 24; frame++) {
+                await new Promise(requestAnimationFrame);
+                documentWidth = Math.max(documentWidth, document.documentElement.scrollWidth);
+                overlayWidth = Math.max(overlayWidth, search.querySelector(".md-search__overlay").getBoundingClientRect().width);
+                panelRight = Math.max(panelRight, search.querySelector(".md-search__inner").getBoundingClientRect().right);
+            }
+            return { documentWidth, overlayWidth, panelRight };
+        });
+        expect(viewport).toEqual({ documentWidth: width, overlayWidth: width, panelRight: width });
+        await expect.poll(widths).toBe(true);
+    }
+    await search.press("Escape");
+    await expect(toggle).not.toBeChecked();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });

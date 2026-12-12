@@ -255,6 +255,26 @@ body {
   opacity: 1;
 }
 
+/* Mobile search fills the viewport. Fade its backdrop in place so a search
+   opened at desktop width can cross the breakpoint without widening the page. */
+@media screen and (max-width: 59.984375em) {
+  .md-header .md-search__overlay,
+  [data-md-toggle="search"]:checked ~ .md-header .md-search__overlay {
+    position: fixed;
+    inset: 0;
+    width: auto;
+    height: auto;
+    border-radius: 0;
+    transform: none;
+    transition: opacity 0.2s;
+  }
+
+  [dir="ltr"] .md-header .md-search__inner,
+  [dir="rtl"] .md-header .md-search__inner {
+    transform: none;
+  }
+}
+
 /* Three-rail reading shell */
 
 .md-main__inner {
