@@ -26,8 +26,9 @@ build its manifest resolves to. It provides:
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import didactic.api as dx
 
@@ -101,6 +102,9 @@ from quivers.packages.sources import (
 from quivers.qiec.content_hash import module_hashes, tagged_digest
 from quivers.qiec.module import QiecModule
 from quivers.qiec.names import split_module
+
+if TYPE_CHECKING:
+    from quivers.packages._lock_workers import LockCheck
 
 type PackageErrorCode = Literal[
     "package-module-private",
@@ -821,6 +825,15 @@ class Workspace:
         CompileError
             If a module does not compile.
         """
+        built = tuple(
+            self.build_module(path, resolution)
+            for path in self._package_modules(package, resolution)
+        )
+        self._check_holes(package, {hole for module in built for hole in module.holes})
+        return built
+
+    @staticmethod
+    def _package_modules(package: Package, resolution: Resolution) -> tuple[str, ...]:
         available = package.module_paths()
         for exposed in package.manifest.modules:
             if exposed not in available:
@@ -829,14 +842,11 @@ class Workspace:
                     f"package {package.name} exposes {exposed}, which is no file "
                     f"below {package.module_root()}",
                 )
-        modules = (
+        return (
             available
             if package.name == resolution.root.name
             else package.manifest.modules
         )
-        built = tuple(self.build_module(path, resolution) for path in modules)
-        self._check_holes(package, built)
-        return built
 
     def pinned_modules(
         self, package: Package, resolution: Resolution
@@ -874,9 +884,8 @@ class Workspace:
         return self.build_package(package, resolution)
 
     @staticmethod
-    def _check_holes(package: Package, built: tuple[BuiltModule, ...]) -> None:
+    def _check_holes(package: Package, declared: set[str]) -> None:
         listed = {hole.path for hole in package.manifest.holes}
-        declared = {hole for module in built for hole in module.holes}
         for path in sorted(declared - listed):
             raise PackageError(
                 "package-hole-unlisted",
@@ -893,8 +902,14 @@ class Workspace:
 
     # -- locking and building -------------------------------------------------
 
-    def lock(self, *, features: tuple[str, ...] | None = None) -> Lockfile:
-        """Resolve the manifest afresh, check every package, and pin it.
+    def lock(
+        self,
+        *,
+        features: tuple[str, ...] | None = None,
+        check: bool = True,
+        jobs: int = 1,
+    ) -> Lockfile:
+        """Resolve the manifest afresh and pin its packages and data.
 
         Parameters
         ----------
@@ -918,13 +933,19 @@ class Workspace:
         CompileError
             If a module does not compile.
         """
-        lockfile = self.plan_lock(features=features)
+        lockfile = self.plan_lock(features=features, check=check, jobs=jobs)
         self.write_lock(lockfile)
         return lockfile
 
-    def plan_lock(self, *, features: tuple[str, ...] | None = None) -> Lockfile:
-        """Resolve and verify a package lock before writing it."""
-        return self._lockfile(self.resolve(features=features))
+    def plan_lock(
+        self,
+        *,
+        features: tuple[str, ...] | None = None,
+        check: bool = True,
+        jobs: int = 1,
+    ) -> Lockfile:
+        """Prepare the lock `lock` would write, with the same options."""
+        return self._lockfile(self.resolve(features=features), check=check, jobs=jobs)
 
     def _lock_guard(self) -> Path:
         directory = self.root / ".qvr"
@@ -941,9 +962,17 @@ class Workspace:
             file.write_text(render_lockfile(lockfile), encoding="utf-8")
 
     def edit_dependencies(
-        self, edit: Callable[[str], str], *, relock: bool = True, adding: bool = False
+        self,
+        edit: Callable[[str], str],
+        *,
+        relock: bool = True,
+        adding: bool = False,
+        jobs: int = 1,
     ) -> Lockfile | None:
-        """Apply a dependency edit and prepare both files before replacing either."""
+        """Prepare the edited manifest and checked lock before replacing either.
+
+        ``jobs`` sets the maximum number of worker processes when relocking.
+        """
         with exclusive_file_lock(self._lock_guard()):
             path = self.root / MANIFEST_NAME
             original = path.read_bytes()
@@ -951,7 +980,9 @@ class Workspace:
             manifest = parse_manifest(text, where=str(path))
             locked = read_lockfile(self.root) if relock else None
             updated = (
-                self._lockfile(self._resolve_edit(manifest, locked, adding=adding))
+                self._lockfile(
+                    self._resolve_edit(manifest, locked, adding=adding), jobs=jobs
+                )
                 if relock
                 else None
             )
@@ -1018,13 +1049,17 @@ class Workspace:
             self._check_retained_sources(locked, resolution)
         return resolution
 
-    def update(self, name: str, *, dry_run: bool = False) -> Lockfile:
+    def update(self, name: str, *, dry_run: bool = False, jobs: int = 1) -> Lockfile:
         """Update one locked dependency, holding compatible selections for other packages.
 
         Parameters
         ----------
         name : str
             The locked package to update.
+        dry_run : bool
+            Prepare the update without writing it.
+        jobs : int
+            Maximum number of worker processes for module checks.
 
         Returns
         -------
@@ -1032,9 +1067,9 @@ class Workspace:
             The updated lockfile, also written beside the manifest.
         """
         with exclusive_file_lock(self._lock_guard()):
-            return self._update(name, dry_run=dry_run)
+            return self._update(name, dry_run=dry_run, jobs=jobs)
 
-    def _update(self, name: str, *, dry_run: bool) -> Lockfile:
+    def _update(self, name: str, *, dry_run: bool, jobs: int) -> Lockfile:
         locked = read_lockfile(self.root)
         if locked is None:
             raise ResolutionError("Run qvr lock before qvr update.")
@@ -1098,7 +1133,7 @@ class Workspace:
                 f"no compatible update for {name} {target.version.render()}"
             )
         self._check_retained_sources(locked, resolution, replacing=name)
-        updated = self._lockfile(resolution).with_(selective=True)
+        updated = self._lockfile(resolution, jobs=jobs).with_(selective=True)
         if not dry_run:
             self._write_lock(updated)
         return updated
@@ -1139,36 +1174,75 @@ class Workspace:
             standard_library_root=self.standard_library_root,
         )
 
-    def _lockfile(self, resolution: Resolution) -> Lockfile:
-        packages: list[LockedPackage] = []
-        for package in resolution.packages:
-            built = self.pinned_modules(package, resolution)
-            pins = tuple(module.pin() for module in built)
-            data = _pin_package_data(package)
-            if package.source in ("index", "atproto"):
+    def _lockfile(
+        self, resolution: Resolution, *, check: bool = True, jobs: int = 1
+    ) -> Lockfile:
+        if jobs < 1:
+            raise ValueError("jobs must be at least one")
+        root = resolution.root
+        # Link overrides can change the checked core of a published module.
+        linked = not check and bool(self.links(resolution))
+        published = {
+            package.name
+            for package in resolution.packages
+            if package.source in ("index", "atproto")
+        }
+        reuse = published if not (check or linked) else set()
+        work = tuple(
+            module
+            for package in resolution.packages
+            if package.source != "builtin" and package.name not in reuse
+            for module in package.manifest.modules
+        )
+        if check and jobs > 1:
+            work += root.module_paths()
+        workers: AbstractContextManager[Callable[[str], LockCheck] | None] = (
+            nullcontext()
+        )
+        if jobs > 1 and len(work) > 1:
+            from quivers.packages._lock_workers import lock_workers
+
+            workers = lock_workers(self, resolution, work, jobs)
+        with workers as read:
+            packages: list[LockedPackage] = []
+            for package in resolution.packages:
                 authority = (
                     f"index {package.location} publishes"
                     if package.source == "index"
                     else f"{package.location} publishes"
                 )
-                _compare_pins(package, package.published, pins, authority)
-                _compare_data_pins(package, package.published_data, data, authority)
-            packages.append(
-                LockedPackage(
-                    name=package.name,
-                    version=package.version,
-                    source=package.source,
-                    location=package.location,
-                    commit=package.commit,
-                    revision=package.revision,
-                    record=package.record,
-                    dependencies=resolution.dependencies_of(package.name),
-                    modules=pins,
-                    data=data,
+                if package.name in reuse:
+                    modules = self._package_modules(package, resolution)
+                    pins = _published_pins(package, modules, authority)
+                else:
+                    pins = self._checked_pins(package, resolution, read)
+                data = _pin_package_data(package)
+                if package.name in published:
+                    if package.name not in reuse:
+                        _compare_pins(package, package.published, pins, authority)
+                    _compare_data_pins(package, package.published_data, data, authority)
+                packages.append(
+                    LockedPackage(
+                        name=package.name,
+                        version=package.version,
+                        source=package.source,
+                        location=package.location,
+                        commit=package.commit,
+                        revision=package.revision,
+                        record=package.record,
+                        dependencies=resolution.dependencies_of(package.name),
+                        modules=pins,
+                        data=data,
+                    )
                 )
-            )
-        data = _pin_package_data(resolution.root)
-        self.build_package(resolution.root, resolution)
+            data = _pin_package_data(root)
+            if check:
+                if read is None:
+                    self.build_package(root, resolution)
+                else:
+                    self._checked_pins(root, resolution, read)
+            else:
+                self._package_modules(root, resolution)
         return Lockfile(
             root=resolution.root.name,
             dependencies=resolution.dependencies_of(resolution.root.name),
@@ -1180,6 +1254,26 @@ class Workspace:
             features=resolution.root.manifest.active_features,
             selective=resolution.selective,
         )
+
+    def _checked_pins(
+        self,
+        package: Package,
+        resolution: Resolution,
+        read: Callable[[str], LockCheck] | None,
+    ) -> tuple[LockedModule, ...]:
+        if read is None:
+            return tuple(
+                module.pin() for module in self.pinned_modules(package, resolution)
+            )
+        if package.source == "builtin":
+            return ()
+        checked = tuple(
+            read(path) for path in self._package_modules(package, resolution)
+        )
+        self._check_holes(
+            package, {hole for module in checked for hole in module.holes}
+        )
+        return tuple(module.pin for module in checked)
 
     def require_lock(self) -> Lockfile:
         """Read the current lockfile or diagnose a missing file."""
@@ -1409,6 +1503,40 @@ def _check_package_data(package: Package, pins: tuple[LockedData, ...]) -> None:
             check_data(by_name[spec.name], spec, Path(package.directory), package.name)
         except DataError as error:
             raise PackageError(error.code, error.message) from error
+
+
+def _published_pins(
+    package: Package, modules: tuple[str, ...], authority: str
+) -> tuple[LockedModule, ...]:
+    """Use a published version's hashes after checking its manifest's module set."""
+    pins: dict[str, LockedModule] = {}
+    for pin in package.published:
+        if pins.setdefault(pin.path, pin) != pin:
+            raise PackageError(
+                "package-pin-mismatch",
+                f"{authority} conflicting hashes for module {pin.path} of {package.describe()}",
+            )
+        for field, digest in (("core", pin.core), ("interface", pin.interface)):
+            if len(digest) != 64 or any(
+                char not in "0123456789abcdef" for char in digest
+            ):
+                raise PackageError(
+                    "package-pin-mismatch",
+                    f"{authority} an invalid {field} hash for module {pin.path} of {package.describe()}",
+                )
+    declared = set(modules)
+    for path in sorted(pins.keys() - declared):
+        raise PackageError(
+            "package-pin-mismatch",
+            f"{authority} module {path} of {package.describe()}, which the package no longer provides",
+        )
+    missing = sorted(declared - pins.keys())
+    if missing:
+        raise PackageError(
+            "package-pin-mismatch",
+            f"{package.describe()} provides {', '.join(missing)}, which {authority} no hash for",
+        )
+    return tuple(pins[path] for path in modules)
 
 
 def _compare_pins(

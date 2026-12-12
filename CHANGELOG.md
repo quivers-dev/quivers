@@ -4,13 +4,20 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.88.0] - 2026-12-11
+
 ### Added
 
 - The package index uses the documentation lexer's syntax highlighting for QVR source and tests. Its module and package graphs follow imports, dependencies, and dependents for the selected release.
 
+### Changed
+
+- `qvr lock` reuses the module hashes recorded by package publishers. Use `qvr build` to check those hashes and compile the root, or `qvr lock --check` to perform those checks before writing the lockfile. Independent module checks run in parallel, with an adjustable limit set by `--jobs`.
+
 ### Fixed
 
 - Package index navigation preserves scroll position across views and restores it with Back and Forward. Package help stays in the catalogue, and the site header distinguishes the index from the documentation sections.
+- Literate module documentation shows a collapsible outline with nested headings and marks the linked section.
 
 ## [0.87.0] - 2026-12-11
 

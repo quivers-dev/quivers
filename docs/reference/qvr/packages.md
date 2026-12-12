@@ -235,8 +235,8 @@ and `qvr test src` before removing any dependency.
 
 ## Resolution and the lockfile
 
-`qvr lock` resolves the manifest, checks every module of every package, and writes `qvr.lock`
-beside the manifest:
+`qvr lock` resolves the manifest and writes the selected sources and their pins to
+`qvr.lock` beside the manifest:
 
 ```bash
 $ qvr lock
@@ -244,6 +244,19 @@ locked discourse 0.3.0 (https://example.org/discourse.git at 3f0c1d9e2a7b), 2 mo
 locked worlds 1.0.0 (https://example.org/qvr-index.git), 1 module
 wrote /work/experiments/qvr.lock
 ```
+
+For registered releases, the lock takes module pins from the version record
+and checks them against the source manifest's list of exposed modules. It
+still pins data and computes module hashes for path and git dependencies.
+A build with hole links also checks dependency modules during locking, since
+the links may affect the pins. `qvr build` checks the source against the lock
+and compiles the root package.
+
+Use `qvr lock --check` to check the published hashes and compile the root
+before writing the lock. Independent module checks run in parallel with up
+to four workers by default. Use `--jobs N` to set the limit or `--jobs 1` to
+check serially. The same worker limit applies to the checks run by `qvr add`,
+`qvr remove`, and `qvr update`.
 
 Resolution is minimal version selection [@cox2018minimal]: it visits every version any
 requirement names, with that version's own requirements, and selects for each package the largest
@@ -406,9 +419,10 @@ published is what dependents fetch), checks and pins its exposed modules and its
 [data](#data-dependencies), compares its interface with the newest version the index lists and
 refuses a version that understates the change, refuses a version already listed, and commits the
 entry in `INDEX`, a working tree of the index; pushing it is left to the publisher. A version in a
-git index depends only on packages of that index. `qvr lock` refuses an indexed version whose
-modules do not hash to what its entry publishes, or whose data does not pin to what its entry
-publishes (`package-data-mismatch`).
+git index depends only on packages of that index. `qvr build` and
+`qvr lock --check` check the source modules against their published hashes.
+Locking also refuses data whose pins disagree with the index
+(`package-data-mismatch`).
 
 ## Packages on atproto
 

@@ -56,6 +56,7 @@ from quivers.packages.atrepo import (  # noqa: E402
     actor_of,
 )
 from quivers.packages.bump import BumpError  # noqa: E402
+from quivers.packages.git import GitCache  # noqa: E402
 from quivers.packages.index import (  # noqa: E402
     IndexEntry,
     IndexRequirement,
@@ -545,6 +546,36 @@ def test_a_package_resolves_locks_and_builds_through_a_grant_or_its_publisher(
     rebuilt = Workspace(root).locked_build(lock).package("worlds")
     assert rebuilt is not None
     assert (rebuilt.source, rebuilt.record) == ("atproto", worlds.record)
+
+
+def test_fast_atproto_lock_reuses_published_pins_and_replays_offline(
+    network: FakeNetwork, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _publish_worlds(network, tmp_path)
+    root = _app(tmp_path, BY_HANDLE)
+    workspace = Workspace(root)
+    reference = workspace.lock()
+    lockfile = root / "qvr.lock"
+    original = lockfile.read_bytes()
+
+    with monkeypatch.context() as patch:
+
+        def fail(*_args: object, **_kwargs: object) -> None:
+            pytest.fail("a lock of published modules should not compile source")
+
+        patch.setattr(Workspace, "build_module", fail)
+        assert workspace.lock(check=False, jobs=2) == reference
+        assert lockfile.read_bytes() == original
+        workspace.fetch()
+
+    def no_network(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("offline build must use cached records and sources")
+
+    monkeypatch.setattr(atindex, "connect_repository", no_network)
+    monkeypatch.setattr(GitCache, "fetch", no_network)
+    locked, built = workspace.build(offline=True)
+    assert locked == reference
+    assert [module.path for module in built] == ["app.run"]
 
 
 def test_an_index_that_grants_no_such_name_is_refused(
