@@ -1,4 +1,8 @@
 ---
+description: Find QVR packages, browse their dependencies, and read versioned documentation from the Quivers package index on AT Protocol.
+social_title: Quivers Package Index
+social_image: assets/quivers-index-og.png
+social_image_alt: Quivers Package Index, with a graph showing dependencies among five grammar packages.
 hide:
   - toc
   - navigation
