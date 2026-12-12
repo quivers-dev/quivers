@@ -13,6 +13,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - Publishers can set a short package description and searchable tags with `qvr metadata`. Tags can refer to concepts in Wikidata or other knowledge bases. These edits leave published version pins unchanged.
 - Publisher profiles support custom links and a Quivers bio. Sign-in suggests handles, and account owners can edit their profiles before publishing a package.
 
+### Changed
+
+- The semantics gallery shows how published grammar packages combine with QVR models of quantifier scope, entailment, reading time, and term reconstruction.
+
 ### Fixed
 
 - Literate package documentation renders inline and displayed mathematics. Code blocks and tables share the surrounding text’s reading width. Long lines and wide tables scroll inside their blocks.

@@ -1,18 +1,16 @@
 # Quantifier Scope from Evaluation Order in the Continuation Monad
 #
 # The grammar extends the monadic combinators of
-# quantifier_scope.continuations with std.grammar.ccg.semantics's
-# application, which applies a determiner to its noun and a verb to its
-# object, and reads its words from quantifier_scope.words. A sentence
-# with one quantifier has one derivation; a transitive sentence with two
-# has exactly two, surface and inverse, and the chart's goal weight sums
-# over them. `reading` gives an item's meaning in normal form, a term of
-# std.syntax.lambda.
+# quantifier_scope.continuations with the application rules in ccg.semantics.
+# Applying a determiner to a noun produces a quantified noun phrase.
+# When two such phrases combine with a transitive verb, the chart sums
+# over the surface and inverse derivations. `reading` normalizes the
+# meaning of a chart item.
 
 import std.semiring
 import std.data as D
 import std.syntax.lambda as L
-import std.grammar.ccg.semantics as M
+import ccg.semantics as M
 import quantifier_scope.continuations (Scope, continuation_categories)
 import quantifier_scope.words (Words, word_constants)
 
@@ -26,20 +24,17 @@ meta define scope_quote : Morph !{} =
     let clauses <- seq_append(categories, words)
     return Morph(clauses)
 
-#! The grammar: the monadic combinators, application, and the words.
+#! Combine the continuation rules with application and the lexicon.
 deduction QScope[W = std.semiring.LogProb] : Term -> Term [start=S, depth=4] deriving (Quote[M.Sign via scope_quote])
     extends Scope, M.ReifiedBinding, M.Application per instance
     lexicon Words
 
-#! An item's meaning in normal form: `None` for an item whose meaning
-#! has a free variable, which no item of this grammar has.
+#! Quote an item and normalize its meaning when the term is closed.
 define reading(item : QScope.Item) : D.Option[L.Lambda.Term] !{} =
     let sign <- QScope.Item.quote(item)
     M.normal_meaning(sign)
 
-#! The grammar's contribution to a probabilistic program: the log-sum
-#! over every derivation of S, and thus over both scope readings of a
-#! doubly quantified sentence, of the learnable log-weights each uses.
+#! Score a sentence by summing over its weighted derivations.
 program fit_scope : Term -> LogWeight
     let log_weight <- QScope.run(sentence)
     score log_Z = weight_value(log_weight)

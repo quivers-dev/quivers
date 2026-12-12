@@ -1,6 +1,6 @@
 """End-to-end tests for the shipped term-autoencoder example.
 
-Compiles ``docs/examples/source/term_autoencoder.qvr``, the gallery
+Compiles ``docs/examples/source/term_autoencoder/term_autoencoder.qvr``, the gallery
 example for the combined signature / encoder / decoder / loss
 surface, and exercises the full round trip: fold a term into a code
 vector, sample and score terms from the code, and evaluate the
@@ -44,6 +44,7 @@ _EXAMPLE = (
     / "docs"
     / "examples"
     / "source"
+    / "term_autoencoder"
     / "term_autoencoder.qvr"
 )
 

@@ -15,7 +15,8 @@ from pathlib import Path
 
 from quivers.dsl import load
 from quivers.dsl.ast_nodes import Module
-from quivers.dsl.modules import interpret_file
+from quivers.dsl.modules import interpret, interpret_file
+from quivers.packages import load_package_file
 from quivers.program import Program
 from quivers.stochastic.agenda import DeductionSystem
 
@@ -101,7 +102,11 @@ def gallery_module(stem: str) -> Module:
     FileNotFoundError
         If the gallery has no example of that stem.
     """
-    return interpret_file(gallery_root(stem)).module
+    path = gallery_root(stem)
+    graph = load_package_file(path)
+    if graph is not None:
+        return interpret(graph).module
+    return interpret_file(path).module
 
 
 def gallery_roots() -> list[Path]:

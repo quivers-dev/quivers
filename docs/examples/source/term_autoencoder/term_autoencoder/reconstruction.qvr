@@ -1,0 +1,50 @@
+import grammar.derivation as V
+import std.data as D
+
+export record Encoded {code : Real, error : Real}
+
+#! Equations (2)–(4) of Socher et al. (2011, §2.2) for one-dimensional
+#! child embeddings, zero biases, and fixed encoder and decoder weights.
+export define pair(left : Encoded, right : Encoded) : Encoded !{} =
+    let parent = tanh(left.code + 0.5 * right.code)
+    let left_error = left.code - 0.75 * parent
+    let right_error = right.code - 0.25 * parent
+    let local_error = 0.5 * (left_error * left_error + right_error * right_error)
+    return {code = parent, error = left.error + right.error + local_error}
+
+define tip(occurrence : V.Occurrence[Real]) : D.Option[Encoded] !{} =
+    let V.Occurs(embedding, _, _) = occurrence
+    return D.Some({code = embedding, error = 0.0})
+
+define branch(label : Real, address : D.List[Int], children : D.List[D.Option[Encoded]]) : D.Option[Encoded] !{} =
+    case children
+        D.Cons(D.Some(left), D.Cons(D.Some(right), D.Nil)) =>
+            let encoded <- pair(left, right)
+            return D.Some(encoded)
+        _ =>
+            return D.None
+
+#! Accumulate the local reconstruction errors over a fixed binary tree.
+export define reconstruct_tree(tree : V.Tree[Real]) : D.Option[Encoded] !{} =
+    V.fold[Real, D.Option[Encoded]](tree, tip, branch)
+
+define combine(left : V.Tree[Real], right : V.Tree[Real]) : V.Tree[Real] !{} =
+    return V.DerivationBranch(0.0, D.Cons(left, D.Cons(right, D.Nil)))
+
+define tree_error(x : Real, y : Real, z : Real) : Real !{} =
+    let xy <- combine(V.Tip(x, V.AtToken(0)), V.Tip(y, V.AtToken(1)))
+    let xyz <- combine(xy, V.Tip(z, V.AtToken(2)))
+    let encoded <- reconstruct_tree(xyz)
+    case encoded
+        D.Some(result) =>
+            return result.error
+        D.None =>
+            return 0.0
+
+object Datum : Real 3
+object Error : Real 1
+
+#! Check the bracketing ((x, y), z) without searching over trees.
+program reconstruction_error : Datum -> Error
+    let value <- tree_error(datum[0], datum[1], datum[2])
+    return value

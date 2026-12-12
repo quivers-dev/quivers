@@ -115,7 +115,6 @@ _EXPECTED_LOWER_REFUSAL: dict[str, str] = {
     "finite_state_dirichlet_allocation": "scan:marginal:no-lowering",
     "linear_gaussian_ssm": "scan:no-lowering",
     "lstm_lm": "scan:no-lowering",
-    "bayesian_semantics_case_study": "qiec:capability:search",
     "ccg": "qiec:capability:search",
     "custom_rules": "qiec:capability:search",
     "montague_nli": "qiec:capability:search",

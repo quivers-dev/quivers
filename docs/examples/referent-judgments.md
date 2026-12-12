@@ -2,19 +2,29 @@
 
 ## Overview
 
-A sentence introduces referent $a$ or $b$, and a subsequent pronoun can
-resolve to that referent or to a fixed alternative $c$. The program stores
-the introduced referent in a named state instance. Each choice instance has
-its own logit for the readings. The store's handler is inside those two
-choices, so the pronoun reads the referent for the current lexical reading.
+When a relative clause already suggests an explanation for an event,
+participants in a passage-completion task mention the direct object
+less often. Kehler and Rohde found that this shift also appeared in
+the interpretation of a subsequent pronoun. Their account predicts
+that the listener combines the next-mention prior with the probability
+that a speaker would choose a pronoun for each referent. See [Kehler and
+Rohde (2019), equation (3) and Table 4](https://doi.org/10.1016/j.pragma.2018.04.006).
+
+First, we reconstruct the two aggregate predictions in Table 4 from the
+reported rounded inputs and compare them with the prior alone. We then
+use a separate judgment model to show how QVR stores a referent and
+marginalizes over possible readings. The four response probabilities in
+that model are illustrative.
 
 ## QVR source
 
-In the [complete QVR source](https://github.com/quivers-dev/quivers/blob/main/docs/examples/source/referent_judgments.qvr), `sentence`
-selects and writes the referent, then selects the pronoun reading and reads
-back the stored value. The weighted handler resumes both alternatives and
-sums their answers. The exported `judgment` program observes one
-Bernoulli response at the resulting probability.
+The function `object_after_pronoun` computes the interpretation
+probability for two referents. In the judgment model, `sentence` chooses
+and stores a referent, then retrieves it when evaluating a pronoun reading.
+The weighted handler resumes both alternatives at each choice. The
+exported `judgment` program observes one Bernoulli response at the
+resulting probability.
+[Complete QVR source](https://github.com/quivers-dev/quivers/blob/main/docs/examples/source/referent_judgments.qvr).
 
 <!-- compile: qiec -->
 ```qvr
@@ -23,13 +33,47 @@ Bernoulli response at the resulting probability.
 
 ## Understanding the model
 
-### Likelihood
+### Conditioning on a pronoun
+
+Let $p_o$ be the prior probability that the direct object is mentioned
+next, and let $q_o$ and $q_s$ be the likelihoods of a pronoun given
+that the intended referent is the object or the subject, respectively.
+Conditioning on a pronoun with positive probability gives the object probability
+
+$$
+\frac{p_o q_o}{p_o q_o + (1-p_o)q_s}.
+$$
+
+This formula depends on the ratio of the two form likelihoods. We take
+$p_o$ from the Expectancy column in Table 4 and use the Mirror column as
+$q_o/(q_o+q_s)$. Thus, if the table gives a Mirror prediction of $m$, we
+can pass $m$ and $1-m$ to the function. The reconstruction uses the two
+aggregate rows and their rounded estimates. See [Kehler and Rohde (2019),
+§3.4, Table 4](https://doi.org/10.1016/j.pragma.2018.04.006).
+
+| Relative clause | Object prior | Normalized object form likelihood | Recomputed posterior | Published prediction | Observed object interpretation |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Suggests an explanation | 0.385 | 0.321 | 0.2284 | 0.229 | 0.215 |
+| Identifies the object without suggesting an explanation | 0.542 | 0.334 | 0.3724 | 0.373 | 0.410 |
+
+With equal form likelihoods, the posterior equals the prior. In both
+rows the subject has a higher pronoun likelihood than the object, so
+conditioning reduces the object probability. In the second row this
+shift reverses the preference in the next-mention prior.
+
+### A judgment after two choices
+
+The judgment program represents a different observation, namely a
+positive or negative response to a sentence. The sentence introduces
+referent $a$ or $b$, and a later pronoun can refer to that individual
+or to a fixed alternative $c$. A state handler scoped inside the two
+choices keeps the introduced referent available along each branch.
 
 Let $p=\operatorname{sigmoid}(\theta)$ be the prior probability of
 introducing $a$ and $\lambda=\operatorname{sigmoid}(\phi)$ the prior
 probability of resolving to the stored referent. The observation model
-uses $m(a,a)=0.9$, $m(a,c)=0.2$, $m(b,b)=0.6$, and $m(b,c)=0.3$ as
-conditional probabilities of a positive judgment. For $x\in\{a,b\}$,
+uses the illustrative conditional probabilities $m(a,a)=0.9$,
+$m(a,c)=0.2$, $m(b,b)=0.6$, and $m(b,c)=0.3$ for a positive judgment. For $x\in\{a,b\}$,
 write $A_x=\lambda\,m(x,x)+(1-\lambda)\,m(x,c)$. Then the probability
 of a positive judgment is $Z=pA_a+(1-p)A_b$.
 
@@ -65,9 +109,11 @@ $(-16/147,-39/196)$ for a negative judgment.
 
 ## Try it
 
-Run the two judgments from the repository root.
+From the repository root, check the predictions obtained from the
+rounded table entries, then run the two illustrative judgments.
 
 ```bash
+qvr test docs/examples/source/referent_judgments.qvr
 qvr experiment run docs/examples/source/referent_judgments.qvr:replay_judgments
 ```
 

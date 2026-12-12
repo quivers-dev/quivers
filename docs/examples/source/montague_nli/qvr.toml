@@ -1,0 +1,7 @@
+[package]
+name = "montague_nli"
+version = "0.1.0"
+modules = ["montague_nli"]
+
+[dependencies]
+ccg = "0.2.0"

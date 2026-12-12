@@ -2,12 +2,19 @@
 
 ## Overview
 
-Upon hearing *Some of the students passed*, a listener may infer that at
-least one student failed even when the utterance is compatible with all
-students passing. This Rational Speech Acts (RSA) model uses speakers who
-consider *some* and *all* under different lexica. At $\alpha=1$, the
-resulting listener assigns probability 0.7041 to the world in which some
-but not all students passed.
+Hearing *Some of the students passed* may lead a listener to infer that
+at least one student failed. In the lexical-uncertainty version of
+Rational Speech Acts (RSA), the listener considers how a speaker’s
+choice between *some* and its alternatives depends on which lexicon
+the speaker assumes. Here the speaker knows the exam outcome, and
+the inference stops at the first pragmatic listener, $L_1$. This is
+the specificity-implicature case in [Bergen, Levy, and Goodman (2016),
+§4.4, equations (34)–(37) and Figure 5](https://doi.org/10.3765/sp.9.20).
+
+At $\alpha=1$, the QVR listener assigns probability 0.7041 to the
+outcome in which some students passed and at least one failed. We
+derive the probability for the specified lexica and then use it to
+score one illustrative exchange.
 
 ## QVR source
 
@@ -22,23 +29,31 @@ for each world, then multiplies by the world prior and normalizes.
 
 ## Understanding the model
 
-The two worlds have equal prior probability. In world 0 all students
-passed, and in world 1 some but not all passed. The three equiprobable
-lexica license *some* in both worlds, only in world 1, or only in world 0.
-In every lexicon, *all* is true in world 0 and the null utterance is true
-in both worlds.
+The two worlds in Figure 5 are equally probable in the prior. World 0
+is the outcome in which all students passed. World 1 is the outcome
+in which some passed and at least one failed. Across the three equally
+probable lexica, *some* is true in both worlds, in world 1 alone, or in
+world 0 alone. The truth conditions of *all* and the null utterance
+are fixed across lexica, with *all* true in world 0 and the null
+utterance true in both.
 
 Given a lexicon $L$ and an utterance $u$, the literal listener $L_0$ weights
-each world by its prior and the truth weight assigned by $L$. The program
-uses a weight of $1$ for true entries and $10^{-6}$ for false entries, so
-the pragmatic speaker can take the log of every literal-listener
-probability. Given $w$ and $L$, that speaker chooses among *some*, *all*,
-and the null utterance with probability proportional to
-$\exp(\alpha [\log L_0(w\mid u,L)-c(u)])$. The costs $c(u)$ are $1$, $1$,
-and $5$, respectively.
+each world by its prior and the truth weight that $L$ assigns to $u$ in
+that world. The program uses $10^{-6}$ for false entries so that the
+speaker can take the logarithm of the literal-listener probabilities.
+The paper discusses this smoothing option in §4.3 and uses the null
+utterance in Figure 5. The implementation uses both. See [Bergen, Levy,
+and Goodman (2016), §4.3](https://doi.org/10.3765/sp.9.20).
 
-The pragmatic listener conditions on hearing *some*. The unnormalized
-mass for each world is
+Given $w$ and $L$, the speaker $S_1$ chooses among *some*, *all*, and the
+null utterance with probability proportional to
+$\exp(\alpha [\log L_0(w\mid u,L)-c(u)])$. These utterances have costs
+$1$, $1$, and $5$, respectively, as in Figure 5. The program writes
+$\alpha$ for the paper’s inverse-temperature parameter $\lambda$.
+
+The pragmatic listener considers these lexicon-specific speaker
+distributions when it conditions on *some*. The unnormalized mass
+for world $w$ is
 
 $$
 m_w = P(w) \sum_L P(L) S_1(\text{some}\mid w,L),
@@ -58,12 +73,14 @@ keeps the probability of *some* in each of the six lexicon–world pairs.
 
 ### Score an observed exchange
 
-The exported program draws `raw_alpha` from a standard Normal and sets
-$\alpha=\exp(\texttt{raw\_alpha})$. In `interpret(Chose(choice), ...)`,
-the constructor determines the `Answered` index, whose branch scores
-the observed world. The `marginalize` block sums over the six lexicon–world
-pairs to score whether the speaker said *some*. For that utterance, the
-product of the two likelihood terms is $m_w$ for the chosen world.
+To score the illustrative exchange, the program draws `raw_alpha`
+from a standard Normal and sets $\alpha=\exp(\texttt{raw\_alpha})$.
+The `Answered` case of `interpret` scores the observed world conditional
+on hearing *some*. The `marginalize` block sums over the six pairs of
+lexica and worlds to score the utterance itself. Multiplying those two
+likelihood terms gives $m_w$ for the observed world when the utterance
+is *some*. The prior on $\alpha$ and this observation model are part
+of the QVR example.
 
 ## Try it
 

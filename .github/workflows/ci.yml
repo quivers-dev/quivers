@@ -207,6 +207,13 @@ jobs:
         with:
           tools: ${{ matrix.job.tools }}
           dependencies: ${{ env.DEPENDENCIES }}
+      - name: Fetch gallery package dependencies
+        if: >-
+          startsWith(matrix.job.name, 'languages ') ||
+          startsWith(matrix.job.name, 'library ') ||
+          startsWith(matrix.job.name, 'gallery ') ||
+          startsWith(matrix.job.name, 'documentation blocks')
+        run: python tools/fetch_gallery_packages.py
       - name: Run tests
         run: python tools/verification.py run '${{ matrix.job.name }}'
         env:
@@ -263,6 +270,8 @@ jobs:
         with:
           tools: ${{ matrix.job.tools }}
           dependencies: ${{ env.DEPENDENCIES }}
+      - name: Fetch gallery package dependencies
+        run: python tools/fetch_gallery_packages.py
       - uses: ./.github/actions/probe-image
         with: { image: bugs, images: "${{ matrix.job.images }}" }
       - uses: ./.github/actions/probe-image

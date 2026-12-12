@@ -1,0 +1,117 @@
+import bayesian_semantics_case_study.grammar as G
+import grammar.derivation as V
+import mg.derivations as T
+import std.data as D
+
+# The two silent heads are scanned, in proof order, just before "love".
+define scan_order(location : V.Location, step : T.ProofStep) : Int !{} =
+    case (location, step)
+        (V.AtToken(4), _) =>
+            return 6
+        (V.AtToken(i), _) =>
+            return i
+        (V.AtBoundary(4), T.LexicalEntry(1)) =>
+            return 4
+        (V.AtBoundary(4), T.LexicalEntry(2)) =>
+            return 5
+        _ =>
+            return 7
+
+define first_scan(tree : V.Tree[T.ProofStep]) : Int !{} =
+    case tree
+        V.Tip(step, location) =>
+            scan_order(location, step)
+        V.DerivationBranch(_, children) =>
+            first_child(children, 7)
+
+define first_child(children : D.List[V.Tree[T.ProofStep]], earliest : Int) : Int !{} =
+    case children
+        D.Nil =>
+            return earliest
+        D.Cons(child, rest) =>
+            let first <- first_scan(child)
+            let updated = select(first < earliest, first, earliest)
+            first_child(rest, updated)
+
+record Visit {scan : Int, depth : Int}
+record Event {at : Visit, parent : Visit, position : V.Location}
+
+define events(tree : V.Tree[T.ProofStep], parent : Visit, tail : D.List[Event]) : D.List[Event] !{} =
+    let first <- first_scan(tree)
+    let at = {scan = first, depth = parent.depth + 1}
+    case tree
+        V.Tip(_, location) =>
+            return D.Cons({at = at, parent = parent, position = location}, tail)
+        V.DerivationBranch(_, children) =>
+            let descendants <- child_events(children, at, tail)
+            return D.Cons({at = at, parent = parent, position = V.Unlocated}, descendants)
+
+define child_events(children : D.List[V.Tree[T.ProofStep]], parent : Visit, tail : D.List[Event]) : D.List[Event] !{} =
+    case children
+        D.Nil =>
+            return tail
+        D.Cons(child, rest) =>
+            let after <- child_events(rest, parent, tail)
+            events(child, parent, after)
+
+define before(a : Visit, b : Visit) : Bool !{} =
+    return a.scan < b.scan || (a.scan == b.scan && a.depth < b.depth)
+
+define visit_step(visit : Visit, all : D.List[Event], step : Int) : Int !{} =
+    case all
+        D.Nil =>
+            return step
+        D.Cons(other, rest) =>
+            let earlier <- before(other.at, visit)
+            visit_step(visit, rest, step + select(earlier, 1, 0))
+
+define token_steps(token : Int, remaining : D.List[Event], all : D.List[Event]) : D.Option[Int * Int] !{} =
+    case remaining
+        D.Nil =>
+            return D.None
+        D.Cons(event, rest) =>
+            case event.position
+                V.AtToken(index) if index == token =>
+                    let start <- visit_step(event.parent, all, 2)
+                    let outdex <- visit_step(event.at, all, 2)
+                    return D.Some((start, outdex))
+                _ =>
+                    token_steps(token, rest, all)
+
+define figure_one_events() : D.List[Event] !{} =
+    let proof <- G.located_proof()
+    events(proof, {scan = 0, depth = -1}, D.Nil)
+
+export define figure_one_steps(token : Int) : D.Option[Int * Int] !{} =
+    let trace <- figure_one_events()
+    token_steps(token, trace, trace)
+
+define tenure_at(token : Int, trace : D.List[Event]) : Real !{} =
+    let steps <- token_steps(token, trace, trace)
+    case steps
+        D.Some((index, outdex)) =>
+            return real(outdex - index)
+        D.None =>
+            return -1.0
+
+export family TokenValues : Type = Real[Fin 5]
+
+export define figure_one_tenure() : TokenValues !{} =
+    let trace <- figure_one_events()
+    let who <- tenure_at(0, trace)
+    let auxiliary <- tenure_at(1, trace)
+    let determiner <- tenure_at(2, trace)
+    let noun <- tenure_at(3, trace)
+    let verb <- tenure_at(4, trace)
+    return [who, auxiliary, determiner, noun, verb]
+
+test "the paper's traversal recovers the five lexical Index and Outdex pairs" =
+    expect figure_one_steps(0) == D.Some((8, 9))
+    expect figure_one_steps(1) == D.Some((3, 10))
+    expect figure_one_steps(2) == D.Some((11, 12))
+    expect figure_one_steps(3) == D.Some((11, 13))
+    expect figure_one_steps(4) == D.Some((8, 16))
+    expect figure_one_steps(5) == D.None
+
+test "lexical Tenure is measured in parser steps" =
+    expect figure_one_tenure() == [1.0, 7.0, 1.0, 2.0, 8.0] exactly

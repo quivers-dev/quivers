@@ -1,32 +1,61 @@
-# A learnable categorial grammar over every depth-one category.
-#
-# The categories are the atoms N, NP, and S and every A/B and A\B of two
-# atoms, 21 in all. The grammar takes forward and backward application
-# and forward harmonic composition (X/Y, Y/Z |- X/Z) from
-# std.grammar.ccg, so word order matters: no rule lets a functor take
-# its argument on the side its slash does not name. Every word may be
-# any of the 21 categories.
+import grammar.derivation as V
+import mg.chains as M
+import mg.derivations as T
+import std.data as D
+open M
 
-import std.grammar.ccg as C
+define choose(category : String, rest : Stack) : Stack !{} =
+    return Sel(ByStatus, Separate, category, rest)
 
-export object Token : FinSet 6
+define lexicon() : D.List[T.Entry] !{} =
+    let complementizer <- choose("t", Lic(Overt, "wh", Cat("c", End)))
+    let tense <- choose("v", Lic(Overt, "subject", Cat("t", End)))
+    let specifier <- choose("d", Cat("v", End))
+    let light_verb <- choose("vp", specifier)
+    let verb <- choose("d", Cat("vp", End))
+    let determiner <- choose("n", Cat("d", Lce("subject", End)))
+    let entries = D.Cons(T.Item("the ", determiner), D.Cons(T.Item("Gems ", Cat("n", End)), D.Nil))
+    let object = T.Item("who ", Cat("d", Lce("wh", End)))
+    let predicate = D.Cons(T.Item("love", verb), D.Cons(object, entries))
+    return D.Cons(T.Item("do ", complementizer), D.Cons(T.Item("", tense), D.Cons(T.Item("", light_verb), predicate)))
 
-#! The atoms the grammar adds to the categorial core.
-export deduction signature Semantic
-    extends C.Categorial
-    atoms N, NP
+define proof() : T.Tree !{} =
+    let vp = T.Join(Pending, T.Leaf(3), T.Leaf(4))
+    let v = T.Join(Pending, T.Leaf(2), vp)
+    let subject = T.Join(Pending, T.Leaf(5), T.Leaf(6))
+    let clause = T.Join(Pending, T.Leaf(1), T.Join(Pending, v, subject))
+    let tense = T.Attract(0, Pending, clause)
+    return T.Attract(0, Pending, T.Join(Pending, T.Leaf(0), tense))
 
-#! The parser: application and forward composition of degree one over a
-#! lexicon in which each word is every depth-one category.
-export deduction SemanticParser : Token -> Token [start=S, depth=2]
-    extends Semantic, C.HarmonicComposition[n <= 1, e == Fwd]
-    categories Atom = N, NP, S
-    categories Depth1 = Atom, Fwd(Atom, Atom), Bwd(Atom, Atom)
-    atoms every, some, linguist, model, predicts, surprises
-    lexicon
-        "every"     : ∀ X in Depth1. X = every     #[learnable]
-        "some"      : ∀ X in Depth1. X = some      #[learnable]
-        "linguist"  : ∀ X in Depth1. X = linguist  #[learnable]
-        "model"     : ∀ X in Depth1. X = model     #[learnable]
-        "predicts"  : ∀ X in Depth1. X = predicts  #[learnable]
-        "surprises" : ∀ X in Depth1. X = surprises #[learnable]
+export define sentence() : D.Option[String] !{} =
+    let entries <- lexicon()
+    let tree <- proof()
+    let rules <- standard()
+    T.realize(rules, entries, "c", tree)
+
+define position(occurrence : V.Occurrence[T.ProofStep]) : V.Location !{} =
+    case occurrence
+        V.Occurs(T.LexicalEntry(0), _, _) =>
+            return V.AtToken(1)
+        V.Occurs(T.LexicalEntry(1), _, _) =>
+            return V.AtBoundary(4)
+        V.Occurs(T.LexicalEntry(2), _, _) =>
+            return V.AtBoundary(4)
+        V.Occurs(T.LexicalEntry(3), _, _) =>
+            return V.AtToken(4)
+        V.Occurs(T.LexicalEntry(4), _, _) =>
+            return V.AtToken(0)
+        V.Occurs(T.LexicalEntry(5), _, _) =>
+            return V.AtToken(2)
+        V.Occurs(T.LexicalEntry(6), _, _) =>
+            return V.AtToken(3)
+        _ =>
+            return V.Unlocated
+
+export define located_proof() : V.Tree[T.ProofStep] !{} =
+    let original <- proof()
+    let projected <- T.project(original)
+    V.map_locations[T.ProofStep](projected, position)
+
+test "the MG proof realizes the wh question in Figure 1" =
+    expect sentence() == D.Some("who do the Gems love")

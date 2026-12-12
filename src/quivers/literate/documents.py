@@ -34,7 +34,7 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers.dsl import Compiler, check_module_language, loads, lower_flat_to_qiec
+from quivers.dsl import Compiler, check_module_language, load, loads, lower_flat_to_qiec
 from quivers.dsl.literate.blocks import CUMULATIVE_MODES, FencedBlock, scan_blocks
 from quivers.dsl.literate.tangle import is_literate_path, module_stem
 from quivers.dsl.modules import interpret, interpret_source, load_file_graph
@@ -385,7 +385,10 @@ def compile_unit(unit: DocumentUnit) -> None:
             elif route == "refused":
                 _check_refused(unit, root)
             elif route == "module":
-                loads(unit.source, roots=(root,), file_path=unit.document)
+                if unit.include:
+                    load(_included_path(Path(unit.document), unit.include))
+                else:
+                    loads(unit.source, roots=(root,), file_path=unit.document)
             else:
                 lower_flat_to_qiec(
                     interpret_source(unit.source, label=unit.document, roots=(root,)),

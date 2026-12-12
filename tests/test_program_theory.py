@@ -14,10 +14,9 @@ import panproto
 import pytest
 
 from quivers.dsl.compiler import Compiler
-from quivers.dsl.modules import interpret_file
 from quivers.dsl.parser import parse
 from quivers.dsl.program_theory import QVR_PROGRAM_PROTOCOL, extract_program_schema
-from tests._gallery import gallery_root, gallery_stems
+from tests._gallery import gallery_module, gallery_root, gallery_stems
 
 
 EXAMPLE_PATHS = [gallery_root(stem) for stem in gallery_stems()]
@@ -27,7 +26,7 @@ def _compile_to_env(path: Path) -> Compiler:
     """Interpret the program with its imports and run
     :meth:`Compiler.compile_env` to populate the resolved
     object/space/morphism dictionaries."""
-    compiler = Compiler(interpret_file(path).module)
+    compiler = Compiler(gallery_module(path.stem))
     compiler.compile_env()
     return compiler
 
