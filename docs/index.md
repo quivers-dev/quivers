@@ -1,4 +1,5 @@
 ---
+description: Define probabilistic models, grammars, and symbolic computations in QVR and Python.
 title: Quivers
 hide:
   - navigation

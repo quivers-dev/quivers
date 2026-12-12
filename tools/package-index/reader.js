@@ -1,8 +1,10 @@
+import { dollarMath } from "./math.js";
 // Load this chunk only when a reader opens documentation. The version
 // record pins the Git commit. No package code, includes or HTML execute.
 import MarkdownIt from "markdown-it";
 import { parse } from "smol-toml";
-import { identity, publicURL, readText } from "./catalog.js";
+import { identity, publicURL, readText, resolveHandle } from "./catalog.js";
+import { shortDescription } from "./discovery.js";
 
 function safePath(path) {
     if (typeof path !== "string" || /[\\%?#\u0000-\u001f]/.test(path) || path.startsWith("/")) return null;
@@ -43,9 +45,7 @@ export async function repositoryDID(repository, fetcher, signal) {
     if (identity(repository)) return repository;
     const [account, name] = repository.split("/");
     const json = async url => JSON.parse(await readText(fetcher, url, signal, 128_000));
-    const owner = identity(account) ? account : (await json(
-        "https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?" +
-        new URLSearchParams({ handle: account }))).did;
+    const owner = identity(account) ? account : await resolveHandle(fetcher, account.toLowerCase(), signal);
     if (!identity(owner)) throw new Error("Invalid Tangled owner");
     const { uri, value } = await json(api + "repo.getRepoByName?" + new URLSearchParams({ owner, name }));
     const did = /^at:\/\/([^/]+)\/org\.tangled\.repo\.manifest\/self$/.exec(uri)?.[1];
@@ -74,11 +74,11 @@ function listing(content, label, qvr) {
     const classes = qvr ? "qv-source language-qvr highlight" : "qv-source";
     return '<div class="' + classes + '">' +
         (label ? "<small>" + escapeHtml(label) + "</small>" : "") +
-        "<pre><code>" + escapeHtml(content) + "</code></pre></div>";
+        '<pre tabindex="0"><code>' + escapeHtml(content) + "</code></pre></div>";
 }
 
 export function render(text, location, links, sourceRoot, navigate, example = () => null) {
-    const md = new MarkdownIt({ html: false, linkify: false, maxNesting: 32 });
+    const md = new MarkdownIt({ html: false, linkify: false, maxNesting: 32 }).use(dollarMath);
     const headings = new Set();
     const sections = [];
     md.renderer.rules.heading_open = (tokens, i) => {
@@ -125,13 +125,31 @@ export function render(text, location, links, sourceRoot, navigate, example = ()
     return { html, sections };
 }
 
+export function readmeDescription(text) {
+    // Parse inline Markdown to take the prose from the first descriptive paragraph.
+    // Raw HTML tokens, image badges and blocks do not contribute any text.
+    const markdown = new MarkdownIt({ html: true, linkify: false, maxNesting: 32 });
+    const tokens = markdown.parse(text, {});
+    for (let i = 0; i < tokens.length - 1; i++) {
+        if (tokens[i].type !== "paragraph_open" || tokens[i].level !== 0) continue;
+        const children = tokens[i + 1].children ?? [];
+        const plain = children.map(token => {
+            if (token.type === "text" || token.type === "code_inline") return token.content;
+            return token.type === "softbreak" || token.type === "hardbreak" ? " " : "";
+        }).join("");
+        const description = shortDescription(plain);
+        if (description.length >= 24 && /\p{L}/u.test(description)) return description;
+    }
+    return "";
+}
+
 export async function reader(release, signal, fetcher = fetch) {
     const urls = source(release);
     if (!urls) throw new Error("No supported source host");
     const repo = urls.tangled && await repositoryDID(urls.tangled, fetcher, signal);
-    const load = path => readText(fetcher, repo ? api + "temp.git.getBlob?" + new URLSearchParams({
+    const load = (path, bytes) => readText(fetcher, repo ? api + "temp.git.getBlob?" + new URLSearchParams({
         repo, ref: release.commit, path: decodeURIComponent((urls.root ? urls.root + "/" : "") + path),
-    }) : urls.raw + path, signal);
+    }) : urls.raw + path, signal, bytes);
     const manifest = await load("qvr.toml");
     const { paths, examples: prefix } = files(manifest, release);
     // Example modules are ordinary private source files. Follow links to them
@@ -174,6 +192,7 @@ export async function reader(release, signal, fetcher = fetch) {
         return pending.get(name);
     }
     return {
+        async description() { return readmeDescription(await load("README.md", 256_000)); },
         imports(name, parse) {
             if (!paths.has(name) || !name) throw new Error("Unknown module");
             if (!imports.has(name)) {

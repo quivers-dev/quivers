@@ -2,6 +2,23 @@
 
 {% block extrahead %}
   {{ super() }}
+  {% if page and page.canonical_url and config.site_url %}
+    {% set social_title = page.meta.social_title or (page.title ~ " · " ~ config.site_name if page.url else config.site_name) %}
+    {% set social_description = page.meta.description or config.site_description %}
+    {% set social_image = config.site_url ~ (page.meta.social_image or "assets/quivers-og.png") %}
+    {% set social_alt = page.meta.social_image_alt or "Quivers. Probabilistic models and symbolic computation." %}
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="{{ config.site_name | e }}">
+    <meta property="og:url" content="{{ page.canonical_url | e }}">
+    <meta property="og:title" content="{{ social_title | striptags | e }}">
+    <meta property="og:description" content="{{ social_description | striptags | e }}">
+    <meta property="og:image" content="{{ social_image | e }}">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="{{ social_alt | e }}">
+    <meta name="twitter:card" content="summary_large_image">
+  {% endif %}
   <script>
     // Give the mounted package index first access to its own history entries.
     window.addEventListener("popstate", event => {
