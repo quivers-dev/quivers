@@ -1,9 +1,10 @@
 import std.semiring
+import ccg.semantics as M
 
 # A weighted Montague-style grammar paired with a syllogistic prover.
 # Sentence rules construct Every(P, Q) or Some(P, Q) in normal form.
-# The prover accepts those forms as premises and closes them under
-# Barbara, Darii, and subalternation with an existence premise.
+# The prover reads those forms from the chart and derives further claims
+# by Barbara, Darii, and subalternation with an explicit existence premise.
 
 object Term : FinSet 8
 
@@ -11,17 +12,15 @@ object LogWeight : Real 1
 
 #! The grammar and prover use the same constructors for logical forms.
 deduction signature LogicalForm
-    atoms App, Var, Every, Some
-    binders Lam
+    extends M.Binding
+    atoms Var, Every, Some
 
 # Derive one logical form for each sentence.
 deduction Montague[S = std.semiring.LogProb] : Term -> Term [start=S, depth=12]
-    extends LogicalForm
-    atoms S, N, VP, Nom, Art, Cop, Det, QNP, span
+    extends LogicalForm, M.Application per instance
+    atoms N, VP, Nom, Art, Cop, QNP
     atoms dog_p, cat_p, animal_p, bark_p, walk_p, every_q, some_q, an_q, is_q
-    # Determiner + common noun. One syntactic rule packages the
-    # determiner's LF constant together with the restrictor.
-    rule det_np : span(I, K, Det, D), span(K, J, N, P) |- span(I, J, QNP, App(D, P)) #[learnable]
+    atoms fish_p, shark_p, swim_p, move_p
     # Quantified NP + verb phrase. Matching ``every_q`` and
     # ``some_q`` inside the LF selects the force of the resulting
     # generalised quantifier, already in normal form.
@@ -37,14 +36,20 @@ deduction Montague[S = std.semiring.LogProb] : Term -> Term [start=S, depth=12]
         "dog"    : N  = Lam(x, App(dog_p, Var(x)))      #[learnable]
         "cat"    : N  = Lam(x, App(cat_p, Var(x)))      #[learnable]
         "animal" : N  = Lam(x, App(animal_p, Var(x)))   #[learnable]
+        "fish"   : N  = Lam(x, App(fish_p, Var(x)))     #[learnable]
+        "shark"  : N  = Lam(x, App(shark_p, Var(x)))    #[learnable]
+        "swimmer" : N = Lam(x, App(swim_p, Var(x)))     #[learnable]
         # Intransitive verbs are unary predicates over individuals.
         "barks"  : VP = Lam(x, App(bark_p, Var(x)))     #[learnable]
         "walks"  : VP = Lam(x, App(walk_p, Var(x)))     #[learnable]
+        "swims"  : VP = Lam(x, App(swim_p, Var(x)))     #[learnable]
+        "moves"  : VP = Lam(x, App(move_p, Var(x)))     #[learnable]
         # Determiners contribute their force as an LF constant;
         # the semantically vacuous article and copula are consumed
         # by rules that ignore their constants.
-        "every"  : Det = every_q #[learnable]
-        "some"   : Det = some_q  #[learnable]
+        "every"  : Fwd(QNP, N) = every_q #[learnable]
+        "some"   : Fwd(QNP, N) = some_q  #[learnable]
+        "a"      : Art      = an_q    #[learnable]
         "an"     : Art      = an_q    #[learnable]
         "is"     : Cop      = is_q    #[learnable]
 
@@ -52,11 +57,10 @@ deduction Montague[S = std.semiring.LogProb] : Term -> Term [start=S, depth=12]
 deduction Prover[S = std.semiring.LogProb] : Term -> Term [depth=12, tolerance=0.0]
     extends LogicalForm
     atoms Claim, Nonempty
-    # Barbara: every P is Q, every Q is R, thus every P is R.
-    # Valid with no existence assumption.
+    rule parsed_claim : span(I, J, S, F) |- Claim(F)
+    # Barbara remains valid when the set denoted by P is empty.
     rule barbara : Claim(Every(P, Q)), Claim(Every(Q, R)) |- Claim(Every(P, R)) #[learnable]
-    # Darii: some P is Q, every Q is R, thus some P is R.
-    # Valid; the existential premise carries the witness.
+    # Darii passes the witness for P and Q to the result.
     rule darii : Claim(Some(P, Q)), Claim(Every(Q, R)) |- Claim(Some(P, R)) #[learnable]
     # Subalternation, licensed only by an explicit non-emptiness
     # premise on the restrictor.

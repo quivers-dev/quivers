@@ -93,21 +93,26 @@ The [conceptual introduction](../getting-started/concepts.md) defines the probab
 
 ## Semantics and integrated examples { #integrated-qiec-case-study }
 
-- [Quantifier Scope](quantifier-scope.md): surface and inverse readings from the continuation monad's two applicative orders.
-- [Montague NLI](montague-nli.md): Montague-style lambda-term logical forms plus a syllogistic entailment prover.
-- [Referent Choice and Pronoun Judgments](referent-judgments.md) reuses the
-  lexical and pronoun logits for two judgments and checks the gradients of
-  the observation log likelihood.
-- [Term Autoencoder](term-autoencoder.md): a signature, encoder, decoder, and loss compressing typed lambda terms.
-- [Lexical-Uncertainty RSA](lexical-uncertainty-rsa.md): the specificity
-  model of [@bergen2016pragmatic],
-  with a literal listener nested inside a pragmatic speaker and a listener
-  that traverses and marginalizes over three lexica.
-- [Bayesian Semantics Case Study](bayesian-semantics-case-study.md) runs a
-  hierarchical reading-time model on pinned simulated trials. The model sums
-  over categorial derivations and item-level analyses, then draws a held-out
-  reading time. The package also includes a structural autoencoder for logical
-  forms.
+Several examples use packages from the [Quivers index](https://quivers.dev/packages/). With Quivers and the `layers` extra installed, fetch their dependencies from the checkout before running the examples.
+
+```sh
+python tools/fetch_gallery_packages.py
+```
+
+- [Quantifier Scope](quantifier-scope.md) derives both readings of a doubly
+  quantified sentence and evaluates the readings in a model where they differ.
+- [Montague NLI](montague-nli.md) checks how a universal quantifier reverses
+  lexical entailment in its restrictor while preserving it in its scope.
+- [Referent Choice and Pronoun Judgments](referent-judgments.md) computes
+  a pronoun interpretation bias from expectations about the next referent
+  and the probability of using a pronoun for that referent.
+- [Term Autoencoder](term-autoencoder.md) reconstructs embeddings of ordered
+  children and scores a typed term containing a bound variable.
+- [Lexical-Uncertainty RSA](lexical-uncertainty-rsa.md) marginalizes over
+  three lexica when interpreting *some*.
+- [Bayesian Semantics Case Study](bayesian-semantics-case-study.md) recovers
+  word-by-word Tenure from a Minimalist Grammar proof and checks its use as
+  a predictor in a Bayesian reading-time model.
 
 ## Language feature map
 
@@ -125,9 +130,7 @@ Find an example by the QVR construct it uses.
 | conditioned string relations | [Name Phylogeny](name-phylogeny.md) | pairwise conditional log probabilities feed the tree likelihood |
 | structural signature, encoder, decoder, loss, typed PyTorch attachments | [Term Autoencoder](term-autoencoder.md) | `Program.run("reconstruct", term)` and autograd |
 | finite collection traversal, indexed effects, nested computation calls, lexical uncertainty | [Lexical-Uncertainty RSA](lexical-uncertainty-rsa.md) | `map`/`fold` normalization, `traverse` over worlds and lexica, lexical marginalization, observed-or-predicted interpretation |
-| measure-algebra families | [Bayesian Semantics Case Study](bayesian-semantics-case-study.md) | heterogeneous `Mixture` value used for scoring and prediction |
-| locked experiment inputs and cached bindings | [Bayesian Semantics Case Study](bayesian-semantics-case-study.md#run-the-experiment) | one log transformation for both points of a concentration sweep |
-| indexed families, authored handlers, computation calls, parser search, structural attachments, grouped marginalization | [Bayesian Semantics Case Study](bayesian-semantics-case-study.md) | mixed entry list, effect trace, target-capability diagnostics |
+| derivation trees, proof addresses, and recursive measures | [Bayesian Semantics Case Study](bayesian-semantics-case-study.md) | a Minimalist Grammar proof projected to a shared tree and aligned with the input |
 
 Execution by the reference evaluator and translation to a backend require different capabilities. A source can run in the reference evaluator even when a target cannot translate one of its operations.
 

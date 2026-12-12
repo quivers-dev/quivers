@@ -1,0 +1,9 @@
+import bayesian_semantics_case_study (reading_times)
+import bayesian_semantics_case_study.tenure (figure_one_tenure)
+
+experiment replay_reading_times
+    program reading_times
+    data reading_time_ms <- "../data/trials.csv"
+    let tenure <- figure_one_tenure()
+    infer sample
+    seed 1

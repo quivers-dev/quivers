@@ -64,3 +64,7 @@ grammars/qvr/parser.dylib
 grammars/qvr/parser.so
 grammars/qvr/parser.dll
 papers/
+
+# Local registry snapshots for the executable documentation.
+/docs/examples/source/*/.qvr/
+/docs/examples/source/*/qvr.lock

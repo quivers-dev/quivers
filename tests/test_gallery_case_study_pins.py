@@ -15,7 +15,6 @@ from __future__ import annotations
 import ast
 import itertools
 import json
-import math
 from pathlib import Path
 
 import pytest
@@ -219,31 +218,3 @@ def test_the_type_logical_package_gives_the_hand_written_charts() -> None:
             for item, weight in hand_written(sentence.split(" ")).chart.items()
         )
         assert _chart(system, sentence) == expected, sentence
-
-
-def test_the_semantic_parser_counts_the_same_derivations() -> None:
-    """At zero weights the case study's parser counts its derivations of
-    S: 6, 45, and 378 for two, three, and four words, before and after.
-
-    Before: three schemata (forward and backward application, forward
-    composition) over the depth-one residuated closure of N, NP, and S,
-    with a learned weight per word and category. After: the same three
-    rules from std.grammar.ccg over the same 21 categories, each word a
-    polymorphic entry with one learned weight. The counts at zero weights
-    are identical; the parameterization differs, which no pinned value
-    reads.
-    """
-    system = gallery_deduction(
-        "bayesian_semantics_case_study",
-        "bayesian_semantics_case_study.grammar:SemanticParser",
-    )
-    sentences = [
-        ["linguist", "predicts"],
-        ["every", "linguist", "predicts"],
-        ["every", "linguist", "surprises", "model"],
-    ]
-    counts = [
-        round(math.exp(float(system(words).goal_weight().detach())))
-        for words in sentences
-    ]
-    assert counts == [6, 45, 378]

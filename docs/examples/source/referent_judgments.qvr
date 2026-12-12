@@ -57,6 +57,28 @@ program judgment(lexical_logit : Real, pronoun_logit : Real) : Question -> Judge
 
 export judgment
 
+# Kehler and Rohde (2019), equation (3), with subject and object as the
+# candidate referents. A common positive rescaling of the form likelihoods cancels.
+define object_after_pronoun(object_prior : Real, object_form : Real, subject_form : Real) : Real !{} =
+    let object_weight = object_prior * object_form
+    let subject_weight = (1.0 - object_prior) * subject_form
+    return object_weight / (object_weight + subject_weight)
+
+test "the rounded Table 4 inputs reconstruct the Bayesian predictions" [numbers=float64] =
+    let explanation = object_after_pronoun(0.385, 0.321, 0.679)
+    let other = object_after_pronoun(0.542, 0.334, 0.666)
+    expect explanation == 0.22836631742336047 within 1e-12
+    expect other == 0.37244268150172 within 1e-12
+    expect explanation == 0.229 within 0.001
+    expect other == 0.373 within 0.001
+    expect explanation < 0.385
+    expect other < 0.542
+
+test "equal form weights recover the next-mention prior" [numbers=float64] =
+    expect object_after_pronoun(0.385, 0.2, 0.2) == 0.385 within 1e-12
+    expect object_after_pronoun(0.542, 0.5, 0.5) == 0.542 within 1e-12
+    expect object_after_pronoun(0.385, 0.1605, 0.3395) == 0.22836631742336047 within 1e-12
+
 experiment replay_judgments
     program judgment
     fix lexical_odds = 0.5

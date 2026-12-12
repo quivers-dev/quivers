@@ -2,12 +2,12 @@
 # every other word is a pure constant. Relations are curried object
 # first, so admire y x says that x admires y.
 
-import std.grammar.ccg.semantics as M
+import ccg.semantics as M
 import quantifier_scope.continuations (Continuations)
 
 #! The fragment's words.
 export lexicon Words for Continuations
-    atoms every_q, some_q, linguist_p, model_p, sleep_p, admire_p, kim, lee
+    atoms every_q, some_q, linguist_p, model_p, sleep_p, admire_p, kim, lee, man_p, woman_p, saw_p
     "every" : Fwd(Cont(NP), N) = every_q #[learnable]
     "some" : Fwd(Cont(NP), N) = some_q #[learnable]
     "linguist" : N = linguist_p #[learnable]
@@ -16,8 +16,15 @@ export lexicon Words for Continuations
     "admires" : Fwd(Bwd(S, NP), NP) = admire_p #[learnable]
     "Kim" : NP = kim #[learnable]
     "Lee" : NP = lee #[learnable]
+    "a" : Fwd(Cont(NP), N) = some_q #[learnable]
+    "man" : N = man_p #[learnable]
+    "woman" : N = woman_p #[learnable]
+    "saw" : Fwd(Bwd(S, NP), NP) = saw_p #[learnable]
 
 #! The clauses quoting the words' meanings as `M.Atom` constants.
 export meta define word_constants : Seq[MorphClause] !{} =
-    let clauses <- M.atoms("Words", SeqCons("every_q", SeqCons("some_q", SeqCons("linguist_p", SeqCons("model_p", SeqCons("sleep_p", SeqCons("admire_p", SeqCons("kim", SeqCons("lee", SeqNil)))))))))
+    let original = SeqCons("every_q", SeqCons("some_q", SeqCons("linguist_p", SeqCons("model_p", SeqCons("sleep_p", SeqCons("admire_p", SeqCons("kim", SeqCons("lee", SeqNil))))))))
+    let barker = SeqCons("man_p", SeqCons("woman_p", SeqCons("saw_p", SeqNil)))
+    let labels <- seq_append(original, barker)
+    let clauses <- M.atoms("Words", labels)
     return clauses

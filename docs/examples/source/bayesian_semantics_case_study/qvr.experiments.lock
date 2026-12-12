@@ -2,16 +2,17 @@
   "version": 1,
   "inputs": [
     {
-      "module": "bayesian_semantics_case_study.qvr",
+      "module": "bayesian_semantics_case_study/study.qvr",
       "experiment": "replay_reading_times",
       "role": "data",
-      "name": "trials",
-      "path": "data/trials.csv",
+      "name": "reading_time_ms",
       "reader": ".csv",
       "pin": {
         "algorithm": "blake3",
-        "digest": "09757f9a8703668affab50662e77c63d4bdc747a661d6cd381b62242c9a26c89"
-      }
+        "digest": "64ebe6845d53dde3d86dc61920e996ec3b2cf420f0487e253899bde3a969a087"
+      },
+      "path": "../data/trials.csv",
+      "dependency": ""
     }
   ]
 }

@@ -22,6 +22,7 @@ _AUTOENCODER = (
     / "docs"
     / "examples"
     / "source"
+    / "term_autoencoder"
     / "term_autoencoder.qvr"
 ).read_text()
 

@@ -7,7 +7,7 @@
 # orders. Subject first gives surface scope, and object first gives inverse
 # scope.
 #
-# The items are std.grammar.ccg.semantics's span(I, J, X, M): a category,
+# The items are ccg.semantics's span(I, J, X, M): a category,
 # result first, and a meaning. Each rule below writes its meaning as the
 # monad operation it performs, unreduced, with
 #
@@ -16,10 +16,10 @@
 #   ap_LR s v = λk. s (λx. v (λg. k (g x)))     subject first
 #   ap_RL s v = λk. v (λg. s (λx. k (g x)))     object first
 #
-# and std.grammar.ccg.semantics's normal_meaning beta-reduces a sentence's
+# and ccg.semantics's normal_meaning beta-reduces a sentence's
 # meaning to its reading.
 
-import std.grammar.ccg.semantics as M
+import ccg.semantics as M
 
 #! The fragment's categories besides S: noun phrases, nouns, and
 #! Cont(A), a computation that produces an A.

@@ -366,6 +366,7 @@ files = [
     "tests/formulas/oracles/*",
     "tools/check_api_reference.py",
     "tools/check_editor_release.py",
+    "tools/fetch_gallery_packages.py",
     "tools/docstring_audit.py",
     "tools/griffe_didactic.py",
     "tools/release_wheel_smoke.py",
