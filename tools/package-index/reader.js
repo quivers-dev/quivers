@@ -82,13 +82,15 @@ export function render(text, location, links, sourceRoot, navigate, example = ()
     const headings = new Set();
     const sections = [];
     md.renderer.rules.heading_open = (tokens, i) => {
-        const depth = Math.min(Number(tokens[i].tag.slice(1)) + 1, 6);
-        const title = tokens[i + 1].content;
-        const name = title.toLowerCase().replace(/[^\p{Letter}\p{Number}]+/gu, "-").replace(/^-|-$/g, "") || "section";
+        const level = Number(tokens[i].tag.slice(1));
+        const depth = Math.min(level + 1, 6);
+        const heading = tokens[i + 1];
+        const title = heading.children.map(token => token.content).join("");
+        const name = heading.content.toLowerCase().replace(/[^\p{Letter}\p{Number}]+/gu, "-").replace(/^-|-$/g, "") || "section";
         let id = name, n = 1;
         while (headings.has(id)) id = name + "-" + ++n;
         headings.add(id);
-        if (depth <= 3) sections.push({ id, title });
+        if (level <= 3) sections.push({ id, title, level });
         return `<h${depth} id="qvr-doc-${id}">`;
     };
     md.renderer.rules.heading_close = (tokens, i) => `</h${Math.min(Number(tokens[i].tag.slice(1)) + 1, 6)}>`;

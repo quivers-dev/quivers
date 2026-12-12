@@ -76,6 +76,36 @@ function releaseDetails(item, release) {
     return details;
 }
 
+function moduleContents(sections) {
+    // A leading document title is already printed above its section content.
+    const headings = sections[0]?.level === 1 && (sections.length === 1 || sections[1].level > 1)
+        ? sections.slice(1) : sections;
+    if (!headings.length) return null;
+
+    const details = el("details", null, "qv-outline");
+    details.open = true;
+    const label = el("summary", "On this page");
+    const navigation = el("nav");
+    navigation.setAttribute("aria-label", "On this page");
+    const list = el("ul");
+    const levels = [{ level: headings.reduce((level, heading) => Math.min(level, heading.level), 3), list }];
+    for (const { id, title, level } of headings) {
+        while (levels.length > 1 && levels.at(-1).level > level) levels.pop();
+        const parent = levels.at(-1);
+        if (level > parent.level && parent.list.lastElementChild) {
+            const nested = el("ul");
+            parent.list.lastElementChild.append(nested);
+            levels.push({ level, list: nested });
+        }
+        const row = el("li");
+        row.append(link(title, "#qvr-doc-" + encodeURIComponent(id)));
+        levels.at(-1).list.append(row);
+    }
+    navigation.append(list);
+    details.append(label, navigation);
+    return details;
+}
+
 export function mount(root) {
     const controller = new AbortController();
     const parse = syntaxClient(controller.signal);
@@ -135,6 +165,10 @@ export function mount(root) {
         if (next) output.replaceChildren(next);
         output.removeAttribute("aria-busy");
         displayedSearch = location.search;
+        for (const section of output.querySelectorAll(".qv-outline a")) {
+            if (section.hash === location.hash) section.setAttribute("aria-current", "location");
+            else section.removeAttribute("aria-current");
+        }
         if (intent?.focus) output.querySelector(intent.focus)?.focus({ preventScroll: true });
         if (intent?.top !== undefined) {
             window.scrollTo({ top: intent.top, behavior: "instant" });
@@ -270,12 +304,11 @@ export function mount(root) {
             // The renderer escapes raw HTML and code, blocks embeds and rewrites links.
             content.innerHTML = documentation.html;
             const source = link("View source at " + release.commit.slice(0, 10), documentation.url);
-            const outline = el("nav", null, "qv-outline");
-            outline.setAttribute("aria-label", "On this page");
-            if (documentation.sections.length > 1) {
-                for (const s of documentation.sections) outline.append(link(s.title, "#qvr-doc-" + s.id));
-            }
-            article.replaceChildren(source, outline, content);
+            source.className = "qv-doc-source";
+            const contents = moduleContents(documentation.sections);
+            article.replaceChildren(source);
+            if (contents) article.append(contents);
+            article.append(content);
             settle(page, intent);
             void highlight(content, parse);
         } catch {

@@ -37,7 +37,7 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
                 : "# Chart rules\n\n## Application\n\n```qvr\nimport grammar as G\nexport deduction signature Chart\n    extends G.Chart\n```\n\n" +
                   "| Mode | Preferred direction | Application | Harmonic B | Crossed B |\n" +
                   "| --- | --- | --- | --- | --- |\n| CrossRight | Right | Yes | No | Yes |\n\n" +
-                  "<script>throw Error('injected')</script>";
+                  "### Mode choices\n\n<script>throw Error('injected')</script>";
             return route.fulfill({ body, contentType: "text/plain" });
         }
         if (["constellation.microcosm.blue", "bsky.network"].includes(url.hostname)) await community.promise;
@@ -112,6 +112,14 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     await page.locator(".qv-prose a").click();
     await expect(page).toHaveURL(/#qvr-doc-application$/);
     await expect(page.locator("#qvr-doc-application")).toBeInViewport();
+    const outline = page.getByRole("navigation", { name: "On this page" });
+    const currentHeading = outline.getByRole("link", { name: "Application", exact: true });
+    await expect(currentHeading).toHaveAttribute("aria-current", "location");
+    await expect(currentHeading).toHaveCSS("text-decoration-line", "none");
+    await expect(outline.locator("li li a")).toHaveText("Mode choices");
+    await outline.getByRole("link", { name: "Mode choices" }).click();
+    await expect(page.locator("#qvr-doc-mode-choices")).toBeInViewport();
+    await expect(outline.getByRole("link", { name: "Mode choices" })).toHaveAttribute("aria-current", "location");
     await expect(page.locator(".qv-prose code")).toContainText("export deduction signature Chart");
     await expect(page.locator(".qv-prose script")).toHaveCount(0);
     await expect(page.locator(".qv-prose .highlight .k").first()).toHaveText("import");

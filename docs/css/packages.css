@@ -41,7 +41,7 @@
 .qv-install { background: var(--qv-code-bg); padding: .36rem .55rem .36rem .85rem; border-radius: var(--qv-radius); }
 #qv-packages .qv-install code { background: none; padding: 0; font-size: .75rem; color: var(--qv-code-fg); overflow-wrap: anywhere; white-space: pre-wrap; }
 #qv-packages .qv-install button { font-size: .68rem; padding: .25rem .5rem; }
-#qv-packages :is(.qv-release, .qv-catalog-help) {
+#qv-packages :is(.qv-release, .qv-catalog-help, .qv-outline) {
     margin: .85rem 0 0;
     padding: 0;
     color: var(--qv-ink);
@@ -54,7 +54,7 @@
     overflow: visible;
 }
 #qv-packages .qv-catalog-help { color: var(--qv-muted); margin-top: 1.1rem; }
-#qv-packages :is(.qv-release, .qv-catalog-help) > summary {
+#qv-packages :is(.qv-release, .qv-catalog-help, .qv-outline) > summary {
     list-style: none;
     display: flex;
     justify-content: space-between;
@@ -69,9 +69,9 @@
     border-radius: 0;
     cursor: pointer;
 }
-#qv-packages :is(.qv-release, .qv-catalog-help) > summary::-webkit-details-marker { display: none; }
-#qv-packages :is(.qv-release, .qv-catalog-help) > summary::before { display: none; }
-#qv-packages :is(.qv-release, .qv-catalog-help) > summary::after {
+#qv-packages :is(.qv-release, .qv-catalog-help, .qv-outline) > summary::-webkit-details-marker { display: none; }
+#qv-packages :is(.qv-release, .qv-catalog-help, .qv-outline) > summary::before { display: none; }
+#qv-packages :is(.qv-release, .qv-catalog-help, .qv-outline) > summary::after {
     position: static;
     content: "";
     margin-right: .24rem;
@@ -84,10 +84,10 @@
     border-bottom: 1.5px solid currentColor;
     transform: translateY(-.08rem) rotate(45deg);
 }
-#qv-packages :is(.qv-release, .qv-catalog-help)[open] > summary::after {
+#qv-packages :is(.qv-release, .qv-catalog-help, .qv-outline)[open] > summary::after {
     transform: translateY(.08rem) rotate(225deg);
 }
-#qv-packages :is(.qv-release, .qv-catalog-help) > summary:hover { color: var(--qv-arrow); }
+#qv-packages :is(.qv-release, .qv-catalog-help, .qv-outline) > summary:hover { color: var(--qv-arrow); }
 #qv-packages .qv-release-body {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
@@ -115,8 +115,31 @@
 #qv-packages :is(.qv-views, .qv-modules) a:hover { color: var(--qv-arrow); background: var(--qv-arrow-soft); }
 .qv-modules a { padding: .23rem .43rem; }
 .qv-modules a[aria-current] { background: var(--qv-arrow-soft); color: var(--qv-arrow); font-weight: 600; border-radius: .2rem; }
-.qv-package-doc > a, .qv-outline { font-size: .7rem; }
-.qv-outline { display: flex; gap: .35rem 1rem; flex-wrap: wrap; }
+#qv-packages .qv-doc-source { color: var(--qv-muted); font-size: .7rem; }
+#qv-packages .qv-outline { margin: .55rem 0 1.35rem; border-block-end: 0; }
+#qv-packages .qv-outline nav { padding: .05rem .2rem .25rem; }
+#qv-packages .qv-outline ul { list-style: none; margin: 0; padding: 0; }
+#qv-packages .qv-outline nav > ul { columns: 15rem 2; column-gap: 1.25rem; }
+#qv-packages .qv-outline li { margin: 0; break-inside: avoid; }
+#qv-packages .qv-outline li > ul {
+    margin-inline-start: .45rem;
+    padding-inline-start: .45rem;
+    border-inline-start: 1px solid var(--qv-rail);
+}
+#qv-packages .qv-outline a {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    padding: .23rem .35rem;
+    border-radius: .2rem;
+    color: var(--qv-ink);
+    text-decoration: none;
+}
+#qv-packages .qv-outline li li a { color: var(--qv-muted); }
+#qv-packages .qv-outline a:is(:hover, :focus-visible, [aria-current]) {
+    color: var(--qv-arrow);
+    background: var(--qv-arrow-soft);
+}
 .qv-prose { font-family: "Source Serif 4", serif; overflow-wrap: anywhere; }
 .qv-prose > :is(p, ul, ol, blockquote) { max-width: var(--qv-reading-measure); }
 .qv-prose :is(h2, h3, h4, h5, h6) { scroll-margin-top: 6rem; }

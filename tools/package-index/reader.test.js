@@ -47,12 +47,17 @@ test("a literate import links to its sibling and keeps running examples inert", 
     const docs = await reader(release, signal, async url => {
         urls.push(url);
         return new Response(url.endsWith("toml") ? manifest :
-            "# Rules\n\n[Root](../grammar.qvr.md#case)\n\n```qvr example\n<test>\n```\n## Case\n## Case");
+            "# Rules\n\n[Root](../grammar.qvr.md#case)\n\n```qvr example\n<test>\n```\n## Case\n### With `apply`\n## Case");
     });
     const page = await docs.open("grammar.rules", go);
     assert.match(page.html, /href="\?module=grammar#qvr-doc-case"/);
     assert.match(page.html, /Example.*&lt;test&gt;/s);
-    assert.deepEqual(page.sections.map(s => s.id), ["rules", "case", "case-2"]);
+    assert.deepEqual(page.sections, [
+        { id: "rules", title: "Rules", level: 1 },
+        { id: "case", title: "Case", level: 2 },
+        { id: "with-apply", title: "With apply", level: 3 },
+        { id: "case-2", title: "Case", level: 2 },
+    ]);
     assert.equal(urls.length, 2);
     assert.ok(urls.every(u => u.includes(SHA)));
     await assert.rejects(docs.open("grammar.private", go), /Unknown module/);
