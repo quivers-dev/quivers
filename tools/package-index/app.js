@@ -311,7 +311,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const { signal } = graphController;
         void import("./graph.js").then(({ showCatalogGraph }) => {
             if (signal.aborted) return;
-            showCatalogGraph(graph, nodes.get(center.uri), {
+            showCatalogGraph(graph, nodes.get(center.uri), nodes, {
                 focus: node => graphRoute(node.uri),
                 read: node => route(node.uri, node.version),
                 publisher: publisherName,

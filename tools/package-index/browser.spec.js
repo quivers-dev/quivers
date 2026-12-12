@@ -2,12 +2,78 @@ import { readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect } from "@playwright/test";
-import { ALICE, BOB, SHA, respond, fixture } from "./fixtures.js";
+import { ALICE, BOB, SHA, respond, fixture, grammarFamily } from "./fixtures.js";
 import { METADATA } from "./catalog.js";
 
 test.use({ channel: "chrome", serviceWorkers: "block" });
 const root = process.env.QVR_SITE_DIR || fileURLToPath(new URL("../../site/", import.meta.url));
 const mime = { ".wasm": "application/wasm", ".css": "text/css", ".js": "text/javascript", ".html": "text/html", ".svg": "image/svg+xml", ".json": "application/json" };
+
+for (const width of [1280, 375]) test(`draw direct dependencies between neighboring packages at ${width}px`, async ({ page }) => {
+    const family = grammarFamily();
+    await page.setViewportSize({ width, height: 820 });
+    await page.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (url.origin === "https://quivers.dev") {
+            const path = resolve(root, "." + url.pathname, url.pathname.endsWith("/") ? "index.html" : "");
+            if (!path.startsWith(root.endsWith(sep) ? root : root + sep)) return route.abort();
+            try {
+                const body = await readFile(path);
+                return route.fulfill({ body, contentType: mime[extname(path)] || "application/octet-stream" });
+            } catch { return route.fulfill({ status: 404 }); }
+        }
+        if (url.hostname === "constellation.microcosm.blue") return route.fulfill({ json: { linking_records: [] } });
+        if (url.hostname === "bsky.network") return route.fulfill({ json: { repos: [] } });
+        if (url.hostname === "pds.example") {
+            const records = {
+                "dev.quivers.index.entry": family.grants, "dev.quivers.package.package": family.packages,
+                "dev.quivers.package.version": family.releases, "dev.quivers.package.yank": [],
+            }[url.searchParams.get("collection")];
+            return route.fulfill({ json: { records } });
+        }
+        if (["plc.directory", "public.api.bsky.app"].includes(url.hostname))
+            return route.fulfill({ json: respond(url.href) });
+        return route.abort();
+    });
+
+    const uri = name => family.packages.find(record => record.value.name === name).uri;
+    const paths = page.locator(".qv-graph path");
+    async function checkGraph(expected) {
+        await expect(paths).toHaveCount(expected.length);
+        expect(await paths.evaluateAll(edges => edges.map(edge =>
+            `${edge.dataset.from.split("/").at(-1)} → ${edge.dataset.to.split("/").at(-1)}`).sort())).toEqual(expected.sort());
+        expect(await page.locator(".qv-graph").evaluate(plot => {
+            const svg = plot.querySelector("svg").getBoundingClientRect();
+            const cards = [...plot.querySelectorAll(".qv-node")].map(card => card.getBoundingClientRect());
+            return [...plot.querySelectorAll("path.qv-between")].every(edge => {
+                for (let length = 0; length < edge.getTotalLength(); length += 2) {
+                    const { x, y } = edge.getPointAtLength(length);
+                    if (cards.some(({ left, right, top, bottom }) => x + svg.left > left + 1 &&
+                        x + svg.left < right - 1 && y + svg.top > top + 1 && y + svg.top < bottom - 1)) return false;
+                }
+                return true;
+            });
+        })).toBe(true);
+    }
+
+    await page.goto("https://quivers.dev/packages/?view=graph");
+    await expect(page.locator(".qv-focus select option")).toHaveCount(5);
+    const select = page.getByRole("combobox", { name: "Center on" });
+    await select.selectOption(uri("grammar"));
+    await checkGraph(["ccg → grammar", "tlg → grammar", "mg → grammar", "categorial → grammar",
+        "ccg → categorial", "tlg → categorial"]);
+    await select.selectOption(uri("categorial"));
+    await checkGraph(["ccg → categorial", "tlg → categorial", "categorial → grammar", "ccg → grammar", "tlg → grammar"]);
+    await select.selectOption(uri("ccg"));
+    const ccgEdges = ["ccg → categorial", "ccg → grammar", "categorial → grammar"];
+    await checkGraph(ccgEdges);
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({
+        package: uri("ccg"), version: "0.1.0", view: "packages",
+    }));
+    await checkGraph(ccgEdges);
+    await expect(page.getByRole("group", { name: "Requires" }).getByRole("link", { name: /categorial/ }))
+        .toHaveAttribute("aria-description", "Also requires grammar (min 0.1.0).");
+});
 
 for (const width of [1280, 375, 320]) test(`browse versions and sources at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 820 });
