@@ -609,6 +609,20 @@ Inspect the package with `qvr info @<did>/<name>` and check the name
 before running `qvr grant` as the index account. A grant can replace an
 existing assignment.
 
+### Browsing the package index
+
+The [package index](../../packages/index.md) shows official packages first
+by default and discovers other publishers’ packages as their records become
+available. The dependent count uses the latest unyanked release of each
+discovered package. Use the dependency graph to follow those declarations
+or select a publisher to see their packages.
+
+Publishers can sign in with an AT Protocol account and edit the name, bio,
+and website on their profile. Signing in identifies the account. Editing
+requires a separate grant to create or update the publisher’s
+`dev.quivers.actor.profile` record. The profile is public and stored in the
+publisher’s AT Protocol repository.
+
 ### Version documentation and yanks
 
 Run `qvr info worlds` to see the publisher, grant status, available and

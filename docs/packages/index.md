@@ -9,15 +9,31 @@ hide:
 # Package index
 
 <div id="qv-packages">
+  <nav class="qv-index-views" aria-label="Index views" data-index-views>
+    <a href="?">Packages</a>
+    <a href="?view=graph">Dependency graph</a>
+    <a href="?view=publishers">Publishers</a>
+    <a href="../" class="qv-return-docs">Quivers docs <span aria-hidden="true">↗</span></a>
+  </nav>
   <div data-filters>
-    <label>Find a package
-      <input type="search" placeholder="Name, module or publisher DID" autocomplete="off">
+    <label><span data-search-label>Find a package</span>
+      <span class="qv-query">
+        <input type="search" placeholder="Package, module or publisher" autocomplete="off">
+        <button type="button" data-clear hidden>Clear</button>
+      </span>
     </label>
-    <label>Show
-      <select>
+    <label data-scope-label>Scope
+      <select data-scope>
         <option value="all">All packages</option>
         <option value="official">Official</option>
         <option value="community">Community</option>
+      </select>
+    </label>
+    <label data-sort-label>Sort
+      <select data-sort>
+        <option value="recommended">Official first</option>
+        <option value="used">Most dependents</option>
+        <option value="name">Name</option>
       </select>
     </label>
   </div>
@@ -26,17 +42,9 @@ hide:
     <button type="button" data-reload>Refresh</button>
   </div>
   <div data-results></div>
-  <details class="qv-catalog-help" data-catalog-help>
-    <summary>Publishing and discovery</summary>
-    <div>
-      <p>Official packages can be installed by short name. To install a community
-        package, use its publisher and name as shown on the package page.</p>
-      <nav aria-label="Package guides">
-        <a href="../reference/qvr/packages/#create-a-project-and-add-dependencies">Create a package</a>
-        <a href="../reference/qvr/packages/#publish-and-grant-a-name">Publish a version</a>
-        <a href="../api/cli/">CLI reference</a>
-      </nav>
-    </div>
-  </details>
+  <nav class="qv-guide-links" aria-label="Package guides" data-catalog-help>
+    <a href="../reference/qvr/packages/#create-a-project-and-add-dependencies">Use a package <span aria-hidden="true">→</span></a>
+    <a href="../reference/qvr/packages/#publish-and-grant-a-name">Publish a package <span aria-hidden="true">→</span></a>
+  </nav>
   <noscript>Enable JavaScript to browse live records, or use qvr search from a terminal.</noscript>
 </div>

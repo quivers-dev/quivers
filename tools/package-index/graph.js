@@ -82,9 +82,10 @@ function diagram({ center, incoming, outgoing }, urls, signal) {
         }
         a.append(name);
         if (node.version) a.append(el("span", current || incoming ? node.version : "min " + node.version));
-        if (duplicate.has(node.name)) a.append(el("small", node.did));
+        if (duplicate.has(node.name)) a.append(el("small", urls.publisher?.(node.did) || node.did));
+        const publisher = node.did && (urls.publisher?.(node.did) || node.did);
         const action = current ? "Read documentation for " : "Center on ";
-        a.title = action + node.name + (node.did ? " · " + node.did : "");
+        a.title = action + node.name + (publisher ? " · " + publisher : "");
         if (current) a.append(el("span", "Read documentation", "qv-read"));
         else edges.push([a, incoming]);
         return a;
@@ -161,4 +162,32 @@ export function showPackages(container, item, release, catalog, urls, signal) {
         note.textContent = "Each dependency shows its minimum version. Each dependent shows its newest available " +
             "release that accepts " + item.name + " " + release.version + "." + discovery;
     };
+}
+
+export function showCatalogGraph(container, center, urls, signal) {
+    const limit = 8;
+    const incoming = center.incoming.slice(0, limit);
+    const outgoing = center.outgoing.slice(0, limit);
+    const graph = diagram({
+        center: { ...center, version: center.release.version }, incoming, outgoing,
+    }, urls, signal);
+    container.append(graph.frame);
+    for (const [neighbors, shown, label] of [
+        [center.incoming, incoming, "Required by"], [center.outgoing, outgoing, "Requires"],
+    ]) {
+        if (neighbors.length <= shown.length) continue;
+        const rest = el("details", null, "qv-graph-overflow");
+        rest.append(el("summary", label + " · " + (neighbors.length - shown.length) + " more"));
+        const list = el("ul");
+        for (const node of neighbors.slice(shown.length)) {
+            const row = el("li");
+            const a = el("a", node.name);
+            a.href = urls.focus(node);
+            row.append(a);
+            list.append(row);
+        }
+        rest.append(list);
+        container.append(rest);
+    }
+    graph.connect();
 }
