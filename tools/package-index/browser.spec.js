@@ -55,6 +55,14 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     });
     await page.goto("https://quivers.dev/packages/");
     const rows = page.locator(".qv-publication");
+    const registryTab = page.locator(".md-tabs .qv-site-index:last-child a");
+    await expect(registryTab).toHaveText("Package index");
+    await expect(registryTab).toHaveAttribute("aria-current", "page");
+    const help = page.locator("[data-catalog-help]");
+    await expect(help.getByText("Publishing and discovery")).toBeVisible();
+    await expect(help.getByRole("link", { name: "Create a package" })).toBeHidden();
+    await help.locator("summary").press("Enter");
+    await expect(help.getByRole("link", { name: "Create a package" })).toBeVisible();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText("Official");
     await expect(rows.first()).toContainText("0.10.0");
@@ -74,6 +82,12 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("catalog.png") });
     await rows.first().getByRole("link").click();
     await expect(page.locator(".qv-install code")).toHaveText("qvr add grammar@0.10.0");
+    await expect(help).toBeHidden();
+    await expect(page.getByRole("heading", { name: "Which package am I installing?" })).toHaveCount(0);
+    const release = page.locator(".qv-release");
+    await release.locator("summary").press("Enter");
+    await expect(release.getByRole("heading", { name: "Source and registry" })).toBeVisible();
+    await expect(release.getByText("Version record", { exact: true })).toBeVisible();
     expect(requests.some(url => url.endsWith(".wasm"))).toBe(false);
     const tabs = page.getByRole("navigation", { name: "Package views" }).getByRole("link");
     await expect(tabs).toHaveCount(3);
@@ -91,6 +105,8 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     }
     await expect(page.locator(".qv-modules a").first()).toHaveCSS("text-decoration-line", "none");
     await page.locator(".qv-prose a").click();
+    await expect(page).toHaveURL(/#qvr-doc-application$/);
+    await expect(page.locator("#qvr-doc-application")).toBeInViewport();
     await expect(page.locator(".qv-prose code")).toContainText("export deduction signature Chart");
     await expect(page.locator(".qv-prose script")).toHaveCount(0);
     await expect(page.locator(".qv-prose .highlight .k").first()).toHaveText("import");
@@ -103,12 +119,37 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     await expect(page.locator(".qv-modules [aria-current]")).toHaveText("grammar.rules");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("reader.png") });
+    const packageViews = page.getByRole("navigation", { name: "Package views" });
+    await page.evaluate(() => {
+        window.qvrTestRoot = document.querySelector("#qv-packages");
+        // Give a short view room to keep the scroll offset of a longer one.
+        const space = document.createElement("div");
+        space.style.height = "100vh";
+        window.qvrTestRoot.after(space);
+    });
+    const beforeTab = await packageViews.evaluate(el => {
+        el.scrollIntoView({ block: "center", behavior: "instant" });
+        return window.scrollY;
+    });
+    expect(beforeTab).toBeGreaterThan(0);
     await page.getByRole("link", { name: "Module graph" }).click();
     const center = page.locator(".qv-center");
     await expect(center.locator("strong")).toHaveText("grammar.rules");
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(beforeTab, 0);
+    await expect(release).toHaveAttribute("open", "");
     await expect(page.locator(".qv-graph path")).toHaveCount(1);
-    await page.getByRole("group", { name: "Imports", exact: true }).getByRole("link").click();
+    const dependency = page.getByRole("group", { name: "Imports", exact: true }).getByRole("link");
+    await dependency.scrollIntoViewIfNeeded();
+    const beforeNode = await page.evaluate(() => window.scrollY);
+    await dependency.click();
     await expect(center.locator("strong")).toHaveText("grammar");
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(beforeNode, 0);
+    await page.goBack();
+    await expect(center.locator("strong")).toHaveText("grammar.rules");
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(beforeNode, 0);
+    await page.goForward();
+    await expect(center.locator("strong")).toHaveText("grammar");
+    expect(await page.evaluate(() => window.qvrTestRoot === document.querySelector("#qv-packages"))).toBe(true);
     const importers = page.getByRole("group", { name: "Imported by" });
     await expect(importers).toContainText("grammar.rules");
     await expect(importers.getByRole("link")).toHaveCount(3);
@@ -137,8 +178,13 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     await expect(page.locator("[data-results]")).toContainText("Yanked release");
     await expect(page.locator(".qv-install")).toHaveCount(0);
     await page.getByText("‹ All packages").click();
+    const scope = page.locator("#qv-packages [data-filters] select");
+    await expect(scope).toHaveValue("official");
+    await expect(rows).toHaveCount(1);
+    await scope.selectOption("all");
     await expect(rows).toHaveCount(2);
     await rows.last().getByRole("link").click();
     await expect(page.locator(".qv-install code")).toHaveText("qvr add @" + BOB + "/grammar@0.10.0");
+    expect(requests.filter(path => path === "/packages/")).toHaveLength(1);
     expect(errors).toEqual([]);
 });

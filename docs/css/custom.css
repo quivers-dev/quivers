@@ -205,6 +205,38 @@ body {
   box-shadow: inset 0 -2px 0 var(--qv-arrow);
 }
 
+.md-tabs__list > .qv-site-index {
+  display: flex;
+  align-items: center;
+  height: auto;
+  margin-block: .35rem;
+  margin-inline-start: auto;
+  padding-inline: .8rem .35rem;
+  border-inline-start: 1px solid var(--qv-faint);
+}
+
+.md-tabs__list > .qv-site-index > .md-tabs__link {
+  padding: .28rem .7rem;
+  color: var(--qv-arrow);
+  border: 1px solid var(--qv-rail);
+  border-radius: .3rem;
+  box-shadow: none;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.md-tabs__list > .qv-site-index > .md-tabs__link:is(:hover, :focus-visible, [aria-current]) {
+  background: var(--qv-arrow-soft);
+  border-color: var(--qv-arrow);
+}
+
+.md-nav--primary > .md-nav__list > .md-nav__item > .md-nav__link[href$="packages/"] {
+  color: var(--qv-arrow);
+  font-weight: 600;
+  border-block-start: 1px solid var(--qv-faint);
+  padding-block-start: .65rem;
+}
+
 .md-search__form {
   color: var(--qv-ink);
   background: color-mix(in srgb, var(--qv-ink) 7%, transparent);

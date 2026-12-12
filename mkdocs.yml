@@ -710,7 +710,6 @@ nav:
       - Typed holes: api/qiec/holes.md
       - Hole goals: api/qiec/goals.md
       - Structure declarations: api/qiec/structures.md
-  - Packages: packages/index.md
   - Develop:
     - Overview: developer/contributing.md
     - Public API and Exports: developer/public-api.md
@@ -724,3 +723,4 @@ nav:
     - Inference benchmark results: developer/inference-benchmarks.md
     - Joint alignment MAP benchmark: developer/string-alignment-map-benchmark.md
   - References: references.md
+  - Package index: packages/index.md

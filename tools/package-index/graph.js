@@ -131,7 +131,7 @@ export async function showModules(container, release, selected, docs, parse, url
         option.selected = center === node;
         select.append(option);
     }
-    select.onchange = () => navigate(urls.focus({ name: select.value }));
+    select.onchange = () => navigate(urls.focus({ name: select.value }), ".qv-focus select");
     controls.append(select);
     const graph = diagram({ center, incoming: center.incoming, outgoing: center.outgoing }, urls, signal);
     container.replaceChildren(controls, graph.frame);

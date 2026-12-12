@@ -8,6 +8,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 - The package index uses the documentation lexer's syntax highlighting for QVR source and tests. Its module and package graphs follow imports, dependencies, and dependents for the selected release.
 
+### Fixed
+
+- Package index navigation preserves scroll position across views and restores it with Back and Forward. Package help stays in the catalogue, and the site header distinguishes the index from the documentation sections.
+
 ## [0.87.0] - 2026-12-11
 
 ### Added

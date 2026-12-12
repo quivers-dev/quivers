@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {{ super() }}
+  <script>
+    // Give the mounted package index first access to its own history entries.
+    window.addEventListener("popstate", event => {
+      const index = document.getElementById("qv-packages");
+      if (index && !index.dispatchEvent(new CustomEvent("quivers:history", {
+        cancelable: true,
+        detail: event.state
+      }))) event.stopImmediatePropagation();
+    }, { capture: true });
+  </script>
+{% endblock %}

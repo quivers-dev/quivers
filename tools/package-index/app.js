@@ -36,18 +36,63 @@ function command(text) {
     return box;
 }
 
+function releaseDetails(item, release) {
+    const details = el("details", null, "qv-release");
+    const body = el("div", null, "qv-release-body");
+    const dependencies = el("section");
+    const sources = el("section");
+    dependencies.append(el("h3", "Dependencies"));
+    sources.append(el("h3", "Source and registry"));
+    const list = el("ul", null, "qv-release-deps");
+    for (const dependency of release.dependencies) {
+        const publisher = reference(dependency.package);
+        const row = el("li");
+        const requirement = el("div");
+        requirement.append(link(dependency.name, route(dependency.package, dependency.minimum)),
+            el("span", "≥ " + dependency.minimum));
+        row.append(requirement);
+        if (publisher.did !== item.did) row.append(el("code", publisher.did));
+        list.append(row);
+    }
+    dependencies.append(list.children.length ? list : el("p", "This package has no dependencies."));
+
+    const resources = el("div", null, "qv-release-links");
+    const repository = publicURL(release.git)?.href;
+    if (repository) resources.append(link("Source repository", repository));
+    if (release.documentation) resources.append(link("Publisher documentation", release.documentation));
+    const pins = el("dl", null, "qv-release-pins");
+    function field(label, value, code = false) {
+        pins.append(el("dt", label), el("dd"));
+        if (code) pins.lastElementChild.append(el("code", value));
+        else pins.lastElementChild.textContent = value;
+    }
+    if (release.quivers) field("Quivers", release.quivers);
+    field("Commit", release.commit, true);
+    field("Version record", release.uri, true);
+    field("Record CID", release.cid, true);
+    sources.append(resources, pins);
+    body.append(dependencies, sources);
+    details.append(el("summary", "Dependencies and source"), body);
+    return details;
+}
+
 export function mount(root) {
     const controller = new AbortController();
     const parse = syntaxClient(controller.signal);
     const client = registry(fetch, controller.signal);
     const results = new Map(), grants = new Map(), failed = new Set(), finished = new Map();
-    let query, selected, selection = 0, pageController;
+    let query, selected, selection = 0, pageController, position, displayedSearch;
     const readers = new Map();
     const output = root.querySelector("[data-results]");
     const status = root.querySelector("[data-status]");
     const search = root.querySelector("input");
     const scope = root.querySelector("select");
     const filters = root.querySelector("[data-filters]");
+    const progress = root.querySelector(".qv-progress");
+    const help = root.querySelector("[data-catalog-help]");
+    const pathname = location.pathname;
+    const restoration = history.scrollRestoration;
+    history.scrollRestoration = "manual";
     let frame, view, firstGrantPage = false;
     const packages = () => [...new Set([...grants.keys(), ...results.keys()])].map(uri => ({
         ...grants.get(uri), ...results.get(uri),
@@ -86,20 +131,42 @@ export function mount(root) {
         output.replaceChildren(table);
     }
 
+    function settle(next, intent) {
+        if (next) output.replaceChildren(next);
+        output.removeAttribute("aria-busy");
+        displayedSearch = location.search;
+        if (intent?.focus) output.querySelector(intent.focus)?.focus({ preventScroll: true });
+        if (intent?.top !== undefined) {
+            window.scrollTo({ top: intent.top, behavior: "instant" });
+        } else if (location.hash.startsWith("#qvr-doc-")) {
+            let id;
+            try { id = decodeURIComponent(location.hash.slice(1)); }
+            catch { return; }
+            const section = document.getElementById(id);
+            if (section && output.contains(section)) section.scrollIntoView({ block: "start" });
+        }
+    }
+
     async function detail(item) {
         const ticket = selection;
         const signal = pageController.signal;
+        const intent = position;
         const pane = query.get("view");
         const current = query.get("version");
         const release = current ? item.versions.find(v => v.version === current) :
             item.versions.find(v => !v.yanked) || item.versions[0];
         if (!release) {
-            output.replaceChildren(el("p", "This version is unavailable."), link("View available versions", route(item.uri)));
+            const unavailable = el("div");
+            unavailable.append(el("p", "This version is unavailable."), link("View available versions", route(item.uri)));
+            settle(unavailable, intent);
             return;
         }
         const name = query.get("module") || "";
+        const page = el("div", null, "qv-package");
+        page.dataset.release = release.uri;
         const article = el("article", null, "qv-package-doc");
-        const heading = el("h2", item.name);
+        const heading = el("h1", item.name);
+        heading.tabIndex = -1;
         const label = el("p", "", "qv-identity");
         const versions = el("select");
         versions.setAttribute("aria-label", "Package version");
@@ -109,7 +176,11 @@ export function mount(root) {
             option.selected = release === v;
             versions.append(option);
         }
-        versions.onchange = () => navigate(route(item.uri, versions.value, "", "", pane));
+        versions.onchange = () => {
+            const next = item.versions.find(v => v.version === versions.value);
+            navigate(route(item.uri, versions.value, next?.modules.includes(name) ? name : "", "", pane),
+                ".qv-package-head select");
+        };
         const head = el("div", null, "qv-package-head");
         head.append(heading, versions);
         const install = el("div");
@@ -125,22 +196,13 @@ export function mount(root) {
         show("Documentation", "", name);
         show("Module graph", "modules", release.modules.includes(name) ? name : "");
         show("Package graph", "packages", "");
-        const meta = el("details", null, "qv-release");
-        meta.append(el("summary", "Dependencies and source"));
-        if (release.quivers) meta.append(el("p", "Quivers " + release.quivers));
-        const deps = el("ul");
-        for (const d of release.dependencies) {
-            const li = el("li");
-            li.append(link(d.name, route(d.package, d.minimum)), " ≥ " + d.minimum, el("code", reference(d.package).did));
-            deps.append(li);
-        }
-        meta.append(deps.children.length ? deps : el("p", "No declared package dependencies."));
-        const git = publicURL(release.git)?.href;
-        if (git) meta.append(link("Source repository", git));
-        meta.append(el("code", "Commit " + release.commit), el("code", release.uri), el("code", "CID " + release.cid));
-        if (release.documentation) meta.append(link("Publisher documentation", release.documentation));
-        article.append(el("p", "Reading the source at " + release.commit.slice(0, 10) + "…"));
-        output.replaceChildren(link("‹ All packages", location.pathname), head, label, install, meta, tabs);
+        const meta = releaseDetails(item, release);
+        const previous = output.querySelector(".qv-package");
+        if (previous?.dataset.release === release.uri)
+            meta.open = previous.querySelector(".qv-release").open;
+        const back = link("‹ All packages", pathname);
+        back.className = "qv-back";
+        page.append(back, head, label, install, meta, tabs);
         if (!graphView) {
             const navigation = el("nav", null, "qv-modules");
             navigation.setAttribute("aria-label", "Published modules");
@@ -154,18 +216,21 @@ export function mount(root) {
                 title.setAttribute("aria-current", "page");
                 navigation.append(title);
             }
-            output.append(navigation);
+            page.append(navigation);
         }
-        output.append(article);
-        let refreshGraph;
+        page.append(article);
+        let refreshGraph, installed;
         view = () => {
             const grant = grants.get(item.uri);
             const state = grant ? "Official · " + grant.status : finished.get("official") ? "Community" : "Grant unverified";
             label.textContent = state + " · " + item.did;
             const ref = grant ? item.name : "@" + item.did + "/" + item.name;
-            install.replaceChildren(release.yanked ?
-                el("p", "Yanked release. A locked build can still use this version.") :
-                command("qvr add " + ref + "@" + release.version));
+            if (installed !== ref) {
+                installed = ref;
+                install.replaceChildren(release.yanked ?
+                    el("p", "Yanked release. A locked build can still use this version.") :
+                    command("qvr add " + ref + "@" + release.version));
+            }
             if (refreshGraph) {
                 const sources = ["official", "relay", "backlinks"];
                 const incomplete = failed.size || sources.some(s => finished.get(s) === false);
@@ -183,6 +248,7 @@ export function mount(root) {
                     read: node => route(node.uri, node.version),
                 }, signal);
                 view();
+                settle(page, intent);
                 return;
             }
             if (!readers.has(release.uri)) readers.set(release.uri,
@@ -195,25 +261,27 @@ export function mount(root) {
                     focus: node => route(item.uri, release.version, node.name, "", "modules"),
                     read: node => go(node.name),
                 }, signal, navigate);
+                if (!signal.aborted) settle(page, intent);
                 return;
             }
-            const page = await docs.open(name, go);
+            const documentation = await docs.open(name, go);
             if (controller.signal.aborted || selection !== ticket) return;
             const content = el("div", null, "qv-prose");
             // The renderer escapes raw HTML and code, blocks embeds and rewrites links.
-            content.innerHTML = page.html;
-            const source = link("View source at " + release.commit.slice(0, 10), page.url);
+            content.innerHTML = documentation.html;
+            const source = link("View source at " + release.commit.slice(0, 10), documentation.url);
             const outline = el("nav", null, "qv-outline");
             outline.setAttribute("aria-label", "On this page");
-            if (page.sections.length > 1) {
-                for (const s of page.sections) outline.append(link(s.title, "#qvr-doc-" + s.id));
+            if (documentation.sections.length > 1) {
+                for (const s of documentation.sections) outline.append(link(s.title, "#qvr-doc-" + s.id));
             }
             article.replaceChildren(source, outline, content);
+            settle(page, intent);
             void highlight(content, parse);
-            if (location.hash.startsWith("#qvr-doc-"))
-                document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
         } catch {
+            if (signal.aborted) return;
             article.replaceChildren(el("p", "This file could not be read at the published commit. Choose another module or follow the publisher’s documentation under Dependencies and source."));
+            settle(page, intent);
         }
     }
 
@@ -228,10 +296,17 @@ export function mount(root) {
         else if (!finished.get("backlinks") || !finished.get("relay")) notes.push("Community results may be incomplete.");
         if (failed.size) notes.push(failed.size + " publisher repositories unavailable.");
         status.textContent = notes.join(" ");
-        if (!selected) listing();
+        if (!selected) {
+            listing();
+            if (output.hasAttribute("aria-busy")) settle(null, position);
+        }
         else if (view) view();
         else if (results.has(selected.uri)) void detail(results.get(selected.uri));
-        else if (finished.has("selected")) output.replaceChildren(el("p", "This package is unavailable."), link("Browse packages", location.pathname));
+        else if (finished.has("selected")) {
+            const unavailable = el("div");
+            unavailable.append(el("p", "This package is unavailable."), link("Browse packages", pathname));
+            settle(unavailable, position);
+        }
     }
     const schedule = () => { if (!frame) frame = requestAnimationFrame(paint); };
     function update(event) {
@@ -247,47 +322,74 @@ export function mount(root) {
     }
     search.oninput = scope.onchange = schedule;
     root.querySelector("[data-reload]").onclick = () => location.reload();
-    function show() {
+    function show(intent) {
+        if (displayedSearch === location.search && !output.hasAttribute("aria-busy")) {
+            settle(null, intent);
+            return;
+        }
         pageController?.abort();
         pageController = new AbortController();
         const ticket = ++selection;
         query = new URLSearchParams(location.search);
         selected = reference(query.get("package"));
+        position = intent;
+        root.dataset.view = selected ? "package" : "catalogue";
         filters.hidden = !!selected;
+        progress.hidden = !!selected;
+        if (help) help.hidden = !!selected;
         view = undefined;
         finished.delete("selected");
-        output.replaceChildren();
-        if (selected) {
+        output.setAttribute("aria-busy", "true");
+        if (selected && !output.hasChildNodes())
+            output.append(el("p", "Loading package…", "qv-empty"));
+        if (selected && !results.has(selected.uri)) {
             const { did } = selected;
             client.publisher(did).then(items => items.forEach(item => update({ kind: "package", item })))
                 .catch(() => failed.add(did)).finally(() => {
                     if (selection === ticket) update({ kind: "finish", source: "selected", ok: true });
                 });
-        } else {
-            search.value = "";
-            scope.value = "all";
         }
         schedule();
     }
-    // Material handles same-page fragments before the next module exists.
-    // Route these links locally and scroll once the selected file is ready.
-    function navigate(href) {
-        history.pushState(null, "", href);
-        show();
-        if (!location.hash) root.scrollIntoView({ block: "start" });
+    function navigate(href, focus) {
+        const top = window.scrollY;
+        if (new URL(href, location.href).href !== location.href) {
+            // Material stores scroll coordinates on each history entry.
+            const offset = { x: window.scrollX, y: top };
+            history.replaceState(offset, "");
+            history.pushState(href.includes("#qvr-doc-") ? null : offset, "", href);
+        }
+        show({ top: location.hash.startsWith("#qvr-doc-") ? undefined : top, focus });
     }
     root.addEventListener("click", event => {
         const a = event.target.closest("a");
         if (!a || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey ||
             event.shiftKey || a.hasAttribute("target")) return;
         const href = a.getAttribute("href");
-        if (!href || (!href.startsWith("?package=") && href !== location.pathname)) return;
+        if (!href || (!href.startsWith("?package=") && !href.startsWith("#qvr-doc-") && href !== pathname)) return;
         event.preventDefault();
         event.stopPropagation();
-        navigate(href);
+        let focus;
+        if (!event.detail) {
+            if (a.closest(".qv-views")) focus = ".qv-views [aria-current]";
+            else if (a.closest(".qv-modules")) focus = ".qv-modules [aria-current]";
+            else if (a.classList.contains("qv-node")) focus = a.classList.contains("qv-center") ? ".qv-package-head h1" : ".qv-center";
+            else if (href === pathname) focus = ".qv-catalog a";
+            else if (!href.includes("#qvr-doc-")) focus = ".qv-package-head h1";
+        }
+        navigate(href, focus);
+    }, { capture: true, signal: controller.signal });
+    root.addEventListener("quivers:history", event => {
+        if (location.pathname !== pathname) return;
+        event.preventDefault();
+        show({ top: event.detail?.y ?? (location.hash ? undefined : 0) });
     }, { signal: controller.signal });
-    window.addEventListener("popstate", show, { signal: controller.signal });
     show();
     void client.scan(update);
-    return () => { pageController?.abort(); controller.abort(); cancelAnimationFrame(frame); };
+    return () => {
+        pageController?.abort();
+        controller.abort();
+        cancelAnimationFrame(frame);
+        history.scrollRestoration = restoration;
+    };
 }

@@ -1,9 +1,21 @@
 /* The package index shares the documentation palette and reading measure. */
 #qv-packages { --gap: .8rem; margin: 1rem 0 2.4rem; font: .82rem/1.55 var(--md-text-font-family); }
-#qv-packages [data-filters][hidden] { display: none; }
+.md-content__inner:has(#qv-packages[data-view="package"]) > h1:first-of-type { display: none; }
+#qv-packages :is([data-filters], .qv-progress, .qv-catalog-help)[hidden] { display: none; }
 #qv-packages { scroll-margin-top: 6rem; }
 #qv-packages :is(input, select, button) { font: inherit; color: var(--qv-ink); background: var(--qv-surface); border: 1px solid var(--qv-rail); border-radius: var(--qv-radius); padding: .46rem .63rem; }
 #qv-packages :is(button, select) { cursor: pointer; }
+#qv-packages select {
+    appearance: none;
+    background-image:
+        linear-gradient(45deg, transparent 50%, var(--qv-muted) 50%),
+        linear-gradient(135deg, var(--qv-muted) 50%, transparent 50%);
+    background-size: .25rem .25rem;
+    background-position: right .83rem center, right .58rem center;
+    background-repeat: no-repeat;
+    padding-inline-end: 1.55rem;
+}
+#qv-packages [data-results][aria-busy] { cursor: progress; }
 #qv-packages button:hover, #qv-packages a:hover { color: var(--qv-arrow); text-decoration: underline; }
 #qv-packages :focus-visible { outline: 2px solid var(--qv-arrow); outline-offset: 3px; }
 #qv-packages [data-filters] { display: grid; gap: var(--gap); grid-template-columns: minmax(0,1fr) auto; }
@@ -17,17 +29,87 @@
 .qv-publication:focus-within, .qv-publication:hover { background: var(--qv-surface); }
 .qv-publication > span { font-size: .71rem; text-align: right; }
 .qv-publication a { font-size: 1rem; font-weight: 600; }
-.qv-publication a, .qv-package-head h2, .qv-modules a, .qv-identity, .qv-release code { overflow-wrap: anywhere; }
+.qv-publication a, .qv-package-head h1, .qv-modules a, .qv-identity, .qv-release code { overflow-wrap: anywhere; }
 .qv-granted { color: var(--qv-success); font-weight: 600; }
 .qv-version, .qv-modules { font-family: var(--md-code-font-family); }
 #qv-packages .qv-publication code, #qv-packages .qv-release code { display: block; background: transparent; color: var(--qv-muted); padding: 0; margin-top: .15rem; overflow-wrap: anywhere; white-space: normal; font-size: .68rem; }
 .qv-empty { padding: 1rem 0; }
-#qv-packages .qv-package-head h2 { margin: 0; }
+#qv-packages .qv-package-head { margin: .38rem 0; }
+#qv-packages .qv-package-head h1 { margin: 0; font-size: clamp(1.45rem, 3vw, 2rem); font-weight: 600; }
+#qv-packages .qv-back { display: inline-block; width: fit-content; font-size: .72rem; }
 #qv-packages .qv-identity { color: var(--qv-muted); margin: .2rem 0; font-size: .73rem; }
 .qv-install { background: var(--qv-code-bg); padding: .36rem .55rem .36rem .85rem; border-radius: var(--qv-radius); }
 #qv-packages .qv-install code { background: none; padding: 0; font-size: .75rem; color: var(--qv-code-fg); overflow-wrap: anywhere; white-space: pre-wrap; }
 #qv-packages .qv-install button { font-size: .68rem; padding: .25rem .5rem; }
-#qv-packages .qv-release { font-size: .75rem; padding-bottom: .4rem; }
+#qv-packages :is(.qv-release, .qv-catalog-help) {
+    margin: .85rem 0 0;
+    padding: 0;
+    color: var(--qv-ink);
+    background: transparent;
+    border: 0;
+    border-block: 1px solid var(--qv-rail);
+    border-radius: 0;
+    box-shadow: none;
+    font-size: .75rem;
+    overflow: visible;
+}
+#qv-packages .qv-catalog-help { color: var(--qv-muted); margin-top: 1.1rem; }
+#qv-packages :is(.qv-release, .qv-catalog-help) > summary {
+    list-style: none;
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    align-items: center;
+    min-height: 2.15rem;
+    margin: 0;
+    padding: .42rem .2rem;
+    font-weight: 600;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    cursor: pointer;
+}
+#qv-packages :is(.qv-release, .qv-catalog-help) > summary::-webkit-details-marker { display: none; }
+#qv-packages :is(.qv-release, .qv-catalog-help) > summary::before { display: none; }
+#qv-packages :is(.qv-release, .qv-catalog-help) > summary::after {
+    position: static;
+    content: "";
+    margin-right: .24rem;
+    width: .37rem;
+    height: .37rem;
+    background: none;
+    -webkit-mask: none;
+    mask: none;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: translateY(-.08rem) rotate(45deg);
+}
+#qv-packages :is(.qv-release, .qv-catalog-help)[open] > summary::after {
+    transform: translateY(.08rem) rotate(225deg);
+}
+#qv-packages :is(.qv-release, .qv-catalog-help) > summary:hover { color: var(--qv-arrow); }
+#qv-packages .qv-release-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: clamp(.75rem, 4vw, 2.4rem);
+    padding: .5rem .2rem .95rem;
+}
+#qv-packages .qv-release h3 { font: 600 .75rem/1.4 var(--md-text-font-family); margin: 0 0 .45rem; }
+#qv-packages .qv-release p, #qv-packages .qv-catalog-help p { margin: 0 0 .45rem; }
+#qv-packages .qv-release-deps { list-style: none; margin: 0; padding: 0; }
+#qv-packages .qv-release-deps li { margin: 0; padding: .32rem 0; border-bottom: 1px solid var(--qv-faint); }
+.qv-release-deps li > div, .qv-release-links, .qv-catalog-help nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .22rem .85rem;
+}
+.qv-release-deps li > div { justify-content: space-between; }
+.qv-release-deps span, .qv-release-pins dt { color: var(--qv-muted); }
+.qv-release-links { margin-bottom: .55rem; }
+#qv-packages .qv-release-pins { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem .65rem; margin: 0; }
+#qv-packages .qv-release-pins :is(dt, dd) { margin: 0; }
+#qv-packages .qv-release-pins code { margin: 0; }
+.qv-catalog-help > div { padding: .2rem .2rem .7rem; }
 .qv-modules { display: flex; flex-wrap: wrap; gap: .25rem; padding-bottom: .6rem; border-bottom: 1px solid var(--qv-rail); margin: .6rem 0; font-size: .71rem; }
 #qv-packages :is(.qv-views, .qv-modules) a { text-decoration: none; }
 #qv-packages :is(.qv-views, .qv-modules) a:hover { color: var(--qv-arrow); background: var(--qv-arrow-soft); }
@@ -49,6 +131,7 @@
     .qv-publication > div { grid-column: 1/-1; }
     .qv-publication .qv-version { text-align: left; }
     .qv-package-head { flex-wrap: wrap; }
+    #qv-packages .qv-release-body { grid-template-columns: minmax(0, 1fr); }
     .qv-install { align-items: flex-start; }
 }
 

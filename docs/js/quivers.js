@@ -141,15 +141,17 @@
         }
     }
 
-    let unmountIndex;
+    let unmountIndex, indexRoot;
     async function initializePackageIndex() {
+        const root = document.getElementById("qv-packages");
+        if (root === indexRoot) return;
         unmountIndex?.();
         unmountIndex = undefined;
-        const root = document.getElementById("qv-packages");
+        indexRoot = root;
         if (!root) return;
         try {
             const { mount } = await import("./packages/app.js");
-            if (root.isConnected) unmountIndex = mount(root);
+            if (indexRoot === root && root.isConnected) unmountIndex = mount(root);
         } catch {
             root.querySelector("[data-status]").textContent = "Package browser unavailable. Use qvr search in a terminal.";
             root.querySelector("[data-results]").replaceChildren();
