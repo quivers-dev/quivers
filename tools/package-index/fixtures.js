@@ -20,6 +20,25 @@ export function fixture(did, name = "grammar") {
     return { pkg, grant, releases, yank };
 }
 
+export function grammarFamily(did = ALICE) {
+    const dependencies = {
+        grammar: [], categorial: ["grammar"], mg: ["grammar"],
+        ccg: ["categorial", "grammar"], tlg: ["categorial", "grammar"],
+    };
+    const packages = Object.keys(dependencies).map(name => fixture(did, name));
+    const records = packages.map(item => item.pkg);
+    const releases = packages.flatMap(({ releases: [template] }) => {
+        const { name } = template.value;
+        return ["0.1.0", "0.2.0"].map(version => ({
+            uri: `at://${did}/${RELEASE}/${name}:${version}`, cid: "v" + version,
+            value: { ...template.value, version, dependencies: dependencies[name].map(target => ({
+                package: `at://${did}/${PACKAGE}/${target}`, name: target, minimum: version,
+            })) },
+        }));
+    });
+    return { packages: records, releases, grants: packages.map(item => item.grant) };
+}
+
 export function respond(url) {
     const { hostname, pathname, searchParams: q } = new URL(url);
     if (hostname === "plc.directory" || hostname === "bob.example") {

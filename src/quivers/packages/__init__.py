@@ -92,6 +92,7 @@ from quivers.packages.atnames import (
     COLLECTION,
     ENTRY_COLLECTION,
     GRANT_STATUSES,
+    METADATA_COLLECTION,
     GrantStatus,
     PACKAGE_COLLECTION,
     SCHEME,
@@ -195,6 +196,7 @@ from quivers.packages.release import (
     repository_of,
     set_manifest_version,
 )
+from quivers.packages.metadata import write_package_metadata
 from quivers.packages.migration import (
     DependencyMigration,
     DependencyMigrationError,
@@ -261,6 +263,7 @@ __all__ = [
     "Lockfile",
     "LockfileError",
     "MANIFEST_NAME",
+    "METADATA_COLLECTION",
     "Manifest",
     "ManifestError",
     "MemberOutcome",
@@ -359,4 +362,5 @@ __all__ = [
     "split_package_uri",
     "stale_data",
     "standard_library",
+    "write_package_metadata",
 ]
