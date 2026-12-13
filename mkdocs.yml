@@ -105,6 +105,7 @@ hooks:
   - docs/hooks/sync_changelog.py
   - docs/hooks/bibliography.py
   - docs/hooks/search_index.py
+  - docs/hooks/material_search_transport.py
 
 plugins:
   - search
