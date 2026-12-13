@@ -73,7 +73,10 @@ def _create(
 
 
 def _source_url(url: str) -> str:
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return url
     if parsed.scheme == "https" and parsed.netloc in ("github.com", "tangled.org"):
         return url.rstrip("/").removesuffix(".git")
     return url
@@ -204,7 +207,7 @@ def publish_workspace(
         raise PackageIndexError("invalid workspace repository URL")
     url = _source_url(url)
     subdir = _path(subdir)
-    metadata = {
+    metadata: JsonObject = {
         key: _line(value, limit=limit, field=label)
         for key, label, limit, value in (
             ("displayName", "display name", 256, display_name),
