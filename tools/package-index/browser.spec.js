@@ -42,6 +42,7 @@ for (const width of [1280, 375]) test(`draw direct dependencies between neighbor
     const center = plot.locator(".qv-center");
     async function checkGraph(expected) {
         await expect(paths).toHaveCount(expected.length);
+        await expect(plot).not.toHaveAttribute("data-animating", "");
         expect(await paths.evaluateAll(edges => edges.map(edge =>
             edge.dataset.from.split("/").at(-1) + " → " + edge.dataset.to.split("/").at(-1)).sort())).toEqual(expected.sort());
         expect(await plot.evaluate(network => {
@@ -79,6 +80,48 @@ for (const width of [1280, 375]) test(`draw direct dependencies between neighbor
     expect(Math.abs(detailsBounds.x - plotBounds.x)).toBeLessThan(1);
     await page.keyboard.press("Escape");
     await expect(tooltip).toBeHidden();
+    if (width === 1280) {
+        await plot.evaluate(graph => {
+            const tail = document.createElement("div");
+            tail.style.height = "380px";
+            document.body.append(tail);
+            window.scrollTo({ top: window.scrollY + graph.getBoundingClientRect().top - 90, behavior: "instant" });
+            const traversal = window.graphTraversal = { animated: false };
+            document.addEventListener("click", () => { traversal.top = graph.getBoundingClientRect().top; },
+                { once: true, capture: true });
+            new MutationObserver(records => {
+                if (records.some(record => record.target.hasAttribute("data-animating") || record.oldValue === ""))
+                    traversal.animated = true;
+            }).observe(document.getElementById("qv-packages"),
+                { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["data-animating"] });
+        });
+        async function expectAnchor() {
+            await expect.poll(() => plot.evaluate(graph =>
+                Math.abs(graph.getBoundingClientRect().top - window.graphTraversal.top))).toBeLessThan(2);
+        }
+        await ccgLink.click();
+        await expect(center).toHaveAccessibleName("ccg 0.2.0");
+        await expect.poll(() => page.evaluate(() => window.graphTraversal.animated)).toBe(true);
+        await expectAnchor();
+        await page.goBack();
+        await expect(center).toHaveAccessibleName("grammar 0.2.0");
+        await expectAnchor();
+        await page.goForward();
+        await expect(center).toHaveAccessibleName("ccg 0.2.0");
+        await expectAnchor();
+        await page.goBack();
+        await expect(center).toHaveAccessibleName("grammar 0.2.0");
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await expect(plot).not.toHaveAttribute("data-animating", "");
+        await page.evaluate(() => { window.graphTraversal.animated = false; });
+        await ccgLink.click();
+        await expect(center).toHaveAccessibleName("ccg 0.2.0");
+        await expectAnchor();
+        expect(await page.evaluate(() => window.graphTraversal.animated)).toBe(false);
+        await page.goBack();
+        await expect(center).toHaveAccessibleName("grammar 0.2.0");
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+    }
     const graphPosition = link => link.evaluate(element => [element.style.left, element.style.top]);
     const original = await graphPosition(plot.getByRole("link", { name: /tlg/ }));
     await select.selectOption(uri("categorial"));
@@ -203,7 +246,9 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     await rows.first().locator(".qv-package-link").click();
     await expect(page.locator(".qv-install code")).toHaveText("qvr add grammar@0.10.0");
     await expect(page.locator(".qv-package-summary")).toHaveText("Types for describing grammatical derivations.");
-    await expect(page.getByRole("link", { name: "Linguistics" })).toHaveAttribute("href", "https://www.wikidata.org/entity/Q8162");
+    await expect(page.getByRole("link", { name: "Linguistics" })).toHaveAttribute("href", "?" + new URLSearchParams({
+        concept: "https://www.wikidata.org/entity/Q8162", label: "Linguistics",
+    }));
 
     await expect(page.getByRole("heading", { name: "Which package am I installing?" })).toHaveCount(0);
     const release = page.locator(".qv-release");
