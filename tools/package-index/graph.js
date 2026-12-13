@@ -315,7 +315,8 @@ function packageDiagram(graph, urls, signal) {
         dot.setAttribute("aria-hidden", "true");
         element.append(dot, el("strong", node.name), el("small", node.version || "min " + node.minimum));
         const label = node.name + (node.version ? " " + node.version : "");
-        const description = centered ? "Open the package inspector." : describe(node, sides, urls, center);
+        const description = centered ? publisher + ". Version " + node.version + ". Open the package inspector." :
+            describe(node, sides, urls, center);
         const help = el("span", description, "qv-network-help");
         help.id = prefix + "-node-" + index;
         element.setAttribute("aria-describedby", help.id);
@@ -461,7 +462,8 @@ export function showPackages(container, item, release, catalog, urls, signal) {
     signal.addEventListener("abort", () => current?.abort(), { once: true });
     return discovery => {
         const graph = packageGraph(item, release, catalog.values());
-        const key = JSON.stringify(graph);
+        const publishers = [...new Set([graph.center, ...graph.incoming, ...graph.outgoing].map(node => node.did))];
+        const key = JSON.stringify([graph, publishers.map(did => urls.publisher?.(did) || did)]);
         if (key !== previous) {
             previous = key;
             current?.abort();
