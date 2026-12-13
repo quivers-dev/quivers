@@ -34,12 +34,14 @@ from quivers.packages.bump import BumpError
 from quivers.packages.git import GitCache, GitError
 from quivers.packages.atindex import (
     Publisher,
+    connect_repository,
     connect_owned_repository,
     publisher_identity,
     remove_publisher_login,
     save_publisher_login,
 )
 from quivers.packages.atnames import grant_status, is_actor, parse_package_reference
+from quivers.packages._workspace_release import publish_workspace
 from quivers.packages.atrepo import IDENTIFIER_VARIABLE, is_atproto_index
 from quivers.packages.index import PackageIndexError
 from quivers.packages.lenses import LensError
@@ -625,6 +627,49 @@ def publish_main(args: argparse.Namespace) -> int:
     return 0
 
 
+def _publish_workspace_main(args: argparse.Namespace) -> int:
+    directory = Path.cwd()
+    workspace = find_workspace_root(directory)
+    cache = (
+        GitCache(Path(args.cache))
+        if args.cache
+        else (GitCache.for_package(workspace) if workspace else _cache(directory))
+    )
+    url, revision, subdir = publication_source(
+        workspace or directory, args.git or "", args.rev, args.subdir
+    )
+    if args.check or args.dry_run:
+        publisher = args.publisher
+        if publisher is None:
+            _, did, _, _ = publisher_identity()
+            publisher = f"at://{did}"
+        repository = connect_repository(publisher)
+    else:
+        repository = connect_owned_repository(args.publisher)
+    result = publish_workspace(
+        repository,
+        args.name,
+        Version.parse(args.version),
+        url,
+        revision,
+        cache,
+        subdir=subdir,
+        documentation=args.docs,
+        display_name=args.display_name,
+        description=args.description,
+        dry_run=args.dry_run,
+        check=args.check,
+        exact_members=args.exact_members,
+    )
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+    else:
+        print(
+            f"{result['status']} {result['name']} {result['version']} at {result['uri']} ({result['commit']})"
+        )
+    return 0
+
+
 def _metadata_main(args: argparse.Namespace) -> int:
     if args.clear_tags and (args.tag or args.grounded_tag):
         raise PackageIndexError(
@@ -791,6 +836,7 @@ def main(args: argparse.Namespace) -> int:
         "bump": bump_main,
         "publish": publish_main,
         "metadata": _metadata_main,
+        "publish-workspace": _publish_workspace_main,
         "grant": grant_main,
         "request-grant": _request_grant_main,
         "notify-grants": _notify_grants_main,

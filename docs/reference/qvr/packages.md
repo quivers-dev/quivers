@@ -582,6 +582,40 @@ corresponding field. The catalog record lives in the publisher's
 repository beside the package record. Editing it leaves the package
 identity, version records, and lockfile pins intact.
 
+### Publish a workspace release
+
+Publish the member packages before publishing their workspace. Use the member
+paths in `qvr-workspace.toml` as the package subdirectories when you run
+`qvr publish`. Each member retains the version in its own `qvr.toml`.
+
+Run `qvr publish-workspace` from the workspace root, or specify the repository
+and the revision that contains it. The positional version belongs to the
+workspace release. The index groups its members and links to their exact
+versions. It can find this record in the publisher's repository before the
+index grants a short name to any member.
+
+```bash
+qvr publish-workspace parser_tools 0.1.0 \
+    --git https://github.com/example/parser-tools --rev v0.1.0 \
+    --publisher at://alice.example --exact-members --dry-run --json
+```
+
+The dry run reads the public member records and verifies their source
+directories against the workspace revision. When an earlier commit contains
+the same member directory, its published version can be reused.
+`--exact-members` requires the member records to use the workspace commit
+itself. An explicit publisher allows a dry run without signing in.
+
+Omit `--dry-run` to publish with the session from `qvr login`, or set
+`QVR_ATPROTO_IDENTIFIER` and `QVR_ATPROTO_APP_PASSWORD` in CI. An identical
+retry uses the existing version record. A different set of pins at the same
+workspace version is refused. Use `--display-name` and `--description` to
+edit the catalog entry and `--docs` to link separate release documentation.
+
+Use `--check --json` with the same source and an explicit publisher to read
+back the workspace release and verify its exact member records. The result
+prints the workspace URI, release URI and CID, source commit, and member pins.
+
 ### Request a short name
 
 After publishing, run `qvr request-grant worlds`. For a different index,

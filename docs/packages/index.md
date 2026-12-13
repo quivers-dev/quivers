@@ -1,5 +1,5 @@
 ---
-description: Find QVR packages, browse their dependencies, and read versioned documentation from the Quivers package index on AT Protocol.
+description: Find QVR packages and workspaces, browse their dependencies, and read versioned documentation from the Quivers package index on AT Protocol.
 social_title: Quivers Package Index
 social_image: assets/quivers-index-og.png
 social_image_alt: Quivers Package Index at index.quivers.dev.
@@ -15,6 +15,7 @@ hide:
 <div id="qv-packages">
   <nav class="qv-index-views" aria-label="Index views" data-index-views>
     <a href="?">Packages</a>
+    <a href="?view=workspaces">Workspaces</a>
     <a href="?view=graph">Dependency graph</a>
     <a href="?view=publishers">Publishers</a>
     <a href="../" class="qv-return-docs">Quivers docs <span aria-hidden="true">↗</span></a>

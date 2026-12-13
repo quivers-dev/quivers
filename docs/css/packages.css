@@ -1,7 +1,7 @@
 /* The package index shares the documentation palette and reading measure. */
 #qv-packages { --gap: .8rem; margin: 1rem 0 2.4rem; font: .82rem/1.55 var(--md-text-font-family); }
-.md-content__inner:has(#qv-packages:is([data-view="package"], [data-view="publisher"])) > h1:first-of-type { display: none; }
-#qv-packages [hidden] { display: none; }
+.md-content__inner:has(#qv-packages:is([data-view="package"], [data-view="publisher"], [data-view="workspace"])) > h1:first-of-type { display: none; }
+#qv-packages [hidden]:not([hidden="until-found"]) { display: none; }
 #qv-packages { scroll-margin-top: 6rem; }
 #qv-packages :is(input, select, button) { font: inherit; color: var(--qv-ink); background: var(--qv-surface); border: 1px solid var(--qv-rail); border-radius: var(--qv-radius); padding: .46rem .63rem; }
 #qv-packages :is(button, select) { cursor: pointer; }
@@ -74,6 +74,75 @@
 #qv-packages .qv-guide-links a { font-size: .72rem; }
 #qv-packages .qv-publisher h1 { font-size: clamp(1.4rem, 2.8vw, 2rem); margin: .35rem 0; overflow-wrap: anywhere; }
 #qv-packages .qv-publisher h2 { font-size: 1.12rem; }
+.qv-workspace a, .qv-workspace-row a { overflow-wrap: anywhere; }
+#qv-packages .qv-workspace-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .3rem var(--gap);
+    margin: 0;
+    padding: .72rem .25rem;
+    border-bottom: 1px solid var(--qv-faint);
+}
+#qv-packages .qv-workspace-title { font-size: 1.02rem; font-weight: 600; }
+#qv-packages .qv-workspace-row .qv-publisher-link { font-size: .72rem; color: var(--qv-muted); }
+.qv-workspace-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(5rem, 11rem);
+    gap: .48rem .95rem;
+    align-items: start;
+    margin: .65rem 0 1.4rem;
+    padding: clamp(.8rem, 2vw, 1.25rem);
+    border-inline-start: .15rem solid var(--qv-arrow);
+    background: var(--qv-surface);
+}
+#qv-packages .qv-workspace-head h1 {
+    margin: 0 0 .25rem;
+    color: var(--qv-ink);
+    font-size: clamp(1.45rem, 3vw, 2rem);
+    overflow-wrap: anywhere;
+}
+.qv-workspace-head > div:first-child > code { margin-inline-start: .45rem; overflow-wrap: anywhere; }
+#qv-packages .qv-workspace h2 { margin: 1rem 0 .45rem; font-size: 1.1rem; }
+#qv-packages .qv-workspace-description { grid-column: 1 / -1; margin: 0; max-width: 65ch; }
+.qv-workspace-sources {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: .2rem .65rem;
+    font-size: .73rem;
+}
+.qv-workspace-commit { color: var(--qv-muted); overflow-wrap: anywhere; }
+#qv-packages .qv-workspace-commit code { font-size: .65rem; word-break: break-all; }
+#qv-packages .qv-members {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-block-start: 1px solid var(--qv-rail);
+    border-inline-start: 1px solid var(--qv-rail);
+}
+#qv-packages .qv-member {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, .82fr);
+    align-items: baseline;
+    gap: .12rem .75rem;
+    margin: 0;
+    padding: .6rem .75rem;
+    border-block-end: 1px solid var(--qv-faint);
+}
+.qv-member-id { display: flex; align-items: baseline; flex-wrap: wrap; gap: .1rem .5rem; min-width: 0; }
+.qv-member-id a { font-weight: 600; }
+.qv-member-id strong { overflow-wrap: anywhere; }
+.qv-member-id .qv-version { color: var(--qv-muted); font-size: .72rem; }
+#qv-packages .qv-member-path { width: fit-content; max-width: 100%; font-size: .72rem; overflow-wrap: anywhere; }
+.qv-member-note { color: var(--qv-muted); grid-column: 1 / -1; }
+.qv-package-workspaces { display: flex; flex-wrap: wrap; gap: .15rem .55rem; margin: .4rem 0; font-size: .72rem; }
+.qv-package-workspaces span { color: var(--qv-muted); }
+@media (max-width: 34rem) {
+    #qv-packages :is(.qv-workspace-row, .qv-member), .qv-workspace-head { grid-template-columns: minmax(0, 1fr); }
+    #qv-packages .qv-workspace-row .qv-list-meta { justify-content: start; }
+    #qv-packages .qv-workspace-head label { width: fit-content; max-width: 100%; }
+    .qv-workspace-commit { flex-basis: 100%; }
+}
 .qv-publisher-bio { overflow-wrap: anywhere; max-inline-size: var(--qv-reading-measure); }
 .qv-profile-editor { margin: .6rem 0; }
 .qv-profile-editor label, .qv-sign-in label { display: block; margin-bottom: .55rem; }

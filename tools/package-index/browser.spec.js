@@ -673,3 +673,109 @@ test("the owner can create a profile before publishing, and consent opens the ed
     await expect(page.locator(".qv-publisher-row")).toHaveCount(2);
     await expect(page.locator(".qv-publisher-row").getByText("@new.example")).toHaveCount(0);
 });
+
+test("browse an ungranted workspace and follow its exact package pins", async ({ page }, testInfo) => {
+    const { workspaceFixture, WORKSPACE_GIT } = await import("./workspace-fixture.js");
+    const { PACKAGE, RELEASE, WORKSPACE, WORKSPACE_METADATA, WORKSPACE_RELEASE } = await import("./catalog.js");
+    const { base, metadata, releases, packages, versions } = workspaceFixture();
+    const discovery = Promise.withResolvers();
+    const requests = [];
+    await page.setViewportSize({ width: 1280, height: 880 });
+    page.on("request", request => {
+        if (request.resourceType() === "document") requests.push(request.url());
+    });
+    await page.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (url.origin === "https://quivers.dev") {
+            const path = resolve(root, "." + url.pathname, url.pathname.endsWith("/") ? "index.html" : "");
+            try { return route.fulfill({ body: await readFile(path), contentType: mime[extname(path)] }); }
+            catch { return route.fulfill({ status: 404 }); }
+        }
+        const collection = url.searchParams.get("collection");
+        if (url.hostname === "constellation.microcosm.blue") {
+            if (collection === WORKSPACE) {
+                await discovery.promise;
+                return route.fulfill({ json: { linking_records: [{ collection, did: BOB, rkey: "parser_linking" }] } });
+            }
+            return route.fulfill({ json: { linking_records: [] } });
+        }
+        if (url.hostname === "bsky.network")
+            return route.fulfill({ json: { repos: collection === PACKAGE ? [{ did: ALICE }] : [] } });
+        if (url.hostname === "pds.example") {
+            const owner = url.searchParams.get("repo");
+            if (url.pathname === "/xrpc/com.atproto.repo.listRecords") {
+                const selected = ({
+                    [WORKSPACE]: [base], [WORKSPACE_METADATA]: [metadata], [WORKSPACE_RELEASE]: releases,
+                    [PACKAGE]: packages, [RELEASE]: versions,
+                })[collection];
+                if (owner === BOB && selected) return route.fulfill({ json: { records: selected } });
+                if ([WORKSPACE, WORKSPACE_METADATA, WORKSPACE_RELEASE].includes(collection))
+                    return route.fulfill({ json: { records: [] } });
+            }
+        }
+        if (url.hostname === "raw.githubusercontent.com") {
+            if (url.pathname.endsWith("/qvr.toml"))
+                return route.fulfill({ body: '[package]\nname="state_measures"\nversion="0.1.1"', contentType: "text/plain" });
+            return route.fulfill({ body: "# State measures\n\nPinned state measures documentation.", contentType: "text/plain" });
+        }
+        if (["plc.directory", "bob.example", "pds.example", "public.api.bsky.app"].includes(url.hostname)) {
+            const data = respond(url.href);
+            return route.fulfill({ status: data.error ? 400 : 200, json: data });
+        }
+        return route.abort();
+    });
+    await page.goto("https://quivers.dev/packages/");
+    await expect(page.locator(".qv-publication").first()).toContainText("Official");
+    const tabs = page.getByRole("navigation", { name: "Index views" });
+    const workspaceTab = tabs.getByRole("link", { name: "Workspaces" });
+    await workspaceTab.click();
+    await expect(page.getByRole("status").first()).toContainText("Looking for workspaces");
+    discovery.resolve();
+    const search = page.getByRole("searchbox", { name: "Find a workspace" });
+    const workspace = page.getByRole("link", { name: "Parser linking", exact: true });
+    await expect(workspace).toBeVisible();
+    await search.fill("parser_observers");
+    await expect(workspace).toBeVisible();
+    await page.getByRole("button", { name: "Clear" }).click();
+    await workspace.press("Enter");
+    await expect(page).toHaveURL(url => url.searchParams.get("workspace") === base.uri);
+    const version = page.getByLabel("Workspace version");
+    await expect(version).toHaveValue("0.2.0");
+    await expect(page.locator("[data-filters]")).toBeHidden();
+    await expect(page.getByRole("heading", { name: "Parser linking", exact: true })).toBeFocused();
+    await expect(page.getByRole("link", { name: "Source repository" })).toHaveAttribute("href", WORKSPACE_GIT);
+    await expect(page.getByRole("link", { name: "Release documentation" })).toHaveAttribute("href", "https://example.com/parser-linking/0.2.0/");
+    await expect(page.locator(".qv-member")).toHaveCount(4);
+    await expect(page.locator(".qv-member").first()).toContainText("0.1.1");
+    await expect(page.locator(".qv-member").first()).toContainText("packages/state_measures");
+    await expect(page.getByRole("link", { name: "state_measures" })).toHaveAttribute("href", /version=0\.1\.1/);
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("workspace-desktop.png") });
+    await version.selectOption("0.1.0");
+    await expect(page.locator(".qv-member")).toHaveCount(1);
+    await expect(page).toHaveURL(url => url.searchParams.get("version") === "0.1.0");
+    await version.selectOption("0.2.0");
+    await page.getByRole("link", { name: "state_measures" }).click();
+    await expect(page.getByLabel("Package version")).toHaveValue("0.1.1");
+    await expect(page.getByText("Pinned state measures documentation.")).toBeVisible();
+    const back = page.getByRole("navigation", { name: "Workspaces containing this release" });
+    await back.getByRole("link", { name: "Parser linking 0.2.0" }).click();
+    await expect(version).toHaveValue("0.2.0");
+    await page.goBack();
+    await expect(page.getByLabel("Package version")).toHaveValue("0.1.1");
+    await page.goForward();
+    await expect(version).toHaveValue("0.2.0");
+    await page.getByRole("link", { name: "@bob.example" }).click();
+    await expect(page.getByRole("heading", { name: "Workspaces", exact: true })).toBeVisible();
+    await workspace.click();
+    const dark = page.getByTitle("Use dark mode", { exact: true });
+    await dark.click();
+    await page.setViewportSize({ width: 375, height: 860 });
+    await expect(page.locator("body")).toHaveAttribute("data-md-color-scheme", "slate");
+    await expect(page.getByRole("heading", { name: "Pinned members" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    expect(requests).toHaveLength(1);
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("workspace-mobile-dark.png"), fullPage: true });
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ workspace: base.uri, version: "0.1.0" }));
+    await expect(version).toHaveValue("0.1.0");
+    await expect(page.locator(".qv-member")).toHaveCount(1);
+});

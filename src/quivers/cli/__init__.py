@@ -151,6 +151,7 @@ _COMMAND_MODULES: dict[str, str] = {
     "bump": "quivers.cli.packages",
     "publish": "quivers.cli.packages",
     "metadata": "quivers.cli.packages",
+    "publish-workspace": "quivers.cli.packages",
     "grant": "quivers.cli.packages",
     "request-grant": "quivers.cli.packages",
     "notify-grants": "quivers.cli.packages",

@@ -57,9 +57,12 @@ export function packageRows(items, { nodes, summary, publisherLink, open, versio
 
 export function publisherRows(items, { publisherLink }) {
     const table = el("ul", null, "qv-catalog");
-    for (const { did, packages } of items) {
+    for (const { did, packages, workspaces = [] } of items) {
         const row = el("li", null, "qv-publisher-row");
-        row.append(publisherLink(did), el("span", packages.length + (packages.length === 1 ? " package" : " packages")));
+        const counts = [];
+        if (packages.length) counts.push(packages.length + (packages.length === 1 ? " package" : " packages"));
+        if (workspaces.length) counts.push(workspaces.length + (workspaces.length === 1 ? " workspace" : " workspaces"));
+        row.append(publisherLink(did), el("span", counts.join(", ")));
         table.append(row);
     }
     return table;
