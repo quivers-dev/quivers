@@ -14,22 +14,53 @@ function branch(area, from, to, incoming) {
         (incoming ? "m6,-4 l-6,4 6,4" : "m-6,-4 l6,4 -6,4");
 }
 
-// Route edges between neighbors outside the columns, including when a
-// three-column desktop graph stacks on a narrow screen.
-function neighborPath(area, from, to, fromIncoming, toIncoming, vertical, lane) {
-    const fromRight = !fromIncoming;
-    const toRight = vertical ? fromRight : !toIncoming;
+// Trim each leg to keep rounded turns inside even the shorter gutters.
+function roundedRoute(points) {
+    function toward([x, y], [u, v]) {
+        const scale = Math.min(0.5, 20 / Math.hypot(u - x, v - y));
+        return [x + (u - x) * scale, y + (v - y) * scale];
+    }
+    let path = "M" + points[0];
+    for (let i = 1; i < points.length - 1; i++) {
+        const corner = points[i];
+        path += " L" + toward(corner, points[i - 1]) +
+            " Q" + corner + " " + toward(corner, points[i + 1]);
+    }
+    return path + " L" + points.at(-1);
+}
+
+function neighborPath(area, middle, from, to, fromIncoming, toIncoming, vertical, lane) {
+    // Use the sides facing the center on desktop and the existing branch
+    // sides when the columns stack. Separate these ports from the focal arrows.
+    const fromRight = fromIncoming;
+    const toRight = toIncoming;
     const x = (fromRight ? from.right : from.left) - area.left;
-    const y = from.top + from.height / 2 - area.top;
     const u = (toRight ? to.right : to.left) - area.left;
-    const v = to.top + to.height / 2 - area.top;
-    const offset = 4 + 10 * lane;
-    const start = fromRight ? area.width - offset : offset;
-    const end = toRight ? area.width - offset : offset;
-    const bottom = area.height - 8 - 19 * lane;
-    const across = fromRight === toRight ? "" : ` V${bottom} H${end}`;
+    const across = fromRight !== toRight;
+    const above = !vertical && across &&
+        from.top + from.height / 2 < middle.top + middle.height / 2;
+    const fraction = 0.58 + 0.34 * lane;
+    const height = rect => rect.top + rect.height * (above ? 1 - fraction : fraction) - area.top;
+    const y = height(from), v = height(to);
+
+    function rail(port, right) {
+        if (vertical) {
+            const inset = 5 + 10 * lane;
+            return right ? area.width - inset : inset;
+        }
+        const edge = (right ? middle.left : middle.right) - area.left;
+        return port + (edge - port) * (0.32 + 0.30 * lane);
+    }
+    const begin = rail(x, fromRight), end = rail(u, toRight);
+    const route = [[x, y], [begin, y]];
+    if (across) {
+        const clearance = 14 + 12 * lane;
+        const track = (above ? middle.top - clearance : middle.bottom + clearance) - area.top;
+        route.push([begin, track], [end, track]);
+    }
+    route.push([end, v], [u, v]);
     const arrow = toRight ? "m6,-4 l-6,4 6,4" : "m-6,-4 l6,4 -6,4";
-    return `M${x},${y} H${start}${across} V${v} H${u} ${arrow}`;
+    return roundedRoute(route) + " " + arrow;
 }
 
 // HTML links keep the nodes keyboard-accessible. SVG only draws connections,
@@ -78,9 +109,9 @@ function arrows(plot, center, neighbors, extraEdges, signal) {
         }
         for (const [index, { from, to }] of extraEdges.entries()) {
             const lane = (index + 1) / (extraEdges.length + 1);
-            const d = neighborPath(area, bounds.get(from), bounds.get(to),
+            const d = neighborPath(area, middle, bounds.get(from), bounds.get(to),
                 from.incoming, to.incoming, vertical, lane);
-            appendEdge(from, to, "qv-between", d);
+            appendEdge(from, to, to.incoming ? "qv-between qv-before" : "qv-between qv-after", d);
         }
         svg.replaceChildren(fragment);
     };
