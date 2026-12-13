@@ -46,6 +46,7 @@ for (const width of [1280, 375]) test(`draw direct dependencies between neighbor
             const svg = plot.querySelector("svg").getBoundingClientRect();
             const cards = [...plot.querySelectorAll(".qv-node")].map(card => card.getBoundingClientRect());
             return [...plot.querySelectorAll("path.qv-between")].every(edge => {
+                if (!edge.getAttribute("d").includes(" Q")) return false;
                 for (let length = 0; length < edge.getTotalLength(); length += 2) {
                     const { x, y } = edge.getPointAtLength(length);
                     if (cards.some(({ left, right, top, bottom }) => x + svg.left > left + 1 &&
@@ -59,11 +60,45 @@ for (const width of [1280, 375]) test(`draw direct dependencies between neighbor
     await page.goto("https://quivers.dev/packages/?view=graph");
     await expect(page.locator(".qv-focus select option")).toHaveCount(5);
     const select = page.getByRole("combobox", { name: "Center on" });
+    const arrow = (from, to) => page.locator(
+        `.qv-graph path[data-from$="/${from}"][data-to$="/${to}"]`);
+    const stroke = link => link.evaluate(edge => getComputedStyle(edge).stroke);
     await select.selectOption(uri("grammar"));
     await checkGraph(["ccg → grammar", "tlg → grammar", "mg → grammar", "categorial → grammar",
         "ccg → categorial", "tlg → categorial"]);
+    await expect(arrow("ccg", "categorial")).toHaveCSS("stroke", await stroke(arrow("ccg", "grammar")));
     await select.selectOption(uri("categorial"));
     await checkGraph(["ccg → categorial", "tlg → categorial", "categorial → grammar", "ccg → grammar", "tlg → grammar"]);
+    await expect(arrow("ccg", "grammar")).toHaveCSS("stroke", await stroke(arrow("categorial", "grammar")));
+    if (width === 1280) {
+        const route = (name, above) => arrow(name, "grammar").evaluate((edge, { name, above }) => {
+            const svg = edge.ownerSVGElement.getBoundingClientRect();
+            const plot = edge.closest(".qv-graph");
+            const source = [...plot.querySelectorAll(".qv-node strong")]
+                .find(label => label.textContent === name).closest(".qv-node").getBoundingClientRect();
+            const target = [...plot.querySelectorAll(".qv-node strong")]
+                .find(label => label.textContent === "grammar").closest(".qv-node").getBoundingClientRect();
+            const center = plot.querySelector(".qv-center").getBoundingClientRect();
+            // Exclude the detached arrowhead subpath when measuring the tip.
+            const tip = edge.getAttribute("d").split(" m")[0].split(" L").at(-1).split(",").map(Number);
+            let clearance = Infinity;
+            for (let length = 0; length < edge.getTotalLength(); length += 2) {
+                const { x, y } = edge.getPointAtLength(length);
+                if (x + svg.left >= center.left && x + svg.left <= center.right)
+                    clearance = Math.min(clearance, above ? center.top - (y + svg.top) : y + svg.top - center.bottom);
+            }
+            return {
+                leavesFromInnerSide: Math.abs(edge.getPointAtLength(0).x + svg.left - source.right) < 2,
+                reachesInnerSide: Math.abs(tip[0] + svg.left - target.left) < 2,
+                clearance,
+            };
+        }, { name, above });
+        for (const path of [await route("ccg", true), await route("tlg", false)]) {
+            expect(path.leavesFromInnerSide).toBe(true);
+            expect(path.reachesInnerSide).toBe(true);
+            expect(path.clearance).toBeGreaterThanOrEqual(10);
+        }
+    }
     await select.selectOption(uri("ccg"));
     const ccgEdges = ["ccg → categorial", "ccg → grammar", "categorial → grammar"];
     await checkGraph(ccgEdges);

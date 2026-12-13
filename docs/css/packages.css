@@ -443,7 +443,7 @@
 .qv-before { --edge: var(--qv-diagram-checked-border); --fill: var(--qv-diagram-checked); }
 .qv-after { --edge: var(--qv-diagram-output-border); --fill: var(--qv-diagram-output); }
 .qv-graph path { stroke: var(--edge); }
-.qv-graph .qv-between { --edge: var(--qv-muted); stroke-linejoin: round; }
+.qv-graph .qv-between { stroke-linejoin: round; }
 .qv-neighbors, .qv-center { width: 28%; min-width: 0; }
 .qv-neighbors { display: grid; position: relative; gap: .57rem; grid-template-columns: minmax(0, 1fr); }
 .qv-direction {
