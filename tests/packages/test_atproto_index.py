@@ -1617,3 +1617,154 @@ def test_package_metadata_rejects_unsafe_or_handle_based_tag_uris(
         PackageIndexError, match="HTTPS concept URL or a DID-based AT URI"
     ):
         write_package_metadata(repo, "worlds", description=None, tags=[("Topic", uri)])
+
+
+def test_publish_workspace_reads_public_member_pins_and_retries(
+    network: FakeNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from quivers.packages._workspace_release import publish_workspace
+
+    root = tmp_path / "workspace-source"
+    members = {"state_measures": "0.3.0", "parser_observers": "1.1.0"}
+    for name, version in members.items():
+        write_package(
+            root / "packages" / name,
+            package_manifest(name, version),
+            {name + ".lib": WORLDS},
+        )
+    (root / "qvr-workspace.toml").write_text(
+        '[workspace]\nmembers = ["packages/state_measures", "packages/parser_observers"]\n',
+        encoding="utf-8",
+    )
+    bare = tmp_path / "workspace.git"
+    commit_all(root, "sample workspace", tag="v0.1.0")
+    url = bare_clone(root, bare)
+    repo = network.repository(ALICE)
+    cache = cache_at(tmp_path, "workspace-publisher")
+    version = Version.parse("0.1.0")
+    workspace_collection = "dev.quivers.workspace.workspace"
+    release_collection = "dev.quivers.workspace.release"
+    metadata_collection = "dev.quivers.workspace.metadata"
+    key = (ALICE, release_collection, "parser_linking:0.1.0")
+    with pytest.raises(PackageIndexError, match="before releasing the workspace"):
+        publish_workspace(repo, "parser_linking", version, url, "v0.1.0", cache)
+    assert network.records == {}
+
+    for name in members:
+        publish_record(
+            f"at://{ALICE}",
+            url,
+            "v0.1.0",
+            cache,
+            repository=repo,
+            subdir=f"packages/{name}",
+        )
+    before = dict(network.records)
+    monkeypatch.setattr(
+        "quivers.cli.packages.connect_repository",
+        lambda target: network.repository(actor_of(target)),
+    )
+
+    def no_auth(_target):
+        pytest.fail("public workspace checks do not sign in")
+
+    monkeypatch.setattr("quivers.cli.packages.connect_owned_repository", no_auth)
+    argv = [
+        "qvr",
+        "publish-workspace",
+        "parser_linking",
+        "0.1.0",
+        "--git",
+        url,
+        "--rev",
+        "v0.1.0",
+        "--publisher",
+        f"at://{ALICE}",
+        "--cache",
+        str(cache.directory),
+        "--json",
+        "--exact-members",
+    ]
+    monkeypatch.setattr(sys, "argv", argv + ["--dry-run"])
+    assert main() == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["status"] == "would publish"
+    assert network.records == before
+
+    result = publish_workspace(
+        repo,
+        "parser_linking",
+        version,
+        url,
+        "v0.1.0",
+        cache,
+        display_name="Parser linking",
+        description="Measures for reading-time models.",
+        exact_members=True,
+    )
+    assert result["members"] == plan["members"]
+    assert len(result["members"]) == 2
+    assert result["status"] == "published"
+    workspace = network.value(ALICE, workspace_collection, "parser_linking")
+    assert workspace["registry"] == "https://quivers.dev/packages/"
+    assert not any(
+        collection == ENTRY_COLLECTION for _, collection, _ in network.records
+    )
+    for member in result["members"]:
+        name = member["package"]["uri"].rsplit("/", 1)[-1]
+        release_key = f"{name}:{members[name]}"
+        assert member["path"] == f"packages/{name}"
+        assert member["release"]["cid"] == network.cid(ALICE, COLLECTION, release_key)
+    assert all(network.records[k] == v for k, v in before.items())
+
+    monkeypatch.setattr(sys, "argv", argv + ["--check"])
+    assert main() == 0
+    checked = json.loads(capsys.readouterr().out)
+    assert checked["status"] == "verified"
+    assert checked["cid"] == result["cid"]
+    local = dict(network.records)
+    retry = publish_workspace(repo, "parser_linking", version, url, "v0.1.0", cache)
+    assert retry["status"] == "already published" and retry["cid"] == result["cid"]
+    assert network.records == local
+    assert (
+        network.value(ALICE, metadata_collection, "parser_linking")["displayName"]
+        == "Parser linking"
+    )
+
+    (root / "README.md").write_text("A changed workspace overview.", encoding="utf-8")
+    commit_all(root, "Update workspace overview", tag="v0.2.0")
+    push(root, bare)
+    with pytest.raises(PackageIndexError, match="publish an updated member version"):
+        publish_workspace(
+            repo,
+            "parser_linking",
+            Version.parse("0.2.0"),
+            url,
+            "v0.2.0",
+            cache,
+            exact_members=True,
+        )
+    with pytest.raises(
+        PackageIndexError, match="already exists with different content"
+    ):
+        publish_workspace(repo, "parser_linking", version, url, "v0.2.0", cache)
+    next_release = publish_workspace(
+        repo, "parser_linking", Version.parse("0.2.0"), url, "v0.2.0", cache
+    )
+    assert next_release["members"] == result["members"]
+    assert next_release["commit"] != result["commit"]
+    assert network.records[key] == local[key]
+
+    (root / "packages/parser_observers/parser_observers/lib.qvr").write_text(
+        WORLDS_WIDER, encoding="utf-8"
+    )
+    commit_all(root, "Change a member without publishing", tag="v0.3.0")
+    push(root, bare)
+    with pytest.raises(PackageIndexError, match="publish an updated member version"):
+        publish_workspace(
+            repo, "parser_linking", Version.parse("0.3.0"), url, "v0.3.0", cache
+        )
+    assert (ALICE, release_collection, "parser_linking:0.3.0") not in network.records

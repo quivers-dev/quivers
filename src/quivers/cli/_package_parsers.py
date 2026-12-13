@@ -231,6 +231,61 @@ def add_package_parsers(
         help="Add a tag linked to a concept URI to the replacement tag list.",
     )
     metadata.add_argument("--clear-tags", action="store_true", help="Remove all tags.")
+    workspace_publish = sub.add_parser(
+        "publish-workspace",
+        help="Publish or verify a workspace release and its pinned member versions.",
+    )
+    workspace_publish.add_argument("name", metavar="NAME")
+    workspace_publish.add_argument("version", metavar="VERSION")
+    workspace_publish.add_argument(
+        "--publisher",
+        metavar="AT_URL",
+        help="Publisher repository at://<handle-or-did>.",
+    )
+    workspace_publish.add_argument(
+        "--git", metavar="URL", help="Source repository (default: origin)."
+    )
+    workspace_publish.add_argument(
+        "--rev", metavar="REV", help="Source commit, tag, or branch."
+    )
+    workspace_publish.add_argument(
+        "--subdir",
+        metavar="DIR",
+        help="Workspace directory relative to the repository.",
+    )
+    workspace_publish.add_argument(
+        "--cache", metavar="DIR", help="Git cache directory."
+    )
+    workspace_publish.add_argument(
+        "--docs", metavar="URL", default="", help="Release documentation URL."
+    )
+    workspace_publish.add_argument(
+        "--display-name", metavar="TEXT", help="Set the workspace display name."
+    )
+    workspace_publish.add_argument(
+        "--description", metavar="TEXT", help="Set the workspace summary."
+    )
+    workspace_publish.add_argument(
+        "--exact-members",
+        action="store_true",
+        help="Require all member releases to use the workspace commit.",
+    )
+    workspace_publish.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the release URI and member pins as JSON.",
+    )
+    read_only = workspace_publish.add_mutually_exclusive_group()
+    read_only.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate the source and member pins without publishing.",
+    )
+    read_only.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify the pinned workspace release is public.",
+    )
     request = sub.add_parser(
         "request-grant", help="Request a short name for a published package."
     )

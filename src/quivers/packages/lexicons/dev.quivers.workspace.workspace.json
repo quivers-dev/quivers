@@ -1,0 +1,41 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.workspace.workspace",
+  "description": "A workspace in its publisher's repository. Its record key is its name.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "name",
+          "source",
+          "registry",
+          "createdAt"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "A QVR identifier."
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "The Git repository that contains the workspace."
+          },
+          "registry": {
+            "type": "string",
+            "format": "uri",
+            "description": "The discovery link https://quivers.dev/packages/."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

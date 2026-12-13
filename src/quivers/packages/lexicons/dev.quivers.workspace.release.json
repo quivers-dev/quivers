@@ -1,0 +1,93 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.workspace.release",
+  "description": "A published snapshot of a workspace and its member package versions. The record key is <name>:<version>.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "workspace",
+          "name",
+          "version",
+          "git",
+          "commit",
+          "members",
+          "createdAt"
+        ],
+        "properties": {
+          "workspace": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "The workspace release version, MAJOR.MINOR.PATCH."
+          },
+          "git": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "commit": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "subdir": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "documentation": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "members": {
+            "type": "array",
+            "minLength": 1,
+            "maxLength": 128,
+            "items": {
+              "type": "ref",
+              "ref": "#member"
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    },
+    "member": {
+      "type": "object",
+      "required": [
+        "package",
+        "release",
+        "path"
+      ],
+      "properties": {
+        "package": {
+          "type": "ref",
+          "ref": "com.atproto.repo.strongRef",
+          "description": "The member's package record in this publisher's repository."
+        },
+        "release": {
+          "type": "ref",
+          "ref": "com.atproto.repo.strongRef",
+          "description": "The member's exact package version record."
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "The package directory relative to the workspace, or . for the workspace root."
+        }
+      }
+    }
+  }
+}
