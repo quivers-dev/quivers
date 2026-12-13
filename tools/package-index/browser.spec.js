@@ -706,6 +706,7 @@ test("browse an ungranted workspace and follow its exact package pins", async ({
     await expect(page).toHaveURL(url => url.searchParams.get("workspace") === base.uri);
     const version = page.getByLabel("Workspace version");
     await expect(version).toHaveValue("0.2.0");
+    await expect(page.locator("[data-filters]")).toBeHidden();
     await expect(page.getByRole("heading", { name: "Parser linking", exact: true })).toBeFocused();
     await expect(page.getByRole("link", { name: "Source repository" })).toHaveAttribute("href", WORKSPACE_GIT);
     await expect(page.getByRole("link", { name: "Release documentation" })).toHaveAttribute("href", "https://example.com/parser-linking/0.2.0/");
@@ -738,7 +739,7 @@ test("browse an ungranted workspace and follow its exact package pins", async ({
     await expect(page.getByRole("heading", { name: "Pinned members" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
     expect(requests).toHaveLength(1);
-    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("workspace-mobile-dark.png") });
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("workspace-mobile-dark.png"), fullPage: true });
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ workspace: base.uri, version: "0.1.0" }));
     await expect(version).toHaveValue("0.1.0");
     await expect(page.locator(".qv-member")).toHaveCount(1);
