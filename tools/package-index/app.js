@@ -740,8 +740,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                     memory: graphMemory.modules,
                     focus: node => localRoute(release.version, node.name, "", "modules"),
                     read: node => go(node.name),
-                }, signal, navigate);
-                if (!signal.aborted) present();
+                    transition: takeTransition(intent),
+                }, signal, navigate, present);
                 return;
             }
             const documentation = await docs.open(name, go);
@@ -924,8 +924,17 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     const currentPlot = () => output.querySelector(".qv-network-plot");
     function graphPosition(plot, url) {
         if (!plot) return;
-        const pane = plot.closest(".qv-package") ? "packages" : "graph";
-        if (url.searchParams.get("view") === pane) return captureGraph(plot);
+        const page = plot.closest(".qv-package");
+        const pane = plot.dataset.graph ?? (page ? "packages" : "graph");
+        const params = url.searchParams;
+        if (params.get("view") !== pane) return;
+        if (pane === "modules") {
+            const current = new URLSearchParams(displayedSearch);
+            const version = params.get("version");
+            if (params.get("package") !== current.get("package") ||
+                (version && !page.dataset.release.endsWith(":" + version))) return;
+        }
+        return captureGraph(plot);
     }
 
     function navigate(href, focus) {

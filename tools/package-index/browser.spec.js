@@ -308,38 +308,47 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     });
     expect(beforeTab).toBeGreaterThan(0);
     await page.getByRole("link", { name: "Module graph" }).click();
-    const center = page.locator(".qv-center");
+    const modulePlot = page.locator(".qv-network-plot");
+    const center = modulePlot.locator(".qv-center");
     await expect(center.locator("strong")).toHaveText("grammar.rules");
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(beforeTab, 0);
     await expect(release).toHaveAttribute("open", "");
-    await expect(page.locator(".qv-graph path")).toHaveCount(1);
-    const dependency = page.getByRole("group", { name: "Imports", exact: true }).getByRole("link");
-    await dependency.scrollIntoViewIfNeeded();
-    const beforeNode = await page.evaluate(() => window.scrollY);
+    await expect(modulePlot.locator("path[marker-end]")).toHaveCount(1);
+    const dependency = modulePlot.getByRole("group", { name: "Imports", exact: true }).getByRole("link");
+    await dependency.hover();
+    const importDetails = page.getByRole("tooltip");
+    await expect(importDetails.getByText("Imported by", { exact: true })).toBeVisible();
+    await expect(importDetails.getByText("grammar.rules", { exact: true })).toBeVisible();
+    await dependency.evaluate(el => {
+        document.addEventListener("click", () => {
+            window.moduleTraversalTop = el.closest(".qv-network-plot").getBoundingClientRect().top;
+        }, { once: true, capture: true });
+    });
+    async function expectModuleAnchor() {
+        await expect.poll(() => modulePlot.evaluate(plot =>
+            Math.abs(plot.getBoundingClientRect().top - window.moduleTraversalTop))).toBeLessThan(2);
+    }
     await dependency.click();
     await expect(center.locator("strong")).toHaveText("grammar");
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(beforeNode, 0);
+    await expectModuleAnchor();
     await page.goBack();
     await expect(center.locator("strong")).toHaveText("grammar.rules");
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(beforeNode, 0);
+    await expectModuleAnchor();
     await page.goForward();
     await expect(center.locator("strong")).toHaveText("grammar");
+    await expectModuleAnchor();
     expect(await page.evaluate(() => window.qvrTestRoot === document.querySelector("#qv-packages"))).toBe(true);
-    const importers = page.getByRole("group", { name: "Imported by" });
+    const importers = modulePlot.getByRole("group", { name: "Imported by" });
     await expect(importers).toContainText("grammar.rules");
     await expect(importers.getByRole("link")).toHaveCount(3);
-    await expect(page.locator(".qv-graph path")).toHaveCount(3);
-    if (width <= 375) {
-        const labels = importers.locator("strong");
-        expect(await labels.evaluateAll(nodes => nodes.every(el =>
-            el.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight))))).toBe(true);
-        // A vertical branch should stay on the outside of the other links.
-        expect(await page.locator(".qv-graph").evaluate(plot => {
-            const right = plot.querySelector(".qv-before .qv-node").getBoundingClientRect().right;
-            return [...plot.querySelectorAll("path")].every(path => path.getBoundingClientRect().left >= right - 1);
-        })).toBe(true);
-    }
+    await expect(modulePlot.locator("path[marker-end]")).toHaveCount(3);
+    await page.getByRole("checkbox", { name: "Imported by" }).uncheck();
+    await expect(modulePlot.locator("path[marker-end]")).toHaveCount(0);
+    await page.getByRole("checkbox", { name: "Imported by" }).check();
+    await expect(modulePlot.locator("path[marker-end]")).toHaveCount(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await center.click();
+    await page.getByRole("link", { name: "Read documentation", exact: true }).click();
     await expect(page.locator(".qv-prose .highlight .mi")).toHaveText("2");
     await page.getByRole("link", { name: "Package graph" }).click();
     const dependent = page.getByRole("group", { name: "Required by" }).getByRole("link");
