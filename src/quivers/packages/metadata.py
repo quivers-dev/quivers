@@ -85,7 +85,31 @@ def write_package_metadata(
     description: str | None,
     tags: Sequence[tuple[str, str | None]] | None,
 ) -> str:
-    """Update catalog fields in the publisher's repository and return their AT URI."""
+    """Update catalog fields in a publisher's repository.
+
+    Parameters
+    ----------
+    repository : RecordRepository
+        The publisher's authenticated repository.
+    name : str
+        A package published by that account.
+    description : str | None
+        A single-line summary. An empty string clears it and `None` retains it.
+    tags : Sequence[tuple[str, str | None]] | None
+        Replacement labels and optional concept URIs. An empty sequence clears
+        the tags and `None` retains them.
+
+    Returns
+    -------
+    str
+        The metadata record's AT URI.
+
+    Raises
+    ------
+    PackageIndexError
+        If the package or metadata is invalid, or another edit changed the
+        record before this write.
+    """
     uri = package_uri(repository.did, name)
     try:
         split_package_uri(uri)
@@ -122,3 +146,6 @@ def write_package_metadata(
             METADATA_COLLECTION, name, value, swap_record=existing.cid
         )
     return f"at://{repository.did}/{METADATA_COLLECTION}/{name}"
+
+
+__all__ = ["write_package_metadata"]
