@@ -6,6 +6,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Added
 
+- Publish a version of a Git workspace with `qvr publish-workspace`. The package index discovers community and official publishers' workspaces and links each member to the package release pinned by the workspace.
+
 - The package index shows package descriptions, verified publisher handles, and direct dependent counts. Browse packages as a list or dependency graph, and visit a publisher’s profile to see their packages. Publishers can edit their profiles with their AT Protocol accounts.
 
 - Publishers can set a short package description and searchable tags with `qvr metadata`. Tags can refer to concepts in Wikidata or other knowledge bases. These edits leave published version pins unchanged.
