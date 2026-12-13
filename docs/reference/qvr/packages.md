@@ -202,7 +202,9 @@ entry and its pin without reading the data. An experiment binds an entry by name
 
 A published version carries its data pins in its [index entry](#package-indexes). They travel with
 the version but never constrain a dependent: two packages may pin different contents of the same
-collection, since data is keyed by content, not by name.
+collection, since data is keyed by content, not by name. On the package
+page, open **Dependencies and source** to see the files and Layers
+collections pinned by the selected version.
 
 ### Versions and compatibility
 
@@ -560,8 +562,8 @@ with a secret from its runner. The session from `lairs login` also works.
 
 The package index uses the description in the publisher's metadata record
 when it lists the package. The README still provides the documentation for
-its selected version. Set the description after publishing the first
-version.
+its selected version. After publishing a version, sign in as the publisher
+and choose **Edit description and tags** on the package page, or use the CLI.
 
 ```bash
 qvr metadata worlds --description "Operations on finite possible worlds."
@@ -570,7 +572,9 @@ qvr metadata worlds --description "Operations on finite possible worlds."
 A tag can have a label alone or refer to a concept in another knowledge
 base. Use a concept's HTTPS URI or a DID-based AT URI for a concept stored
 in an atproto repository. The index includes tag labels and URIs when
-matching a package search. Passing tags replaces the current set.
+matching a package search. In the editor, use **Find on Wikidata** to
+choose an item by label, or enter its QID directly. The CLI replaces the
+current set when you pass tags.
 
 ```bash
 qvr metadata worlds --tag semantics \

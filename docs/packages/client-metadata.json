@@ -9,5 +9,5 @@
   "response_types": ["code"],
   "token_endpoint_auth_method": "none",
   "dpop_bound_access_tokens": true,
-  "scope": "atproto repo:dev.quivers.actor.profile?action=create&action=update"
+  "scope": "atproto repo:dev.quivers.actor.profile?action=create&action=update repo:dev.quivers.package.metadata?action=create&action=update"
 }

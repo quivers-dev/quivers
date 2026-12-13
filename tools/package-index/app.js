@@ -1,11 +1,12 @@
 import { el } from "./dom.js";
 import { highlight, syntaxClient } from "./highlight.js";
-import { registry, reference, workspaceReference, publicURL, identity, handleName, resolveHandle } from "./catalog.js";
+import { registry, reference, workspaceReference, publicURL, identity, handleName, resolveHandle, metadataFields, PROFILE, METADATA } from "./catalog.js";
 import { verifyMember, workspaceRelease, workspaceRows } from "./workspace-view.js";
 import { empty, pageSlice, pagination, packageRows, publisherRows, editProfile } from "./browse.js";
 import { latestRelease, packageConnections, packageOrder, profileFields, shortDescription } from "./discovery.js";
 import { indexAccount } from "./account.js";
 import { saveProfile } from "./profile.js";
+import { packageMetadataEditor } from "./package-metadata.js";
 
 function link(label, href) {
     const a = el("a", label);
@@ -39,9 +40,10 @@ function publisherRoute(did) {
     return "?" + new URLSearchParams({ publisher: did });
 }
 
-function graphRoute(uri) {
+function graphRoute(uri, version) {
     const query = new URLSearchParams({ view: "graph" });
     if (uri) query.set("node", uri);
+    if (version) query.set("version", version);
     return "?" + query;
 }
 
@@ -59,6 +61,32 @@ function command(text) {
     });
     box.append(el("code", text), copy);
     return box;
+}
+
+function releaseData(entries) {
+    const section = el("section", null, "qv-data-pins");
+    const list = el("ul");
+    for (const pin of entries) {
+        const row = el("li"), head = el("div", null, "qv-data-pin-head");
+        const cite = el("dl", null, "qv-release-pins");
+        function field(label, value) {
+            if (value === undefined || value === "") return;
+            const term = el("dd");
+            term.append(el("code", String(value)));
+            cite.append(el("dt", label), term);
+        }
+        head.append(el("code", pin.name), el("span", pin.source === "layers" ? "Layers collection" : "File"));
+        field("Location", pin.location);
+        field("BLAKE3", pin.blake3);
+        field("Collection", pin.uri);
+        field("Revision", pin.revision);
+        field("Schema", pin.schema);
+        field("Records", pin.records);
+        row.append(head, cite);
+        list.append(row);
+    }
+    section.append(el("h3", "Data dependencies"), list);
+    return section;
 }
 
 function releaseDetails(item, release, publisherLink) {
@@ -97,6 +125,7 @@ function releaseDetails(item, release, publisherLink) {
     field("Record CID", release.cid, true);
     sources.append(resources, pins);
     body.append(dependencies, sources);
+    if (release.data?.length) body.append(releaseData(release.data));
     details.append(el("summary", "Dependencies and source"), body);
     return details;
 }
@@ -137,10 +166,12 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     const parse = syntaxClient(signal);
     const client = registry(fetch, signal);
     const results = new Map(), grants = new Map(), failed = new Set(), finished = new Map();
+    const editedMetadata = new Map();
+    const graphMemory = { catalog: {}, packages: {}, moduleKey: "", modules: {} };
     const workspaceResults = new Map(), workspacesByPublisher = new Map(), workspaceFailures = new Set();
     const handles = new Map(), summaries = new Map(), profiles = new Map(), readers = new Map();
     let query, selected, workspace, publisher, catalogView, selection = 0, pageController, position, displayedSearch;
-    let pageNumber = 1, editing, pendingEditor, graphController, resolvedSearch = null;
+    let pageNumber = 1, editing, pendingEditor, pendingDescription, graphController, resolvedSearch = null;
     const output = root.querySelector("[data-results]");
     const status = root.querySelector("[data-status]");
     const search = root.querySelector("input[type=search]");
@@ -335,11 +366,12 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     function graphListing(container, items, nodes) {
         const current = items.filter(item => nodes.has(item.uri));
         const requested = query.get("node");
-        const center = nodes.get(requested) ?? current[0];
+        const center = nodes.get(requested) ?? nodes.get(current[0]?.uri);
         if (!center) {
             container.append(empty("No packages with current releases match these filters."));
             return;
         }
+        const exactRelease = center.versions.find(version => version.version === query.get("version")) ?? center.release;
         const page = pageSlice(current, pageNumber);
         const choices = page.items.some(item => item.uri === center.uri) ? page.items : [center, ...page.items];
         const label = el("label", "Center on", "qv-focus");
@@ -360,8 +392,9 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const { signal } = graphController;
         void import("./graph.js").then(({ showCatalogGraph }) => {
             if (signal.aborted) return;
-            showCatalogGraph(graph, nodes.get(center.uri), nodes, {
-                focus: node => graphRoute(node.uri),
+            showCatalogGraph(graph, { ...center, release: exactRelease }, nodes, {
+                memory: graphMemory.catalog,
+                focus: node => graphRoute(node.uri, node.version),
                 read: node => route(node.uri, node.version),
                 publisher: publisherName,
             }, signal);
@@ -520,25 +553,47 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             meta.open = previous.querySelector(".qv-release").open;
         const back = link("‹ All packages", pathname);
         back.className = "qv-back";
-        page.append(back, head, label);
-        if (item.metadata?.description)
-            page.append(el("p", item.metadata.description, "qv-package-summary"));
-        if (item.metadata?.tags.length) {
-            const topics = el("ul", null, "qv-package-topics");
-            topics.setAttribute("aria-label", "Package topics");
-            for (const { label, uri } of item.metadata.tags) {
-                const topic = el("li");
+        const description = packageMetadataEditor(item, release.version, {
+            account, registry: client, signal,
+            saved: record => {
+                const metadata = metadataFields(record.value);
+                editedMetadata.set(item.uri, metadata);
+                update({ kind: "package", item: results.get(item.uri) ?? item });
+            },
+        });
+        function resumeDescription() {
+            if (pendingDescription !== item.uri || !page.isConnected || !account.editableDescription(item.did)) return;
+            pendingDescription = undefined;
+            void description.open();
+        }
+        function present() {
+            settle(page, intent);
+            resumeDescription();
+        }
+        page.append(back, head, label, description.element);
+        const topics = el("ul", null, "qv-package-topics");
+        topics.setAttribute("aria-label", "Package topics");
+        page.append(topics);
+        let shownTags;
+        function updateMetadata() {
+            const metadata = results.get(item.uri)?.metadata;
+            description.paint(metadata?.description || "");
+            if (shownTags === metadata?.tags) return;
+            shownTags = metadata?.tags;
+            topics.hidden = !shownTags?.length;
+            topics.replaceChildren(...(shownTags ?? []).map(({ label, uri }) => {
+                const row = el("li");
                 const url = publicURL(uri);
-                if (url) topic.append(link(label, url.href));
+                if (url) row.append(link(label, url.href));
                 else {
                     const text = el("span", label);
                     if (uri) text.title = uri;
-                    topic.append(text);
+                    row.append(text);
                 }
-                topics.append(topic);
-            }
-            page.append(topics);
+                return row;
+            }));
         }
+        topics.hidden = true;
         const membership = el("nav", null, "qv-package-workspaces");
         membership.setAttribute("aria-label", "Workspaces containing this release");
         membership.hidden = true;
@@ -561,6 +616,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         page.append(article);
         let refreshGraph, installed, renderedMembership;
         view = () => {
+            updateMetadata();
+            resumeDescription();
             const grant = grants.get(item.uri);
             const state = grant ? "Official · " + grant.status : finished.get("official") ? "Community" : "Grant unverified";
             label.replaceChildren(state + " · ", publisherLink(item.did));
@@ -597,22 +654,28 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             if (signal.aborted) return;
             if (pane === "packages") {
                 refreshGraph = graph.showPackages(article, item, release, results, {
+                    memory: graphMemory.packages,
                     focus: node => route(node.uri, node.version, "", "", "packages"),
                     read: node => route(node.uri, node.version),
                     publisher: publisherName,
                 }, signal);
                 view();
-                settle(page, intent);
+                present();
                 return;
             }
             const docs = await getReader(release);
             if (signal.aborted) return;
             if (pane === "modules") {
+                if (graphMemory.moduleKey !== release.uri) {
+                    graphMemory.moduleKey = release.uri;
+                    graphMemory.modules = {};
+                }
                 await graph.showModules(article, release, name, docs, parse, {
+                    memory: graphMemory.modules,
                     focus: node => localRoute(release.version, node.name, "", "modules"),
                     read: node => go(node.name),
                 }, signal, navigate);
-                if (!signal.aborted) settle(page, intent);
+                if (!signal.aborted) present();
                 return;
             }
             const documentation = await docs.open(name, go);
@@ -626,13 +689,13 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             article.replaceChildren(source);
             if (contents) article.append(contents);
             article.append(content);
-            settle(page, intent);
+            present();
             window.quiversTypeset?.(content);
             void highlight(content, parse);
         } catch {
             if (signal.aborted) return;
             article.replaceChildren(el("p", "This file could not be read at the published commit. Choose another module or follow the publisher’s documentation under Dependencies and source."));
-            settle(page, intent);
+            present();
         }
     }
 
@@ -681,7 +744,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     function update(event) {
         if (controller.signal.aborted) return;
         if (event.kind === "package") {
-            results.set(event.item.uri, event.item);
+            const metadata = editedMetadata.get(event.item.uri);
+            results.set(event.item.uri, metadata ? { ...event.item, metadata } : event.item);
             catalogDirty = true;
         }
         if (event.kind === "workspace") {
@@ -813,7 +877,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         if (!event.detail) {
             if (a.closest(".qv-views")) focus = ".qv-views [aria-current]";
             else if (a.closest(".qv-modules")) focus = ".qv-modules [aria-current]";
-            else if (a.classList.contains("qv-node")) focus = a.classList.contains("qv-center") ? ".qv-package-head h1" : ".qv-center";
+            else if (a.matches(".qv-node, .qv-node-link")) focus = ".qv-center";
             else if (a.closest(".qv-index-views")) focus = ".qv-index-views [aria-current]";
             else if (href.startsWith("?publisher=")) focus = ".qv-publisher h1";
             else if (href.startsWith("?workspace=")) focus = ".qv-workspace h1";
@@ -828,8 +892,13 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         event.preventDefault();
         show({ top: event.detail?.y ?? (location.hash ? undefined : 0) });
     }, { signal: controller.signal });
-    const account = indexAccount({ root, registry: client, load: oauth, publisherRoute, navigate, signal,
-        changed: editDid => { editing = undefined; pendingEditor = editDid; schedule(); } });
+    const account = indexAccount({ root, registry: client, load: oauth, publisherRoute, packageRoute: route, navigate, signal,
+        changed: target => {
+            editing = undefined;
+            pendingEditor = target?.collection === PROFILE ? target.did : undefined;
+            pendingDescription = target?.collection === METADATA ? target.uri : undefined;
+            schedule();
+        } });
     show();
     void client.scan(update);
     void client.scanWorkspaces(update);

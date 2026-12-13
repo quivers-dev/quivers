@@ -1,7 +1,8 @@
 import { PROFILE, PROFILE_KEY, identity, profileURI, publicURL } from "./catalog.js";
 
-const permission = "repo:" + PROFILE;
-export const PROFILE_SCOPE = "atproto " + permission + "?action=create&action=update";
+import { putEditableRecord, recordEditScope, recordWriteCollections } from "./record-edit.js";
+
+export const PROFILE_SCOPE = recordEditScope(new Set([PROFILE]));
 
 export const MAX_PROFILE_LINKS = 12;
 const bytes = new TextEncoder();
@@ -56,17 +57,7 @@ function profileLinks(fields, previous) {
 }
 
 export function mayEditProfile(scope) {
-    const scopes = typeof scope === "string" ? scope.trim().split(/\s+/) : [];
-    const actions = new Set();
-    for (const grant of scopes) {
-        if (grant === "atproto") continue;
-        const [resource, query, extra] = grant.split("?");
-        if (resource !== permission || !query || extra !== undefined) return false;
-        const parameters = new URLSearchParams(query);
-        if ([...parameters.keys()].some(key => key !== "action")) return false;
-        for (const action of parameters.getAll("action")) actions.add(action);
-    }
-    return scopes.includes("atproto") && actions.size === 2 && actions.has("create") && actions.has("update");
+    return recordWriteCollections(scope).has(PROFILE);
 }
 
 export async function saveProfile(session, did, fields, existing, signal) {
@@ -96,21 +87,7 @@ export async function saveProfile(session, did, fields, existing, signal) {
         if (links.length) value.links = links;
         else delete value.links;
     }
-    const response = await session.fetchHandler("/xrpc/com.atproto.repo.putRecord", {
-        method: "POST",
-        signal,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ repo: did, collection: PROFILE, rkey: PROFILE_KEY, swapRecord: existing?.cid ?? null, record: value }),
-    });
-    if (!response.ok) {
-        const error = await response.json().catch(() => null);
-        if (error?.error === "InvalidSwap") throw new Error("The profile changed. Reload it before saving.");
-        if (response.status === 401 || response.status === 403 || ["ExpiredToken", "InvalidToken"].includes(error?.error))
-            throw new Error("The account session expired. Sign in again to save your profile.");
-        throw new Error("The publisher’s server could not save the profile.");
-    }
-    const saved = await response.json();
-    if (saved.uri !== uri || typeof saved.cid !== "string" || !saved.cid)
-        throw new Error("The publisher’s server returned an unexpected profile.");
-    return { uri, cid: saved.cid, value };
+    return putEditableRecord(session, {
+        repo: did, collection: PROFILE, rkey: PROFILE_KEY, uri, existing, value, label: "profile",
+    }, signal);
 }

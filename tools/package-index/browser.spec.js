@@ -779,3 +779,140 @@ test("browse an ungranted workspace and follow its exact package pins", async ({
     await expect(version).toHaveValue("0.1.0");
     await expect(page.locator(".qv-member")).toHaveCount(1);
 });
+
+test("package owners can grant narrow permission and edit description and tags across releases", async ({ page }) => {
+    const owner = fixture(ALICE);
+    const member = fixture(BOB);
+    const uri = `at://${ALICE}/${METADATA}/grammar`;
+    const routeFor = (pack, version) => "https://quivers.dev/packages/?" + new URLSearchParams({ package: pack.uri, version });
+    const writes = [];
+    const previousCommit = "d".repeat(40);
+    owner.releases[0].value.commit = previousCommit;
+    owner.releases[0].value.data = [{
+        name: "judgments", source: "layers", location: "data/judgments", blake3: "a".repeat(64),
+        uri: `at://${ALICE}/dev.example.dataset/judgments`, revision: "revision1", records: 3,
+    }];
+    let metadata;
+    await page.setViewportSize({ width: 375, height: 820 });
+    await page.addInitScript(did => localStorage.setItem("qv-index-account", did), ALICE);
+    await page.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (url.origin === "https://quivers.dev") {
+            if (/\/oauth-[^/]+\.js$/.test(url.pathname)) return route.fulfill({
+                contentType: "text/javascript", body: `
+                    export async function profileOAuth() {
+                        const subject = ${JSON.stringify(ALICE)};
+                        const options = JSON.parse(sessionStorage.getItem("descriptionGrant"));
+                        const session = {
+                            sub: subject,
+                            getTokenInfo: async () => ({ scope: options?.scope || "atproto" }),
+                            fetchHandler: (path, request) => fetch(path, request),
+                        };
+                        return { client: { signIn: async (did, grant) => {
+                            sessionStorage.setItem("descriptionGrant", JSON.stringify({ did, ...grant }));
+                            location.href = "/packages/";
+                        } }, restored: { session, state: options?.state } };
+                    }`,
+            });
+            if (url.pathname === "/xrpc/com.atproto.repo.putRecord") {
+                const body = route.request().postDataJSON();
+                writes.push(body);
+                if (body.swapRecord !== (metadata?.cid ?? null))
+                    return route.fulfill({ status: 400, json: { error: "InvalidSwap" } });
+                metadata = { uri, cid: "metadata" + writes.length, value: body.record };
+                return route.fulfill({ json: { uri, cid: metadata.cid } });
+            }
+            const path = resolve(root, "." + url.pathname, url.pathname.endsWith("/") ? "index.html" : "");
+            try { return route.fulfill({ body: await readFile(path), contentType: mime[extname(path)] }); }
+            catch { return route.fulfill({ status: 404 }); }
+        }
+        if (url.hostname === "www.wikidata.org") return route.fulfill({ json: { search: [
+            { id: "Q8162", label: "linguistics", description: "scientific study of language" },
+        ] } });
+        if (url.hostname === "pds.example" && url.searchParams.get("repo") === ALICE &&
+            url.searchParams.get("collection") === "dev.quivers.package.version")
+            return route.fulfill({ json: { records: owner.releases } });
+        if (url.hostname === "raw.githubusercontent.com" && url.pathname.endsWith("/qvr.toml")) {
+            const version = url.pathname.includes(previousCommit) ? "0.9.0" : "0.10.0";
+            return route.fulfill({ body: `[package]
+name="grammar"
+version="${version}"`, contentType: "text/plain" });
+        }
+        if (url.hostname === "raw.githubusercontent.com")
+            return route.fulfill({ body: ["# Grammar", "", "A README summary.", "", "```python",
+                "from copy import deepcopy", "message = '<script>broken</script>'", "```", "", "```json",
+                '{"offline": true}', "```", "", "```sh", "python -m pip install -e '.[checkpoints]'", "```"]
+                .join("\n"), contentType: "text/plain" });
+        if (url.hostname === "pds.example" && url.searchParams.get("collection") === METADATA) {
+            const current = url.searchParams.get("repo") === ALICE && metadata;
+            return url.pathname.endsWith("/com.atproto.repo.getRecord")
+                ? route.fulfill(current ? { json: current } : { status: 400, json: { error: "RecordNotFound" } })
+                : route.fulfill({ json: { records: current ? [current] : [] } });
+        }
+        if (["plc.directory", "bob.example", "pds.example", "constellation.microcosm.blue", "bsky.network", "public.api.bsky.app"].includes(url.hostname)) {
+            const data = respond(url.href);
+            return route.fulfill({ status: data.error ? 400 : 200, json: data });
+        }
+        return route.abort();
+    });
+
+    await page.goto(routeFor(member.pkg, "0.9.0"));
+    await expect(page.locator(".qv-package-head h1")).toHaveText("grammar");
+    await expect(page.getByRole("button", { name: "Edit description and tags", exact: true })).toBeHidden();
+    await page.goto(routeFor(owner.pkg, "0.9.0"));
+    const edit = page.getByRole("button", { name: "Edit description and tags", exact: true });
+    const input = page.getByRole("textbox", { name: "Short description" });
+    const save = page.getByRole("button", { name: "Save changes" });
+    await expect(edit).toBeVisible();
+    await expect(page.locator('.language-python pre code .k').first()).toHaveText("from");
+    await expect(page.locator('.language-python pre code .s')).toHaveText("'<script>broken</script>'");
+    await expect(page.locator('.language-json pre code .na')).toHaveText('"offline"');
+    await expect(page.locator('.language-bash pre code .s')).toHaveText("'.[checkpoints]'");
+    await expect(page.locator('.qv-prose script')).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Edit this page" })).toBeHidden();
+    await expect(page.getByRole("link", { name: "View source of this page" })).toBeHidden();
+    await page.getByText("Dependencies and source", { exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Data dependencies" })).toBeVisible();
+    await expect(page.getByText("data/judgments", { exact: true })).toBeVisible();
+    await expect(page.getByText("a".repeat(64), { exact: true })).toBeVisible();
+    await edit.click();
+    await expect(input).toBeFocused();
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("descriptionGrant")))).toEqual({
+        did: ALICE, scope: "atproto repo:" + METADATA + "?action=create&action=update",
+        state: new URLSearchParams({ package: owner.pkg.uri, version: "0.9.0" }).toString(),
+    });
+    await expect(page.getByRole("combobox", { name: "Package version" })).toHaveValue("0.9.0");
+    await input.fill("語".repeat(214));
+    await expect(save).toBeDisabled();
+    await input.fill("Words and derivations.");
+    await page.getByRole("button", { name: "Add tag" }).click();
+    await page.getByLabel("Tag label").fill("Linguistics");
+    await page.getByRole("button", { name: "Find on Wikidata" }).click();
+    await page.getByRole("button", { name: /linguistics \(Q8162\)/ }).click();
+    await expect(page.getByLabel("Concept link or Wikidata ID (optional)")).toHaveValue("https://www.wikidata.org/entity/Q8162");
+    await save.click();
+    await expect(page.getByText("Package metadata saved.")).toBeVisible();
+    await expect(edit).toBeFocused();
+    expect(writes[0]).toEqual({ repo: ALICE, collection: METADATA, rkey: "grammar", swapRecord: null,
+        record: { $type: METADATA, package: owner.pkg.uri, description: "Words and derivations.",
+            tags: [{ label: "Linguistics", uri: "https://www.wikidata.org/entity/Q8162" }] } });
+    await expect(page.getByRole("link", { name: "Linguistics", exact: true }))
+        .toHaveAttribute("href", "https://www.wikidata.org/entity/Q8162");
+
+    await page.getByRole("combobox", { name: "Package version" }).selectOption("0.10.0");
+    await expect(page.getByText("Words and derivations.", { exact: true })).toBeVisible();
+    await edit.click();
+    await expect(input).toHaveValue("Words and derivations.");
+    metadata = { ...metadata, cid: "other-edit", value: { ...metadata.value, tags: [{ label: "Grammar" }], extra: 2 } };
+    await input.fill("A shared grammar library.");
+    await save.click();
+    await expect(page.getByText("The package metadata changed. Reload it before saving.")).toBeVisible();
+    await page.getByRole("button", { name: "Reload metadata" }).click();
+    await input.fill("A shared grammar library.");
+    await save.click();
+    await expect(page.getByText("Package metadata saved.")).toBeVisible();
+    expect(writes[2]).toMatchObject({ swapRecord: "other-edit", record: { tags: [{ label: "Grammar" }], extra: 2 } });
+    await page.getByRole("link", { name: "All packages" }).click();
+    await expect(page.getByText("A shared grammar library.", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});

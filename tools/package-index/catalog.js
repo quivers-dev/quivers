@@ -44,6 +44,11 @@ export function reference(uri) {
     return identity(did) && NAME.test(name) ? { did, name, uri } : null;
 }
 
+export function packageMetadataURI(packageURI) {
+    const pack = reference(packageURI);
+    return pack && `at://${pack.did}/${METADATA}/${pack.name}`;
+}
+
 export function workspaceReference(uri) {
     if (typeof uri !== "string") return null;
     const [, did, name] = /^at:\/\/([^/]+)\/dev\.quivers\.workspace\.workspace\/([^/]+)$/.exec(uri) || [];
@@ -124,23 +129,46 @@ const encoder = new TextEncoder();
 const line = (value, bytes) => typeof value === "string" && value.length <= bytes &&
     encoder.encode(value).length <= bytes && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ? value.trim() : "";
 
-function metadataFields(value) {
+export function wikidataEntityURI(id) {
+    return /^Q[1-9]\d{0,19}$/.test(id) ? "https://www.wikidata.org/entity/" + id : null;
+}
+
+export function packageTopicURI(value) {
+    const target = line(value, 2048);
+    const url = publicURL(target);
+    const at = /^at:\/\/(did:[a-z]+:[a-zA-Z0-9._:%-]+)\/[a-zA-Z][a-zA-Z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9-]*){2,}\/([a-zA-Z0-9._~:-]{1,512})$/.exec(target);
+    return !/\s/u.test(target) && (url || (at && at[2] !== "." && at[2] !== "..")) ? target : undefined;
+}
+
+export function metadataFields(value) {
     const tags = [];
     const seen = new Set();
     for (const tag of array(value.tags).slice(0, 12)) {
         const label = line(tag?.label, 128);
         if (!label) continue;
-        const target = line(tag.uri, 2048);
-        const at = /^at:\/\/(did:[a-z]+:[a-zA-Z0-9._:%-]+)\/[a-zA-Z][a-zA-Z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9-]*){2,}\/([a-zA-Z0-9._~:-]{1,512})$/.exec(target);
-        const url = publicURL(target);
-        const uri = !/\s/u.test(target) && (url || (at && at[2] !== "." && at[2] !== ".."))
-            ? target : undefined;
+        const uri = packageTopicURI(tag.uri);
         const key = uri ? "uri:" + uri : "label:" + label.toLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
         tags.push({ label, uri });
     }
     return { description: line(value.description, 640), tags };
+}
+
+function dataPins(rows) {
+    return array(rows).slice(0, 1024).flatMap(pin => {
+        const name = line(pin?.name, 256), location = line(pin?.location, 1024);
+        if (!name || !location || !["file", "layers"].includes(pin.source) ||
+            typeof pin.blake3 !== "string" || !/^[a-f0-9]{64}$/i.test(pin.blake3)) return [];
+        const entry = { name, source: pin.source, location, blake3: pin.blake3 };
+        if (pin.source === "layers") {
+            entry.uri = line(pin.uri, 2048);
+            entry.revision = line(pin.revision, 128);
+            entry.schema = line(pin.schema, 128);
+            if (Number.isSafeInteger(pin.records) && pin.records >= 0) entry.records = pin.records;
+        }
+        return [entry];
+    });
 }
 
 export function publications(did, packages, releases, yanks, metadata = []) {
@@ -181,7 +209,7 @@ export function publications(did, packages, releases, yanks, metadata = []) {
             version: v.version, name: v.name, git: v.git, commit: v.commit, uri, cid,
             subdir: v.subdir ?? "", quivers: typeof v.quivers === "string" ? v.quivers : "",
             documentation: publicURL(v.documentation)?.href,
-            description: typeof v.description === "string" ? v.description.slice(0, 1024) : "", dependencies,
+            description: typeof v.description === "string" ? v.description.slice(0, 1024) : "", dependencies, data: dataPins(v.data),
             modules: [...new Set(modules)].sort(), yanked: unavailable.get(uri) === cid,
         });
     }
@@ -291,6 +319,25 @@ export function registry(fetcher, signal) {
         }
         if (record?.uri !== profileURI(did) || record.value?.$type !== PROFILE || typeof record.cid !== "string" || !record.cid)
             throw new Error("Invalid publisher profile record");
+        return record;
+    }
+    async function packageMetadata(packageURI, requestSignal = signal) {
+        const pack = reference(packageURI);
+        if (!pack) throw new Error("Invalid package");
+        const { base } = await account(pack.did);
+        const query = new URLSearchParams({ repo: pack.did, collection: METADATA, rkey: pack.name });
+        let record;
+        try {
+            const fresh = (url, options) => fetcher(url, { ...options, cache: "no-store" });
+            record = JSON.parse(await readText(fresh, base + "/xrpc/com.atproto.repo.getRecord?" + query,
+                requestSignal, 32_000));
+        } catch (error) {
+            if (error.code === "RecordNotFound") return null;
+            throw error;
+        }
+        if (record?.uri !== packageMetadataURI(packageURI) || record.value?.$type !== METADATA ||
+            record.value.package !== packageURI || typeof record.cid !== "string" || !record.cid)
+            throw new Error("Invalid package metadata record");
         return record;
     }
     async function avatar(did) {
@@ -439,5 +486,5 @@ export function registry(fetcher, signal) {
             ["workspace-relay", discover(relay(WORKSPACE), seen, hydrate)],
         ], update);
     }
-    return { scan, scanWorkspaces, publisher, workspaces, handle, profile, avatar };
+    return { scan, scanWorkspaces, publisher, workspaces, handle, profile, avatar, packageMetadata };
 }

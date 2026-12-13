@@ -1,7 +1,7 @@
 import { el } from "./dom.js";
 import { handleInput } from "./handle-input.js";
-import { handleName, identity } from "./catalog.js";
-import { mayEditProfile, PROFILE_SCOPE } from "./profile.js";
+import { handleName, identity, METADATA, PROFILE, reference } from "./catalog.js";
+import { recordEditScope, recordWriteCollections } from "./record-edit.js";
 
 const ACCOUNT_KEY = "qv-index-account";
 
@@ -23,7 +23,16 @@ export function initials(label) {
         Array.from(words[0]).slice(0, 2).join("")).toUpperCase();
 }
 
-export function indexAccount({ root, registry, load, publisherRoute, navigate, changed, signal }) {
+function editTarget(state) {
+    if (identity(state)) return { did: state, collection: PROFILE };
+    const query = new URLSearchParams(state);
+    const pack = reference(query.get("package"));
+    if (!pack) return null;
+    const version = query.get("version");
+    return { ...pack, collection: METADATA, version: /^\d+\.\d+\.\d+$/.test(version ?? "") ? version : undefined };
+}
+
+export function indexAccount({ root, registry, load, publisherRoute, packageRoute, navigate, changed, signal }) {
     const host = el("div", null, "qv-index-account");
     const header = document.querySelector(".md-header__inner");
     const repository = header?.querySelector(".md-header__source");
@@ -61,7 +70,7 @@ export function indexAccount({ root, registry, load, publisherRoute, navigate, c
     dialog.append(form);
     root.append(dialog);
 
-    let session, writable = false, blobURL, boot;
+    let session, writable = new Set(), blobURL, boot;
     function notify(text) {
         notice.textContent = text;
         notice.hidden = !text;
@@ -107,7 +116,7 @@ export function indexAccount({ root, registry, load, publisherRoute, navigate, c
         links.append(profile, button("Sign out", async () => {
             const previous = session;
             session = undefined;
-            writable = false;
+            writable = new Set();
             storedAccount(null);
             paint();
             changed();
@@ -143,9 +152,16 @@ export function indexAccount({ root, registry, load, publisherRoute, navigate, c
         });
     }
 
-    async function signIn(subject, profile) {
+    async function signIn(subject, collection, state = "") {
         const { client } = await initialize();
-        await client.signIn(subject, { scope: profile ? PROFILE_SCOPE : "atproto", state: profile ? subject : "" });
+        const grants = collection ? new Set([...writable, collection]) : new Set();
+        await client.signIn(subject, { scope: recordEditScope(grants), state });
+    }
+    function authorize(did, collection, state) {
+        if (session?.sub !== did) return;
+        const label = collection === PROFILE ? "profile" : "description";
+        void signIn(did, collection, state).catch(() =>
+            notify("Could not request " + label + " editing permission. Try again."));
     }
     form.onsubmit = async event => {
         event.preventDefault();
@@ -158,7 +174,7 @@ export function indexAccount({ root, registry, load, publisherRoute, navigate, c
         }
         submit.disabled = true;
         message.textContent = "Connecting to your account…";
-        try { await signIn(subject, false); }
+        try { await signIn(subject); }
         catch {
             message.textContent = "Could not start sign-in. Check the handle and try again.";
             submit.disabled = false;
@@ -171,13 +187,14 @@ export function indexAccount({ root, registry, load, publisherRoute, navigate, c
         void initialize().then(async ({ restored, error }) => {
             if (signal.aborted) return;
             const incoming = restored?.session;
-            if (!identity(incoming?.sub) || (restored.state && restored.state !== incoming.sub)) {
+            const target = restored?.state && editTarget(restored.state);
+            if (!identity(incoming?.sub) || (restored.state && target?.did !== incoming.sub)) {
                 storedAccount(null);
                 if (error || incoming) notify("Sign-in did not complete. Check your account and try again.");
                 return;
             }
             try {
-                writable = mayEditProfile((await incoming.getTokenInfo()).scope);
+                writable = recordWriteCollections((await incoming.getTokenInfo()).scope);
             } catch {
                 storedAccount(null);
                 notify("The account session expired. Sign in again.");
@@ -187,12 +204,14 @@ export function indexAccount({ root, registry, load, publisherRoute, navigate, c
             session = incoming;
             storedAccount(session.sub);
             paint();
-            const editAfterSignIn = restored.state && writable ? session.sub : undefined;
-            changed(editAfterSignIn);
-            if (error || (restored.state && !writable))
-                notify("Profile editing permission was not granted.");
-            if (restored.state || (error && previousAccount === session.sub))
-                navigate(publisherRoute(session.sub), editAfterSignIn ? undefined : ".qv-publisher h1");
+            const permittedTarget = target && writable.has(target.collection) ? target : undefined;
+            changed(permittedTarget);
+            if (error || (target && !permittedTarget))
+                notify("Editing permission was not granted.");
+            if (target?.collection === METADATA)
+                navigate(packageRoute(target.uri, target.version), permittedTarget ? undefined : ".qv-package-head h1");
+            else if (target?.collection === PROFILE)
+                navigate(publisherRoute(session.sub), permittedTarget ? undefined : ".qv-publisher h1");
         }).catch(() => {
             if (!signal.aborted) notify("Could not restore the account session. Sign in again.");
         });
@@ -207,10 +226,10 @@ export function indexAccount({ root, registry, load, publisherRoute, navigate, c
 
     return {
         session: () => session,
-        editable: did => session?.sub === did && writable,
-        authorize: did => {
-            if (session?.sub !== did) return;
-            void signIn(did, true).catch(() => notify("Could not request profile editing permission. Try again."));
-        },
+        editable: did => session?.sub === did && writable.has(PROFILE),
+        editableDescription: did => session?.sub === did && writable.has(METADATA),
+        authorize: did => authorize(did, PROFILE, did),
+        authorizeDescription: (pack, version) => authorize(pack.did, METADATA,
+            new URLSearchParams({ package: pack.uri, version }).toString()),
     };
 }
