@@ -7,6 +7,9 @@ export const PACKAGE = "dev.quivers.package.package";
 export const METADATA = "dev.quivers.package.metadata";
 export const RELEASE = "dev.quivers.package.version";
 export const YANK = "dev.quivers.package.yank";
+export const WORKSPACE = "dev.quivers.workspace.workspace";
+export const WORKSPACE_METADATA = "dev.quivers.workspace.metadata";
+export const WORKSPACE_RELEASE = "dev.quivers.workspace.release";
 export const PROFILE = "dev.quivers.actor.profile";
 export const PROFILE_KEY = "self";
 const NAME = /^[a-z_][a-z0-9_]{0,255}$/;
@@ -38,6 +41,12 @@ export function identity(did) {
 export function reference(uri) {
     if (typeof uri !== "string") return null;
     const [, did, name] = /^at:\/\/([^/]+)\/dev\.quivers\.package\.package\/([^/]+)$/.exec(uri) || [];
+    return identity(did) && NAME.test(name) ? { did, name, uri } : null;
+}
+
+export function workspaceReference(uri) {
+    if (typeof uri !== "string") return null;
+    const [, did, name] = /^at:\/\/([^/]+)\/dev\.quivers\.workspace\.workspace\/([^/]+)$/.exec(uri) || [];
     return identity(did) && NAME.test(name) ? { did, name, uri } : null;
 }
 
@@ -111,10 +120,11 @@ export function asGrant(record) {
 
 function array(value) { return Array.isArray(value) ? value : []; }
 
+const encoder = new TextEncoder();
+const line = (value, bytes) => typeof value === "string" && value.length <= bytes &&
+    encoder.encode(value).length <= bytes && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ? value.trim() : "";
+
 function metadataFields(value) {
-    const encoder = new TextEncoder();
-    const line = (value, bytes) => typeof value === "string" &&
-        encoder.encode(value).length <= bytes && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ? value.trim() : "";
     const tags = [];
     const seen = new Set();
     for (const tag of array(value.tags).slice(0, 12)) {
@@ -180,8 +190,73 @@ export function publications(did, packages, releases, yanks, metadata = []) {
     }));
 }
 
+function workspacePath(path) {
+    if (path === ".") return true;
+    return typeof path === "string" && path.length <= 1024 && encoder.encode(path).length <= 1024 &&
+        !/[\\?#\p{Cc}\p{Zl}\p{Zp}]/u.test(path) && !/^[a-z][a-z+.-]*:/i.test(path) &&
+        path.split("/").every(part => part && part !== "." && part !== "..");
+}
+
+function workspaceMembers(did, members) {
+    if (!Array.isArray(members) || !members.length || members.length > 128) return null;
+    const paths = new Set(), names = new Set();
+    const result = [];
+    for (const member of members) {
+        const pack = reference(member?.package?.uri);
+        const release = member?.release;
+        const path = member?.path;
+        if (pack?.did !== did || typeof member.package.cid !== "string" || !member.package.cid ||
+            typeof release?.uri !== "string" || typeof release.cid !== "string" || !release.cid ||
+            !workspacePath(path) || paths.has(path) || names.has(pack.name)) return null;
+        const prefix = `at://${did}/${RELEASE}/${pack.name}:`;
+        const version = release.uri.slice(prefix.length);
+        if (!release.uri.startsWith(prefix) || !VERSION.test(version)) return null;
+        paths.add(path);
+        names.add(pack.name);
+        result.push({ ...pack, version, path, cid: member.package.cid, release: { uri: release.uri, cid: release.cid } });
+    }
+    return result;
+}
+
+export function workspacePublications(did, workspaces, releases, metadata = []) {
+    if (!identity(did)) return [];
+    const byURI = new Map();
+    for (const { uri, value, cid } of workspaces) {
+        const ref = workspaceReference(uri);
+        if (ref?.did !== did || ref.name !== value?.name || value.$type !== WORKSPACE ||
+            value.registry !== ANCHOR || typeof value.source !== "string" || typeof cid !== "string" || !cid) continue;
+        byURI.set(uri, { ...ref, cid, versions: [] });
+    }
+    for (const { uri, value } of metadata) {
+        const owner = byURI.get(value?.workspace);
+        if (owner && value.$type === WORKSPACE_METADATA && uri === `at://${did}/${WORKSPACE_METADATA}/${owner.name}`) {
+            owner.displayName = line(value.displayName, 256);
+            owner.description = line(value.description, 640);
+        }
+    }
+    for (const { uri, value, cid } of releases) {
+        const owner = byURI.get(value?.workspace?.uri);
+        if (!owner || value.$type !== WORKSPACE_RELEASE || value.workspace.cid !== owner.cid ||
+            value.name !== owner.name || typeof cid !== "string" || !cid ||
+            typeof value.version !== "string" || !VERSION.test(value.version) ||
+            uri !== `at://${did}/${WORKSPACE_RELEASE}/${owner.name}:${value.version}` ||
+            typeof value.commit !== "string" || !/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(value.commit) ||
+            !workspacePath(value.subdir === undefined || value.subdir === "" ? "." : value.subdir)) continue;
+        const git = publicURL(value.git);
+        const members = workspaceMembers(did, value.members);
+        if (!git || git.search || git.hash || !members) continue;
+        owner.versions.push({
+            version: value.version, uri, cid, git: git.href, commit: value.commit, members,
+            subdir: value.subdir || "", documentation: publicURL(value.documentation)?.href,
+        });
+    }
+    return [...byURI.values()].filter(item => item.versions.length).map(item => ({
+        ...item, versions: item.versions.sort(newer),
+    }));
+}
+
 export function registry(fetcher, signal) {
-    const identities = new Map(), handles = new Map(), publishers = new Map();
+    const identities = new Map(), handles = new Map(), publishers = new Map(), workspacePublishers = new Map();
     const json = async address => JSON.parse(await readText(fetcher, address, signal, 5_000_000));
     async function resolve(did) {
         const url = identity(did);
@@ -247,11 +322,11 @@ export function registry(fetcher, signal) {
         }
     }
 
-    async function* pages(base, args, field) {
+    async function* pages(base, args, field, limit = 100) {
         const cursors = new Set();
         let cursor;
         do {
-            const query = new URLSearchParams({ ...args, limit: "100" });
+            const query = new URLSearchParams({ ...args, limit });
             if (cursor) query.set("cursor", cursor);
             const data = await json(base + "?" + query);
             if (!Array.isArray(data[field])) throw new Error("Malformed record page");
@@ -265,7 +340,9 @@ export function registry(fetcher, signal) {
     }
     async function* records(did, collection) {
         const { base } = await account(did);
-        yield* pages(base + "/xrpc/com.atproto.repo.listRecords", { repo: did, collection }, "records");
+        // Workspace releases can each enumerate 128 strong reference pairs.
+        const limit = collection === WORKSPACE_RELEASE ? 16 : 100;
+        yield* pages(base + "/xrpc/com.atproto.repo.listRecords", { repo: did, collection }, "records", limit);
     }
     async function list(did, collection) {
         const result = [];
@@ -280,15 +357,42 @@ export function registry(fetcher, signal) {
             ]).then(([p, r, y, m]) => publications(did, p, r, y, m)));
         return publishers.get(did);
     }
-    async function* backlinks() {
+    function workspaces(did) {
+        if (!workspacePublishers.has(did)) workspacePublishers.set(did,
+            Promise.all([
+                list(did, WORKSPACE), list(did, WORKSPACE_RELEASE), list(did, WORKSPACE_METADATA).catch(() => []),
+            ]).then(([w, r, m]) => workspacePublications(did, w, r, m)));
+        return workspacePublishers.get(did);
+    }
+    async function* backlinks(collection) {
         for await (const rows of pages("https://constellation.microcosm.blue/links",
-            { target: ANCHOR, collection: PACKAGE, path: ".registry" }, "linking_records")) {
-            yield rows.filter(r => r.collection === PACKAGE && NAME.test(r.rkey)).map(r => r.did);
+            { target: ANCHOR, collection, path: ".registry" }, "linking_records")) {
+            yield rows.filter(r => r.collection === collection && NAME.test(r.rkey)).map(r => r.did);
         }
     }
-    async function* relay() {
+    async function* relay(collection) {
         for await (const rows of pages("https://bsky.network/xrpc/com.atproto.sync.listReposByCollection",
-            { collection: PACKAGE }, "repos")) yield rows.map(r => r.did);
+            { collection }, "repos")) yield rows.map(r => r.did);
+    }
+    async function discover(stream, seen, hydrate) {
+        for await (const page of stream) {
+            const candidates = [...new Set(page.filter(did => identity(did) && !seen.has(did)))];
+            for (const did of candidates) seen.add(did);
+            async function work() {
+                while (candidates.length && !signal.aborted) await hydrate(candidates.shift());
+            }
+            await Promise.all([work(), work()]);
+        }
+    }
+    function report(sources, update) {
+        return Promise.all(sources.map(async ([source, work]) => {
+            try {
+                await work;
+                update({ kind: "finish", source, ok: true });
+            } catch {
+                update({ kind: "finish", source, ok: false });
+            }
+        }));
     }
     async function scan(update) {
         const seen = new Set();
@@ -317,25 +421,23 @@ export function registry(fetcher, signal) {
             }
             await Promise.all(workers);
         }
-        async function discover(stream) {
-            for await (const page of stream) {
-                const candidates = page.filter(did => identity(did) && !seen.has(did));
-                for (const did of candidates) seen.add(did);
-                const work = async () => {
-                    while (candidates.length && !signal.aborted) await hydrate(candidates.shift());
-                };
-                await Promise.all([work(), work()]);
+        await report([["official", official()],
+            ["backlinks", discover(backlinks(PACKAGE), seen, hydrate)],
+            ["relay", discover(relay(PACKAGE), seen, hydrate)]], update);
+    }
+    function scanWorkspaces(update) {
+        const seen = new Set();
+        async function hydrate(did) {
+            try {
+                for (const item of await workspaces(did)) update({ kind: "workspace", item });
+            } catch {
+                update({ kind: "workspace-unavailable", did });
             }
         }
-        await Promise.all([["official", official()], ["backlinks", discover(backlinks())],
-            ["relay", discover(relay())]].map(async ([source, work]) => {
-            try {
-                await work;
-                update({ kind: "finish", source, ok: true });
-            } catch {
-                update({ kind: "finish", source, ok: false });
-            }
-        }));
+        return report([
+            ["workspace-backlinks", discover(backlinks(WORKSPACE), seen, hydrate)],
+            ["workspace-relay", discover(relay(WORKSPACE), seen, hydrate)],
+        ], update);
     }
-    return { scan, publisher, handle, profile, avatar };
+    return { scan, scanWorkspaces, publisher, workspaces, handle, profile, avatar };
 }
