@@ -8,9 +8,13 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 - The package index shows package descriptions, verified publisher handles, and direct dependent counts. Browse packages as a list or dependency graph, and visit a publisher’s profile to see their packages. Publishers can edit their profiles with their AT Protocol accounts.
 
+- Publishers can set a short package description and searchable tags with `qvr metadata`. Tags can refer to concepts in Wikidata or other knowledge bases. These edits leave published version pins unchanged.
+- Publisher profiles support custom links and a Quivers bio. Sign-in suggests handles, and account owners can edit their profiles before publishing a package.
+
 ### Fixed
 
 - Literate package documentation renders inline and displayed mathematics. Code blocks and tables share the surrounding text’s reading width. Long lines and wide tables scroll inside their blocks.
+- The package index and package pages show declared dependencies between visible packages, including connections between neighbors of the selected package.
 
 ## [0.88.0] - 2026-12-11
 

@@ -101,6 +101,52 @@
 }
 .qv-sign-in::backdrop { background: #121b34a0; }
 #qv-packages .qv-sign-in h2 { margin: 0 0 .65rem; }
+#qv-packages .qv-handle-field label { margin: 0 0 .25rem; }
+#qv-packages .qv-handle-field input { width: 100%; }
+#qv-packages .qv-handle-options {
+    list-style: none;
+    max-height: 9rem;
+    overflow: auto;
+    margin: .2rem 0 0;
+    padding: .15rem;
+    border: 1px solid var(--qv-rail);
+    border-radius: var(--qv-radius);
+}
+#qv-packages .qv-handle-options [role="option"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .2rem .45rem;
+    margin: 0;
+    padding: .35rem .45rem;
+    border-radius: .2rem;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+#qv-packages .qv-handle-options [role="option"]:is(:hover, [aria-selected="true"]) {
+    background: var(--qv-arrow-soft);
+    color: var(--qv-arrow);
+}
+#qv-packages .qv-field-hint { margin: -.28rem 0 .55rem; color: var(--qv-muted); font-size: .7rem; }
+
+#qv-packages .qv-profile-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem .9rem;
+    list-style: none;
+    margin: .35rem 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+}
+#qv-packages .qv-profile-links li { margin: 0; }
+.qv-profile-link-fields {
+    min-inline-size: 0;
+    margin: .75rem 0;
+    padding: .65rem;
+    border: 1px solid var(--qv-rail);
+    border-radius: var(--qv-radius);
+}
+.qv-profile-link-fields legend { padding-inline: .22rem; }
+.qv-profile-link-row { margin-bottom: .65rem; padding-bottom: .6rem; border-bottom: 1px solid var(--qv-faint); }
 .qv-index-active :is(.md-search, .md-header__button[for="__search"], .qv-focus-toggle, .md-header__source, .md-tabs) { display: none; }
 .qv-index-account { position: relative; margin-inline: .25rem .45rem; color: var(--qv-ink); font-size: .73rem; }
 .qv-index-account button { font: inherit; color: inherit; cursor: pointer; }
@@ -142,6 +188,9 @@
 .qv-version, .qv-modules { font-family: var(--md-code-font-family); }
 #qv-packages .qv-publication code, #qv-packages .qv-release code { display: block; background: transparent; color: var(--qv-muted); padding: 0; margin-top: .15rem; overflow-wrap: anywhere; white-space: normal; font-size: .68rem; }
 .qv-empty { padding: 1rem 0; }
+#qv-packages .qv-package-summary { margin: .35rem 0; max-width: 65ch; }
+#qv-packages .qv-package-topics { display: flex; flex-wrap: wrap; gap: .25rem .85rem; margin: .35rem 0; padding: 0; list-style: none; }
+#qv-packages .qv-package-topics li { margin: 0; font-size: .72rem; }
 #qv-packages .qv-package-head { margin: .38rem 0; }
 #qv-packages .qv-package-head h1 { margin: 0; font-size: clamp(1.45rem, 3vw, 2rem); font-weight: 600; }
 #qv-packages .qv-back { display: inline-block; width: fit-content; font-size: .72rem; }
@@ -325,6 +374,7 @@
 .qv-before { --edge: var(--qv-diagram-checked-border); --fill: var(--qv-diagram-checked); }
 .qv-after { --edge: var(--qv-diagram-output-border); --fill: var(--qv-diagram-output); }
 .qv-graph path { stroke: var(--edge); }
+.qv-graph .qv-between { --edge: var(--qv-muted); stroke-linejoin: round; }
 .qv-neighbors, .qv-center { width: 28%; min-width: 0; }
 .qv-neighbors { display: grid; position: relative; gap: .57rem; grid-template-columns: minmax(0, 1fr); }
 .qv-direction {

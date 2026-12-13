@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accepts, moduleGraph, packageGraph } from "./connections.js";
-import { ALICE, BOB, fixture } from "./fixtures.js";
+import { publications } from "./catalog.js";
+import { accepts, moduleGraph, neighborDependencies, packageGraph } from "./connections.js";
+import { packageConnections } from "./discovery.js";
+import { ALICE, BOB, fixture, grammarFamily } from "./fixtures.js";
 
 test("compatible minima stop at the first nonzero component", () => {
     for (const [minimum, version, ok] of [
@@ -26,6 +28,34 @@ test("reverse edges use identity and the newest eligible consumer per publisher"
     const graph = packageGraph(root, release, [incoming, unrelated, other, child]);
     assert.deepEqual(graph.incoming.map(n => [n.uri, n.version]), [[incoming.uri, "1.6.0"]]);
     assert.deepEqual(graph.outgoing.map(n => [n.uri, n.version]), [[child.uri, "1.0.0"]]);
+});
+
+test("package graphs keep direct declarations between visible neighbors at the displayed versions", () => {
+    const { packages, releases } = grammarFamily();
+    const items = publications(ALICE, packages, releases, []);
+    const overview = packageConnections(items);
+    const edgesOf = (edges, minimum) => edges.map(edge => {
+        assert.equal(edge.minimum, minimum);
+        return edge.from.split("/").at(-1) + " → " + edge.to.split("/").at(-1);
+    }).sort();
+    for (const [name, expected] of [
+        ["grammar", ["ccg → categorial", "tlg → categorial"]],
+        ["categorial", ["ccg → grammar", "tlg → grammar"]],
+        ["ccg", ["categorial → grammar"]],
+        ["mg", []],
+    ]) {
+        const item = items.find(item => item.name === name);
+        const center = overview.get(item.uri);
+        const network = neighborDependencies(center.incoming, center.outgoing, node => overview.get(node.uri).release);
+        assert.deepEqual(edgesOf(network, "0.2.0"), expected);
+        const graph = packageGraph(item, item.versions[1], items);
+        assert.deepEqual(edgesOf(graph.edges, "0.1.0"), expected);
+    }
+    const ccg = items.find(item => item.name === "ccg");
+    const categorial = items.find(item => item.name === "categorial");
+    categorial.versions[0].dependencies = [];
+    assert.deepEqual(packageGraph(ccg, ccg.versions[0], items).edges, []);
+    assert.deepEqual(edgesOf(packageGraph(ccg, ccg.versions[1], items).edges, "0.1.0"), ["categorial → grammar"]);
 });
 
 test("a module scan is bounded and keeps isolated and unreadable modules distinct", async () => {

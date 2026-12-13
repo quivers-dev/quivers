@@ -1,0 +1,113 @@
+import { handleName, identity, readText } from "./catalog.js";
+import { shortDescription } from "./discovery.js";
+import { el } from "./dom.js";
+
+const TYPEAHEAD = "https://public.api.bsky.app/xrpc/app.bsky.actor.searchActorsTypeahead";
+
+async function suggestions(query, signal) {
+    const url = TYPEAHEAD + "?" + new URLSearchParams({ q: query, limit: 8 });
+    const { actors } = JSON.parse(await readText(fetch, url, signal, 100_000));
+    const found = new Map();
+    for (const actor of Array.isArray(actors) ? actors.slice(0, 8) : []) {
+        const handle = handleName(actor?.handle);
+        if (handle && identity(actor.did)) found.set(handle, shortDescription(actor.displayName, 64));
+    }
+    return [...found];
+}
+
+export function handleInput(input, signal) {
+    const group = el("div", null, "qv-handle-field");
+    const label = el("label", "AT Protocol handle");
+    const list = el("ul", null, "qv-handle-options");
+    list.id = "qv-handle-options";
+    list.hidden = true;
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", "Suggested accounts");
+    input.id = "qv-sign-in-handle";
+    label.htmlFor = input.id;
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-controls", list.id);
+    input.setAttribute("aria-expanded", "false");
+    group.append(label, input, list);
+
+    let pending, timer, active = -1;
+    function close() {
+        clearTimeout(timer);
+        pending?.abort();
+        list.replaceChildren();
+        list.hidden = true;
+        active = -1;
+        input.setAttribute("aria-expanded", "false");
+        input.removeAttribute("aria-activedescendant");
+    }
+
+    function select(handle) {
+        input.value = handle;
+        close();
+        input.focus();
+    }
+
+    function show(entries) {
+        for (const [handle, displayName] of entries) {
+            const option = el("li");
+            option.id = list.id + "-" + list.childElementCount;
+            option.dataset.handle = handle;
+            option.setAttribute("role", "option");
+            option.setAttribute("aria-label", displayName ? displayName + " @" + handle : "@" + handle);
+            option.setAttribute("aria-selected", "false");
+            if (displayName) option.append(el("strong", displayName));
+            option.append(el("span", "@" + handle));
+            option.addEventListener("pointerdown", event => event.preventDefault());
+            option.addEventListener("click", () => select(handle));
+            list.append(option);
+        }
+        list.hidden = !entries.length;
+        input.setAttribute("aria-expanded", String(!list.hidden));
+    }
+
+    function refresh() {
+        close();
+        const query = input.value.trim().replace(/^@/, "");
+        if (!/^[a-z0-9.-]{2,253}$/i.test(query)) return;
+        timer = setTimeout(async () => {
+            const request = new AbortController();
+            pending = request;
+            try {
+                const entries = await suggestions(query, AbortSignal.any([request.signal, signal]));
+                if (!request.signal.aborted && !signal.aborted && document.activeElement === input) show(entries);
+            } catch {
+                // A complete handle or DID can still be submitted.
+            }
+        }, 230);
+    }
+
+    input.addEventListener("input", refresh, { signal });
+    input.addEventListener("blur", close, { signal });
+    input.addEventListener("keydown", event => {
+        if (event.isComposing) return;
+        if (event.key === "Escape" && !list.hidden) {
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+        } else if (!list.hidden && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+            event.preventDefault();
+            const count = list.childElementCount;
+            const step = event.key === "ArrowDown" ? 1 : -1;
+            active = active < 0 ? (step > 0 ? 0 : count - 1) : (active + step + count) % count;
+            for (const [i, option] of Array.from(list.children).entries()) {
+                option.setAttribute("aria-selected", String(i === active));
+            }
+            const option = list.children[active];
+            input.setAttribute("aria-activedescendant", option.id);
+            option.scrollIntoView({ block: "nearest" });
+        } else if (event.key === "Enter" && !list.hidden && active >= 0) {
+            event.preventDefault();
+            select(list.children[active].dataset.handle);
+        } else if (event.key === "ArrowDown" && list.hidden) {
+            refresh();
+        }
+    }, { signal });
+    signal.addEventListener("abort", close, { once: true });
+    return { group, close };
+}

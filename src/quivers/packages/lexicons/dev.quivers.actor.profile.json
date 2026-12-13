@@ -24,7 +24,35 @@
             "format": "uri",
             "maxLength": 2048,
             "description": "The publisher's HTTPS website."
+          },
+          "links": {
+            "type": "array",
+            "maxLength": 12,
+            "items": {
+              "type": "ref",
+              "ref": "#link"
+            },
+            "description": "Public links chosen by the publisher."
           }
+        }
+      }
+    },
+    "link": {
+      "type": "object",
+      "required": [
+        "url"
+      ],
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 2048,
+          "description": "An HTTPS URL."
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 256,
+          "maxGraphemes": 64
         }
       }
     }

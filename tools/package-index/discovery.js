@@ -1,4 +1,5 @@
 import { publicURL } from "./catalog.js";
+import { readProfileLinks } from "./profile.js";
 
 export const PAGE_SIZE = 24;
 
@@ -51,5 +52,6 @@ export function profileFields(record) {
         displayName: Array.from(displayName).slice(0, 64).join(""),
         description: Array.from(description).slice(0, 256).join(""),
         website: publicURL(value?.website)?.href ?? "",
+        links: readProfileLinks(value?.links),
     };
 }

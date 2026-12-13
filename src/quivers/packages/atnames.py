@@ -32,6 +32,9 @@ YANK_COLLECTION = "dev.quivers.package.yank"
 PACKAGE_COLLECTION = "dev.quivers.package.package"
 """The record collection of packages, one record per package per publisher."""
 
+METADATA_COLLECTION = "dev.quivers.package.metadata"
+"""The publisher's editable catalog metadata for a package."""
+
 ENTRY_COLLECTION = "dev.quivers.index.entry"
 """The record collection of an index's grants of names to packages."""
 
@@ -194,6 +197,7 @@ __all__ = [
     "COLLECTION",
     "ENTRY_COLLECTION",
     "GRANT_STATUSES",
+    "METADATA_COLLECTION",
     "GrantStatus",
     "PACKAGE_COLLECTION",
     "SCHEME",

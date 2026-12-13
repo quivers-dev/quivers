@@ -1,5 +1,5 @@
 import { el } from "./dom.js";
-import { moduleGraph, packageGraph } from "./connections.js";
+import { moduleGraph, neighborDependencies, packageGraph } from "./connections.js";
 
 // On narrow screens, join a stack of neighbors on a common stem
 // outside the labels. Importers use the right rail and imports the left.
@@ -14,9 +14,27 @@ function branch(area, from, to, incoming) {
         (incoming ? "m6,-4 l-6,4 6,4" : "m-6,-4 l6,4 -6,4");
 }
 
+// Route edges between neighbors outside the columns, including when a
+// three-column desktop graph stacks on a narrow screen.
+function neighborPath(area, from, to, fromIncoming, toIncoming, vertical, lane) {
+    const fromRight = !fromIncoming;
+    const toRight = vertical ? fromRight : !toIncoming;
+    const x = (fromRight ? from.right : from.left) - area.left;
+    const y = from.top + from.height / 2 - area.top;
+    const u = (toRight ? to.right : to.left) - area.left;
+    const v = to.top + to.height / 2 - area.top;
+    const offset = 4 + 10 * lane;
+    const start = fromRight ? area.width - offset : offset;
+    const end = toRight ? area.width - offset : offset;
+    const bottom = area.height - 8 - 19 * lane;
+    const across = fromRight === toRight ? "" : ` V${bottom} H${end}`;
+    const arrow = toRight ? "m6,-4 l-6,4 6,4" : "m-6,-4 l6,4 -6,4";
+    return `M${x},${y} H${start}${across} V${v} H${u} ${arrow}`;
+}
+
 // HTML links keep the nodes keyboard-accessible. SVG only draws connections,
 // so the same graph can flow vertically on a phone and expose long names.
-function arrows(plot, center, edges, signal) {
+function arrows(plot, center, neighbors, extraEdges, signal) {
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("aria-hidden", "true");
@@ -24,45 +42,61 @@ function arrows(plot, center, edges, signal) {
     const draw = () => {
         const area = plot.getBoundingClientRect();
         const vertical = getComputedStyle(plot).flexDirection === "column";
+        const bounds = new Map([center, ...neighbors].map(marker => [marker, marker.link.getBoundingClientRect()]));
         function port(r, out) {
             const x = (vertical ? r.x + r.width / 2 : out ? r.right : r.x) - area.x;
             const y = (vertical ? out ? r.bottom : r.y : r.y + r.height / 2) - area.y;
             return [x, y];
         }
-        const middle = center.getBoundingClientRect();
+        const middle = bounds.get(center);
         const fragment = document.createDocumentFragment();
-        for (const [node, incoming] of edges) {
-            const rect = node.getBoundingClientRect();
-            const from = incoming ? rect : middle, to = incoming ? middle : rect;
+        function appendEdge(from, to, style, d) {
             const path = document.createElementNS(ns, "path");
-            if (vertical && node.parentElement.classList.contains("qv-stack")) {
-                path.setAttribute("d", branch(area, from, to, incoming));
+            path.dataset.from = from.key;
+            path.dataset.to = to.key;
+            path.setAttribute("class", style);
+            path.setAttribute("d", d);
+            fragment.append(path);
+        }
+        for (const neighbor of neighbors) {
+            const { link, incoming } = neighbor;
+            const rect = bounds.get(neighbor);
+            const from = incoming ? rect : middle, to = incoming ? middle : rect;
+            let d;
+            if (vertical && link.parentElement.classList.contains("qv-stack")) {
+                d = branch(area, from, to, incoming);
             } else {
                 const [x, y] = port(from, true);
                 const [u, v] = port(to, false);
                 const mid = vertical ? (y + v) / 2 : (x + u) / 2;
                 const bend = vertical ? [x, mid, u, mid] : [mid, y, mid, v];
-                path.setAttribute("d", "M" + x + "," + y + " C" + bend + " " + u + "," + v +
-                    (vertical ? " m-4,-6 l4,6 4,-6" : " m-6,-4 l6,4 -6,4"));
+                d = "M" + x + "," + y + " C" + bend + " " + u + "," + v +
+                    (vertical ? " m-4,-6 l4,6 4,-6" : " m-6,-4 l6,4 -6,4");
             }
-            path.setAttribute("class", incoming ? "qv-before" : "qv-after");
-            fragment.append(path);
+            appendEdge(incoming ? neighbor : center, incoming ? center : neighbor,
+                incoming ? "qv-before" : "qv-after", d);
+        }
+        for (const [index, { from, to }] of extraEdges.entries()) {
+            const lane = (index + 1) / (extraEdges.length + 1);
+            const d = neighborPath(area, bounds.get(from), bounds.get(to),
+                from.incoming, to.incoming, vertical, lane);
+            appendEdge(from, to, "qv-between", d);
         }
         svg.replaceChildren(fragment);
     };
     const observer = new ResizeObserver(draw);
     observer.observe(plot);
-    for (const [node] of edges) observer.observe(node);
-    observer.observe(center);
+    for (const { link } of neighbors) observer.observe(link);
+    observer.observe(center.link);
     signal.addEventListener("abort", () => observer.disconnect(), { once: true });
     draw();
 }
 
-function diagram({ center, incoming, outgoing }, urls, signal) {
+function diagram({ center, incoming, outgoing, edges = [] }, urls, signal) {
     const modules = !center.uri;
     const before = modules ? "Imported by" : "Required by";
     const after = modules ? "Imports" : "Requires";
-    const edges = [];
+    const markers = [];
     const plot = el("div", "", "qv-graph");
     const duplicate = new Set();
     const identities = new Map();
@@ -87,8 +121,9 @@ function diagram({ center, incoming, outgoing }, urls, signal) {
         const action = current ? "Read documentation for " : "Center on ";
         a.title = action + node.name + (publisher ? " · " + publisher : "");
         if (current) a.append(el("span", "Read documentation", "qv-read"));
-        else edges.push([a, incoming]);
-        return a;
+        const marker = { key: node.uri || node.name, link: a, node, incoming };
+        if (!current) markers.push(marker);
+        return marker;
     }
     const main = mark(center, true);
     function neighbors(list, title, isIncoming) {
@@ -98,18 +133,29 @@ function diagram({ center, incoming, outgoing }, urls, signal) {
         col.setAttribute("role", "group");
         col.setAttribute("aria-label", title);
         col.append(el("span", title, "qv-direction"));
-        for (const node of list) col.append(mark(node, false, isIncoming));
+        for (const node of list) col.append(mark(node, false, isIncoming).link);
         plot.append(col);
     }
     neighbors(incoming, before, true);
-    plot.append(main);
+    plot.append(main.link);
     neighbors(outgoing, after, false);
+    const byURI = new Map(markers.map(marker => [marker.key, marker]).reverse());
+    const extraEdges = edges.map(edge => ({ from: byURI.get(edge.from), to: byURI.get(edge.to),
+        minimum: edge.minimum }));
+    const descriptions = new Map();
+    for (const { from, to, minimum } of extraEdges) {
+        if (!descriptions.has(from)) descriptions.set(from, []);
+        const qualifier = duplicate.has(to.node.name) ? " · " + (urls.publisher?.(to.node.did) || to.node.did) : "";
+        descriptions.get(from).push(to.node.name + qualifier + " (min " + minimum + ")");
+    }
+    for (const [marker, dependencies] of descriptions)
+        marker.link.setAttribute("aria-description", "Also requires " + dependencies.join(", ") + ".");
     const frame = el("div", "", "qv-graph-frame");
     frame.append(plot);
-    if (!edges.length) frame.append(el("p", modules ? "This module has no known imports or importers in this package." :
+    if (!markers.length) frame.append(el("p", modules ? "This module has no known imports or importers in this package." :
         "No direct dependencies or compatible dependents found in the available records."));
     else frame.append(el("p", "Select a neighbor to follow its connections. Select the center to read its documentation."));
-    return { frame, connect: () => arrows(plot, main, edges, signal) };
+    return { frame, connect: () => arrows(plot, main, markers, extraEdges, signal) };
 }
 
 export async function showModules(container, release, selected, docs, parse, urls, signal, navigate) {
@@ -150,7 +196,7 @@ export function showPackages(container, item, release, catalog, urls, signal) {
     signal.addEventListener("abort", () => current?.abort(), { once: true });
     return discovery => {
         const graph = packageGraph(item, release, catalog.values());
-        const key = JSON.stringify(graph.incoming);
+        const key = JSON.stringify(graph);
         if (key !== previous) {
             previous = key;
             current?.abort();
@@ -164,12 +210,13 @@ export function showPackages(container, item, release, catalog, urls, signal) {
     };
 }
 
-export function showCatalogGraph(container, center, urls, signal) {
+export function showCatalogGraph(container, center, nodes, urls, signal) {
     const limit = 8;
     const incoming = center.incoming.slice(0, limit);
     const outgoing = center.outgoing.slice(0, limit);
     const graph = diagram({
         center: { ...center, version: center.release.version }, incoming, outgoing,
+        edges: neighborDependencies(incoming, outgoing, node => nodes.get(node.uri)?.release),
     }, urls, signal);
     container.append(graph.frame);
     for (const [neighbors, shown, label] of [

@@ -9,12 +9,27 @@ export function accepts(minimum, version) {
         b === y && (b > 0 ? z >= c : z === c));
 }
 
+export function neighborDependencies(incoming, outgoing, releaseFor) {
+    const visible = new Map([...outgoing, ...incoming].map(node => [node.uri, node]));
+    const edges = [];
+    for (const [from, node] of visible) {
+        const seen = new Set([from]);
+        for (const { package: to, minimum } of releaseFor(node)?.dependencies ?? []) {
+            if (!visible.has(to) || seen.has(to)) continue;
+            seen.add(to);
+            edges.push({ from, to, minimum });
+        }
+    }
+    return edges;
+}
+
 export function packageGraph(item, release, catalog) {
     const outgoing = release.dependencies.map(d => ({
         ...reference(d.package), version: d.minimum,
     }));
     const incoming = [];
-    for (const other of catalog) {
+    const items = new Map(Array.from(catalog, other => [other.uri, other]));
+    for (const other of items.values()) {
         if (other.uri === item.uri) continue;
         // Versions are newest first. A newer release may have dropped the
         // dependency or switched to a different publisher of the same name.
@@ -24,8 +39,12 @@ export function packageGraph(item, release, catalog) {
             version: consumer.version });
     }
     const order = (a, b) => a.name.localeCompare(b.name) || a.did.localeCompare(b.did);
+    incoming.sort(order);
+    outgoing.sort(order);
+    const edges = neighborDependencies(incoming, outgoing, node =>
+        items.get(node.uri)?.versions.find(version => version.version === node.version));
     return { center: { name: item.name, version: release.version, did: item.did, uri: item.uri },
-        incoming: incoming.sort(order), outgoing: outgoing.sort(order) };
+        incoming, outgoing, edges };
 }
 
 export async function moduleGraph(modules, read, signal, progress) {

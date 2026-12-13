@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { INDEX, ANCHOR, ENTRY, PACKAGE, RELEASE, YANK, asGrant, identity, publications, publicURL, readText, reference, registry } from "./catalog.js";
+import { INDEX, ANCHOR, ENTRY, PACKAGE, METADATA, RELEASE, YANK, asGrant, identity, publications, publicURL, readText, reference, registry } from "./catalog.js";
 import { ALICE, BOB, fixture, respond } from "./fixtures.js";
 
 const signal = new AbortController().signal;
@@ -57,7 +57,7 @@ test("official records stream before a delayed firehose and duplicate publishers
     slow.resolve();
     await scan;
     assert.deepEqual(events.filter(e => e.kind === "package").map(e => e.item.did), [ALICE, BOB]);
-    for (const did of [ALICE, BOB]) for (const collection of [PACKAGE, RELEASE, YANK])
+    for (const did of [ALICE, BOB]) for (const collection of [PACKAGE, RELEASE, YANK, METADATA])
         assert.equal(log.filter(u => u.searchParams.get("repo") === did &&
             u.searchParams.get("collection") === collection).length, 1);
 });
@@ -100,4 +100,31 @@ test("unsafe endpoints and malformed responses fail closed", async () => {
         await assert.rejects(client(async url => Response.json({ ...respond(url), ...fields })).publisher(ALICE));
     await assert.rejects(readText(async () => new Response("abcdef"), "unused", signal, 4), /too large/);
     await assert.rejects(readText(async () => new Response(new Uint8Array([255])), "unused", signal), TypeError);
+});
+
+
+test("package metadata is keyed by owner and package and cannot alter published versions", () => {
+    const { pkg, releases } = fixture(ALICE);
+    const other = fixture(BOB).pkg;
+    const wiki = "https://www.wikidata.org/entity/Q8078";
+    const concept = `at://${BOB}/pub.chive.graph.node/logic`;
+    const uri = `at://${ALICE}/${METADATA}/${pkg.value.name}`;
+    const value = {
+        $type: METADATA, package: pkg.uri, description: "  A concise description. ",
+        tags: [{ label: "Logic", uri: wiki }, { label: "Another label", uri: wiki },
+            { label: "Chive topic", uri: concept }, { label: "Plain" },
+            { label: "Unsafe link", uri: "javascript:alert(1)" }],
+    };
+    const plain = publications(ALICE, [pkg, other], releases, [])[0];
+    const [item] = publications(ALICE, [pkg, other], releases, [], [
+        { uri, value }, { uri: uri.replace(ALICE, BOB), value: { ...value, description: "Wrong owner" } },
+        { uri, value: { ...value, package: other.uri, description: "Wrong package" } },
+    ]);
+    assert.deepEqual(item.versions, plain.versions);
+    assert.equal(item.cid, plain.cid);
+    assert.equal(item.metadata.description, "A concise description.");
+    assert.deepEqual(item.metadata.tags, [
+        { label: "Logic", uri: wiki }, { label: "Chive topic", uri: concept },
+        { label: "Plain", uri: undefined }, { label: "Unsafe link", uri: undefined },
+    ]);
 });

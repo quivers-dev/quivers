@@ -52,6 +52,7 @@ from quivers.packages.manifest import (
     implicit_index,
     read_manifest,
 )
+from quivers.packages.metadata import write_package_metadata
 from quivers.packages.migration import DependencyMigrationError, DependencyMigrator
 from quivers.packages.release import (
     ReleaseError,
@@ -624,6 +625,25 @@ def publish_main(args: argparse.Namespace) -> int:
     return 0
 
 
+def _metadata_main(args: argparse.Namespace) -> int:
+    if args.clear_tags and (args.tag or args.grounded_tag):
+        raise PackageIndexError(
+            "--clear-tags cannot be combined with --tag or --grounded-tag"
+        )
+    tags = None
+    if args.clear_tags or args.tag or args.grounded_tag:
+        tags = [(label, None) for label in args.tag or ()]
+        tags.extend((label, uri) for label, uri in args.grounded_tag or ())
+    uri = write_package_metadata(
+        connect_owned_repository(None),
+        args.name,
+        description=args.description,
+        tags=tags,
+    )
+    print(f"updated {args.name} metadata at {uri}")
+    return 0
+
+
 def _request_grant_main(args: argparse.Namespace) -> int:
     from quivers.packages._grant_requests import request_grant
 
@@ -770,6 +790,7 @@ def main(args: argparse.Namespace) -> int:
         "why": _graph_main,
         "bump": bump_main,
         "publish": publish_main,
+        "metadata": _metadata_main,
         "grant": grant_main,
         "request-grant": _request_grant_main,
         "notify-grants": _notify_grants_main,

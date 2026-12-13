@@ -128,7 +128,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     const results = new Map(), grants = new Map(), failed = new Set(), finished = new Map();
     const handles = new Map(), summaries = new Map(), profiles = new Map(), readers = new Map();
     let query, selected, publisher, catalogView, selection = 0, pageController, position, displayedSearch;
-    let pageNumber = 1, editing, graphController, resolvedSearch = null;
+    let pageNumber = 1, editing, pendingEditor, graphController, resolvedSearch = null;
     const output = root.querySelector("[data-results]");
     const status = root.querySelector("[data-status]");
     const search = root.querySelector("input[type=search]");
@@ -262,8 +262,10 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         } else {
             const list = available.filter(item =>
                 (scope.value === "all" || (scope.value === "official") === Boolean(item.status)) &&
-                (!needle || nameMatches(item.did) || [item.name, ...(latestRelease(item)?.modules ?? [])]
-                    .some(value => value.toLowerCase().includes(needle)))).sort(packageOrder(nodes, sort.value));
+                (!needle || nameMatches(item.did) || [
+                    item.name, item.metadata?.description || "", ...(latestRelease(item)?.modules ?? []),
+                    ...(item.metadata?.tags ?? []).flatMap(tag => [tag.label, tag.uri || ""]),
+                ].some(value => value.toLowerCase().includes(needle)))).sort(packageOrder(nodes, sort.value));
             if (catalogView === "graph") graphListing(container, list, nodes);
             else if (list.length) {
                 const page = pageSlice(list, pageNumber);
@@ -309,7 +311,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const { signal } = graphController;
         void import("./graph.js").then(({ showCatalogGraph }) => {
             if (signal.aborted) return;
-            showCatalogGraph(graph, nodes.get(center.uri), {
+            showCatalogGraph(graph, nodes.get(center.uri), nodes, {
                 focus: node => graphRoute(node.uri),
                 read: node => route(node.uri, node.version),
                 publisher: publisherName,
@@ -331,13 +333,27 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         page.append(link("‹ Publishers", "?view=publishers"), heading);
         if (profile.displayName) page.append(el("p", publisherName(did), "qv-identity"));
         if (profile.description) page.append(el("p", profile.description, "qv-publisher-bio"));
-        if (profile.website) page.append(link(new URL(profile.website).hostname, profile.website));
+        const links = [];
+        if (profile.website) links.push({ url: profile.website, label: new URL(profile.website).hostname });
+        links.push(...profile.links);
+        if (links.length) {
+            const list = el("ul", null, "qv-profile-links");
+            list.setAttribute("aria-label", "Publisher links");
+            for (const { url, label } of links) {
+                const entry = el("li");
+                entry.append(link(label || new URL(url).hostname, url));
+                list.append(entry);
+            }
+            page.append(list);
+        }
         if (state?.error) page.append(el("p", "Could not read the publisher profile."));
         const editor = el("div", null, "qv-profile-editor");
-        if (releases.length && account.session()?.sub === did && state && !state.error) {
+        const ownsProfile = account.session()?.sub === did;
+        let openEditor;
+        if (ownsProfile && state && !state.error) {
             const edit = el("button", "Edit profile");
             edit.type = "button";
-            edit.onclick = () => {
+            openEditor = () => {
                 if (!account.editable(did)) { account.authorize(did); return; }
                 editing = did;
                 editProfile(editor, state.record, async fields => {
@@ -357,6 +373,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                     output.querySelector(".qv-profile-editor button")?.focus();
                 }, () => account.authorize(did));
             };
+            edit.onclick = openEditor;
             editor.append(edit);
         }
         page.append(editor, el("h2", "Packages"));
@@ -365,6 +382,10 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             empty(finished.has("selected") ? "No published packages found for this account." : "Reading published packages…"));
         withPagination(page, paged);
         replaceBrowse(page);
+        if (pendingEditor === did && openEditor && account.editable(did)) {
+            pendingEditor = undefined;
+            openEditor();
+        }
         loadDescriptions();
     }
 
@@ -443,7 +464,26 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             meta.open = previous.querySelector(".qv-release").open;
         const back = link("‹ All packages", pathname);
         back.className = "qv-back";
-        page.append(back, head, label, install, meta, tabs);
+        page.append(back, head, label);
+        if (item.metadata?.description)
+            page.append(el("p", item.metadata.description, "qv-package-summary"));
+        if (item.metadata?.tags.length) {
+            const topics = el("ul", null, "qv-package-topics");
+            topics.setAttribute("aria-label", "Package topics");
+            for (const { label, uri } of item.metadata.tags) {
+                const topic = el("li");
+                const url = publicURL(uri);
+                if (url) topic.append(link(label, url.href));
+                else {
+                    const text = el("span", label);
+                    if (uri) text.title = uri;
+                    topic.append(text);
+                }
+                topics.append(topic);
+            }
+            page.append(topics);
+        }
+        page.append(install, meta, tabs);
         if (!graphView) {
             const navigation = el("nav", null, "qv-modules");
             navigation.setAttribute("aria-label", "Published modules");
@@ -675,7 +715,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         show({ top: event.detail?.y ?? (location.hash ? undefined : 0) });
     }, { signal: controller.signal });
     const account = indexAccount({ root, registry: client, load: oauth, publisherRoute, navigate, signal,
-        changed: () => { editing = undefined; schedule(); } });
+        changed: editDid => { editing = undefined; pendingEditor = editDid; schedule(); } });
     show();
     void client.scan(update);
     return () => {
