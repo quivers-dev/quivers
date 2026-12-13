@@ -1,4 +1,5 @@
 import { el } from "./dom.js";
+import { moveGraph } from "./graph-motion.js";
 import { graphNodeKey, moduleGraph, packageGraph } from "./connections.js";
 import { graphDimensions, radialLayout, routeArrow } from "./graph-layout.js";
 
@@ -333,11 +334,13 @@ function packageDiagram(graph, urls, signal) {
         return { element, dot, help };
     };
 
-    let lastWidth = 0;
+    let lastWidth = 0, stopMotion;
+    let transition = urls.transition;
     function draw() {
         const width = plot.clientWidth;
         if (!width || signal.aborted) return;
         lastWidth = width;
+        stopMotion?.();
         tooltip.clear();
         const focused = marks.contains(document.activeElement) && document.activeElement.dataset.key;
         const dimensions = graphDimensions(width);
@@ -430,6 +433,9 @@ function packageDiagram(graph, urls, signal) {
         if (all.hidden) all.open = false;
         if (all.open) renderList();
         if (focused) (markers.get(focused) ?? centerMark).element.focus({ preventScroll: true });
+        if (transition?.center && transition.center !== centerKey)
+            stopMotion = moveGraph(transition, { plot, marks, arrows, markers, positions, centerKey });
+        transition = undefined;
     }
 
     function renderList() {
@@ -457,7 +463,10 @@ function packageDiagram(graph, urls, signal) {
     return { frame, connect() {
         const observer = new ResizeObserver(() => { if (lastWidth !== plot.clientWidth) draw(); });
         observer.observe(plot);
-        signal.addEventListener("abort", () => observer.disconnect(), { once: true });
+        signal.addEventListener("abort", () => {
+            observer.disconnect();
+            stopMotion?.();
+        }, { once: true });
         draw();
     } };
 }

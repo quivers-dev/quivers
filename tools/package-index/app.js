@@ -7,6 +7,7 @@ import { latestRelease, packageConnections, packageOrder, profileFields, shortDe
 import { indexAccount } from "./account.js";
 import { saveProfile } from "./profile.js";
 import { packageMetadataEditor } from "./package-metadata.js";
+import { captureGraph } from "./graph-motion.js";
 
 function link(label, href) {
     const a = el("a", label);
@@ -187,6 +188,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     const handles = new Map(), summaries = new Map(), profiles = new Map(), readers = new Map();
     let query, selected, workspace, publisher, topic, catalogView, selection = 0, pageController, position, displayedSearch;
     let pageNumber = 1, editing, pendingEditor, pendingDescription, graphController, resolvedSearch = null;
+    let drawCatalogGraph;
     const output = root.querySelector("[data-results]");
     const status = root.querySelector("[data-status]");
     const search = root.querySelector("input[type=search]");
@@ -345,6 +347,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
 
     function listing() {
         graphController?.abort();
+        let drawGraph;
         const needle = search.value.trim().toLowerCase();
         const { items, nodes } = catalog();
         const available = firstGrantPage || finished.has("official") ? items : [];
@@ -388,7 +391,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                     item.name, item.metadata?.description || "", ...(latestRelease(item)?.modules ?? []),
                     ...(item.metadata?.tags ?? []).flatMap(tag => [tag.label, tag.uri || ""]),
                 ].some(value => value.toLowerCase().includes(needle)))).sort(packageOrder(nodes, sort.value));
-            if (catalogView === "graph") graphListing(container, list, nodes);
+            if (catalogView === "graph") drawGraph = graphListing(container, list, nodes);
             else if (list.length) {
                 const page = pageSlice(list, pageNumber);
                 container.append(packageRows(page.items, rowOptions(nodes)));
@@ -402,7 +405,14 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             }
         }
         replaceBrowse(container);
+        drawGraph?.();
         loadDescriptions();
+    }
+
+    function takeTransition(intent) {
+        const graph = intent?.graph;
+        if (graph?.nodes) intent.graph = { top: graph.top };
+        return graph;
     }
 
     function graphListing(container, items, nodes) {
@@ -432,17 +442,26 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         container.append(graph);
         graphController = new AbortController();
         const { signal } = graphController;
-        void import("./graph.js").then(({ showCatalogGraph }) => {
+        const intent = position;
+        function draw(render) {
             if (signal.aborted) return;
-            showCatalogGraph(graph, { ...center, release: exactRelease }, nodes, {
+            render(graph, { ...center, release: exactRelease }, nodes, {
                 memory: graphMemory.catalog,
                 focus: node => graphRoute(node.uri, node.version),
                 read: node => route(node.uri, node.version),
                 publisher: publisherName,
+                transition: takeTransition(intent),
             }, signal);
-            if (position?.focus === ".qv-center" && document.activeElement === document.body)
+            if (intent?.focus === ".qv-center" && document.activeElement === document.body)
                 graph.querySelector(".qv-center")?.focus({ preventScroll: true });
-        });
+        }
+        return () => {
+            if (drawCatalogGraph) draw(drawCatalogGraph);
+            else void import("./graph.js").then(({ showCatalogGraph }) => {
+                drawCatalogGraph = showCatalogGraph;
+                draw(drawCatalogGraph);
+            });
+        };
     }
 
     function publisherPage(did) {
@@ -525,7 +544,13 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             else section.removeAttribute("aria-current");
         }
         if (intent?.focus) root.querySelector(intent.focus)?.focus({ preventScroll: true });
-        if (intent?.top !== undefined) {
+        const plot = Number.isFinite(intent?.graphTop) && output.querySelector(".qv-network-plot");
+        if (plot) {
+            const top = window.scrollY + plot.getBoundingClientRect().top - intent.graphTop;
+            window.scrollTo({ top, behavior: "instant" });
+            history.replaceState({ ...history.state, x: window.scrollX, y: window.scrollY,
+                graphTop: plot.getBoundingClientRect().top }, "");
+        } else if (intent?.top !== undefined) {
             window.scrollTo({ top: intent.top, behavior: "instant" });
         } else if (location.hash.startsWith("#qvr-doc-")) {
             let id;
@@ -611,8 +636,10 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             pendingDescription = undefined;
             void description.open();
         }
-        function present() {
-            settle(page, intent);
+        function present(render) {
+            output.replaceChildren(page);
+            render?.();
+            settle(null, intent);
             resumeDescription();
         }
         page.append(back, head, label, description.element);
@@ -697,9 +724,9 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                     focus: node => route(node.uri, node.version, "", "", "packages"),
                     read: node => route(node.uri, node.version),
                     publisher: publisherName,
+                    transition: takeTransition(intent),
                 }, signal);
-                view();
-                present();
+                present(view);
                 return;
             }
             const docs = await getReader(release);
@@ -894,15 +921,25 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         }
         schedule();
     }
+    const currentPlot = () => output.querySelector(".qv-network-plot");
+    function graphPosition(plot, url) {
+        if (!plot) return;
+        const pane = plot.closest(".qv-package") ? "packages" : "graph";
+        if (url.searchParams.get("view") === pane) return captureGraph(plot);
+    }
+
     function navigate(href, focus) {
         const top = window.scrollY;
-        if (new URL(href, location.href).href !== location.href) {
+        const plot = currentPlot();
+        const url = new URL(href, location.href);
+        const graph = graphPosition(plot, url);
+        if (url.href !== location.href) {
             // Material stores scroll coordinates on each history entry.
             const offset = { x: window.scrollX, y: top };
-            history.replaceState(offset, "");
+            history.replaceState({ ...offset, graphTop: plot?.getBoundingClientRect().top }, "");
             history.pushState(href.includes("#qvr-doc-") ? null : offset, "", href);
         }
-        show({ top: location.hash.startsWith("#qvr-doc-") ? undefined : top, focus });
+        show({ top: location.hash.startsWith("#qvr-doc-") ? undefined : top, focus, graph, graphTop: graph?.top });
     }
     root.addEventListener("click", event => {
         const a = event.target.closest("a");
@@ -931,7 +968,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     root.addEventListener("quivers:history", event => {
         if (location.pathname !== pathname) return;
         event.preventDefault();
-        show({ top: event.detail?.y ?? (location.hash ? undefined : 0) });
+        show({ top: event.detail?.y ?? (location.hash ? undefined : 0), graphTop: event.detail?.graphTop,
+            graph: graphPosition(currentPlot(), new URL(location.href)) });
     }, { signal: controller.signal });
     const account = indexAccount({ root, registry: client, load: oauth, publisherRoute, packageRoute: route, navigate, signal,
         changed: target => {
