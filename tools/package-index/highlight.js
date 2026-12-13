@@ -1,4 +1,4 @@
-// Only an open QVR listing or a request for a module graph needs the parser.
+// An open supported code listing or module graph loads the worker.
 // A failed parse leaves the escaped source intact.
 export function syntaxClient(signal) {
     const pending = new Map();
@@ -33,11 +33,12 @@ export function syntaxClient(signal) {
 }
 
 export async function highlight(content, parse) {
-    for (const code of content.querySelectorAll(".language-qvr pre > code")) {
+    for (const code of content.querySelectorAll(".qv-source[data-language] pre > code")) {
         if (!content.isConnected) return;
         const source = code.textContent;
         try {
-            const spans = await parse(source, "tokens");
+            const language = code.closest("[data-language]").dataset.language;
+            const spans = await parse(source, language === "qvr" ? "tokens" : "tokens:" + language);
             if (!content.isConnected) return;
             const fragment = document.createDocumentFragment();
             let offset = 0;

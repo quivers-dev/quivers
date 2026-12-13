@@ -124,11 +124,13 @@ test("a module graph shares outstanding reads, caches imports and retries failur
     assert.throws(() => docs.imports("grammar.private", parse), /Unknown module/);
 });
 
-test("only QVR fences receive the lexer, including literate tests", () => {
+test("known fences select their lexer, including literate QVR tests", () => {
     const { html } = render(["```qvr example [numbers=float64]", "expect true", "```",
         "```shell", "qvr test", "```", "```qvrx", "<unsafe>", "```"].join("\n"),
         "README.md", new Map(), "", go);
     assert.equal(html.match(/language-qvr/g).length, 1);
+    assert.match(html, /data-language="bash"/);
+    assert.equal(html.match(/data-language=/g).length, 2);
     assert.match(html, /<small>Example<\/small>/);
     assert.match(html, /&lt;unsafe&gt;/);
 });

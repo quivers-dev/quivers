@@ -70,9 +70,15 @@ export function files(manifest, release) {
 
 const { escapeHtml } = new MarkdownIt().utils;
 
-function listing(content, label, qvr) {
-    const classes = qvr ? "qv-source language-qvr highlight" : "qv-source";
-    return '<div class="' + classes + '">' +
+const languages = new Map([
+    ["qvr", "qvr"], ["python", "python"], ["py", "python"], ["json", "json"],
+    ["bash", "bash"], ["sh", "bash"], ["shell", "bash"], ["zsh", "bash"],
+]);
+
+function listing(content, label, language) {
+    const classes = language ? "qv-source language-" + language + " highlight" : "qv-source";
+    const marker = language ? ' data-language="' + language + '"' : "";
+    return '<div class="' + classes + '"' + marker + '>' +
         (label ? "<small>" + escapeHtml(label) + "</small>" : "") +
         '<pre tabindex="0"><code>' + escapeHtml(content) + "</code></pre></div>";
 }
@@ -116,10 +122,10 @@ export function render(text, location, links, sourceRoot, navigate, example = ()
     md.renderer.rules.fence = (tokens, i) => {
         const { info, content } = tokens[i];
         const tag = info.trim();
-        const qvr = /^qvr(?:\s|$)/.test(tag);
-        const label = /^qvr\s+example(?:\s|$)/.test(tag) ? "Example" :
-            qvr ? "QVR" : tag.slice(0, 40);
-        return listing(content, label, qvr);
+        const language = languages.get(tag.split(/\s+/, 1)[0].toLowerCase());
+        const label = /^qvr\s+example(?:\s|$)/i.test(tag) ? "Example" :
+            ({ qvr: "QVR", python: "Python", json: "JSON", bash: "Shell" })[language] ?? tag.slice(0, 40);
+        return listing(content, label, language);
     };
     const html = md.render(text);
     return { html, sections };
@@ -205,7 +211,7 @@ export async function reader(release, signal, fetcher = fetch) {
         async open(name, navigate) {
             const { path, text } = await file(name);
             const page = path.endsWith(".md") ? render(text, path, links, urls.view, navigate, example) :
-                { html: listing(text, "QVR", true), sections: [] };
+                { html: listing(text, "QVR", "qvr"), sections: [] };
             return { ...page, url: urls.view + path };
         },
     };
