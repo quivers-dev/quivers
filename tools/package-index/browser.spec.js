@@ -69,11 +69,16 @@ for (const width of [1280, 375]) test(`draw direct dependencies between neighbor
     await checkGraph(["ccg → grammar", "tlg → grammar", "mg → grammar", "categorial → grammar",
         "ccg → categorial", "tlg → categorial"]);
     const ccgLink = plot.getByRole("link", { name: /ccg/ });
+    const tooltip = page.getByRole("tooltip");
     await ccgLink.hover();
-    await expect(plot.getByRole("tooltip")).toContainText("Requires grammar (declared minimum 0.2.0)");
-    await expect(plot.getByRole("tooltip")).toContainText("@alice.example");
+    await expect(tooltip.getByText("Requires", { exact: true })).toBeVisible();
+    await expect(tooltip.getByText("Minimum 0.2.0", { exact: true })).toBeVisible();
+    await expect(tooltip).toContainText("@alice.example");
+    const plotBounds = await plot.boundingBox(), detailsBounds = await tooltip.boundingBox();
+    expect(detailsBounds.y).toBeGreaterThan(plotBounds.y + plotBounds.height);
+    expect(Math.abs(detailsBounds.x - plotBounds.x)).toBeLessThan(1);
     await page.keyboard.press("Escape");
-    await expect(plot.getByRole("tooltip")).toBeHidden();
+    await expect(tooltip).toBeHidden();
     const graphPosition = link => link.evaluate(element => [element.style.left, element.style.top]);
     const original = await graphPosition(plot.getByRole("link", { name: /tlg/ }));
     await select.selectOption(uri("categorial"));
@@ -855,6 +860,8 @@ version="${version}"`, contentType: "text/plain" });
     const input = page.getByRole("textbox", { name: "Short description" });
     const save = page.getByRole("button", { name: "Save changes" });
     await expect(edit).toBeVisible();
+    await expect(edit.locator("svg")).toHaveAttribute("aria-hidden", "true");
+    await expect(edit).toHaveText("");
     await expect(page.locator('.language-python pre code .k').first()).toHaveText("from");
     await expect(page.locator('.language-python pre code .s')).toHaveText("'<script>broken</script>'");
     await expect(page.locator('.language-json pre code .na')).toHaveText('"offline"');
@@ -868,6 +875,14 @@ version="${version}"`, contentType: "text/plain" });
     await expect(page.getByText("a".repeat(64), { exact: true })).toBeVisible();
     await edit.click();
     await expect(input).toBeFocused();
+    await expect(edit).toHaveAttribute("aria-expanded", "true");
+    const clearsFocusRing = await input.evaluate(textarea => {
+        const style = getComputedStyle(textarea);
+        const outline = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+        const help = document.getElementById("qv-description-help");
+        return help.getBoundingClientRect().top > textarea.getBoundingClientRect().bottom + outline;
+    });
+    expect(clearsFocusRing).toBe(true);
     expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("descriptionGrant")))).toEqual({
         did: ALICE, scope: "atproto repo:" + METADATA + "?action=create&action=update",
         state: new URLSearchParams({ package: owner.pkg.uri, version: "0.9.0" }).toString(),
@@ -887,8 +902,11 @@ version="${version}"`, contentType: "text/plain" });
     expect(writes[0]).toEqual({ repo: ALICE, collection: METADATA, rkey: "grammar", swapRecord: null,
         record: { $type: METADATA, package: owner.pkg.uri, description: "Words and derivations.",
             tags: [{ label: "Linguistics", uri: "https://www.wikidata.org/entity/Q8162" }] } });
-    await expect(page.getByRole("link", { name: "Linguistics", exact: true }))
-        .toHaveAttribute("href", "https://www.wikidata.org/entity/Q8162");
+    const chip = page.getByRole("list", { name: "Package topics" }).getByRole("link", { name: "Linguistics", exact: true });
+    await expect(chip).toHaveAttribute("href", "https://www.wikidata.org/entity/Q8162");
+    await expect(chip).toHaveCSS("text-decoration-line", "none");
+    expect(await chip.evaluate(link => parseFloat(getComputedStyle(link).borderTopLeftRadius))).toBeGreaterThan(10);
+    await expect(edit).toHaveAttribute("aria-expanded", "false");
 
     await page.getByRole("combobox", { name: "Package version" }).selectOption("0.10.0");
     await expect(page.getByText("Words and derivations.", { exact: true })).toBeVisible();

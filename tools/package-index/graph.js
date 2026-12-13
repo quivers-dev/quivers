@@ -143,66 +143,69 @@ const DIRECTIONS = [["outgoing", "Requires"], ["incoming", "Required by"]];
 const svgNode = name => document.createElementNS(SVG, name);
 let nextGraph = 0;
 
+const relationLabel = side => side === "incoming" ? "Requires" : "Required by";
+
 function describe(node, sides, urls, center) {
     const publisher = urls.publisher?.(node.did) || node.did;
     const releases = node.version ? "Version " + node.version : "No compatible release available";
-    const relation = sides.map(([side, { minimum }]) => (side === "incoming" ? "Requires " : "Required by ") +
+    const relation = sides.map(([side, { minimum }]) => relationLabel(side) + " " +
         center.name + " (declared minimum " + minimum + ")");
     return [publisher, releases, ...relation].join(". ") + ".";
 }
 
-function tooltipFor(plot, signal) {
+function tooltipFor(caption, status, signal) {
     const tip = el("div", null, "qv-network-tooltip");
     tip.setAttribute("role", "tooltip");
-    tip.hidden = true;
-    const title = el("strong"), description = el("span");
-    tip.append(title, description);
-    plot.append(tip);
-    let focused, hovered, timer;
+    const heading = el("div", null, "qv-network-tooltip-heading");
+    const title = el("strong"), version = el("code"), publisher = el("span");
+    heading.append(title, version, publisher);
+    const relations = el("dl");
+    const note = el("p");
+    tip.append(heading, relations, note);
+    caption.append(status, tip);
+    let focused, hovered;
     function update() {
         const target = hovered || focused;
         tip.hidden = !target;
+        status.hidden = Boolean(target);
         if (!target) return;
-        title.textContent = target.label;
-        description.textContent = target.description;
-        const area = plot.getBoundingClientRect(), anchor = target.element.getBoundingClientRect();
-        const x = (anchor.left + anchor.right - tip.offsetWidth) / 2 - area.left;
-        const above = anchor.top - tip.offsetHeight - 7;
-        const y = above >= Math.max(7, area.top + 7) || anchor.bottom + tip.offsetHeight > area.bottom - 7
-            ? above : anchor.bottom + 7;
-        tip.style.left = Math.max(7, Math.min(area.width - tip.offsetWidth - 7, x)) + "px";
-        tip.style.top = Math.max(7, Math.min(area.height - tip.offsetHeight - 7, y - area.top)) + "px";
-    }
-    function leave() {
-        clearTimeout(timer);
-        timer = setTimeout(() => { hovered = undefined; update(); }, 150);
+        title.textContent = target.name;
+        publisher.textContent = target.publisher;
+        version.textContent = target.version ?? "";
+        version.hidden = !target.version;
+        relations.hidden = !target.links.length;
+        relations.replaceChildren(...target.links.map(({ direction, name, minimum }) => {
+            const item = el("div");
+            const value = el("dd", name);
+            value.append(el("span", "Minimum " + minimum));
+            item.append(el("dt", relationLabel(direction)), value);
+            return item;
+        }));
+        note.textContent = target.note ?? "";
+        note.hidden = !target.note;
     }
     function clear() {
-        clearTimeout(timer);
         hovered = focused = undefined;
         update();
     }
-    tip.onpointerenter = () => clearTimeout(timer);
-    tip.onpointerleave = leave;
+    clear();
     document.addEventListener("keydown", event => {
         if (event.key === "Escape" && !tip.hidden) clear();
     }, { signal });
     signal.addEventListener("abort", clear, { once: true });
     return {
         clear,
-        watch(element, label, description) {
-            const node = { element, label, description };
+        watch(element, node) {
             element.addEventListener("focus", () => {
                 if (element.matches(":focus-visible")) { hovered = undefined; focused = node; update(); }
             });
             element.addEventListener("blur", () => { if (focused === node) { focused = undefined; update(); } });
             element.addEventListener("pointerenter", event => {
                 if (event.pointerType === "touch") return;
-                clearTimeout(timer);
                 hovered = node;
                 update();
             });
-            element.addEventListener("pointerleave", leave);
+            element.addEventListener("pointerleave", () => { if (hovered === node) { hovered = undefined; update(); } });
         },
     };
 }
@@ -251,9 +254,10 @@ function packageDiagram(graph, urls, signal) {
     svg.append(defs, arrows);
     const marks = el("div", null, "qv-network-marks");
     plot.append(svg, marks);
-    const tooltip = tooltipFor(plot, signal);
+    const caption = el("div", null, "qv-network-caption");
     const status = el("p", null, "qv-network-status");
     status.setAttribute("role", "status");
+    const tooltip = tooltipFor(caption, status, signal);
     const all = el("details", null, "qv-network-list");
     all.append(el("summary", "List all connections"), el("div"));
 
@@ -284,7 +288,7 @@ function packageDiagram(graph, urls, signal) {
         back.href = urls.focus(previous);
         trail.append(el("span", "Previous focus"), back);
     }
-    frame.append(controls, trail, plot, status, inspector, all);
+    frame.append(controls, trail, plot, caption, inspector, all);
 
     const bySide = { incoming, outgoing };
     const mark = (node, key, sides, index) => {
@@ -314,13 +318,18 @@ function packageDiagram(graph, urls, signal) {
         const dot = el("span", null, "qv-network-dot");
         dot.setAttribute("aria-hidden", "true");
         element.append(dot, el("strong", node.name), el("small", node.version || "min " + node.minimum));
-        const label = node.name + (node.version ? " " + node.version : "");
         const description = centered ? publisher + ". Version " + node.version + ". Open the package inspector." :
             describe(node, sides, urls, center);
         const help = el("span", description, "qv-network-help");
         help.id = prefix + "-node-" + index;
         element.setAttribute("aria-describedby", help.id);
-        tooltip.watch(element, label, description);
+        tooltip.watch(element, {
+            name: node.name,
+            version: node.version,
+            publisher: urls.publisher?.(node.did) || node.did,
+            links: sides.map(([direction, { minimum }]) => ({ direction, name: center.name, minimum })),
+            note: centered ? "Open package details." : node.version ? "" : "No compatible release available.",
+        });
         return { element, dot, help };
     };
 

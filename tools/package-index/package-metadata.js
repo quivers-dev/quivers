@@ -54,20 +54,32 @@ export async function saveMetadata(session, packageURI, { description, tags }, e
 
 export function packageMetadataEditor(item, version, { account, registry, signal, saved }) {
     const element = el("div", null, "qv-description");
-    const overview = el("div", null, "qv-description-overview");
     const summary = el("p", "", "qv-package-summary");
-    const edit = el("button", "Edit description and tags");
-    edit.className = "qv-edit-description";
+    const edit = el("button", null, "qv-edit-description");
+    edit.hidden = true;
+    edit.title = "Edit description and tags";
+    edit.setAttribute("aria-label", edit.title);
+    edit.setAttribute("aria-expanded", "false");
+    const svgNS = "http://www.w3.org/2000/svg";
+    const icon = document.createElementNS(svgNS, "svg");
+    icon.setAttribute("aria-hidden", "true");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    const pencil = document.createElementNS(svgNS, "path");
+    pencil.setAttribute("d", "M4 20l4-1L20 7l-3-3L5 16l-1 4zM14.5 6.5l3 3");
+    icon.append(pencil);
+    edit.append(icon);
     const status = el("p", "", "qv-field-hint");
     status.setAttribute("role", "status");
     const form = el("form", null, "qv-description-form");
     form.hidden = true;
+    form.id = "qv-package-metadata-form";
+    edit.setAttribute("aria-controls", form.id);
     const input = el("textarea");
     input.rows = 3;
     input.id = "qv-package-description";
     const label = el("label", "Short description");
     label.htmlFor = input.id;
-    const help = el("p", "Shown in the package index. Leave blank to use the published summary in the catalog.", "qv-field-hint");
+    const help = el("p", "Leave blank to use the README summary in the package list.", "qv-field-hint");
     help.id = "qv-description-help";
     const count = el("span", "", "qv-field-hint");
     count.id = "qv-description-count";
@@ -80,11 +92,12 @@ export function packageMetadataEditor(item, version, { account, registry, signal
     const reload = el("button", "Reload metadata");
     reload.type = "button";
     reload.hidden = true;
-    overview.append(summary, edit);
     controlsRow.append(save, cancel, reload);
     const tags = tagFields(signal);
-    form.append(label, input, help, count, tags.fieldset, controlsRow);
-    element.append(overview, form, status);
+    const guidance = el("div", null, "qv-description-guidance");
+    guidance.append(help, count);
+    form.append(label, input, guidance, tags.fieldset, controlsRow);
+    element.append(summary, form, status);
 
     let existing, attempt = 0, submitting = false;
     function validate() {
@@ -98,7 +111,7 @@ export function packageMetadataEditor(item, version, { account, registry, signal
     function close() {
         ++attempt;
         form.hidden = true;
-        overview.hidden = false;
+        edit.setAttribute("aria-expanded", "false");
         status.textContent = "";
     }
     async function open() {
@@ -108,7 +121,7 @@ export function packageMetadataEditor(item, version, { account, registry, signal
         }
         const ticket = ++attempt;
         existing = undefined;
-        overview.hidden = true;
+        edit.setAttribute("aria-expanded", "true");
         form.hidden = false;
         reload.hidden = true;
         input.disabled = true;
@@ -132,7 +145,7 @@ export function packageMetadataEditor(item, version, { account, registry, signal
             reload.hidden = false;
         }
     }
-    edit.onclick = open;
+    edit.onclick = () => { if (form.hidden) void open(); else close(); };
     reload.onclick = open;
     cancel.onclick = () => { close(); edit.focus({ preventScroll: true }); };
     input.oninput = validate;
@@ -140,7 +153,7 @@ export function packageMetadataEditor(item, version, { account, registry, signal
         event.preventDefault();
         if (!validate() || save.disabled) return;
         submitting = true;
-        cancel.disabled = input.disabled = tags.fieldset.disabled = true;
+        edit.disabled = cancel.disabled = input.disabled = tags.fieldset.disabled = true;
         validate();
         status.textContent = "Saving changes…";
         try {
@@ -149,6 +162,7 @@ export function packageMetadataEditor(item, version, { account, registry, signal
             if (signal.aborted) return;
             saved(record);
             close();
+            edit.disabled = false;
             edit.focus({ preventScroll: true });
             status.textContent = "Package metadata saved.";
         } catch (error) {
@@ -160,12 +174,13 @@ export function packageMetadataEditor(item, version, { account, registry, signal
             }
         } finally {
             submitting = false;
-            cancel.disabled = input.disabled = tags.fieldset.disabled = false;
+            edit.disabled = cancel.disabled = input.disabled = tags.fieldset.disabled = false;
             validate();
         }
     };
     return {
         element,
+        edit,
         open,
         paint(description) {
             const owner = account.session()?.sub === item.did;

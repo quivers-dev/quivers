@@ -533,7 +533,9 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                 ".qv-package-head select");
         };
         const head = el("div", null, "qv-package-head");
-        head.append(heading, versions);
+        const title = el("div", null, "qv-package-title");
+        title.append(heading);
+        head.append(title, versions);
         const install = el("div");
         const go = (path, hash) => localRoute(release.version, path, hash);
         const graphView = pane === "modules" || pane === "packages";
@@ -561,6 +563,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                 update({ kind: "package", item: results.get(item.uri) ?? item });
             },
         });
+        title.append(description.edit);
         function resumeDescription() {
             if (pendingDescription !== item.uri || !page.isConnected || !account.editableDescription(item.did)) return;
             pendingDescription = undefined;
