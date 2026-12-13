@@ -15,8 +15,7 @@ function normalizedTags(fields, past) {
         if (!name && !address) continue;
         if (!name || byteCount.encode(label).length > 128 || controls.test(label))
             throw new Error("Enter a tag label of up to 128 UTF-8 bytes.");
-        const wikiID = /^https:\/\/(?:www\.)?wikidata\.org\/(?:wiki|entity)\/(Q[1-9]\d{0,19})$/.exec(address)?.[1];
-        const target = wikidataEntityURI(wikiID ?? address) || packageTopicURI(address);
+        const target = wikidataEntityURI(address) || packageTopicURI(address);
         if (address && !target)
             throw new Error("Enter a Wikidata QID, HTTPS concept link, or DID-based AT URI.");
         const key = target ? "uri:" + target : "label:" + name.toLowerCase();

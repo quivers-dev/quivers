@@ -1,7 +1,7 @@
 /* The package index shares the documentation palette and reading measure. */
 .md-content__inner:has(#qv-packages) > .md-content__button { display: none; }
 #qv-packages { --gap: .8rem; margin: 1rem 0 2.4rem; font: .82rem/1.55 var(--md-text-font-family); }
-.md-content__inner:has(#qv-packages:is([data-view="package"], [data-view="publisher"], [data-view="workspace"])) > h1:first-of-type { display: none; }
+.md-content__inner:has(#qv-packages:is([data-view="package"], [data-view="publisher"], [data-view="workspace"], [data-view="topic"])) > h1:first-of-type { display: none; }
 #qv-packages [hidden]:not([hidden="until-found"]) { display: none; }
 #qv-packages { scroll-margin-top: 6rem; }
 #qv-packages :is(input, select, button) { font: inherit; color: var(--qv-ink); background: var(--qv-surface); border: 1px solid var(--qv-rail); border-radius: var(--qv-radius); padding: .46rem .63rem; }
@@ -350,6 +350,14 @@
 }
 #qv-packages .qv-package-topics a { color: var(--qv-arrow); background: var(--qv-arrow-soft); text-decoration: none; }
 #qv-packages .qv-package-topics a:is(:hover, :focus-visible) { border-color: var(--qv-arrow); }
+.qv-topic-heading { margin-bottom: .85rem; }
+#qv-packages .qv-topic-heading h1 {
+    margin: .35rem 0 .3rem;
+    font-size: clamp(1.45rem, 3vw, 2rem);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+#qv-packages .qv-topic-heading :is(a, code) { font-size: .72rem; overflow-wrap: anywhere; }
 #qv-packages .qv-package-head { margin: .38rem 0; }
 .qv-package-title { display: flex; align-items: center; min-inline-size: 0; gap: .4rem; }
 #qv-packages .qv-package-head h1 { margin: 0; font-size: clamp(1.45rem, 3vw, 2rem); font-weight: 600; }

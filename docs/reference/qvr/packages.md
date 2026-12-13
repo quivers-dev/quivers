@@ -572,8 +572,10 @@ qvr metadata worlds --description "Operations on finite possible worlds."
 A tag can have a label alone or refer to a concept in another knowledge
 base. Use a concept's HTTPS URI or a DID-based AT URI for a concept stored
 in an atproto repository. The index includes tag labels and URIs when
-matching a package search. In the editor, use **Find on Wikidata** to
-choose an item by label, or enter its QID directly. The CLI replaces the
+matching a package search. Select a tag to browse the packages that share
+it. The tag page also links to the concept when the publisher provides an
+HTTPS URI. In the editor, use **Find on Wikidata** to choose an item by
+label, or enter its QID directly. The CLI replaces the
 current set when you pass tags.
 
 ```bash

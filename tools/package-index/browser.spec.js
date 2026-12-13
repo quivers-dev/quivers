@@ -782,6 +782,13 @@ test("package owners can grant narrow permission and edit description and tags a
     const uri = `at://${ALICE}/${METADATA}/grammar`;
     const routeFor = (pack, version) => "https://quivers.dev/packages/?" + new URLSearchParams({ package: pack.uri, version });
     const writes = [];
+    const sharedConcept = "https://www.wikidata.org/entity/Q8162";
+    const memberMetadata = {
+        uri: `at://${BOB}/${METADATA}/grammar`,
+        cid: "bob-topic",
+        value: { $type: METADATA, package: member.pkg.uri,
+            tags: [{ label: "Language study", uri: "https://www.wikidata.org/wiki/Q8162" }] },
+    };
     const previousCommit = "d".repeat(40);
     owner.releases[0].value.commit = previousCommit;
     owner.releases[0].value.data = [{
@@ -840,7 +847,7 @@ version="${version}"`, contentType: "text/plain" });
                 '{"offline": true}', "```", "", "```sh", "python -m pip install -e '.[checkpoints]'", "```"]
                 .join("\n"), contentType: "text/plain" });
         if (url.hostname === "pds.example" && url.searchParams.get("collection") === METADATA) {
-            const current = url.searchParams.get("repo") === ALICE && metadata;
+            const current = url.searchParams.get("repo") === ALICE ? metadata : memberMetadata;
             return url.pathname.endsWith("/com.atproto.repo.getRecord")
                 ? route.fulfill(current ? { json: current } : { status: 400, json: { error: "RecordNotFound" } })
                 : route.fulfill({ json: { records: current ? [current] : [] } });
@@ -903,10 +910,16 @@ version="${version}"`, contentType: "text/plain" });
         record: { $type: METADATA, package: owner.pkg.uri, description: "Words and derivations.",
             tags: [{ label: "Linguistics", uri: "https://www.wikidata.org/entity/Q8162" }] } });
     const chip = page.getByRole("list", { name: "Package topics" }).getByRole("link", { name: "Linguistics", exact: true });
-    await expect(chip).toHaveAttribute("href", "https://www.wikidata.org/entity/Q8162");
+    await expect(chip).toHaveAttribute("href", "?" + new URLSearchParams({ concept: sharedConcept, label: "Linguistics" }));
     await expect(chip).toHaveCSS("text-decoration-line", "none");
     expect(await chip.evaluate(link => parseFloat(getComputedStyle(link).borderTopLeftRadius))).toBeGreaterThan(10);
     await expect(edit).toHaveAttribute("aria-expanded", "false");
+    await chip.press("Enter");
+    const topicHeading = page.getByRole("heading", { name: "Linguistics", exact: true });
+    await expect(topicHeading).toBeFocused();
+    await expect(page.getByRole("link", { name: "View on Wikidata" })).toHaveAttribute("href", sharedConcept);
+    await expect(page.locator(".qv-publication")).toHaveCount(2);
+    await page.goBack();
 
     await page.getByRole("combobox", { name: "Package version" }).selectOption("0.10.0");
     await expect(page.getByText("Words and derivations.", { exact: true })).toBeVisible();
@@ -921,6 +934,9 @@ version="${version}"`, contentType: "text/plain" });
     await save.click();
     await expect(page.getByText("Package metadata saved.")).toBeVisible();
     expect(writes[2]).toMatchObject({ swapRecord: "other-edit", record: { tags: [{ label: "Grammar" }], extra: 2 } });
+    await page.getByRole("list", { name: "Package topics" }).getByRole("link", { name: "Grammar", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Grammar", exact: true })).toBeVisible();
+    await expect(page.locator(".qv-publication")).toHaveCount(1);
     await page.getByRole("link", { name: "All packages" }).click();
     await expect(page.getByText("A shared grammar library.", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);

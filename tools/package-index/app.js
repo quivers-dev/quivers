@@ -1,6 +1,6 @@
 import { el } from "./dom.js";
 import { highlight, syntaxClient } from "./highlight.js";
-import { registry, reference, workspaceReference, publicURL, identity, handleName, resolveHandle, metadataFields, PROFILE, METADATA } from "./catalog.js";
+import { registry, reference, workspaceReference, publicURL, identity, handleName, resolveHandle, metadataFields, packageTopicLabel, packageTopicURI, PROFILE, METADATA } from "./catalog.js";
 import { verifyMember, workspaceRelease, workspaceRows } from "./workspace-view.js";
 import { empty, pageSlice, pagination, packageRows, publisherRows, editProfile } from "./browse.js";
 import { latestRelease, packageConnections, packageOrder, profileFields, shortDescription } from "./discovery.js";
@@ -45,6 +45,21 @@ function graphRoute(uri, version) {
     if (uri) query.set("node", uri);
     if (version) query.set("version", version);
     return "?" + query;
+}
+
+function topicRoute({ label, uri }) {
+    return "?" + new URLSearchParams(uri ? { concept: uri, label } : { tag: label });
+}
+
+function readTopic(query) {
+    const uri = packageTopicURI(query.get("concept"));
+    const label = packageTopicLabel(query.get(uri ? "label" : "tag"));
+    return uri || label ? { label, uri } : null;
+}
+
+function tagMatches(tag, topic) {
+    if (topic.uri) return topic.uri === tag.uri;
+    return !tag.uri && topic.label.toLowerCase() === tag.label.toLowerCase();
 }
 
 function command(text) {
@@ -170,7 +185,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     const graphMemory = { catalog: {}, packages: {}, moduleKey: "", modules: {} };
     const workspaceResults = new Map(), workspacesByPublisher = new Map(), workspaceFailures = new Set();
     const handles = new Map(), summaries = new Map(), profiles = new Map(), readers = new Map();
-    let query, selected, workspace, publisher, catalogView, selection = 0, pageController, position, displayedSearch;
+    let query, selected, workspace, publisher, topic, catalogView, selection = 0, pageController, position, displayedSearch;
     let pageNumber = 1, editing, pendingEditor, pendingDescription, graphController, resolvedSearch = null;
     const output = root.querySelector("[data-results]");
     const status = root.querySelector("[data-status]");
@@ -302,6 +317,32 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         });
     }
 
+    function topicListing(container, items, nodes) {
+        const matches = items.filter(item => item.metadata?.tags.some(tag => tagMatches(tag, topic)))
+            .sort(packageOrder(nodes, "official"));
+        const matchingTag = matches[0]?.metadata.tags.find(tag => tagMatches(tag, topic));
+        const title = el("h1", matchingTag?.label || topic.label || "Topic");
+        title.tabIndex = -1;
+        const heading = el("header", null, "qv-topic-heading");
+        const back = link("‹ All packages", pathname);
+        back.className = "qv-back";
+        heading.append(back, title);
+        if (topic.uri) {
+            const url = publicURL(topic.uri);
+            if (url) heading.append(link(url.hostname === "www.wikidata.org" ? "View on Wikidata" : "View concept", url.href));
+            else heading.append(el("code", topic.uri));
+        }
+        container.append(heading);
+        const page = pageSlice(matches, pageNumber);
+        if (matches.length) {
+            container.append(packageRows(page.items, rowOptions(nodes)));
+            withPagination(container, page);
+        } else {
+            const complete = ["official", "backlinks", "relay"].every(source => finished.has(source));
+            container.append(empty(complete ? "No discovered packages have this tag." : "Looking for packages with this tag…"));
+        }
+    }
+
     function listing() {
         graphController?.abort();
         const needle = search.value.trim().toLowerCase();
@@ -310,7 +351,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const nameMatches = did => did === resolvedSearch || [did, handles.get(did) || ""].some(name =>
             name.toLowerCase().includes(needle.replace(/^@/, "")));
         const container = el("div");
-        if (catalogView === "workspaces") {
+        if (topic) topicListing(container, available, nodes);
+        else if (catalogView === "workspaces") {
             const matching = [...workspaceResults.values()].filter(item => !needle || nameMatches(item.did) || [
                 item.name, item.displayName || "", item.description || "",
                 ...item.versions[0].members.map(member => member.name),
@@ -584,15 +626,9 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             if (shownTags === metadata?.tags) return;
             shownTags = metadata?.tags;
             topics.hidden = !shownTags?.length;
-            topics.replaceChildren(...(shownTags ?? []).map(({ label, uri }) => {
+            topics.replaceChildren(...(shownTags ?? []).map(tag => {
                 const row = el("li");
-                const url = publicURL(uri);
-                if (url) row.append(link(label, url.href));
-                else {
-                    const text = el("span", label);
-                    if (uri) text.title = uri;
-                    row.append(text);
-                }
+                row.append(link(tag.label, topicRoute(tag)));
                 return row;
             }));
         }
@@ -809,9 +845,10 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const did = query.get("publisher");
         publisher = !selected && !workspace && identity(did) ? did : null;
         catalogView = query.get("view");
+        topic = !selected && !workspace && !publisher && !catalogView ? readTopic(query) : null;
         position = intent;
-        root.dataset.view = selected ? "package" : workspace ? "workspace" : publisher ? "publisher" : "catalogue";
-        filters.hidden = Boolean(selected || workspace || publisher);
+        root.dataset.view = selected ? "package" : workspace ? "workspace" : publisher ? "publisher" : topic ? "topic" : "catalogue";
+        filters.hidden = Boolean(selected || workspace || publisher || topic);
         progress.hidden = filters.hidden;
         const publisherSearch = catalogView === "publishers";
         const workspaceSearch = catalogView === "workspaces";
@@ -880,6 +917,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         if (!event.detail) {
             if (a.closest(".qv-views")) focus = ".qv-views [aria-current]";
             else if (a.closest(".qv-modules")) focus = ".qv-modules [aria-current]";
+            else if (a.closest(".qv-package-topics")) focus = ".qv-topic-heading h1";
             else if (a.matches(".qv-node, .qv-node-link")) focus = ".qv-center";
             else if (a.closest(".qv-index-views")) focus = ".qv-index-views [aria-current]";
             else if (href.startsWith("?publisher=")) focus = ".qv-publisher h1";

@@ -133,9 +133,17 @@ export function wikidataEntityURI(id) {
     return /^Q[1-9]\d{0,19}$/.test(id) ? "https://www.wikidata.org/entity/" + id : null;
 }
 
+export function packageTopicLabel(value) {
+    return line(value, 128);
+}
+
 export function packageTopicURI(value) {
     const target = line(value, 2048);
     const url = publicURL(target);
+    if (url && ["www.wikidata.org", "wikidata.org"].includes(url.hostname) && !url.search && !url.hash) {
+        const entity = /^\/(?:wiki|entity)\/(Q[1-9]\d{0,19})$/.exec(url.pathname)?.[1];
+        if (entity) return wikidataEntityURI(entity);
+    }
     const at = /^at:\/\/(did:[a-z]+:[a-zA-Z0-9._:%-]+)\/[a-zA-Z][a-zA-Z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9-]*){2,}\/([a-zA-Z0-9._~:-]{1,512})$/.exec(target);
     return !/\s/u.test(target) && (url || (at && at[2] !== "." && at[2] !== "..")) ? target : undefined;
 }
@@ -144,7 +152,7 @@ export function metadataFields(value) {
     const tags = [];
     const seen = new Set();
     for (const tag of array(value.tags).slice(0, 12)) {
-        const label = line(tag?.label, 128);
+        const label = packageTopicLabel(tag?.label);
         if (!label) continue;
         const uri = packageTopicURI(tag.uri);
         const key = uri ? "uri:" + uri : "label:" + label.toLowerCase();
