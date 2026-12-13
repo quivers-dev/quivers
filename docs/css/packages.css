@@ -483,7 +483,6 @@
 .qv-before { --edge: var(--qv-diagram-checked-border); --fill: var(--qv-diagram-checked); }
 .qv-after { --edge: var(--qv-diagram-output-border); --fill: var(--qv-diagram-output); }
 .qv-graph path { stroke: var(--edge); }
-.qv-graph .qv-between { stroke-linejoin: round; }
 .qv-neighbors, .qv-center { width: 28%; min-width: 0; }
 .qv-neighbors { display: grid; position: relative; gap: .57rem; grid-template-columns: minmax(0, 1fr); }
 .qv-direction {
@@ -531,3 +530,144 @@
     .qv-neighbors { gap: .35rem; }
     .qv-after .qv-direction { top: auto; bottom: -1.45rem; }
 }
+
+/* Package connections use a radial overview. Module imports keep their rails. */
+.qv-network {
+    --qv-network-outgoing: var(--qv-arrow);
+    --qv-network-incoming: var(--qv-diagram-checked-border);
+    --qv-network-context: var(--qv-muted);
+    margin-top: .65rem;
+}
+.qv-network-filters {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 1.15rem;
+    margin: 0 0 .45rem;
+    padding: 0;
+    border: 0;
+}
+.qv-network-filters legend { color: var(--qv-muted); font-size: .67rem; }
+#qv-packages .qv-network-filters label { display: inline-flex; align-items: center; gap: .4rem; min-height: 1.7rem; cursor: pointer; }
+#qv-packages .qv-network-filters input {
+    appearance: auto;
+    display: inline-block;
+    width: .8rem;
+    height: .8rem;
+    margin: 0;
+    padding: 0;
+    accent-color: var(--edge);
+}
+.qv-network [data-direction="outgoing"] { --edge: var(--qv-network-outgoing); }
+.qv-network [data-direction="incoming"] { --edge: var(--qv-network-incoming); }
+.qv-network [data-direction="context"] { --edge: var(--qv-network-context); }
+.qv-network [data-direction="center"] { --edge: var(--qv-arrow); }
+.qv-network-trail { display: flex; flex-wrap: wrap; gap: .35rem; color: var(--qv-muted); font-size: .7rem; }
+.qv-network-trail:not(:empty) { margin-bottom: .45rem; }
+.qv-network-plot {
+    position: relative;
+    height: var(--qv-plot-height, 400px);
+    background: var(--qv-surface);
+    background-image: radial-gradient(var(--qv-rail) .6px, transparent .8px);
+    background-size: .88rem .88rem;
+    border: 1px solid var(--qv-rail);
+    border-radius: var(--qv-radius);
+    isolation: isolate;
+}
+.qv-network-plot > svg, .qv-network-marks, .qv-network-direction {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+.qv-network-plot svg { overflow: visible; }
+.qv-network-plot path { fill: none; stroke: var(--edge); stroke-width: 1.5; }
+.qv-network-plot path[data-direction="context"] { stroke-width: 1.2; opacity: .62; }
+.qv-network-plot marker polygon { fill: var(--edge); }
+#qv-packages .qv-network-node {
+    --mark-size: 18px;
+    position: absolute;
+    z-index: 1;
+    display: grid;
+    grid-template-areas: "dot" "name" "version";
+    align-content: start;
+    justify-items: center;
+    gap: .12rem;
+    width: var(--qv-mark-label);
+    min-height: 0;
+    transform: translate(-50%, calc(var(--mark-size) / -2));
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    border-radius: .15rem;
+    font: .69rem/1.16 var(--md-text-font-family);
+    pointer-events: auto;
+    cursor: pointer;
+}
+#qv-packages .qv-network-node[data-label-above] {
+    grid-template-areas: "name" "version" "dot";
+    transform: translate(-50%, calc(-100% + var(--mark-size) / 2));
+}
+#qv-packages .qv-network-node.qv-center { --mark-size: 28px; z-index: 2; }
+#qv-packages .qv-network-node[aria-disabled="true"] { cursor: help; }
+.qv-network-dot {
+    grid-area: dot;
+    display: block;
+    width: var(--mark-size);
+    height: var(--mark-size);
+    border: 2px solid var(--edge);
+    border-radius: 50%;
+    background: var(--qv-surface);
+    box-shadow: inset 0 0 0 3px var(--qv-surface);
+}
+.qv-network-node:not([aria-disabled]) .qv-network-dot { background: var(--edge); }
+.qv-network-node.qv-center .qv-network-dot { box-shadow: inset 0 0 0 5px var(--qv-surface); }
+.qv-network-node strong { grid-area: name; font-weight: 650; }
+.qv-network-node small { grid-area: version; color: var(--qv-muted); font-size: .61rem; }
+.qv-network-node :is(strong, small) {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background-color: var(--qv-surface);
+}
+#qv-packages .qv-network-node:hover .qv-network-dot { outline: 2px solid var(--edge); outline-offset: 2px; }
+.qv-network-help {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+.qv-network-tooltip {
+    position: absolute;
+    z-index: 4;
+    width: min(12rem, calc(100% - 14px));
+    padding: .38rem .55rem;
+    color: var(--qv-ink);
+    background: var(--md-default-bg-color);
+    border: 1px solid var(--qv-rail);
+    border-radius: var(--qv-radius);
+    box-shadow: var(--md-shadow-z1);
+    font-size: .69rem;
+    overflow-wrap: anywhere;
+}
+.qv-network-tooltip strong, .qv-network-tooltip span { display: block; }
+#qv-packages .qv-network-status { margin: .45rem 0; color: var(--qv-muted); font-size: .72rem; }
+.qv-network-inspector {
+    margin: .65rem 0;
+    padding: .65rem .85rem;
+    border-inline-start: 2px solid var(--qv-arrow);
+    background: var(--qv-surface);
+    overflow-wrap: anywhere;
+}
+#qv-packages .qv-network-inspector :is(h3, p) { margin: 0 0 .3rem; }
+.qv-network-inspector > div { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .8rem; }
+#qv-packages .qv-network-list { padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--qv-ink); }
+#qv-packages .qv-network-list > summary { margin: 0; background: var(--qv-surface); color: var(--qv-ink); cursor: pointer; }
+#qv-packages .qv-network-list > summary::before { display: none; }
+#qv-packages .qv-network-list section h3 { margin: .55rem 0 .3rem; font-size: .83rem; }
+.qv-network-list small { display: block; color: var(--qv-muted); overflow-wrap: anywhere; }

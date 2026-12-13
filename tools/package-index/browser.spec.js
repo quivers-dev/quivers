@@ -37,20 +37,25 @@ for (const width of [1280, 375]) test(`draw direct dependencies between neighbor
     });
 
     const uri = name => family.packages.find(record => record.value.name === name).uri;
-    const paths = page.locator(".qv-graph path");
+    const plot = page.locator(".qv-network-plot");
+    const paths = plot.locator("path");
+    const center = plot.locator(".qv-center");
     async function checkGraph(expected) {
         await expect(paths).toHaveCount(expected.length);
         expect(await paths.evaluateAll(edges => edges.map(edge =>
-            `${edge.dataset.from.split("/").at(-1)} → ${edge.dataset.to.split("/").at(-1)}`).sort())).toEqual(expected.sort());
-        expect(await page.locator(".qv-graph").evaluate(plot => {
-            const svg = plot.querySelector("svg").getBoundingClientRect();
-            const cards = [...plot.querySelectorAll(".qv-node")].map(card => card.getBoundingClientRect());
-            return [...plot.querySelectorAll("path.qv-between")].every(edge => {
-                if (!edge.getAttribute("d").includes(" Q")) return false;
+            edge.dataset.from.split("/").at(-1) + " → " + edge.dataset.to.split("/").at(-1)).sort())).toEqual(expected.sort());
+        expect(await plot.evaluate(network => {
+            const svg = network.querySelector("svg").getBoundingClientRect();
+            const marks = [...network.querySelectorAll(".qv-network-node")].map(mark =>
+                ({ key: mark.dataset.key, bounds: mark.getBoundingClientRect() }));
+            return [...network.querySelectorAll("path")].every(edge => {
+                const { from, fromVersion, to, toVersion } = edge.dataset;
+                const obstacles = marks.filter(({ key }) => key !== from + "|" + fromVersion && key !== to + "|" + toVersion);
+                if (!edge.getAttribute("marker-end") || !edge.getAttribute("d")) return false;
                 for (let length = 0; length < edge.getTotalLength(); length += 2) {
                     const { x, y } = edge.getPointAtLength(length);
-                    if (cards.some(({ left, right, top, bottom }) => x + svg.left > left + 1 &&
-                        x + svg.left < right - 1 && y + svg.top > top + 1 && y + svg.top < bottom - 1)) return false;
+                    if (obstacles.some(({ bounds: { left, right, top, bottom } }) => x + svg.left > left + 2 &&
+                        x + svg.left < right - 2 && y + svg.top > top + 2 && y + svg.top < bottom - 2)) return false;
                 }
                 return true;
             });
@@ -60,54 +65,39 @@ for (const width of [1280, 375]) test(`draw direct dependencies between neighbor
     await page.goto("https://quivers.dev/packages/?view=graph");
     await expect(page.locator(".qv-focus select option")).toHaveCount(5);
     const select = page.getByRole("combobox", { name: "Center on" });
-    const arrow = (from, to) => page.locator(
-        `.qv-graph path[data-from$="/${from}"][data-to$="/${to}"]`);
-    const stroke = link => link.evaluate(edge => getComputedStyle(edge).stroke);
     await select.selectOption(uri("grammar"));
     await checkGraph(["ccg → grammar", "tlg → grammar", "mg → grammar", "categorial → grammar",
         "ccg → categorial", "tlg → categorial"]);
-    await expect(arrow("ccg", "categorial")).toHaveCSS("stroke", await stroke(arrow("ccg", "grammar")));
+    const ccgLink = plot.getByRole("link", { name: /ccg/ });
+    await ccgLink.hover();
+    await expect(plot.getByRole("tooltip")).toContainText("Requires grammar (declared minimum 0.2.0)");
+    await expect(plot.getByRole("tooltip")).toContainText("@alice.example");
+    await page.keyboard.press("Escape");
+    await expect(plot.getByRole("tooltip")).toBeHidden();
+    const graphPosition = link => link.evaluate(element => [element.style.left, element.style.top]);
+    const original = await graphPosition(plot.getByRole("link", { name: /tlg/ }));
     await select.selectOption(uri("categorial"));
     await checkGraph(["ccg → categorial", "tlg → categorial", "categorial → grammar", "ccg → grammar", "tlg → grammar"]);
-    await expect(arrow("ccg", "grammar")).toHaveCSS("stroke", await stroke(arrow("categorial", "grammar")));
-    if (width === 1280) {
-        const route = (name, above) => arrow(name, "grammar").evaluate((edge, { name, above }) => {
-            const svg = edge.ownerSVGElement.getBoundingClientRect();
-            const plot = edge.closest(".qv-graph");
-            const source = [...plot.querySelectorAll(".qv-node strong")]
-                .find(label => label.textContent === name).closest(".qv-node").getBoundingClientRect();
-            const target = [...plot.querySelectorAll(".qv-node strong")]
-                .find(label => label.textContent === "grammar").closest(".qv-node").getBoundingClientRect();
-            const center = plot.querySelector(".qv-center").getBoundingClientRect();
-            // Exclude the detached arrowhead subpath when measuring the tip.
-            const tip = edge.getAttribute("d").split(" m")[0].split(" L").at(-1).split(",").map(Number);
-            let clearance = Infinity;
-            for (let length = 0; length < edge.getTotalLength(); length += 2) {
-                const { x, y } = edge.getPointAtLength(length);
-                if (x + svg.left >= center.left && x + svg.left <= center.right)
-                    clearance = Math.min(clearance, above ? center.top - (y + svg.top) : y + svg.top - center.bottom);
-            }
-            return {
-                leavesFromInnerSide: Math.abs(edge.getPointAtLength(0).x + svg.left - source.right) < 2,
-                reachesInnerSide: Math.abs(tip[0] + svg.left - target.left) < 2,
-                clearance,
-            };
-        }, { name, above });
-        for (const path of [await route("ccg", true), await route("tlg", false)]) {
-            expect(path.leavesFromInnerSide).toBe(true);
-            expect(path.reachesInnerSide).toBe(true);
-            expect(path.clearance).toBeGreaterThanOrEqual(10);
-        }
-    }
+    expect(await graphPosition(plot.getByRole("link", { name: /tlg/ }))).toEqual(original);
+    await page.getByRole("checkbox", { name: "Required by" }).uncheck();
+    await checkGraph(["categorial → grammar"]);
+    await page.getByRole("checkbox", { name: "Required by" }).check();
     await select.selectOption(uri("ccg"));
     const ccgEdges = ["ccg → categorial", "ccg → grammar", "categorial → grammar"];
     await checkGraph(ccgEdges);
+    await center.press("Enter");
+    await expect(page.getByRole("heading", { name: "ccg" })).toBeFocused();
+    await expect(page.getByRole("link", { name: "Read documentation" })).toHaveAttribute("href", /version=0\.2\.0/);
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(center).toBeFocused();
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({
         package: uri("ccg"), version: "0.1.0", view: "packages",
     }));
     await checkGraph(ccgEdges);
-    await expect(page.getByRole("group", { name: "Requires" }).getByRole("link", { name: /categorial/ }))
-        .toHaveAttribute("aria-description", "Also requires grammar (min 0.1.0).");
+    const dependency = plot.getByRole("group", { name: "Requires" }).getByRole("link", { name: /categorial/ });
+    await expect(dependency).toHaveAccessibleDescription(/Required by ccg \(declared minimum 0\.1\.0\)/);
+    await expect(dependency).toHaveAttribute("href", /version=0\.1\.0/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 });
 
 for (const width of [1280, 375, 320]) test(`browse versions and sources at ${width}px`, async ({ page }, testInfo) => {
@@ -302,11 +292,12 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     await center.click();
     await expect(page.locator(".qv-prose .highlight .mi")).toHaveText("2");
     await page.getByRole("link", { name: "Package graph" }).click();
-    await expect(page.getByRole("group", { name: "Required by" })).toContainText("@bob.example");
+    const dependent = page.getByRole("group", { name: "Required by" }).getByRole("link");
+    await expect(dependent).toHaveAccessibleDescription(/@bob.example/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await page.locator(".qv-before .qv-node").click();
+    await dependent.click();
     await expect(page.locator(".qv-identity")).toContainText("@bob.example");
-    await expect(page.getByRole("group", { name: "Requires" })).toContainText("@alice.example");
+    await expect(page.getByRole("group", { name: "Requires" }).getByRole("link")).toHaveAccessibleDescription(/@alice.example/);
     await page.goBack();
     await expect(page.locator(".qv-identity")).toContainText("@alice.example");
     await page.getByLabel("Package version").selectOption("1.0.0");
@@ -322,8 +313,8 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     await indexViews.getByRole("link", { name: "Dependency graph" }).click();
     await expect(page.locator(".qv-center")).toContainText("grammar");
     await page.getByRole("group", { name: "Required by" }).getByRole("link").press("Enter");
-    await expect(page.locator(".qv-center")).toContainText("@bob.example");
-    await expect(page.getByRole("group", { name: "Requires" })).toContainText("@alice.example");
+    await expect(page.locator(".qv-center")).toHaveAttribute("data-key", new RegExp(BOB));
+    await expect(page.getByRole("group", { name: "Requires" }).getByRole("link")).toHaveAccessibleDescription(/@alice.example/);
     await indexViews.getByRole("link", { name: "Publishers" }).click();
     await expect(page.locator(".qv-publisher-row")).toHaveCount(2);
     await page.getByRole("link", { name: "@alice.example" }).click();

@@ -9,34 +9,49 @@ export function accepts(minimum, version) {
         b === y && (b > 0 ? z >= c : z === c));
 }
 
+export const graphNodeKey = node => node.uri + "|" + (node.version || "");
+
 export function neighborDependencies(incoming, outgoing, releaseFor) {
-    const visible = new Map([...outgoing, ...incoming].map(node => [node.uri, node]));
+    const visible = new Map([...outgoing, ...incoming].map(node => [graphNodeKey(node), node]));
+    const byPackage = new Map();
+    for (const node of visible.values()) {
+        if (!byPackage.has(node.uri)) byPackage.set(node.uri, []);
+        byPackage.get(node.uri).push(node);
+    }
     const edges = [];
-    for (const [from, node] of visible) {
-        const seen = new Set([from]);
+    for (const [fromKey, node] of visible) {
+        const seen = new Set([fromKey]);
         for (const { package: to, minimum } of releaseFor(node)?.dependencies ?? []) {
-            if (!visible.has(to) || seen.has(to)) continue;
-            seen.add(to);
-            edges.push({ from, to, minimum });
+            for (const target of byPackage.get(to) ?? []) {
+                const toKey = graphNodeKey(target);
+                if (seen.has(toKey) || (target.version && !accepts(minimum, target.version))) continue;
+                seen.add(toKey);
+                edges.push({ from: node.uri, to, minimum, fromKey, toKey });
+            }
         }
     }
     return edges;
 }
 
 export function packageGraph(item, release, catalog) {
-    const outgoing = release.dependencies.map(d => ({
-        ...reference(d.package), version: d.minimum,
-    }));
-    const incoming = [];
     const items = new Map(Array.from(catalog, other => [other.uri, other]));
+    const outgoing = release.dependencies.map(d => {
+        const dependency = items.get(d.package)?.versions.find(version => !version.yanked && accepts(d.minimum, version.version));
+        return { ...reference(d.package), minimum: d.minimum, version: dependency?.version };
+    });
+    const incoming = [];
     for (const other of items.values()) {
         if (other.uri === item.uri) continue;
-        // Versions are newest first. A newer release may have dropped the
-        // dependency or switched to a different publisher of the same name.
-        const consumer = other.versions.find(v => !v.yanked && v.dependencies.some(d =>
-            d.package === item.uri && accepts(d.minimum, release.version)));
-        if (consumer) incoming.push({ uri: other.uri, name: other.name, did: other.did,
-            version: consumer.version });
+        // A newer release may have dropped the dependency or changed its publisher.
+        for (const consumer of other.versions) {
+            if (consumer.yanked) continue;
+            const declaration = consumer.dependencies.find(d => d.package === item.uri && accepts(d.minimum, release.version));
+            if (declaration) {
+                incoming.push({ uri: other.uri, name: other.name, did: other.did,
+                    version: consumer.version, minimum: declaration.minimum });
+                break;
+            }
+        }
     }
     const order = (a, b) => a.name.localeCompare(b.name) || a.did.localeCompare(b.did);
     incoming.sort(order);
