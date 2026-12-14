@@ -1,4 +1,4 @@
-import { el } from "./dom.js";
+import { el, initials } from "./dom.js";
 import { handleInput } from "./handle-input.js";
 import { handleName, identity, METADATA, PROFILE, reference } from "./catalog.js";
 import { recordEditScope, recordWriteCollections } from "./record-edit.js";
@@ -14,13 +14,6 @@ function storedAccount(did) {
         // Signing in can still work if the browser restricts this preference.
     }
     return null;
-}
-
-export function initials(label) {
-    const words = label.replace(/^@/, "").match(/[\p{L}\p{N}]+/gu) ?? [];
-    if (label.startsWith("did:") || !words.length) return "?";
-    return (words.length > 1 ? Array.from(words[0])[0] + Array.from(words[1])[0] :
-        Array.from(words[0]).slice(0, 2).join("")).toUpperCase();
 }
 
 function editTarget(state) {

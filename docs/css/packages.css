@@ -173,25 +173,44 @@
 #qv-packages .qv-sign-in h2 { margin: 0 0 .65rem; }
 #qv-packages .qv-handle-field label { margin: 0 0 .25rem; }
 #qv-packages .qv-handle-field input { width: 100%; }
-#qv-packages .qv-handle-options {
-    list-style: none;
-    max-height: 9rem;
+.qv-handle-results {
+    block-size: clamp(4.5rem, 26dvh, 8.25rem);
     overflow: auto;
-    margin: .2rem 0 0;
-    padding: .15rem;
+    scrollbar-gutter: stable;
+    margin-top: .35rem;
     border: 1px solid var(--qv-rail);
     border-radius: var(--qv-radius);
 }
-#qv-packages .qv-handle-options [role="option"] {
-    display: flex;
-    flex-wrap: wrap;
-    gap: .2rem .45rem;
+#qv-packages .qv-handle-results > p {
     margin: 0;
-    padding: .35rem .45rem;
+    padding: .42rem .55rem;
+    color: var(--qv-muted);
+    font-size: .72rem;
+}
+#qv-packages .qv-handle-options {
+    list-style: none;
+    margin: 0;
+    padding: .15rem;
+}
+#qv-packages .qv-handle-options [role="option"] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: .55rem;
+    margin: 0;
+    padding: .32rem .4rem;
     border-radius: .2rem;
-    overflow-wrap: anywhere;
     cursor: pointer;
 }
+.qv-handle-name { font-size: .73rem; line-height: 1.25; }
+.qv-handle-name > * {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.qv-handle-name > span { color: var(--qv-muted); }
+.qv-handle-options .qv-avatar { font-size: .62rem; }
 #qv-packages .qv-handle-options [role="option"]:is(:hover, [aria-selected="true"]) {
     background: var(--qv-arrow-soft);
     color: var(--qv-arrow);

@@ -389,6 +389,12 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
 
 test("account header, narrow profile editing, fallback initials, and palette persistence", async ({ page }) => {
     const writes = [];
+    const avatar = "https://cdn.bsky.app/img/avatar/plain/alice";
+    const foreignAvatar = "https://other.example/avatar.png";
+    const avatarRequests = [];
+    page.on("request", request => {
+        if ([avatar, foreignAvatar].includes(request.url())) avatarRequests.push(request.url());
+    });
     await page.addInitScript(did => localStorage.setItem("qv-index-account", did), ALICE);
     await page.route("**/*", async route => {
         const url = new URL(route.request().url());
@@ -419,11 +425,19 @@ test("account header, narrow profile editing, fallback initials, and palette per
             try { return route.fulfill({ body: await readFile(path), contentType: mime[extname(path)] }); }
             catch { return route.fulfill({ status: 404 }); }
         }
+        if (url.href === avatar) {
+            return route.fulfill({ contentType: "image/svg+xml",
+                body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1"/></svg>' });
+        }
         if (url.pathname === "/xrpc/app.bsky.actor.searchActorsTypeahead") {
             expect(url.searchParams.get("limit")).toBe("8");
             const query = url.searchParams.get("q");
-            return route.fulfill({ json: { actors: query?.startsWith("ali") ?
-                [{ did: ALICE, handle: "alice.example", displayName: "Alice Example" }] : [] } });
+            const actors = query?.startsWith("ali")
+                ? [{ did: ALICE, handle: "alice.example", displayName: "Alice Example", avatar }]
+                : [];
+            if (query === "alic")
+                actors.push({ did: BOB, handle: "bob.example", displayName: "Bob Example", avatar: foreignAvatar });
+            return route.fulfill({ json: { actors } });
         }
         if (["plc.directory", "bob.example", "pds.example", "constellation.microcosm.blue", "bsky.network",
             "public.api.bsky.app"].includes(url.hostname)) {
@@ -458,10 +472,33 @@ test("account header, narrow profile editing, fallback initials, and palette per
     await expect(signIn).toBeVisible();
     await expect(page.getByRole("button", { name: "Edit profile" })).toHaveCount(0);
     expect(await page.evaluate(() => window.mockSignedOut)).toBe(true);
+    await page.setViewportSize({ width: 375, height: 640 });
     await signIn.click();
-    const handle = page.getByRole("combobox", { name: "AT Protocol handle" });
+    const dialog = page.getByRole("dialog", { name: "Sign in to Quivers" });
+    const handle = dialog.getByRole("combobox", { name: "AT Protocol handle" });
+    const bounds = await dialog.boundingBox();
     await handle.fill("ali");
-    const option = page.getByRole("option", { name: "Alice Example @alice.example" });
+    const option = dialog.getByRole("option", { name: "Alice Example @alice.example" });
+    await expect(option.locator("img")).toBeVisible();
+    await expect(option.locator("img")).toHaveAttribute("alt", "");
+    expect(await dialog.boundingBox()).toEqual(bounds);
+
+    await handle.fill("alic");
+    const fallback = dialog.getByRole("option", { name: "Bob Example @bob.example" });
+    await expect(fallback.locator(".qv-avatar")).toHaveText("BE");
+    await expect(fallback.locator("img")).toHaveCount(0);
+    expect(avatarRequests).toContain(avatar);
+    expect(avatarRequests).not.toContain(foreignAvatar);
+    expect(await dialog.boundingBox()).toEqual(bounds);
+
+    const noMatches = page.waitForResponse(response =>
+        new URL(response.url()).searchParams.get("q") === "zzz");
+    await handle.fill("zzz");
+    await noMatches;
+    await expect(handle).toHaveAttribute("aria-expanded", "false");
+    expect(await dialog.boundingBox()).toEqual(bounds);
+
+    await handle.fill("ali");
     await expect(option).toBeVisible();
     await handle.press("ArrowDown");
     await expect(option).toHaveAttribute("aria-selected", "true");
@@ -482,6 +519,7 @@ test("account header, narrow profile editing, fallback initials, and palette per
         id: "alice.example", options: { scope: "atproto", state: "" },
     });
     await page.getByRole("button", { name: "Cancel" }).click();
+    await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole("link", { name: "Quivers docs" }).click();
     await expect(page.locator(".md-header__source")).toBeVisible();
     await expect(page.locator(".qv-index-account")).toHaveCount(0);

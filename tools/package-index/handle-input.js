@@ -1,6 +1,6 @@
-import { handleName, identity, readText } from "./catalog.js";
+import { handleName, identity, publicURL, readText } from "./catalog.js";
 import { shortDescription } from "./discovery.js";
-import { el } from "./dom.js";
+import { el, initials } from "./dom.js";
 
 const TYPEAHEAD = "https://public.api.bsky.app/xrpc/app.bsky.actor.searchActorsTypeahead";
 
@@ -10,14 +10,22 @@ async function suggestions(query, signal) {
     const found = new Map();
     for (const actor of Array.isArray(actors) ? actors.slice(0, 8) : []) {
         const handle = handleName(actor?.handle);
-        if (handle && identity(actor.did)) found.set(handle, shortDescription(actor.displayName, 64));
+        if (!handle || !identity(actor.did)) continue;
+        const avatar = publicURL(actor.avatar);
+        found.set(handle, {
+            handle,
+            displayName: shortDescription(actor.displayName, 64),
+            avatar: avatar?.hostname === "cdn.bsky.app" ? avatar.href : null,
+        });
     }
-    return [...found];
+    return [...found.values()];
 }
 
 export function handleInput(input, signal) {
     const group = el("div", null, "qv-handle-field");
     const label = el("label", "AT Protocol handle");
+    const results = el("div", null, "qv-handle-results");
+    const hint = el("p", "You can also enter a DID.");
     const list = el("ul", null, "qv-handle-options");
     list.id = "qv-handle-options";
     list.hidden = true;
@@ -29,7 +37,8 @@ export function handleInput(input, signal) {
     input.setAttribute("aria-autocomplete", "list");
     input.setAttribute("aria-controls", list.id);
     input.setAttribute("aria-expanded", "false");
-    group.append(label, input, list);
+    results.append(hint, list);
+    group.append(label, input, results);
 
     let pending, timer, active = -1;
     function close() {
@@ -37,6 +46,7 @@ export function handleInput(input, signal) {
         pending?.abort();
         list.replaceChildren();
         list.hidden = true;
+        hint.hidden = false;
         active = -1;
         input.setAttribute("aria-expanded", "false");
         input.removeAttribute("aria-activedescendant");
@@ -49,20 +59,32 @@ export function handleInput(input, signal) {
     }
 
     function show(entries) {
-        for (const [handle, displayName] of entries) {
+        for (const { handle, displayName, avatar } of entries) {
             const option = el("li");
             option.id = list.id + "-" + list.childElementCount;
             option.dataset.handle = handle;
             option.setAttribute("role", "option");
             option.setAttribute("aria-label", displayName ? displayName + " @" + handle : "@" + handle);
             option.setAttribute("aria-selected", "false");
-            if (displayName) option.append(el("strong", displayName));
-            option.append(el("span", "@" + handle));
+            const fallback = el("span", initials(displayName || handle), "qv-avatar");
+            fallback.setAttribute("aria-hidden", "true");
+            if (avatar) {
+                const image = el("img", null, "qv-avatar");
+                image.alt = "";
+                image.referrerPolicy = "no-referrer";
+                image.addEventListener("load", () => fallback.replaceWith(image), { once: true });
+                image.src = avatar;
+            }
+            const name = el("span", null, "qv-handle-name");
+            if (displayName) name.append(el("strong", displayName));
+            name.append(el("span", "@" + handle));
+            option.append(fallback, name);
             option.addEventListener("pointerdown", event => event.preventDefault());
             option.addEventListener("click", () => select(handle));
             list.append(option);
         }
         list.hidden = !entries.length;
+        hint.hidden = !list.hidden;
         input.setAttribute("aria-expanded", String(!list.hidden));
     }
 
