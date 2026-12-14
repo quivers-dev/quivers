@@ -1,5 +1,5 @@
 import { METADATA, packageMetadataURI, packageTopicURI, reference, wikidataEntityURI } from "./catalog.js";
-import { el } from "./dom.js";
+import { editButton, el } from "./dom.js";
 import { putEditableRecord, recordWriteCollections } from "./record-edit.js";
 import { tagFields } from "./tag-fields.js";
 
@@ -54,19 +54,8 @@ export async function saveMetadata(session, packageURI, { description, tags }, e
 export function packageMetadataEditor(item, version, { account, registry, signal, saved }) {
     const element = el("div", null, "qv-description");
     const summary = el("p", "", "qv-package-summary");
-    const edit = el("button", null, "qv-edit-description");
+    const edit = editButton("Edit description and tags");
     edit.hidden = true;
-    edit.title = "Edit description and tags";
-    edit.setAttribute("aria-label", edit.title);
-    edit.setAttribute("aria-expanded", "false");
-    const svgNS = "http://www.w3.org/2000/svg";
-    const icon = document.createElementNS(svgNS, "svg");
-    icon.setAttribute("aria-hidden", "true");
-    icon.setAttribute("viewBox", "0 0 24 24");
-    const pencil = document.createElementNS(svgNS, "path");
-    pencil.setAttribute("d", "M4 20l4-1L20 7l-3-3L5 16l-1 4zM14.5 6.5l3 3");
-    icon.append(pencil);
-    edit.append(icon);
     const status = el("p", "", "qv-field-hint");
     status.setAttribute("role", "status");
     const form = el("form", null, "qv-description-form");
@@ -87,7 +76,7 @@ export function packageMetadataEditor(item, version, { account, registry, signal
     const save = el("button", "Save changes");
     save.type = "submit";
     const cancel = el("button", "Cancel");
-    cancel.type = edit.type = "button";
+    cancel.type = "button";
     const reload = el("button", "Reload metadata");
     reload.type = "button";
     reload.hidden = true;

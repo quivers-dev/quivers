@@ -73,8 +73,10 @@
 #qv-packages button:disabled { opacity: .55; cursor: default; }
 .qv-guide-links { display: flex; flex-wrap: wrap; gap: .45rem 1.2rem; margin-top: 1.1rem; padding-top: .55rem; border-top: 1px solid var(--qv-faint); }
 #qv-packages .qv-guide-links a { font-size: .72rem; }
-#qv-packages .qv-publisher h1 { font-size: clamp(1.4rem, 2.8vw, 2rem); margin: .35rem 0; overflow-wrap: anywhere; }
-#qv-packages .qv-publisher h2 { font-size: 1.12rem; }
+.qv-publisher-title { display: flex; align-items: center; gap: .4rem; margin: .35rem 0; }
+#qv-packages .qv-publisher h1 { font-size: clamp(1.4rem, 2.8vw, 2rem); margin: 0; min-inline-size: 0; overflow-wrap: anywhere; }
+#qv-packages .qv-publisher h2 { margin: 1.1rem 0 .45rem; padding-top: .65rem; font-size: 1.12rem; }
+#qv-packages .qv-publisher > .qv-empty { margin-block: .35rem 0; padding: 0; }
 .qv-workspace a, .qv-workspace-row a { overflow-wrap: anywhere; }
 #qv-packages .qv-workspace-row {
     display: grid;
@@ -146,6 +148,7 @@
 }
 .qv-publisher-bio { overflow-wrap: anywhere; max-inline-size: var(--qv-reading-measure); }
 .qv-profile-editor { margin: .6rem 0; }
+.qv-profile-editor:empty { display: none; }
 .qv-profile-editor label, .qv-sign-in label { display: block; margin-bottom: .55rem; }
 .qv-edit-profile { max-width: 22rem; }
 #qv-packages textarea {
@@ -284,7 +287,7 @@
 .qv-empty { padding: 1rem 0; }
 .qv-description:not(:has(> :not([hidden], :empty))) { display: none; }
 #qv-packages .qv-description { margin: .45rem 0 .75rem; }
-#qv-packages .qv-edit-description {
+#qv-packages .qv-edit-button {
     display: inline-grid;
     flex: 0 0 auto;
     place-items: center;
@@ -295,11 +298,11 @@
     background: transparent;
     border-color: transparent;
 }
-#qv-packages .qv-edit-description:is(:hover, [aria-expanded="true"]) {
+#qv-packages .qv-edit-button:is(:hover, [aria-expanded="true"]) {
     color: var(--qv-arrow);
     background: var(--qv-arrow-soft);
 }
-.qv-edit-description svg {
+.qv-edit-button svg {
     inline-size: 1rem;
     block-size: 1rem;
     fill: none;

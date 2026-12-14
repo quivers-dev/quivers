@@ -1,4 +1,4 @@
-import { el } from "./dom.js";
+import { editButton, el } from "./dom.js";
 import { highlight, syntaxClient } from "./highlight.js";
 import { registry, reference, workspaceReference, publicURL, identity, handleName, resolveHandle, metadataFields, packageTopicLabel, packageTopicURI, PROFILE, METADATA } from "./catalog.js";
 import { verifyMember, workspaceRelease, workspaceRows } from "./workspace-view.js";
@@ -471,9 +471,11 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const state = profiles.get(did);
         const profile = profileFields(state?.record);
         const page = el("article", null, "qv-publisher");
+        const title = el("div", null, "qv-publisher-title");
         const heading = el("h1", profile.displayName || publisherName(did));
         heading.tabIndex = -1;
-        page.append(link("‹ Publishers", "?view=publishers"), heading);
+        title.append(heading);
+        page.append(link("‹ Publishers", "?view=publishers"), title);
         if (profile.displayName) page.append(el("p", publisherName(did), "qv-identity"));
         if (profile.description) page.append(el("p", profile.description, "qv-publisher-bio"));
         const links = [];
@@ -491,33 +493,34 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         }
         if (state?.error) page.append(el("p", "Could not read the publisher profile."));
         const editor = el("div", null, "qv-profile-editor");
+        editor.id = "qv-publisher-editor";
         const ownsProfile = account.session()?.sub === did;
         let openEditor;
         if (ownsProfile && state && !state.error) {
-            const edit = el("button", "Edit profile");
-            edit.type = "button";
+            const edit = editButton("Edit profile");
+            edit.setAttribute("aria-controls", editor.id);
+            const closeEditor = () => {
+                editing = undefined;
+                publisherPage(did);
+                output.querySelector(".qv-publisher-title button")?.focus({ preventScroll: true });
+            };
             openEditor = () => {
                 if (!account.editable(did)) { account.authorize(did); return; }
                 editing = did;
+                edit.setAttribute("aria-expanded", "true");
                 editProfile(editor, state.record, async fields => {
                     const current = pageController.signal;
                     const record = await saveProfile(account.session(), did, fields, state.record, current);
                     profiles.set(did, { record });
                     if (current.aborted) return;
-                    editing = undefined;
-                    publisherPage(did);
-                    output.querySelector(".qv-profile-editor button")?.focus();
+                    closeEditor();
                     const status = el("p", "Profile saved.");
                     status.setAttribute("role", "status");
                     output.querySelector(".qv-profile-editor")?.append(status);
-                }, () => {
-                    editing = undefined;
-                    publisherPage(did);
-                    output.querySelector(".qv-profile-editor button")?.focus();
-                }, () => account.authorize(did));
+                }, closeEditor, () => account.authorize(did));
             };
-            edit.onclick = openEditor;
-            editor.append(edit);
+            edit.onclick = () => { if (editing === did) closeEditor(); else openEditor(); };
+            title.append(edit);
         }
         page.append(editor, el("h2", "Packages"));
         const paged = pageSlice(releases, pageNumber);

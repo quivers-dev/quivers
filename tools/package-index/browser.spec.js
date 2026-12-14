@@ -467,10 +467,31 @@ test("account header, narrow profile editing, fallback initials, and palette per
     expect(avatarRequests).not.toContain(storageRedirect);
     await page.getByLabel("Account menu for @alice.example").press("Enter");
     await page.getByRole("link", { name: "Publisher profile" }).click();
-    await page.getByRole("button", { name: "Edit profile" }).click();
+    const editProfile = page.getByRole("button", { name: "Edit profile" });
+    const publisherName = page.getByRole("heading", { name: "Alice", exact: true });
+    const publisherLinks = page.getByRole("list", { name: "Publisher links" });
+    const packagesHeading = page.getByRole("heading", { name: "Packages", exact: true });
+    await expect(editProfile.locator("svg")).toBeVisible();
+    for (const width of [1280, 375]) {
+        await page.setViewportSize({ width, height: 720 });
+        const nameBounds = await publisherName.boundingBox(), pencil = await editProfile.boundingBox();
+        const links = await publisherLinks.boundingBox(), packages = await packagesHeading.boundingBox();
+        expect(pencil.x).toBeGreaterThanOrEqual(nameBounds.x + nameBounds.width);
+        expect(pencil.y).toBeLessThan(nameBounds.y + nameBounds.height);
+        expect(packages.y - links.y - links.height).toBeLessThan(60);
+    }
+    await editProfile.press("Enter");
+    await expect(editProfile).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByLabel("Display name")).toBeFocused();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(editProfile).toBeFocused();
+    await expect(editProfile).toHaveAttribute("aria-expanded", "false");
+    await editProfile.click();
     await page.getByLabel("Publisher description", { exact: true }).fill("Updated profile.");
     await page.getByRole("button", { name: "Save profile" }).click();
     await expect(page.getByText("Updated profile.")).toBeVisible();
+    await expect(editProfile).toBeFocused();
+    await page.setViewportSize({ width: 1280, height: 720 });
     expect(writes).toHaveLength(1);
     expect(writes[0]).toMatchObject({ repo: ALICE, collection: "dev.quivers.actor.profile", rkey: "self", swapRecord: "profile1" });
 
