@@ -467,6 +467,12 @@ test("account header, narrow profile editing, fallback initials, and palette per
     await expect(page.getByRole("heading", { name: "@bob.example", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Edit profile" })).toHaveCount(0);
     await page.getByLabel("Account menu for @alice.example").press("Enter");
+    const profileLink = page.getByRole("link", { name: "Publisher profile" });
+    await profileLink.hover();
+    const menuBounds = await page.locator(".qv-account-menu > div").boundingBox();
+    const linkBounds = await profileLink.boundingBox();
+    expect(linkBounds.x).toBeGreaterThan(menuBounds.x);
+    expect(linkBounds.x + linkBounds.width).toBeLessThan(menuBounds.x + menuBounds.width);
     await page.getByRole("button", { name: "Sign out" }).click();
     const signIn = page.locator(".qv-index-account").getByRole("button", { name: "Sign in" });
     await expect(signIn).toBeVisible();
@@ -475,13 +481,20 @@ test("account header, narrow profile editing, fallback initials, and palette per
     await page.setViewportSize({ width: 375, height: 640 });
     await signIn.click();
     const dialog = page.getByRole("dialog", { name: "Sign in to Quivers" });
-    const handle = dialog.getByRole("combobox", { name: "AT Protocol handle" });
+    const handle = dialog.getByRole("combobox", { name: "AT Protocol handle or DID" });
+    const list = dialog.getByRole("listbox", { name: "Suggested accounts" });
+    const continueButton = dialog.getByRole("button", { name: "Continue" });
+    await expect(list).toBeHidden();
+    const inputBounds = await handle.boundingBox();
+    const continueBounds = await continueButton.boundingBox();
+    expect(continueBounds.y - inputBounds.y - inputBounds.height).toBeLessThan(32);
     const bounds = await dialog.boundingBox();
     await handle.fill("ali");
     const option = dialog.getByRole("option", { name: "Alice Example @alice.example" });
     await expect(option.locator("img")).toBeVisible();
     await expect(option.locator("img")).toHaveAttribute("alt", "");
     expect(await dialog.boundingBox()).toEqual(bounds);
+    expect(await continueButton.boundingBox()).toEqual(continueBounds);
 
     await handle.fill("alic");
     const fallback = dialog.getByRole("option", { name: "Bob Example @bob.example" });
@@ -495,6 +508,7 @@ test("account header, narrow profile editing, fallback initials, and palette per
         new URL(response.url()).searchParams.get("q") === "zzz");
     await handle.fill("zzz");
     await noMatches;
+    await expect(list).toBeHidden();
     await expect(handle).toHaveAttribute("aria-expanded", "false");
     expect(await dialog.boundingBox()).toEqual(bounds);
 
@@ -513,7 +527,15 @@ test("account header, narrow profile editing, fallback initials, and palette per
     await expect(handle).toHaveValue("alice.example");
     await expect(handle).toBeFocused();
     expect(await page.evaluate(() => window.mockSignIn)).toBeUndefined();
-    await page.getByRole("button", { name: "Continue" }).click();
+    await handle.fill("ali");
+    await expect(option).toBeVisible();
+    await handle.clear();
+    await expect(list).toBeHidden();
+    await handle.fill("ali");
+    await option.click();
+    await expect(handle).toHaveValue("alice.example");
+    await expect(list).toBeHidden();
+    await continueButton.click();
     await expect(page.getByText("Could not start sign-in. Check the handle and try again.")).toBeVisible();
     expect(await page.evaluate(() => window.mockSignIn)).toEqual({
         id: "alice.example", options: { scope: "atproto", state: "" },

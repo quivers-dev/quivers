@@ -23,9 +23,7 @@ async function suggestions(query, signal) {
 
 export function handleInput(input, signal) {
     const group = el("div", null, "qv-handle-field");
-    const label = el("label", "AT Protocol handle");
-    const results = el("div", null, "qv-handle-results");
-    const hint = el("p", "You can also enter a DID.");
+    const label = el("label", "AT Protocol handle or DID");
     const list = el("ul", null, "qv-handle-options");
     list.id = "qv-handle-options";
     list.hidden = true;
@@ -37,8 +35,7 @@ export function handleInput(input, signal) {
     input.setAttribute("aria-autocomplete", "list");
     input.setAttribute("aria-controls", list.id);
     input.setAttribute("aria-expanded", "false");
-    results.append(hint, list);
-    group.append(label, input, results);
+    group.append(label, input, list);
 
     let pending, timer, active = -1;
     function close() {
@@ -46,7 +43,6 @@ export function handleInput(input, signal) {
         pending?.abort();
         list.replaceChildren();
         list.hidden = true;
-        hint.hidden = false;
         active = -1;
         input.setAttribute("aria-expanded", "false");
         input.removeAttribute("aria-activedescendant");
@@ -84,7 +80,6 @@ export function handleInput(input, signal) {
             list.append(option);
         }
         list.hidden = !entries.length;
-        hint.hidden = !list.hidden;
         input.setAttribute("aria-expanded", String(!list.hidden));
     }
 

@@ -164,6 +164,7 @@
 .qv-sign-in {
     width: min(23rem, calc(100vw - 2rem));
     padding: 1rem 1.15rem;
+    overflow: visible;
     border: 1px solid var(--qv-rail);
     border-radius: var(--qv-radius);
     background: var(--md-default-bg-color);
@@ -171,26 +172,23 @@
 }
 .qv-sign-in::backdrop { background: #121b34a0; }
 #qv-packages .qv-sign-in h2 { margin: 0 0 .65rem; }
+.qv-handle-field { position: relative; }
 #qv-packages .qv-handle-field label { margin: 0 0 .25rem; }
-#qv-packages .qv-handle-field input { width: 100%; }
-.qv-handle-results {
-    block-size: clamp(4.5rem, 26dvh, 8.25rem);
-    overflow: auto;
-    scrollbar-gutter: stable;
-    margin-top: .35rem;
-    border: 1px solid var(--qv-rail);
-    border-radius: var(--qv-radius);
-}
-#qv-packages .qv-handle-results > p {
-    margin: 0;
-    padding: .42rem .55rem;
-    color: var(--qv-muted);
-    font-size: .72rem;
-}
+#qv-packages .qv-handle-field input { display: block; width: 100%; }
 #qv-packages .qv-handle-options {
+    position: absolute;
+    z-index: 1;
+    inset: calc(100% + .3rem) 0 auto;
+    max-block-size: min(9rem, 26dvh);
+    overflow: auto;
+    overscroll-behavior: contain;
     list-style: none;
     margin: 0;
     padding: .15rem;
+    border: 1px solid var(--qv-rail);
+    border-radius: var(--qv-radius);
+    background: var(--md-default-bg-color);
+    box-shadow: var(--md-shadow-z2);
 }
 #qv-packages .qv-handle-options [role="option"] {
     display: grid;
@@ -271,7 +269,14 @@
     background: var(--md-default-bg-color);
     box-shadow: var(--md-shadow-z1);
 }
-.qv-account-menu :is(a, button) { display: block; padding: .35rem .5rem; width: 100%; text-align: start; }
+.qv-account-menu :is(a, button) {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    padding: .35rem .5rem;
+    border-radius: .2rem;
+    text-align: start;
+}
 .qv-account-menu :is(a, button):hover { background: var(--qv-arrow-soft); }
 .qv-granted { color: var(--qv-success); font-weight: 600; }
 .qv-version, .qv-modules { font-family: var(--md-code-font-family); }
