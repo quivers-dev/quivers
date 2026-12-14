@@ -53,7 +53,7 @@ The [conceptual introduction](../getting-started/concepts.md) defines the probab
 
 ## Neural and language models { #language-models }
 
-The [`lm`](https://github.com/quivers-dev/lm) package, installed with `qvr add lm`, provides n-gram, recurrent, and structured language models with estimation and corpus evaluation. The language models below write each network out in QVR.
+The [`lm`](https://github.com/quivers-dev/lm) package, installed with `qvr add lm`, provides n-gram, recurrent, and structured language models with estimation and corpus evaluation. The language-model examples below write each network out in QVR.
 
 - [Bayesian Neural Network](bnn.md): a one-hidden-layer tanh regression network whose weights are sample sites.
 - [Vanilla RNN Language Model](vanilla-rnn-lm.md): an Elman network with learned weights, scoring the next token at every position.
