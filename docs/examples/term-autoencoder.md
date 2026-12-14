@@ -2,33 +2,45 @@
 
 ## Overview
 
-An autoencoder that compresses a phrase to a fixed-width vector can be trained
-to recover the children that went into that vector. Socher et al. apply the
-same encoder and decoder at each node of a binary phrase tree, training the
-reconstruction objective jointly with a classifier that predicts a
-distribution over sentiment labels [@socher2011recursive].
+A recursive [autoencoder](https://en.wikipedia.org/wiki/Autoencoder)
+represents a phrase by a vector of fixed width that it computes from the
+vectors of the phrase's two children, and it is trained so that the
+children can be reconstructed from that vector.
+[Socher, Pennington, Huang, Ng & Manning (2011)](https://aclanthology.org/D11-1014/)
+apply one such autoencoder at every node of a
+binary tree over a sentence, and they train its reconstruction objective
+jointly with a classifier that predicts a distribution over sentiment
+labels from each node's vector.
 
-We reproduce their local vector reconstruction objective on a fixed binary
-tree, using one-dimensional embeddings and fixed weights so the loss can be
-checked by hand. We then apply the same idea to term syntax. This second task
-asks whether a decoder can recover an ordered application and the variable
-bound by a lambda from the term's code.
+We reproduce the reconstruction objective for a tree that is given in
+advance, i.e. equations (2) to (4) of their §2.2, at one-dimensional
+vectors and fixed weights, so that the error can be checked by hand. We
+then turn to a second model, which is not from the paper, wherein the
+object to be reconstructed is a typed lambda term and the decoder scores
+discrete choices. We first state both objectives, then describe the QVR
+that computes each, and finally check the first against a direct
+calculation and train the second for a few steps.
 
 ## QVR source
 
-The first module evaluates a fixed tree with the derivation fold in the
-Grammar package. [Computing over a derivation](https://quivers.dev/packages/?package=at%3A%2F%2Fdid%3Aplc%3Af5ikyd5ukm7tugfwrqb5mbpq%2Fdev.quivers.package.package%2Fgrammar&version=0.2.0&module=grammar.derivation#qvr-doc-computing-over-a-derivation)
+The manifest declares the dependency on the
+[`grammar`](https://github.com/quivers-dev/grammar) package, whose
+[derivation trees](https://github.com/quivers-dev/grammar/blob/main/grammar/derivation.qvr.md#computing-over-a-derivation)
+the first module folds over.
 
 ```toml
 --8<-- "docs/examples/source/term_autoencoder/qvr.toml"
 ```
 
+The module `term_autoencoder.reconstruction` computes the summed
+reconstruction error of a fixed tree over three vectors.
+
 ```qvr
 --8<-- "docs/examples/source/term_autoencoder/term_autoencoder/reconstruction.qvr"
 ```
 
-The second module declares a term encoder, a decoder, and a checked
-reconstruction loss. Its decoder scores discrete trees.
+The root module declares a syntax of typed lambda terms, an encoder, a
+decoder, and a reconstruction loss.
 
 ```qvr
 --8<-- "docs/examples/source/term_autoencoder/term_autoencoder.qvr"
@@ -38,38 +50,79 @@ reconstruction loss. Its decoder scores discrete trees.
 
 ### Reconstruct vectors at a fixed bracketing
 
-Given child vectors $c_1$ and $c_2$, the original equations (2)–(4) compute
-a parent $p$, project it back into two child vectors, and add half the squared
-distance between the original and reconstructed pair. We set the biases to
-zero and use the row $(1, 0.5)$ to compute the parent and the column
-$(0.75, 0.25)^\mathsf{T}$ to decode it.
+Let \(c_1\) and \(c_2\) be the \(n\)-dimensional vectors of two
+children. The autoencoder computes a parent vector \(p\) from their
+concatenation, reconstructs the children from \(p\), and measures the
+squared distance between the children and their reconstructions.
 
-In $((x,y),z)$, we first reconstruct $x$ and $y$ from their parent $p_{xy}$.
-Then we reconstruct $p_{xy}$ and $z$ from the root. The loss is the sum of
-the two local errors. This instantiates the supplied-tree calculation in
-§2.2. Learning the weights, choosing a bracketing, and predicting a
-sentiment distribution are further operations in the paper.
+\[
+\begin{aligned}
+p &= f\bigl(W^{(1)} [c_1; c_2] + b^{(1)}\bigr) \\
+[c_1'; c_2'] &= W^{(2)} p + b^{(2)} \\
+E_{\mathrm{rec}}([c_1; c_2]) &= \tfrac{1}{2} \bigl\lVert [c_1; c_2] - [c_1'; c_2'] \bigr\rVert^2
+\end{aligned}
+\]
+
+These are equations (2), (3), and (4) of the paper, where \(f\) is an
+elementwise nonlinearity such as \(\tanh\). Given a binary tree, the
+same three steps apply at each nonterminal node, with the parent vector
+of a lower node serving as a child vector of the node above it, and the
+error of the tree is the sum of the errors at its nonterminal nodes.
+
+The module instantiates these equations at \(n = 1\), \(f = \tanh\),
+\(W^{(1)} = (1, \tfrac{1}{2})\), \(W^{(2)} = (\tfrac{3}{4},
+\tfrac{1}{4})^\top\), and zero biases.
+
+\[
+p = \tanh\bigl(c_1 + \tfrac{1}{2} c_2\bigr)
+\qquad
+E_{\mathrm{rec}} = \tfrac{1}{2} \Bigl[\bigl(c_1 - \tfrac{3}{4} p\bigr)^2 + \bigl(c_2 - \tfrac{1}{4} p\bigr)^2\Bigr]
+\]
+
+For the bracketing \(((x, y), z)\), the tree has two nonterminal nodes.
+With \(p_{xy}\) the parent of \(x\) and \(y\), its error is
+\(E_{\mathrm{rec}}([x; y]) + E_{\mathrm{rec}}([p_{xy}; z])\).
 
 ### Reconstruct an application and its bound variable
 
-To reconstruct $\lambda x.\, f\,x$, the second decoder needs to recover
-the binder, the application, and the fact that the argument refers to the
-binder. The [binder's variable context](../tutorials/qvr/12-structural-autoencoders.md#2-construct-typed-host-data)
-records this last choice as de Bruijn index 0. The loss is the negative log
-probability of the observed term, including its constructor and variable
-choices.
+The second model replaces the vectors at the leaves by the syntax of a
+term. An encoder maps a term \(t\) to a code vector
+\(\mathrm{Enc}(t)\), and a decoder defines a distribution over terms
+given a code. The loss is the negative log probability of the term
+under the decoder at the term's own code.
 
-The example's application encoder uses the sum of its two child vectors.
-It thus maps the two input trees `App(f,x)` and `App(x,f)` to the same code.
-A decoder using that code assigns one probability distribution over the two
-trees, so it cannot reconstruct both with high probability. The ordered
-projection in the vector calculation gives the children different weights.
+\[
+\mathcal{L}(t) = -\log p_{\mathrm{Dec}}\bigl(t \mid \mathrm{Enc}(t)\bigr)
+\]
+
+The decoder grows a term from the root. At each position it scores the
+constructors of the required sort and, where a variable is in scope, a
+reference to that variable, and the log probability of an observed term
+is the sum of the log probabilities of the choices that build it. To
+reconstruct \(\lambda x.\, f\, x\), the decoder must thus recover the
+binder, the application under it, the constant \(f\), and the fact that
+the argument is the variable that the binder introduced, which the term
+represents as
+[de Bruijn index](https://en.wikipedia.org/wiki/De_Bruijn_index) 0.
+
+The two models differ in whether the encoder distinguishes the order of
+the children. In the vector model, \(W^{(1)}\) weights the two children
+differently. In the term model, the encoder's rule for an application
+is symmetric in the function and the argument, so the terms \(f\,x\) and
+\(x\,f\) receive the same code. Since the decoder assigns one
+distribution to each code, it cannot assign both terms a probability
+above one half.
 
 ## Walkthrough
 
-[`fold` in `grammar.derivation`](https://quivers.dev/packages/?package=at%3A%2F%2Fdid%3Aplc%3Af5ikyd5ukm7tugfwrqb5mbpq%2Fdev.quivers.package.package%2Fgrammar&version=0.2.0&module=grammar.derivation#qvr-doc-computing-over-a-derivation)
-takes functions for leaves and branches. The branch function receives the
-child results in proof order.
+### Folding the vector model over a tree
+
+The record `Encoded` pairs the vector of a subtree with the error
+accumulated below it, and `pair` implements the three equations for two
+such records, adding the local error to the errors of the two children.
+`reconstruct_tree` applies `pair` at every branch of a derivation tree
+by means of the `fold` of `grammar.derivation`, which takes one function
+for leaves and one for branches.
 
 <!-- compile: false, because this excerpt depends on the other declarations in grammar.derivation -->
 ```qvr
@@ -77,30 +130,51 @@ export define fold[A : Type, B : Type](tree : Tree[A], tip : Occurrence[A] -> B 
     fold_at[A, B](tree, D.Nil, tip, branch)
 ```
 
-Our leaf function returns the supplied embedding with zero error. At a branch
-with two children, `pair` computes the next embedding and adds the new error to
-those already computed below it. The fold also accepts derivation trees from
-other grammars. A caller chooses how to embed the leaf labels before using
-the same pair calculation.
+The leaf function `tip` returns the vector stored at a leaf with zero
+error. The branch function receives the results for the children in the
+order of the proof, and `branch` calls `pair` when there are exactly two
+and returns `D.None` otherwise. Since the fold is generic in the label
+type of the tree, the same calculation applies to a derivation tree from
+any grammar whose leaves have been mapped to vectors.
 
-For the term decoder, `decoder Dec` instead predicts a constructor, variable,
-or binder at each position, then recurses on its children up to the depth
-bound. The checked `reconstruct` entry and
-[loss registry](../api/structural/losses.md#quivers.structural.losses.LossRegistry)
-provide two ways to evaluate the same objective.
+`tree_error` builds the tree \(((x, y), z)\) from three leaves, and the
+program `reconstruction_error` reads the three vectors from its input.
+The module searches over no bracketings.
+
+### Declaring the term model
+
+The `syntax` block declares the sorts and constructors of the terms.
+`Term` and `Type` are sorts with a vector of width 24 each, and `Name`
+is a data sort with a closed vocabulary. The constructor `Lam` takes a
+type annotation and a body in which a variable of sort `Term` is bound.
+
+`encoder Enc` folds a term into a code from the leaves upward. Its rule
+for `App` is `relu(fun + arg)`, which is the symmetric rule discussed
+above, and every other constructor keeps a learned default. The
+`var_init` clause gives a bound variable the vector of its type
+annotation. `decoder Dec` expands a code back into a term down to depth
+six, and `loss reconstruct` states \(\mathcal{L}\).
+
+The declarations yield two ways to evaluate the loss from Python:
+[`Program.run`](../api/program.md#quivers.program.Program.run) with the
+entry `reconstruct`, and the program's
+[`LossRegistry`](../api/structural/losses.md#quivers.structural.losses.LossRegistry).
+The [tree autoencoders tutorial](../tutorials/qvr/12-structural-autoencoders.md#2-construct-typed-host-data)
+describes how a term with a binder is built as a host value.
 
 ## Try it
 
-From the Quivers checkout, fetch the declared Grammar release before running
-the Python blocks. See the [package guide](../reference/qvr/packages.md) for
-installation and lockfiles.
+From the repository root, fetch the `grammar` package before running the
+Python blocks. The [package guide](../reference/qvr/packages.md)
+describes installation and lockfiles.
 
 ```sh
 (cd docs/examples/source/term_autoencoder && qvr lock && qvr fetch)
 ```
 
-First, compare the QVR loss on a given tree with the sum of two independently
-computed reconstruction errors.
+The first block runs `reconstruction_error` on three vectors and
+compares its value with the sum of the two local errors, computed
+directly from the instantiated equations.
 
 <!-- python: run -->
 ```python
@@ -124,8 +198,15 @@ actual = program.run("reconstruction_error", data={"datum": [x, y, z]})
 assert isclose(float(actual.value), inner_error + outer_error, abs_tol=1e-7)
 ```
 
-Then check the code collision for the two application trees and train the typed
-decoder for a few steps on the term with a binder.
+At \((x, y, z) = (0.2, 0.6, -0.3)\), the two local errors are \(0.1281\)
+and \(0.0982\), and the program returns their sum, \(0.2263\).
+
+The second block checks the collision of the two application terms,
+builds \(\lambda x.\, f\, x\) with
+[`make_term`](../api/structural/signature.md#quivers.structural.signature.make_term)
+and
+[`bound_var`](../api/structural/signature.md#quivers.structural.signature.bound_var),
+and takes eight Adam steps on its reconstruction loss.
 
 <!-- python: run -->
 ```python
@@ -161,9 +242,30 @@ final = program.run("reconstruct", term).value
 assert final.item() < initial.item()
 ```
 
-The last inequality checks that the decoder assigns more probability to this
-term after training. The application collision identifies a separate limit of
-the encoder, which changing the decoder's weights cannot remove.
+The encoder returns the same code for `App(f, x)` and `App(x, f)`. The
+entry and the loss registry return the same loss for the term with a
+binder, and that loss is lower after the eight steps than before them.
+
+## Discussion
+
+The reconstruction error of Socher et al. is a fold over a tree, and
+the program computes it with the fold that the `grammar` package
+provides for derivation trees of any formalism. The reproduction stops
+at the objective for a given tree. It omits the learning of the weights
+and word vectors, the greedy search over bracketings that minimizes the
+summed error (their §2.3), the weighting of each child's error by the
+number of words below it, the normalization of parent vectors to unit
+length, and the semi-supervised objective that predicts label
+distributions (their §2.4).
+
+The term model carries the idea of reconstruction over to typed syntax,
+though with a likelihood over discrete choices in place of a squared
+distance. The collision of `App(f, x)` with `App(x, f)` shows a limit
+that training the decoder cannot remove: an encoder whose rule for a
+constructor is symmetric in two children cannot support a decoder that
+recovers their order. The eight training steps show that the loss is
+differentiable through the encoder and the decoder, not that the model
+has learned to reconstruct terms.
 
 ## See also
 
