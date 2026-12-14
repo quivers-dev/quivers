@@ -10,6 +10,11 @@ both layers are Elman cells with `tanh` [@elman1990finding]. The lower
 sequence and its state at each position scores the following token.
 Both layers' weights are random variables with priors.
 
+The [`lm`](https://github.com/quivers-dev/lm) package, installed with `qvr add lm`, provides
+[recurrent language models](https://github.com/quivers-dev/lm/blob/main/lm/recurrent.qvr.md) together with
+[corpus evaluation](https://github.com/quivers-dev/lm/blob/main/lm/evaluation.qvr.md). This example writes the
+network out in QVR.
+
 ## QVR source
 
 ```qvr

@@ -219,21 +219,50 @@ The package `std` ships with quivers, and every package depends on it without na
 modules (`std.semiring`, ...) are found from any entry point, with or without a manifest; its
 version is the release of quivers it ships with. Naming `std` as a dependency is refused.
 
-### Moving a project to standalone grammars
+### Grammar and language-model packages { #grammar-and-language-model-packages }
 
-The bundled `std.grammar` modules remain available. If your project has
-added the standalone packages, run `qvr migrate --grammar-packages --dry-run src`,
-then `qvr migrate --grammar-packages src` to opt into the new import paths.
-This command leaves your dependency choices in `qvr.toml` alone.
+Grammar formalisms and language models are packages of the
+[package index](../../packages/index.md). Each is a repository of
+[literate modules](literate-modules.md), and `qvr add` records it in `qvr.toml`
+and pins it, with the packages it depends on, in `qvr.lock`:
 
-| Bundled import | Standalone import |
+```bash
+qvr add ccg
+qvr add lm
+```
+
+| Package | Contents | Depends on |
+| --- | --- | --- |
+| [`grammar`](https://github.com/quivers-dev/grammar) | Chart items for constituents that occupy one or two intervals, signs that pair a category with a lambda term, feature bundles, feature structures over sort hierarchies, and derivation trees. | |
+| [`categorial`](https://github.com/quivers-dev/categorial) | Categories with slash modes and their unification, the signatures for application, harmonic composition, the product, and unary modalities, and the CCG and Lambek notations for slash categories. | `grammar` |
+| [`ccg`](https://github.com/quivers-dev/ccg) | The signatures of `categorial` together with crossed and generalized composition, substitution, type raising, coordination, and punctuation. Its modules add slash modes, the OpenCCG and Multiset-CCG rule inventories, normal forms, a proof checker, and meanings as lambda terms. | `categorial`, `grammar` |
+| [`tlg`](https://github.com/quivers-dev/tlg) | Weighted application and composition fragments of the Lambek calculus, a sequent chart that reasons with hypotheses, multimodal structural control, structural postulates, and proof checkers, with charts and checkers for the Lambek–Grishin, displacement, and first-order calculi. | `categorial`, `grammar` |
+| [`mg`](https://github.com/quivers-dev/mg) | Merge and Move over feature sequences, charts that track one or two movers, a bounded recognizer, a derivation checker, and modules for adjunction, coordination, and agreement. | `grammar` |
+| [`lm`](https://github.com/quivers-dev/lm) | Distributions on strings, latent-class and n-gram models, recurrent networks, hidden Markov models and probabilistic context-free grammars, mask diffusion, estimation objectives, checkpoints with fine-tuning, and corpus evaluation. The companion Python distribution `qvr-lm` provides its tensor and training interfaces. | |
+
+### Bundled and packaged grammar modules { #bundled-and-packaged-grammar-modules }
+
+The bundled modules [`std.grammar.ccg`](../stdlib/grammar/ccg.qvr.md),
+[`std.grammar.ccg.semantics`](../stdlib/grammar/ccg/semantics.qvr.md), and
+[`std.grammar.lambek`](../stdlib/grammar/lambek.qvr.md) hold the categorial core: the
+slash categories, application, harmonic and crossed composition of degree one to
+three, the product of the Lambek calculus, and the meanings of application and
+composition. A module imports them without a manifest entry. The packages declare
+the same signatures under their own paths, together with the rest of each formalism.
+
+| Bundled import | Package import |
 | --- | --- |
 | `std.grammar.ccg` | `ccg`, or `categorial` for a selection of shared names such as `(Application, Category)` |
 | `std.grammar.ccg.semantics` | `ccg.semantics` |
 | `std.grammar.lambek` | `tlg` |
 
-Imports retain their aliases. Check the result with `qvr lock`, `qvr build`
-and `qvr test src` before removing any dependency.
+In a project that depends on the packages, `qvr migrate --grammar-packages src`
+rewrites each bundled import to its package import, and
+`qvr migrate --grammar-packages --dry-run src` lists the files it would change.
+The command rewrites the import paths and the unaliased qualified names that use
+them. It keeps each alias and leaves `qvr.toml` alone, so the packages are added
+with `qvr add`. It refuses an unaliased import whose package name the module
+already binds. Check the result with `qvr lock`, `qvr build`, and `qvr test src`.
 
 ## Resolution and the lockfile
 

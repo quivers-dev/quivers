@@ -72,6 +72,14 @@ Such a grammar has the inclusion of the core's items and the property
 that its reification of an included item is the core's; `qvr test` runs
 it.
 
+The [`ccg`](https://github.com/quivers-dev/ccg) package declares these
+signatures together with substitution, type raising, coordination,
+generalized composition, slash modes, normal forms, and a proof checker.
+The [`categorial`](https://github.com/quivers-dev/categorial) package holds
+the categories and the application rules that `ccg` shares with other
+categorial formalisms. Add either with `qvr add` from the
+[package index](https://quivers.dev/packages/).
+
 The examples on this page run in this module, which opens `std.grammar.ccg`:
 
 ```qvr

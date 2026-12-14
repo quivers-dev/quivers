@@ -12,6 +12,8 @@ application. The root deduction combines the lexicon with the
 application and harmonic composition in
 [`std.grammar.ccg`](../reference/stdlib/grammar/ccg.qvr.md).
 Removing rules one at a time shows which sentences depend on them.
+The [`categorial`](https://github.com/quivers-dev/categorial) package declares the same two
+signatures for a project that adds it with `qvr add categorial`.
 
 The fragment uses Steedman's category notation [@steedman2000syntactic].
 `Fwd(X, Y)` means `X/Y` and `Bwd(X, Y)` means `X\Y`, with the result

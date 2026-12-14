@@ -15,6 +15,11 @@ The recurrence concatenates the two states before passing them through
 token, and point-estimated weights make the log joint a maximum-likelihood
 objective.
 
+The [`lm`](https://github.com/quivers-dev/lm) package, installed with `qvr add lm`, provides
+[recurrent language models](https://github.com/quivers-dev/lm/blob/main/lm/recurrent.qvr.md) together with
+[corpus evaluation](https://github.com/quivers-dev/lm/blob/main/lm/evaluation.qvr.md). This example writes the
+network out in QVR.
+
 ## QVR source
 
 ```qvr

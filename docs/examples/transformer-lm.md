@@ -18,6 +18,11 @@ additions. The networks are
 with point-estimated weights. Maximizing the log joint trains the model
 by maximum likelihood.
 
+The [`lm`](https://github.com/quivers-dev/lm) package, installed with `qvr add lm`, provides a
+[checkpoint interface](https://github.com/quivers-dev/lm/blob/main/lm/checkpoint.qvr.md) that loads the weights and
+tokenizer of a causal model for scoring and fine-tuning. This example writes one
+attention block out in QVR.
+
 ## QVR source
 
 ```qvr

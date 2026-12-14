@@ -15,8 +15,11 @@ semiring.
 5. a choice of [semiring](https://en.wikipedia.org/wiki/Semiring) for each deduction, and one
    chart computed once and evaluated in several semirings.
 
-The rules come from [`std.grammar.ccg`](../../reference/stdlib/grammar/ccg.qvr.md), the standard
-library's CCG, so no rule is written by hand. [Composable deductions](../../reference/qvr/composable-deductions.md)
+The rules come from [`std.grammar.ccg`](../../reference/stdlib/grammar/ccg.qvr.md), the bundled
+module for the categorial core of CCG, so no rule is written by hand. The
+[`ccg`](https://github.com/quivers-dev/ccg) package, added to a project with `qvr add ccg`, declares the same
+signatures together with [the rest of the formalism](../../reference/qvr/packages.md#grammar-and-language-model-packages).
+[Composable deductions](../../reference/qvr/composable-deductions.md)
 states every form the chapter uses.
 
 ## 1. The package
@@ -318,4 +321,6 @@ counting and Boolean semirings, but its homomorphism into the log semiring is re
 composition and the refusals, [Lexical entries](../../reference/qvr/lexical-entries.md) the
 category sets, polymorphic entries, and semantic types, and
 [`std.grammar.ccg`](../../reference/stdlib/grammar/ccg.qvr.md) the crossed composition schemata
-and the reification of chart items as `Category` values.
+and the reification of chart items as `Category` values. The [`ccg`](https://github.com/quivers-dev/ccg) package adds
+substitution, type raising, and coordination to these signatures, and
+[`categorial`](https://github.com/quivers-dev/categorial) lets the argument and result of a category share feature values.

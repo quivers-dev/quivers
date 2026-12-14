@@ -20,6 +20,11 @@ A deduction extending `Product` and `C.Reified` quotes `Tns(A, B)` as
 `Times(A, B)` by adding `product_clause` to the clauses std.grammar.ccg
 asks of it.
 
+The [`tlg`](https://github.com/quivers-dev/tlg) package declares this fragment
+together with a sequent chart that reasons with hypotheses, multimodal
+structural control, and proof checkers. Add it with `qvr add tlg` from the
+[package index](https://quivers.dev/packages/).
+
 The examples on this page run in this module, which opens `std.grammar.lambek` with the imports and opens the module itself makes:
 
 ```qvr

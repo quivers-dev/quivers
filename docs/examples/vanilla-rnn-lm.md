@@ -11,6 +11,11 @@ carries the state through the sequence. At each position an affine readout
 gives the Categorical logits for the next token. Since the weights are
 point estimates, optimizing the program's joint fits by maximum likelihood.
 
+The [`lm`](https://github.com/quivers-dev/lm) package, installed with `qvr add lm`, provides
+[recurrent language models](https://github.com/quivers-dev/lm/blob/main/lm/recurrent.qvr.md) together with
+[corpus evaluation](https://github.com/quivers-dev/lm/blob/main/lm/evaluation.qvr.md). This example writes the
+network out in QVR.
+
 ## QVR source
 
 ```qvr

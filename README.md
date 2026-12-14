@@ -171,6 +171,8 @@ provides an alternative to writing QVR by hand.
   hierarchical models, state-space models, neural networks, and grammars.
 - [Guides](https://quivers.dev/guides/): inference, data and formulas,
   diagnostics, and transpilation.
+- [Package index](https://quivers.dev/packages/): QVR packages for grammar
+  formalisms and language models, installed with `qvr add`.
 - [Language reference](https://quivers.dev/reference/qvr/),
   [Python API](https://quivers.dev/api/), and
   [semantics](https://quivers.dev/semantics/): syntax, public interfaces, and

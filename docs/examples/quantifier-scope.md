@@ -35,7 +35,7 @@ The lexicon module states the categories and meanings of the words.
 --8<-- "docs/examples/source/quantifier_scope/quantifier_scope/words.qvr"
 ```
 
-The root module extends [the semantic layer of categorial grammar](../reference/stdlib/grammar/ccg/semantics.qvr.md) to apply functors and quote chart items. It exports a program that scores sentences and a computation that normalizes their readings.
+The root module extends [the semantic layer of categorial grammar](../reference/stdlib/grammar/ccg/semantics.qvr.md) to apply functors and quote chart items. It exports a program that scores sentences and a computation that normalizes their readings. The [`ccg.semantics`](https://github.com/quivers-dev/ccg/blob/main/ccg/semantics.qvr.md) module of the [`ccg`](https://github.com/quivers-dev/ccg) package declares the same layer for a project that adds the package with `qvr add ccg`.
 
 ```qvr
 --8<-- "docs/examples/source/quantifier_scope/quantifier_scope.qvr"

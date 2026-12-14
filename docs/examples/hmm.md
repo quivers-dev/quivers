@@ -13,6 +13,10 @@ can run the log-space forward algorithm over the entire
 The program's log joint adds the symmetric Dirichlet log priors on the three
 parameter arrays to the exact marginal log likelihood.
 
+The [`lm`](https://github.com/quivers-dev/lm) package, installed with `qvr add lm`, treats
+[hidden Markov models and probabilistic context-free grammars](https://github.com/quivers-dev/lm/blob/main/lm/structured.qvr.md)
+as language models, summing over the hidden structures that can produce a string.
+
 ## QVR source
 
 ```qvr

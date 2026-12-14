@@ -322,6 +322,13 @@ def render_index(modules: tuple[str, ...]) -> str:
             "the exported names and examples for each module. The documentation "
             "tests run those examples.",
             "",
+            "The `std.grammar` modules hold the categorial core that grammars "
+            "share. The grammar formalisms built on it, and the language "
+            "models, are [packages](../qvr/packages.md"
+            "#grammar-and-language-model-packages) of the "
+            "[package index](../../packages/index.md), added to a project "
+            "with `qvr add`.",
+            "",
             "| Module | Contents |",
             "| --- | --- |",
             *rows,

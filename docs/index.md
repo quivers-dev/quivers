@@ -43,7 +43,9 @@ export deduction Grammar : Word -> Word [start=S]
 </section>
 
 A statistical model can call a grammar to score a sentence. QVR checks the
-types and effects of both computations in the same program.
+types and effects of both computations in the same program. The
+[package index](packages/index.md) lists the grammar formalisms and language
+models that `qvr add` installs.
 
 ## Tutorials and guides
 

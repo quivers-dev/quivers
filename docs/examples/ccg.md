@@ -16,6 +16,11 @@ backward application, harmonic composition, and crossed composition
 [@steedman2000syntactic]. The lexicon includes a sentence that needs each of the
 six combinators. Removing one rule at a time tests which sentences depend on it.
 
+The standalone [`ccg`](https://github.com/quivers-dev/ccg) package shares its name with this example's
+local package and is installed with `qvr add ccg`. It declares these signatures
+together with substitution, type raising, coordination, and
+[the other rule inventories of CCG](../reference/qvr/packages.md#grammar-and-language-model-packages).
+
 In Steedman's notation, `Fwd(X, Y)` means `X/Y` and `Bwd(X, Y)` means
 `X\Y`. The result is the first category in both forms [@steedman2000syntactic].
 
