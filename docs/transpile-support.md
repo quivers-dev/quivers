@@ -59,7 +59,6 @@ Each backend links to its transpilation-correctness page, which documents the st
 |--------------------------------------------------------------------------------------|------|--------|---------|-----|------|---------|------|------|------|--------|--------|
 | [`ar1`](examples/ar1.md)                                                             | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | [`bayesian_regression`](examples/bayesian-regression.md)                             | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`bayesian_semantics_case_study`](examples/bayesian-semantics-case-study.md)         | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | [`beta_binomial_ab_test`](examples/beta-binomial-ab-test.md)                         | no   | no     | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | [`beta_regression`](examples/beta-regression.md)                                     | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | [`bidirectional_rnn_lm`](examples/bidirectional-rnn-lm.md)                           | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
@@ -83,6 +82,7 @@ Each backend links to its transpilation-correctness page, which documents the st
 | [`lkj_cholesky_correlation`](examples/lkj-cholesky-correlation.md)                   | no   | no     | yes     | yes | no   | yes     | yes  | yes  | yes  | yes    | yes    |
 | [`logistic_noise_regression`](examples/logistic-noise-regression.md)                 | yes  | no     | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | [`lstm_lm`](examples/lstm-lm.md)                                                     | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`minimalist_parsing_tenure`](examples/minimalist-parsing-tenure.md)                 | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | [`mixture_model`](examples/mixture-model.md)                                         | no   | no     | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | [`montague_nli`](examples/montague-nli.md)                                           | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
 | [`multimodal_tlg`](examples/multimodal-tlg.md)                                       | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
