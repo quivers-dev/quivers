@@ -2,31 +2,52 @@
 
 ## Overview
 
-Assume that sharks are fish and that swimming is a form of moving. Then
-*Every fish swims* entails *Every shark swims*, which in turn entails *Every
-shark moves*. The two inferences go in different directions with respect
-to lexical inclusion because *every* is downward monotone in its
-restrictor and upward monotone in its scope.
-[MacCartney and Manning (2007), §2, p. 195](https://aclanthology.org/W07-1431/)
+Whether a sentence remains true when one of its words is replaced by a
+more general or a more specific word depends on where that word occurs.
+[MacCartney & Manning (2007, §2)](https://doi.org/10.3115/1654536.1654575)
+illustrate this dependence with *every*, which
+is downward monotone in its first argument and upward monotone in its
+second: *Every fish swims* entails *Every shark swims*, which in turn
+entails *Every shark moves*, and neither entailment holds in reverse.
+Their NatLog system predicts such entailments without constructing
+logical forms. It marks the monotonicity of each span of the premise,
+classifies the entailment relation across each edit that turns the
+premise into the hypothesis, and composes those relations.
 
-We derive this pattern by parsing sentences into logical forms and giving
-a syllogistic prover the two lexical inclusions as explicit premises. The
-reverse inferences provide controls. The same arrangement lets us fit
-weights on the derivations licensed by the grammar and the prover.
+We reproduce the monotonicity pattern for *every* by a different route,
+and so we do not reproduce NatLog itself. A grammar in the style of
+[Montague (1973)](https://doi.org/10.1007/978-94-010-2506-5_10)
+maps each sentence to a logical form, and
+a prover derives each entailment by a
+[syllogism](https://en.wikipedia.org/wiki/Syllogism) from that logical
+form and an explicit premise that states the lexical inclusion. We first
+show that both monotonicity properties are instances of one syllogistic
+rule, then describe the grammar and the prover, and finally check the
+entailments in both directions and fit the weights of the two
+deductions.
 
 ## QVR source
+
+The manifest declares the dependency on the
+[`ccg`](https://github.com/quivers-dev/ccg) package.
 
 ```toml
 --8<-- "docs/examples/source/montague_nli/qvr.toml"
 ```
 
+One module declares the constructors of logical forms, the grammar
+`Montague`, the prover `Prover`, and a program that scores a sentence.
+
 ```qvr
 --8<-- "docs/examples/source/montague_nli/montague_nli.qvr"
 ```
 
-The grammar and the prover use the same application and abstraction
-constructors by inheriting `Binding`.
-[CCG 0.2.0, ccg.semantics, Extending the chart](https://quivers.dev/packages/?package=at%3A%2F%2Fdid%3Aplc%3Af5ikyd5ukm7tugfwrqb5mbpq%2Fdev.quivers.package.package%2Fccg&version=0.2.0&module=ccg.semantics#qvr-doc-extending-the-chart)
+Both deductions extend `LogicalForm`, and so they share the constructors
+`App`, `Lam`, `Var`, `Every`, and `Some`. `LogicalForm` in turn extends
+the
+[`Binding` signature of `ccg.semantics`](https://github.com/quivers-dev/ccg/blob/main/ccg/semantics.qvr.md#extending-the-chart),
+which adds the declaration of `Lam` as a binder to the atoms of a chart
+item that pairs a category with a meaning.
 
 <!-- compile: false, because this signature extends two signatures imported by ccg.semantics -->
 ```qvr
@@ -36,91 +57,135 @@ export deduction signature Binding
 
 ## Understanding the model
 
-The logical form `Every(FISH, SWIM)` says that the set of fish is included
-in the set of swimmers. If the sharks belong to the first set, they also
-belong to the second. To change the scope predicate instead, we pass
-`Every(SWIM, MOVE)` to the prover alongside `Every(SHARK, SWIM)`. Both
-inferences use transitivity of inclusion, with the lexical premise
-occupying a different position.
+Write \(\semb{P}\) for the set of individuals of which a predicate \(P\)
+holds. Following the relational view of determiners in
+[Barwise & Cooper (1981)](https://doi.org/10.1007/BF00350139),
+the three constructors that a claim can bear
+have the following truth conditions.
 
-In the first reverse comparison, there can be a fish outside both the set
-of sharks and the set of swimmers, even if all sharks swim. In the second,
-a shark can move without swimming, even if all swimmers move. These countermodels show that
-the reverse conclusions fail to follow in the usual set interpretation.
-The implementation derives the two positive cases within a fragment whose
-premises already specify the inclusions.
+\[
+\begin{aligned}
+\mathtt{Every}(P, Q) &\iff \semb{P} \subseteq \semb{Q} \\
+\mathtt{Some}(P, Q) &\iff \semb{P} \cap \semb{Q} \neq \emptyset \\
+\mathtt{Nonempty}(P) &\iff \semb{P} \neq \emptyset
+\end{aligned}
+\]
+
+The prover has three rules, each of which is valid under these truth
+conditions.
+
+\[
+\frac{\mathtt{Every}(P, Q) \quad \mathtt{Every}(Q, R)}{\mathtt{Every}(P, R)}\ \text{Barbara}
+\qquad
+\frac{\mathtt{Some}(P, Q) \quad \mathtt{Every}(Q, R)}{\mathtt{Some}(P, R)}\ \text{Darii}
+\qquad
+\frac{\mathtt{Every}(P, Q) \quad \mathtt{Nonempty}(P)}{\mathtt{Some}(P, Q)}\ \text{subalternation}
+\]
+
+Barbara is the transitivity of inclusion, and the two monotonicity
+properties of *every* are the two ways of supplying a lexical inclusion
+as one of its premises. With the inclusion of sharks in fish as the
+first premise, Barbara narrows the restrictor. With the inclusion of
+swimmers in movers as the second premise, it widens the scope.
+
+\[
+\frac{\mathtt{Every}(\mathit{shark}, \mathit{fish}) \quad \mathtt{Every}(\mathit{fish}, \mathit{swim})}{\mathtt{Every}(\mathit{shark}, \mathit{swim})}
+\qquad
+\frac{\mathtt{Every}(\mathit{shark}, \mathit{swim}) \quad \mathtt{Every}(\mathit{swim}, \mathit{move})}{\mathtt{Every}(\mathit{shark}, \mathit{move})}
+\]
+
+Neither entailment holds in reverse. If some fish is neither a shark nor
+a swimmer, then every shark can be a fish and swim while not every fish
+swims. And if some shark moves without swimming, then every swimmer and
+every shark can move while not every shark swims. The prover derives
+neither conclusion, since no rule has premises that match.
+
+Subalternation, i.e. the inference from *every* to *some* in the
+[square of opposition](https://en.wikipedia.org/wiki/Square_of_opposition),
+is not valid on its own under these truth conditions, since
+\(\mathtt{Every}(P, Q)\) is true when \(\semb{P}\) is empty. The third
+rule thus requires \(\mathtt{Nonempty}(P)\) as an explicit premise.
+
+Both deductions are weighted in the
+[log semiring](../semantics/algebras.md). The log weight of a derivation
+is the sum of the log weights of the axioms and rules that it uses, and
+the log weight of an item is the log of the sum of the exponentiated
+weights of its derivations.
 
 ## Walkthrough
 
-The item `span(I, J, X, F)` has category `X` and logical form `F` over
-tokens `[I, J)`. The binder `Lam` marks its first argument as a variable
-that binds in the second. The grammar canonicalizes these binders in the
-lexicon, so the prover can match the predicate introduced by *dog* across
-premises using structural equality.
+### The grammar
+
+An item `span(I, J, X, F)` records a constituent of category `X` and
+logical form `F` over the tokens in `[I, J)`. Common nouns and
+intransitive verbs denote one-place predicates, written as abstractions
+such as `Lam(x, App(dog_p, Var(x)))`. A determiner has category
+`Fwd(QNP, N)` and a constant for its meaning, so the forward application
+rule of `ccg.semantics` combines *every* with a noun whose meaning is
+`P` into an item of category `QNP` with meaning `App(every_q, P)`.
+
+The rules `every_s` and `some_s` match the determiner's constant inside
+that meaning and conclude `Every(P, Q)` or `Some(P, Q)`, where `Q` is
+the meaning of the verb phrase. The rules `art_n` and `cop_nom` pass the
+predicate of a noun through the article and the copula unchanged. *Every
+shark is a fish* thus has the logical form `Every(P, Q)` with `Q` the
+predicate of *fish*, which is also the restrictor of *Every fish swims*.
+In the same way, *swimmer* and *swims* share the constant `swim_p`, so
+*Every swimmer moves* states the second lexical inclusion.
 
 ### Why the sentence LF is built in normal form
 
-The [agenda](../api/stochastic/agenda.md#quivers.stochastic.agenda.instantiate)
-substitutes the terms matched by the premises into a rule's conclusion.
-When a conclusion introduces a binder over a matched term, the agenda
-assigns new levels to bound variables. This identifies terms up to
-alpha-equivalence. Applications of abstractions to arguments remain
-unreduced.
+In a Montague-style grammar, a determiner denotes a function of two
+predicates, such as \(\lambda P.\,\lambda Q.\,\forall x.\,P(x) \to
+Q(x)\) for *every*. Applying such a meaning by the application rules
+would leave a chart item whose meaning has the form
+`App(App(Lam(...), P), Q)`. The chart does not reduce such a term: a rule's conclusion is the
+conclusion pattern with the matched terms substituted, as in
+[`instantiate`](../api/stochastic/agenda.md#quivers.stochastic.agenda.instantiate).
+The prover's rules, though, match `Every` and `Some` as the outermost
+constructors of a claim. The [quantifier scope example](quantifier-scope.md)
+resolves this mismatch by quoting a chart item and normalizing its
+meaning in a separate computation. Here the sentence rules construct the
+normal form directly, so the prover can take the grammar's items as its
+axioms.
 
-Consider a determiner denoting `Lam(P, Lam(Q, ...))`. After combining
-it with a noun and a verb phrase, the chart would contain a term of the
-form `App(App(Lam(...), dog_LF), bark_LF)`. Its outermost constructor
-is `App`. The prover's rules match `Every` and `Some`. In the
-[quantifier scope example](quantifier-scope.md), we quote a chart item
-and normalize its meaning in a separate computation. Here we want the
-prover to use the output of the grammar directly.
-
-Both determiners have category `Fwd(QNP, N)`, and the application rule
-from `ccg.semantics` combines either determiner with a noun. The
-`every_s` and `some_s` rules match the determiner's constant and construct
-`Every(P, Q)` or `Some(P, Q)` directly. The restrictor and scope remain
-lambda terms.
-
-In *Every shark is a fish*, the article and copula pass the predicate for
-*fish* through unchanged. The prover can then match this predicate with the
-restrictor in *Every fish swims*. The entries for *swimmer* and *swims*
-likewise use the same predicate, so *Every swimmer moves* provides the
-second lexical inclusion.
+Matching `Q` across two premises of Barbara requires the two occurrences
+to be equal as terms. Since `Lam` is a binder, the chart renames each
+bound variable to its level, as the `canonical` field of
+[`InferenceRule`](../api/stochastic/agenda.md#quivers.stochastic.agenda.InferenceRule)
+describes. Terms that differ only in the names of their bound variables
+are thus one term, and the predicate that *fish* contributes is the same
+in every sentence that contains it.
 
 ### The prover
 
-The prover's `parsed_claim` rule takes the logical form `phi` from a chart
-item supplied as a premise and builds `Claim(phi)`. An existence premise
-arrives directly as `Claim(Nonempty(P))`. The three logical forms have these
-truth conditions.
-
-$$\mathtt{Every}(P, Q) \;=\; \forall x.\, P(x) \to Q(x), \qquad \mathtt{Some}(P, Q) \;=\; \exists x.\, P(x) \wedge Q(x), \qquad \mathtt{Nonempty}(P) \;=\; \exists x.\, P(x).$$
-
-In `barbara`, every $P$ is $R$ because each $P$ is $Q$ and each $Q$ is
-$R$. This rule is valid even if the set of $P$s is empty. In `darii`, the
-premise that some $P$ is $Q$ provides a witness that is also $R$.
-
-The `ex_import` rule takes both `Every(P, Q)` and `Nonempty(P)` as
-premises to derive `Some(P, Q)`. On the first-order reading, *Every dog
-barks* is true even in a model with an empty set of dogs. The second
-premise requires that set to be nonempty, which licenses *Some dog
-barks*.
+`Prover` has no lexicon. Its rule `parsed_claim` turns a sentence item
+`span(I, J, S, F)` into `Claim(F)`, and the caller supplies those
+sentence items, with their weights, as axioms. An existence premise
+enters directly as the axiom `Claim(Nonempty(P))`. The rules `barbara`,
+`darii`, and `ex_import` are the three rules above, each with a
+learnable weight.
 
 ### The chart’s log weight
 
-`Term : FinSet 8` declares the deduction's carrier. The chart represents
-items as terms with constructors. `fit_grammar` takes the token sequence
-`sentence` and returns its inside log weight as a real value.
+The program `fit_grammar` parses a sentence with `Montague` and adds the
+chart's
 [`goal_weight`](../api/stochastic/agenda.md#quivers.stochastic.agenda.ChartView.goal_weight)
+to the log joint. That weight is the log of the summed weights of the
+derivations of a sentence over the full span.
 
 ## Try it
 
-Run `qvr lock` and `qvr fetch` in `docs/examples/source/montague_nli`
-with Quivers 0.88 and the `layers` extra installed. Run the Python blocks
-from the repository root. The grammar uses log weights, so the chart's
-`goal_weight()` gives the log-sum over full-sentence derivations.
+Run `qvr lock` and `qvr fetch` in `docs/examples/source/montague_nli` to
+fetch the `ccg` dependency, then run the Python blocks from the
+repository root.
 
 ### MAP fit on the grammar
+
+[`adam_fit_deduction`](../api/stochastic/deduction/fit.md#quivers.stochastic.deduction.fit.adam_fit_deduction)
+maximizes the summed goal weights of a six-sentence corpus under a
+Normal prior on each log weight. The block then prints the logical form
+of each sentence.
 
 ```python
 import torch
@@ -164,18 +229,27 @@ for sentence in corpus:
     print(f"LF({' '.join(sentence)}) = {item[4]}")
 ```
 
-The sentence logical forms have `Every` or `Some` as their outermost
-constructor, so the prover can match them directly.
+Each sentence has one full-span item, whose logical form has `Every` or
+`Some` as its outermost constructor. The loss falls from \(0.00\) to
+\(-44.00\). Since a goal weight is not normalized over sentences, this
+objective rewards larger weights on every entry and rule that the corpus
+uses, and only the prior bounds them.
 
 ### Entailment via the prover
 
-Pass the parser's `(item, log_weight)` pairs as `extra_axioms` to the
-prover. The resulting `Claim(premise_lf)` uses the same weight, so
-differentiating the hypothesis weight can update the lexical parameters.
-The third example derives *some dog barks* from *every dog barks*
-and the premise `Claim(Nonempty(DOG))`. We check the same inference
-without an existence premise and with a witness for *cat* alone. Neither
-case licenses the conclusion.
+The helper `entailment_score` parses the premises and the hypothesis,
+passes the premises' goal items and weights to the prover as
+`extra_axioms`, and reads the log weight of the hypothesis claim with
+[`try_weight`](../api/stochastic/agenda.md#quivers.stochastic.agenda.ChartView.try_weight),
+which is \(-\infty\) when the prover derives no such claim. It also
+returns the log of the summed weights of all claims in the prover's
+chart.
+
+The block first checks the two monotonicity entailments in both
+directions, and subalternation with no existence premise, with a witness
+for *cat*, and with a witness for *dog*. It then fits the weights of
+both deductions on four labeled problems, maximizing the share of the
+total claim weight that falls on each entailed hypothesis.
 
 ```python
 def noun_pred(noun):
@@ -305,15 +379,35 @@ for premises, nonempty, hypothesis, label in nli:
     print(f"share of closure on {' '.join(hypothesis)!r} = {share:.3f}  (label {label})")
 ```
 
-The final loop reports the share of total weight assigned to each
-hypothesis among the claims in the prover's closure. We optimize this share
-for the three training hypotheses that the prover derives. The comparison
-with *Every cat walks* checks that an unrelated hypothesis receives zero
-weight. A finite log weight certifies derivability under the stated rules.
+The prover derives *Every shark swims* and *Every shark moves* from
+their premises and derives neither reverse conclusion. It derives *Some
+dog barks* from *Every dog barks* only when the existence premise
+concerns dogs.
+
+In the fit, the loss falls from \(0.693\) to \(0.029\), and 19 of the 42
+parameters have a nonzero gradient at the first step. Those parameters
+include lexical weights of the grammar, since a claim inherits the
+weight of the sentence item that it was parsed from. After the fit, the
+share of the claim weight on the three entailed hypotheses is \(1.000\),
+\(1.000\), and \(0.972\). The hypothesis *Every cat walks* has no
+derivation from premises about dogs, so its share is zero at every value
+of the parameters.
 
 ### NUTS posterior
 
-[`NUTSKernel`](../api/inference/mcmc.md#quivers.inference.mcmc.NUTSKernel) samples the grammar's log-weights. [`nuts_program_from_deduction`](../api/stochastic/deduction.md#quivers.stochastic.deduction.nuts_program_from_deduction) assigns a [`Normal`](../api/continuous/families.md) [sample site](../guides/inference-foundations.md#trace-and-sample-sites) to each learnable parameter and adds the corpus score $\sum_n \log Z(s_n; \mathbf{w})$ to the joint via a `score` step, so the target density is proportional to the prior times $\prod_n Z(s_n; \mathbf{w})$. This target multiplies the prior by unnormalized sentence weights. A normalized generative likelihood would also divide each weight by a normalizer that depends on $\mathbf{w}$.
+[`nuts_program_from_deduction`](../api/stochastic/deduction.md#quivers.stochastic.deduction.nuts_program_from_deduction)
+builds a model with a [`Normal`](../api/continuous/families.md)
+[sample site](../guides/inference-foundations.md#trace-and-sample-sites)
+for each learnable log weight of the grammar and a `score` step that
+adds the corpus score \(\sum_n \log Z(s_n; \mathbf{w})\), where \(Z(s;
+\mathbf{w})\) is the exponentiated goal weight of sentence \(s\). The
+target density is thus proportional to the prior times \(\prod_n Z(s_n;
+\mathbf{w})\). This target is not the posterior of a normalized
+generative model, which would also divide each \(Z(s_n; \mathbf{w})\) by
+a normalizer that depends on \(\mathbf{w}\).
+[`NUTSKernel`](../api/inference/mcmc.md#quivers.inference.mcmc.NUTSKernel)
+and [`MCMC`](../api/inference/mcmc.md#quivers.inference.mcmc.MCMC)
+sample from it.
 
 ```python
 from quivers.inference import MCMC, NUTSKernel
@@ -332,20 +426,40 @@ print("acceptance:", float(result.acceptance_rates.mean()))
 print("divergences:", int(result.divergence_counts.sum()))
 ```
 
+With two chains of 30 warmup steps and 30 draws each, the mean
+acceptance rate is \(0.88\) and no transition diverges. A run of this
+length shows that the target and its gradient are well defined, though
+it is too short to support claims about the posterior.
+
 ## Categorical perspective
 
-The deductions use addition of log weights to combine premises and
-log-sum-exp to combine alternative derivations of a claim.
-[LogProb semiring](../semantics/algebras.md)
+A weighted deduction evaluates its proofs in a semiring: the product
+combines the premises of a rule, and the sum combines alternative
+derivations of an item. In the log semiring these are addition and
+log-sum-exp. Passing the grammar's goal items to the prover as weighted
+axioms composes the two deductions, so that the weight of a claim sums
+over pairs of a parse of the premises and a proof from their logical
+forms. Since both operations are differentiable, so is the weight of a
+hypothesis as a function of the lexical weights.
 
-The Python helper passes each full-span item as an axiom and keeps its
-weight. The rule `parsed_claim` yields `Claim(phi)` with that weight, so the
-hypothesis weight can depend differentiably on the lexicon's parameters.
+## Discussion
 
-## Limitations
+Given logical forms in which *every* relates two predicates, both of its
+monotonicity properties reduce to Barbara, and the directionality that
+MacCartney & Manning describe follows from which premise the lexical
+inclusion supplies. The grammar and the prover also form one
+differentiable computation, so entailment labels can constrain lexical
+weights.
 
-The prover handles the stated syllogistic rules. The implementation treats
-lexical inclusions as premises, while NatLog predicts entailment from edits
-and propagates the polarity of each edit through the sentence. A grammar
-that produces higher-order terms can normalize them before passing them to
-a prover, as shown in the [quantifier scope example](quantifier-scope.md).
+This reproduction is limited in three respects. First, a lexical
+inclusion must be stated as a premise, such as *Every shark is a fish*,
+whereas NatLog obtains lexical entailment relations from edits and
+projects them through the monotonicity of their contexts. The program
+thus says nothing about the other operators that NatLog marks, such as
+negation. Second, the prover is sound but has only three rules, so the
+absence of a derivation shows that a hypothesis is not entailed only
+relative to those rules. Third, the sentence rules build normal forms
+because every determiner here combines with exactly two one-place
+predicates. A grammar whose meanings are higher-order terms would need
+to normalize them before a prover could match them, as in the
+[quantifier scope example](quantifier-scope.md).
