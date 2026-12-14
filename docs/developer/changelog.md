@@ -4,6 +4,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.89.0] - 2026-12-14
+
 ### Added
 
 - Publish a version of a Git workspace with `qvr publish-workspace`. The package index discovers community and official publishers' workspaces and links each member to the package release pinned by the workspace.
