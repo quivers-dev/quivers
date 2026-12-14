@@ -67,7 +67,7 @@ named in its row, with examples that compile.
 | `import`, `open`, `export`, qualified and generated names | [Modules](modules.md) |
 | `signature`, `module`, functors and their application, `:`, `:>`, `with`, module parameters, `implicit module` | [Signatures, functors, and module parameters](signatures-and-functors.md) |
 | `hole`, `link`, `share`, and sites across instances | [Holes, linking, and sites](linking-and-sites.md) |
-| `qvr.toml`, lockfiles, versions, indexes, dependency lenses | [Packages, lockfiles, and versions](packages.md) |
+| `qvr.toml`, lockfiles, versions, indexes, dependency lenses, the grammar and language-model packages | [Packages, lockfiles, and versions](packages.md) |
 | `qvr hash`, `qvr cache`, declaration identities and incremental builds | [Content identity and reuse](../../semantics/content-identity.md) |
 | `experiment` with its data pins, inference method, seed, and sweeps | [Experiments](experiments.md) |
 | `.qvr.md` documents, `qvr example` fences, prose references, woven results | [Literate modules](literate-modules.md) |

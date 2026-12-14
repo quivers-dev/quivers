@@ -32,6 +32,12 @@ their meanings are forgotten, with the same number of derivations: each
 rule here is a rule there with a meaning added that its premises
 determine.
 
+The [`ccg.semantics`](https://github.com/quivers-dev/ccg/blob/main/ccg/semantics.qvr.md)
+module of the [`ccg`](https://github.com/quivers-dev/ccg) package declares
+these signatures together with the lambda terms of substitution and type
+raising. Add the package with `qvr add ccg` from the
+[package index](https://quivers.dev/packages/).
+
 The examples on this page run in this module, which opens `std.grammar.ccg.semantics` with the imports and opens the module itself makes:
 
 ```qvr

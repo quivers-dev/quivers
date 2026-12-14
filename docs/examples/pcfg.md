@@ -18,6 +18,10 @@ left-hand side, the checks compare the Bayesian joint on both execution
 paths and the [NUTS](../guides/inference-mcmc.md) (No-U-Turn Sampler) posterior
 with its exact conjugate counterpart.
 
+The [`lm`](https://github.com/quivers-dev/lm) package, installed with `qvr add lm`, treats
+[hidden Markov models and probabilistic context-free grammars](https://github.com/quivers-dev/lm/blob/main/lm/structured.qvr.md)
+as language models, summing over the hidden structures that can produce a string.
+
 ## QVR source
 
 The grammar is a package of three modules. Its manifest:

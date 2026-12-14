@@ -13,6 +13,12 @@ licenses analyses with the gap at the clause's left edge or before a modifier.
 Removing the modalities eliminates these analyses and leaves the ones already
 licensed by L.
 
+The [`tlg`](https://github.com/quivers-dev/tlg) package, installed with `qvr add tlg`, provides weighted
+rules of structural control in
+[`tlg.multimodal`](https://github.com/quivers-dev/tlg/blob/main/tlg/multimodal.qvr.md) and structural
+postulates over explicit antecedents in
+[`tlg.postulate`](https://github.com/quivers-dev/tlg/blob/main/tlg/postulate.qvr.md).
+
 ## QVR source
 
 The example is a package of three modules. Its manifest:

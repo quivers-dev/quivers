@@ -91,10 +91,12 @@ check. The migration tooling is built on the
 in-tree panproto VCS at `grammars/qvr/vcs/`. A new release adds a
 migration without changing the earlier migration steps.
 
-Projects with the standalone grammar dependencies can run
-`qvr migrate --grammar-packages --dry-run PATHS...` to inspect the files
-that would change. Omit `--dry-run` to rewrite their imports. This is an
-opt-in library migration. The bundled modules remain available.
+Projects that depend on the
+[grammar packages](../reference/qvr/packages.md#bundled-and-packaged-grammar-modules)
+can run `qvr migrate --grammar-packages --dry-run PATHS...` to inspect the files
+that would change. Omit `--dry-run` to rewrite their imports of the bundled
+`std.grammar` modules to the package imports. This library migration is opt-in,
+and the bundled modules remain available.
 
 ## `qvr lock`, `qvr build`, `qvr bump`, `qvr publish`, `qvr grant`
 

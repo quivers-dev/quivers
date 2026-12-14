@@ -53,6 +53,8 @@ The [conceptual introduction](../getting-started/concepts.md) defines the probab
 
 ## Neural and language models { #language-models }
 
+The [`lm`](https://github.com/quivers-dev/lm) package, installed with `qvr add lm`, provides n-gram, recurrent, and structured language models with estimation and corpus evaluation. The language-model examples below write each network out in QVR.
+
 - [Bayesian Neural Network](bnn.md): a one-hidden-layer tanh regression network whose weights are sample sites.
 - [Vanilla RNN Language Model](vanilla-rnn-lm.md): an Elman network with learned weights, scoring the next token at every position.
 - [Stacked RNN Language Model](stacked-rnn-lm.md): a second recurrent layer reading the trajectory the first scan returns.
@@ -65,6 +67,8 @@ The [conceptual introduction](../getting-started/concepts.md) defines the probab
 - [Sequence-to-Sequence Transformer](seq2seq.md): encoder self-attention, causal decoder self-attention, and cross-attention over fixed windows, with Bayesian weights.
 
 ## Weighted parsing { #weighted-deductions }
+
+The categorial examples below extend the bundled [`std.grammar`](../reference/stdlib/index.md) modules. The packages [`categorial`](https://github.com/quivers-dev/categorial), [`ccg`](https://github.com/quivers-dev/ccg), [`tlg`](https://github.com/quivers-dev/tlg), and [`mg`](https://github.com/quivers-dev/mg) build on [`grammar`](https://github.com/quivers-dev/grammar) to provide [the full formalisms](../reference/qvr/packages.md#grammar-and-language-model-packages), and each installs with `qvr add`.
 
 - [Probabilistic Context-Free Grammar](pcfg.md): a normalized grammar fitted by maximum likelihood and, with Dirichlet priors, sampled against its conjugate posterior.
 - [Custom Sequent Rules](custom-rules.md): an AB grammar with harmonic composition declared as sequents in the DSL.

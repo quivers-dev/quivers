@@ -4,6 +4,8 @@
 
 Every module loader resolves `std` from the standard library bundled with Quivers. For instance, `import std.data` works inside a module, package, or document. The entries below lead to the exported names and examples for each module. The documentation tests run those examples.
 
+The `std.grammar` modules hold the categorial core that grammars share. The grammar formalisms built on it, and the language models, are [packages](../qvr/packages.md#grammar-and-language-model-packages) of the [package index](../../packages/index.md), added to a project with `qvr add`.
+
 | Module | Contents |
 | --- | --- |
 | [`std.data`](data.qvr.md) | Data families for lists, options, results, and finite maps and sets. |
