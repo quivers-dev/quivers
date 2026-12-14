@@ -134,6 +134,24 @@ def test_files_that_do_not_check_are_reported_not_used(tmp_path: Path) -> None:
     assert report.files == () and len(report.unchecked) == 1 and report.outcomes == ()
 
 
+def test_the_corpus_passes_over_package_caches(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    (project / "nested").mkdir(parents=True)
+    (project / "main.qvr").write_text(PROGRAM)
+    (project / "nested" / "part.qvr").write_text(PROGRAM)
+    (project / ".qvr" / "packages" / "src").mkdir(parents=True)
+    (project / ".qvr" / "packages" / "src" / "fetched.qvr").write_text(PROGRAM)
+    (project / "nested" / ".qvr").mkdir()
+    (project / "nested" / ".qvr" / "fetched.qvr").write_text(PROGRAM)
+    (project / "directory.qvr").mkdir()
+    assert corpus_files([str(project)]) == (
+        project / "main.qvr",
+        project / "nested" / "part.qvr",
+    )
+    named = project / ".qvr" / "packages" / "src" / "fetched.qvr"
+    assert corpus_files([str(named)]) == (named,)
+
+
 def test_the_default_steps_cover_every_hop_and_release_feature() -> None:
     steps = default_hops()
     whole = [(step.source, step.target) for step in steps if not step.feature]

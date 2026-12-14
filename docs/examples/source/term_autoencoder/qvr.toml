@@ -1,0 +1,7 @@
+[package]
+name = "term_autoencoder"
+version = "0.1.0"
+modules = ["term_autoencoder", "term_autoencoder.reconstruction"]
+
+[dependencies]
+grammar = "0.2.0"

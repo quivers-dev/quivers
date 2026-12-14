@@ -8,7 +8,7 @@ called a [catamorphism](https://en.wikipedia.org/wiki/Catamorphism)
 implements the fold over the typed signature and scores the loss as
 the decoder's negative log probability of the original term.
 
-[`term_autoencoder.qvr`](../../examples/source/term_autoencoder.qvr)
+[`term_autoencoder.qvr`](../../examples/source/term_autoencoder/term_autoencoder.qvr)
 declares a signature of
 [simply typed lambda terms](https://en.wikipedia.org/wiki/Simply_typed_lambda_calculus),
 an encoder `Enc`, a decoder `Dec`, and a loss `reconstruct`.
@@ -25,13 +25,19 @@ history, so `.backward()` reaches both modules' parameters
 
 ## 1. Compile and inspect the entry points
 
+From the repository root, fetch the example's [package dependencies](../../reference/qvr/packages.md).
+
+```sh
+(cd docs/examples/source/term_autoencoder && qvr lock && qvr fetch)
+```
+
 ```python
 import torch
 from quivers.dsl import load
 from quivers.structural import bound_var, make_term
 
 torch.manual_seed(0)
-structural = load("docs/examples/source/term_autoencoder.qvr")
+structural = load("docs/examples/source/term_autoencoder/term_autoencoder.qvr")
 names = [entry.name for entry in structural.entry_points()]
 generated = [name for name in names if name.startswith("STLC.")]
 assert "STLC.Term.subst.Term" in generated and "STLC.Term.show" in generated
@@ -102,7 +108,7 @@ Serializing `structural.qiec` writes the descriptors of the attachments, their i
 No probabilistic programming target supports these attachments. Checking against one reports `qiec:capability:neural-attachment:<entry>`:
 
 ```bash
-qvr check --target numpyro docs/examples/source/term_autoencoder.qvr
+qvr check --target numpyro docs/examples/source/term_autoencoder/term_autoencoder.qvr
 ```
 
 The [term autoencoder example](../../examples/term-autoencoder.md) develops the encoder and decoder rules. The [reference on generated computations](../../reference/qvr/generated-computations.md#structural-signatures-and-autoencoders) specifies how attachments are bound.

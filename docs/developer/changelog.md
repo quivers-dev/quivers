@@ -4,6 +4,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.89.0] - 2026-12-14
+
 ### Added
 
 - Publish a version of a Git workspace with `qvr publish-workspace`. The package index discovers community and official publishers' workspaces and links each member to the package release pinned by the workspace.
@@ -13,10 +15,15 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - Publishers can set a short package description and searchable tags with `qvr metadata`. Tags can refer to concepts in Wikidata or other knowledge bases. These edits leave published version pins unchanged.
 - Publisher profiles support custom links and a Quivers bio. Sign-in suggests handles, and account owners can edit their profiles before publishing a package.
 
+### Changed
+
+- The semantics gallery shows how published grammar packages combine with QVR models of quantifier scope, entailment, reading time, and term reconstruction.
+
 ### Fixed
 
 - Literate package documentation renders inline and displayed mathematics. Code blocks and tables share the surrounding text’s reading width. Long lines and wide tables scroll inside their blocks.
 - The package index and package pages show declared dependencies between visible packages, including connections between neighbors of the selected package.
+- `qvr hash` searches a directory for sources without entering the `.qvr` package cache of each project, whose fetched dependencies are not sources of that project.
 
 ## [0.88.0] - 2026-12-11
 

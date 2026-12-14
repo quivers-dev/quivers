@@ -20,6 +20,7 @@ _EXAMPLE = (
     / "docs"
     / "examples"
     / "source"
+    / "term_autoencoder"
     / "term_autoencoder.qvr"
 )
 

@@ -157,25 +157,26 @@ def test_graphical_targets_refuse_named_qiec_parameters() -> None:
 
 
 @pytest.mark.parametrize(
-    ("example", "expected"),
+    ("source", "expected"),
     [
-        ("schema_chart_parser", "qiec:capability:search:lp_parser.run"),
-        ("term_autoencoder", "qiec:capability:neural-attachment:reconstruct"),
+        (
+            "schema_chart_parser.qvr",
+            "qiec:capability:search:lp_parser.run",
+        ),
+        (
+            "term_autoencoder/term_autoencoder.qvr",
+            "qiec:capability:neural-attachment:reconstruct",
+        ),
     ],
 )
 def test_host_runtime_capabilities_match_the_transpile_boundary(
-    example: str,
+    source: str,
     expected: str,
 ) -> None:
     """Every user-facing diagnostic surface selects the same entry root."""
 
-    path = (
-        Path(__file__).resolve().parents[2]
-        / "docs"
-        / "examples"
-        / "source"
-        / f"{example}.qvr"
-    )
+    path = Path(__file__).resolve().parents[2] / "docs" / "examples" / "source" / source
+    example = path.stem
     parsed = parse(path.read_text(), str(path))
     module = lower_qvr_to_qiec(parsed, module_name=example, file_path=str(path))
     assert [

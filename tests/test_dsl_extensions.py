@@ -38,6 +38,7 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.constraints import check_constraints
 from quivers.dsl.pygments_lexer import QvrLexer
+from quivers.incremental.migration_gate import corpus_files
 from tests._gallery import gallery_root
 
 
@@ -316,7 +317,7 @@ class TestPygmentsLexer:
         """Tokenise a full categorial-effects example and assert no Errors."""
         root = gallery_root("quantifier_scope")
         lex = QvrLexer()
-        for source in sorted(root.parent.rglob("*.qvr")):
+        for source in corpus_files([str(root.parent)]):
             tokens = lex.get_tokens_unprocessed(source.read_text())
             for _, token, value in tokens:
                 assert token is not Error, f"{source.name}: Error token at {value!r}"

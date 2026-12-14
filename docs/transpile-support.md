@@ -35,17 +35,17 @@ For instance, `qiec:capability:search:lp_parser.run` identifies search as a capa
 
 | Backend                                               | Gallery programs | Constructs |
 |-------------------------------------------------------|------------------|------------|
-| [bugs](semantics/transpile-correctness/bugs.md)       | 15 / 50          | 73 / 160   |
-| [church](semantics/transpile-correctness/church.md)   | 17 / 50          | 95 / 160   |
-| [edward2](semantics/transpile-correctness/edward2.md) | 24 / 50          | 115 / 160  |
-| [gen](semantics/transpile-correctness/gen.md)         | 22 / 50          | 101 / 160  |
-| [jags](semantics/transpile-correctness/jags.md)       | 21 / 50          | 83 / 160   |
-| [numpyro](semantics/transpile-correctness/numpyro.md) | 25 / 50          | 129 / 160  |
-| [pymc](semantics/transpile-correctness/pymc.md)       | 24 / 50          | 111 / 160  |
-| [pyro](semantics/transpile-correctness/pyro.md)       | 25 / 50          | 132 / 160  |
-| [stan](semantics/transpile-correctness/stan.md)       | 24 / 50          | 101 / 160  |
-| [turing](semantics/transpile-correctness/turing.md)   | 22 / 50          | 105 / 160  |
-| [webppl](semantics/transpile-correctness/webppl.md)   | 24 / 50          | 106 / 160  |
+| [bugs](semantics/transpile-correctness/bugs.md)       | 16 / 50          | 73 / 160   |
+| [church](semantics/transpile-correctness/church.md)   | 18 / 50          | 95 / 160   |
+| [edward2](semantics/transpile-correctness/edward2.md) | 25 / 50          | 115 / 160  |
+| [gen](semantics/transpile-correctness/gen.md)         | 23 / 50          | 101 / 160  |
+| [jags](semantics/transpile-correctness/jags.md)       | 22 / 50          | 83 / 160   |
+| [numpyro](semantics/transpile-correctness/numpyro.md) | 26 / 50          | 129 / 160  |
+| [pymc](semantics/transpile-correctness/pymc.md)       | 25 / 50          | 111 / 160  |
+| [pyro](semantics/transpile-correctness/pyro.md)       | 26 / 50          | 132 / 160  |
+| [stan](semantics/transpile-correctness/stan.md)       | 25 / 50          | 101 / 160  |
+| [turing](semantics/transpile-correctness/turing.md)   | 23 / 50          | 105 / 160  |
+| [webppl](semantics/transpile-correctness/webppl.md)   | 25 / 50          | 106 / 160  |
 
 Each backend links to its transpilation-correctness page, which documents the structure it emits, the parameter conversions it applies, and the evidence exercised for it.
 
@@ -59,7 +59,7 @@ Each backend links to its transpilation-correctness page, which documents the st
 |--------------------------------------------------------------------------------------|------|--------|---------|-----|------|---------|------|------|------|--------|--------|
 | [`ar1`](examples/ar1.md)                                                             | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | [`bayesian_regression`](examples/bayesian-regression.md)                             | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| [`bayesian_semantics_case_study`](examples/bayesian-semantics-case-study.md)         | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| [`bayesian_semantics_case_study`](examples/bayesian-semantics-case-study.md)         | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | [`beta_binomial_ab_test`](examples/beta-binomial-ab-test.md)                         | no   | no     | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | [`beta_regression`](examples/beta-regression.md)                                     | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | [`bidirectional_rnn_lm`](examples/bidirectional-rnn-lm.md)                           | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
@@ -430,31 +430,6 @@ Every backend reports it in the same words. `bugs` on `steps/function_self_atten
 
 ```text
 a morphism draws its parameters from a `self_attention` network, whose weights are not sites the program declares: the learned function `attn` (line 9, through attn) applies that network, whose weights are not data a target is given either, so no target can compute the value it returns. Only a `param_source=identity` function, which has no weights, transpiles.
-```
-
-### `qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:Dec`, `qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:Dec.nll`, `qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:Enc`, `qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:reconstruct`, `qiec:capability:search:bayesian_semantics_case_study.grammar:SemanticParser.run`
-
-Refused for: [`bayesian_semantics_case_study`](examples/bayesian-semantics-case-study.md).
-
-Reported kinds:
-
-```text
-qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:Dec
-qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:Dec.nll
-qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:Enc
-qiec:capability:neural-attachment:bayesian_semantics_case_study.logical_forms:reconstruct
-qiec:capability:search:bayesian_semantics_case_study.grammar:SemanticParser.run
-```
-
-Each backend words it differently; this is bugs's. `bugs` on `bayesian_semantics_case_study` reports:
-
-```text
-bugs cannot transpile this program:
-  - QIEC computation `bayesian_semantics_case_study.logical_forms:Dec` requires the `neural-attachment` QIEC capability, but BUGS has no semantics-preserving lowering for it. Choose a target whose QIEC capability set includes this feature, or change the computation; silently erasing it would change the program.
-  - QIEC computation `bayesian_semantics_case_study.logical_forms:Dec.nll` requires the `neural-attachment` QIEC capability, but BUGS has no semantics-preserving lowering for it. Choose a target whose QIEC capability set includes this feature, or change the computation; silently erasing it would change the program.
-  - QIEC computation `bayesian_semantics_case_study.logical_forms:Enc` requires the `neural-attachment` QIEC capability, but BUGS has no semantics-preserving lowering for it. Choose a target whose QIEC capability set includes this feature, or change the computation; silently erasing it would change the program.
-  - QIEC computation `bayesian_semantics_case_study.logical_forms:reconstruct` requires the `neural-attachment` QIEC capability, but BUGS has no semantics-preserving lowering for it. Choose a target whose QIEC capability set includes this feature, or change the computation; silently erasing it would change the program.
-  - QIEC computation `bayesian_semantics_case_study.grammar:SemanticParser.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
 ### `qiec:capability:neural-attachment:dec`, `qiec:capability:neural-attachment:dec.nll`, `qiec:capability:neural-attachment:enc`

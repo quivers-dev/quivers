@@ -1,4 +1,14 @@
 [package]
 name = "bayesian_semantics_case_study"
 version = "0.1.0"
-modules = ["bayesian_semantics_case_study"]
+quivers = ">=0.88"
+modules = [
+    "bayesian_semantics_case_study",
+    "bayesian_semantics_case_study.grammar",
+    "bayesian_semantics_case_study.tenure",
+    "bayesian_semantics_case_study.study",
+]
+
+[dependencies]
+grammar = "0.2.0"
+mg = "0.2.0"

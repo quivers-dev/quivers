@@ -97,21 +97,41 @@ The categorial examples below extend the bundled [`std.grammar`](../reference/st
 
 ## Semantics and integrated examples { #integrated-qiec-case-study }
 
-- [Quantifier Scope](quantifier-scope.md): surface and inverse readings from the continuation monad's two applicative orders.
-- [Montague NLI](montague-nli.md): Montague-style lambda-term logical forms plus a syllogistic entailment prover.
-- [Referent Choice and Pronoun Judgments](referent-judgments.md) reuses the
-  lexical and pronoun logits for two judgments and checks the gradients of
-  the observation log likelihood.
-- [Term Autoencoder](term-autoencoder.md): a signature, encoder, decoder, and loss compressing typed lambda terms.
+Each of these examples reproduces part of a published analysis and
+states which parts it leaves out. Four of them import packages from the
+[Quivers package index](https://quivers.dev/packages/). With Quivers and
+its `layers` extra installed, fetch those dependencies from the
+repository root before running them.
+
+```sh
+python tools/fetch_gallery_packages.py
+```
+
+- [Quantifier Scope](quantifier-scope.md): the continuation analysis of
+  scope ambiguity in [Barker (2002)](https://doi.org/10.1023/A:1022183511876),
+  with the surface and inverse readings of *Every man saw a woman* as
+  two weighted chart items.
+- [Montague NLI](montague-nli.md): the monotonicity of *every* that
+  [MacCartney & Manning (2007)](https://doi.org/10.3115/1654536.1654575)
+  describe, derived by a syllogistic prover from the logical forms of a
+  Montague-style grammar.
+- [Referent Choice and Pronoun Judgments](referent-judgments.md): the
+  Bayesian model of pronoun interpretation that
+  [Kehler & Rohde (2019)](https://doi.org/10.1016/j.pragma.2018.04.006)
+  test, recomputed from their reported next-mention and production
+  biases, along with a judgment model built from effect handlers.
+- [Term Autoencoder](term-autoencoder.md): the reconstruction error of
+  the recursive autoencoder of
+  [Socher et al. (2011)](https://aclanthology.org/D11-1014/) on a fixed
+  tree, along with an encoder and a decoder for typed lambda terms.
 - [Lexical-Uncertainty RSA](lexical-uncertainty-rsa.md): the specificity
-  model of [@bergen2016pragmatic],
-  with a literal listener nested inside a pragmatic speaker and a listener
-  that traverses and marginalizes over three lexica.
-- [Bayesian Semantics Case Study](bayesian-semantics-case-study.md) runs a
-  hierarchical reading-time model on pinned simulated trials. The model sums
-  over categorial derivations and item-level analyses, then draws a held-out
-  reading time. The package also includes a structural autoencoder for logical
-  forms.
+  implicature of *some* in the lexical-uncertainty model of
+  [Bergen, Levy & Goodman (2016)](https://doi.org/10.3765/sp.9.20).
+- [Bayesian Semantics Case Study](bayesian-semantics-case-study.md): the
+  word-by-word Tenure values of
+  [De Santo (2025)](https://doi.org/10.18653/v1/2025.cmcl-1.5) for a
+  wh-question, computed from a checked Minimalist Grammar derivation and
+  passed to a reading-time regression.
 
 ## Language feature map
 
@@ -127,11 +147,9 @@ Find an example by the QVR construct it uses.
 | schema and bundle elaboration, generated search and weight effects | [Schema-Bundled Chart Parser](schema-chart-parser.md) | classic chart against `run_deduction` |
 | input-specific weighted axioms | [Weighted Multiple Context-Free Grammar](wmcfg.md#adding-a-weighted-lexical-fact) | a weighted noun axiom for a token outside the lexicon |
 | conditioned string relations | [Name Phylogeny](name-phylogeny.md) | pairwise conditional log probabilities feed the tree likelihood |
-| structural signature, encoder, decoder, loss, typed PyTorch attachments | [Term Autoencoder](term-autoencoder.md) | `Program.run("reconstruct", term)` and autograd |
-| finite collection traversal, indexed effects, nested computation calls, lexical uncertainty | [Lexical-Uncertainty RSA](lexical-uncertainty-rsa.md) | `map`/`fold` normalization, `traverse` over worlds and lexica, lexical marginalization, observed-or-predicted interpretation |
-| measure-algebra families | [Bayesian Semantics Case Study](bayesian-semantics-case-study.md) | heterogeneous `Mixture` value used for scoring and prediction |
-| locked experiment inputs and cached bindings | [Bayesian Semantics Case Study](bayesian-semantics-case-study.md#run-the-experiment) | one log transformation for both points of a concentration sweep |
-| indexed families, authored handlers, computation calls, parser search, structural attachments, grouped marginalization | [Bayesian Semantics Case Study](bayesian-semantics-case-study.md) | mixed entry list, effect trace, target-capability diagnostics |
+| syntax declaration, encoder, decoder, and loss | [Term Autoencoder](term-autoencoder.md) | `Program.run("reconstruct", term)` against the loss registry, and a gradient step through the encoder and decoder |
+| collection traversal, nested computation calls, an indexed family, and a `marginalize` block | [Lexical-Uncertainty RSA](lexical-uncertainty-rsa.md) | `map` and `fold` for normalization, `traverse` over utterances, worlds, and lexica, and the `Chose` and `Unanswered` cases of `interpret` |
+| package imports, derivation trees with input locations, and an experiment `let` binding | [Bayesian Semantics Case Study](bayesian-semantics-case-study.md) | a Minimalist Grammar proof projected to a `grammar.derivation` tree, a recursive traversal of that tree, and its result bound as program data |
 
 Execution by the reference evaluator and translation to a backend require different capabilities. A source can run in the reference evaluator even when a target cannot translate one of its operations.
 

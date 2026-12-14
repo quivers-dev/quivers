@@ -371,7 +371,7 @@ def test_montague_nli_lambda_lfs_load():
     from pathlib import Path
     from quivers.dsl import load as _load
 
-    src = Path("docs/examples/source/montague_nli.qvr")
+    src = Path("docs/examples/source/montague_nli/montague_nli.qvr")
     if not src.exists():
         return  # docs not vendored in this checkout
     prog = _load(str(src))
@@ -440,7 +440,7 @@ def test_lambda_body_occurrence_matches_its_binder():
 
     from quivers.dsl import load as _load
 
-    src = Path("docs/examples/source/montague_nli.qvr")
+    src = Path("docs/examples/source/montague_nli/montague_nli.qvr")
     if not src.exists():
         return  # docs not vendored in this checkout
     ded = _load(str(src)).deductions["Montague"]

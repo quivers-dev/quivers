@@ -274,4 +274,4 @@ The QVR tutorials on [indexed data and total functions](../../tutorials/qvr/09-i
 [parsing as an effectful computation](../../tutorials/qvr/11-parsing-and-search.md), and
 [tree autoencoders](../../tutorials/qvr/12-structural-autoencoders.md) build one feature
 each. The [Bayesian Semantics Case Study](../../examples/bayesian-semantics-case-study.md)
-combines indexed data, effects, probabilistic programs, and attachments in one model.
+uses a typed Minimalist Grammar proof to derive a predictor for a reading-time model.

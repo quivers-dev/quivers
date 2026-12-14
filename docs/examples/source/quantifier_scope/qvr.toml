@@ -2,3 +2,6 @@
 name = "quantifier_scope"
 version = "0.1.0"
 modules = ["quantifier_scope"]
+
+[dependencies]
+ccg = "0.2.0"

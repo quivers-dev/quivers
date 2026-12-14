@@ -5,8 +5,7 @@ example fits its corpus: a MAP fit drives the negative log partition
 function down, and NUTS on the lifted Bayesian model runs to completion
 with finite log-density and positive acceptance. Every monadic example's
 SVI + NUTS contract is the ``Try it`` block of its page, executed
-verbatim by :func:`test_gallery_try_it_blocks_execute`, so the docs and
-the sweep share one source of truth.
+verbatim by :func:`test_gallery_try_it_blocks_execute`.
 
 How this stays in sync with the gallery
 ---------------------------------------
@@ -39,6 +38,7 @@ import torch
 from quivers.dsl import load
 from quivers.inference import MCMC, NUTSKernel
 from quivers.packages import Workspace
+from quivers.packages.workspace import package_build
 from quivers.stochastic.deduction import (
     adam_fit_deduction,
     nuts_program_from_deduction,
@@ -78,10 +78,6 @@ _DEDUCTION_CORPORA: dict[str, tuple[str, list[list[str]]]] = {
         [["every", "linguist", "that", "admires", "Kim", "sleeps"]],
     ),
     "type_logical": ("Lambek", [["Kim", "gives", "Lee", "books"]]),
-    "bayesian_semantics_case_study": (
-        "bayesian_semantics_case_study.grammar:SemanticParser",
-        [["linguist", "predicts"], ["every", "linguist", "predicts"]],
-    ),
     "pcfg": ("PCFG", [["the", "cat", "sleeps"]]),
     "wmcfg": (
         "WMCFG",
@@ -122,10 +118,10 @@ def test_gallery_example_compiles(stem: str) -> None:
 @pytest.mark.parametrize("stem", [stem for stem in gallery_stems() if is_package(stem)])
 def test_gallery_package_builds(stem: str) -> None:
     """Every module of a gallery package checks under the package rules:
-    each import stays inside the package or reaches the standard library,
-    and the modules the manifest exposes exist."""
+    each import resolves in the package, its declared dependencies, or
+    the standard library, and the public modules exist."""
     workspace = Workspace(GALLERY_SOURCE / stem)
-    resolution = workspace.resolve()
+    resolution = package_build(workspace)
     built = workspace.build_package(resolution.root, resolution)
     assert stem in {module.path for module in built}
 

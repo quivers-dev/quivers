@@ -184,6 +184,10 @@ class InvarianceReport(dx.Model):
 def corpus_files(roots: Iterable[str]) -> tuple[Path, ...]:
     """Every ``.qvr`` file under some roots.
 
+    A directory is searched recursively, passing over each project's ``.qvr``
+    package cache, whose entries are fetched dependencies and not sources of
+    the corpus. A root that names a file is kept as given.
+
     Parameters
     ----------
     roots : Iterable[str]
@@ -197,7 +201,19 @@ def corpus_files(roots: Iterable[str]) -> tuple[Path, ...]:
     found: list[Path] = []
     for root in roots:
         path = Path(root)
-        found.extend(sorted(path.rglob("*.qvr")) if path.is_dir() else [path])
+        if not path.is_dir():
+            found.append(path)
+            continue
+        files: list[Path] = []
+        for directory, children, names in path.walk():
+            if ".qvr" in children:
+                children.remove(".qvr")
+            files.extend(
+                directory / name
+                for name in names
+                if name.endswith(".qvr") and (directory / name).is_file()
+            )
+        found.extend(sorted(files))
     return tuple(found)
 
 
