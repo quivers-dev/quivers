@@ -391,9 +391,10 @@ test("account header, narrow profile editing, fallback initials, and palette per
     const writes = [];
     const avatar = "https://cdn.bsky.app/img/avatar/plain/alice";
     const foreignAvatar = "https://other.example/avatar.png";
+    const storageRedirect = "https://other.example/redirected-blob";
     const avatarRequests = [];
     page.on("request", request => {
-        if ([avatar, foreignAvatar].includes(request.url())) avatarRequests.push(request.url());
+        if ([avatar, foreignAvatar, storageRedirect].includes(request.url())) avatarRequests.push(request.url());
     });
     await page.addInitScript(did => localStorage.setItem("qv-index-account", did), ALICE);
     await page.route("**/*", async route => {
@@ -429,6 +430,19 @@ test("account header, narrow profile editing, fallback initials, and palette per
             return route.fulfill({ contentType: "image/svg+xml",
                 body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1"/></svg>' });
         }
+        if (url.hostname === "pds.example" && url.searchParams.get("collection") === "app.bsky.actor.profile") {
+            return route.fulfill({ json: { uri: `at://${ALICE}/app.bsky.actor.profile/self`, value: {
+                $type: "app.bsky.actor.profile",
+                avatar: { $type: "blob", mimeType: "image/png", size: 128, ref: { $link: "b" + "a".repeat(24) } },
+            } } });
+        }
+        if (url.hostname === "pds.example" && url.pathname.endsWith("/com.atproto.sync.getBlob")) {
+            return route.fulfill({ status: 307, headers: { location: storageRedirect, "access-control-allow-origin": "*" } });
+        }
+        if (url.hostname === "public.api.bsky.app" && url.pathname.endsWith("/app.bsky.actor.getProfile")) {
+            expect(url.searchParams.get("actor")).toBe(ALICE);
+            return route.fulfill({ json: { did: ALICE, avatar } });
+        }
         if (url.pathname === "/xrpc/app.bsky.actor.searchActorsTypeahead") {
             expect(url.searchParams.get("limit")).toBe("8");
             const query = url.searchParams.get("q");
@@ -447,7 +461,10 @@ test("account header, narrow profile editing, fallback initials, and palette per
         return route.abort();
     });
     await page.goto("https://quivers.dev/packages/");
-    await expect(page.locator(".qv-account-menu .qv-avatar")).toHaveText("AE");
+    const accountAvatar = page.locator(".qv-account-menu img.qv-avatar");
+    await expect(accountAvatar).toBeVisible();
+    await expect(accountAvatar).toHaveAttribute("src", avatar);
+    expect(avatarRequests).not.toContain(storageRedirect);
     await page.getByLabel("Account menu for @alice.example").press("Enter");
     await page.getByRole("link", { name: "Publisher profile" }).click();
     await page.getByRole("button", { name: "Edit profile" }).click();

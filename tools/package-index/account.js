@@ -130,16 +130,20 @@ export function indexAccount({ root, registry, load, publisherRoute, packageRout
             fallback.textContent = initials(handle);
             summary.setAttribute("aria-label", "Account menu for @" + handle);
         });
-        void registry.avatar(did).then(blob => {
-            if (!menu.isConnected || !blob || signal.aborted) return;
+        void registry.avatar(did).then(avatar => {
+            if (!menu.isConnected || !avatar || signal.aborted) return;
             const image = el("img", null, "qv-avatar");
             image.alt = "";
-            const url = URL.createObjectURL(blob);
-            blobURL = url;
+            image.referrerPolicy = "no-referrer";
+            const fromRepository = typeof avatar !== "string";
+            const url = fromRepository ? URL.createObjectURL(avatar) : avatar;
+            if (fromRepository) blobURL = url;
             image.onload = () => { if (menu.isConnected) fallback.replaceWith(image); };
             image.onerror = () => {
-                URL.revokeObjectURL(url);
-                if (blobURL === url) blobURL = undefined;
+                if (blobURL === url) {
+                    URL.revokeObjectURL(url);
+                    blobURL = undefined;
+                }
             };
             image.src = url;
         });

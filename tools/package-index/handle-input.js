@@ -1,4 +1,4 @@
-import { handleName, identity, publicURL, readText } from "./catalog.js";
+import { blueskyAvatarURL, handleName, identity, readText } from "./catalog.js";
 import { shortDescription } from "./discovery.js";
 import { el, initials } from "./dom.js";
 
@@ -11,11 +11,10 @@ async function suggestions(query, signal) {
     for (const actor of Array.isArray(actors) ? actors.slice(0, 8) : []) {
         const handle = handleName(actor?.handle);
         if (!handle || !identity(actor.did)) continue;
-        const avatar = publicURL(actor.avatar);
         found.set(handle, {
             handle,
             displayName: shortDescription(actor.displayName, 64),
-            avatar: avatar?.hostname === "cdn.bsky.app" ? avatar.href : null,
+            avatar: blueskyAvatarURL(actor.avatar),
         });
     }
     return [...found.values()];

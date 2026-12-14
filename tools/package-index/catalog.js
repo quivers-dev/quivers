@@ -30,6 +30,11 @@ export function publicURL(value) {
     }
 }
 
+export function blueskyAvatarURL(value) {
+    const url = publicURL(value);
+    return url?.hostname === "cdn.bsky.app" ? url.href : null;
+}
+
 export function identity(did) {
     if (typeof did !== "string" || did.length > 256) return null;
     if (PLC.test(did)) return "https://plc.directory/" + did;
@@ -361,9 +366,14 @@ export function registry(fetcher, signal) {
                 !Number.isInteger(avatar.size) || avatar.size < 1 || avatar.size > 1_000_000) return null;
             const blobQuery = new URLSearchParams({ did, cid: avatar.ref.$link });
             const response = await fetcher(base + "/xrpc/com.atproto.sync.getBlob?" + blobQuery, {
-                credentials: "omit", referrerPolicy: "no-referrer", redirect: "error",
+                credentials: "omit", referrerPolicy: "no-referrer", redirect: "manual",
                 signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
             });
+            if (response.type === "opaqueredirect") {
+                const url = "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?" + new URLSearchParams({ actor: did });
+                const profile = JSON.parse(await readText(fetcher, url, signal, 32_000));
+                return profile?.did === did ? blueskyAvatarURL(profile.avatar) : null;
+            }
             if (!response.ok || response.headers.get("content-type")?.split(";")[0] !== avatar.mimeType) return null;
             const chunks = [];
             let size = 0;
