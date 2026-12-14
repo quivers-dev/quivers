@@ -23,6 +23,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 - Literate package documentation renders inline and displayed mathematics. Code blocks and tables share the surrounding text’s reading width. Long lines and wide tables scroll inside their blocks.
 - The package index and package pages show declared dependencies between visible packages, including connections between neighbors of the selected package.
+- `qvr hash` searches a directory for sources without entering the `.qvr` package cache of each project, whose fetched dependencies are not sources of that project.
 
 ## [0.88.0] - 2026-12-11
 

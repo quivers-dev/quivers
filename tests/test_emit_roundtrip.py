@@ -33,6 +33,7 @@ import pytest
 
 from quivers.dsl import parse
 from quivers.dsl.emit import module_to_source
+from quivers.incremental.migration_gate import corpus_files
 from tests.test_doc_blocks import _QVR_BLOCKS
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -44,9 +45,7 @@ _QVR_FILES = (_REPO_ROOT / "regression.qvr",)
 
 
 def _collect_qvr_files() -> list[Path]:
-    files: list[Path] = []
-    for root in _QVR_ROOTS:
-        files.extend(sorted(root.rglob("*.qvr")))
+    files = list(corpus_files(str(root) for root in _QVR_ROOTS))
     files.extend(f for f in _QVR_FILES if f.is_file())
     return files
 

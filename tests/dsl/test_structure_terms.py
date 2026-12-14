@@ -23,6 +23,7 @@ from quivers.dsl.structure_terms import (
     structure_layer,
     structured_module,
 )
+from quivers.incremental import migration_gate
 from quivers.incremental.identity import check_source
 from quivers.qiec.structures import (
     StructureDecl,
@@ -75,11 +76,7 @@ def corpus_files() -> list[Path]:
     list[Path]
         The files, sorted within each root.
     """
-    files: list[Path] = []
-    for root in CORPUS:
-        path = ROOT / root
-        files.extend(sorted(path.rglob("*.qvr")) if path.is_dir() else [path])
-    return files
+    return list(migration_gate.corpus_files(str(ROOT / root) for root in CORPUS))
 
 
 def test_every_corpus_structure_statement_decodes_to_itself() -> None:
