@@ -2,48 +2,65 @@
 
 ## Overview
 
-Can *Every man saw a woman* be true if each man saw a different woman? This
-scenario can make the surface reading true ($\forall\exists$). The inverse
-reading ($\exists\forall$) requires a woman whom all the men saw. Barker
-derives the inverse reading in (17c) and obtains the surface reading by
-giving the subject's continuation computation priority over the verb
-phrase's in (18b). [Barker (2002), §§2.3–2.4](https://cb125.github.io/Papers/barker-continuations.pdf)
+*Every man saw a woman* has two readings: a surface reading, on which
+each man saw a possibly different woman, and an inverse reading, on
+which one woman was seen by every man.
+[Barker (2002)](https://doi.org/10.1023/A:1022183511876)
+derives both readings from one syntactic
+structure, with each quantified noun phrase interpreted in situ. To do
+this, he lets an expression denote a function on its own *continuation*,
+i.e. on the function that maps the expression's value to the meaning of
+the sentence that contains it. A quantified noun phrase is then an
+expression whose meaning makes use of its continuation, and the two
+readings correspond to the two orders in which a clause can supply
+continuations to its subject and its verb phrase.
 
-The chart derives both readings from a shared lexicon. We check the logical
-forms and evaluate them in a scenario where they differ in truth value. We
-then use the same construction with *Every linguist admires some model* to
-estimate a reading preference from simulated truth-value judgments.
+We reproduce this analysis as a weighted chart grammar. We first state
+the continuized meanings and Barker's two clause rules, then show how
+five QVR rules and a lexicon derive both readings of his example as
+chart items, and finally check those readings against independently
+constructed logical forms and against finite models. Since the chart is
+weighted, we also estimate a preference between the readings from
+simulated truth-value judgments, a step that the paper does not take.
 
 ## QVR source
 
-The manifest exposes the root module and declares the CCG package dependency.
+The manifest exposes the root module and declares the dependency on the
+[`ccg`](https://github.com/quivers-dev/ccg) package.
 
 ```toml
 --8<-- "docs/examples/source/quantifier_scope/qvr.toml"
 ```
 
-The continuations module defines the category `Cont(NP)` and the rules
-that combine two quantified arguments.
+The module `quantifier_scope.continuations` declares the category
+`Cont(A)` of a constituent whose meaning takes a continuation for an
+`A`, along with the five rules that combine such a constituent with its
+neighbor.
 
 ```qvr
 --8<-- "docs/examples/source/quantifier_scope/quantifier_scope/continuations.qvr"
 ```
 
-The lexicon module states the categories and meanings of the words.
+The module `quantifier_scope.words` assigns each word a category and a
+constant for its meaning.
 
 ```qvr
 --8<-- "docs/examples/source/quantifier_scope/quantifier_scope/words.qvr"
 ```
 
-The root module inherits application and quotation from `ccg.semantics`.
-For instance, forward application combines *every* with *man* and builds
-`App(every_q, man_p)` as the meaning of the quantified noun phrase.
-[CCG 0.2.0, ccg.semantics, Extending the chart](https://quivers.dev/packages/?package=at%3A%2F%2Fdid%3Aplc%3Af5ikyd5ukm7tugfwrqb5mbpq%2Fdev.quivers.package.package%2Fccg&version=0.2.0&module=ccg.semantics#qvr-doc-extending-the-chart)
+The root module takes its two application rules from the
+[`Application` signature of `ccg.semantics`](https://github.com/quivers-dev/ccg/blob/main/ccg/semantics.qvr.md#extending-the-chart),
+in which the meaning of a functor applies to the meaning of its argument
+on either side. Forward application, for instance, combines *every* with
+*man*.
 
 <!-- compile: false, because this rule is part of the Application signature in ccg.semantics -->
 ```qvr
     rule forward_application : span(I, K, Fwd(X, Y), F), span(K, J, Y, A) |- span(I, J, X, App(F, A))
 ```
+
+The deduction `QScope` combines application with the continuation rules
+and the lexicon, and `reading` normalizes the meaning of a chart item.
 
 ```qvr
 --8<-- "docs/examples/source/quantifier_scope/quantifier_scope.qvr"
@@ -51,78 +68,138 @@ For instance, forward application combines *every* with *man* and builds
 
 ## Understanding the model
 
-A generalized quantifier denotes a function from properties to truth
-values, of type $(e \to t) \to t$. In continuation terms, the property is
-what the rest of the sentence would do with an individual. With
-$\mathrm{Cont}(A) = (A \to t) \to t$, the determiner maps a noun of type
-$e \to t$ to a computation of type $\mathrm{Cont}(e)$. Proper names denote
-individuals, and verbs have their usual predicate types. Quantified noun
-phrases introduce continuations.
+Let \(e\) be the type of individuals and \(t\) the type of truth values.
+A continuation for an expression of type \(\alpha\) has type \(\alpha
+\to t\), and the continuized meaning of that expression has type
 
-With a single quantifier we can pass the rest of the clause directly to its
-computation. For instance, *Every linguist sleeps* denotes
-$\mathsf{every}(\mathsf{linguist})(\mathsf{sleep})$. With two quantifiers we
-can give either computation priority. When the subject comes first, the
-choice of object can depend on the individual bound by the subject. In the
-reverse order, a single object serves as the witness across the subjects.
+\[
+\mathrm{Cont}(\alpha) = (\alpha \to t) \to t.
+\]
 
-| Reading of *Every man saw a woman* | Truth condition |
-| --- | --- |
-| Subject first | $\forall x\,[\mathsf{man}(x) \to \exists y\,(\mathsf{woman}(y) \wedge \mathsf{saw}(x,y))]$ |
-| Object first | $\exists y\,[\mathsf{woman}(y) \wedge \forall x\,(\mathsf{man}(x) \to \mathsf{saw}(x,y))]$ |
+At \(\alpha = e\), this is the type of a
+[generalized quantifier](https://en.wikipedia.org/wiki/Generalized_quantifier).
+Applied to a lexical noun, the determiner meanings in Barker's (16)
+yield the following noun phrase meanings.
+
+\[
+\semb{\textit{every man}} = \lambda k.\, \forall x.\, \mathbf{man}(x) \to k(x)
+\qquad
+\semb{\textit{a woman}} = \lambda k.\, \exists y.\, \mathbf{woman}(y) \wedge k(y)
+\]
+
+Write \(H\) for the meaning of the subject, \(G\) for that of the
+object, and \(F\) for that of the verb, which takes its object before
+its subject, as in Barker's \(\mathbf{saw}\,y\,x\). The verb phrase
+passes its object a continuation that applies the verb.
+
+\[
+V = \lambda k.\, G(\lambda y.\, k(F\,y))
+\]
+
+Barker's (18) then gives two continuized meanings for the rule that
+forms a sentence from a subject and a verb phrase.
+
+\[
+\text{(18a)} \quad \lambda p.\, V(\lambda P.\, H(\lambda x.\, p(P\,x)))
+\qquad
+\text{(18b)} \quad \lambda p.\, H(\lambda x.\, V(\lambda P.\, p(P\,x)))
+\]
+
+In Barker's terms, (18a) gives the verb phrase priority over the
+subject, and (18b) gives the subject priority over the verb phrase.
+Applying each meaning to the trivial continuation \(\lambda z.\,z\) and
+reducing yields the two readings of the sentence.
+
+| Rule | Reading | Reduced meaning | Truth condition |
+| --- | --- | --- | --- |
+| (18b) | surface | \(H(\lambda x.\, G(\lambda y.\, F\,y\,x))\) | \(\forall x.\, \mathbf{man}(x) \to \exists y.\, \mathbf{woman}(y) \wedge \mathbf{saw}\,y\,x\) |
+| (18a) | inverse | \(G(\lambda y.\, H(\lambda x.\, F\,y\,x))\) | \(\exists y.\, \mathbf{woman}(y) \wedge \forall x.\, \mathbf{man}(x) \to \mathbf{saw}\,y\,x\) |
+
+The inverse reading is the one that Barker gives in his (17c), since
+the grammar that he states first contains (18a) alone. Adding (18b)
+yields the ambiguity.
 
 ## Walkthrough
 
-Forward application combines a determiner with a noun to produce
-`Cont(NP)`. The remaining rules determine when that computation can take
-another constituent as its continuation.
+Barker continuizes every expression, so that a name or a verb with
+direct meaning \(c\) denotes \(\lambda k.\,k(c)\). The QVR fragment
+instead leaves the meanings of names, nouns, and verbs in direct style
+and continuizes only the quantified noun phrases. It thus has one rule
+for each way in which a continuized constituent can combine with its
+neighbor, and the meaning of each rule is what Barker's rules reduce to
+when the direct constituent is lifted.
 
-| Rule | Operation |
-|---|---|
-| `map_obj` | Map the verb meaning $F$ over an object computation $G$, giving $\lambda k.\,G(\lambda y.\,k(F(y)))$. |
-| `lower_s` | Pass a pure verb phrase meaning $F$ to a quantified subject $G$, giving $G(F)$. |
-| `lower_o` | Apply the verb phrase computation to a pure subject meaning and lower the result. |
-| `surface` | Sequence the subject computation before the verb phrase computation and lower the result. |
-| `inverse` | Sequence the verb phrase computation before the subject computation and lower the result. |
+| Rule | Premises | Meaning of the conclusion |
+| --- | --- | --- |
+| `map_obj` | a verb \(F\) and a continuized object \(G\) | \(\lambda k.\, G(\lambda y.\, k(F\,y))\) |
+| `lower_s` | a continuized subject \(G\) and a direct verb phrase \(F\) | \(G(F)\) |
+| `lower_o` | a direct subject \(X\) and a continuized verb phrase \(V\) | \(V(\lambda g.\, g\,X)\), after reduction |
+| `surface` | a continuized subject \(H\) and a continuized verb phrase \(V\) | (18b) applied to \(\lambda z.\,z\) |
+| `inverse` | a continuized subject \(H\) and a continuized verb phrase \(V\) | (18a) applied to \(\lambda z.\,z\) |
 
-Write the subject computation as $H$ and the verb phrase computation as
-$\lambda k.\,G(\lambda y.\,k(F(y)))$. Lowering with the identity
-continuation gives $H(\lambda x.\,G(\lambda y.\,F(y)(x)))$ in the surface
-rule and $G(\lambda y.\,H(\lambda x.\,F(y)(x)))$ in the inverse rule.
-To recover those normal forms, `reading` quotes the chart items and
-reduces the application of each abstraction to its argument.
+The rules write these meanings unreduced. `Lam` is a binder, declared by
+the `Binding` signature that `Continuations` extends, and `Var` marks an
+occurrence of the variable that a `Lam` binds. The three rules that
+conclude a sentence apply its meaning to the identity continuation, so a
+sentence has a direct meaning.
 
-An explicit rule for the applicative unit would add a second derivation of
-the reading that `lower_s` already derives, since
-$\mathrm{pure}\,f \circledast x = \mathrm{map}\,f\,x$. The test below uses
-unit weights, so a goal item with log weight zero has one derivation. The
-`depth=4` bound accommodates the categories of this lexicon.
+The fragment has no rule that lifts a direct meaning \(c\) to \(\lambda
+k.\,k(c)\). With such a rule, a sentence with one quantifier would have
+further derivations, through `surface` and `inverse`, of the reading
+that `lower_s` or `lower_o` already derives.
 
-Both slash constructors take the result before the argument. In Lambek
-notation, `Fwd(A, B)` is $A/B$ and `Bwd(A, B)` is $B\backslash A$. The
-latter is written $A\backslash B$ in CCG. [CCG example](ccg.md)
+In the lexicon, a determiner has category `Fwd(Cont(NP), N)`. Forward
+application to a noun thus yields an item of category `Cont(NP)` whose
+meaning is, for instance, `App(every_q, man_p)`. The grammar leaves the
+constants `every_q` and `some_q` uninterpreted: a logical form applies
+each to a restrictor and then to a scope, and the finite models below
+supply their quantificational force. The words *a* and *some* share the
+constant `some_q`.
 
-The constants `every_q` and `some_q` take a restrictor and a scope, and
-`admire_p` takes its object before its subject. `Lam` binds variables in
-a rule conclusion, which quotation represents using de Bruijn indices.
+Both slash constructors take the result before the argument. `Fwd(A, B)`
+is thus \(A/B\), and `Bwd(A, B)` is \(A\backslash B\) in the notation of
+the [CCG example](ccg.md), which Lambek's notation writes
+\(B\backslash A\). The bound `depth=4` on the constructor depth of
+categories is enough for the categories that this lexicon derives.
 
-`fit_scope` calls `QScope.run(sentence)`. The call infers the token
-extent from `sentence` and returns the chart's goal log weight, the
-log-sum over both readings for a doubly quantified sentence. The judgment
-model below uses the individual readings and their weights from the agenda.
+`QScope` evaluates the rules over the
+[log semiring](../semantics/algebras.md), with a learnable log weight on
+each lexical entry and rule. The weight of a goal item is thus the sum
+of the log weights in its derivation, and the chart's goal weight is the
+log of the sum of the exponentiated weights of its goal items. A
+sentence with two quantifiers has two goal items, one concluded by
+`surface` and one by `inverse`, which differ in their meanings.
+
+The clause `deriving (Quote[M.Sign via scope_quote])` lets `reading`
+[quote a chart item](../reference/qvr/composable-deductions.md#reification-along-an-extension)
+as a `Sign` of `ccg.semantics`, where `scope_quote` supplies the clauses
+for this fragment's categories and constants. The function
+[`normal_meaning`](https://github.com/quivers-dev/ccg/blob/main/ccg/semantics.qvr.md#interpreting-a-quotation)
+then reduces the quoted meaning to a normal form in which bound
+variables are
+[de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index).
+
+The program `fit_scope` calls `QScope.run(sentence)`, a
+[generated computation](../reference/qvr/generated-computations.md) that
+returns the goal log weight of the sentence, and adds that weight to the
+log joint.
 
 ## Try it
 
 ### Check the logical forms of the readings
 
 Run `qvr lock` and `qvr fetch` in `docs/examples/source/quantifier_scope`
-with Quivers 0.88 and the `layers` extra installed. Run the Python blocks
-from the repository root.
+to fetch the `ccg` dependency, then run the Python blocks from the
+repository root.
 
-The first block normalizes each full-sentence reading and compares it to an
-independently constructed term. The three doubly quantified sentences each
-have two readings, and the other four have one apiece. In the closed terms,
-de Bruijn index zero refers to the innermost binder.
+The first block parses seven sentences: three with two quantifiers,
+including Barker's, and four with at most one.
+[`Program.chart_item`](../api/program.md#quivers.program.Program.chart_item)
+reads each goal item as a value that `reading` accepts, and
+[`host_result`](../api/structural/runtime.md#quivers.structural.runtime.host_result)
+returns the normal form as a term. We compare each normal form with a
+term that we construct independently, in which index zero refers to the
+innermost binder.
 
 ```python
 import itertools
@@ -221,11 +298,17 @@ for sentence, expected in CASES.items():
     assert all(no_redex(term) and closed(term) for term in found)
 ```
 
-The second block evaluates the readings in finite models. The test for
-Barker's sentence gives each man a different woman
-whom he saw. We also check all sixteen admiration relations between two
-linguists and two models. Some make the surface reading true and the inverse
-reading false, though the inverse reading entails the surface reading.
+Each sentence with two quantifiers has exactly the two expected
+readings, and each of the other four has one. Every reading is closed
+and contains no application of an abstraction. Under unit weights each
+goal item has log weight zero, so the goal weight is the log of the
+number of readings, and the log joint of `fit_scope` equals it.
+
+The second block interprets the logical forms in finite models, with
+`every_q` and `some_q` as the universal and existential quantifiers over
+a restrictor. We evaluate Barker's sentence in a model in which two men
+each saw a different woman, and the linguist sentence under all sixteen
+admiration relations between two linguists and two models.
 
 ```python
 def denote(term, model, env=()):
@@ -275,18 +358,43 @@ assert separating > 0
 print(f"inverse entails surface; {separating} of {2 ** len(pairs)} models separate them")
 ```
 
+In the model for Barker's sentence, the surface reading is true and the
+inverse reading is false. Across the sixteen relations, the inverse
+reading entails the surface reading, and two relations make the surface
+reading true and the inverse reading false.
+
 ### A judgment model over readings
 
-A listener hears the sentence in a scenario, resolves its scope, and
-reports whether the sentence is true. The report is wrong with probability
-$\epsilon$. The probability of reading $r$ is
-$p(r \mid s) = \alpha[\mathrm{S}, \phi_r] / \sum_{r'} \alpha[\mathrm{S}, \phi_{r'}]$,
-the weight of its chart item divided by the sum over readings.
+Barker's grammar determines which readings a sentence has. Because the
+chart is weighted, the same derivations also define a distribution over
+those readings. Let \(w_r\) be the log weight of the goal item that
+bears reading \(r\) of a sentence \(s\).
 
-In scenario A, each linguist admires a different model, and only the
-surface reading is true. Both readings are true in scenario B, where
-all the linguists admire the same model. We set the chart's weights to
-give the surface reading probability $0.7$ and simulate $800$ trials.
+\[
+p(r \mid s) = \frac{\exp(w_r)}{\sum_{r'} \exp(w_{r'})}
+\]
+
+Suppose that a participant hears \(s\) in a scenario \(c\), resolves its
+scope to a reading \(r\) drawn from this distribution, and reports
+whether the sentence is true, erring with probability \(\epsilon\). With
+\(\phi_r\) the logical form of \(r\), the judgment \(y\) is then
+distributed as follows.
+
+\[
+P(y = 1 \mid r, c) =
+\begin{cases}
+1 - \epsilon & \text{if } \phi_r \text{ is true in } c \\
+\epsilon & \text{otherwise}
+\end{cases}
+\]
+
+We simulate 800 judgments of *Every linguist admires some model* with
+\(\epsilon = 0.1\). In scenario A each of three linguists admires a
+different model, so only the surface reading is true. In scenario B all
+three admire the same model, so both readings are true. The block sets
+the log weight of the `surface` rule so that \(p(\text{surface} \mid s)
+= 0.7\), then draws a scenario, a reading, and a judgment for each
+trial.
 
 ```python
 # Scenario A: each linguist admires a different model, so only the
@@ -336,13 +444,17 @@ p_true = torch.where(truth[scenario, reading] > 0, 1 - EPSILON, EPSILON)
 judgment = torch.bernoulli(p_true)
 ```
 
-The fit starts from zero weights and maximizes
-$\sum_n \log \sum_r p(r \mid s)\, p(y_n \mid r, \text{scenario}_n)$,
-summing over the readings in the chart. Since both readings have the
-same truth value in scenario B, those trials contribute a constant to
-the likelihood. The fitted preference matches the closed-form estimate
-based on scenario A and lies within $0.1$ of the generating preference.
-With $400$ trials in scenario A, the standard error is about $0.03$.
+The fit starts from zero weights and maximizes the marginal likelihood
+of the judgments, summing over the readings in the chart.
+
+\[
+\sum_n \log \sum_r p(r \mid s)\, P(y_n \mid r, c_n)
+\]
+
+Both readings have the same truth value in scenario B, so those trials
+contribute a constant, and the maximum likelihood estimate has a closed
+form in the mean judgment \(\bar{y}_A\) of scenario A, namely
+\((\bar{y}_A - \epsilon) / (1 - 2\epsilon)\).
 
 ```python
 # Fit: the likelihood of a judgment marginalizes the reading through
@@ -369,23 +481,49 @@ assert abs(fitted - closed_form) < 0.01
 assert abs(fitted - TRUE_PREFERENCE) < 0.1
 ```
 
+The fitted preference for the surface reading is \(0.775\), which
+matches the closed-form estimate to three decimal places. With about
+400 trials in scenario A, the standard error of that estimate is about
+\(0.03\), so for this seed the fit lies about two and a half standard
+errors above the generating value of \(0.7\).
+
 ## Categorical perspective
 
-The continuation monad is noncommutative, so evaluating its computations in
-different orders can yield different results. The two clause rules apply
-the function computation to the argument computation in the two orders,
-then run the result with the identity continuation. A LogProb chart sums the
-weights of both derivations. Dividing the weight of each reading by this sum
-gives the conditional distribution used in the fit.
+`Cont` is the
+[continuation monad](https://ncatlab.org/nlab/show/continuation+monad)
+with result type \(t\). Its unit is the lifting \(c \mapsto \lambda
+k.\,k(c)\), and `map_obj` is its action on a function. The monad is not
+[commutative](https://ncatlab.org/nlab/show/commutative+monad): applying
+a computation of a function to a computation of an argument depends on
+which computation runs first. The rules `surface` and `inverse` are
+these two orders of application, each followed by evaluation at the
+identity continuation.
 
-## Connections
+## Discussion
 
-Both this fragment and the type-logical grammar distinguish which side
-of a functor its argument occurs on. The type-logical package inherits its
-application rules from the shared categorial signatures.
-[Categorial categories and rule signatures](https://quivers.dev/packages/?package=at%3A%2F%2Fdid%3Aplc%3Af5ikyd5ukm7tugfwrqb5mbpq%2Fdev.quivers.package.package%2Fcategorial&version=0.2.0&module=categorial#qvr-doc-what-do-two-categorial-grammars-share)
-[Type-logical application and composition](https://quivers.dev/packages/?package=at%3A%2F%2Fdid%3Aplc%3Af5ikyd5ukm7tugfwrqb5mbpq%2Fdev.quivers.package.package%2Ftlg&version=0.2.0&module=tlg#qvr-doc-application-and-composition)
-[Type-logical gallery example](type-logical.md)
+Barker's two continuized clause rules become two chart rules, and the
+readings that his grammar assigns to *Every man saw a woman* become two
+goal items whose normal forms match (17c) and its surface counterpart.
+Since each rule carries a weight, the preference between the readings is
+a parameter that judgment data can constrain. The judgments here are
+simulated, though, so the fit shows only that the preference is
+identifiable from scenarios that separate the readings.
 
-A prover can use logical forms like these given rules for their quantifiers
-and relations. [Montague NLI](montague-nli.md)
+The fragment is narrower than the paper's grammar in three respects.
+First, it continuizes quantified noun phrases in the subject and object
+positions of a transitive clause, whereas Barker's schema (his §5)
+continuizes an arbitrary grammar. Second, its determiners are
+uninterpreted constants, whereas Barker states their truth conditions in
+terms of continuations. Third, it does not cover the scope islands and
+generalized coordination that Barker analyzes in his §3 and §4.
+
+The directional categories relate this fragment to the
+[type-logical example](type-logical.md). The
+[`tlg`](https://github.com/quivers-dev/tlg/blob/main/tlg.qvr.md#application-and-composition)
+package takes its application rules from the signatures of the
+[`categorial`](https://github.com/quivers-dev/categorial/blob/main/categorial.qvr.md#building-a-deduction)
+package, which likewise distinguish the side on which a functor finds
+its argument. The logical forms that `reading` returns could also serve
+as premises for a prover of the kind in
+[Montague NLI](montague-nli.md), which instead builds its logical forms
+in normal form within the chart.
