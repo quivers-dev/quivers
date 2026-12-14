@@ -4,6 +4,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Changed
+
+- The Minimalist Grammar reading-time example, Tenure in Minimalist Parsing, computes its Tenure values with `mg.memory` from the `mg` package. The gallery's package-backed examples require the current releases of `grammar`, `categorial`, `ccg`, and `mg`.
+
 ## [0.89.0] - 2026-12-14
 
 ### Added

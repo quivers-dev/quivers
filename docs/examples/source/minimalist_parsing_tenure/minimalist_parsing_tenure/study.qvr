@@ -1,5 +1,5 @@
-import bayesian_semantics_case_study (reading_times)
-import bayesian_semantics_case_study.tenure (figure_one_tenure)
+import minimalist_parsing_tenure (reading_times)
+import minimalist_parsing_tenure.tenure (figure_one_tenure)
 
 experiment replay_reading_times
     program reading_times

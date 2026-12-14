@@ -2,7 +2,7 @@
   "version": 1,
   "inputs": [
     {
-      "module": "bayesian_semantics_case_study/study.qvr",
+      "module": "minimalist_parsing_tenure/study.qvr",
       "experiment": "replay_reading_times",
       "role": "data",
       "name": "reading_time_ms",

@@ -123,5 +123,6 @@ model can run on a backend, use `qvr check --target` on its source.
 The [execution reference](execution-and-tooling.md) distinguishes reference
 execution, fitting, and target emission. The [experiment reference](experiments.md)
 gives the commands for locking inputs and checking saved results. The
-[Bayesian semantics case study](../../examples/bayesian-semantics-case-study.md)
-shows how a parser's inside weight enters a statistical model's log joint.
+[Tenure in Minimalist Parsing](../../examples/minimalist-parsing-tenure.md)
+example shows how a measure computed from a checked proof, the memory load of a
+top-down parser at each word, enters a statistical model as a predictor.

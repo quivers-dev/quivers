@@ -273,5 +273,5 @@ The QVR tutorials on [indexed data and total functions](../../tutorials/qvr/09-i
 [effects and handlers](../../tutorials/qvr/10-effects-and-handlers.md),
 [parsing as an effectful computation](../../tutorials/qvr/11-parsing-and-search.md), and
 [tree autoencoders](../../tutorials/qvr/12-structural-autoencoders.md) build one feature
-each. The [Bayesian Semantics Case Study](../../examples/bayesian-semantics-case-study.md)
-uses a typed Minimalist Grammar proof to derive a predictor for a reading-time model.
+each. The [Tenure in Minimalist Parsing](../../examples/minimalist-parsing-tenure.md)
+example uses a typed Minimalist Grammar proof to derive a predictor for a reading-time model.

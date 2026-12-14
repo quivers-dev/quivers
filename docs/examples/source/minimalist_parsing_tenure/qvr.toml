@@ -1,0 +1,14 @@
+[package]
+name = "minimalist_parsing_tenure"
+version = "0.1.0"
+quivers = ">=0.88"
+modules = [
+    "minimalist_parsing_tenure",
+    "minimalist_parsing_tenure.grammar",
+    "minimalist_parsing_tenure.tenure",
+    "minimalist_parsing_tenure.study",
+]
+
+[dependencies]
+grammar = "0.3.0"
+mg = "0.3.0"

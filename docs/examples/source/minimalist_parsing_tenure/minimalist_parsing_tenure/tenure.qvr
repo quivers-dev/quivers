@@ -1,0 +1,95 @@
+import minimalist_parsing_tenure.grammar as G
+import grammar.derivation as V
+import mg.chains as M
+import mg.derivations as T
+import mg.memory as S
+import std.data as D
+
+# The proof step that the located proof pronounces at a token.
+define spoken_at(token : Int, tree : V.Tree[T.ProofStep]) : D.Option[T.ProofStep] !{} =
+    case tree
+        V.Tip(step, V.AtToken(index)) if index == token =>
+            return D.Some(step)
+        V.Tip(_, _) =>
+            return D.None
+        V.DerivationBranch(_, children) =>
+            spoken_among(token, children)
+
+define spoken_among(token : Int, children : D.List[V.Tree[T.ProofStep]]) : D.Option[T.ProofStep] !{} =
+    case children
+        D.Nil =>
+            return D.None
+        D.Cons(child, rest) =>
+            let found <- spoken_at(token, child)
+            case found
+                D.Some(step) =>
+                    return D.Some(step)
+                D.None =>
+                    spoken_among(token, rest)
+
+define visit_of(step : T.ProofStep, visits : D.List[S.Visit]) : D.Option[S.Visit] !{} =
+    case visits
+        D.Nil =>
+            return D.None
+        D.Cons(visit, rest) =>
+            case visit.step == step
+                true =>
+                    return D.Some(visit)
+                false =>
+                    visit_of(step, rest)
+
+# The parser's visit to the leaf pronounced at a token, if the proof converges.
+define token_visit(token : Int) : D.Option[S.Visit] !{} =
+    let rules <- M.standard()
+    let entries <- G.lexicon()
+    let proof <- G.proof()
+    let located <- S.locate(rules, entries, "c", proof)
+    let visits <- S.annotate(rules, entries, "c", proof)
+    case (located, visits)
+        (D.Some(tree), D.Some(all)) =>
+            let step <- spoken_at(token, tree)
+            case step
+                D.Some(leaf) =>
+                    visit_of(leaf, all)
+                D.None =>
+                    return D.None
+        _ =>
+            return D.None
+
+export define figure_one_steps(token : Int) : D.Option[Int * Int] !{} =
+    let visit <- token_visit(token)
+    case visit
+        D.Some(v) =>
+            return D.Some((v.index, v.outdex))
+        D.None =>
+            return D.None
+
+define tenure_at(token : Int) : Real !{} =
+    let visit <- token_visit(token)
+    case visit
+        D.Some(v) =>
+            let steps <- S.tenure(v)
+            return real(steps)
+        D.None =>
+            return -1.0
+
+export family TokenValues : Type = Real[Fin 5]
+
+export define figure_one_tenure() : TokenValues !{} =
+    let who <- tenure_at(0)
+    let auxiliary <- tenure_at(1)
+    let determiner <- tenure_at(2)
+    let noun <- tenure_at(3)
+    let verb <- tenure_at(4)
+    return [who, auxiliary, determiner, noun, verb]
+
+test "the parser's traversal recovers the five lexical Index and Outdex pairs" =
+    expect figure_one_steps(0) == D.Some((8, 9))
+    expect figure_one_steps(1) == D.Some((3, 10))
+    expect figure_one_steps(2) == D.Some((11, 12))
+    expect figure_one_steps(3) == D.Some((11, 13))
+    expect figure_one_steps(4) == D.Some((8, 16))
+    expect figure_one_steps(5) == D.None
+
+test "lexical Tenure is measured in parser steps" =
+    expect figure_one_tenure() == [1.0, 7.0, 1.0, 2.0, 8.0] exactly

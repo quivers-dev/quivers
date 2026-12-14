@@ -127,7 +127,7 @@ python tools/fetch_gallery_packages.py
 - [Lexical-Uncertainty RSA](lexical-uncertainty-rsa.md): the specificity
   implicature of *some* in the lexical-uncertainty model of
   [Bergen, Levy & Goodman (2016)](https://doi.org/10.3765/sp.9.20).
-- [Bayesian Semantics Case Study](bayesian-semantics-case-study.md): the
+- [Tenure in Minimalist Parsing](minimalist-parsing-tenure.md): the
   word-by-word Tenure values of
   [De Santo (2025)](https://doi.org/10.18653/v1/2025.cmcl-1.5) for a
   wh-question, computed from a checked Minimalist Grammar derivation and
@@ -149,7 +149,7 @@ Find an example by the QVR construct it uses.
 | conditioned string relations | [Name Phylogeny](name-phylogeny.md) | pairwise conditional log probabilities feed the tree likelihood |
 | syntax declaration, encoder, decoder, and loss | [Term Autoencoder](term-autoencoder.md) | `Program.run("reconstruct", term)` against the loss registry, and a gradient step through the encoder and decoder |
 | collection traversal, nested computation calls, an indexed family, and a `marginalize` block | [Lexical-Uncertainty RSA](lexical-uncertainty-rsa.md) | `map` and `fold` for normalization, `traverse` over utterances, worlds, and lexica, and the `Chose` and `Unanswered` cases of `interpret` |
-| package imports, derivation trees with input locations, and an experiment `let` binding | [Bayesian Semantics Case Study](bayesian-semantics-case-study.md) | a Minimalist Grammar proof projected to a `grammar.derivation` tree, a recursive traversal of that tree, and its result bound as program data |
+| package imports, a parser annotation computed from a proof, and an experiment `let` binding | [Tenure in Minimalist Parsing](minimalist-parsing-tenure.md) | `mg.memory`'s `locate` and `annotate` applied to a Minimalist Grammar proof, the lookup of each word's `Visit` in the located tree, and the Tenure values bound as program data |
 
 Execution by the reference evaluator and translation to a backend require different capabilities. A source can run in the reference evaluator even when a target cannot translate one of its operations.
 

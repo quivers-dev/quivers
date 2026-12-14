@@ -382,7 +382,7 @@ nav:
       - Referent Choice and Pronoun Judgments: examples/referent-judgments.md
       - Term Autoencoder: examples/term-autoencoder.md
       - Lexical-Uncertainty RSA: examples/lexical-uncertainty-rsa.md
-      - Bayesian Semantics Case Study: examples/bayesian-semantics-case-study.md
+      - Tenure in Minimalist Parsing: examples/minimalist-parsing-tenure.md
   - API:
     - Overview: api/index.md
     - Standard library:

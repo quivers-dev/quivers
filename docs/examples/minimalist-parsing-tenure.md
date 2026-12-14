@@ -1,4 +1,4 @@
-# Bayesian Semantics Case Study
+# Tenure in Minimalist Parsing
 
 ## Overview
 
@@ -17,14 +17,15 @@ English subject and object relative clauses beyond what surprisal
 provides.
 
 We reproduce the worked example in §2.3 and Figure 1 of that paper: the
-five Tenure values for *Who do the Gems love?*, computed from an MG
-derivation that a QVR test checks. We do not reproduce the paper's
-empirical analysis. In its place, a regression of five constructed
-reading times on Tenure shows how a QVR experiment passes a measure
-computed from a proof to a probabilistic program. We first define the
-measure and the regression, then describe the four modules that compute
-them, and finally run the tests and check the program's log joint
-against a direct calculation.
+five Tenure values for *Who do the Gems love?*, which the
+[`mg.memory`](https://github.com/quivers-dev/mg/blob/main/mg/memory.qvr.md)
+module computes from an MG derivation that a QVR test checks. We do not
+reproduce the paper's empirical analysis. In its place, a regression of
+five constructed reading times on Tenure shows how a QVR experiment
+passes a measure computed from a proof to a probabilistic program. We
+first define the measure and the regression, then describe how the four
+modules compute them, and finally run the tests and check the program's
+log joint against a direct calculation.
 
 ## QVR source
 
@@ -33,36 +34,37 @@ The manifest declares dependencies on the
 [`mg`](https://github.com/quivers-dev/mg) packages.
 
 ```toml
---8<-- "docs/examples/source/bayesian_semantics_case_study/qvr.toml"
+--8<-- "docs/examples/source/minimalist_parsing_tenure/qvr.toml"
 ```
 
-The grammar module states the lexicon and the derivation, checks that
-the derivation yields the sentence, and assigns each leaf of the
-derivation a location in the input.
+The grammar module states the lexicon and the derivation and checks
+that the derivation yields the sentence.
 
 ```qvr
---8<-- "docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study/grammar.qvr"
+--8<-- "docs/examples/source/minimalist_parsing_tenure/minimalist_parsing_tenure/grammar.qvr"
 ```
 
-The Tenure module orders the nodes of the located derivation as the
-parser visits them and reads off the two steps for each word.
+The Tenure module passes the lexicon and the derivation to `mg.memory`,
+which locates each leaf in the input and annotates each node with the
+two steps of the parse at which the parser conjectures and completes it.
+The module then reads off the two steps for each word.
 
 ```qvr
---8<-- "docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study/tenure.qvr"
+--8<-- "docs/examples/source/minimalist_parsing_tenure/minimalist_parsing_tenure/tenure.qvr"
 ```
 
 The root module states the regression, with the Tenure values as an
 input.
 
 ```qvr
---8<-- "docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study.qvr"
+--8<-- "docs/examples/source/minimalist_parsing_tenure/minimalist_parsing_tenure.qvr"
 ```
 
 The study module declares an experiment that supplies that input from
 the derivation and the reading times from a table.
 
 ```qvr
---8<-- "docs/examples/source/bayesian_semantics_case_study/bayesian_semantics_case_study/study.qvr"
+--8<-- "docs/examples/source/minimalist_parsing_tenure/minimalist_parsing_tenure/study.qvr"
 ```
 
 ## Understanding the model
@@ -101,25 +103,53 @@ lexical items of the example, in the order of the input.
 | *Gems* | 11 | 13 | 2 |
 | *love* | 8 | 16 | 8 |
 
-The Tenure module computes these steps from an ordering of the nodes.
-Let \(s(n)\) be the earliest position in the scan order of any leaf that
-\(n\) dominates, where the scan order is the order of the input with the
-two silent heads placed immediately before *love*, as in the parse
-actions of Figure 1b. Let \(d(n)\) be the depth of \(n\). The parser
-visits the nodes in increasing order of the pair \((s(n), d(n))\), and
-the root, which is conjectured at step 1, is visited at step 2. With
-\(\mathrm{visit}(n)\) the step at which \(n\) is visited and
-\(\mathrm{parent}(n)\) the node that immediately dominates \(n\), the
-two annotations are as follows.
+The Tenure module obtains these steps from
+[`annotate`](https://github.com/quivers-dev/mg/blob/main/mg/memory.qvr.md#the-order-of-a-top-down-parse),
+which computes the annotation by simulating the parser's priority queue
+over the nodes of the proof, in the formulation of
+[Graf, Monette & Zhang (2017, §2.3)](https://doi.org/10.15398/jlm.v5i1.157).
+Let \(\rho(l)\) be the rank of a leaf \(l\) in the string that the proof
+derives, where a silent head has a rank just as a pronounced word does,
+and let the key of a node \(n\) be the least rank among the leaves that
+it dominates.
 
 \[
-\mathrm{Outdex}(n) = \mathrm{visit}(n)
-\qquad
-\mathrm{Index}(n) = \mathrm{visit}(\mathrm{parent}(n))
+\kappa(n) = \min \{\, \rho(l) : l \text{ is a leaf and } n \text{ reflexively dominates } l \,\}
 \]
 
-This ordering recovers Figure 1 for the derivation at hand. We do not
-claim that it implements Stabler's parser for an arbitrary derivation.
+The queue initially holds the root, whose Index is 1. At step
+\(c = 1, 2, \ldots\), the parser removes the node with the least key
+from the queue, assigns it the Outdex \(c + 1\), and adds its daughters
+to the queue with the Index \(c + 1\). A leaf is completed by scanning
+it, which also takes one step. With \(\mathrm{parent}(n)\) the node that
+immediately dominates \(n\), the Index of every node other than the root
+is thus the Outdex of its parent.
+
+\[
+\mathrm{Index}(n) = \mathrm{Outdex}(\mathrm{parent}(n))
+\]
+
+Of two sisters in the queue, the parser expands first the one that
+dominates the leftmost leaf, which is the criterion by which Graf,
+Monette & Zhang order sisters. This criterion derives the delay on *do*:
+*do* and the constituent that contains *who* are conjectured together at
+step 3, but *who* precedes *do* in the string, and so the parser
+descends to *who* before it scans *do*.
+
+The ranks are themselves computed from the proof.
+[`ranks`](https://github.com/quivers-dev/mg/blob/main/mg/memory.qvr.md#reading-positions-off-indicator-spellings)
+evaluates the proof once for each leaf, with that leaf spelled
+distinctly from every other, and reads the position of the leaf off the
+resulting string. The order in which the parser visits the nodes is thus
+determined by the rules, the lexicon, and the proof alone.
+
+Two limits on this annotation are of note. First, `mg.memory` does not
+prove the simulation equivalent to the declarative definition that Graf,
+Monette & Zhang give (their Definition 1), though it reproduces every
+Index and Outdex of the derivation in their Figure 7. Second, the
+annotation is read off a completed proof, and so it measures what a
+parser that follows this derivation would hold, not what a parser holds
+at a prefix of the string for which several derivations remain open.
 
 ### A regression on Tenure
 
@@ -162,54 +192,41 @@ The function `sentence` passes the lexicon, the proof, and the
 only if every step of the proof is licensed and the result has the start
 category `c`. The first test expects *who do the Gems love*.
 
-To measure the proof, `located_proof` converts it to the tree type of
-[`grammar.derivation`](https://github.com/quivers-dev/grammar/blob/main/grammar/derivation.qvr.md),
-which is independent of any one grammar's proofs.
-[`project`](https://github.com/quivers-dev/mg/blob/main/mg/derivations.qvr.md#inspecting-a-proof)
-copies the shape of the proof, with the selector as the first child of
-each Merge node, and leaves each leaf unlocated.
-
-<!-- compile: false, because the projection excerpt uses types and imports from mg.derivations -->
-```qvr
-export define project(proof : Tree) : V.Tree[ProofStep] !{} =
-    case proof
-        Leaf(index) =>
-            return V.Tip(LexicalEntry(index), V.Unlocated)
-        Join(spell, selector, selected) =>
-            let head <- project(selector)
-            let argument <- project(selected)
-            return V.DerivationBranch(MergeStep(spell), D.Cons(head, D.Cons(argument, D.Nil)))
-        Attract(which, spell, subtree) =>
-            let child <- project(subtree)
-            return V.DerivationBranch(MoveStep(which, spell), D.Cons(child, D.Nil))
-```
-
-[`map_locations`](https://github.com/quivers-dev/grammar/blob/main/grammar/derivation.qvr.md#assigning-input-locations)
-then applies `position` to each leaf. A pronounced entry receives the
-index of its token, and the two silent heads receive the boundary before
-*love*.
-
 ### Recovering the parser steps
 
-`scan_order` implements the scan order: a pronounced leaf takes the
-index of its token, except that the tense head, the light verb, and
-*love* take positions 4, 5, and 6. `first_scan` computes \(s(n)\) by
-recursion over a subtree. `events` lists every node with its own visit
-key, its parent's key, and its location, and `visit_step` turns a key
-into a step by counting the nodes whose keys precede it.
+`token_visit` passes the `standard()` rules, the lexicon, the start
+category, and the proof to two functions of `mg.memory`.
+[`locate`](https://github.com/quivers-dev/mg/blob/main/mg/memory.qvr.md#locating-tips-in-the-input)
+returns the proof as a tree of
+[`grammar.derivation`](https://github.com/quivers-dev/grammar/blob/main/grammar/derivation.qvr.md)
+in which each leaf carries its location in the derived string: a
+pronounced entry is at the index of its token, and a silent head is at a
+boundary between tokens. `annotate` returns one `Visit` for each node of
+the proof, a record of the node's address, its proof step, its `index`,
+and its `outdex`. Each function returns `D.None` for a proof that does
+not converge at the start category, so a step is only reported for a
+derivation that the rules license.
 
-For a token, `token_steps` returns the step of the parent of its leaf as
-the Index and the step of the leaf as the Outdex. `figure_one_tenure`
-collects the five differences into a value of the family `TokenValues`.
-The second and third tests expect the five pairs and the five Tenure
-values of the table above.
+To find the visit for a word, `spoken_at` searches the located tree for
+the leaf at a given token and returns its proof step, and `visit_of`
+searches the list of visits for the visit with that step. This lookup
+identifies a leaf by its step because the proof uses each lexical entry
+once.
+
+For a token, `figure_one_steps` returns the `index` and the `outdex` of
+its visit as a pair, and it returns `D.None` for a position with no
+token. `figure_one_tenure` applies
+[`tenure`](https://github.com/quivers-dev/mg/blob/main/mg/memory.qvr.md#tenure-and-size)
+to the visit for each of the five tokens and collects the differences
+into a value of the family `TokenValues`. The second and third tests
+expect the five pairs and the five Tenure values of the table above.
 
 ### Passing Tenure to the program
 
 In `reading_times`, `tenure` is a data input and `reading_time_ms` an
 observed variable, each with one value per `Word`. The experiment
 `replay_reading_times` binds the first with `let tenure <-
-figure_one_tenure()`, which runs the traversal, and reads the second
+figure_one_tenure()`, which runs the annotation, and reads the second
 from `data/trials.csv`. The predictor of the regression is thus
 computed from the checked proof each time the experiment runs.
 
@@ -219,7 +236,7 @@ From the repository root, with Quivers and its `layers` extra installed,
 fetch the two packages and run the three tests.
 
 ```sh
-cd docs/examples/source/bayesian_semantics_case_study
+cd docs/examples/source/minimalist_parsing_tenure
 qvr lock
 qvr fetch
 qvr test .
@@ -230,7 +247,7 @@ qvr test .
 Run the experiment from the same directory.
 
 ```sh
-qvr experiment run bayesian_semantics_case_study/study.qvr:replay_reading_times --locked
+qvr experiment run minimalist_parsing_tenure/study.qvr:replay_reading_times --locked
 ```
 
 The method `infer sample` runs the program once on the
@@ -257,9 +274,9 @@ from pathlib import Path
 from quivers.dsl import load
 from quivers.qiec.program_runtime import run_program
 
-source = Path("docs/examples/source/bayesian_semantics_case_study")
-model = load(source / "bayesian_semantics_case_study.qvr")
-replay = load(source / "bayesian_semantics_case_study/tenure.qvr")
+source = Path("docs/examples/source/minimalist_parsing_tenure")
+model = load(source / "minimalist_parsing_tenure.qvr")
+replay = load(source / "minimalist_parsing_tenure/tenure.qvr")
 predictor = replay.run("figure_one_tenure").value
 tenure = tuple(float(value) for value in predictor)
 assert tenure == (1.0, 7.0, 1.0, 2.0, 8.0)
@@ -291,7 +308,7 @@ def log_joint(slope):
 assert log_joint(7.0) > log_joint(0.0)
 ```
 
-The traversal returns the Tenure values \((1, 7, 1, 2, 8)\). At each of
+The annotation returns the Tenure values \((1, 7, 1, 2, 8)\). At each of
 the two slopes, the log joint equals the Normal log density of the slope
 under the prior plus the five log densities of the observations. A slope
 of seven milliseconds per step has a higher log joint than a slope of
@@ -301,10 +318,20 @@ of \(400 + 7x_i\).
 ## Discussion
 
 The Tenure values of De Santo's Figure 1 follow from a derivation that
-the `mg` package checks and a traversal written against the tree type of
-the `grammar` package. The traversal recurses over that tree type and
-consults the MG labels only to order the two silent heads, though the
-scan order and the token positions here are specific to this sentence.
+the `mg` package checks and an annotation that the same package computes
+from that derivation. Neither the positions of the words nor the order
+in which the parser visits the nodes is stated for the sentence, since
+`mg.memory` computes both from the proof, and so the same calls apply to
+other proofs that converge under the rules, within the limits that the
+module states for itself.
+
+What remains specific to the example is its input: (i) the lexicon and
+the proof of one sentence, the latter written out as a tree and not
+found by a parser; and (ii) the lookup of a word's visit by its proof
+step, which relies on each lexical entry being used once. Extending the
+example to the relative clauses of the paper would require a lexicon and
+a proof for each sentence, along with a lookup by address for a proof
+that uses an entry more than once.
 
 The regression is a placeholder for the paper's empirical analysis. That
 analysis uses the reading times of the Syntactic Ambiguity Processing
