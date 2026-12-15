@@ -372,12 +372,91 @@ def _plain(tensor: torch.Tensor) -> torch.Tensor:
     return tensor.resolve_conj().resolve_neg()
 
 
-def eager_kernel(name: str) -> Callable[..., tuple[torch.Tensor, ...] | torch.Tensor]:
+type KernelResult = tuple[torch.Tensor, ...] | torch.Tensor
+"""A kernel's value as the runtime holds it: one tensor, or the fields of a
+record result in label order, or the components of a product result."""
+
+type HostOperand = torch.Tensor | float | int | bool
+"""An operand as the compiled runtime holds it: a tensor or a host number."""
+
+
+def bound_kernel(
+    name: str, given: Mapping[str, HostOption]
+) -> Callable[..., KernelResult]:
+    """A kernel applied at fixed options, as the compiled runtime calls it.
+
+    Everything about a call that does not depend on its operands is
+    settled here, once: the options are checked, completed with their
+    defaults and read as host values, the implementation's call record is
+    built and validated, and the order of the record outputs is fixed. The
+    returned function only fills the call record with the operands, runs
+    the implementation, and resolves conjugate and negative views.
+
+    Parameters
+    ----------
+    name : str
+        The kernel's name.
+    given : Mapping[str, HostOption]
+        The options the call writes, by name.
+
+    Returns
+    -------
+    Callable[..., KernelResult]
+        A function of the operands, positionally in declared order, as
+        `run_kernel` returns.
+
+    Raises
+    ------
+    KernelTypeError
+        If the kernel is unknown or an option is unknown, ill-sorted, or
+        required and missing.
+    """
+    spec = kernel_spec(name)
+    options = host_options(normalize_options(spec, given), _literal_extent)
+    width = len(spec.operands)
+    template = KernelCall(operands=(None,) * width, options=options)
+    implementation = spec.implementation
+    declared = spec.outputs
+    order = tuple(declared.index(label) for label in sorted(declared))
+
+    def call(*operands: HostOperand) -> KernelResult:
+        padded = tuple(
+            operand if isinstance(operand, torch.Tensor) else _as_operand(operand)
+            for operand in operands
+        )
+        if len(padded) < width:
+            padded = (*padded, *((None,) * (width - len(padded))))
+        output = implementation(template.rebound(operands=padded))
+        if not isinstance(output, tuple):
+            if declared:
+                raise ValueError(
+                    f"the implementation of {name} returns one tensor, not its "
+                    f"{len(declared)} declared outputs"
+                )
+            return output.resolve_conj().resolve_neg()
+        if declared and len(output) != len(declared):
+            raise ValueError(
+                f"the implementation of {name} returns a value other than its "
+                f"{len(declared)} declared outputs"
+            )
+        plain = tuple(part.resolve_conj().resolve_neg() for part in output)
+        if not declared:
+            return plain
+        return tuple(plain[position] for position in order)
+
+    call.__name__ = name
+    call.__doc__ = spec.summary
+    return call
+
+
+def eager_kernel(name: str) -> Callable[..., KernelResult]:
     """The compiled runtime's callable for a kernel.
 
     The runtime holds a record as the tuple of its fields in label order,
     which is what [`run_kernel`][quivers.qiec.kernel_application.run_kernel]
-    returns.
+    returns. Each distinct set of options is bound once, by
+    [`bound_kernel`][quivers.qiec.kernel_application.bound_kernel], and the
+    binding is kept for later calls with the same options.
 
     Parameters
     ----------
@@ -386,23 +465,26 @@ def eager_kernel(name: str) -> Callable[..., tuple[torch.Tensor, ...] | torch.Te
 
     Returns
     -------
-    Callable[..., tuple[torch.Tensor, ...] | torch.Tensor]
-        A function of the operands, positionally, and the options, by
-        keyword.
+    Callable[..., KernelResult]
+        A function of the operands, positionally or by name, and the
+        options, by keyword.
     """
     spec = kernel_spec(name)
-
     operand_names = tuple(operand.name for operand in spec.operands)
+    bindings: dict[tuple[tuple[str, HostOption], ...], Callable[..., KernelResult]] = {}
 
-    def call(
-        *operands: torch.Tensor | float | int | bool,
-        **given: torch.Tensor | HostOption,
-    ) -> tuple[torch.Tensor, ...] | torch.Tensor:
-        positional = list(operands)
-        for operand_name in operand_names[len(operands) :]:
-            if operand_name not in given:
-                break
-            positional.append(given.pop(operand_name))
+    def call(*operands: HostOperand, **given: HostOperand | str) -> KernelResult:
+        positional: list[HostOperand] = list(operands)
+        if given:
+            for operand_name in operand_names[len(operands) :]:
+                if operand_name not in given:
+                    break
+                operand = given.pop(operand_name)
+                if isinstance(operand, str):
+                    raise TypeError(
+                        f"{name}'s operand {operand_name!r} is a tensor, not a string"
+                    )
+                positional.append(operand)
         options: dict[str, HostOption] = {}
         for key, value in given.items():
             if isinstance(value, torch.Tensor):
@@ -410,12 +492,12 @@ def eager_kernel(name: str) -> Callable[..., tuple[torch.Tensor, ...] | torch.Te
                     f"{name}'s option {key!r} is a static host value, not a tensor"
                 )
             options[key] = value
-        normalized = normalize_options(spec, options)
-        return run_kernel(
-            name,
-            tuple(_as_operand(operand) for operand in positional),
-            host_options(normalized, _literal_extent),
-        )
+        key = tuple(sorted(options.items()))
+        bound = bindings.get(key)
+        if bound is None:
+            bound = bound_kernel(name, options)
+            bindings[key] = bound
+        return bound(*positional)
 
     call.__name__ = name
     call.__doc__ = spec.summary
@@ -470,6 +552,9 @@ def _literal_extent(term: IndexTerm) -> int:
 
 
 __all__ = [
+    "HostOperand",
+    "KernelResult",
+    "bound_kernel",
     "checked_options",
     "eager_kernel",
     "host_options",

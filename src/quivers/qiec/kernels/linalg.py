@@ -30,7 +30,7 @@ from collections.abc import Callable
 
 import torch
 
-from quivers._positions import demand
+from quivers._positions import demand, evaluating
 from quivers.qiec.tensor_kernels import (
     KernelCall,
     KernelNative,
@@ -756,7 +756,10 @@ def _floating(*operands: torch.Tensor) -> tuple[torch.Tensor, ...]:
         dtype = torch.promote_types(dtype, operand.dtype)
     if not (dtype.is_floating_point or dtype.is_complex):
         dtype = torch.get_default_dtype()
-    return tuple(operand.to(dtype=dtype) for operand in operands)
+    return tuple(
+        operand if operand.dtype == dtype else operand.to(dtype=dtype)
+        for operand in operands
+    )
 
 
 def _real_dtype(dtype: torch.dtype) -> torch.dtype:
@@ -817,6 +820,54 @@ def _require(valid: torch.Tensor, kernel: str, detail: str) -> None:
         If ``valid`` fails.
     """
     demand(valid, lambda: SingularSystem(kernel, detail))
+
+
+type _Reporting = Callable[..., tuple[torch.Tensor, torch.Tensor]]
+"""A factorization returning its result and an error code per matrix."""
+
+
+def _factored(
+    factorization: _Reporting,
+    kernel: str,
+    detail: str,
+    *operands: torch.Tensor,
+) -> torch.Tensor:
+    """Run a factorization, refusing a matrix it reports it has no result for.
+
+    Outside an evaluation at many positions the factorization checks its
+    own error codes (``check_errors``), in one pass inside torch with no
+    host-side reduction; the error it raises is read as the kernel's
+    refusal. Within one, the codes are handed to `_require`, which records
+    them per position.
+
+    Parameters
+    ----------
+    factorization : _Reporting
+        A ``torch.linalg.*_ex`` function.
+    kernel, detail : str
+        For the diagnostic.
+    *operands : torch.Tensor
+        Its operands.
+
+    Returns
+    -------
+    torch.Tensor
+        Its result.
+
+    Raises
+    ------
+    SingularSystem
+        If the factorization reports an error for a matrix.
+    """
+    if evaluating():
+        result, info = factorization(*operands)
+        _require((info == 0).all(), kernel, detail)
+        return result
+    try:
+        result, _ = factorization(*operands, check_errors=True)
+    except torch.linalg.LinAlgError as error:
+        raise SingularSystem(kernel, detail) from error
+    return result
 
 
 def _finite(kernel: str, result: torch.Tensor, detail: str) -> torch.Tensor:
@@ -903,13 +954,12 @@ def _cholesky(call: KernelCall) -> torch.Tensor:
         If a matrix is not numerically positive definite.
     """
     (matrix,) = _floating(_operand(call, 0))
-    factor, info = torch.linalg.cholesky_ex(matrix)
-    _require(
-        (info == 0).all(),
+    return _factored(
+        torch.linalg.cholesky_ex,
         "cholesky",
         "a leading minor of the matrix is not positive definite",
+        matrix,
     )
-    return factor
 
 
 def _solve(call: KernelCall) -> torch.Tensor:
@@ -933,9 +983,7 @@ def _solve(call: KernelCall) -> torch.Tensor:
     matrix, rhs = _floating(_operand(call, 0), _operand(call, 1))
 
     def solve(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        solution, info = torch.linalg.solve_ex(a, b)
-        _require((info == 0).all(), "solve", "the matrix is singular")
-        return solution
+        return _factored(torch.linalg.solve_ex, "solve", "the matrix is singular", a, b)
 
     return _finite(
         "solve",
@@ -1076,8 +1124,9 @@ def _inverse(call: KernelCall) -> torch.Tensor:
         If a matrix is singular.
     """
     (matrix,) = _floating(_operand(call, 0))
-    inverse, info = torch.linalg.inv_ex(matrix)
-    _require((info == 0).all(), "inverse", "the matrix is singular")
+    inverse = _factored(
+        torch.linalg.inv_ex, "inverse", "the matrix is singular", matrix
+    )
     return _finite("inverse", inverse, "the matrix is singular to working precision")
 
 
@@ -1142,8 +1191,12 @@ def _logdet_pd(call: KernelCall) -> torch.Tensor:
         If a matrix is not numerically positive definite.
     """
     (matrix,) = _floating(_operand(call, 0))
-    factor, info = torch.linalg.cholesky_ex(matrix)
-    _require((info == 0).all(), "logdet_pd", "the matrix is not positive definite")
+    factor = _factored(
+        torch.linalg.cholesky_ex,
+        "logdet_pd",
+        "the matrix is not positive definite",
+        matrix,
+    )
     return 2 * torch.log(torch.diagonal(factor, dim1=-2, dim2=-1).real).sum(-1)
 
 
@@ -1352,9 +1405,11 @@ def _matrix_power(call: KernelCall) -> torch.Tensor:
     (matrix,) = _floating(_operand(call, 0))
     power = int(call.options["n"])
     if power < 0:
-        inverse, info = torch.linalg.inv_ex(matrix)
-        _require(
-            (info == 0).all(), "matrix_power", "a negative power of a singular matrix"
+        inverse = _factored(
+            torch.linalg.inv_ex,
+            "matrix_power",
+            "a negative power of a singular matrix",
+            matrix,
         )
         return torch.linalg.matrix_power(inverse, -power)
     return torch.linalg.matrix_power(matrix, power)
@@ -1747,7 +1802,12 @@ def _kron(call: KernelCall) -> torch.Tensor:
 # ---------------------------------------------------------------------------
 
 
-def _native(*path: str, module: tuple[tuple[str, ...], str] | None = None) -> KernelNative:
+def _native(
+    *path: str,
+    module: tuple[tuple[str, ...], str] | None = None,
+    keywords: tuple[tuple[str, str], ...] = (),
+    outputs: tuple[int, ...] = (),
+) -> KernelNative:
     """A native spelling.
 
     Parameters
@@ -1757,26 +1817,39 @@ def _native(*path: str, module: tuple[tuple[str, ...], str] | None = None) -> Ke
     module : tuple[tuple[str, ...], str] | None
         The module the path's first name aliases, and that alias, when the
         target's prelude does not import it already.
+    keywords : tuple[tuple[str, str], ...]
+        Each operand or option passed by keyword, with the target's
+        keyword; options not listed are not passed.
+    outputs : tuple[int, ...]
+        For a record result, the position in the native tuple of each
+        declared output, in declared order.
 
     Returns
     -------
     KernelNative
         The spelling.
     """
-    if module is None:
-        return KernelNative(path=path)
-    import_path, alias = module
-    return KernelNative(path=path, import_path=import_path, import_alias=alias)
+    import_path, alias = module if module is not None else ((), "")
+    return KernelNative(
+        path=path,
+        import_path=import_path,
+        import_alias=alias,
+        keywords=keywords,
+        outputs=outputs,
+    )
 
 
 _JAX_SCIPY_LINALG = (("jax", "scipy", "linalg"), "jsl")
 
 #: Each kernel's spelling per transpile target. A spelling is recorded only
 #: where the target's function computes the kernel exactly on batched
-#: operands, so a kernel with static options or a record result (whose
-#: let-expression rendering would need keyword arguments or tuple
-#: unpacking) has none, and a target absent from a kernel's table refuses
-#: it with the reason the declaration gives.
+#: operands with the same options and outputs: ``svd`` is not spelled
+#: because the libraries return ``v^*`` where the kernel returns ``v``,
+#: ``lstsq`` because their solvers are not the pseudo-inverse's minimum-norm
+#: solution at a cut, the norms because their ``ord`` is not a string, and the
+#: triangular and Cholesky solves because the libraries take no vector
+#: right-hand side. A target absent from a kernel's table refuses it with
+#: the reason the declaration gives.
 _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
     "adjoint": {
         "pyro": _native("torch", "adjoint"),
@@ -1820,6 +1893,45 @@ _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
     "svdvals": {
         "pyro": _native("torch", "linalg", "svdvals"),
         "numpyro": _native("jnp", "linalg", "svdvals"),
+    },
+    "slogdet": {
+        "pyro": _native("torch", "linalg", "slogdet", outputs=(0, 1)),
+        "numpyro": _native("jnp", "linalg", "slogdet", outputs=(0, 1)),
+        "edward2": _native("tf", "linalg", "slogdet", outputs=(0, 1)),
+    },
+    "eigh": {
+        "pyro": _native("torch", "linalg", "eigh", outputs=(0, 1)),
+        "numpyro": _native("jnp", "linalg", "eigh", outputs=(0, 1)),
+        "edward2": _native("tf", "linalg", "eigh", outputs=(0, 1)),
+    },
+    "qr": {
+        "pyro": _native(
+            "torch", "linalg", "qr", keywords=(("mode", "mode"),), outputs=(0, 1)
+        ),
+        "numpyro": _native(
+            "jnp", "linalg", "qr", keywords=(("mode", "mode"),), outputs=(0, 1)
+        ),
+    },
+    "pinv": {
+        "pyro": _native(
+            "torch",
+            "linalg",
+            "pinv",
+            keywords=(("rtol", "rtol"), ("hermitian", "hermitian")),
+        ),
+        "numpyro": _native(
+            "jnp",
+            "linalg",
+            "pinv",
+            keywords=(("rtol", "rtol"), ("hermitian", "hermitian")),
+        ),
+    },
+    "matrix_rank": {
+        "pyro": _native("torch", "linalg", "matrix_rank", keywords=(("rtol", "rtol"),)),
+    },
+    "matrix_power": {
+        "pyro": _native("torch", "linalg", "matrix_power", keywords=(("n", "n"),)),
+        "numpyro": _native("jnp", "linalg", "matrix_power", keywords=(("n", "n"),)),
     },
     "expm": {
         "pyro": _native("torch", "linalg", "matrix_exp"),
@@ -1899,7 +2011,6 @@ def _kernel(
         spellings=_SPELLINGS.get(name, {}),
         gradient=gradient,
     )
-
 
 
 KERNELS: tuple[TensorKernelSpec, ...] = (
