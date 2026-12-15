@@ -43,7 +43,7 @@ derivatives at the poles.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import torch
 
@@ -662,9 +662,225 @@ def _signed_power(base: torch.Tensor, exponent: torch.Tensor) -> torch.Tensor:
     return result
 
 
+def _floating(value: torch.Tensor | float) -> torch.Tensor:
+    """A floating tensor of a value.
+
+    Parameters
+    ----------
+    value : torch.Tensor | float
+        The value.
+
+    Returns
+    -------
+    torch.Tensor
+        The value, in its floating dtype or the default one.
+    """
+    tensor = value if isinstance(value, torch.Tensor) else torch.as_tensor(value)
+    if not tensor.is_floating_point():
+        tensor = tensor.to(torch.get_default_dtype())
+    return tensor
+
+
+def _require_size(size: int) -> int:
+    """Require a positive table size.
+
+    Parameters
+    ----------
+    size : int
+        The number of degrees, ``L + 1``.
+
+    Returns
+    -------
+    int
+        The size.
+
+    Raises
+    ------
+    ValueError
+        If the size is not a positive integer.
+    """
+    if isinstance(size, bool) or not isinstance(size, int) or size < 1:
+        raise ValueError(f"a table takes a positive integer size, not {size!r}")
+    return size
+
+
+def legendre_table(x: torch.Tensor | float, size: int) -> torch.Tensor:
+    """The Legendre polynomials ``P_0(x), ..., P_{size-1}(x)`` in one tensor.
+
+    Parameters
+    ----------
+    x : torch.Tensor | float
+        Points, of any shape.
+    size : int
+        The number of degrees.
+
+    Returns
+    -------
+    torch.Tensor
+        Shape ``x.shape + (size,)``; entry ``l`` is ``P_l(x)``.
+
+    Raises
+    ------
+    ValueError
+        If ``size`` is not a positive integer.
+    """
+    x = _floating(x)
+    size = _require_size(size)
+    columns = [torch.ones_like(x)]
+    if size > 1:
+        columns.append(x)
+    for k in range(2, size):
+        columns.append(((2 * k - 1) * x * columns[-1] - (k - 1) * columns[-2]) / k)
+    return torch.stack(columns, dim=-1)
+
+
+def _normalized_stream(
+    c: torch.Tensor, s: torch.Tensor, size: int
+) -> Iterator[tuple[int, int, torch.Tensor]]:
+    """The orthonormal ``bar P_l^m`` on the sphere, without phase, for ``m <= l < size``.
+
+    Parameters
+    ----------
+    c, s : torch.Tensor
+        ``cos theta`` and ``sin theta``.
+    size : int
+        The number of degrees.
+
+    Yields
+    ------
+    tuple[int, int, torch.Tensor]
+        ``(m, l, bar P_l^m)``, by increasing ``m`` and then ``l``, normalized
+        so that ``sqrt(2) bar P_l^m(cos theta) cos(m phi)`` (``m > 0``) has
+        unit norm on the sphere. Only the sectoral value and the last two
+        values of the current order are kept, so the working memory is a few
+        batches whatever ``size``; the sectoral values carry ``s^m`` as a
+        product of ``m`` factors, so the derivatives are finite at the poles.
+    """
+    sectoral = torch.full_like(c, 1.0 / math.sqrt(4.0 * math.pi))
+    for m in range(size):
+        if m > 0:
+            sectoral = math.sqrt((2.0 * m + 1.0) / (2.0 * m)) * s * sectoral
+        yield m, m, sectoral
+        if m + 1 >= size:
+            continue
+        previous = sectoral
+        current = math.sqrt(2.0 * m + 3.0) * c * sectoral
+        yield m, m + 1, current
+        for level in range(m + 2, size):
+            scale = math.sqrt((4.0 * level * level - 1.0) / (level * level - m * m))
+            lower = math.sqrt(
+                ((level - 1.0) ** 2 - m * m) / (4.0 * (level - 1.0) ** 2 - 1.0)
+            )
+            previous, current = current, scale * (c * current - lower * previous)
+            yield m, level, current
+
+
+def assoc_legendre_table(
+    x: torch.Tensor | float, size: int, *, normalized: bool = False
+) -> torch.Tensor:
+    """Every associated Legendre function ``P_l^m(x)``, ``0 <= m <= l < size``.
+
+    Parameters
+    ----------
+    x : torch.Tensor | float
+        Points in ``[-1, 1]``, of any shape.
+    size : int
+        The number of degrees.
+    normalized : bool
+        Whether to scale each function to unit norm on ``[-1, 1]``.
+
+    Returns
+    -------
+    torch.Tensor
+        Shape ``x.shape + (size, size)``; entry ``[l, m]`` is ``P_l^m(x)``
+        with the Condon-Shortley phase, as [`assoc_legendre`][quivers.special._polynomials.assoc_legendre]
+        (or [`assoc_legendre_normalized`][quivers.special._polynomials.assoc_legendre_normalized]),
+        and zero for ``m > l``.
+
+    Raises
+    ------
+    ValueError
+        If ``size`` is not a positive integer.
+    """
+    x = _floating(x)
+    size = _require_size(size)
+    result = torch.zeros((*x.shape, size, size), dtype=x.dtype, device=x.device)
+    for m, level, value in _normalized_stream(x, _sine(x), size):
+        # The sphere normalization times sqrt(2 pi) is the [-1, 1] one.
+        entry = value * math.sqrt(2.0 * math.pi)
+        if m % 2 == 1:
+            entry = -entry
+        if not normalized:
+            log_ratio = math.lgamma(level - m + 1.0) - math.lgamma(level + m + 1.0)
+            entry = entry / math.sqrt((2.0 * level + 1.0) / 2.0 * math.exp(log_ratio))
+        result[..., level, m] = entry
+    return result
+
+
+def sph_harm_real_table(
+    theta: torch.Tensor | float, phi: torch.Tensor | float, size: int
+) -> torch.Tensor:
+    """Every real spherical harmonic of degree below ``size``, in one pass.
+
+    Parameters
+    ----------
+    theta : torch.Tensor | float
+        Polar angles from the ``z`` axis, in radians.
+    phi : torch.Tensor | float
+        Azimuths, in radians; broadcasts with ``theta``.
+    size : int
+        The number of degrees, ``L + 1``.
+
+    Returns
+    -------
+    torch.Tensor
+        Shape ``broadcast(theta, phi).shape + (size * size,)``; entry
+        ``l * l + l + m`` is ``Y_{l m}(theta, phi)`` as
+        [`sph_harm_real`][quivers.special._polynomials.sph_harm_real]. The
+        Legendre recurrences run across ``l`` and ``m`` once for the whole
+        batch, and the azimuthal factors by the Chebyshev recurrence
+        ``cos((m+1) phi) = 2 cos(phi) cos(m phi) - cos((m-1) phi)``.
+
+    Raises
+    ------
+    ValueError
+        If ``size`` is not a positive integer.
+    """
+    theta_t, phi_t = torch.broadcast_tensors(_floating(theta), _floating(phi))
+    size = _require_size(size)
+    c = torch.cos(theta_t)
+    s = torch.sin(theta_t)
+    result = torch.empty(
+        (*theta_t.shape, size * size), dtype=theta_t.dtype, device=theta_t.device
+    )
+    root_two = math.sqrt(2.0)
+    cosine_previous = torch.ones_like(phi_t)
+    sine_previous = torch.zeros_like(phi_t)
+    cosine = torch.ones_like(phi_t)
+    sine = torch.zeros_like(phi_t)
+    twice = 2.0 * torch.cos(phi_t)
+    order = 0
+    for m, level, value in _normalized_stream(c, s, size):
+        while order < m:
+            if order == 0:
+                cosine, sine = torch.cos(phi_t), torch.sin(phi_t)
+            else:
+                cosine, cosine_previous = twice * cosine - cosine_previous, cosine
+                sine, sine_previous = twice * sine - sine_previous, sine
+            order += 1
+        if m == 0:
+            result[..., level * level + level] = value
+            continue
+        radial = root_two * value
+        result[..., level * level + level + m] = radial * cosine
+        result[..., level * level + level - m] = radial * sine
+    return result
+
+
 __all__ = [
     "assoc_legendre",
     "assoc_legendre_normalized",
+    "assoc_legendre_table",
     "bernstein",
     "chebyshev_t",
     "chebyshev_u",
@@ -674,5 +890,7 @@ __all__ = [
     "jacobi",
     "laguerre",
     "legendre",
+    "legendre_table",
     "sph_harm_real",
+    "sph_harm_real_table",
 ]

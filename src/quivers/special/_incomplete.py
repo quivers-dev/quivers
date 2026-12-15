@@ -13,14 +13,71 @@ import math
 
 import torch
 
-from quivers.special._beta import BetaKind, incomplete_beta_jet
+from typing import Literal
+
+from quivers.special._beta import log_incomplete_beta
 from quivers.special._derivatives import (
     BoundaryRule,
-    JetKernel,
+    Kernel,
+    MultiIndex,
     make_derivative_function,
 )
-from quivers.special._gamma import GammaKind, incomplete_gamma_jet
-from quivers.special._jets import Jet, MultiIndex
+from quivers.special._elementary import log1mexp
+from quivers.special._gamma import log_incomplete_gamma
+
+type GammaKind = Literal["p", "q", "log_p", "log_q"]
+"""Which incomplete gamma function: ``P``, ``Q``, or a logarithm of one."""
+
+type BetaKind = Literal["i", "ic", "log_i", "log_ic"]
+"""Which incomplete beta function: ``I``, ``1 - I``, or a logarithm of one."""
+
+
+def _from_native(
+    value: torch.Tensor, complemented: torch.Tensor, complement: bool, logarithm: bool
+) -> torch.Tensor:
+    """One of a pair of complementary probabilities from the smaller one's logarithm.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The logarithm of the probability computed directly.
+    complemented : torch.Tensor
+        Where that probability is the complement of the first of the pair.
+    complement : bool
+        Whether the complement is wanted.
+    logarithm : bool
+        Whether its logarithm is wanted.
+
+    Returns
+    -------
+    torch.Tensor
+        The wanted value: the direct one where it is the wanted side, and
+        ``1 - exp(value)`` (through ``expm1`` and ``log1mexp``) elsewhere.
+    """
+    direct = complemented if complement else ~complemented
+    if logarithm:
+        return torch.where(direct, value, log1mexp(value))
+    return torch.where(direct, torch.exp(value), _one_minus_exp(value))
+
+
+def _one_minus_exp(value: torch.Tensor) -> torch.Tensor:
+    """``1 - exp(value)`` with derivatives accurate where ``exp(value)`` is tiny.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        Log values, at most zero.
+
+    Returns
+    -------
+    torch.Tensor
+        ``-expm1(value)``. Torch differentiates ``expm1`` as ``expm1 + 1``,
+        which keeps no relative precision when ``exp(value)`` is far below
+        one, so the derivatives are taken from ``-exp(value)``, which has the
+        same derivatives of every order.
+    """
+    growth = torch.exp(value)
+    return (-torch.expm1(value)).detach() - (growth - growth.detach())
 
 
 def _floating(*arguments: torch.Tensor | float) -> tuple[torch.Tensor, ...]:
@@ -118,10 +175,13 @@ def _gamma_boundary(kind: GammaKind) -> BoundaryRule:
     return boundary
 
 
-def _gamma_kernel(kind: GammaKind) -> JetKernel:
-    def kernel(order: MultiIndex, arguments: tuple[torch.Tensor, ...]) -> Jet:
+def _gamma_kernel(kind: GammaKind) -> Kernel:
+    def kernel(arguments: tuple[torch.Tensor, ...]) -> torch.Tensor:
         shape, point = arguments
-        return incomplete_gamma_jet(kind, shape, point, order)
+        value, upper = log_incomplete_gamma(shape, point)
+        return _from_native(
+            value, upper, kind in ("q", "log_q"), kind.startswith("log_")
+        )
 
     return kernel
 
@@ -248,10 +308,13 @@ def _beta_boundary(kind: BetaKind) -> BoundaryRule:
     return boundary
 
 
-def _beta_kernel(kind: BetaKind) -> JetKernel:
-    def kernel(order: MultiIndex, arguments: tuple[torch.Tensor, ...]) -> Jet:
+def _beta_kernel(kind: BetaKind) -> Kernel:
+    def kernel(arguments: tuple[torch.Tensor, ...]) -> torch.Tensor:
         a, b, x = arguments
-        return incomplete_beta_jet(kind, a, b, x, order)
+        value, complemented = log_incomplete_beta(a, b, x)
+        return _from_native(
+            value, complemented, kind in ("ic", "log_ic"), kind.startswith("log_")
+        )
 
     return kernel
 

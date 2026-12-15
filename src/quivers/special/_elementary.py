@@ -12,6 +12,69 @@ import math
 
 import torch
 
+#: The Euler-Mascheroni constant.
+_EULER = 0.5772156649015329
+
+#: The Riemann zeta values zeta(2), ..., zeta(30).
+_ZETA = (
+    1.6449340668482264,
+    1.2020569031595942,
+    1.0823232337111381,
+    1.03692775514337,
+    1.0173430619844492,
+    1.008349277381923,
+    1.0040773561979444,
+    1.0020083928260821,
+    1.000994575127818,
+    1.0004941886041194,
+    1.000246086553308,
+    1.0001227133475785,
+    1.0000612481350588,
+    1.000030588236307,
+    1.0000152822594086,
+    1.0000076371976379,
+    1.000003817293265,
+    1.0000019082127165,
+    1.0000009539620338,
+    1.0000004769329869,
+    1.0000002384505027,
+    1.000000119219926,
+    1.000000059608189,
+    1.0000000298035034,
+    1.0000000149015549,
+    1.0000000074507118,
+    1.000000003725334,
+    1.0000000018626598,
+    1.0000000009313275,
+)
+
+
+def lgamma1p(value: torch.Tensor) -> torch.Tensor:
+    """``log Gamma(1 + a)`` accurate to binary64 precision near ``a = 0``.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        Arguments greater than ``-1``.
+
+    Returns
+    -------
+    torch.Tensor
+        For ``|a| < 0.2`` the series
+        ``-gamma a + sum_{k>=2} (-1)^k zeta(k) a^k / k``, whose terms past the
+        thirtieth are below binary64 precision; elsewhere ``lgamma(1 + a)``.
+    """
+    small = value.abs() < 0.2
+    safe = torch.where(small, value, torch.zeros_like(value))
+    total = torch.zeros_like(value)
+    power = safe
+    for k in range(2, 31):
+        power = power * safe
+        total = total + ((-1.0) ** k) * _ZETA[k - 2] / k * power
+    series = -_EULER * safe + total
+    return torch.where(small, series, torch.lgamma(1.0 + value))
+
+
 _LOG_HALF = -math.log(2.0)
 """The cut ``log(1/2)`` between the two forms of ``log(1 - exp(x))``."""
 
@@ -256,6 +319,7 @@ def ndtr(x: torch.Tensor | float) -> torch.Tensor:
 
 __all__ = [
     "finite",
+    "lgamma1p",
     "log1mexp",
     "log1pexp",
     "log_add",

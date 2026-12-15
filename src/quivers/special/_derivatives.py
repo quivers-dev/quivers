@@ -1,19 +1,22 @@
 """Autograd functions whose backward pass is the next derivative order.
 
-A special function ``f(theta_1, ..., theta_n)`` computed by a jet kernel is
-exposed as one [`torch.autograd.Function`][torch.autograd.Function] per
-partial derivative ``partial^alpha f``. The backward pass of the function for
-``alpha`` multiplies the incoming gradient by the functions for
-``alpha + e_i``, which are themselves differentiable in the same way, so
-reverse mode differentiates to any order (Hessians for Laplace
-approximations, Hessian-vector products) without a hand-written formula per
-order.
+A special function ``f(theta_1, ..., theta_n)`` is computed on the interior of
+its domain by a *kernel*, a function of flat binary64 tensors built from
+differentiable Torch operations, and at the boundary of its domain (an
+endpoint, an argument outside the domain) by a *boundary rule* that gives
+each partial derivative's value or limit there. The two are joined in one
+[`torch.autograd.Function`][torch.autograd.Function] per partial derivative
+``partial^alpha f``, whose backward pass multiplies the incoming gradient by
+the functions for ``alpha + e_i``, which are differentiable in the same
+way, so reverse mode differentiates to any order (Hessians for Laplace
+approximations, Hessian-vector products) and the boundary is respected at
+every order.
 
-The forward pass evaluates one jet whose order bound covers ``alpha`` and
-every ``alpha + e_i`` an argument that requires a gradient asks for, so a
-value and its gradient cost one pass of the kernel's series, not one pass
-per argument; the backward pass reuses those derivatives as the values of
-the next-order functions.
+The interior derivatives come from autograd through the kernel: the forward
+pass of the function for ``alpha`` evaluates the kernel once with the graph
+kept and differentiates it to every ``alpha + e_i`` an argument that
+requires a gradient asks for, so a value and its gradient cost one forward
+and one backward pass of the kernel, not one pass per argument.
 """
 
 from __future__ import annotations
@@ -22,13 +25,14 @@ from collections.abc import Callable
 
 import torch
 
-from quivers.special._jets import Jet, MultiIndex
+type MultiIndex = tuple[int, ...]
+"""Orders of differentiation, one per argument."""
 
-#: A jet kernel: the order bound and the flattened float64 arguments give
-#: the jet of the function at every element.
-type JetKernel = Callable[[MultiIndex, tuple[torch.Tensor, ...]], Jet]
+#: A kernel: flat binary64 interior arguments to the function's values,
+#: elementwise, through differentiable Torch operations.
+type Kernel = Callable[[tuple[torch.Tensor, ...]], torch.Tensor]
 
-#: A boundary rule: given the flattened float64 arguments and a derivative
+#: A boundary rule: given the flattened binary64 arguments and a derivative
 #: multi-index, a mask of the elements the kernel does not evaluate
 #: (boundary points and arguments outside the domain) and the derivative's
 #: value at every element of that mask.
@@ -42,23 +46,119 @@ type Derivative = Callable[
 
 
 def _successor(index: MultiIndex, position: int) -> MultiIndex:
+    """The multi-index one order higher in one argument.
+
+    Parameters
+    ----------
+    index : MultiIndex
+        The multi-index.
+    position : int
+        The argument.
+
+    Returns
+    -------
+    MultiIndex
+        ``index + e_position``.
+    """
     return tuple(
         part + 1 if axis == position else part for axis, part in enumerate(index)
     )
 
 
+def _parent(index: MultiIndex) -> tuple[int, MultiIndex]:
+    """The argument of the first nonzero order and the index one order below in it.
+
+    Parameters
+    ----------
+    index : MultiIndex
+        A nonzero multi-index.
+
+    Returns
+    -------
+    tuple[int, MultiIndex]
+        The argument and the lower multi-index.
+    """
+    axis = next(position for position, part in enumerate(index) if part)
+    return axis, tuple(
+        part - 1 if position == axis else part for position, part in enumerate(index)
+    )
+
+
+def _interior_derivatives(
+    kernel: Kernel,
+    indices: tuple[MultiIndex, ...],
+    arguments: tuple[torch.Tensor, ...],
+) -> dict[MultiIndex, torch.Tensor]:
+    """Partial derivatives of an elementwise kernel by nested autograd.
+
+    Parameters
+    ----------
+    kernel : Kernel
+        The kernel, elementwise in its arguments.
+    indices : tuple[MultiIndex, ...]
+        The derivatives wanted.
+    arguments : tuple[torch.Tensor, ...]
+        Flat binary64 interior arguments.
+
+    Returns
+    -------
+    dict[MultiIndex, torch.Tensor]
+        Each wanted derivative, detached.
+    """
+    arity = len(arguments)
+    order = tuple(max(index[axis] for index in indices) for axis in range(arity))
+    leaves = tuple(
+        argument.detach().requires_grad_(order[axis] > 0)
+        for axis, argument in enumerate(arguments)
+    )
+    # Every wanted index and the chain of parents below it.
+    needed: set[MultiIndex] = set()
+    for index in indices:
+        current = index
+        while any(current):
+            needed.add(current)
+            _, current = _parent(current)
+    deepest = max((sum(index) for index in needed), default=0)
+    known: dict[MultiIndex, torch.Tensor] = {}
+    with torch.enable_grad():
+        known[(0,) * arity] = kernel(leaves)
+        for depth in range(1, deepest + 1):
+            # The children of one parent are differentiated in one pass.
+            groups: dict[MultiIndex, list[tuple[int, MultiIndex]]] = {}
+            for index in sorted(needed):
+                if sum(index) == depth:
+                    axis, parent = _parent(index)
+                    groups.setdefault(parent, []).append((axis, index))
+            for parent, children in groups.items():
+                value = known[parent]
+                if value.requires_grad:
+                    gradients = torch.autograd.grad(
+                        value.sum(),
+                        [leaves[axis] for axis, _ in children],
+                        create_graph=depth < deepest,
+                        retain_graph=True,
+                        allow_unused=True,
+                        materialize_grads=True,
+                    )
+                else:
+                    gradients = tuple(torch.zeros_like(value) for _ in children)
+                for (_, index), gradient in zip(children, gradients, strict=True):
+                    known[index] = gradient
+    return {index: known[index].detach() for index in indices}
+
+
 def evaluate_derivatives(
-    kernel: JetKernel,
+    kernel: Kernel,
     boundary: BoundaryRule,
     indices: tuple[MultiIndex, ...],
     arguments: tuple[torch.Tensor, ...],
 ) -> tuple[torch.Tensor, ...]:
-    """Evaluate several partial derivatives of a jet-kernel function in one pass.
+    """Evaluate several partial derivatives of a kernel function in one pass.
 
     Parameters
     ----------
-    kernel : JetKernel
-        The jet kernel, defined on the interior of the domain.
+    kernel : Kernel
+        The kernel, defined on the interior of the domain.
     boundary : BoundaryRule
         The boundary and domain rule.
     indices : tuple[MultiIndex, ...]
@@ -76,26 +176,25 @@ def evaluate_derivatives(
     flat = tuple(
         argument.detach().reshape(-1).to(torch.float64) for argument in arguments
     )
-    order = tuple(max(index[axis] for index in indices) for axis in range(len(flat)))
-    interior: torch.Tensor | None = None
-    jet: Jet | None = None
+    mask, _ = boundary(flat, indices[0])
+    interior = torch.nonzero(~mask).squeeze(-1)
+    inside: dict[MultiIndex, torch.Tensor] = {}
+    if interior.numel():
+        inside = _interior_derivatives(
+            kernel, indices, tuple(argument[interior] for argument in flat)
+        )
     results: list[torch.Tensor] = []
     for index in indices:
-        mask, edge = boundary(flat, index)
-        result = torch.empty_like(flat[0])
-        result[mask] = edge[mask]
-        if interior is None:
-            interior = torch.where(~mask)[0]
-            if interior.numel():
-                jet = kernel(order, tuple(argument[interior] for argument in flat))
-        if jet is not None:
-            result[interior] = jet.derivative(index)
+        _, edge = boundary(flat, index)
+        result = torch.where(mask, edge, torch.zeros_like(edge))
+        if interior.numel():
+            result = result.index_put((interior,), inside[index])
         results.append(result.reshape(shape).to(dtype))
     return tuple(results)
 
 
 def make_derivative_function(
-    name: str, kernel: JetKernel, boundary: BoundaryRule, arity: int
+    name: str, kernel: Kernel, boundary: BoundaryRule, arity: int
 ) -> Derivative:
     """Build the differentiable evaluator of every partial derivative.
 
@@ -103,8 +202,8 @@ def make_derivative_function(
     ----------
     name : str
         The function's name, for the autograd node.
-    kernel : JetKernel
-        The jet kernel.
+    kernel : Kernel
+        The interior kernel.
     boundary : BoundaryRule
         The boundary and domain rule. Its mask must not depend on the
         multi-index.
@@ -192,7 +291,8 @@ def make_derivative_function(
 __all__ = [
     "BoundaryRule",
     "Derivative",
-    "JetKernel",
+    "Kernel",
+    "MultiIndex",
     "evaluate_derivatives",
     "make_derivative_function",
 ]
