@@ -188,6 +188,7 @@ nav:
         - Morphisms & Composition: guides/morphisms.md
         - Continuous Spaces and Morphisms: guides/continuous-spaces.md
         - Continuous Distribution Families: guides/continuous-families.md
+        - "Sparse Precisions, Matrix Manifolds, and Stationary Series": guides/structured-gaussian-laws.md
         - Stochastic Morphisms: guides/stochastic.md
         - Categorical Structures: guides/categorical.md
         - Monads & Comonads: guides/monadic.md
@@ -498,6 +499,10 @@ nav:
       - Deterministic Morphisms: api/continuous/deterministic.md
       - Measure Algebra: api/continuous/measure.md
       - Bijectors: api/continuous/bijectors.md
+      - Manifold Bijectors: api/continuous/manifold_bijectors.md
+      - Sparse Matrices: api/continuous/sparse.md
+      - Gaussian Markov Random Fields: api/continuous/gmrf.md
+      - Stationary Series: api/continuous/stationary.md
       - Scan: api/continuous/scan.md
       - Boundaries: api/continuous/boundaries.md
       - Flows: api/continuous/flows.md
