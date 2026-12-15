@@ -13,11 +13,19 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from quivers.qiec.kernels import axis, linalg, spectral, statespace, structured
+from quivers.qiec.kernels import (
+    axis,
+    clusters,
+    linalg,
+    spectral,
+    statespace,
+    structured,
+)
 from quivers.qiec.tensor_kernels import TensorKernelSpec
 
 _CATALOGUES: tuple[tuple[TensorKernelSpec, ...], ...] = (
     axis.KERNELS,
+    clusters.KERNELS,
     linalg.KERNELS,
     spectral.KERNELS,
     statespace.KERNELS,

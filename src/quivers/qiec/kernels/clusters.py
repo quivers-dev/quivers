@@ -1,0 +1,220 @@
+"""Connected components of masked graphs as a tensor kernel.
+
+``connected_components(mask, source, target)`` labels the connected components of
+the subgraph of a graph on ``N`` nodes induced by a Boolean mask. The
+graph's undirected edges are ``source[e] -- target[e]``; an edge joins
+two nodes only when both are in the mask. Node ``i`` of the mask gets the
+least index of a node in its component, so the labels of a component are
+one node index and label vectors of the same partition are equal; a node
+outside the mask gets its own index. With labels in ``[0, N)``,
+``scatter_add`` over the labels gives each component's size or mass, and
+``gather`` by the labels reads a component's value back at its nodes,
+which is how ``std.clusters`` builds cluster statistics and threshold-free
+cluster enhancement.
+
+The labels are the fixed point of min-label hooking with pointer jumping
+([Shiloach and Vishkin (1982)](https://doi.org/10.1016/0196-6774(82)90008-6)):
+every label is a node of the same component with an index no larger than
+the node's own; each round sets the label of the larger endpoint label of
+every masked edge to the smaller one, and then replaces each label by its
+own label until nothing changes. A round that changes nothing leaves every
+masked edge with equal labels at both ends, and the least node of a
+component labels itself, so the fixed point is the least-index labeling.
+The rounds run on whole tensors, batched over the mask's leading axes
+(thresholds, resampled statistics), and over many positions the leading
+position axis joins the batch.
+
+The labels are integers, with no derivative. No transpile target declares
+a spelling.
+"""
+
+from __future__ import annotations
+
+import torch
+
+from quivers._positions import demand, lift
+from quivers.qiec.tensor_kernels import (
+    KernelAbort,
+    KernelCall,
+    KernelOutput,
+    KernelTypeError,
+    KernelTyping,
+    OperandSpec,
+    TensorKernelSpec,
+    broadcast_batch,
+    split_tensor,
+    tensor,
+)
+from quivers.qiec.types import BOOL, INT, IndexTerm, TypeExpr, render_static
+
+_FAMILY = "clusters"
+
+
+def _components_rule(typing: KernelTyping) -> TypeExpr:
+    """The type of ``connected_components(mask, source, target)``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The operand types.
+
+    Returns
+    -------
+    TypeExpr
+        ``Int`` over the mask's axes, with batch axes joined across the
+        operands.
+
+    Raises
+    ------
+    KernelTypeError
+        If the mask is not a Boolean tensor, the endpoints are not Int
+        tensors of one edge axis, or the batch axes differ.
+    """
+    mask_element, mask_axes = split_tensor(
+        "connected_components", "mask", typing.operands[0], rank=1
+    )
+    if mask_element != BOOL:
+        raise KernelTypeError(
+            "kernel:connected_components:mask",
+            f"connected_components takes a Bool mask, not {render_static(mask_element)}",
+        )
+    ends: list[tuple[IndexTerm, ...]] = []
+    for position, name in ((1, "source"), (2, "target")):
+        element, axes = split_tensor(
+            "connected_components", name, typing.operands[position], rank=1
+        )
+        if element != INT:
+            raise KernelTypeError(
+                "kernel:connected_components:edges",
+                f"connected_components takes Int node indices as {name}, not "
+                f"{render_static(element)}",
+            )
+        ends.append(axes)
+    if ends[0][-1] != ends[1][-1]:
+        raise KernelTypeError(
+            "kernel:connected_components:edges",
+            "connected_components takes source and target over one edge axis, not "
+            f"{render_static(ends[0][-1])} and {render_static(ends[1][-1])}",
+        )
+    batch = broadcast_batch(
+        "connected_components", mask_axes[:-1], ends[0][:-1], ends[1][:-1]
+    )
+    return tensor(INT, (*batch, mask_axes[-1]))
+
+
+def label_components(
+    mask: torch.Tensor, source: torch.Tensor, target: torch.Tensor
+) -> torch.Tensor:
+    """The least-index component labels of masked subgraphs.
+
+    Parameters
+    ----------
+    mask : torch.Tensor
+        Booleans of shape ``(..., N)``.
+    source, target : torch.Tensor
+        Integer node indices of shape ``(..., E)``, the endpoints of the
+        undirected edges; their leading axes broadcast with the mask's.
+
+    Returns
+    -------
+    torch.Tensor
+        ``int64`` labels of shape ``(*batch, N)``: for a masked node the
+        least index in its component, for any other node its own index.
+
+    Raises
+    ------
+    KernelAbort
+        ``cluster:edge-range`` if an endpoint is not a node, and
+        ``cluster:iterations`` if the rounds have not settled after ``N``
+        of them, which the hooking rule excludes.
+    """
+    nodes = int(mask.shape[-1])
+    edges = int(source.shape[-1])
+    batch = torch.broadcast_shapes(
+        mask.shape[:-1], source.shape[:-1], target.shape[:-1]
+    )
+    rows = batch.numel()
+    mask = mask.expand(*batch, nodes).reshape(rows, nodes)
+    source = source.to(torch.int64).expand(*batch, edges).reshape(rows, edges)
+    target = target.to(torch.int64).expand(*batch, edges).reshape(rows, edges)
+    in_range = (source >= 0) & (source < nodes) & (target >= 0) & (target < nodes)
+    if not bool(in_range.all()):
+        raise KernelAbort(
+            "cluster:edge-range",
+            f"connected_components takes edges between the {nodes} nodes of the mask",
+        )
+    labels = torch.arange(nodes, dtype=torch.int64).expand(rows, nodes).contiguous()
+    if edges == 0 or nodes == 0:
+        return labels.reshape(*batch, nodes)
+    active = mask.gather(1, source) & mask.gather(1, target)
+    sentinel = torch.full_like(source, nodes)
+    for _ in range(nodes + 1):
+        ends = (labels.gather(1, source), labels.gather(1, target))
+        low = torch.where(active, torch.minimum(*ends), sentinel)
+        high = torch.where(active, torch.maximum(*ends), torch.zeros_like(source))
+        hooked = labels.scatter_reduce(1, high, low, "amin", include_self=True)
+        while True:
+            jumped = hooked.gather(1, hooked)
+            if torch.equal(jumped, hooked):
+                break
+            hooked = jumped
+        if torch.equal(hooked, labels):
+            return labels.reshape(*batch, nodes)
+        labels = hooked
+    raise KernelAbort(
+        "cluster:iterations",
+        f"connected_components did not settle in {nodes + 1} rounds",
+    )
+
+
+def _components(call: KernelCall) -> KernelOutput:
+    """Run ``connected_components``.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    KernelOutput
+        The labels.
+
+    Raises
+    ------
+    KernelAbort
+        As `label_components` raises.
+    """
+    mask, source, target = call.operands
+    assert mask is not None and source is not None and target is not None
+    nodes = int(mask.shape[-1])
+    demand(
+        (source >= 0) & (source < nodes) & (target >= 0) & (target < nodes),
+        lambda: KernelAbort(
+            "cluster:edge-range",
+            f"connected_components takes edges between the {nodes} nodes of the mask",
+        ),
+    )
+    return lift(label_components, "connected_components", mask, source, target)
+
+
+#: The graph kernels.
+KERNELS: tuple[TensorKernelSpec, ...] = (
+    TensorKernelSpec(
+        name="connected_components",
+        family=_FAMILY,
+        summary="the least node index of each masked node's connected component, "
+        "and each other node's own index",
+        operands=(
+            OperandSpec(name="mask"),
+            OperandSpec(name="source"),
+            OperandSpec(name="target"),
+        ),
+        rule=_components_rule,
+        implementation=_components,
+        gradient="the labels are integers and carry no derivative",
+    ),
+)
+
+
+__all__ = ["KERNELS", "label_components"]

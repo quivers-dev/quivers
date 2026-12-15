@@ -8,6 +8,7 @@ The `std.grammar` modules hold the categorial core that grammars share. The gram
 
 | Module | Contents |
 | --- | --- |
+| [`std.clusters`](clusters.qvr.md) | Cluster statistics over graphs, for cluster-based permutation tests. |
 | [`std.data`](data.qvr.md) | Data families for lists, options, results, and finite maps and sets. |
 | [`std.fn`](fn.qvr.md) | Identity, constant functions, composition, and function combinators. |
 | [`std.grammar.ccg`](grammar/ccg.qvr.md) | Deduction signatures for the combinators of [combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar). |
