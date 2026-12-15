@@ -48,6 +48,7 @@ BAND_START = 800
 BAND_WIDTH = 500
 GRID = 5792
 TAPS = 101
+_FIR_ROWS = 4
 SEED = 306
 
 _VALUES = Tolerance(rtol=1e-10, atol=1e-8)
@@ -222,9 +223,17 @@ def test_fir_conv1d(parity: ParityRecorder) -> None:
 
     def reference(values: Inputs) -> torch.Tensor:
         # One shared filter: the channels are the batch of a one-channel
-        # conv1d, which correlates, so the taps are flipped.
+        # conv1d, which correlates, so the taps are flipped. A float64 conv1d
+        # on the CPU unfolds its whole batch into a (rows, taps, samples)
+        # column buffer, 5.2 GB for all 64 channels at once, so the channels
+        # go through in batches of four (323 MB of columns each).
         weight = values["h"].flip(0).reshape(1, 1, TAPS)
-        filtered = F.conv1d(values["x"].unsqueeze(1), weight).squeeze(1)
+        filtered = torch.cat(
+            [
+                F.conv1d(rows.unsqueeze(1), weight).squeeze(1)
+                for rows in values["x"].split(_FIR_ROWS)
+            ]
+        )
         return _likelihood(values, (filtered * filtered).sum(-1))
 
     parity.check(
