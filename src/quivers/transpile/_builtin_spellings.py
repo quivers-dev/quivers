@@ -44,8 +44,11 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     LetExprBinOp,
+    LetExprBool,
     LetExprCall,
+    LetExprList,
     LetExprLiteral,
+    LetExprString,
     LetExprNode,
     LetExprUnaryOp,
     LetExprVar,
@@ -53,7 +56,7 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.ast_nodes.let_expressions import LetBinaryOperator
 from quivers.dsl.pure_builtins import BUILTIN_REGISTRY
 from quivers.qiec.kernels import TENSOR_KERNELS
-from quivers.qiec.tensor_kernels import KernelRefused
+from quivers.qiec.tensor_kernels import HostOption, KernelNative, KernelRefused
 from quivers.transpile._api import UnsupportedConstruct
 
 if TYPE_CHECKING:
@@ -1029,20 +1032,11 @@ def builtin_spelling(target: str, func: str, arity: int) -> BuiltinSpelling | No
     UnsupportedConstruct
         If the target has no table, or its table has no entry for the
         builtin, or the builtin is a tensor kernel whose declaration
-        refuses the target or that takes options or returns a record.
+        refuses the target, or whose spelling passes keyword arguments
+        or reads a record from a tuple on a target that renders neither.
     """
     if func in TENSOR_KERNELS and target not in (NEUTRAL_TARGET, RUNTIME_TARGET):
-        kernel = TENSOR_KERNELS[func]
-        spelling = kernel.spelling(target)
-        if isinstance(spelling, KernelRefused):
-            raise _refused(target, func, spelling.reason)
-        if kernel.options or kernel.outputs:
-            raise _refused(
-                target,
-                func,
-                "a let expression renders a call positionally with one result, "
-                "and the kernel takes static options or returns a record",
-            )
+        spelling = kernel_native(target, func)
         return NativeCall(
             path=spelling.path,
             import_path=spelling.import_path,
@@ -1057,6 +1051,161 @@ def builtin_spelling(target: str, func: str, arity: int) -> BuiltinSpelling | No
             [f"let-expr:builtin:{func}: no {target} spelling is recorded for {func!r}"],
         )
     return table[func]
+
+
+#: The targets whose renderers pass keyword arguments in a call and read a
+#: record result from the tuple a native function returns.
+KEYWORD_CALL_TARGETS: frozenset[str] = frozenset({"pyro", "numpyro", "pymc", "edward2"})
+
+
+def kernel_native(target: str, func: str) -> KernelNative:
+    """A tensor kernel's native spelling on a target that renders it.
+
+    Parameters
+    ----------
+    target : str
+        The transpile target.
+    func : str
+        The kernel.
+
+    Returns
+    -------
+    KernelNative
+        The kernel's declared spelling.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the kernel's declaration refuses the target, or its spelling
+        passes keyword arguments or reads a record from a tuple and the
+        target's renderer writes a call positionally with one result.
+    """
+    kernel = TENSOR_KERNELS[func]
+    spelling = kernel.spelling(target)
+    if isinstance(spelling, KernelRefused):
+        raise _refused(target, func, spelling.reason)
+    assert isinstance(spelling, KernelNative)
+    if target not in KEYWORD_CALL_TARGETS and (
+        spelling.keywords or spelling.constants or kernel.outputs
+    ):
+        raise _refused(
+            target,
+            func,
+            f"{target}'s renderer writes a call positionally with one result, "
+            "and the spelling passes keyword arguments or reads a record",
+        )
+    return spelling
+
+
+def _option_literal(value: HostOption) -> LetExprNode:
+    """A constant keyword argument as a literal.
+
+    Parameters
+    ----------
+    value : HostOption
+        The constant.
+
+    Returns
+    -------
+    LetExprNode
+        A Boolean, string, or numeric literal.
+    """
+    if isinstance(value, bool):
+        return LetExprBool(value=value)
+    if isinstance(value, str):
+        return LetExprString(value=value)
+    return LetExprLiteral(value=value, integral=isinstance(value, int))
+
+
+def spell_kernel(
+    target: str,
+    func: str,
+    operands: tuple[LetExprNode, ...],
+    options: Mapping[str, LetExprNode],
+) -> LetExprCall:
+    """A tensor kernel's call as the target's native function reads it.
+
+    Operands the spelling names a keyword for are passed by that keyword
+    and the rest by position, in declared order; each option the spelling
+    names a keyword for is passed by it, as a one-item list where the
+    target reads a sequence, and the spelling's constants follow. An
+    option without a keyword is not passed: the target's function has the
+    declared behavior without it.
+
+    Parameters
+    ----------
+    target : str
+        The transpile target.
+    func : str
+        The kernel.
+    operands : tuple[LetExprNode, ...]
+        The given operands, spelled for the target.
+    options : Mapping[str, LetExprNode]
+        Every option, as a literal.
+
+    Returns
+    -------
+    LetExprCall
+        The call under the kernel's name, its arguments named by the
+        target's keywords; the renderer emits the spelling's path.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the target cannot express the kernel.
+    """
+    spelling = kernel_native(target, func)
+    keywords = dict(spelling.keywords)
+    declared = tuple(operand.name for operand in TENSOR_KERNELS[func].operands)
+    positional: list[LetExprNode] = []
+    named: list[tuple[str, LetExprNode]] = []
+    for name, operand in zip(declared, operands, strict=False):
+        if name in keywords:
+            named.append((keywords[name], operand))
+        else:
+            positional.append(operand)
+    for name, value in options.items():
+        if name not in keywords:
+            continue
+        if name in spelling.sequences:
+            value = LetExprList(items=(value,))
+        named.append((keywords[name], value))
+    named.extend(
+        (keyword, _option_literal(constant)) for keyword, constant in spelling.constants
+    )
+    if not named:
+        return LetExprCall(func=func, args=tuple(positional))
+    return LetExprCall(
+        func=func,
+        args=(*positional, *(value for _, value in named)),
+        arg_names=(*("",) * len(positional), *(keyword for keyword, _ in named)),
+    )
+
+
+def kernel_result_order(target: str, func: str) -> tuple[int, ...]:
+    """Where each field of a record kernel sits in the native result.
+
+    Parameters
+    ----------
+    target : str
+        The transpile target.
+    func : str
+        The kernel.
+
+    Returns
+    -------
+    tuple[int, ...]
+        For each output in label order, as the checked record orders its
+        fields, its position in the tuple the native function returns;
+        empty for a kernel whose result is not a record.
+    """
+    kernel = TENSOR_KERNELS[func]
+    if not kernel.outputs:
+        return ()
+    native = kernel_native(target, func).outputs or tuple(range(len(kernel.outputs)))
+    return tuple(
+        native[kernel.outputs.index(label)] for label in sorted(kernel.outputs)
+    )
 
 
 def _refused(target: str, func: str, reason: str) -> UnsupportedConstruct:
@@ -1215,9 +1364,13 @@ __all__ = [
     "ClosedForm",
     "Dedicated",
     "Elaborated",
+    "KEYWORD_CALL_TARGETS",
     "NativeCall",
     "Refusal",
     "builtin_spelling",
+    "kernel_native",
+    "kernel_result_order",
+    "spell_kernel",
     "native_import",
     "native_path",
     "spell_builtin",

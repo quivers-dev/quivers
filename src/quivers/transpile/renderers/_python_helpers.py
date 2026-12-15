@@ -24,6 +24,7 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     LetExprBinOp,
+    LetExprBool,
     LetExprCall,
     LetExprFactor,
     LetExprIndex,
@@ -57,7 +58,13 @@ from quivers.transpile.ir import (
     IRScore,
     Plate,
 )
-from quivers.transpile._builtin_spellings import native_import, native_path
+from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.transpile._builtin_spellings import (
+    kernel_native,
+    kernel_result_order,
+    native_import,
+    native_path,
+)
 from quivers.transpile.renderers._ranks import (
     name_plate_map,
     reduces_last_of_several_axes,
@@ -582,6 +589,99 @@ def _resolve_python_call(ctx: PyCtx, func: str, arity: int = 1) -> str:
     return identifier(ctx, func)
 
 
+def _render_kernel_argument(ctx: PyCtx, argument: LetExprNode) -> str:
+    """Render one argument of a tensor kernel's native call.
+
+    Parameters
+    ----------
+    ctx : PyCtx
+        The emit context.
+    argument : LetExprNode
+        An operand, or an option or constant as a literal.
+
+    Returns
+    -------
+    str
+        The argument vertex: ``True`` / ``False`` for a Boolean, a string
+        or number literal, a list of those, or the rendered operand.
+    """
+    if isinstance(argument, LetExprBool):
+        return identifier(ctx, "True" if argument.value else "False")
+    if isinstance(argument, LetExprString):
+        return string_literal(ctx, argument.value)
+    if isinstance(argument, LetExprList) and all(
+        isinstance(item, LetExprBool | LetExprString | LetExprLiteral)
+        for item in argument.items
+    ):
+        items = ctx.v(ctx.fresh("list"), "list")
+        for item in argument.items:
+            ctx.e(items, _render_kernel_argument(ctx, item), "child_of")
+        return items
+    return render_let_expr_python(ctx, argument)
+
+
+def _render_kernel_call(ctx: PyCtx, expr: LetExprCall) -> str:
+    """Render a tensor kernel's call through its native spelling.
+
+    The planner has already spelled the call
+    ([`spell_kernel`][quivers.transpile._builtin_spellings.spell_kernel]):
+    its unnamed arguments are passed by position and its named ones by
+    the target's keywords. A record-valued kernel reads its fields from
+    the tuple the native function returns, reordered into the checked
+    record's label order, ``tuple(map(call.__getitem__, [i, j, ...]))``,
+    so a projection of the record by position reads the declared field.
+
+    Parameters
+    ----------
+    ctx : PyCtx
+        The emit context.
+    expr : LetExprCall
+        The spelled kernel call.
+
+    Returns
+    -------
+    str
+        The call vertex.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the kernel's declaration refuses the target.
+    """
+    spelling = kernel_native(ctx.target, expr.func)
+    if spelling.import_path:
+        ctx.required_imports.add((spelling.import_path, spelling.import_alias))
+    function = (
+        identifier(ctx, spelling.path[0])
+        if len(spelling.path) == 1
+        else attribute(ctx, spelling.path)
+    )
+    names = expr.arg_names or ("",) * len(expr.args)
+    convert = _POINTWISE_OPERAND_SYMBOLS.get(ctx.target)
+    positional: list[str] = []
+    keyword: list[tuple[str, str]] = []
+    for name, argument in zip(names, expr.args, strict=True):
+        rendered = _render_kernel_argument(ctx, argument)
+        if not name:
+            if convert is not None and isinstance(argument, LetExprList | LetExprLiteral):
+                rendered = call(ctx, attribute(ctx, convert), positional=(rendered,))
+            positional.append(rendered)
+        else:
+            keyword.append((name, rendered))
+    native = call(ctx, function, positional=tuple(positional), keyword=tuple(keyword))
+    order = kernel_result_order(ctx.target, expr.func)
+    if not order:
+        return native
+    getter = ctx.v(ctx.fresh("attr"), "attribute")
+    ctx.e(getter, native, "object")
+    ctx.e(getter, identifier(ctx, "__getitem__"), "attribute")
+    positions = ctx.v(ctx.fresh("list"), "list")
+    for position in order:
+        ctx.e(positions, number_literal(ctx, position), "child_of")
+    mapped = call(ctx, identifier(ctx, "map"), positional=(getter, positions))
+    return call(ctx, identifier(ctx, "tuple"), positional=(mapped,))
+
+
 def _render_python_operand(
     ctx: PyCtx, expr: LetExprNode, *, index_slot: bool = False
 ) -> str:
@@ -880,6 +980,8 @@ def render_let_expr_python(
         )
         return u
     if isinstance(expr, LetExprCall):
+        if expr.func in TENSOR_KERNELS:
+            return _render_kernel_call(ctx, expr)
         if (
             ctx.target == "pyro"
             and expr.func in {"min", "max"}

@@ -230,10 +230,13 @@ _BOOL_CONVERSIONS: dict[str, tuple[LetExprLiteral, LetExprLiteral]] = {
 }
 
 #: Targets whose arithmetic keeps two integers integral: Stan's `/`
-#: truncates `int / int`. On them a conversion to real is not
-#: transparent, so `int_to_real(x)` reads back as `1.0 * x`, which is
-#: the same number and a real.
-_INTEGRAL_ARITHMETIC_TARGETS: frozenset[str] = frozenset({"stan", RUNTIME_TARGET})
+#: truncates `int / int`, and a torch integer tensor stays one under `+`
+#: and `*`, which a Pyro distribution refuses as a parameter. On them a
+#: conversion to real is not transparent, so `int_to_real(x)` reads back
+#: as `1.0 * x`, which is the same number and a real.
+_INTEGRAL_ARITHMETIC_TARGETS: frozenset[str] = frozenset(
+    {"stan", "pyro", RUNTIME_TARGET}
+)
 
 #: Targets whose arithmetic does not promote an integer operand to a
 #: real one: TensorFlow refuses a product of a float and an int tensor.

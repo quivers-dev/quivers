@@ -38,7 +38,10 @@ import torch
 from quivers.qiec import axis_kernels as K
 from quivers.qiec.kinds import NAT
 from quivers.qiec.tensor_kernels import (
+    HostOption,
     KernelCall,
+    KernelNative,
+    KernelSpelling,
     KernelOutput,
     KernelTypeError,
     KernelTyping,
@@ -379,6 +382,187 @@ def _same_frame(
 
 
 # ---------------------------------------------------------------------------
+# Spellings
+# ---------------------------------------------------------------------------
+
+_JAX_NN = (("jax", "nn"), "jnn")
+_JAX_SPECIAL = (("jax", "scipy", "special"), "jsp")
+
+
+def _native(
+    *path: str,
+    module: tuple[tuple[str, ...], str] | None = None,
+    keywords: tuple[tuple[str, str], ...] = (("axis", "axis"),),
+    sequences: tuple[str, ...] = (),
+    constants: tuple[tuple[str, HostOption], ...] = (),
+    outputs: tuple[int, ...] = (),
+) -> KernelNative:
+    """A native spelling that passes the axis by keyword.
+
+    Parameters
+    ----------
+    *path : str
+        The function's dotted path.
+    module : tuple[tuple[str, ...], str] or None
+        The import the path needs and its alias, or ``None``.
+    keywords : tuple[tuple[str, str], ...]
+        Each operand or option passed by keyword and the target's keyword;
+        the axis as ``axis`` by default.
+    sequences : tuple[str, ...]
+        The options the target reads as a one-item sequence.
+    constants : tuple[tuple[str, HostOption], ...]
+        Keyword arguments always passed.
+    outputs : tuple[int, ...]
+        The native tuple positions of a record's declared outputs.
+
+    Returns
+    -------
+    KernelNative
+        The spelling.
+    """
+    import_path, alias = module if module is not None else ((), "")
+    return KernelNative(
+        path=path,
+        import_path=import_path,
+        import_alias=alias,
+        keywords=keywords,
+        sequences=sequences,
+        constants=constants,
+        outputs=outputs,
+    )
+
+
+_DIM = (("axis", "dim"),)
+"""torch names the axis ``dim``."""
+
+#: Each kernel's spelling per transpile target. A spelling is recorded only
+#: where the target's function computes the kernel's declared value along
+#: the canonical (negative) axis on batched operands: a native sort or
+#: top-k whose order among ties is unspecified, a cumulative maximum that
+#: returns a pair, quantiles whose levels lead the result, or a gather that
+#: clamps an index out of range instead of failing is not a spelling. A
+#: target absent from a kernel's table refuses it with the declaration's
+#: reason.
+_SPELLINGS: Mapping[str, Mapping[str, KernelSpelling]] = {
+    "sum_axis": {
+        "pyro": _native("torch", "sum", keywords=_DIM),
+        "numpyro": _native("jnp", "sum"),
+    },
+    "prod_axis": {
+        "pyro": _native("torch", "prod", keywords=_DIM),
+        "numpyro": _native("jnp", "prod"),
+    },
+    "mean_axis": {
+        "pyro": _native("torch", "mean", keywords=_DIM),
+        "numpyro": _native("jnp", "mean"),
+    },
+    "logsumexp_axis": {
+        "pyro": _native("torch", "logsumexp", keywords=_DIM),
+        "numpyro": _native("jsp", "logsumexp", module=_JAX_SPECIAL),
+    },
+    "amax": {
+        "pyro": _native("torch", "amax", keywords=_DIM),
+        "numpyro": _native("jnp", "max"),
+    },
+    "amin": {
+        "pyro": _native("torch", "amin", keywords=_DIM),
+        "numpyro": _native("jnp", "min"),
+    },
+    "var": {
+        "pyro": _native(
+            "torch", "var", keywords=(("axis", "dim"), ("correction", "correction"))
+        ),
+        "numpyro": _native(
+            "jnp", "var", keywords=(("axis", "axis"), ("correction", "ddof"))
+        ),
+    },
+    "std": {
+        "pyro": _native(
+            "torch", "std", keywords=(("axis", "dim"), ("correction", "correction"))
+        ),
+        "numpyro": _native(
+            "jnp", "std", keywords=(("axis", "axis"), ("correction", "ddof"))
+        ),
+    },
+    "argmax": {
+        "pyro": _native("torch", "argmax", keywords=_DIM),
+        "numpyro": _native("jnp", "argmax"),
+    },
+    "argmin": {
+        "pyro": _native("torch", "argmin", keywords=_DIM),
+        "numpyro": _native("jnp", "argmin"),
+    },
+    "median": {
+        "pyro": _native("torch", "quantile", keywords=_DIM, constants=(("q", 0.5),)),
+        "numpyro": _native("jnp", "median"),
+    },
+    "cumsum_axis": {
+        "pyro": _native("torch", "cumsum", keywords=_DIM),
+        "numpyro": _native("jnp", "cumsum"),
+    },
+    "cumprod": {
+        "pyro": _native("torch", "cumprod", keywords=_DIM),
+        "numpyro": _native("jnp", "cumprod"),
+    },
+    "flip": {
+        "pyro": _native(
+            "torch", "flip", keywords=(("axis", "dims"),), sequences=("axis",)
+        ),
+        "numpyro": _native("jnp", "flip"),
+    },
+    "sort_axis": {
+        "numpyro": _native(
+            "jnp",
+            "sort",
+            keywords=(("axis", "axis"), ("descending", "descending")),
+            constants=(("stable", True),),
+        ),
+    },
+    "argsort": {
+        "pyro": _native(
+            "torch",
+            "argsort",
+            keywords=(("axis", "dim"), ("descending", "descending")),
+            constants=(("stable", True),),
+        ),
+        "numpyro": _native(
+            "jnp",
+            "argsort",
+            keywords=(("axis", "axis"), ("descending", "descending")),
+            constants=(("stable", True),),
+        ),
+    },
+    "softmax_axis": {
+        "pyro": _native("torch", "softmax", keywords=_DIM),
+        "numpyro": _native("jnn", "softmax", module=_JAX_NN),
+    },
+    "log_softmax_axis": {
+        "pyro": _native("torch", "log_softmax", keywords=_DIM),
+        "numpyro": _native("jnn", "log_softmax", module=_JAX_NN),
+    },
+    "softmin": {
+        "pyro": _native("torch", "nn", "functional", "softmin", keywords=_DIM),
+    },
+    "glu": {
+        "pyro": _native("torch", "nn", "functional", "glu", keywords=_DIM),
+        "numpyro": _native("jnn", "glu", module=_JAX_NN),
+    },
+    "gather": {
+        "pyro": _native(
+            "torch", "gather", keywords=(("axis", "dim"), ("index", "index"))
+        ),
+    },
+    "scatter_add": {
+        "pyro": _native(
+            "torch",
+            "scatter_add",
+            keywords=(("axis", "dim"), ("index", "index"), ("values", "src")),
+        ),
+    },
+}
+
+
+# ---------------------------------------------------------------------------
 # Reductions and scans along an axis
 # ---------------------------------------------------------------------------
 
@@ -588,6 +772,7 @@ def _axis_kernel(
         canonical=_canonical_axis(operator),
         gradient=gradient,
         surface=surface,
+        spellings=_SPELLINGS.get(name, {}),
     )
 
 
@@ -1354,6 +1539,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
     *_SCAN_KERNELS,
     TensorKernelSpec(
         name="glu",
+        spellings=_SPELLINGS["glu"],
         family=_FAMILY,
         summary=(
             "the gated linear unit along one axis: its first half times the "
@@ -1393,6 +1579,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
     ),
     TensorKernelSpec(
         name="gather",
+        spellings=_SPELLINGS["gather"],
         family=_FAMILY,
         summary="entries of x along one axis at integer positions",
         operands=(OperandSpec(name="x"), OperandSpec(name="index")),
@@ -1403,6 +1590,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
     ),
     TensorKernelSpec(
         name="scatter_add",
+        spellings=_SPELLINGS["scatter_add"],
         family=_FAMILY,
         summary="target with values added along one axis at integer positions",
         operands=(

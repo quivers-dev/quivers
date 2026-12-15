@@ -210,9 +210,17 @@ class KernelNative(KernelSpelling):
     import_alias
         The alias ``import_path`` is imported under.
     keywords
-        For each option the call passes, the target's keyword for it; an
-        option absent here is not passed (the target's function has the
-        same behavior without it).
+        For each operand or option the call passes by keyword, the
+        target's keyword for it; an option absent here is not passed (the
+        target's function has the same behavior without it), and an
+        operand absent here is passed by position, in declared order.
+    sequences
+        The options the target reads as a sequence of one item, such as
+        the ``dims`` of ``torch.flip``.
+    constants
+        Keyword arguments the call always passes, such as
+        ``stable=True``, which make the target's function compute the
+        kernel's declared meaning.
     outputs
         For a record result, the positions of the declared outputs in the
         tuple the target's function returns, in declared output order.
@@ -224,6 +232,12 @@ class KernelNative(KernelSpelling):
     import_path: tuple[str, ...] = ()
     import_alias: str = ""
     keywords: tuple[tuple[str, str], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    sequences: tuple[str, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    constants: tuple[tuple[str, HostOption], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     outputs: tuple[int, ...] = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
