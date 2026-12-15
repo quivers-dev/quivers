@@ -43,9 +43,12 @@ from quivers.packages.atindex import AtprotoIndex, Publisher, record_key
 from quivers.packages.atnames import COLLECTION, SCHEME, package_uri
 from quivers.packages.derivation_lens import (
     ComposedDerivation,
+    DerivationDrop,
     DerivationMigrationError,
+    DerivationPair,
     DerivationRelease,
     DerivationStep,
+    DerivationSymbol,
     ManifestEdit,
     Restriction,
     TargetDependency,
@@ -73,9 +76,11 @@ from quivers.packages.migration import (
     SiteReport,
     module_uses,
 )
+from quivers.packages.provenance import ClaimRelease, Derivation, Symbol
 from quivers.packages.release import package_version_interface
 from quivers.packages.resolve import Resolution, Resolver
 from quivers.packages.sources import Package, PackageSources
+from quivers.packages.versions import Version
 from quivers.packages.workspace import Workspace
 
 
@@ -102,6 +107,78 @@ class DerivationRecords(Protocol):
             established for the dependent's trust set.
         """
         ...
+
+
+def _release(release: ClaimRelease) -> DerivationRelease:
+    return DerivationRelease(
+        uri=release.ref.uri,
+        cid=release.ref.cid,
+        name=release.name,
+        version=Version.parse(release.version),
+    )
+
+
+def derivation_step(claim: Derivation) -> DerivationStep:
+    """A derivation claim as a relation between release symbols.
+
+    Parameters
+    ----------
+    claim : Derivation
+        The claim, as the provenance core reads it.
+
+    Returns
+    -------
+    DerivationStep
+        Its relation and drops, each symbol with its release.
+
+    Raises
+    ------
+    DerivationMigrationError
+        With ``migration-inconsistent`` when a symbol names a release index
+        the claim does not have.
+    """
+    sources = tuple(_release(release) for release in claim.sources)
+    targets = tuple(_release(release) for release in claim.targets)
+
+    def symbol(
+        recorded: Symbol, releases: tuple[DerivationRelease, ...]
+    ) -> DerivationSymbol:
+        if not 0 <= recorded.release < len(releases):
+            raise DerivationMigrationError(
+                "migration-inconsistent",
+                f"the derivation {claim.claim.uri} records {recorded.path} in release "
+                f"{recorded.release}, which it does not list",
+            )
+        return DerivationSymbol(
+            release=releases[recorded.release],
+            path=recorded.path,
+            kind=recorded.kind,
+            identity=recorded.identity,
+            body=recorded.body,
+        )
+
+    return DerivationStep(
+        claim=claim.claim.uri,
+        sources=sources,
+        targets=targets,
+        pairs=tuple(
+            DerivationPair(
+                source=symbol(pair.source, sources),
+                target=symbol(pair.target, targets),
+            )
+            for pair in claim.pairs
+        ),
+        dropped=tuple(
+            DerivationDrop(
+                symbol=symbol(drop.symbol, sources),
+                reason=drop.reason,
+                superseded_by=tuple(
+                    symbol(item, targets) for item in drop.superseded_by
+                ),
+            )
+            for drop in claim.dropped
+        ),
+    )
 
 
 def _publisher_of(release: DerivationRelease) -> str:
@@ -626,6 +703,7 @@ __all__ = [
     "DerivationMigrator",
     "DerivationRecords",
     "LockedSource",
+    "derivation_step",
     "granting_index",
     "locked_sources",
     "release_entry",

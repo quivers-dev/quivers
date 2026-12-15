@@ -31,7 +31,18 @@ from quivers.packages.derivation_lens import (  # noqa: E402
     DerivationStep,
     DerivationSymbol,
 )
-from quivers.packages.derivation_migration import DerivationMigrator  # noqa: E402
+from quivers.packages.derivation_migration import (  # noqa: E402
+    DerivationMigrator,
+    derivation_step,
+)
+from quivers.packages.provenance import (  # noqa: E402
+    ClaimRelease,
+    Derivation,
+    Drop,
+    Pair,
+    StrongRef,
+    Symbol,
+)
 from quivers.packages.interface import PackageInterface  # noqa: E402
 from quivers.packages.lockfile import read_lockfile  # noqa: E402
 from quivers.packages.manifest import (  # noqa: E402
@@ -548,3 +559,42 @@ def test_successive_derivations(
     ]
     Workspace(once).lock()
     assert _hashes(once, "app.fit") == _hashes(twice, "app.fit")
+
+
+def test_a_claim_reads_as_a_step_with_its_releases() -> None:
+    # Mutation caught: resolving a symbol's release index against the wrong side.
+    source = ClaimRelease(
+        ref=StrongRef(uri=f"at://{ALICE}/{COLLECTION}/m:0.1.0", cid="c1"),
+        name="m",
+        version="0.1.0",
+    )
+    target = ClaimRelease(
+        ref=StrongRef(uri=f"at://{BOB}/{COLLECTION}/n:0.2.0", cid="c2"),
+        name="n",
+        version="0.2.0",
+    )
+    f = Symbol(release=0, path="m.a.f", kind="computation", identity="i", body="b")
+    g = Symbol(release=0, path="n.b.f", kind="computation", identity="i", body="b")
+    gone = Symbol(
+        release=0, path="m.a.gone", kind="computation", identity="j", body="c"
+    )
+    claim = Derivation(
+        claim=StrongRef(uri=CLAIM, cid="c3"),
+        author=BOB,
+        sources=(source,),
+        targets=(target,),
+        pairs=(Pair(source=f, target=g, relation="same"),),
+        dropped=(Drop(symbol=gone, reason="unused", superseded_by=(g,)),),
+    )
+    step = derivation_step(claim)
+    assert step.claim == CLAIM
+    (pair,) = step.pairs
+    assert (pair.source.release.name, pair.target.release.name) == ("m", "n")
+    assert pair.target.release.version == Version.parse("0.2.0")
+    (drop,) = step.dropped
+    assert drop.superseded_by[0].release.uri == target.ref.uri
+    broken = claim.with_(
+        pairs=(Pair(source=f, target=g.with_(release=1), relation="same"),)
+    )
+    with pytest.raises(DerivationMigrationError, match="does not list"):
+        derivation_step(broken)
