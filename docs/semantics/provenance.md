@@ -11,7 +11,7 @@ The two relations differ in what they join:
 
 1. A **succession** says that two publications, a package record under one DID and a package
    record of the same name under another, are one package. Their version histories join into a
-   *lineage*.
+   *lineage*, which a build resolves as one package.
 2. A **derivation** says that the exported symbols of some releases were taken, renamed, or
    adapted into the exported symbols of other releases. Histories never join; a derivation
    relates components, and doubles as a cross-package
@@ -321,6 +321,13 @@ join lineages in resolution, count toward coverage, and drive migration.
 
 Evidence pins a claim by CID, so a claim edited in place loses all its evidence and fails closed.
 Withdrawal is a separate revocation record, so nothing a lockfile pins is ever edited.
+
+For a build, $\mathcal{T}$ is the set of atproto indexes the root manifest declares, together with
+the Quivers registry when a dependency resolves through it; the package index in a browser trusts
+the Quivers registry. A lockfile records each succession a build relies on with the evidence that
+established it, and a locked build computes its lineages from those records alone, so a later
+revocation changes nothing until the build locks again
+([lineages in a build](packages.md#builds)).
 
 ## Mapping to PROV-O and SPDX
 
