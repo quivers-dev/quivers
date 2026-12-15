@@ -217,6 +217,9 @@ class ModuleScope:
     parameters : Mapping[str, tuple[ModuleIdentity, ModuleInterface]]
         The region's module parameters, each with its identity and the
         interface its signature gives it.
+    inherited : Mapping[str, tuple[str, ...]]
+        Names a signature region has as its own without declaring them:
+        the items of the signatures it includes, each with its kinds.
     """
 
     def __init__(
@@ -230,8 +233,10 @@ class ModuleScope:
         identity: ModuleIdentity | None = None,
         parent: ModuleScope | None = None,
         parameters: Mapping[str, tuple[ModuleIdentity, ModuleInterface]] | None = None,
+        inherited: Mapping[str, tuple[str, ...]] | None = None,
     ) -> None:
         self.source = source
+        self.inherited: dict[str, tuple[str, ...]] = dict(inherited or {})
         self.names = names
         self.identity: ModuleIdentity = (
             identity if identity is not None else source.identity
@@ -385,16 +390,25 @@ class ModuleScope:
             scope = scope.parent
         return None
 
+    def has_own(self, name: str) -> bool:
+        """Whether the scope's module has a name of its own, declared or included."""
+        return name in self.own or name in self.inherited
+
     def own_symbol(self, name: str) -> Symbol:
         return Symbol(
             module=self.identity,
             name=name,
-            kinds=tuple(sorted({item.kind for item in self.own[name]})),
+            kinds=tuple(
+                sorted(
+                    {item.kind for item in self.own.get(name, ())}
+                    | set(self.inherited.get(name, ()))
+                )
+            ),
         )
 
     def unqualified_symbol(self, name: str, line: int, column: int) -> Symbol | None:
         """The symbol a bare name names, or ``None`` when nothing does."""
-        if name in self.own:
+        if self.has_own(name):
             return self.own_symbol(name)
         candidates = self.unqualified.get(name, [])
         if not candidates:
@@ -476,7 +490,7 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
     consumed = 0
     current: ModuleScope | None = scope
     while current is not None and symbol is None:
-        if head in current.own:
+        if current.has_own(head):
             symbol = current.own_symbol(head)
             consumed = 1
             break
@@ -866,6 +880,7 @@ def check_region(
     identity: ModuleIdentity,
     parameters: Mapping[str, tuple[ModuleIdentity, ModuleInterface]],
     region: str,
+    inherited: Mapping[str, tuple[str, ...]] | None = None,
 ) -> tuple[CheckedModule, ModuleScope]:
     """Resolve the names of one region of a file inside its enclosing scope.
 
@@ -882,6 +897,9 @@ def check_region(
         its signature gives it.
     region : str
         The region node.
+    inherited : Mapping[str, tuple[str, ...]] | None
+        The names a signature region has from the signatures it includes,
+        each with its kinds.
 
     Returns
     -------
@@ -903,6 +921,7 @@ def check_region(
         identity=identity,
         parent=parent,
         parameters=parameters,
+        inherited=inherited,
     )
     return _checked(scope, names).with_(region=region), scope
 

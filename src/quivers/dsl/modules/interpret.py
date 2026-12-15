@@ -28,7 +28,12 @@ from quivers.dsl.ast_nodes import (
     MODULE_STATEMENT_TYPES,
     ExportDecl,
     MetaDecl,
+    CallStep,
+    QiecIndexName,
+    QiecTypeName,
+    TypeName,
     Module,
+    ProgramDecl,
     QiecComputationDecl,
     QiecFamilyDecl,
     QiecIndexDecl,
@@ -38,6 +43,7 @@ from quivers.dsl.ast_nodes import (
     StaticAssertDecl,
 )
 from quivers.dsl.modules.elaborate import (
+    ast_children,
     LawObligation,
     ModuleSystem,
     uses_module_language,
@@ -618,6 +624,69 @@ def _assemble(
     return statements
 
 
+def _place_programs(
+    statements: list[Statement], programs: list[ProgramDecl]
+) -> list[Statement]:
+    """Insert programs into a flat program where their headers are declared.
+
+    Programs are compiled in order, so a program follows every declaration
+    its header names and precedes every program that draws from it. Each
+    program goes right after the last statement declaring a name its
+    header mentions, and before the first program after that point.
+
+    Parameters
+    ----------
+    statements : list[Statement]
+        The flat program.
+    programs : list[ProgramDecl]
+        The programs to insert, in order.
+
+    Returns
+    -------
+    list[Statement]
+        The flat program with the programs inserted.
+    """
+    placed = list(statements)
+    for program in programs:
+        mentioned = _header_names(program)
+        position = 0
+        for index, statement in enumerate(placed):
+            if _declared_names(statement) & mentioned:
+                position = index + 1
+        while position < len(placed) and not isinstance(placed[position], ProgramDecl):
+            position += 1
+        placed.insert(position, program)
+    return placed
+
+
+def _header_names(program: ProgramDecl) -> frozenset[str]:
+    """The names a program's header mentions."""
+    found: set[str] = set()
+    stack: list[dx.Model] = [
+        program.domain,
+        program.codomain,
+        *program.value_parameters,
+        *(program.type_params or ()),
+        *program.binders,
+    ]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, TypeName | QiecTypeName | QiecIndexName):
+            found.add(node.name)
+        stack.extend(ast_children(node))
+    return frozenset(found)
+
+
+def _declared_names(statement: Statement) -> frozenset[str]:
+    """The names a flat statement declares."""
+    fields = statement.model_dump()
+    names = fields.get("names")
+    if isinstance(names, list | tuple):
+        return frozenset(item for item in names if isinstance(item, str))
+    name = fields.get("name")
+    return frozenset({name}) if isinstance(name, str) else frozenset()
+
+
 def _interpret_module_language(
     graph: ModuleGraph,
     offsets: dict[ModuleIdentity, int],
@@ -642,18 +711,38 @@ def _interpret_module_language(
     checking_files, skolems = system.program("checking")
     # Signatures are registered before any computation body is lowered. Check
     # each match before a linked caller can fail on the mismatched item.
-    checking = list(skolems)
+    checking = [item for item in skolems if not isinstance(item, ProgramDecl)]
     checks: list[CheckSite] = []
+    # A program witness calls the matched program, so it follows the
+    # declarations a program draws from.
+    programs: list[Statement] = []
     for index, witness in enumerate(system.witnesses):
         line = next_line + index
-        statement = witness.statement.with_(line=line)
-        if isinstance(statement, QiecComputationDecl):
-            statement = statement.with_(body=statement.body.with_(line=line))
-        checking.append(statement)
+        for generated in witness.statements:
+            statement = generated.with_(line=line)
+            if isinstance(statement, QiecComputationDecl):
+                statement = statement.with_(body=statement.body.with_(line=line))
+            if isinstance(statement, ProgramDecl):
+                programs.append(
+                    statement.with_(
+                        draws=tuple(
+                            step.with_(line=line, call=step.call.with_(line=line))
+                            if isinstance(step, CallStep)
+                            else step.with_(line=line)
+                            for step in statement.draws
+                        )
+                    )
+                )
+            else:
+                checking.append(statement)
         checks.append(
             CheckSite(line=line, message=witness.message, location=witness.location)
         )
     checking.extend(_assemble(graph, checking_files, phase_one, interfaces))
+    checking = _place_programs(
+        checking, [item for item in skolems if isinstance(item, ProgramDecl)]
+    )
+    checking.extend(programs)
     return FlatProgram(
         module=Module(
             statements=tuple(runtime),

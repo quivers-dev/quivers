@@ -1,8 +1,10 @@
 """The module language: signatures, structures, functors, and instances.
 
 A `SignatureDecl` declares a module type: its items are declarations, and
-the specification forms `QiecFamilySpec`, `QiecComputationSpec`, and
-`DeductionSpec` state an item by its kind or type alone. A `ModuleDecl`
+the specification forms `QiecFamilySpec`, `QiecComputationSpec`,
+`DeductionSpec`, `ProgramSpec`, and `ModuleSpec` state an item by its kind,
+type, or header alone, and `SignatureInclude` makes another signature's
+items its own. A `ModuleDecl`
 declares a structure (a body), a functor (parameters and a body), or a
 binding of a module expression, optionally ascribed a signature
 transparently or sealed. An `ImplicitDecl` makes a module a candidate for
@@ -20,6 +22,7 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes._shared import Statement
+from quivers.dsl.ast_nodes.declarations import OptionEntry, ProgramParam
 from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.rows import QiecRecordType
 from quivers.dsl.ast_nodes.structural import EquationDecl
@@ -371,6 +374,92 @@ class DeductionSpec(Statement):
     kind: Literal["deduction_spec"] = "deduction_spec"
 
 
+class ProgramSpec(Statement):
+    """``program p[binders](params) : A -> B returns T [options]`` without a body.
+
+    A signature specifies a program by its header: its static binders, its
+    runtime value parameters, its domain and codomain, the type of the value
+    it returns, and its options (the ``effects`` summary among them).
+
+    Attributes
+    ----------
+    name : str
+        The program's name.
+    params : tuple[str, ...] | None
+        Domain-factor names, for the untyped parameter form.
+    type_params : tuple[ProgramParam, ...] | None
+        Object, morphism, and scalar parameters.
+    binders : tuple[QiecBinder, ...]
+        The static telescope.
+    value_parameters : tuple[QiecValueParameter, ...]
+        The typed runtime value parameters.
+    domain, codomain : ObjectExpr
+        The program's header objects.
+    result_type : QiecTypeExpr
+        The type of the value the program returns.
+    options : tuple[OptionEntry, ...]
+        The header's option block.
+    docs : tuple[str, ...]
+        Doc-comment lines.
+    line, col : int
+        The location of the declaration.
+    """
+
+    name: str
+    params: tuple[str, ...] | None = None
+    type_params: tuple[ProgramParam, ...] | None = None
+    binders: tuple[QiecBinder, ...] = ()
+    value_parameters: tuple[QiecValueParameter, ...] = ()
+    domain: ObjectExpr
+    codomain: ObjectExpr
+    result_type: QiecTypeExpr
+    options: tuple[OptionEntry, ...] = ()
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["program_spec"] = "program_spec"
+
+
+class ModuleSpec(Statement):
+    """``module M : S`` without a body: a nested module specified by a signature.
+
+    Attributes
+    ----------
+    name : str
+        The nested module's name.
+    signature : SignatureExpr
+        The signature it must match.
+    docs : tuple[str, ...]
+        Doc-comment lines.
+    line, col : int
+        The location of the declaration.
+    """
+
+    name: str
+    signature: SignatureExpr
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["module_spec"] = "module_spec"
+
+
+class SignatureInclude(Statement):
+    """``include S``: every item of ``S`` is an item of the enclosing signature.
+
+    Attributes
+    ----------
+    signature : SignatureExpr
+        The included signature, with any sharing constraints.
+    line, col : int
+        The location of ``include``.
+    """
+
+    signature: SignatureExpr
+    line: int = 0
+    col: int = 0
+    kind: Literal["signature_include"] = "signature_include"
+
+
 MODULE_LANGUAGE_STATEMENT_TYPES: tuple[type[Statement], ...] = (
     SignatureDecl,
     ModuleDecl,
@@ -379,6 +468,9 @@ MODULE_LANGUAGE_STATEMENT_TYPES: tuple[type[Statement], ...] = (
     RelationSpec,
     QiecComputationSpec,
     DeductionSpec,
+    ProgramSpec,
+    ModuleSpec,
+    SignatureInclude,
 )
 """Module-language statements, which static interpretation consumes."""
 
@@ -395,9 +487,12 @@ __all__ = [
     "ModuleParameter",
     "ModulePath",
     "ModuleSeal",
+    "ModuleSpec",
+    "ProgramSpec",
     "QiecComputationSpec",
     "QiecFamilySpec",
     "SharingConstraint",
     "SignatureDecl",
     "SignatureExpr",
+    "SignatureInclude",
 ]
