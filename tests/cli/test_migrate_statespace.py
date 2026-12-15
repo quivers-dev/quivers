@@ -102,4 +102,5 @@ def test_the_gaussian_chain_scores_the_kalman_log_likelihood() -> None:
         sites={"q": q},
         seed=0,
     )
+    assert run.log_joint is not None
     assert float(run.log_joint) == pytest.approx(prior + total, abs=1e-10)
