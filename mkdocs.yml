@@ -598,6 +598,7 @@ nav:
       - Workspaces: api/packages/workspace.md
       - Interfaces and versions: api/packages/bump.md
       - Dependency lenses: api/packages/lenses.md
+      - Repository CI and continuity: api/packages/ci.md
     - Experiments:
       - Overview: api/experiments/index.md
       - Plans and hashes: api/experiments/plan.md

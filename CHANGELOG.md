@@ -4,7 +4,17 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Added
+
+- `qvr ci layout|source|require-main-ci|plan|publish|verify` checks a package repository (one package, or a workspace whose members live under `packages/`) and publishes its releases from `.github/qvr-ci.toml`: member layout and sibling-dependency checks, the workspace version rule, source checks against path-linked siblings and bootstrap pins, the jobs a release requires on its commit, a digest-approved publication plan, resumable writes, grant requests, and a fresh-consumer replay. A bootstrap pin names `repository`, `commit`, and `path` (`.` by default), so a dependency can be checked from a directory of another repository; pins of one repository and commit are fetched once.
+- Continuity evidence across repositories: `quivers.packages.continuity.history_continues` reports whether an earlier release's commit is an ancestor of a later release's commit in the later release's repository (`continues`), is absent from or off its ancestry (`unrelated`), or cannot be checked (`unverifiable`).
+
+- `qvr bump --against` accepts a published release, `@<handle-or-did>/<name>@<version>`, or a version number published by the signed-in account, read through the version record's repository, commit, and subdirectory. A git revision at which the package lived elsewhere in its repository (a member tag such as `grammar/v0.3.0` from before the package moved into a workspace directory) finds the package by its manifest's name. A reference that names no such version is refused with its own error code.
+- `qvr migrate --dependency` migrates dependents across symbols that moved to another module of the dependency. It rewrites import paths and splits an import whose uses now live in several modules into one import per module, keeping the alias for the module with the most uses.
+
 ### Changed
+
+- A declaration the checked core does not keep (a record, a signature, a nested module, a notation, a pattern synonym, a deduction signature, a `meta` definition) has an interface identity computed from its resolved syntax, in which its name, its module, and the import aliases it is written through do not enter, and references are the identities of what they name. The interface identities of such symbols differ from those computed from their declaring lines, so `qvr bump` across this change can report them as changed or renamed. Semiring declarations are identified by their content hash.
 
 - The Minimalist Grammar reading-time example, Tenure in Minimalist Parsing, computes its Tenure values with `mg.memory` from the `mg` package. The gallery's package-backed examples require the current releases of `grammar`, `categorial`, `ccg`, and `mg`.
 

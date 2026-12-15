@@ -651,6 +651,73 @@ Use `--check --json` with the same source and an explicit publisher to read
 back the workspace release and verify its exact member records. The result
 prints the workspace URI, release URI and CID, source commit, and member pins.
 
+### Check and release a repository from CI
+
+`qvr ci MODE` runs the checks and the release of a package repository from its
+configuration, `.github/qvr-ci.toml`, so a repository keeps only its workflow
+and that file. A repository holds one package at its root, or a workspace
+(`qvr-workspace.toml`) whose members are directories directly under
+`packages/`, each named after its package. Every mode finds the configuration
+at or above the working directory, or takes `--root DIR`.
+
+```toml
+[release]
+repository = "quivers-dev/grammars"     # a GitHub slug, or a git URL
+branch = "main"                         # every release commit is on it
+publisher = "did:plc:f5ikyd5ukm7tugfwrqb5mbpq"
+index = "did:plc:f5ikyd5ukm7tugfwrqb5mbpq"  # asked to grant member names
+version = "0.1.0"                       # the workspace release
+workspace = "grammars"
+exact_members = false
+display_name = "Grammars"
+description = "QVR packages for grammar formalisms."
+
+[bootstrap.timecourse]                  # a dependency checked from a reviewed commit
+repository = "quivers-dev/recordings"
+commit = "<40 hexadecimal digits>"
+path = "packages/timecourse"            # where its qvr.toml is; "." by default
+
+[source]
+packages = ["examples/proof_ports"]     # further packages checked, never published
+environment = { HF_HUB_OFFLINE = "1" }  # set for every command a check runs
+
+[checks]
+workflow = "check.yml"
+systems = ["ubuntu-latest", "macos-15"]
+```
+
+A single package takes its release version from its manifest and has no
+`version` or `workspace` key. `[layout]` may move the members' directory
+(`directory`, `packages` by default) and the unpublished literate modules
+(`private`, the `examples` directory under `<source>/<package>` by default).
+`[checks]` may rename the jobs a release requires (`layout_job`, `layout_step`,
+`source_job` with `{member}` and `{system}` fields, `source_step`).
+
+| Mode | What it checks or does |
+| --- | --- |
+| `layout` | Each member: under the members' directory, named like its directory, a stable version, public modules equal to its literate files outside the private directory, no plain `.qvr` sources, and relative links in its README, changelog, and literate files that resolve inside it. Each sibling dependency names the workspace publisher (`{ version = "...", package = "@<publisher>/<name>" }`) with a minimum the sibling satisfies, and the dependencies have no cycle. The workspace version states the member changes since the newest earlier workspace release, by the rule of `qvr publish-workspace`. Prints the source checks in dependency order as JSON, and writes them as the `members` output under GitHub Actions. |
+| `source [--member NAME]` | Copies the repository (without `.git`, `.qvr`, `qvr.lock`, virtual environments, and caches), fetches each bootstrap pin once per repository and commit, checks that the manifest at each pin's `path` names the pinned package, and rewrites every dependency of every member, further package, and pin to a path dependency whose version must satisfy the declared minimum. A dependency with neither a sibling nor a pin, and a pin nothing reaches, are refused. Then, in the member's directory: `qvr lock`, `qvr fetch`, `qvr build --offline`, `qvr test --no-cache .`, and `python -m pytest -q checks` when `checks/` exists; the build and tests run with git transports disabled. |
+| `require-main-ci` | The repository is public, and one successful push run of the workflow at the release commit on the release branch has every required job with its named step successful: the layout job, and one source job per source check and system, computed from the manifests at the release commit. |
+| `plan --plan FILE` | From a published, stable GitHub release tagged exactly `v<version>` (a member tag such as `grammar/v0.3.1`, or a tag of another version, is refused) whose commit is the checkout, the tag, and on the release branch: requires the main CI, reuses each member record already written at this source (at the release commit, or unless `exact_members` at a commit with the same member tree), computes the version record of each member whose siblings are published, and writes the plan with its SHA-256 as the `sha256` output. |
+| `publish --plan FILE` | With the publisher's credentials and the approved plan's digest in `QVR_PUBLICATION_PLAN_SHA256`: refuses a plan of another release, other members, or published versions that changed since planning; writes each member in dependency order (reusing records an interrupted run wrote, computing each unplanned record against the public records just before writing it), reads each back, installs every member in a fresh consumer, publishes the workspace release after a dry run, and requests a grant for each member the index has not granted. |
+| `verify` | Every member record exists at this source; a fresh consumer without credentials locks exactly those records, fetches, and builds offline; the workspace release is public. |
+
+```mermaid
+flowchart LR
+    layout["layout"] --> source["source (one job per member and system)"]
+    source --> tag["release tag vX.Y.Z"]
+    tag --> plan["plan: require-main-ci, reuse, compute records"]
+    plan --> approve["approval of the plan's digest"]
+    approve --> publish["publish: members, consumer, workspace, grants"]
+    publish --> verify["verify: fresh consumer"]
+```
+
+A rerun of a failed `publish` resumes: records already written at the release
+source are reused. The commands raise
+[`CiError`][quivers.packages.ci.CiError] with the member, record, or job at
+fault; [`quivers.packages.ci`][quivers.packages.ci] holds each mode as a
+function.
+
 ### Request a short name
 
 After publishing, run `qvr request-grant worlds`. For a different index,
@@ -748,10 +815,23 @@ package and index records from Python.
 
 ## Versions from interface diffs
 
-`qvr bump --against REF` checks the package and the previous version (`REF` is a directory or a
-git revision of the repository holding the package, such as the tag `v1.2.0`), compares their
+`qvr bump --against REF` checks the package and the previous version, compares their
 interfaces symbol by symbol, and prints every change with the version it requires
-[@lam2020putting]:
+[@lam2020putting]. `REF` is read as the first of:
+
+| `REF` | The previous version |
+| --- | --- |
+| a directory | the package in that directory |
+| `@<handle-or-did>/<name>@<version>` | the published release, read through its version record's `git`, `commit`, and `subdir`, wherever it was published from |
+| `<version>`, such as `0.3.0` | the package's own release of that version, published by the signed-in account (the one `qvr publish` writes to), read the same way |
+| a git revision, such as `v1.2.0` or `grammar/v0.3.0` | the package at that revision of the repository holding it: at its current place when the manifest there names it, and otherwise in the one directory whose manifest names it |
+
+The last rule lets a package that moved inside its repository (from the repository root into
+`packages/grammar`, say) compare against tags made before the move. A reference that names no
+such version is refused with a code: `bump-reference-malformed` (not
+`@<handle-or-did>/<name>@<version>`), `bump-version-unpublished` (the publisher has no release of
+that version), `bump-package-absent` (no manifest of the revision declares the package), or
+`bump-package-ambiguous` (several do, none at the package's place).
 
 ```text
 $ qvr bump --against v1.0.0
@@ -776,6 +856,14 @@ Types are compared modulo renaming: references to other declarations are their c
 renaming a family changes the family's path but not the type of any computation over it. A rename
 is recognized by identity: the new interface keeps the symbol's content hash (for a site, its
 [identity](linking-and-sites.md#site-addresses-identities-and-run-records)) under a new path.
+
+A declaration the checked core does not keep (a record, a signature, a nested module, a notation,
+a pattern synonym, a deduction signature, a `meta` definition) is identified by its resolved
+syntax: the syntax tree of its declaring statements with positions, layout, comments, and its own
+name dropped, each local binder replaced by the ordinal of its first binding, and each reference
+replaced by the identity of the declaration it resolves to. Neither its name, nor its module, nor
+the import aliases it is written through enter, so a record moved to another module or package
+keeps its identity, while a changed field type, or a change to a family it names, changes it.
 
 The leftmost nonzero component is the one a breaking change moves: on `1.x` a major change bumps
 the major version, a minor change the minor one, and a patch the patch; on `0.3.x` a breaking
@@ -812,7 +900,11 @@ code blocks. It preserves Markdown, including fence indentation and line endings
 Review any mentions in prose or example fences and run `qvr test` again.
 
 Every name that resolves to a renamed symbol is respelled, in imports, selection lists, qualified
-references, and patterns; a run record's site table and site values are rewritten to the new
+references, and patterns. A symbol that moved to another module of the dependency moves its
+imports with it: an import whose uses all moved to one module names that module, and an import
+whose uses now live in several modules is split into one import per module (the module with the
+most uses keeps the alias; the others take `<alias>_<module>`, unique in the module), as the
+migration guide shows; a run record's site table and site values are rewritten to the new
 program's sites, matched by identity. A place that names a symbol the new version removed has no
 lens and is listed with its location, and its file is left unchanged:
 

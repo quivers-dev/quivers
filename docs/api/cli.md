@@ -134,6 +134,23 @@ the package containing the working directory, or the one `--package DIR` names.
 
 Each exits with 0 on success and 1 on a refusal, printing `qvr: <message>`.
 
+## `qvr ci MODE`
+
+Check a package repository and publish its releases from its `.github/qvr-ci.toml`
+([reference](../reference/qvr/packages.md#check-and-release-a-repository-from-ci)). `MODE` is one
+of `layout`, `source`, `require-main-ci`, `plan`, `publish`, `verify`.
+
+- `--root DIR`: the repository root (default: the nearest directory at or above the working
+  directory holding `.github/qvr-ci.toml`).
+- `--member NAME`: with `source`, run one source check; a name that is not a member or a further
+  package of `[source].packages` is refused.
+- `--plan FILE`: with `plan` and `publish` (required by both, refused by the others), the
+  publication plan to write or read.
+
+`layout` prints the source checks as a JSON list. The command exits with 0 on success, 1 on a
+refusal (printing `qvr ci: <message>`), and 2 on a misused option. The package commands a source
+check runs are those of the running installation, invoked as `python -m quivers.cli`.
+
 ## `qvr repl [FILE] [--plain] [--target TARGET]`
 
 Start the interactive REPL. Without a file, the REPL opens an empty
