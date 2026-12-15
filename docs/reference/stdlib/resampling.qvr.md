@@ -88,6 +88,12 @@ Example: two rows swapped.
 expect permute_rows(n=2, d=2, x=[[1.0, 2.0], [3.0, 4.0]], p=[1, 0]) == [[3.0, 4.0], [1.0, 2.0]] within 0.0
 ```
 
+Example: a cycle of three rows.
+
+```qvr example
+expect permute_rows(n=3, d=2, x=[[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]], p=[2, 0, 1]) == [[5.0, 6.0], [1.0, 2.0], [3.0, 4.0]] within 0.0
+```
+
 ## `sign_flips` (computation)
 
 `define sign_flips[n : Nat]() : Group[Real[Fin n], n] !{}`

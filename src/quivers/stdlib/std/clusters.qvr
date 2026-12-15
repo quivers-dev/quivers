@@ -18,15 +18,14 @@
 #! example "two clusters on a path":
 #!     expect cluster_mass(n=5, stat=[1.0, 2.0, 0.0, 3.0, 4.0], mask=[true, true, false, true, true], labels=[0, 0, 2, 3, 3]) == [3.0, 0.0, 0.0, 7.0, 0.0] within 0.0
 export define cluster_mass[n : Nat](stat : Real[Fin n], mask : Bool[Fin n], labels : Int[Fin n]) : Real[Fin n] !{} =
-    let zero = for i : Fin n. 0.0
-    return scatter_add(zero, labels, select(mask, stat, 0.0))
+    return scatter_add(select(mask, 0.0, 0.0), labels, select(mask, stat, 0.0))
 
 #! The number of masked nodes in each cluster, indexed by its label.
 #! example "two clusters on a path":
 #!     expect cluster_extent(n=5, mask=[true, true, false, true, true], labels=[0, 0, 2, 3, 3]) == [2.0, 0.0, 0.0, 2.0, 0.0] within 0.0
 export define cluster_extent[n : Nat](mask : Bool[Fin n], labels : Int[Fin n]) : Real[Fin n] !{} =
-    let zero = for i : Fin n. 0.0
-    return scatter_add(zero, labels, select(mask, 1.0, 0.0))
+    let inside = select(mask, 1.0, 0.0)
+    return scatter_add(select(mask, 0.0, 0.0), labels, inside)
 
 #! The clusters of the nodes where `stat` exceeds `threshold`: each
 #! node's label, the least node index of its cluster.
@@ -43,8 +42,7 @@ export define clusters[n : Nat, e : Nat](stat : Real[Fin n], threshold : Real, s
 export define max_cluster_mass[n : Nat, e : Nat](stat : Real[Fin n], threshold : Real, source : Int[Fin e], target : Int[Fin e]) : Real !{} =
     let mask = stat > threshold
     let labels = connected_components(mask, source, target)
-    let zero = for i : Fin n. 0.0
-    let mass = scatter_add(zero, labels, select(mask, stat, 0.0))
+    let mass = scatter_add(select(mask, 0.0, 0.0), labels, select(mask, stat, 0.0))
     return max(mass)
 
 #! The cluster mass at each node: the mass of the cluster the node
@@ -54,8 +52,7 @@ export define max_cluster_mass[n : Nat, e : Nat](stat : Real[Fin n], threshold :
 export define node_cluster_mass[n : Nat, e : Nat](stat : Real[Fin n], threshold : Real, source : Int[Fin e], target : Int[Fin e]) : Real[Fin n] !{} =
     let mask = stat > threshold
     let labels = connected_components(mask, source, target)
-    let zero = for i : Fin n. 0.0
-    let mass = scatter_add(zero, labels, select(mask, stat, 0.0))
+    let mass = scatter_add(select(mask, 0.0, 0.0), labels, select(mask, stat, 0.0))
     return select(mask, gather(mass, labels), 0.0)
 
 #! Threshold-free cluster enhancement: at each node the sum over the
@@ -67,12 +64,14 @@ export define node_cluster_mass[n : Nat, e : Nat](stat : Real[Fin n], threshold 
 #! example "a path of two clusters at two heights":
 #!     expect tfce(n=5, e=4, k=2, stat=[1.0, 2.0, 0.0, 3.0, 4.0], heights=[1.0, 2.0], source=[0, 1, 2, 3], target=[1, 2, 3, 4], extent_power=1.0, height_power=1.0) == [0.0, 1.0, 0.0, 6.0, 6.0] within 1e-12
 export define tfce[n : Nat, e : Nat, k : Nat](stat : Real[Fin n], heights : Real[Fin k], source : Int[Fin e], target : Int[Fin e], extent_power : Real, height_power : Real) : Real[Fin n] !{} =
-    let mask = for j : Fin k, i : Fin n. stat[i] > heights[j]
+    let ones = select(stat == stat, 1.0, 1.0)
+    let level = outer(select(heights == heights, 1.0, 1.0), stat)
+    let mask = level > outer(heights, ones)
     let labels = connected_components(mask, source, target)
-    let zero = for j : Fin k, i : Fin n. 0.0
-    let size = scatter_add(zero, labels, select(mask, 1.0, 0.0), axis=1)
+    let inside = select(mask, 1.0, 0.0)
+    let size = scatter_add(select(mask, 0.0, 0.0), labels, inside, axis=1)
     let at = gather(size, labels, axis=1)
     let below = for j : Fin k. sum(for i : Fin k. select(i + 1 == j, heights[i], 0.0))
-    let weight = for j : Fin k. (heights[j] - below[j]) * pow(heights[j], height_power)
-    let score = for j : Fin k, i : Fin n. select(mask[j, i], weight[j] * pow(at[j, i], extent_power), 0.0)
+    let weight = (heights - below) * pow(heights, height_power)
+    let score = select(mask, outer(weight, ones) * pow(at, extent_power), 0.0)
     return sum(score, axis=0)

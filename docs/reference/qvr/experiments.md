@@ -587,7 +587,7 @@ export define keep(x : Real[Fin 12, Fin 64]) : Real !{} =
 export define abs_t[n : Nat, d : Nat](x : Real[Fin n, Fin d], s : Real[Fin n]) : Real[Fin d] !{} =
     let z <- flip_rows[n, d](x, s)
     let m = mean(z, axis=0)
-    let v = sum(square(z - for i : Fin n, j : Fin d. m[j]), axis=0) / (real(length(s)) - 1.0)
+    let v = sum(square(z - outer(0.0 * s + 1.0, m)), axis=0) / (real(length(s)) - 1.0)
     return abs(m / sqrt(v / real(length(s))))
 
 experiment channels

@@ -19,7 +19,7 @@ export define sign_flips[n : Nat]() : Group[Real[Fin n], n] !{} =
     let place = cumprod(twos) / 2.0
     let ident = for i : Fin n. 1.0
     let at = k -> 1.0 - 2.0 * (floor(real(k) / place) - 2.0 * floor(real(k) / (2.0 * place)))
-    let draw = u -> for i : Fin n. select(u[i] < 0.5, -1.0, 1.0)
+    let draw = u -> select(u < 0.5, -1.0, 1.0)
     return {size = prod(twos), identity = ident, element = at, random = draw}
 
 #! The permutations of `n` units that move each unit within its block:
@@ -66,12 +66,19 @@ export define permute[n : Nat](x : Real[Fin n], p : Int[Fin n]) : Real[Fin n] !{
 #! The rows of `x` permuted by `p`: row `i` is row `p[i]` of `x`.
 #! example "two rows swapped":
 #!     expect permute_rows(n=2, d=2, x=[[1.0, 2.0], [3.0, 4.0]], p=[1, 0]) == [[3.0, 4.0], [1.0, 2.0]] within 0.0
+#! example "a cycle of three rows":
+#!     expect permute_rows(n=3, d=2, x=[[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]], p=[2, 0, 1]) == [[5.0, 6.0], [1.0, 2.0], [3.0, 4.0]] within 0.0
 export define permute_rows[n : Nat, d : Nat](x : Real[Fin n, Fin d], p : Int[Fin n]) : Real[Fin n, Fin d] !{} =
-    return gather(x, for i : Fin n, j : Fin d. p[i], axis=0)
+    # row p[i] takes rank i; sorting the ranks down every column gives p
+    # at each column, an index of x's shape that gather reads exactly
+    let position = for i : Fin n. real(i)
+    let rank = scatter_add(select(position == position, 0.0, 0.0), p, position)
+    let order = argsort(outer(rank, select(x[0] == x[0], 1.0, 1.0)), axis=0)
+    return gather(x, order, axis=0)
 
 #! The rows of `x` multiplied by the signs `s`: row `i` is `s[i]` times
 #! row `i` of `x`.
 #! example "the second row negated":
 #!     expect flip_rows(n=2, d=2, x=[[1.0, 2.0], [3.0, 4.0]], s=[1.0, -1.0]) == [[1.0, 2.0], [-3.0, -4.0]] within 0.0
 export define flip_rows[n : Nat, d : Nat](x : Real[Fin n, Fin d], s : Real[Fin n]) : Real[Fin n, Fin d] !{} =
-    return for i : Fin n, j : Fin d. s[i] * x[i, j]
+    return outer(s, select(x[0] == x[0], 1.0, 1.0)) * x
