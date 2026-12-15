@@ -38,6 +38,7 @@ from quivers.qiec.kinds import NAT
 from quivers.qiec.tensor_kernels import (
     KernelAbort,
     KernelCall,
+    KernelExample,
     KernelOutput,
     KernelTypeError,
     KernelTyping,
@@ -94,7 +95,10 @@ def _real(
     KernelTypeError
         If the operand is not a tensor or a scalar of ``Real`` entries.
     """
-    element, axes = split_tensor(kernel, operand, typing.operands[index])
+    given = typing.operands[index]
+    if given == REAL:
+        return ()
+    element, axes = split_tensor(kernel, operand, given)
     if element != REAL:
         raise KernelTypeError(
             f"kernel:{kernel}:element",
@@ -543,7 +547,10 @@ def _fixed_rule(typing: KernelTyping) -> TypeExpr:
 
 
 def _legendre_rule_nodes(call: KernelCall) -> KernelOutput:
-    return _domain("gauss_legendre", lambda: S.gauss_legendre(_integer(call, "size")))
+    return _domain(
+        "gauss_legendre",
+        lambda: S.gauss_legendre(_integer(call, "size"), dtype=torch.float64),
+    )
 
 
 def _hermite_nodes(call: KernelCall) -> KernelOutput:
@@ -552,7 +559,7 @@ def _hermite_nodes(call: KernelCall) -> KernelOutput:
         raise ValueError(f"a Gauss-Hermite rule has no kind {kind!r}")
     return _domain(
         "gauss_hermite",
-        lambda: S.gauss_hermite(_integer(call, "size"), kind),
+        lambda: S.gauss_hermite(_integer(call, "size"), kind, dtype=torch.float64),
     )
 
 
@@ -601,6 +608,10 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         options=(_SIZE,),
         rule=_legendre_rule,
         implementation=_legendre,
+        example=KernelExample(
+            operands=(torch.linspace(-0.9, 0.9, 6, dtype=torch.float64).reshape(2, 3),),
+            options=(("size", 3),),
+        ),
     ),
     TensorKernelSpec(
         name="assoc_legendre_table",
@@ -613,6 +624,10 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         options=(_SIZE, OptionSpec(name="normalized", kind="bool", default=False)),
         rule=_assoc_rule,
         implementation=_assoc,
+        example=KernelExample(
+            operands=(torch.linspace(-0.9, 0.9, 6, dtype=torch.float64).reshape(2, 3),),
+            options=(("size", 3),),
+        ),
     ),
     TensorKernelSpec(
         name="sph_harm_real_table",
@@ -705,6 +720,10 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         options=(OptionSpec(name="period", kind="float"), _SIZE),
         rule=_sized_rule("fourier_basis"),
         implementation=_fourier,
+        example=KernelExample(
+            operands=(torch.linspace(-0.9, 0.9, 6, dtype=torch.float64).reshape(2, 3),),
+            options=(("period", 2.0), ("size", 4)),
+        ),
     ),
     TensorKernelSpec(
         name="bernstein_basis",
@@ -714,6 +733,10 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         options=(_SIZE,),
         rule=_sized_rule("bernstein_basis"),
         implementation=_bernstein,
+        example=KernelExample(
+            operands=(torch.linspace(0.05, 0.95, 6, dtype=torch.float64),),
+            options=(("size", 3),),
+        ),
     ),
     TensorKernelSpec(
         name="gauss_legendre",
@@ -758,6 +781,10 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         rule=_laguerre_rule,
         implementation=_laguerre_nodes,
         outputs=("nodes", "weights"),
+        example=KernelExample(
+            operands=(torch.tensor(0.5, dtype=torch.float64),),
+            options=(("size", 4),),
+        ),
     ),
     TensorKernelSpec(
         name="gauss_jacobi",

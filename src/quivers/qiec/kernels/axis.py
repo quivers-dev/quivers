@@ -40,6 +40,7 @@ from quivers.qiec.kinds import NAT
 from quivers.qiec.tensor_kernels import (
     HostOption,
     KernelCall,
+    KernelExample,
     KernelNative,
     KernelSpelling,
     KernelOutput,
@@ -1576,6 +1577,10 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         outputs=("values", "indices"),
         canonical=_canonical_axis("topk"),
         gradient="the gradient passes to the kept entries",
+        example=KernelExample(
+            operands=(torch.linspace(-0.9, 0.9, 6, dtype=torch.float64).reshape(2, 3),),
+            options=(("k", 2),),
+        ),
     ),
     TensorKernelSpec(
         name="gather",
@@ -1671,6 +1676,10 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         rule=_runs_rule,
         implementation=_runs,
         outputs=("starts", "lengths", "values", "count", "valid"),
+        example=KernelExample(
+            operands=(torch.tensor([0, 0, 1, 1, 1, 2]),),
+            options=(("capacity", 6),),
+        ),
     ),
 )
 """The axis catalogue."""

@@ -28,6 +28,7 @@ import torch
 
 from quivers.qiec.tensor_kernels import (
     KernelCall,
+    KernelExample,
     KernelOutput,
     KernelTypeError,
     KernelTyping,
@@ -371,6 +372,7 @@ def _kernel(
     rule: Callable[[KernelTyping], TypeExpr],
     implementation: Callable[[KernelCall], KernelOutput],
     canonical: Callable[[KernelTyping], Mapping[str, KernelOptionValue]],
+    example: KernelExample | None = None,
 ) -> TensorKernelSpec:
     """Declare one reshape kernel.
 
@@ -388,6 +390,8 @@ def _kernel(
         The implementation.
     canonical : Callable[[KernelTyping], Mapping[str, KernelOptionValue]]
         The canonical spelling of its options.
+    example : KernelExample | None
+        A call the kernel computes, for a kernel with a required option.
 
     Returns
     -------
@@ -403,6 +407,7 @@ def _kernel(
         rule=rule,
         implementation=implementation,
         canonical=canonical,
+        example=example,
     )
 
 
@@ -426,6 +431,10 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _unflatten_rule,
         _unflatten,
         _unflatten_canonical,
+        example=KernelExample(
+            operands=(torch.arange(12, dtype=torch.float64).reshape(2, 6),),
+            options=(("outer", 2), ("inner", 3)),
+        ),
     ),
 )
 """The reshape catalogue."""

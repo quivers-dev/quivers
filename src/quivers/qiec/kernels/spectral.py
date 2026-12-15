@@ -34,7 +34,10 @@ from quivers.qiec.kinds import NAT
 from quivers.qiec.tensor_kernels import (
     KernelAbort,
     KernelCall,
+    KernelExample,
+    KernelNative,
     KernelOutput,
+    KernelSpelling,
     KernelTypeError,
     KernelTyping,
     OperandSpec,
@@ -363,7 +366,8 @@ def _aligned(
 def _canonical(
     index: int, kernel: str
 ) -> Callable[[KernelTyping], Mapping[str, KernelOptionValue]]:
-    """Canonical options: ``axis`` counted from the innermost axis.
+    """Canonical options: ``axis`` counted from the innermost axis, and a
+    transform length of zero replaced by the axis's known extent.
 
     Parameters
     ----------
@@ -381,7 +385,13 @@ def _canonical(
     def canonical(typing: KernelTyping) -> Mapping[str, KernelOptionValue]:
         _, axes = split_tensor(kernel, "the signal", typing.operands[index], rank=1)
         position = _position(kernel, typing.options["axis"], len(axes))
-        return {**typing.options, "axis": position - len(axes)}
+        options = {**typing.options, "axis": position - len(axes)}
+        known = _extent(axes[position])
+        if options.get("n") == 0 and known is not None:
+            # A length of zero keeps the axis's own; a known extent says
+            # so in one spelling every host's transform reads.
+            options["n"] = known
+        return options
 
     return canonical
 
@@ -1343,6 +1353,103 @@ _SPACING = OptionSpec(name="spacing", kind="float", default=1.0)
 _X = OperandSpec(name="x")
 
 
+def _transform_spelling(*path: str, axis: str) -> KernelNative:
+    """A host's discrete Fourier transform, called with every option.
+
+    Parameters
+    ----------
+    *path : str
+        The function's dotted path.
+    axis : str
+        The host's keyword for the transformed axis.
+
+    Returns
+    -------
+    KernelNative
+        The spelling: ``n`` (a known length, which the canonical options
+        always give), the axis counted from the innermost, and ``norm``,
+        whose names the hosts share.
+    """
+    return KernelNative(
+        path=path, keywords=(("n", "n"), ("axis", axis), ("norm", "norm"))
+    )
+
+
+def _frequency_spelling(*path: str) -> KernelNative:
+    """A host's sample frequencies of a transform.
+
+    Parameters
+    ----------
+    *path : str
+        The function's dotted path.
+
+    Returns
+    -------
+    KernelNative
+        The spelling, passing the length and the sample spacing.
+    """
+    return KernelNative(path=path, keywords=(("n", "n"), ("spacing", "d")))
+
+
+#: The integer each normalization is passed to Stan's helpers as.
+_NORM_CODES = (("backward", 0), ("ortho", 1), ("forward", 2))
+
+
+def _stan_transform(helper: str) -> KernelNative:
+    """A Stan helper over one vector, given its length and normalization.
+
+    Parameters
+    ----------
+    helper : str
+        The helper of ``runtime_stan_functions.stan``, which wraps Stan's
+        ``fft`` or ``inv_fft`` of a ``complex_vector``.
+
+    Returns
+    -------
+    KernelNative
+        The spelling: the signal must be a vector, so the axis is its
+        only one, and ``n`` and the normalization's code follow it.
+    """
+    return KernelNative(
+        path=(helper,),
+        ranks=((1,),),
+        positional=("n", "norm"),
+        codes=(("norm", _NORM_CODES),),
+    )
+
+
+#: The spectral kernels a target computes exactly with a function of its
+#: own: torch's and JAX's ``fft`` modules hold every transform and its
+#: frequencies with the kernels' options and batching, and Stan's helpers
+#: wrap its ``fft`` and ``inv_fft`` of one vector. The filters,
+#: convolutions, the analytic signal, resampling and the tapers have no
+#: batched host function with the same meaning, so every target refuses
+#: them, as it refuses every spectral kernel absent here.
+_SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
+    name: {
+        "pyro": _transform_spelling("torch", "fft", host, axis="dim"),
+        "numpyro": _transform_spelling("jnp", "fft", host, axis="axis"),
+        "stan": _stan_transform(f"qvr_{name}"),
+    }
+    for name, host in (
+        ("dft", "fft"),
+        ("idft", "ifft"),
+        ("rdft", "rfft"),
+        ("irdft", "irfft"),
+    )
+} | {
+    name: {
+        "pyro": _frequency_spelling("torch", "fft", host),
+        "numpyro": _frequency_spelling("jnp", "fft", host),
+        "stan": KernelNative(path=(f"qvr_{name}",), positional=("n", "spacing")),
+    }
+    for name, host in (
+        ("dft_frequencies", "fftfreq"),
+        ("rdft_frequencies", "rfftfreq"),
+    )
+}
+
+
 def _kernel(
     name: str,
     summary: str,
@@ -1353,6 +1460,7 @@ def _kernel(
     *,
     signal: int | None = None,
     gradient: str = "",
+    example: KernelExample | None = None,
 ) -> TensorKernelSpec:
     """Declare one spectral kernel.
 
@@ -1372,6 +1480,8 @@ def _kernel(
         The operand whose ``axis`` the kernel acts along, or ``None``.
     gradient : str
         Where the derivative is undefined.
+    example : KernelExample | None
+        A call the kernel computes, for a kernel with a required option.
 
     Returns
     -------
@@ -1388,6 +1498,8 @@ def _kernel(
         implementation=_guarded(name, implementation),
         gradient=gradient,
         canonical=None if signal is None else _canonical(signal, name),
+        spellings=_SPELLINGS.get(name, {}),
+        example=example,
     )
 
 
@@ -1429,6 +1541,10 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         signal=0,
         gradient="the imaginary parts of the zero and Nyquist coefficients "
         "do not enter the result, so their gradient is zero",
+        example=KernelExample(
+            operands=(torch.tensor([1.0 + 0.0j, 0.5 - 0.25j, 0.25 + 0.0j]),),
+            options=(("n", 4),),
+        ),
     ),
     _kernel(
         "dft_frequencies",
