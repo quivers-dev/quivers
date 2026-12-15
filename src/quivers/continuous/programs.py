@@ -73,6 +73,11 @@ from quivers.continuous.program_steps import (
     Step,
     StepArgument,
 )
+from quivers.continuous.parameter_parts import (
+    ParameterParts,
+    parameter_dtype as _parameter_dtype,
+    stack_parameters,
+)
 from quivers.continuous.plate import PlateDraw, VectorisedObserve
 from quivers.continuous.deterministic import SequenceFunction
 from quivers.continuous.scan import ScanMorphism
@@ -303,39 +308,6 @@ def _check_scan(step: Scan) -> MonadicProgram:
                 f"{tuple(step.initial.shape)}, not the ({width},) of the state"
             )
     return body
-
-
-def _parameter_dtype(parts: Sequence[torch.Tensor]) -> torch.dtype:
-    """The floating dtype stacked parameters are carried in.
-
-    The widest floating dtype among the parts, with integer parameters
-    carried in float64 so packing them beside a floating probability
-    does not round trial counts to float32. Boolean parameters use the
-    default floating dtype when no floating parameter is present.
-
-    Parameters
-    ----------
-    parts : Sequence[torch.Tensor]
-        The parameter tensors to stack.
-
-    Returns
-    -------
-    torch.dtype
-        The dtype every part is converted to.
-    """
-    floating = [t.dtype for t in parts if t.is_floating_point()]
-    integer = any(
-        not part.is_floating_point()
-        and not part.is_complex()
-        and part.dtype != torch.bool
-        for part in parts
-    )
-    dtype = floating[0] if floating else torch.get_default_dtype()
-    for other in floating[1:]:
-        dtype = torch.promote_types(dtype, other)
-    if integer:
-        dtype = torch.promote_types(dtype, torch.float64)
-    return dtype
 
 
 def step_key(step: Draw | Observe) -> str:
@@ -824,6 +796,9 @@ class MonadicProgram(ContinuousMorphism):
     ) -> torch.Tensor:
         """Resolve the input tensor for a draw step.
 
+        The input `_input_parts` resolves, a family's parameters packed
+        by [`stack_parameters`][quivers.continuous.parameter_parts.stack_parameters].
+
         Parameters
         ----------
         spec : Draw | Observe
@@ -840,6 +815,41 @@ class MonadicProgram(ContinuousMorphism):
         -------
         torch.Tensor
             Input tensor for the morphism.
+        """
+        resolved = self._input_parts(spec, x, env, carries)
+        if isinstance(resolved, torch.Tensor):
+            return resolved
+        parts, ranks, dims = resolved
+        return stack_parameters(parts, ranks, dims)
+
+    def _input_parts(
+        self,
+        spec: Draw | Observe,
+        x: torch.Tensor,
+        env: dict[str, torch.Tensor],
+        carries: Callable[[str], bool] | None = None,
+    ) -> torch.Tensor | ParameterParts:
+        """Resolve a draw step's input, a family's parameters as parts.
+
+        Parameters
+        ----------
+        spec : Draw | Observe
+            The step.
+        x : torch.Tensor
+            The raw program input.
+        env : dict[str, torch.Tensor]
+            Current variable environment.
+        carries : Callable[[str], bool] | None
+            Whether a binding leads with the run axis, which a gathered
+            argument indexes past.
+
+        Returns
+        -------
+        torch.Tensor | ParameterParts
+            The input tensor for the morphism; or, for a morphism that
+            declares one value per parameter, the parameters as parts,
+            which [`stack_parameters`][quivers.continuous.parameter_parts.stack_parameters]
+            packs into that tensor.
         """
         if isinstance(spec, Observe) and spec.law is not None:
             # The law reads the environment itself.
@@ -911,7 +921,7 @@ class MonadicProgram(ContinuousMorphism):
                             parts, var_ranks, spec.args, strict=True
                         )
                     ]
-                return self._stack_params(parts, var_ranks, var_dims)
+                return (tuple(parts), var_ranks, var_dims)
         if len(parts) == 1:
             return self._promote_rank(parts[0])
         return self._stack_tensors(parts)
@@ -955,63 +965,23 @@ class MonadicProgram(ContinuousMorphism):
     ) -> torch.Tensor:
         """Stack inline-distribution parameters into a single input.
 
-        Each parameter is reshaped to a per-row ``(batch, dim)`` block
-        using its declared event rank and dim, and the blocks are
-        concatenated along the feature axis. A shared parameter (no
-        leading batch: a scalar ``()``/``(1,)`` or a vector ``(dim,)``)
-        reshapes to a batch-1 block and broadcasts against any per-row
-        parameters. When every parameter is shared, the result is a
-        single batch-1 row; the response batch is supplied downstream by
-        the observed value.
+        See [`stack_parameters`][quivers.continuous.parameter_parts.stack_parameters].
+
+        Parameters
+        ----------
+        parts : list[torch.Tensor]
+            The parameters, in order.
+        event_ranks : tuple[int, ...]
+            The event rank of each.
+        dims : tuple[int | None, ...]
+            The declared per-row width of each.
+
+        Returns
+        -------
+        torch.Tensor
+            The packed input.
         """
-        dtype = _parameter_dtype(parts)
-        shaped: list[torch.Tensor] = []
-        for t, rank, dim in zip(parts, event_ranks, dims, strict=True):
-            tf = t.to(dtype)
-            if rank >= 1:
-                # Vector feature of size ``dim``. A tensor holding exactly
-                # one such vector (a ``(dim,)`` vector, or a plate of
-                # ``dim`` scalar rows) is shared by every row.
-                if tf.dim() <= 1 or (dim is not None and dim > 1 and tf.numel() == dim):
-                    # Shared vector ``(dim,)`` (or a scalar broadcast to
-                    # the vector width): one row.
-                    shaped.append(tf.reshape(1, -1))
-                else:
-                    shaped.append(tf.reshape(tf.shape[0], -1))
-            elif dim is not None:
-                # A parameter of declared per-row width: its entries are
-                # rows of that width, however many leading axes carry
-                # them (a value drawn under the program's batch axis
-                # arrives as ``(1, N)`` for ``N`` rows of one column).
-                if tf.numel() % dim != 0:
-                    raise RuntimeError(
-                        f"_stack_params: a parameter of declared width {dim} "
-                        f"holds {tf.numel()} entries, which are no whole "
-                        f"number of rows of that width"
-                    )
-                shaped.append(tf.reshape(-1, dim))
-            else:
-                # Per-row scalar.
-                if tf.dim() == 0:
-                    shaped.append(tf.reshape(1, 1))
-                elif tf.dim() == 1:
-                    shaped.append(tf.unsqueeze(-1))
-                else:
-                    shaped.append(tf.reshape(tf.shape[0], -1))
-        batch = max((t.shape[0] for t in shaped), default=1)
-        broadcast: list[torch.Tensor] = []
-        for t in shaped:
-            if t.shape[0] == batch:
-                broadcast.append(t)
-            elif t.shape[0] == 1:
-                broadcast.append(t.expand(batch, *t.shape[1:]))
-            else:
-                raise RuntimeError(
-                    "_stack_params: incompatible batch sizes "
-                    f"{[t.shape[0] for t in shaped]}; expected each to be "
-                    f"1 (shared) or {batch} (per-row)"
-                )
-        return torch.cat(broadcast, dim=-1)
+        return stack_parameters(parts, event_ranks, dims)
 
     @staticmethod
     def _promote_rank(t: torch.Tensor) -> torch.Tensor:

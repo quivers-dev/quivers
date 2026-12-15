@@ -77,6 +77,11 @@ from quivers.continuous.family_spec import (
 )
 import quivers.continuous.param_transforms as parameter_domains
 from quivers.continuous.bijectors import BIJECTORS_BY_NAME, Bijector, SigmoidBijector
+from quivers.continuous.parameter_parts import (
+    ParameterParts,
+    parameter_rows,
+    stack_parameters,
+)
 from quivers.continuous.program_steps import Indexed, StepArgument
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.families import FAMILIES
@@ -747,38 +752,69 @@ class MixedInlineDistribution(ContinuousMorphism):
                 variables.append(x[..., var_offset : var_offset + dim])
             batch_ranks.append(variables[-1].dim() - event_rank)
             var_offset += dim
+        return self._with_literals(
+            variables, batch_ranks, int(x.shape[0]), x.dtype, x.device
+        )
+
+    def _with_literals(
+        self,
+        variables: list[torch.Tensor],
+        batch_ranks: list[int],
+        rows: int,
+        dtype: torch.dtype,
+        device: torch.device,
+    ) -> list[torch.Tensor]:
+        """Complete the variable parameters with the literal ones.
+
+        Parameters
+        ----------
+        variables : list[torch.Tensor]
+            The variable parameters, in order.
+        batch_ranks : list[int]
+            The batch rank of each.
+        rows : int
+            The number of rows of the input they were read from.
+        dtype : torch.dtype
+            The dtype of that input.
+        device : torch.device
+            Its device.
+
+        Returns
+        -------
+        list of torch.Tensor
+            One tensor per parameter, in declaration order.
+        """
         # A literal broadcasts against the widest variable parameter: a
         # per-row value, with a unit axis for each further axis a scalar
         # or vector parameter carries. A matrix parameter's own axes are
         # its value's, which a literal does not broadcast along.
         rank = max(batch_ranks, default=1)
-        literal_shape = (x.shape[0],) + (1,) * (rank - 1)
+        literal_shape = (rows,) + (1,) * (rank - 1)
+        floating = dtype.is_floating_point
         params: list[torch.Tensor] = []
         supplied = iter(variables)
         for (kind, value), integer in zip(
             self._param_spec, self._param_integers, strict=True
         ):
-            dtype = (
+            dtype_ = (
                 torch.float64
                 if integer
-                else x.dtype
-                if x.is_floating_point()
+                else dtype
+                if floating
                 else torch.get_default_dtype()
             )
             if kind == "lit":
                 assert isinstance(value, int | float)
                 params.append(
-                    torch.full(
-                        literal_shape, float(value), device=x.device, dtype=dtype
-                    )
+                    torch.full(literal_shape, float(value), device=device, dtype=dtype_)
                 )
             elif kind == "const":
                 assert isinstance(value, torch.Tensor)
                 constant_dtype = (
-                    value.dtype if value.is_floating_point() and not integer else dtype
+                    value.dtype if value.is_floating_point() and not integer else dtype_
                 )
-                constant = value.to(device=x.device, dtype=constant_dtype)
-                params.append(constant.expand(x.shape[0], *constant.shape))
+                constant = value.to(device=device, dtype=constant_dtype)
+                params.append(constant.expand(rows, *constant.shape))
             else:
                 params.append(next(supplied))
         return [
@@ -791,6 +827,58 @@ class MixedInlineDistribution(ContinuousMorphism):
                 params, self._param_constraints, self._param_integers, strict=True
             )
         ]
+
+    def _parts_params(self, parts: ParameterParts) -> list[torch.Tensor]:
+        """The parameters `_resolve_params` reads from the packed parts.
+
+        Each variable parameter is read from its own argument, at the
+        rows and shape the packed input gives it, so the matrix and
+        vector arguments are not copied into one input and sliced back
+        out. Where the widths the family reads off the packed input do
+        not split it along the arguments, the parts are packed and read
+        as `_resolve_params` reads them.
+
+        Parameters
+        ----------
+        parts : ParameterParts
+            The variable parameters, as a draw step passes them.
+
+        Returns
+        -------
+        list of torch.Tensor
+            One tensor per parameter, equal to
+            ``_resolve_params(stack_parameters(*parts))``.
+        """
+        tensors, ranks, dims = parts
+        positions = [
+            pos for pos, (kind, _) in enumerate(self._param_spec) if kind == "var"
+        ]
+        if not tensors or len(tensors) != len(positions):
+            return self._resolve_params(stack_parameters(tensors, ranks, dims))
+        dtype, shaped, rows = parameter_rows(tensors, ranks, dims)
+        widths = [int(block.shape[-1]) for block in shaped]
+        if self._variable_widths(sum(widths)) != widths:
+            return self._resolve_params(stack_parameters(tensors, ranks, dims))
+        variables: list[torch.Tensor] = []
+        batch_ranks: list[int] = []
+        for pos, tensor, block, width in zip(
+            positions, tensors, shaped, widths, strict=True
+        ):
+            event_rank = self._param_event_ranks[pos]
+            if event_rank >= 2:
+                shape = self._param_shapes[pos]
+                assert shape is not None
+                value = tensor.to(dtype).reshape(block.shape[0], *shape)
+                if block.shape[0] != rows:
+                    value = value.expand(rows, *shape)
+            else:
+                full = block if block.shape[0] == rows else block.expand(rows, width)
+                value = full[..., 0] if width == 1 and event_rank < 1 else full
+            variables.append(value)
+            batch_ranks.append(value.dim() - event_rank)
+        return self._with_literals(
+            variables, batch_ranks, rows, dtype, shaped[0].device
+        )
 
     def _is_shared_vector(self, x: torch.Tensor) -> bool:
         """Whether a 1-D input is one shared vector rather than a column.
@@ -938,7 +1026,44 @@ class MixedInlineDistribution(ContinuousMorphism):
         torch.Tensor
             Samples from the distribution.
         """
-        params = self._resolve_params(x)
+        return self._rsample_at(self._resolve_params(x), sample_shape)
+
+    def rsample_parts(
+        self, parts: ParameterParts, sample_shape: torch.Size = torch.Size()
+    ) -> torch.Tensor:
+        """Sample at the parameters given as parts.
+
+        Parameters
+        ----------
+        parts : ParameterParts
+            The variable parameters, as a draw step passes them.
+        sample_shape : torch.Size
+            Additional leading sample dimensions.
+
+        Returns
+        -------
+        torch.Tensor
+            ``rsample`` at the parameters packed by `stack_parameters`.
+        """
+        return self._rsample_at(self._parts_params(parts), sample_shape)
+
+    def _rsample_at(
+        self, params: list[torch.Tensor], sample_shape: torch.Size
+    ) -> torch.Tensor:
+        """Sample at resolved parameters.
+
+        Parameters
+        ----------
+        params : list[torch.Tensor]
+            One tensor per parameter.
+        sample_shape : torch.Size
+            Additional leading sample dimensions.
+
+        Returns
+        -------
+        torch.Tensor
+            Samples from the distribution.
+        """
         dist = self._dist_builder(params)
         if self._discrete:
             # Discrete samples are kept at the distribution's native
@@ -970,7 +1095,40 @@ class MixedInlineDistribution(ContinuousMorphism):
             distribution's batch shape with ``y``'s shape, with any
             event dimension summed out.
         """
-        params = self._resolve_params(x)
+        return self._log_prob_at(self._resolve_params(x), y)
+
+    def log_prob_parts(self, parts: ParameterParts, y: torch.Tensor) -> torch.Tensor:
+        """Log-probability at the parameters given as parts.
+
+        Parameters
+        ----------
+        parts : ParameterParts
+            The variable parameters, as a draw step passes them.
+        y : torch.Tensor
+            Observed values.
+
+        Returns
+        -------
+        torch.Tensor
+            ``log_prob`` at the parameters packed by `stack_parameters`.
+        """
+        return self._log_prob_at(self._parts_params(parts), y)
+
+    def _log_prob_at(self, params: list[torch.Tensor], y: torch.Tensor) -> torch.Tensor:
+        """Log-probability at resolved parameters.
+
+        Parameters
+        ----------
+        params : list[torch.Tensor]
+            One tensor per parameter.
+        y : torch.Tensor
+            Observed values.
+
+        Returns
+        -------
+        torch.Tensor
+            As `log_prob` returns it.
+        """
         dist = self._dist_builder(params)
         # A discrete value is scored at its support's dtype: floating
         # for a Boolean or one-hot support, integer otherwise, whether

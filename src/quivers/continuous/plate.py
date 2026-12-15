@@ -107,6 +107,7 @@ import torch
 from quivers._positions import demand
 from quivers.core.objects import EnumSet, FinSet
 from quivers.continuous.morphisms import ContinuousMorphism, AnySpace
+from quivers.continuous.parameter_parts import ParameterParts, stack_parameters
 from quivers.continuous.param_source import LookupSource
 from quivers.continuous.spaces import (
     CholeskyFactor,
@@ -1046,6 +1047,34 @@ class VectorisedObserve(ContinuousMorphism):
         for fast prior-predictive checks.
         """
         return self.log_prob_pointwise(x, y).sum()
+
+    def log_prob_parts(self, parts: ParameterParts, y: torch.Tensor) -> torch.Tensor:
+        """Sum of per-observation log-densities at parameters given as parts.
+
+        Observations whose rows carry no array are scored by the family
+        at the parts directly when it scores parts itself; otherwise the
+        parts are packed and scored as `log_prob` scores them.
+
+        Parameters
+        ----------
+        parts : ParameterParts
+            The family's parameters, as a draw step passes them.
+        y : torch.Tensor
+            Observations.
+
+        Returns
+        -------
+        torch.Tensor
+            ``log_prob`` at the parameters packed by `stack_parameters`.
+        """
+        family_parts = getattr(self._family, "log_prob_parts", None)
+        if self._array_shape or not callable(family_parts):
+            return self.log_prob(stack_parameters(*parts), y)
+        density = family_parts(parts, self._align_response(y))
+        assert isinstance(density, torch.Tensor)
+        if density.ndim > 1:
+            density = density.flatten(start_dim=1).sum(-1)
+        return density.sum()
 
     def log_prob_pointwise(
         self, x: torch.Tensor, y: torch.Tensor | None = None

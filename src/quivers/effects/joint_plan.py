@@ -45,6 +45,11 @@ from typing import cast
 import torch
 
 from quivers.continuous.morphisms import ContinuousMorphism
+from quivers.continuous.parameter_parts import (
+    ParameterParts,
+    PartsScoring,
+    stack_parameters,
+)
 from quivers.continuous.program_steps import Draw, Let, Observe, Score
 from quivers.continuous.programs import (
     MonadicProgram,
@@ -307,15 +312,25 @@ class _BoundDraw:
     ----------
     morphism : ContinuousMorphism
         The morphism the site draws from.
-    input : torch.Tensor
-        The input it is conditioned on.
+    input : torch.Tensor | ParameterParts
+        The input it is conditioned on, or the family's parameters as
+        parts when the step passes them.
+    parts : bool
+        Whether the morphism scores parameters given as parts itself;
+        otherwise parts are packed into its input.
     """
 
-    __slots__ = ("morphism", "input")
+    __slots__ = ("morphism", "input", "parts")
 
-    def __init__(self, morphism: ContinuousMorphism, input: torch.Tensor) -> None:
+    def __init__(
+        self,
+        morphism: ContinuousMorphism,
+        input: torch.Tensor | ParameterParts,
+        parts: bool,
+    ) -> None:
         self.morphism = morphism
         self.input = input
+        self.parts = parts
 
     def log_prob(self, value: torch.Tensor) -> torch.Tensor:
         """Score a value under the morphism at the input.
@@ -330,7 +345,12 @@ class _BoundDraw:
         torch.Tensor
             The log density per batch row.
         """
-        return self.morphism.log_prob(self.input, value)
+        given = self.input
+        if isinstance(given, torch.Tensor):
+            return self.morphism.log_prob(given, value)
+        if self.parts:
+            return cast(PartsScoring, self.morphism).log_prob_parts(given, value)
+        return self.morphism.log_prob(stack_parameters(*given), value)
 
 
 def _plain_draw(step: HostStep) -> bool:
@@ -380,7 +400,7 @@ class _Draw(_Instruction):
         The slots of its environment tuple, in order.
     """
 
-    __slots__ = ("step", "reads", "spec", "program", "key", "morphism", "learned")
+    __slots__ = ("step", "reads", "spec", "program", "morphism", "learned", "parts")
 
     def __init__(self, target: int, step: HostStep, reads: tuple[int, ...]) -> None:
         super().__init__(target)
@@ -394,6 +414,7 @@ class _Draw(_Instruction):
         assert isinstance(morphism, ContinuousMorphism)
         self.morphism = morphism
         self.learned = any(True for _ in morphism.parameters())
+        self.parts = isinstance(morphism, PartsScoring)
 
     def execute(self, state: _Evaluation) -> None:
         """Resolve the step's input and bind the morphism at it.
@@ -416,19 +437,20 @@ class _Draw(_Instruction):
         env = dict(zip(step.environment, argument, strict=True))
         axis = state.steps.axis
         spec = self.spec
-        inp = program._resolve_input(
+        inp = program._input_parts(
             spec,
             env[INPUT_NAME] if spec.args is None else state.steps.x,
             env,
             lambda name: axis.carries(program, name),
         )
-        morphism = self.morphism
         if self.learned:
             assert step.site is not None
-            morphism = _ParameterizedMorphism(
-                morphism, state.parameters(step.site, morphism)
+            parameterized = _ParameterizedMorphism(
+                self.morphism, state.parameters(step.site, self.morphism)
             )
-        slots[self.target] = _BoundDraw(morphism, inp)
+            slots[self.target] = _BoundDraw(parameterized, inp, False)
+            return
+        slots[self.target] = _BoundDraw(self.morphism, inp, self.parts)
 
 
 class _Sample(_Instruction):
