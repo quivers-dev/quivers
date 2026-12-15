@@ -50,6 +50,7 @@ dev = [
     "pytest-cov",
     "pytest-xdist>=3.6",
     "pytest-timeout",
+    "hypothesis>=6.174",
     "ruff>=0.15,<0.16",
     "pyright",
     "pandas",
