@@ -142,7 +142,7 @@ from quivers.qiec.holes import has_holes
 from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
 from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.ast_nodes.rows import QiecRecordDecl, QiecRowKind, QiecRowPredicate
-from quivers.qiec.kernel_application import kernel_result_type, normalize_options
+from quivers.qiec.kernel_application import checked_options, kernel_result_type
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.kinds import DATA_ROW
 from quivers.qiec.tensor_kernels import KernelTypeError
@@ -1727,18 +1727,35 @@ def _checked_structure_layer(
 def _check_named_law_calls(
     syntax: surface.Module, families: Container[str], file_path: str
 ) -> None:
-    """Refuse names outside the family catalog before specialized consumers run.
+    """Refuse named arguments outside family and tensor-kernel calls.
 
     Only the module's code is checked: in a test body a call with named
     arguments runs a computation of the module, which is not a law call.
+    Tensor kernels take their static options by name.
+
+    Parameters
+    ----------
+    syntax : surface.Module
+        The parsed module.
+    families : Container[str]
+        The distribution families in scope.
+    file_path : str
+        The path recorded on diagnostics.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        With code ``qiec-distribution`` for a call with named arguments
+        whose head is neither a family nor a tensor kernel.
     """
     pending: list[HeldValue] = list(syntax.statements)
     while pending:
         node = pending.pop()
         if isinstance(node, surface.LetExprCall) and node.arg_names:
-            if node.func not in families:
+            if node.func not in families and node.func not in KERNEL_BUILTINS:
                 raise QiecDiagnosticError(
-                    f"named arguments require a distribution family, got {node.func!r}",
+                    "named arguments require a distribution family or a tensor "
+                    f"kernel, got {node.func!r}",
                     code="qiec-distribution",
                     file=file_path,
                     line=node.line,
@@ -7056,7 +7073,7 @@ class _Elaborator(
             for index, argument in enumerate(arguments)
         )
         try:
-            options = normalize_options(spec, given)
+            options = checked_options(authored.func, types, given)
             result = kernel_result_type(authored.func, types, options)
         except KernelTypeError as error:
             self._fail(authored, error.message, code=error.code)

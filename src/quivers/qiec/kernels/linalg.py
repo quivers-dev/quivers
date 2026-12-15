@@ -8,38 +8,86 @@ rule is generic over the scalar field ``F`` of
 are real whatever the field (eigenvalues of a self-adjoint matrix, singular
 values, norms, log absolute determinants) are typed ``Real``.
 
-Implementations call one batched ``torch.linalg`` routine each, so the
-reference machine and the compiled runtime compute the same values, and
-reverse-mode derivatives are Torch's. A factorization or solve whose input
-has no unique answer raises
-[`SingularSystem`][quivers.qiec.tensor_kernels.SingularSystem].
+Implementations call batched ``torch.linalg`` routines, so the reference
+machine and the compiled runtime compute the same values. Reverse-mode
+derivatives are Torch's, except for the spectral functions of
+positive-definite matrices (``logm_spd``, ``sqrtm_spd``, ``powm_spd``),
+whose derivative is the Daleckii-Krein formula with divided differences,
+defined at repeated eigenvalues. A factorization or solve whose input has
+no unique answer raises
+[`SingularSystem`][quivers.qiec.tensor_kernels.SingularSystem]; no kernel
+returns a NaN for it.
+
+A right-hand side ``b`` of a solve is a tensor of vectors when it has one
+axis, or exactly the matrices' axes without the last; otherwise it is a
+tensor of matrices whose rows are the system's rows.
 """
 
 from __future__ import annotations
+
+import math
+from collections.abc import Callable
 
 import torch
 
 from quivers.qiec.tensor_kernels import (
     KernelCall,
+    KernelNative,
+    KernelRefused,
+    KernelSpelling,
+    KernelTypeError,
     KernelTyping,
     OperandSpec,
+    OptionSpec,
     SingularSystem,
     TensorKernelSpec,
+    axis_product,
     broadcast_batch,
     record,
     require_axis,
     same_field,
+    smaller_axis,
     split_tensor,
     tensor,
 )
-from quivers.qiec.types import REAL, IndexTerm, TypeExpr
+from quivers.qiec.types import INT, REAL, IndexTerm, TypeExpr, render_static
 
 _FAMILY = "linalg"
+
+type _Rule = Callable[[KernelTyping], TypeExpr]
+type _Implementation = Callable[[KernelCall], torch.Tensor | tuple[torch.Tensor, ...]]
 
 
 # ---------------------------------------------------------------------------
 # Shape rules
 # ---------------------------------------------------------------------------
+
+
+def _matrices(
+    kernel: str, operand: str, type_: TypeExpr | None
+) -> tuple[TypeExpr, tuple[IndexTerm, ...], IndexTerm, IndexTerm]:
+    """Split a tensor of matrices.
+
+    Parameters
+    ----------
+    kernel, operand : str
+        For the diagnostic.
+    type_ : TypeExpr | None
+        The operand's type.
+
+    Returns
+    -------
+    tuple[TypeExpr, tuple[IndexTerm, ...], IndexTerm, IndexTerm]
+        The field, the batch axes, the row axis, and the column axis.
+
+    Raises
+    ------
+    KernelTypeError
+        If the operand has fewer than two axes or its entries are not in a
+        scalar field.
+    """
+    element, axes = split_tensor(kernel, operand, type_, rank=2)
+    return same_field(kernel, element), axes[:-2], axes[-2], axes[-1]
 
 
 def _square(
@@ -62,73 +110,351 @@ def _square(
     Raises
     ------
     KernelTypeError
-        If the operand is not a tensor of matrices over one axis, or its
-        entries are not in a scalar field.
+        If the operand is not a tensor of matrices whose two axes are one
+        axis, or its entries are not in a scalar field.
     """
-    element, axes = split_tensor(kernel, operand, type_, rank=2)
-    field = same_field(kernel, element)
-    require_axis(kernel, f"{operand} to be square", axes[-1], axes[-2])
-    return field, axes[:-2], axes[-1]
+    field, batch, rows, columns = _matrices(kernel, operand, type_)
+    require_axis(kernel, f"{operand} to be square", columns, rows)
+    return field, batch, rows
 
 
-def _same_as_square(typing: KernelTyping, kernel: str) -> TypeExpr:
-    """The rule of a kernel that keeps a square operand's type.
+def _vectors(
+    kernel: str, operand: str, type_: TypeExpr | None
+) -> tuple[TypeExpr, tuple[IndexTerm, ...], IndexTerm]:
+    """Split a tensor of vectors.
 
     Parameters
     ----------
-    typing : KernelTyping
-        The call's operand types.
-    kernel : str
-        The kernel's name.
+    kernel, operand : str
+        For the diagnostic.
+    type_ : TypeExpr | None
+        The operand's type.
 
     Returns
     -------
-    TypeExpr
-        The operand's own type.
-    """
-    _square(kernel, "a", typing.operands[0])
-    operand = typing.operands[0]
-    assert operand is not None
-    return operand
-
-
-def _solve_rule(kernel: str, typing: KernelTyping) -> TypeExpr:
-    """``F[..., N, N]`` against ``F[..., N, K]`` or ``F[..., N]``.
-
-    The right-hand side is a tensor of vectors when its axes are the
-    matrix's batch axes followed by ``N``, and a tensor of matrices with
-    rows ``N`` otherwise; the batch axes broadcast.
-
-    Parameters
-    ----------
-    kernel : str
-        The kernel's name.
-    typing : KernelTyping
-        The call's operand types.
-
-    Returns
-    -------
-    TypeExpr
-        The solution's type, which is the right-hand side's with the
-        batch axes joined.
+    tuple[TypeExpr, tuple[IndexTerm, ...], IndexTerm]
+        The field, the batch axes, and the vector axis.
 
     Raises
     ------
     KernelTypeError
-        If the right-hand side's rows are not the matrix's axis, or the
-        fields or batch axes differ.
+        If the operand has no axis or its entries are not in a scalar field.
     """
-    field, batch, axis = _square(kernel, "a", typing.operands[0])
-    element, axes = split_tensor(kernel, "b", typing.operands[1], rank=1)
+    element, axes = split_tensor(kernel, operand, type_, rank=1)
+    return same_field(kernel, element), axes[:-1], axes[-1]
+
+
+def _real_parameter(
+    kernel: str, operand: str, type_: TypeExpr | None, batch: tuple[IndexTerm, ...]
+) -> tuple[IndexTerm, ...]:
+    """Require a real scalar, or a real tensor over batch axes, as a parameter.
+
+    Parameters
+    ----------
+    kernel, operand : str
+        For the diagnostic.
+    type_ : TypeExpr | None
+        The operand's type.
+    batch : tuple[IndexTerm, ...]
+        The matrices' batch axes.
+
+    Returns
+    -------
+    tuple[IndexTerm, ...]
+        The batch axes joined with the parameter's.
+
+    Raises
+    ------
+    KernelTypeError
+        If the parameter is not real, or its axes do not broadcast against
+        the batch axes.
+    """
+    if type_ == REAL:
+        return batch
+    element, axes = split_tensor(kernel, operand, type_)
+    if element != REAL:
+        raise KernelTypeError(
+            f"kernel:{kernel}:operand",
+            f"{kernel} takes {operand} as a Real, not {render_static(element)}",
+        )
+    return broadcast_batch(kernel, batch, axes)
+
+
+def _same_type(kernel: str) -> _Rule:
+    """The rule of a kernel that keeps a square operand's type.
+
+    Parameters
+    ----------
+    kernel : str
+        The kernel's name.
+
+    Returns
+    -------
+    _Rule
+        The rule.
+    """
+
+    def rule(typing: KernelTyping) -> TypeExpr:
+        field, batch, axis = _square(kernel, "a", typing.operands[0])
+        return tensor(field, (*batch, axis, axis))
+
+    return rule
+
+
+def _solution(
+    kernel: str,
+    field: TypeExpr,
+    batch: tuple[IndexTerm, ...],
+    rows: IndexTerm,
+    unknowns: IndexTerm,
+    rhs: TypeExpr | None,
+) -> TypeExpr:
+    """The type of the solution of systems with a right-hand side.
+
+    Parameters
+    ----------
+    kernel : str
+        For the diagnostic.
+    field : TypeExpr
+        The matrices' field.
+    batch : tuple[IndexTerm, ...]
+        The matrices' batch axes.
+    rows : IndexTerm
+        The axis the right-hand side's rows must be.
+    unknowns : IndexTerm
+        The axis of the solution's rows.
+    rhs : TypeExpr | None
+        The right-hand side's type.
+
+    Returns
+    -------
+    TypeExpr
+        ``F[..., unknowns]`` for vectors, ``F[..., unknowns, K]`` for
+        matrices with columns ``K``.
+
+    Raises
+    ------
+    KernelTypeError
+        If the right-hand side's rows are not ``rows``, or the fields or
+        batch axes differ.
+    """
+    element, axes = split_tensor(kernel, "b", rhs, rank=1)
     same_field(kernel, field, element)
-    if len(axes) < 2 or axes == (*batch, axis):
-        # A tensor of vectors: one right-hand side per matrix.
-        require_axis(kernel, "b's rows to be a's axis", axes[-1], axis)
+    if len(axes) == 1 or axes == (*batch, rows):
+        require_axis(kernel, "b's entries to be indexed by a's rows", axes[-1], rows)
         joined = broadcast_batch(kernel, batch, axes[:-1])
-        return tensor(field, (*joined, axis))
-    require_axis(kernel, "b's rows to be a's axis", axes[-2], axis)
+        return tensor(field, (*joined, unknowns))
+    require_axis(kernel, "b's rows to be a's rows", axes[-2], rows)
     joined = broadcast_batch(kernel, batch, axes[:-2])
-    return tensor(field, (*joined, axis, axes[-1]))
+    return tensor(field, (*joined, unknowns, axes[-1]))
+
+
+def _square_solve_rule(kernel: str) -> _Rule:
+    """``F[..., N, N]`` against ``F[..., N, K]`` or ``F[..., N]``.
+
+    Parameters
+    ----------
+    kernel : str
+        The kernel's name.
+
+    Returns
+    -------
+    _Rule
+        The rule: the solution has the right-hand side's type, its batch
+        axes joined with the matrices'.
+    """
+
+    def rule(typing: KernelTyping) -> TypeExpr:
+        field, batch, axis = _square(kernel, "a", typing.operands[0])
+        return _solution(kernel, field, batch, axis, axis, typing.operands[1])
+
+    return rule
+
+
+def _lstsq_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., M, N]`` against ``F[..., M, K]`` or ``F[..., M]``, to ``N`` rows.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        ``F[..., N, K]`` or ``F[..., N]``.
+    """
+    field, batch, rows, columns = _matrices("lstsq", "a", typing.operands[0])
+    _real_parameter("lstsq", "rtol", typing.operands[2], batch)
+    return _solution("lstsq", field, batch, rows, columns, typing.operands[1])
+
+
+def _transpose_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., M, N]`` to ``F[..., N, M]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        The transposed type.
+    """
+    field, batch, rows, columns = _matrices("transpose", "a", typing.operands[0])
+    return tensor(field, (*batch, columns, rows))
+
+
+def _adjoint_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., M, N]`` to ``F[..., N, M]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        The conjugate-transposed type.
+    """
+    field, batch, rows, columns = _matrices("adjoint", "a", typing.operands[0])
+    return tensor(field, (*batch, columns, rows))
+
+
+def _diag_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., N]`` to ``F[..., N, N]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        The diagonal matrices' type.
+    """
+    field, batch, axis = _vectors("diag", "v", typing.operands[0])
+    return tensor(field, (*batch, axis, axis))
+
+
+def _diagonal_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., M, N]`` to ``F[..., K]``, ``K`` the shorter of ``M`` and ``N``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        The diagonals' type.
+    """
+    field, batch, rows, columns = _matrices("diagonal", "a", typing.operands[0])
+    return tensor(field, (*batch, smaller_axis("diagonal", rows, columns)))
+
+
+def _trace_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., N, N]`` to ``F[...]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        The traces' type.
+    """
+    field, batch, _ = _square("trace", "a", typing.operands[0])
+    return tensor(field, batch)
+
+
+def _outer_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., M]`` and ``F[..., N]`` to ``F[..., M, N]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        The outer products' type.
+    """
+    field, left_batch, rows = _vectors("outer", "u", typing.operands[0])
+    other, right_batch, columns = _vectors("outer", "v", typing.operands[1])
+    same_field("outer", field, other)
+    batch = broadcast_batch("outer", left_batch, right_batch)
+    return tensor(field, (*batch, rows, columns))
+
+
+def _kron_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., A, B]`` and ``F[..., C, D]`` to ``F[..., A * C, B * D]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        The Kronecker products' type, over product axes.
+    """
+    field, left_batch, a, b = _matrices("kron", "a", typing.operands[0])
+    other, right_batch, c, d = _matrices("kron", "b", typing.operands[1])
+    same_field("kron", field, other)
+    batch = broadcast_batch("kron", left_batch, right_batch)
+    return tensor(
+        field, (*batch, axis_product("kron", a, c), axis_product("kron", b, d))
+    )
+
+
+def _scalar_rule(kernel: str, real: bool) -> _Rule:
+    """``F[..., N, N]`` to one number per matrix.
+
+    Parameters
+    ----------
+    kernel : str
+        The kernel's name.
+    real : bool
+        Whether the number is real whatever the field.
+
+    Returns
+    -------
+    _Rule
+        The rule.
+    """
+
+    def rule(typing: KernelTyping) -> TypeExpr:
+        field, batch, _ = _square(kernel, "a", typing.operands[0])
+        return tensor(REAL if real else field, batch)
+
+    return rule
+
+
+def _slogdet_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., N, N]`` to ``{sign : F[...], logabs : Real[...]}``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        The record of signs (unit-modulus phases for a complex field) and
+        log absolute determinants.
+    """
+    field, batch, _ = _square("slogdet", "a", typing.operands[0])
+    return record(sign=tensor(field, batch), logabs=tensor(REAL, batch))
 
 
 def _eigh_rule(typing: KernelTyping) -> TypeExpr:
@@ -149,6 +475,242 @@ def _eigh_rule(typing: KernelTyping) -> TypeExpr:
         values=tensor(REAL, (*batch, axis)),
         vectors=tensor(field, (*batch, axis, axis)),
     )
+
+
+def _eigvalsh_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., N, N]`` to ``Real[..., N]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        The eigenvalues' type.
+    """
+    _, batch, axis = _square("eigvalsh", "a", typing.operands[0])
+    return tensor(REAL, (*batch, axis))
+
+
+def _svd_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., M, N]`` to ``{u, s, v}``.
+
+    The reduced decomposition has ``u : F[..., M, K]``, ``s : Real[..., K]``
+    and ``v : F[..., N, K]`` for ``K`` the shorter of ``M`` and ``N``; the
+    full one has ``u : F[..., M, M]`` and ``v : F[..., N, N]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types and the ``full`` option.
+
+    Returns
+    -------
+    TypeExpr
+        The record of left singular vectors, singular values in descending
+        order, and right singular vectors, all in columns.
+    """
+    field, batch, rows, columns = _matrices("svd", "a", typing.operands[0])
+    rank = smaller_axis("svd", rows, columns)
+    full = bool(typing.options["full"])
+    return record(
+        u=tensor(field, (*batch, rows, rows if full else rank)),
+        s=tensor(REAL, (*batch, rank)),
+        v=tensor(field, (*batch, columns, columns if full else rank)),
+    )
+
+
+def _svdvals_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., M, N]`` to ``Real[..., K]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        The singular values' type.
+    """
+    _, batch, rows, columns = _matrices("svdvals", "a", typing.operands[0])
+    return tensor(REAL, (*batch, smaller_axis("svdvals", rows, columns)))
+
+
+def _qr_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., M, N]`` to ``{q, r}``.
+
+    The reduced factorization has ``q : F[..., M, K]`` and
+    ``r : F[..., K, N]``; the complete one ``q : F[..., M, M]`` and
+    ``r : F[..., M, N]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types and the ``mode`` option.
+
+    Returns
+    -------
+    TypeExpr
+        The record of the orthonormal and the upper-triangular factor.
+    """
+    field, batch, rows, columns = _matrices("qr", "a", typing.operands[0])
+    inner = (
+        rows
+        if typing.options["mode"] == "complete"
+        else (smaller_axis("qr", rows, columns))
+    )
+    return record(
+        q=tensor(field, (*batch, rows, inner)),
+        r=tensor(field, (*batch, inner, columns)),
+    )
+
+
+def _pinv_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., M, N]`` with a real ``rtol`` to ``F[..., N, M]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        The pseudo-inverses' type.
+    """
+    field, batch, rows, columns = _matrices("pinv", "a", typing.operands[0])
+    joined = _real_parameter("pinv", "rtol", typing.operands[1], batch)
+    return tensor(field, (*joined, columns, rows))
+
+
+def _matrix_rank_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., M, N]`` with a real ``rtol`` to ``Int[...]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        The ranks' type.
+    """
+    _, batch, _, _ = _matrices("matrix_rank", "a", typing.operands[0])
+    joined = _real_parameter("matrix_rank", "rtol", typing.operands[1], batch)
+    return tensor(INT, joined)
+
+
+def _powm_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., N, N]`` with a real exponent to ``F[..., N, N]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        The powers' type.
+    """
+    field, batch, axis = _square("powm_spd", "a", typing.operands[0])
+    joined = _real_parameter("powm_spd", "p", typing.operands[1], batch)
+    return tensor(field, (*joined, axis, axis))
+
+
+def _vector_norm_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., N]`` to ``Real[...]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        The norms' type.
+    """
+    _, batch, _ = _vectors("vector_norm", "v", typing.operands[0])
+    if math.isnan(_order("vector_norm", typing.options["ord"])):
+        raise KernelTypeError(
+            "kernel:vector_norm:option", "vector_norm's ord is a number, not nan"
+        )
+    return tensor(REAL, batch)
+
+
+def _matrix_norm_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., M, N]`` to ``Real[...]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types.
+
+    Returns
+    -------
+    TypeExpr
+        The norms' type.
+    """
+    _, batch, _, _ = _matrices("matrix_norm", "a", typing.operands[0])
+    return tensor(REAL, batch)
+
+
+def _cond_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., M, N]`` to ``Real[...]``, square unless the norm is spectral.
+
+    The spectral condition number is the ratio of the extreme singular
+    values of any matrix; the others multiply the norms of the matrix and
+    its inverse, which only a square matrix has.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call's operand types and the ``ord`` option.
+
+    Returns
+    -------
+    TypeExpr
+        The condition numbers' type.
+    """
+    _, batch, rows, columns = _matrices("cond", "a", typing.operands[0])
+    order = typing.options["ord"]
+    if order not in ("2", "-2"):
+        require_axis("cond", f"a to be square for ord {order!r}", columns, rows)
+    return tensor(REAL, batch)
+
+
+def _order(kernel: str, order: object) -> float:
+    """Read a vector norm's order.
+
+    Parameters
+    ----------
+    kernel : str
+        For the diagnostic.
+    order : object
+        The ``ord`` option, a decimal or ``inf`` / ``-inf``.
+
+    Returns
+    -------
+    float
+        The order.
+
+    Raises
+    ------
+    KernelTypeError
+        If the option is not a number.
+    """
+    try:
+        return float(str(order))
+    except ValueError as error:
+        raise KernelTypeError(
+            f"kernel:{kernel}:option",
+            f"{kernel}'s ord is a number, inf or -inf, not {order!r}",
+        ) from error
 
 
 # ---------------------------------------------------------------------------
@@ -177,7 +739,7 @@ def _operand(call: KernelCall, position: int) -> torch.Tensor:
 
 
 def _floating(*operands: torch.Tensor) -> tuple[torch.Tensor, ...]:
-    """Promote operands to their common floating dtype.
+    """Promote operands to their common floating or complex dtype.
 
     Parameters
     ----------
@@ -195,6 +757,44 @@ def _floating(*operands: torch.Tensor) -> tuple[torch.Tensor, ...]:
     if not (dtype.is_floating_point or dtype.is_complex):
         dtype = torch.get_default_dtype()
     return tuple(operand.to(dtype=dtype) for operand in operands)
+
+
+def _real_dtype(dtype: torch.dtype) -> torch.dtype:
+    """The real dtype of a floating or complex dtype.
+
+    Parameters
+    ----------
+    dtype : torch.dtype
+        A floating or complex dtype.
+
+    Returns
+    -------
+    torch.dtype
+        Its real counterpart.
+    """
+    return torch.empty((), dtype=dtype).real.dtype
+
+
+def _parameter(call: KernelCall, position: int, like: torch.Tensor) -> torch.Tensor:
+    """A real parameter operand in the real dtype of a matrix operand.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+    position : int
+        The parameter's position.
+    like : torch.Tensor
+        The matrices it accompanies.
+
+    Returns
+    -------
+    torch.Tensor
+        The parameter, on the matrices' device and in their real dtype.
+    """
+    return _operand(call, position).to(
+        device=like.device, dtype=_real_dtype(like.dtype)
+    )
 
 
 def _finite(kernel: str, result: torch.Tensor, detail: str) -> torch.Tensor:
@@ -220,6 +820,47 @@ def _finite(kernel: str, result: torch.Tensor, detail: str) -> torch.Tensor:
     if not bool(torch.isfinite(result).all()):
         raise SingularSystem(kernel, detail)
     return result
+
+
+def _vector_rhs(matrix: torch.Tensor, rhs: torch.Tensor) -> bool:
+    """Whether a right-hand side is a tensor of vectors for the matrices.
+
+    Parameters
+    ----------
+    matrix, rhs : torch.Tensor
+        The operands.
+
+    Returns
+    -------
+    bool
+        Whether ``rhs`` has one axis, or exactly the axes of ``matrix``
+        without its last.
+    """
+    return rhs.dim() == 1 or rhs.shape == matrix.shape[:-1]
+
+
+def _with_rhs(
+    matrix: torch.Tensor,
+    rhs: torch.Tensor,
+    solve: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
+) -> torch.Tensor:
+    """Apply a matrix-right-hand-side solver to vectors or matrices.
+
+    Parameters
+    ----------
+    matrix, rhs : torch.Tensor
+        The systems and their right-hand sides.
+    solve : Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
+        A solver of ``matrix x = rhs`` for a tensor of matrices ``rhs``.
+
+    Returns
+    -------
+    torch.Tensor
+        The solutions, as vectors when ``rhs`` holds vectors.
+    """
+    if _vector_rhs(matrix, rhs):
+        return solve(matrix, rhs.unsqueeze(-1)).squeeze(-1)
+    return solve(matrix, rhs)
 
 
 def _cholesky(call: KernelCall) -> torch.Tensor:
@@ -249,23 +890,6 @@ def _cholesky(call: KernelCall) -> torch.Tensor:
     return factor
 
 
-def _vector_rhs(matrix: torch.Tensor, rhs: torch.Tensor) -> bool:
-    """Whether a right-hand side is a tensor of vectors for the matrices.
-
-    Parameters
-    ----------
-    matrix, rhs : torch.Tensor
-        The operands.
-
-    Returns
-    -------
-    bool
-        Whether ``rhs`` has the matrices' batch shape followed by one
-        axis, or is one vector.
-    """
-    return rhs.dim() == 1 or rhs.shape == matrix.shape[:-1]
-
-
 def _solve(call: KernelCall) -> torch.Tensor:
     """The solution of ``a x = b`` by LU with partial pivoting.
 
@@ -285,12 +909,220 @@ def _solve(call: KernelCall) -> torch.Tensor:
         If a matrix is singular to working precision.
     """
     matrix, rhs = _floating(_operand(call, 0), _operand(call, 1))
-    vector = _vector_rhs(matrix, rhs)
-    solution, info = torch.linalg.solve_ex(matrix, rhs.unsqueeze(-1) if vector else rhs)
+
+    def solve(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+        solution, info = torch.linalg.solve_ex(a, b)
+        if bool((info != 0).any()):
+            raise SingularSystem("solve", "the matrix is singular")
+        return solution
+
+    return _finite(
+        "solve",
+        _with_rhs(matrix, rhs, solve),
+        "the matrix is singular to working precision",
+    )
+
+
+def _nonzero_diagonal(kernel: str, factor: torch.Tensor) -> None:
+    """Require a triangular factor to have no zero on its diagonal.
+
+    Parameters
+    ----------
+    kernel : str
+        For the diagnostic.
+    factor : torch.Tensor
+        Triangular matrices.
+
+    Raises
+    ------
+    SingularSystem
+        If a diagonal entry is zero, which makes the factor singular.
+    """
+    if bool((torch.diagonal(factor, dim1=-2, dim2=-1) == 0).any()):
+        raise SingularSystem(kernel, "the triangular factor has a zero on its diagonal")
+
+
+def _triangular_solve(call: KernelCall) -> torch.Tensor:
+    """The solution of ``a x = b`` for triangular ``a`` by substitution.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call, with the ``lower`` and ``unit_diagonal`` options.
+
+    Returns
+    -------
+    torch.Tensor
+        The solutions. Only the declared triangle of ``a`` is read, and with
+        ``unit_diagonal`` its diagonal is taken to be ones.
+
+    Raises
+    ------
+    SingularSystem
+        If a factor without a unit diagonal has a zero on its diagonal.
+    """
+    matrix, rhs = _floating(_operand(call, 0), _operand(call, 1))
+    unit = bool(call.options["unit_diagonal"])
+    if not unit:
+        _nonzero_diagonal("triangular_solve", matrix)
+    upper = not bool(call.options["lower"])
+
+    def solve(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+        return torch.linalg.solve_triangular(a, b, upper=upper, unitriangular=unit)
+
+    return _finite(
+        "triangular_solve",
+        _with_rhs(matrix, rhs, _broadcast_matrices(solve)),
+        "the triangular factor is singular to working precision",
+    )
+
+
+def _broadcast_matrices(
+    solve: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
+) -> Callable[[torch.Tensor, torch.Tensor], torch.Tensor]:
+    """Broadcast the batch axes of matrices and right-hand sides before solving.
+
+    Parameters
+    ----------
+    solve : Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
+        A solver that needs equal batch shapes.
+
+    Returns
+    -------
+    Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
+        The solver applied after broadcasting the batch shapes.
+    """
+
+    def broadcast(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+        batch = torch.broadcast_shapes(a.shape[:-2], b.shape[:-2])
+        return solve(a.expand(*batch, *a.shape[-2:]), b.expand(*batch, *b.shape[-2:]))
+
+    return broadcast
+
+
+def _cholesky_solve(call: KernelCall) -> torch.Tensor:
+    """The solution of ``(l l^*) x = b`` from a Cholesky factor ``l``.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call, with the ``lower`` option saying which triangle holds the
+        factor.
+
+    Returns
+    -------
+    torch.Tensor
+        The solutions.
+
+    Raises
+    ------
+    SingularSystem
+        If the factor has a zero on its diagonal.
+    """
+    factor, rhs = _floating(_operand(call, 0), _operand(call, 1))
+    _nonzero_diagonal("cholesky_solve", factor)
+    upper = not bool(call.options["lower"])
+
+    def solve(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+        return torch.cholesky_solve(b, a, upper=upper)
+
+    return _finite(
+        "cholesky_solve",
+        _with_rhs(factor, rhs, _broadcast_matrices(solve)),
+        "the factor is singular to working precision",
+    )
+
+
+def _inverse(call: KernelCall) -> torch.Tensor:
+    """The inverse of each matrix.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        The inverses.
+
+    Raises
+    ------
+    SingularSystem
+        If a matrix is singular.
+    """
+    (matrix,) = _floating(_operand(call, 0))
+    inverse, info = torch.linalg.inv_ex(matrix)
     if bool((info != 0).any()):
-        raise SingularSystem("solve", "the matrix is singular")
-    solution = solution.squeeze(-1) if vector else solution
-    return _finite("solve", solution, "the matrix is singular to working precision")
+        raise SingularSystem("inverse", "the matrix is singular")
+    return _finite("inverse", inverse, "the matrix is singular to working precision")
+
+
+def _det(call: KernelCall) -> torch.Tensor:
+    """The determinant of each matrix.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        The determinants.
+    """
+    (matrix,) = _floating(_operand(call, 0))
+    return torch.linalg.det(matrix)
+
+
+def _slogdet(call: KernelCall) -> tuple[torch.Tensor, torch.Tensor]:
+    """The sign and log absolute determinant of each matrix.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        The signs and the log absolute values.
+
+    Raises
+    ------
+    SingularSystem
+        If a matrix is singular, whose log absolute determinant is
+        negative infinity.
+    """
+    (matrix,) = _floating(_operand(call, 0))
+    sign, logabs = torch.linalg.slogdet(matrix)
+    _finite("slogdet", logabs, "the matrix is singular")
+    return sign, logabs
+
+
+def _logdet_pd(call: KernelCall) -> torch.Tensor:
+    """The log determinant of each positive-definite matrix, from its factor.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        ``2 sum log diag(l)`` for the Cholesky factor ``l``.
+
+    Raises
+    ------
+    SingularSystem
+        If a matrix is not numerically positive definite.
+    """
+    (matrix,) = _floating(_operand(call, 0))
+    factor, info = torch.linalg.cholesky_ex(matrix)
+    if bool((info != 0).any()):
+        raise SingularSystem("logdet_pd", "the matrix is not positive definite")
+    return 2 * torch.log(torch.diagonal(factor, dim1=-2, dim2=-1).real).sum(-1)
 
 
 def _eigh(call: KernelCall) -> tuple[torch.Tensor, torch.Tensor]:
@@ -321,39 +1153,933 @@ def _eigh(call: KernelCall) -> tuple[torch.Tensor, torch.Tensor]:
     return values, vectors
 
 
+def _eigvalsh(call: KernelCall) -> torch.Tensor:
+    """The eigenvalues of each self-adjoint matrix, ascending.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        The eigenvalues.
+
+    Raises
+    ------
+    SingularSystem
+        If the iteration does not converge.
+    """
+    (matrix,) = _floating(_operand(call, 0))
+    try:
+        return torch.linalg.eigvalsh(matrix)
+    except torch.linalg.LinAlgError as error:
+        raise SingularSystem(
+            "eigvalsh", f"the eigenvalue iteration failed: {error}"
+        ) from error
+
+
+def _svd(call: KernelCall) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """The singular value decomposition ``a = u diag(s) v^*``.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call, with the ``full`` option.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+        ``u``, ``s`` in descending order, and ``v`` (not its adjoint).
+
+    Raises
+    ------
+    SingularSystem
+        If the iteration does not converge.
+    """
+    (matrix,) = _floating(_operand(call, 0))
+    try:
+        u, s, vh = torch.linalg.svd(matrix, full_matrices=bool(call.options["full"]))
+    except torch.linalg.LinAlgError as error:
+        raise SingularSystem("svd", f"the iteration failed: {error}") from error
+    return u, s, vh.mH
+
+
+def _svdvals(call: KernelCall) -> torch.Tensor:
+    """The singular values in descending order.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        The singular values.
+
+    Raises
+    ------
+    SingularSystem
+        If the iteration does not converge.
+    """
+    (matrix,) = _floating(_operand(call, 0))
+    try:
+        return torch.linalg.svdvals(matrix)
+    except torch.linalg.LinAlgError as error:
+        raise SingularSystem("svdvals", f"the iteration failed: {error}") from error
+
+
+def _qr(call: KernelCall) -> tuple[torch.Tensor, torch.Tensor]:
+    """The QR factorization by Householder reflections.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call, with the ``mode`` option.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        ``q`` with orthonormal columns and upper-triangular ``r``.
+    """
+    (matrix,) = _floating(_operand(call, 0))
+    q, r = torch.linalg.qr(matrix, mode=str(call.options["mode"]))
+    return q, r
+
+
+def _pinv(call: KernelCall) -> torch.Tensor:
+    """The Moore-Penrose pseudo-inverse, cutting small singular values.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call: the matrices and ``rtol``; singular values below ``rtol``
+        times the largest are treated as zero.
+
+    Returns
+    -------
+    torch.Tensor
+        The pseudo-inverses.
+    """
+    (matrix,) = _floating(_operand(call, 0))
+    rtol = _parameter(call, 1, matrix)
+    return torch.linalg.pinv(
+        matrix, rtol=rtol, hermitian=bool(call.options["hermitian"])
+    )
+
+
+def _lstsq(call: KernelCall) -> torch.Tensor:
+    """The minimum-norm least-squares solution through the pseudo-inverse.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call: matrices, right-hand sides, and ``rtol``.
+
+    Returns
+    -------
+    torch.Tensor
+        ``pinv(a, rtol) b``.
+    """
+    matrix, rhs = _floating(_operand(call, 0), _operand(call, 1))
+    rtol = _parameter(call, 2, matrix)
+    inverse = torch.linalg.pinv(matrix, rtol=rtol)
+    if _vector_rhs(matrix, rhs):
+        return (inverse @ rhs.unsqueeze(-1)).squeeze(-1)
+    return inverse @ rhs
+
+
+def _matrix_rank(call: KernelCall) -> torch.Tensor:
+    """The number of singular values above ``rtol`` times the largest.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        The ranks, as integers.
+    """
+    (matrix,) = _floating(_operand(call, 0))
+    rtol = _parameter(call, 1, matrix)
+    return torch.linalg.matrix_rank(matrix, rtol=rtol)
+
+
+def _matrix_power(call: KernelCall) -> torch.Tensor:
+    """The integer power of each matrix, through its inverse when negative.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call, with the exponent ``n``.
+
+    Returns
+    -------
+    torch.Tensor
+        ``a^n``, the identity for ``n = 0``.
+
+    Raises
+    ------
+    SingularSystem
+        If ``n`` is negative and a matrix is singular.
+    """
+    (matrix,) = _floating(_operand(call, 0))
+    power = int(call.options["n"])
+    if power < 0:
+        inverse, info = torch.linalg.inv_ex(matrix)
+        if bool((info != 0).any()):
+            raise SingularSystem(
+                "matrix_power", "a negative power of a singular matrix"
+            )
+        return torch.linalg.matrix_power(inverse, -power)
+    return torch.linalg.matrix_power(matrix, power)
+
+
+def _expm(call: KernelCall) -> torch.Tensor:
+    """The matrix exponential by scaling and squaring with Padé approximants.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        ``exp(a)``.
+
+    Raises
+    ------
+    SingularSystem
+        If the exponential overflows.
+    """
+    (matrix,) = _floating(_operand(call, 0))
+    return _finite("expm", torch.linalg.matrix_exp(matrix), "the exponential overflows")
+
+
+class _SpectralFunction(torch.autograd.Function):
+    """``f(a) = v diag(f(w)) v^*`` for a positive-definite ``a = v diag(w) v^*``.
+
+    The backward pass is the Daleckii-Krein formula: with ``g`` the
+    incoming gradient projected onto the eigenbasis, the gradient is
+    ``v (L o g) v^*`` where ``L[i, j]`` is the divided difference
+    ``(f(w_i) - f(w_j)) / (w_i - w_j)``, and ``f'(w_i)`` where the two
+    eigenvalues coincide. It is defined at repeated eigenvalues, where the
+    derivative of ``eigh`` itself is not.
+    """
+
+    @staticmethod
+    def forward(  # type: ignore[override]
+        ctx: torch.autograd.function.FunctionCtx,
+        matrix: torch.Tensor,
+        exponent: torch.Tensor,
+        kind: str,
+    ) -> torch.Tensor:
+        """Apply the function to the eigenvalues.
+
+        Parameters
+        ----------
+        ctx : torch.autograd.function.FunctionCtx
+            The autograd context.
+        matrix : torch.Tensor
+            Positive-definite matrices.
+        exponent : torch.Tensor
+            The exponent of ``"pow"``; unused by the other kinds.
+        kind : str
+            ``"log"``, ``"sqrt"`` or ``"pow"``.
+
+        Returns
+        -------
+        torch.Tensor
+            The function of each matrix.
+
+        Raises
+        ------
+        SingularSystem
+            If a matrix is not positive definite.
+        """
+        name = {"log": "logm_spd", "sqrt": "sqrtm_spd", "pow": "powm_spd"}[kind]
+        try:
+            values, vectors = torch.linalg.eigh(matrix)
+        except torch.linalg.LinAlgError as error:
+            raise SingularSystem(
+                name, f"the eigenvalue iteration failed: {error}"
+            ) from error
+        if bool((values <= 0).any()):
+            raise SingularSystem(name, "the matrix is not positive definite")
+        mapped, slopes = _spectral(values, exponent, kind)
+        ctx.save_for_backward(values, vectors, mapped, slopes, exponent)
+        ctx.kind = kind  # type: ignore[attr-defined]
+        return (vectors * mapped.unsqueeze(-2).to(vectors.dtype)) @ vectors.mH
+
+    @staticmethod
+    def backward(  # type: ignore[override]
+        ctx: torch.autograd.function.FunctionCtx, grad: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor | None, None]:
+        """The Daleckii-Krein derivative.
+
+        Parameters
+        ----------
+        ctx : torch.autograd.function.FunctionCtx
+            The autograd context.
+        grad : torch.Tensor
+            The gradient of the output.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor | None, None]
+            The gradients of the matrices and of the exponent.
+        """
+        values, vectors, mapped, slopes, exponent = ctx.saved_tensors  # type: ignore[attr-defined]
+        kind = ctx.kind  # type: ignore[attr-defined]
+        symmetric = (grad + grad.mH) / 2
+        projected = vectors.mH @ symmetric @ vectors
+        gaps = values.unsqueeze(-1) - values.unsqueeze(-2)
+        differences = mapped.unsqueeze(-1) - mapped.unsqueeze(-2)
+        scale = values.abs().amax(dim=-1, keepdim=True).unsqueeze(-1)
+        close = gaps.abs() <= 64 * torch.finfo(values.dtype).eps * scale
+        mean_slope = (slopes.unsqueeze(-1) + slopes.unsqueeze(-2)) / 2
+        divided = torch.where(
+            close, mean_slope, differences / torch.where(close, 1, gaps)
+        )
+        matrix_grad = vectors @ (divided.to(projected.dtype) * projected) @ vectors.mH
+        exponent_grad = None
+        if kind == "pow" and ctx.needs_input_grad[1]:  # type: ignore[attr-defined]
+            weights = mapped * torch.log(values)
+            diagonal = torch.diagonal(projected, dim1=-2, dim2=-1).real
+            exponent_grad = (weights * diagonal).sum(-1)
+            exponent_grad = exponent_grad.sum_to_size(exponent.shape)
+        return matrix_grad, exponent_grad, None
+
+
+def _spectral(
+    values: torch.Tensor, exponent: torch.Tensor, kind: str
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """A spectral function and its derivative at positive eigenvalues.
+
+    Parameters
+    ----------
+    values : torch.Tensor
+        Positive eigenvalues.
+    exponent : torch.Tensor
+        The exponent of ``"pow"``, broadcast over the batch.
+    kind : str
+        ``"log"``, ``"sqrt"`` or ``"pow"``.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        ``f(values)`` and ``f'(values)``.
+    """
+    if kind == "log":
+        return torch.log(values), 1 / values
+    if kind == "sqrt":
+        root = torch.sqrt(values)
+        return root, 1 / (2 * root)
+    power = exponent.unsqueeze(-1)
+    return values**power, power * values ** (power - 1)
+
+
+def _spectral_kernel(kind: str) -> _Implementation:
+    """The implementation of one spectral function of positive-definite matrices.
+
+    Parameters
+    ----------
+    kind : str
+        ``"log"``, ``"sqrt"`` or ``"pow"``.
+
+    Returns
+    -------
+    _Implementation
+        The implementation.
+    """
+
+    def implementation(call: KernelCall) -> torch.Tensor:
+        (matrix,) = _floating(_operand(call, 0))
+        exponent = (
+            _parameter(call, 1, matrix)
+            if kind == "pow"
+            else torch.zeros((), dtype=_real_dtype(matrix.dtype), device=matrix.device)
+        )
+        result = _SpectralFunction.apply(matrix, exponent, kind)
+        assert isinstance(result, torch.Tensor)
+        return result
+
+    return implementation
+
+
+def _vector_norm(call: KernelCall) -> torch.Tensor:
+    """The ``ord``-norm of each vector.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        The norms.
+    """
+    (vector,) = _floating(_operand(call, 0))
+    return torch.linalg.vector_norm(
+        vector, ord=_order("vector_norm", call.options["ord"]), dim=-1
+    )
+
+
+_ORDERS: dict[str, str | float] = {
+    "fro": "fro",
+    "nuc": "nuc",
+    "1": 1.0,
+    "-1": -1.0,
+    "2": 2.0,
+    "-2": -2.0,
+    "inf": float("inf"),
+    "-inf": float("-inf"),
+}
+
+
+def _matrix_norm(call: KernelCall) -> torch.Tensor:
+    """The ``ord``-norm of each matrix.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        The norms.
+    """
+    (matrix,) = _floating(_operand(call, 0))
+    return torch.linalg.matrix_norm(matrix, ord=_ORDERS[str(call.options["ord"])])
+
+
+def _cond(call: KernelCall) -> torch.Tensor:
+    """The condition number of each matrix in the ``ord``-norm.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        The condition numbers; infinite for a singular matrix.
+    """
+    (matrix,) = _floating(_operand(call, 0))
+    return torch.linalg.cond(matrix, p=_ORDERS[str(call.options["ord"])])
+
+
+def _transpose(call: KernelCall) -> torch.Tensor:
+    """Swap the last two axes.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        The transposes.
+    """
+    return _operand(call, 0).transpose(-2, -1)
+
+
+def _adjoint(call: KernelCall) -> torch.Tensor:
+    """Swap the last two axes and conjugate.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        The conjugate transposes.
+    """
+    return _operand(call, 0).mH
+
+
+def _diag(call: KernelCall) -> torch.Tensor:
+    """The diagonal matrices of each vector.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        The matrices.
+    """
+    return torch.diag_embed(_operand(call, 0))
+
+
+def _diagonal(call: KernelCall) -> torch.Tensor:
+    """The main diagonal of each matrix.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        The diagonals.
+    """
+    return torch.diagonal(_operand(call, 0), dim1=-2, dim2=-1)
+
+
+def _trace(call: KernelCall) -> torch.Tensor:
+    """The trace of each matrix.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        The traces.
+    """
+    return torch.diagonal(_operand(call, 0), dim1=-2, dim2=-1).sum(-1)
+
+
+def _outer(call: KernelCall) -> torch.Tensor:
+    """The outer product of each pair of vectors.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        ``u v^T`` (no conjugation).
+    """
+    left, right = _floating(_operand(call, 0), _operand(call, 1))
+    return left.unsqueeze(-1) * right.unsqueeze(-2)
+
+
+def _kron(call: KernelCall) -> torch.Tensor:
+    """The Kronecker product of each pair of matrices.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    torch.Tensor
+        The block matrices ``[a_ij b]``, rows of ``a`` major.
+    """
+    left, right = _floating(_operand(call, 0), _operand(call, 1))
+    batch = torch.broadcast_shapes(left.shape[:-2], right.shape[:-2])
+    rows_a, columns_a = left.shape[-2:]
+    rows_b, columns_b = right.shape[-2:]
+    product = left[..., :, None, :, None] * right[..., None, :, None, :]
+    return product.expand(*batch, rows_a, rows_b, columns_a, columns_b).reshape(
+        *batch, rows_a * rows_b, columns_a * columns_b
+    )
+
+
+# ---------------------------------------------------------------------------
+# Transpile spellings
+# ---------------------------------------------------------------------------
+
+
+def _native(
+    *path: str,
+    keywords: tuple[tuple[str, str], ...] = (),
+    outputs: tuple[int, ...] = (),
+) -> KernelNative:
+    """A native spelling.
+
+    Parameters
+    ----------
+    *path : str
+        The function's dotted path.
+    keywords : tuple[tuple[str, str], ...]
+        Options passed by keyword.
+    outputs : tuple[int, ...]
+        Positions of a record's outputs in the returned tuple.
+
+    Returns
+    -------
+    KernelNative
+        The spelling.
+    """
+    return KernelNative(path=path, keywords=keywords, outputs=outputs)
+
+
+def _spellings(**targets: KernelSpelling) -> dict[str, KernelSpelling]:
+    """Spellings by target name.
+
+    Parameters
+    ----------
+    **targets : KernelSpelling
+        Each target's spelling.
+
+    Returns
+    -------
+    dict[str, KernelSpelling]
+        The table.
+    """
+    return dict(targets)
+
+
+_NO_LINALG = KernelRefused(
+    reason="the target has no dense linear-algebra library in its runtime"
+)
+
+
+# ---------------------------------------------------------------------------
+# The catalogue
+# ---------------------------------------------------------------------------
+
 _A = OperandSpec(name="a")
 _B = OperandSpec(name="b")
+_RTOL = OperandSpec(name="rtol")
+_REPEATED = (
+    "undefined where two eigenvalues coincide: the eigenvectors of a repeated "
+    "eigenvalue are not unique, and the derivative divides by the gaps "
+    "between eigenvalues"
+)
+_SINGULAR_REPEATED = (
+    "undefined where two singular values coincide or a singular value is "
+    "zero: the singular vectors there are not unique, and the derivative "
+    "divides by the gaps between squared singular values"
+)
+_RANK_CHANGE = (
+    "undefined where a singular value crosses the cut rtol times the largest, "
+    "where the result jumps"
+)
+
+
+def _kernel(
+    name: str,
+    summary: str,
+    operands: tuple[OperandSpec, ...],
+    rule: _Rule,
+    implementation: _Implementation,
+    *,
+    options: tuple[OptionSpec, ...] = (),
+    outputs: tuple[str, ...] = (),
+    gradient: str = "",
+) -> TensorKernelSpec:
+    """Declare one linear-algebra kernel.
+
+    Parameters
+    ----------
+    name, summary : str
+        The builtin's name and one-sentence result.
+    operands : tuple[OperandSpec, ...]
+        Its operands.
+    rule : _Rule
+        Its shape and sort rule.
+    implementation : _Implementation
+        Its batched implementation.
+    options : tuple[OptionSpec, ...]
+        Its static options.
+    outputs : tuple[str, ...]
+        The labels of a record result.
+    gradient : str
+        Where its derivative is undefined.
+
+    Returns
+    -------
+    TensorKernelSpec
+        The declaration, with the spellings of ``_SPELLINGS``.
+    """
+    return TensorKernelSpec(
+        name=name,
+        family=_FAMILY,
+        summary=summary,
+        operands=operands,
+        options=options,
+        rule=rule,
+        implementation=implementation,
+        outputs=outputs,
+        spellings=_SPELLINGS.get(name, {}),
+        gradient=gradient,
+    )
+
+
+#: Each kernel's spelling per transpile target; a target absent from a
+#: kernel's table refuses it.
+_SPELLINGS: dict[str, dict[str, KernelSpelling]] = {}
 
 KERNELS: tuple[TensorKernelSpec, ...] = (
-    TensorKernelSpec(
-        name="cholesky",
-        family=_FAMILY,
-        summary="the lower Cholesky factor of each positive-definite matrix",
-        operands=(_A,),
-        rule=lambda typing: _same_as_square(typing, "cholesky"),
-        implementation=_cholesky,
-        gradient="",
+    _kernel(
+        "transpose",
+        "each matrix with its rows and columns exchanged",
+        (_A,),
+        _transpose_rule,
+        _transpose,
     ),
-    TensorKernelSpec(
-        name="solve",
-        family=_FAMILY,
-        summary="the solution x of a x = b for each nonsingular matrix a",
-        operands=(_A, _B),
-        rule=lambda typing: _solve_rule("solve", typing),
-        implementation=_solve,
+    _kernel(
+        "adjoint",
+        "the conjugate transpose of each matrix",
+        (_A,),
+        _adjoint_rule,
+        _adjoint,
     ),
-    TensorKernelSpec(
-        name="eigh",
-        family=_FAMILY,
-        summary="the eigenvalues, ascending, and orthonormal eigenvectors of "
-        "each self-adjoint matrix",
-        operands=(_A,),
-        rule=_eigh_rule,
-        implementation=_eigh,
+    _kernel(
+        "diag",
+        "the diagonal matrix of each vector",
+        (OperandSpec(name="v"),),
+        _diag_rule,
+        _diag,
+    ),
+    _kernel(
+        "diagonal",
+        "the main diagonal of each matrix",
+        (_A,),
+        _diagonal_rule,
+        _diagonal,
+    ),
+    _kernel(
+        "trace",
+        "the sum of the diagonal of each square matrix",
+        (_A,),
+        _trace_rule,
+        _trace,
+    ),
+    _kernel(
+        "outer",
+        "the outer product u v^T of each pair of vectors",
+        (OperandSpec(name="u"), OperandSpec(name="v")),
+        _outer_rule,
+        _outer,
+    ),
+    _kernel(
+        "kron",
+        "the Kronecker product of each pair of matrices",
+        (_A, _B),
+        _kron_rule,
+        _kron,
+    ),
+    _kernel(
+        "cholesky",
+        "the lower Cholesky factor of each positive-definite matrix",
+        (_A,),
+        _same_type("cholesky"),
+        _cholesky,
+    ),
+    _kernel(
+        "solve",
+        "the solution x of a x = b for each nonsingular matrix a",
+        (_A, _B),
+        _square_solve_rule("solve"),
+        _solve,
+    ),
+    _kernel(
+        "triangular_solve",
+        "the solution x of a x = b for each triangular matrix a",
+        (_A, _B),
+        _square_solve_rule("triangular_solve"),
+        _triangular_solve,
+        options=(
+            OptionSpec(name="lower", kind="bool"),
+            OptionSpec(name="unit_diagonal", kind="bool", default=False),
+        ),
+    ),
+    _kernel(
+        "cholesky_solve",
+        "the solution x of (l l^*) x = b from each Cholesky factor l",
+        (OperandSpec(name="factor"), _B),
+        _square_solve_rule("cholesky_solve"),
+        _cholesky_solve,
+        options=(OptionSpec(name="lower", kind="bool", default=True),),
+    ),
+    _kernel(
+        "inverse",
+        "the inverse of each nonsingular matrix",
+        (_A,),
+        _same_type("inverse"),
+        _inverse,
+    ),
+    _kernel(
+        "det",
+        "the determinant of each square matrix",
+        (_A,),
+        _scalar_rule("det", real=False),
+        _det,
+    ),
+    _kernel(
+        "slogdet",
+        "the sign and log absolute determinant of each nonsingular matrix",
+        (_A,),
+        _slogdet_rule,
+        _slogdet,
+        outputs=("sign", "logabs"),
+    ),
+    _kernel(
+        "logdet_pd",
+        "the log determinant of each positive-definite matrix",
+        (_A,),
+        _scalar_rule("logdet_pd", real=True),
+        _logdet_pd,
+    ),
+    _kernel(
+        "eigh",
+        "the eigenvalues, ascending, and orthonormal eigenvectors of each "
+        "self-adjoint matrix",
+        (_A,),
+        _eigh_rule,
+        _eigh,
         outputs=("values", "vectors"),
-        gradient="undefined where two eigenvalues coincide: the eigenvectors of a "
-        "repeated eigenvalue are not unique, and the derivative divides by "
-        "the gaps between eigenvalues",
+        gradient=_REPEATED,
+    ),
+    _kernel(
+        "eigvalsh",
+        "the eigenvalues, ascending, of each self-adjoint matrix",
+        (_A,),
+        _eigvalsh_rule,
+        _eigvalsh,
+    ),
+    _kernel(
+        "svd",
+        "the singular value decomposition a = u diag(s) v^* of each matrix",
+        (_A,),
+        _svd_rule,
+        _svd,
+        options=(OptionSpec(name="full", kind="bool", default=False),),
+        outputs=("u", "s", "v"),
+        gradient=_SINGULAR_REPEATED,
+    ),
+    _kernel(
+        "svdvals",
+        "the singular values, descending, of each matrix",
+        (_A,),
+        _svdvals_rule,
+        _svdvals,
+    ),
+    _kernel(
+        "qr",
+        "the factorization a = q r with orthonormal q and upper-triangular r",
+        (_A,),
+        _qr_rule,
+        _qr,
+        options=(
+            OptionSpec(
+                name="mode",
+                kind="str",
+                choices=("reduced", "complete"),
+                default="reduced",
+            ),
+        ),
+        outputs=("q", "r"),
+        gradient="undefined for the complete factorization of a matrix with more "
+        "rows than columns, and where a has dependent columns",
+    ),
+    _kernel(
+        "pinv",
+        "the Moore-Penrose pseudo-inverse of each matrix, with singular values "
+        "below rtol times the largest treated as zero",
+        (_A, _RTOL),
+        _pinv_rule,
+        _pinv,
+        options=(OptionSpec(name="hermitian", kind="bool", default=False),),
+        gradient=_RANK_CHANGE,
+    ),
+    _kernel(
+        "lstsq",
+        "the minimum-norm least-squares solution of a x = b, with singular "
+        "values below rtol times the largest treated as zero",
+        (_A, _B, _RTOL),
+        _lstsq_rule,
+        _lstsq,
+        gradient=_RANK_CHANGE,
+    ),
+    _kernel(
+        "matrix_rank",
+        "the number of singular values above rtol times the largest",
+        (_A, _RTOL),
+        _matrix_rank_rule,
+        _matrix_rank,
+    ),
+    _kernel(
+        "matrix_power",
+        "the n-th power of each square matrix, through its inverse for negative n",
+        (_A,),
+        _same_type("matrix_power"),
+        _matrix_power,
+        options=(OptionSpec(name="n", kind="int"),),
+    ),
+    _kernel(
+        "expm",
+        "the matrix exponential of each square matrix",
+        (_A,),
+        _same_type("expm"),
+        _expm,
+    ),
+    _kernel(
+        "logm_spd",
+        "the principal matrix logarithm of each positive-definite matrix",
+        (_A,),
+        _same_type("logm_spd"),
+        _spectral_kernel("log"),
+    ),
+    _kernel(
+        "sqrtm_spd",
+        "the positive-definite square root of each positive-definite matrix",
+        (_A,),
+        _same_type("sqrtm_spd"),
+        _spectral_kernel("sqrt"),
+    ),
+    _kernel(
+        "powm_spd",
+        "the real power p of each positive-definite matrix",
+        (_A, OperandSpec(name="p")),
+        _powm_rule,
+        _spectral_kernel("pow"),
+    ),
+    _kernel(
+        "vector_norm",
+        "the ord-norm of each vector",
+        (OperandSpec(name="v"),),
+        _vector_norm_rule,
+        _vector_norm,
+        options=(OptionSpec(name="ord", kind="str", default="2"),),
+        gradient="undefined at a zero vector for ord at most 1, and where two "
+        "entries tie for the largest magnitude for ord infinity",
+    ),
+    _kernel(
+        "matrix_norm",
+        "the ord-norm of each matrix",
+        (_A,),
+        _matrix_norm_rule,
+        _matrix_norm,
+        options=(
+            OptionSpec(name="ord", kind="str", choices=tuple(_ORDERS), default="fro"),
+        ),
+        gradient="for the spectral and nuclear norms, as for svd",
+    ),
+    _kernel(
+        "cond",
+        "the condition number of each matrix in the ord-norm",
+        (_A,),
+        _cond_rule,
+        _cond,
+        options=(
+            OptionSpec(name="ord", kind="str", choices=tuple(_ORDERS), default="2"),
+        ),
+        gradient="for the 2-norms, as for svd",
     ),
 )
 

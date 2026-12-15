@@ -610,7 +610,9 @@ class TensorKernel(QiecModel):
 
     kernel: str
     arguments: tuple[Value, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    options: tuple[KernelOption, ...] = ()
+    options: tuple[KernelOption, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["tensor_kernel"] = "tensor_kernel"
 

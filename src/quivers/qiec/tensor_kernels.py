@@ -279,13 +279,22 @@ class TensorKernelSpec(QiecModel):
         builtin called with extra options) is registered with ``False``:
         it has a term, a checker rule, an implementation and spellings,
         but no builtin entry.
+    canonical
+        Rewrites a checked call's options to the one spelling the core
+        stores, given the operand types, or ``None`` when every spelling
+        is already canonical. An axis counted from the outermost axis is
+        stored counted from the innermost, so the stored options do not
+        depend on how the source spelled them and stay valid when a
+        runtime adds leading axes.
     """
 
     name: str
     family: str
     summary: str
     operands: tuple[OperandSpec, ...]
-    options: tuple[OptionSpec, ...] = ()
+    options: tuple[OptionSpec, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     rule: Callable[[KernelTyping], TypeExpr] = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -298,6 +307,9 @@ class TensorKernelSpec(QiecModel):
     )
     gradient: str = ""
     surface: bool = True
+    canonical: Callable[[KernelTyping], Mapping[str, KernelOptionValue]] | None = (
+        dx.field(default=None, opaque=True, extras=OPAQUE_BY_IDENTITY)
+    )
 
     @property
     def arities(self) -> frozenset[int]:

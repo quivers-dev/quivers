@@ -209,12 +209,18 @@ def kernel_result_type(
             f"{name}'s options are not its declared options in name order",
         )
     padded = (*operands, *((None,) * (len(spec.operands) - len(operands))))
-    result = spec.rule(
-        KernelTyping(
-            operands=padded,
-            options={option.name: option.value for option in options},
-        )
+    typing = KernelTyping(
+        operands=padded,
+        options={option.name: option.value for option in options},
     )
+    result = spec.rule(typing)
+    if spec.canonical is not None and dict(spec.canonical(typing)) != dict(
+        typing.options
+    ):
+        raise KernelTypeError(
+            f"kernel:{name}:option",
+            f"{name}'s options are not in their canonical spelling",
+        )
     if spec.outputs:
         if not isinstance(result, RecordType) or tuple(sorted(spec.outputs)) != tuple(
             field.label for field in result.row.fields
@@ -225,6 +231,50 @@ def kernel_result_type(
                 f"record of its outputs {', '.join(spec.outputs)}",
             )
     return result
+
+
+def checked_options(
+    name: str,
+    operands: tuple[TypeExpr, ...],
+    given: Mapping[str, KernelOptionValue],
+) -> tuple[KernelOption, ...]:
+    """A call's options as the core stores them.
+
+    The options are checked and completed with their defaults, the rule is
+    asked to accept the call, and the kernel's canonical spelling, if it
+    declares one, is applied.
+
+    Parameters
+    ----------
+    name : str
+        The kernel's name.
+    operands : tuple[TypeExpr, ...]
+        The given operands' types, in order.
+    given : Mapping[str, KernelOptionValue]
+        The options the call wrote.
+
+    Returns
+    -------
+    tuple[KernelOption, ...]
+        Every declared option, sorted by name, canonically spelled.
+
+    Raises
+    ------
+    KernelTypeError
+        If an option is unknown, ill-sorted, or missing, or the rule
+        refuses the call.
+    """
+    spec = kernel_spec(name)
+    options = normalize_options(spec, given)
+    if spec.canonical is None:
+        return options
+    padded = (*operands, *((None,) * (len(spec.operands) - len(operands))))
+    typing = KernelTyping(
+        operands=padded,
+        options={option.name: option.value for option in options},
+    )
+    spec.rule(typing)
+    return normalize_options(spec, spec.canonical(typing))
 
 
 def host_options(
@@ -321,18 +371,42 @@ def eager_kernel(name: str) -> Callable[..., tuple[torch.Tensor, ...] | torch.Te
     spec = kernel_spec(name)
 
     def call(
-        *operands: torch.Tensor, **given: HostOption
+        *operands: torch.Tensor | float | int | bool, **given: HostOption
     ) -> tuple[torch.Tensor, ...] | torch.Tensor:
         normalized = normalize_options(spec, given)
         return run_kernel(
             name,
-            tuple(torch.as_tensor(operand) for operand in operands),
+            tuple(_as_operand(operand) for operand in operands),
             host_options(normalized, _literal_extent),
         )
 
     call.__name__ = name
     call.__doc__ = spec.summary
     return call
+
+
+def _as_operand(operand: torch.Tensor | float | int | bool) -> torch.Tensor:
+    """An operand as a tensor, a host number kept at double precision.
+
+    A host number (a literal in the source) is converted at double
+    precision, so that a kernel casting it to its matrices' dtype does not
+    first round it to single precision.
+
+    Parameters
+    ----------
+    operand : torch.Tensor | float | int | bool
+        The operand as the runtime holds it.
+
+    Returns
+    -------
+    torch.Tensor
+        The operand as a tensor.
+    """
+    if isinstance(operand, torch.Tensor):
+        return operand
+    if isinstance(operand, float):
+        return torch.tensor(operand, dtype=torch.float64)
+    return torch.as_tensor(operand)
 
 
 def _literal_extent(term: IndexTerm) -> int:
@@ -359,6 +433,7 @@ def _literal_extent(term: IndexTerm) -> int:
 
 
 __all__ = [
+    "checked_options",
     "eager_kernel",
     "host_options",
     "kernel_result_type",
