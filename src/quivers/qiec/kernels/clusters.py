@@ -102,6 +102,44 @@ def _components_rule(typing: KernelTyping) -> TypeExpr:
     return tensor(INT, (*batch, mask_axes[-1]))
 
 
+def _shared_active_edges(
+    mask: torch.Tensor, source: torch.Tensor, target: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """The edges between masked nodes, in each row, of a graph every row shares.
+
+    The edges are read from the masked nodes: each masked node's edges
+    leaving it, through the edges ordered by their source, are kept where
+    their target is masked too. The work is in the masked nodes and their
+    degrees rather than in every edge of every row.
+
+    Parameters
+    ----------
+    mask : torch.Tensor
+        Booleans of shape ``(rows, N)``.
+    source, target : torch.Tensor
+        ``int64`` node indices of shape ``(E,)``, in range.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        The row and the edge index of every edge whose ends are both masked
+        in that row.
+    """
+    nodes = int(mask.shape[1])
+    order = torch.argsort(source, stable=True)
+    degree = torch.bincount(source, minlength=nodes)
+    start = torch.cumsum(degree, 0) - degree
+    row, node = mask.nonzero(as_tuple=True)
+    leaving = degree[node]
+    owner = torch.repeat_interleave(torch.arange(int(node.shape[0])), leaving)
+    before = torch.cumsum(leaving, 0) - leaving
+    step = torch.arange(int(owner.shape[0])) - before[owner]
+    edge = order[start[node[owner]] + step]
+    row = row[owner]
+    kept = mask[row, target[edge]]
+    return row[kept], edge[kept]
+
+
 def label_components(
     mask: torch.Tensor, source: torch.Tensor, target: torch.Tensor
 ) -> torch.Tensor:
@@ -151,8 +189,7 @@ def label_components(
         return (labels.reshape(rows, nodes) - offsets[:, None]).reshape(*batch, nodes)
     mask = mask.expand(*batch, nodes).reshape(rows, nodes)
     if source.dim() == 1 and target.dim() == 1:
-        # edges shared by every row are read without a copy per row
-        row, edge = (mask[:, source] & mask[:, target]).nonzero(as_tuple=True)
+        row, edge = _shared_active_edges(mask, source, target)
         first = offsets[row] + source[edge]
         second = offsets[row] + target[edge]
     else:
