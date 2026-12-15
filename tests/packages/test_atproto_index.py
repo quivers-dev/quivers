@@ -41,6 +41,7 @@ from quivers.packages.atnames import (  # noqa: E402
     COLLECTION,
     ENTRY_COLLECTION,
     GRANT_STATUSES,
+    METADATA_COLLECTION,
     PACKAGE_COLLECTION,
     grant_status,
     is_actor,
@@ -72,6 +73,7 @@ from quivers.packages.lockfile import (  # noqa: E402
     read_lockfile,
     render_lockfile,
 )
+from quivers.packages.metadata import write_package_metadata  # noqa: E402
 from quivers.packages.release import ReleaseError, grant, publish_record  # noqa: E402
 from quivers.packages.resolve import ResolutionError  # noqa: E402
 from quivers.packages.versions import Version  # noqa: E402
@@ -1483,6 +1485,42 @@ def test_package_metadata_edit_preserves_version_refs_and_unedited_fields(
     assert network.value(ALICE, METADATA_COLLECTION, "worlds")["tags"] == []
     with pytest.raises(PackageIndexError, match="record changed"):
         repo.put_record(METADATA_COLLECTION, "worlds", new, swap_record=identity.cid)
+
+
+def test_package_metadata_records_the_current_source(
+    network: FakeNetwork,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = network.repository(ALICE)
+    identity = repo.create_record(
+        PACKAGE_COLLECTION,
+        "worlds",
+        package_record("worlds", "https://git.test/worlds"),
+    )
+    network.put(
+        ALICE,
+        COLLECTION,
+        "worlds:1.0.0",
+        {"name": "worlds", "package": {"uri": WORLDS_URI, "cid": identity.cid}},
+    )
+    monkeypatch.setattr("quivers.cli.packages.connect_owned_repository", lambda _: repo)
+    moved = "https://example.org/lab/worlds.git"
+    monkeypatch.setattr(sys, "argv", ["qvr", "metadata", "worlds", "--source", moved])
+    assert main() == 0
+    metadata = network.value(ALICE, METADATA_COLLECTION, "worlds")
+    assert metadata["source"] == moved
+    assert_valid(METADATA_COLLECTION, metadata)
+    assert network.cid(ALICE, PACKAGE_COLLECTION, "worlds") == identity.cid
+    monkeypatch.setattr(sys, "argv", ["qvr", "metadata", "worlds", "--source", ""])
+    assert main() == 0
+    assert "source" not in network.value(ALICE, METADATA_COLLECTION, "worlds")
+    for refused in ("javascript:alert(1)", "lab/worlds", "https://a.test/x\ny"):
+        with pytest.raises(PackageIndexError, match="source"):
+            write_package_metadata(
+                repo, "worlds", description=None, tags=None, source=refused
+            )
+    with pytest.raises(PackageIndexError, match="a source"):
+        write_package_metadata(repo, "worlds", description=None, tags=None)
 
 
 @pytest.mark.parametrize(

@@ -78,12 +78,25 @@ def _tag_records(tags: Sequence[tuple[str, str | None]]) -> list[JsonValue]:
     return result
 
 
+def _source(value: str) -> str:
+    text = _line(value, field="source", limit=2048)
+    if not text:
+        return text
+    parsed = urlsplit(text)
+    if parsed.scheme not in ("https", "http", "ssh", "git") or not parsed.netloc:
+        raise PackageIndexError(
+            f"source {text!r} must be a repository URL (https, http, ssh, or git)"
+        )
+    return text
+
+
 def write_package_metadata(
     repository: RecordRepository,
     name: str,
     *,
     description: str | None,
     tags: Sequence[tuple[str, str | None]] | None,
+    source: str | None = None,
 ) -> str:
     """Update catalog fields in a publisher's repository.
 
@@ -98,6 +111,10 @@ def write_package_metadata(
     tags : Sequence[tuple[str, str | None]] | None
         Replacement labels and optional concept URIs. An empty sequence clears
         the tags and `None` retains them.
+    source : str | None
+        The repository the package is published from now, when it differs
+        from the one its package record names. An empty string clears it and
+        `None` retains it.
 
     Returns
     -------
@@ -115,10 +132,12 @@ def write_package_metadata(
         split_package_uri(uri)
     except ValueError as error:
         raise PackageIndexError(f"invalid package name {name!r}") from error
-    if description is None and tags is None:
-        raise PackageIndexError("specify a description, tags, or both")
+    if description is None and tags is None and source is None:
+        raise PackageIndexError("specify a description, tags, a source, or several")
     if description is not None:
         description = _line(description, field="description", limit=640)
+    if source is not None:
+        source = _source(source)
     records = _tag_records(tags) if tags is not None else None
     publisher = Publisher(repository)
     if publisher.package(name) is None or not publisher.versions(name):
@@ -139,6 +158,10 @@ def write_package_metadata(
         value["description"] = description
     if records is not None:
         value["tags"] = records
+    if source == "":
+        value.pop("source", None)
+    elif source is not None:
+        value["source"] = source
     if existing is None:
         repository.create_record(METADATA_COLLECTION, name, value)
     elif value != existing.value:
