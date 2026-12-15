@@ -133,7 +133,7 @@ def test_synthetic_likelihood_of_a_gaussian_summary_is_its_exact_likelihood() ->
         torch.manual_seed(7)
         for mu in (0.4, 0.9, 1.5):
             position = torch.full((40_000, 1), mu, dtype=torch.float64)
-            simulated = simulator.simulate(position).reshape(1, 40_000, 1)
+            simulated = simulator.simulate(position)[0].reshape(1, 40_000, 1)
             estimate = float(
                 synthetic_log_likelihood(simulated, simulator.observed_summary)[0]
             )
@@ -159,12 +159,21 @@ def test_each_particle_is_simulated_at_its_own_latents() -> None:
     positions = torch.tensor([[-2.0], [0.0], [3.0]], dtype=torch.float64)
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(1)
-        summaries = torch.stack([simulator.simulate(positions) for _ in range(400)])
+        summaries = torch.stack([simulator.simulate(positions)[0] for _ in range(400)])
     # Each particle's mean of ybar is its own mu, with sd sqrt(1/10/400).
     means = summaries.mean(dim=0).reshape(-1)
     torch.testing.assert_close(
         means, positions.reshape(-1), atol=4 * math.sqrt(1 / _N / 400), rtol=0
     )
+
+
+def test_a_simulation_scores_the_prior_at_its_positions() -> None:
+    simulator = Simulator(*_bound(), ("ybar",))
+    positions = torch.tensor([[-2.0], [0.0], [0.5], [3.0]], dtype=torch.float64)
+    _, log_prior = simulator.simulate(positions)
+    # mu is real, so its bijector is the identity and adds no log Jacobian.
+    expected = torch.distributions.Normal(0.0, 1.0).log_prob(positions.reshape(-1))
+    torch.testing.assert_close(log_prior, expected, rtol=1e-12, atol=1e-12)
 
 
 def test_the_scaled_and_mahalanobis_distances_match_their_definitions() -> None:

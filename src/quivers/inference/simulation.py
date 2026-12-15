@@ -62,7 +62,7 @@ from quivers.inference.mcmc.kernel import _check_observed_support
 from quivers.inference.pathfinder import stream
 from quivers.inference.prior import PriorDraws
 from quivers.inference.registry import LatentRegistry, _require_one_run
-from quivers.inference.smc import TemperedPotential, resample
+from quivers.inference.smc import resample
 from quivers.inference.trace import trace
 from quivers.qiec._json import JsonValue
 
@@ -186,9 +186,6 @@ class Simulator:
                     f"summary {name!r} is not a report binding of the program",
                 )
         self.observed_summary = self._read(recorded, 1)[0]
-        self.potential = TemperedPotential(
-            model, self.registry, x, self.observations, temperature=0.0
-        )
         self.simulations = 0
 
     @property
@@ -274,8 +271,13 @@ class Simulator:
             for name, value in values.items()
         }
 
-    def simulate(self, positions: torch.Tensor) -> torch.Tensor:
-        """Simulate data once at each position and summarize it.
+    def simulate(self, positions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Simulate data once at each position, summarize it, and score the prior.
+
+        The run that simulates the observed sites holds every latent at its
+        position, so it also records each latent's log density there; with
+        the log Jacobian of the bijectors that is the prior density of the
+        unconstrained position, computed by the same run as the simulation.
 
         Parameters
         ----------
@@ -284,8 +286,10 @@ class Simulator:
 
         Returns
         -------
-        torch.Tensor
-            The summaries of each simulation, shape ``(runs, d)``.
+        tuple[torch.Tensor, torch.Tensor]
+            The summaries of each simulation, shape ``(runs, d)``, and the
+            prior log density of each position with the log Jacobian, shape
+            ``(runs,)``.
 
         Raises
         ------
@@ -295,10 +299,26 @@ class Simulator:
         """
         runs = positions.shape[0]
         inputs = self._inputs(runs)
-        latents = self.constrained(positions)
+        constrained, log_jacobians = self.registry.to_constrained(
+            self.registry.unflatten_unconstrained(positions)
+        )
+        latents = {
+            name: value.reshape(runs, *self.registry[name].constrained_shape)
+            for name, value in constrained.items()
+        }
         clamped: dict[str, object] = {**self.covariates, **latents}
         with torch.no_grad():
             simulated = trace(self.model, inputs, clamped)
+            log_prior = torch.zeros(runs, dtype=positions.dtype)
+            for name in self.registry.names:
+                site = simulated.sites[name].log_prob
+                assert isinstance(site, torch.Tensor)
+                log_prior = log_prior + site.reshape(runs, -1).sum(dim=1).to(
+                    positions.dtype
+                )
+                log_prior = log_prior + log_jacobians[name].reshape(runs, -1).sum(
+                    dim=1
+                ).to(positions.dtype)
             for name in self.observed:
                 value = simulated.sites[name].value
                 assert isinstance(value, torch.Tensor)
@@ -315,23 +335,7 @@ class Simulator:
                 )
             summarized = trace(self.model, inputs, clamped)
         self.simulations += runs
-        return self._read(summarized, runs).to(positions.dtype)
-
-    def log_prior(self, positions: torch.Tensor) -> torch.Tensor:
-        """The prior density of flat unconstrained positions, with the Jacobian.
-
-        Parameters
-        ----------
-        positions : torch.Tensor
-            Shape ``(runs, D)``.
-
-        Returns
-        -------
-        torch.Tensor
-            Shape ``(runs,)``; ``-inf`` outside the prior's support.
-        """
-        with torch.no_grad():
-            return self.potential.log_density_batch(positions)
+        return self._read(summarized, runs).to(positions.dtype), log_prior
 
 
 def distances(
@@ -612,7 +616,7 @@ class ABCRejection(ValueModel):
                 size = min(self.batch, remaining)
                 drawn = simulator.prior(size)
                 positions.append(drawn)
-                summaries.append(simulator.simulate(drawn))
+                summaries.append(simulator.simulate(drawn)[0])
                 remaining -= size
         position = torch.cat(positions)
         summary = torch.cat(summaries)
@@ -731,8 +735,7 @@ class ABCSMC(ValueModel):
             torch.random.set_rng_state(stream(self.seed, 0).get_state())
             generator = stream(self.seed, 1)
             position = simulator.prior(count)
-            summary = simulator.simulate(position)
-            log_prior = simulator.log_prior(position)
+            summary, log_prior = simulator.simulate(position)
             weights = torch.full((count,), 1.0 / count, dtype=position.dtype)
             for _ in range(self.rounds):
                 live = weights > 0
@@ -777,8 +780,7 @@ class ABCSMC(ValueModel):
                     dtype=position.dtype,
                 )
                 proposed = position + noise @ factor.T
-                proposed_summary = simulator.simulate(proposed)
-                proposed_prior = simulator.log_prior(proposed)
+                proposed_summary, proposed_prior = simulator.simulate(proposed)
                 proposed_distance = distances(
                     kind, proposed_summary, observed, reference
                 )
@@ -868,8 +870,10 @@ class SyntheticLikelihood(ValueModel):
                 "SyntheticLikelihood: target_acceptance must lie in (0, 1)"
             )
 
-    def _estimate(self, simulator: Simulator, positions: torch.Tensor) -> torch.Tensor:
-        """The synthetic log likelihood at each chain's position.
+    def _estimate(
+        self, simulator: Simulator, positions: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """The synthetic log likelihood and the prior at each chain's position.
 
         Parameters
         ----------
@@ -880,13 +884,16 @@ class SyntheticLikelihood(ValueModel):
 
         Returns
         -------
-        torch.Tensor
-            Shape ``(chains,)``.
+        tuple[torch.Tensor, torch.Tensor]
+            The synthetic log likelihood and the prior log density with the
+            log Jacobian, each of shape ``(chains,)``.
         """
         chains = positions.shape[0]
         repeated = positions.repeat_interleave(self.simulations, dim=0)
-        simulated = simulator.simulate(repeated).reshape(chains, self.simulations, -1)
-        return synthetic_log_likelihood(simulated, simulator.observed_summary)
+        summaries, log_prior = simulator.simulate(repeated)
+        simulated = summaries.reshape(chains, self.simulations, -1)
+        prior = log_prior.reshape(chains, self.simulations)[:, 0]
+        return synthetic_log_likelihood(simulated, simulator.observed_summary), prior
 
     def run(
         self,
@@ -925,14 +932,13 @@ class SyntheticLikelihood(ValueModel):
             torch.random.set_rng_state(stream(self.seed, 0).get_state())
             generator = stream(self.seed, 1)
             position = simulator.prior(chains)
-            likelihood = self._estimate(simulator, position)
+            likelihood, prior = self._estimate(simulator, position)
             if not bool(torch.isfinite(likelihood).all()):
                 raise SimulationRefusal(
                     "sbi-no-start",
                     "the synthetic likelihood is not finite at a chain's prior "
                     "draw: the simulated summaries do not vary there",
                 )
-            prior = simulator.log_prior(position)
             log_scale = math.log(2.38**2 / max(dimension, 1))
             factor = torch.eye(dimension, dtype=position.dtype)
             history: list[torch.Tensor] = []
@@ -945,8 +951,9 @@ class SyntheticLikelihood(ValueModel):
                     chains, dimension, generator=generator, dtype=position.dtype
                 )
                 proposed = position + math.exp(0.5 * log_scale) * noise @ factor.T
-                proposed_prior = simulator.log_prior(proposed)
-                proposed_likelihood = self._estimate(simulator, proposed)
+                proposed_likelihood, proposed_prior = self._estimate(
+                    simulator, proposed
+                )
                 log_ratio = proposed_prior + proposed_likelihood - prior - likelihood
                 uniform = torch.rand(chains, generator=generator, dtype=position.dtype)
                 accept = uniform.log() < log_ratio
