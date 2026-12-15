@@ -10,3 +10,9 @@ through their members. These modules check claims of each kind without network a
 ::: quivers.packages.claims
 
 ::: quivers.packages.provenance
+
+The records on atproto, their discovery, and their establishment under a trust set:
+
+::: quivers.packages.atlineage
+
+::: quivers.packages.atprovenance
