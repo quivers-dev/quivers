@@ -541,11 +541,12 @@ class _PatternElaboration:
         )
 
     def _names_a_constant(self: _Elaborator, name: str) -> bool:
-        """Whether a free name in an expression denotes a constructor or synonym.
+        """Whether a free name in an expression denotes a value of its own.
 
         A name a program reads without binding is one of its inputs, unless
-        the name is a constructor or a pattern synonym, which denote values
-        of their own.
+        the name is a constructor or a pattern synonym, or names a
+        computation, which is a function value wherever a function is
+        expected, as an argument to another computation is.
 
         Parameters
         ----------
@@ -555,10 +556,13 @@ class _PatternElaboration:
         Returns
         -------
         bool
-            True when the name is a constructor or a pattern synonym.
+            True when the name is a constructor, a pattern synonym, or a
+            computation.
         """
-        return bool(self._constructor_candidates(name)) or (
-            name in self._pattern_synonyms()
+        return (
+            bool(self._constructor_candidates(name))
+            or name in self._pattern_synonyms()
+            or name in self.computation_signatures
         )
 
     def _names_family_type(self: _Elaborator, type_: TypeApplication) -> bool:
