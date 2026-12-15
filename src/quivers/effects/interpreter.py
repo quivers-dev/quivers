@@ -3453,7 +3453,10 @@ def sample_program(
     sample_shape : torch.Size
         Leading sample dimensions. Each element of the shape is one
         independent run of the program; the returned values stack the
-        runs ahead of their batch axis.
+        runs ahead of their batch axis. The runs are mapped at once, so
+        each site takes all of its draws from the stream together: the
+        same seed and shape reproduce them exactly, and more runs do not
+        extend fewer.
     observations : Mapping[str, torch.Tensor] or None
         Values to condition observed sites on, keyed by site name, and
         host data the steps read by name.

@@ -24,6 +24,7 @@ svi : Stochastic variational inference training loop.
 predictive : Posterior predictive sampling.
 units : Log likelihoods of independent units.
 prior : Independent conditional prior draws and prior-only inference.
+forward : Many independent forward runs of a program, made at once.
 transforms : Learnable bijections that normalizing-flow guides stack.
 dais : Differentiable annealed importance sampling guide.
 warmup : Variational warmup before HMC.
@@ -38,6 +39,7 @@ from quivers._lazy import lazy_package
 if TYPE_CHECKING:
     from quivers.inference.trace import Trace, SampleSite, trace
     from quivers.inference.prior import PriorDraws, PriorMode, prior_draws
+    from quivers.inference.forward import ForwardRuns, forward_runs
     from quivers.inference.conditioning import Conditioned, condition
     from quivers.inference.registry import LatentRegistry, LatentSite, RunCoordinates
     from quivers.inference.guides import (
@@ -203,6 +205,8 @@ __all__ = [
     "LBFGSSettings",
     "Pathfinder",
     "PathfinderDraws",
+    "ForwardRuns",
+    "forward_runs",
     "PriorDraws",
     "PriorMode",
     "prior_draws",

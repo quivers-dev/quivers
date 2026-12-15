@@ -191,6 +191,17 @@ class TraceHandler(EffectHandler):
         if run.run_index == run.runs - 1:
             self._merge_runs()
 
+    @property
+    def run_axes(self) -> dict[str, bool]:
+        """Whether each site's value in one run leads with the run axis.
+
+        Returns
+        -------
+        dict[str, bool]
+            The flag of every site recorded, by name.
+        """
+        return dict(self._run_axes)
+
     def positional_state(self) -> list[torch.Tensor]:
         """The tensors of the trace's sites, for runs mapped over positions.
 

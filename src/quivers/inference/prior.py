@@ -11,7 +11,9 @@ import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.programs import MonadicProgram
+from quivers.effects.interpreter import run_repeated
 from quivers.effects.observation_scoring import observation_scoring
+from quivers.effects.trace_handler import TraceHandler
 from quivers.inference.mcmc.driver import MCMC, MCMCResult
 
 
@@ -148,7 +150,11 @@ def prior_draws(
     num_samples : int
         Positive number of independent draws under the ancestral method.
     seed : int
-        Isolated CPU random stream; the caller's state is restored.
+        Isolated CPU random stream; the caller's state is restored. Each
+        site takes all ``num_samples`` of its draws from the stream at
+        once, in site order, so the same seed and ``num_samples``
+        reproduce the draws exactly, and a run of more draws does not
+        extend a run of fewer.
     method : {"ancestral"} or MCMC
         Independent forward sampling, or a configured Markov-chain driver for
         priors containing explicit potentials. The latter retains its budgets.
@@ -166,12 +172,11 @@ def prior_draws(
     TypeError
         If an unsupported sampling method is requested.
     """
-    from quivers.inference._posterior import collect_site_draws, sample_count
+    from quivers.inference._posterior import sample_count
     from quivers.inference._prior_projection import project_prior_sites
     from quivers.inference._response import response_rng
     from quivers.inference.mcmc.driver import MCMC
     from quivers.inference.registry import _require_one_run, _trace_latent_values
-    from quivers.inference.trace import trace
 
     if method != "ancestral" and not isinstance(method, MCMC):
         raise TypeError("prior method must be 'ancestral' or a configured MCMC driver")
@@ -191,20 +196,15 @@ def prior_draws(
             ),
             torch.no_grad(),
         ):
-
-            def values():
-                """Yield one independent constrained joint draw.
-
-                Yields
-                ------
-                dict[str, torch.Tensor]
-                    Named latent values without the program run axis.
-                """
-                for _ in range(count):
-                    recorded = trace(projected, input, data)
-                    yield _trace_latent_values(recorded)
-
-            samples = collect_site_draws(values(), (1, count))
+            # Every draw is an independent run; the runs are made at once.
+            with TraceHandler() as handler:
+                run_repeated(projected, input, count, data, by_run=True)
+            samples = {
+                name: value.unsqueeze(0)
+                for name, value in _trace_latent_values(
+                    handler.trace, runs=count
+                ).items()
+            }
     return PriorDraws(samples=samples, num_samples=count)
 
 

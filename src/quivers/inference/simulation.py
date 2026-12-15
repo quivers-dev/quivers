@@ -5,9 +5,10 @@ program as a simulator: a draw of the latents :math:`\theta` from the prior,
 then a draw of every observed site given them, and compare the simulated
 data with the data through *summaries*, report bindings of the program
 :math:`s(y)` named by the caller. Each step simulates a whole population at
-once: the program runs with one input row per particle and the latents
-clamped per row, and the summaries are then read from a second run in which
-each simulated observation is clamped at the layout of the data.
+once: the program runs forward with one input row per particle and the
+latents given per row (`quivers.inference.forward_runs`), and the summaries
+are read from the same runs, each simulated observation held at the layout
+of the data.
 
 Three estimators are provided.
 
@@ -56,7 +57,7 @@ import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.programs import MonadicProgram
-from quivers.effects.trace_types import Trace
+from quivers.inference.forward import forward_runs
 from quivers.inference.mcmc.driver import MCMCResult
 from quivers.inference.mcmc.kernel import _check_observed_support
 from quivers.inference.pathfinder import stream
@@ -185,7 +186,14 @@ class Simulator:
                     "sbi-unknown-summary",
                     f"summary {name!r} is not a report binding of the program",
                 )
-        self.observed_summary = self._read(recorded, 1)[0]
+        self.observed_summary = self._read(
+            {
+                name: site.value
+                for name, site in recorded.sites.items()
+                if isinstance(site.value, torch.Tensor)
+            },
+            1,
+        )[0]
         self.simulations = 0
 
     @property
@@ -199,27 +207,24 @@ class Simulator:
         """
         return self.registry.total_unconstrained_dim
 
-    def _read(self, recorded: Trace, runs: int) -> torch.Tensor:
+    def _read(self, values: Mapping[str, torch.Tensor], runs: int) -> torch.Tensor:
         """The summaries of each run, flattened and concatenated.
 
         Parameters
         ----------
-        recorded : Trace
-            A run of the program with ``runs`` input rows.
+        values : Mapping[str, torch.Tensor]
+            The bindings of ``runs`` runs of the program, by name.
         runs : int
-            The rows.
+            The runs.
 
         Returns
         -------
         torch.Tensor
             Shape ``(runs, d)``.
         """
-        parts = []
-        for name in self.summaries:
-            value = recorded.sites[name].value
-            assert isinstance(value, torch.Tensor)
-            parts.append(value.reshape(runs, -1))
-        return torch.cat(parts, dim=1)
+        return torch.cat(
+            [values[name].reshape(runs, -1) for name in self.summaries], dim=1
+        )
 
     def _inputs(self, runs: int) -> torch.Tensor:
         return self.x.expand(runs, *self.x.shape[1:])
@@ -237,14 +242,14 @@ class Simulator:
         torch.Tensor
             Flat unconstrained draws, shape ``(runs, D)``.
         """
-        covariates: dict[str, object] = dict(self.covariates)
-        recorded = trace(self.model, self._inputs(runs), covariates)
-        values = {}
-        for name in self.registry.names:
-            value = recorded.sites[name].value
-            assert isinstance(value, torch.Tensor)
-            shape = self.registry[name].constrained_shape
-            values[name] = value.detach().reshape(runs, *shape)
+        with torch.no_grad():
+            drawn = forward_runs(self.model, self.x, self.covariates, repeats=runs)
+        values = {
+            name: drawn.sites[name].reshape(
+                runs, *self.registry[name].constrained_shape
+            )
+            for name in self.registry.names
+        }
         coordinates = self.registry.unconstrain_runs(values, runs)
         return self.registry.flatten_unconstrained(coordinates.unconstrained)
 
@@ -306,22 +311,18 @@ class Simulator:
             name: value.reshape(runs, *self.registry[name].constrained_shape)
             for name, value in constrained.items()
         }
-        clamped: dict[str, object] = {**self.covariates, **latents}
         with torch.no_grad():
-            simulated = trace(self.model, inputs, clamped)
+            simulated = forward_runs(self.model, inputs, {**self.covariates, **latents})
             log_prior = torch.zeros(runs, dtype=positions.dtype)
             for name in self.registry.names:
-                site = simulated.sites[name].log_prob
-                assert isinstance(site, torch.Tensor)
-                log_prior = log_prior + site.reshape(runs, -1).sum(dim=1).to(
-                    positions.dtype
-                )
+                log_prior = log_prior + simulated.log_densities[name].reshape(
+                    runs, -1
+                ).sum(dim=1).to(positions.dtype)
                 log_prior = log_prior + log_jacobians[name].reshape(runs, -1).sum(
                     dim=1
                 ).to(positions.dtype)
             for name in self.observed:
-                value = simulated.sites[name].value
-                assert isinstance(value, torch.Tensor)
+                value = simulated.sites[name]
                 layout = tuple(self.observations[name].shape)
                 if value.numel() != runs * math.prod(layout):
                     raise SimulationRefusal(
@@ -330,12 +331,8 @@ class Simulator:
                         f"values per run against the {math.prod(layout)} of its "
                         "datum",
                     )
-                clamped[name] = value.reshape(runs, *layout).to(
-                    self.observations[name].dtype
-                )
-            summarized = trace(self.model, inputs, clamped)
         self.simulations += runs
-        return self._read(summarized, runs).to(positions.dtype), log_prior
+        return self._read(simulated.bindings, runs).to(positions.dtype), log_prior
 
 
 def distances(

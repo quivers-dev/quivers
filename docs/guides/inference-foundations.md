@@ -156,6 +156,30 @@ runs. Each run draws its own latents from the guide, so the loss for `B` runs is
 `B`-sample estimate of `B` copies of the objective of one run, and its optimum is the
 posterior of one run.
 
+The runs of a call are made at once. The program runs a single time over
+positions mapped along the batch axis, in the sense of
+[`torch.func.vmap`](https://docs.pytorch.org/docs/stable/generated/torch.func.vmap.html).
+Each position reads its own row of the input and its own entry of every value
+given one per run, and every draw is independent across the positions. A handler
+on the stack is installed on each run as it would be on a run made alone. Thus a
+trace of `B` runs records each run's own values and densities, and a check that
+refuses a value refuses the run that gave it, with
+[`RefusedRunError`](../api/inference/forward.md#quivers._positions.RefusedRunError).
+
+[`forward_runs`](../api/inference/forward.md#quivers.inference.forward.forward_runs)
+runs a program forward `repeats` times over an input of `B` rows, which makes
+`repeats * B` independent runs. It returns
+[`ForwardRuns`](../api/inference/forward.md#quivers.inference.forward.ForwardRuns),
+which holds the output, every sample site's and `let` binding's value, and the log
+density of each given site's value, each with the run axis leading. Values may be
+given one per run (latents for a population of particles, say) or shared (a
+design or a datum). Unlike a trace, the runs draw without scoring their draws, so
+a simulation costs what its draws cost. A sample shape passed to
+[`MonadicProgram.rsample`](../api/continuous/programs.md#quivers.continuous.programs.MonadicProgram.rsample),
+the population simulations of
+[simulation-based inference](../api/inference/simulation.md), and
+[`prior_draws`](../api/inference/prior.md) all run this way.
+
 The latents of a program are the sites a run reaches.
 [`LatentRegistry.from_trace`](../api/inference/guide.md#quivers.inference.registry.LatentRegistry.from_trace)
 reads them from a trace at the caller's input and data, including every position of a

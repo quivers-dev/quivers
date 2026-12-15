@@ -24,6 +24,10 @@ from quivers._positions import (
     UnreadRefusalError,
     map_runs,
 )
+from quivers.continuous._com_poisson import COMPoisson
+from quivers.continuous._multinomial import DirichletMultinomial, Multinomial
+from quivers.continuous._zero_inflated_count import ZeroInflatedNegativeBinomial
+from quivers.continuous._zip_hurdle import HurdlePoisson
 from quivers.dsl import loads
 from quivers.continuous.programs import MonadicProgram
 from quivers.inference.trace import trace
@@ -103,6 +107,77 @@ def test_every_position_draws_independently(
     assert int(torch.unique(draws).numel()) > count - 20
     assert abs(_uncorrelated(draws)) < 0.04
     assert abs(float(draws.mean())) < 0.05
+
+
+_FAMILIES = [
+    pytest.param(
+        lambda shift: COMPoisson(rate=2.0 + shift, dispersion=1.3), id="com-poisson"
+    ),
+    pytest.param(
+        lambda shift: ZeroInflatedNegativeBinomial(
+            0.2 + shift, torch.tensor(3.0), torch.tensor(0.4)
+        ),
+        id="zero-inflated-negative-binomial",
+    ),
+    pytest.param(
+        lambda shift: HurdlePoisson(0.3 + shift, torch.tensor(2.5)),
+        id="hurdle-poisson",
+    ),
+    pytest.param(
+        lambda shift: Multinomial(5, probs=torch.tensor([0.2, 0.3, 0.5]) + shift),
+        id="multinomial",
+    ),
+    pytest.param(
+        lambda shift: DirichletMultinomial(5, torch.tensor([1.0, 2.0, 3.0]) + shift),
+        id="dirichlet-multinomial",
+    ),
+]
+
+
+@pytest.mark.parametrize("family", _FAMILIES)
+def test_rejection_and_masked_samplers_draw_independently_per_position(
+    family: Callable[[torch.Tensor], torch.distributions.Distribution],
+) -> None:
+    """Samplers with value-dependent steps draw each position's own value.
+
+    The parameter carries the position axis, so the sampler is drawn once
+    beneath the mapping; its draws must be independent across positions
+    and follow the law the unmapped sampler draws.
+    """
+    torch.manual_seed(3)
+    count = 20000
+    draws = map_runs(
+        lambda position: family(position).sample().to(torch.float64),
+        torch.zeros(count),
+    )
+    assert isinstance(draws, torch.Tensor)
+    assert not is_batchedtensor(draws)
+    reference = family(torch.zeros(())).sample(torch.Size((count,))).to(torch.float64)
+    assert draws.shape == reference.shape
+    assert abs(_uncorrelated(draws)) < 0.04
+    mean, spread = reference.mean(0), reference.std(0)
+    bound = 6 * spread / count**0.5 + 1e-9
+    assert bool(((draws.mean(0) - mean).abs() <= bound).all())
+    assert bool(((draws.std(0) - spread).abs() <= 0.05 * spread + 1e-9).all())
+
+
+@pytest.mark.parametrize("family", _FAMILIES)
+def test_a_shared_sampler_draws_each_position_its_own_value(
+    family: Callable[[torch.Tensor], torch.distributions.Distribution],
+) -> None:
+    """A distribution no position varies still draws per position."""
+    torch.manual_seed(5)
+    count = 20000
+    shared = family(torch.zeros(()))
+    draws = map_runs(
+        lambda position: position + shared.sample().to(torch.float64),
+        torch.zeros(count, dtype=torch.float64),
+    )
+    assert isinstance(draws, torch.Tensor)
+    assert abs(_uncorrelated(draws)) < 0.04
+    reference = shared.sample(torch.Size((count,))).to(torch.float64)
+    bound = 6 * reference.std(0) / count**0.5 + 1e-9
+    assert bool(((draws.mean(0) - reference.mean(0)).abs() <= bound).all())
 
 
 def test_an_in_place_draw_refuses_a_read_of_the_tensor_it_filled() -> None:

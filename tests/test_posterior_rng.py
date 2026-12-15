@@ -274,16 +274,11 @@ def test_ancestral_draws_restore_streams_and_match_independent_normal_generator(
         assert torch.equal(before, _state(device))
         values = first.samples["z"]
         generator = torch.Generator(device=device).manual_seed(27)
-        expected = torch.stack(
-            [
-                torch.randn(
-                    values.shape[2:],
-                    dtype=values.dtype,
-                    device=device,
-                    generator=generator,
-                )
-                for _ in range(4)
-            ]
+        expected = torch.randn(
+            (4, *values.shape[2:]),
+            dtype=values.dtype,
+            device=device,
+            generator=generator,
         ).unsqueeze(0)
         torch.testing.assert_close(values, expected, rtol=0, atol=0)
         torch.randn(3, device=device)
@@ -298,14 +293,14 @@ def test_ancestral_failure_restores_streams(device, monkeypatch):
     import importlib
     from quivers.inference import prior_draws
 
-    trace_module = importlib.import_module("quivers.inference.trace")
+    prior_module = importlib.import_module("quivers.inference.prior")
 
     def fail(*args, **kwargs):
         torch.randn(4)
         torch.randn(5, device=device)
         raise RuntimeError("deliberate prior failure")
 
-    monkeypatch.setattr(trace_module, "trace", fail)
+    monkeypatch.setattr(prior_module, "run_repeated", fail)
     model = _guide().registry.model.to(device)
     with _restore(device):
         cpu = _state(torch.device("cpu"))

@@ -963,7 +963,9 @@ class VectorisedObserve(ContinuousMorphism):
         Returns
         -------
         Tensor
-            Response draws with retained sample, observation, array, and event axes.
+            Response draws with retained sample, observation, array, and
+            event axes; a one-dimensional codomain's event axis only when
+            the response holds it.
         """
         rows = self.response.shape[0]
         if x.dim() >= 1 and x.shape[0] == 1 and rows > 1:
@@ -990,7 +992,19 @@ class VectorisedObserve(ContinuousMorphism):
             return self._family.rsample_event(theta, sample_shape, payload)
 
         if not self._array_shape:
-            return draw(x)
+            # A draw holds its values at the response's layout, as a given
+            # value is held in a run: a response that leaves out a
+            # one-dimensional codomain's event axis (`_align_response`)
+            # draws without it.
+            drawn = draw(x)
+            lead = len(sample_shape)
+            if (
+                drawn.dim() == lead + self.response.dim() + 1
+                and int(drawn.shape[-1]) == 1
+                and tuple(drawn.shape[lead:-1]) == tuple(self.response.shape)
+            ):
+                return drawn.squeeze(-1)
+            return drawn
         draws = draw(self._array_rows(x))
         lead = tuple(sample_shape)
         event = tuple(draws.shape[len(lead) + 1 :])

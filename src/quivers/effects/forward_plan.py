@@ -28,15 +28,18 @@ the runs that follow skip the scores, whose outcome the layout fixes.
 
 from __future__ import annotations
 
+import math
 import weakref
 from collections.abc import Callable, Mapping
 from typing import cast
 
 import torch
 
+from quivers._positions import map_runs
 from quivers._traced import GraphCache
 from quivers.continuous.morphisms import ContinuousMorphism
 from quivers.continuous.parameter_parts import (
+    PartsScoring,
     stack_parameters,
 )
 from quivers.continuous.program_steps import Observe
@@ -46,6 +49,7 @@ from quivers.effects.interpreter import (
     REFERENCE_EVALUATOR,
     _canonical,
     _cached_kernel,
+    _given_per_run,
     _HostSteps,
     _run_slice,
     _RunAxis,
@@ -54,6 +58,7 @@ from quivers.effects.interpreter import (
     _split_observations,
     check_host_data,
     host_value,
+    values_per_run,
 )
 from quivers.effects.joint_plan import (
     JointSignature,
@@ -90,6 +95,24 @@ values given, and the sample shape."""
 type ForwardOutput = torch.Tensor | dict[str, torch.Tensor]
 """A program's return value: one tensor, or tensors by return label."""
 
+type ForwardValues = tuple[
+    ForwardOutput, dict[str, torch.Tensor], dict[str, torch.Tensor]
+]
+"""What a forward run gives: its output, the value of every site and let
+binding by label, and the log density of every given site's value."""
+
+type MappedValues = tuple[
+    ForwardOutput,
+    dict[str, torch.Tensor],
+    dict[str, torch.Tensor],
+    dict[str, torch.Tensor],
+    dict[str, bool],
+]
+"""What many mapped forward runs give: the output of every run, every
+sample site's value and every let binding's value by label, the log
+density of every given site's value, and whether one run's value of each
+site and binding leads with the run axis of length one."""
+
 
 class _ForwardEvaluation(_Evaluation):
     """The state of one forward run of a plan.
@@ -111,7 +134,7 @@ class _ForwardEvaluation(_Evaluation):
         machine's draw handler scores it.
     """
 
-    __slots__ = ("sites", "score_draws")
+    __slots__ = ("sites", "densities", "score_draws")
 
     def __init__(
         self,
@@ -126,6 +149,8 @@ class _ForwardEvaluation(_Evaluation):
         # The value each site took, by label, in the order the run
         # reached them.
         self.sites: dict[str, torch.Tensor] = {}
+        # The log density of each given site's value, by label.
+        self.densities: dict[str, torch.Tensor] = {}
         self.score_draws = score_draws
 
 
@@ -153,6 +178,9 @@ def _drawn(sampleable: object) -> torch.Tensor:
         morphism = sampleable.morphism
         if isinstance(given, torch.Tensor):
             return morphism.rsample(given)
+        if isinstance(morphism, PartsScoring):
+            # Equal to the draw at the packed parameters, value for value.
+            return morphism.rsample_parts(given, torch.Size())
         return morphism.rsample(stack_parameters(*given))
     if isinstance(sampleable, TorchSampleable):
         return sampleable.rsample()
@@ -211,7 +239,9 @@ class _ForwardSample(_Instruction):
                 )
             # The machine's condition handler scores the value, which
             # refuses one outside the family's support.
-            log_prob(value)
+            density = log_prob(value)
+            assert isinstance(density, torch.Tensor)
+            state.densities[label] = density
             assert isinstance(value, torch.Tensor)
         else:
             sampleable = state.slots[self.sampleable]
@@ -437,6 +467,10 @@ class ForwardPlan:
         self._names = tuple(name for name, _ in signature[1])
         self._fixed = tuple(label for label, _ in signature[2])
         self._checked = False
+        self._ran_axis = axis
+        # The names of the let bindings among a run's sites.
+        self._bindings: set[str] = set()
+        self._mapped_checked: set[tuple[bool, ...]] = set()
 
     @property
     def signature(self) -> JointSignature:
@@ -491,11 +525,231 @@ class ForwardPlan:
             torch.get_default_dtype(),
             tuple(tensor.requires_grad for tensor in tensors),
         )
-        return _GRAPHS.call_flat(self, key, self._flat, tensors)
+        output, sites, _ = _GRAPHS.call_flat(self, key, self._flat, tensors)
+        return output, sites
 
-    def _flat(
-        self, *tensors: torch.Tensor
-    ) -> tuple[ForwardOutput, dict[str, torch.Tensor]]:
+    def run_mapped(
+        self,
+        x: torch.Tensor,
+        values: Mapping[str, torch.Tensor],
+        per_run: Mapping[str, bool],
+        repeats: int,
+        fold: bool = True,
+    ) -> MappedValues:
+        """Make ``repeats`` calls of ``B`` runs each, every run the plan's.
+
+        The plan is one run's; the ``repeats * B`` runs are that run
+        mapped over positions (`quivers._positions.map_runs`), each
+        reading its row of the input and its entry of every value given
+        one per run, and every draw independent across the runs. The
+        mapped run is recorded once per layout as the operations beneath
+        the mapping (`quivers._traced`), which later calls replay; a run
+        whose operations carry gradients is mapped on every call.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The input of one call, ``B`` rows.
+        values : Mapping[str, torch.Tensor]
+            The values given at sites and for let bindings, and the host
+            data, by name: each one per run along a leading axis of
+            length ``B``, or one value every run shares, at the layout
+            the plan was prepared for.
+        per_run : Mapping[str, bool]
+            Whether each value, and each fixed site's value, is given one
+            per run.
+        repeats : int
+            The number of calls.
+        fold : bool
+            Whether a value whose one run leads with the run axis of
+            length one is read without it.
+
+        Returns
+        -------
+        MappedValues
+            The calls' return values, and every site's and let binding's
+            values, each with a leading axis of length ``repeats * B``,
+            the runs of a call consecutive along it, ahead of one run's
+            value, folded as ``fold`` asks, the sites apart from the let
+            bindings; each given site's log density in every run, shape
+            ``(repeats * B,)``; and whether each site's and binding's value
+            in one run leads with the run axis.
+
+        Raises
+        ------
+        RefusedRunError
+            If a check of its values refuses a run.
+        Exception
+            Any other error a host step, a draw, or a given value's
+            density raises.
+        """
+        fixed = fixed_site_values() or {}
+        runs = int(x.shape[0])
+        tensors = (
+            x,
+            torch.arange(runs, device=x.device).repeat(repeats),
+            *(values[name] for name in self._names),
+            *(fixed[label] for label in self._fixed),
+        )
+        layout = tuple(per_run.get(name, False) for name in self._names) + tuple(
+            per_run.get(label, False) for label in self._fixed
+        )
+
+        def mapped(
+            *arguments: torch.Tensor, score_draws: bool = False
+        ) -> ForwardValues:
+            """Make every run at once.
+
+            Parameters
+            ----------
+            *arguments : torch.Tensor
+                The input, the run index of each position, each given
+                value in the plan's order, and each fixed site's value.
+            score_draws : bool
+                Whether each drawn value is scored.
+
+            Returns
+            -------
+            ForwardValues
+                The output, sites, and given densities, one entry per position.
+            """
+            given = len(self._names) + 2
+            rows, indices = arguments[0], arguments[1]
+            named = dict(zip(self._names, arguments[2:given], strict=True))
+            pinned = dict(zip(self._fixed, arguments[given:], strict=True))
+
+            def entry(
+                name: str, value: torch.Tensor, index: torch.Tensor
+            ) -> torch.Tensor:
+                """One run's entry of a value.
+
+                Parameters
+                ----------
+                name : str
+                    The value's name or site label.
+                value : torch.Tensor
+                    The value.
+                index : torch.Tensor
+                    The run's row.
+
+                Returns
+                -------
+                torch.Tensor
+                    The run's entry at a call of one run's layout.
+                """
+                if not per_run.get(name, False):
+                    return value
+                if name in self._sites or name in pinned:
+                    return value[index]
+                return value[index].unsqueeze(0)
+
+            def one(
+                index: torch.Tensor,
+            ) -> ForwardValues:
+                """The run at one position.
+
+                Parameters
+                ----------
+                index : torch.Tensor
+                    The run's row.
+
+                Returns
+                -------
+                ForwardValues
+                    Its output, sites, and given densities.
+                """
+                return self._evaluate(
+                    rows[index].unsqueeze(0),
+                    {name: entry(name, value, index) for name, value in named.items()},
+                    {
+                        label: entry(label, value, index)
+                        for label, value in pinned.items()
+                    },
+                    score_draws,
+                )
+
+            return map_runs(one, indices)
+
+        if layout not in self._mapped_checked:
+            with torch.random.fork_rng(devices=_cuda_devices(x, values)):
+                mapped(*tensors, score_draws=True)
+            self._mapped_checked.add(layout)
+        key = (
+            "mapped",
+            layout,
+            torch.is_grad_enabled(),
+            torch.get_default_dtype(),
+            tuple(tensor.requires_grad for tensor in tensors),
+        )
+        output, sites, densities = _GRAPHS.call_flat(
+            self, key, mapped, tensors, physical=True
+        )
+        axis = self._ran_axis
+        program = self._program
+
+        def unled(carries: bool, value: torch.Tensor) -> torch.Tensor:
+            """A value of every run without a carried run axis of one.
+
+            Parameters
+            ----------
+            carries : bool
+                Whether one run's value leads with the run axis.
+            value : torch.Tensor
+                The value of every run.
+
+            Returns
+            -------
+            torch.Tensor
+                The value, the carried axis folded into the leading one.
+            """
+            if fold and carries and value.dim() >= 2 and int(value.shape[1]) == 1:
+                return value.reshape(value.shape[0], *value.shape[2:])
+            return value
+
+        carried = {
+            label: axis.carries(program, label)
+            if label in self._bindings
+            else axis.site(label)
+            for label in sites
+        }
+        bindings = {
+            label: unled(carried[label], value)
+            for label, value in sites.items()
+            if label in self._bindings
+        }
+        sites = {
+            label: unled(carried[label], value)
+            for label, value in sites.items()
+            if label not in self._bindings
+        }
+        densities = {
+            label: value.reshape(value.shape[0], -1).sum(-1)
+            for label, value in densities.items()
+        }
+        if isinstance(output, torch.Tensor):
+            return (
+                unled(axis.carries(program, program._return_vars[0]), output),
+                sites,
+                bindings,
+                densities,
+                carried,
+            )
+        keys = (
+            program._return_labels if program._return_labels else program._return_vars
+        )
+        names = dict(zip(keys, program._return_vars, strict=True))
+        return (
+            {
+                key: unled(axis.carries(program, names[key]), value)
+                for key, value in output.items()
+            },
+            sites,
+            bindings,
+            densities,
+            carried,
+        )
+
+    def _flat(self, *tensors: torch.Tensor) -> ForwardValues:
         """Run the plan at its tensors in the order `run` lays them out.
 
         Parameters
@@ -506,8 +760,9 @@ class ForwardPlan:
 
         Returns
         -------
-        tuple[ForwardOutput, dict[str, torch.Tensor]]
-            As `run` returns them.
+        ForwardValues
+            The output, the sites and let bindings, and the given sites'
+            log densities of the run.
         """
         names = self._names
         given = len(names) + 1
@@ -521,7 +776,7 @@ class ForwardPlan:
         values: Mapping[str, torch.Tensor],
         fixed: Mapping[str, torch.Tensor],
         score_draws: bool,
-    ) -> tuple[ForwardOutput, dict[str, torch.Tensor]]:
+    ) -> ForwardValues:
         """Run the plan's instructions once, as `run` describes.
 
         Parameters
@@ -537,8 +792,9 @@ class ForwardPlan:
 
         Returns
         -------
-        tuple[ForwardOutput, dict[str, torch.Tensor]]
-            As `run` returns them.
+        ForwardValues
+            The output, the sites and let bindings, and the given sites'
+            log densities of the run.
 
         Raises
         ------
@@ -552,6 +808,9 @@ class ForwardPlan:
             for label in self._sites
         }
         axis = self._axis.copy()
+        # The classification of the bindings a run computes, which the
+        # layout fixes: a mapped run reads its output's layout from it.
+        self._ran_axis = axis
         run = RunContext(
             kernel=kernel,
             validator=host_value,
@@ -609,11 +868,22 @@ class ForwardPlan:
         )
         for instruction in self._instructions:
             instruction.execute(state)
+        # The let bindings a trace records as deterministic sites.
+        for kind, step, result in state.events:
+            if (
+                kind == "step"
+                and step is not None
+                and step.kind == "let"
+                and step.spec is not None
+                and isinstance(result, torch.Tensor)
+            ):
+                state.sites[step.spec.name] = result
+                self._bindings.add(step.spec.name)
         output = _read_result(self._compiler, self._result, slots)
         program = self._program
         if program._return_is_single:
             assert isinstance(output, torch.Tensor)
-            return output, state.sites
+            return output, state.sites, state.densities
         assert isinstance(output, tuple)
         keys = (
             program._return_labels if program._return_labels else program._return_vars
@@ -622,7 +892,7 @@ class ForwardPlan:
         for key, item in zip(keys, output, strict=True):
             assert isinstance(item, torch.Tensor)
             returned[key] = item
-        return returned, state.sites
+        return returned, state.sites, state.densities
 
 
 def prepare_forward(
@@ -777,8 +1047,87 @@ def sample_program(
         The program's return value, with ``sample_shape`` in front.
     """
     values = dict(observations or {})
-    if not sample_shape:
+    runs = int(x.shape[0]) if x.dim() else 1
+    if not sample_shape and runs == 1:
         plan = compiled_forward(program, x, values)
         if isinstance(plan, ForwardPlan):
             return plan.run(x, values)[0]
+    elif x.dim():
+        count = math.prod(int(extent) for extent in sample_shape)
+        ran = forward_runs(program, x, values, count, fold=runs > 1)
+        if not isinstance(ran, str):
+            output = ran[0]
+            lead = (*sample_shape, runs) if runs > 1 else tuple(sample_shape)
+            if isinstance(output, torch.Tensor):
+                return output.reshape(*lead, *output.shape[1:])
+            return {
+                key: value.reshape(*lead, *value.shape[1:])
+                for key, value in output.items()
+            }
     return REFERENCE_EVALUATOR.sample_program(program, x, sample_shape, observations)
+
+
+def forward_runs(
+    program: MonadicProgram,
+    x: torch.Tensor,
+    values: Mapping[str, torch.Tensor],
+    repeats: int = 1,
+    *,
+    fold: bool = True,
+) -> MappedValues | str:
+    """Make ``repeats`` calls of a program's runs by one run's plan, mapped.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    x : torch.Tensor
+        The input of one call, ``B`` rows.
+    values : Mapping[str, torch.Tensor]
+        The values given at sites and for let bindings, and the host
+        data: each one per run along a leading axis of length ``B``, or
+        one value every run shares.
+    repeats : int
+        The number of calls.
+    fold : bool
+        Whether a value whose one run leads with the run axis of length
+        one is read without it (`ForwardPlan.run_mapped`).
+
+    Returns
+    -------
+    MappedValues | str
+        The output, the sites, the given sites' log densities, and the
+        sites' run-axis flags, as `ForwardPlan.run_mapped` returns them; or why one run of the call has no plan, which the
+        reference machine then makes.
+
+    Raises
+    ------
+    ValueError
+        If a value is laid out neither one per run nor shared, or is
+        refused as `MonadicProgram.rsample` refuses it.
+    RefusedRunError
+        If a check of its values refuses a run.
+    """
+    for name, value in values.items():
+        if not isinstance(value, torch.Tensor):
+            return f"{name!r} is a {type(value).__name__}, not a tensor"
+    reason = _machine_obstacle(program)
+    if reason is not None:
+        return reason
+    runs = int(x.shape[0])
+    sites, _, data = _split_observations(program, values)
+    kernel = _cached_kernel(program, tuple(sorted(data)))
+    per_run = values_per_run(program, values, runs)
+    per_run |= {
+        label: _given_per_run(kernel, label, value, runs)
+        for label, value in (fixed_site_values() or {}).items()
+        if _site_morphism(kernel, label) is not None
+    }
+    example = {
+        name: (value[0] if name in sites else value[:1]) if per_run[name] else value
+        for name, value in values.items()
+    }
+    plan = compiled_forward(program, x[:1], example)
+    if isinstance(plan, str):
+        return plan
+    return plan.run_mapped(x, values, per_run, repeats, fold)
