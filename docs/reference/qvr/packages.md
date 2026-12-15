@@ -672,6 +672,97 @@ with `qvr publish --republish @<old publisher>/<name>@<version>`, which
 refuses a release whose content differs. A version record names a dependency
 reached through a lineage by its head publication.
 
+### Provenance commands
+
+`qvr provenance` writes and reads the claims of
+[provenance](../../semantics/provenance.md): successions, derivations,
+workspace derivations, and the endorsements, revocations, and attestations
+that establish or withdraw them. A release is written
+`@<handle-or-did>/<name>@<version>` or as its version record's AT-URI, and a
+workspace release the same way with the workspace's name. Writes use the
+session of `qvr login` or the `QVR_ATPROTO_*` variables. Each write creates
+one record under a fresh TID key, and no command edits or deletes a record:
+a correction is a new claim plus a revocation of the old one. Every command
+takes `--json`; every command that writes takes `--dry-run`, which runs every
+check and writes nothing; `--trust at://INDEX` (repeatable) names the indexes
+whose attestations count, the Quivers index by default; and `--cache DIR`
+names the git cache releases are built through.
+
+| Command | What it does |
+| --- | --- |
+| `move NAME --from @PREDECESSOR [--republish VERSION]... [--note TEXT]` | Run as the successor. Claims that the predecessor's publication of `NAME` (or `@PREDECESSOR/OTHER`) continues as the signed-in account's, carrying every release; each `--republish` version is compared pin by pin with the successor's release of that version. Prints the command the predecessor runs. |
+| `derive --from REL... --to REL... [--draft FILE]` | Builds every release at its recorded commit, infers every `same` and `renamed` pair, records the export digests, and prints each source's coverage with its unaccounted symbols. `--draft` writes the claim as a JSON record to complete with `adapted` pairs, drops, and `complete`. |
+| `publish FILE` | Checks the draft at source level (D1 to D8, against the established claims about the same sources) and publishes it. |
+| `workspace --kind factored\|gathered\|merged --from REL... --to WSREL [--witness URI]... [--new REL]... [--note TEXT]` | Computes the member relation from the witnesses and the lineages, checks W1 to W5, and publishes the claim with its `members`. The sources are workspace releases, or package releases for `gathered`. |
+| `endorse URI [--note TEXT] [--source]` | Run as a party (an account whose releases the claim uses as sources). Prints the claim's state, checks it at record level, or at source level with `--source`, and endorses it, pinning its CID. |
+| `revoke URI --reason TEXT` | Withdraws a claim, endorsement, or attestation of the signed-in account. |
+| `attest URI --verdict attests\|disputes [--for DID]... [--reason R] [--check-content] [--index at://INDEX]` | Run as an index account. Records an attestation standing for each `--for` party, or a dispute. `--check-content` checks the claim at source level first and records `content` among its checks, and `continuity` when every lineage edge across repositories that it checked continues its history. |
+| `verify URI\|REL [--source]` | Prints a claim's state with its evidence and each failed check, or the state of every claim naming a release. `--source` builds the releases, compares within-version pairs, and reports continuity. |
+| `show REL\|@PUBLISHER/NAME [--components] [--format text\|json\|prov-json]` | Prints a package's lineage (publications, carried and paired versions, orphans, and the successions joining them) and its derivations in both directions with coverage. `--components` adds the component table, composite relations included; `prov-json` prints a [PROV-JSON](https://www.w3.org/submissions/prov-json/) document. |
+
+A move, run by the successor and endorsed by the predecessor:
+
+```text
+$ qvr provenance move timecourse --from @alice.example --republish 0.1.0
+checked timecourse 0.1.0: 3 module pins, 0 data pins, dependencies, Quivers (any) equal
+claimed at://did:plc:bob/dev.quivers.package.succession/3mbx2c7xkqk2a
+  carried: timecourse 0.1.0 (republished by bob.example)
+the predecessor endorses it with:
+  qvr provenance endorse at://did:plc:bob/dev.quivers.package.succession/3mbx2c7xkqk2a
+$ qvr provenance show @bob.example/timecourse
+timecourse (lineage of 2 publications)
+  at://did:plc:alice/dev.quivers.package.package/timecourse
+    0.1.0  carried, republished by bob.example
+  at://did:plc:bob/dev.quivers.package.package/timecourse  (head)
+    0.1.0  same content as the predecessor's 0.1.0
+  succession established: claim 3mbx2c7xkqk2a, endorsed by alice.example
+derived into: (none)
+derived from: (none)
+```
+
+A derivation is drafted, completed by hand, and published:
+
+```text
+$ qvr provenance derive --from @alice.example/models@0.1.0 --to @bob.example/core@0.1.0 --draft split.json
+models 0.1.0: 3 exports, 1 related (1 same or renamed), 2 unaccounted
+  unaccounted: models.core.gone, models.core.tweak
+wrote split.json; add adapted pairs and drops, then run qvr provenance publish split.json
+$ qvr provenance publish split.json
+claimed at://did:plc:bob/dev.quivers.package.derivation/3mby4kq2ftc2c
+alice.example endorses it with:
+  qvr provenance endorse at://did:plc:bob/dev.quivers.package.derivation/3mby4kq2ftc2c
+```
+
+`verify` exits with 0 for an established claim, 1 for an inconsistent one,
+and 3 for a claim that is claimed, disputed, or revoked, so a CI job can tell
+"not yet endorsed" from "wrong". A refusal exits with 1 and prints
+`qvr provenance: <code>: <message>`, then each failed check on its own line:
+
+| Code | Refused because |
+| --- | --- |
+| `succession-name-mismatch` | the two publications are not of one collection and name |
+| `succession-same-account` | one account publishes both |
+| `succession-not-identical` | a `--republish` release differs from the carried one; each differing pin is listed |
+| `succession-exists` | an established, unrevoked succession already leaves the predecessor or enters the successor |
+| `succession-collision` | the successor publishes a carried version without `--republish` |
+| `provenance-unknown-symbol` | a recorded symbol is not an export of its release, as recorded (D3) |
+| `provenance-label-false`, `provenance-change-false`, `provenance-kind-change` | a recorded label or change level is not the computed one, or a pair relates two kinds (D4) |
+| `provenance-hidden-identity` | a content-identical source and target pair is unrelated (D5) |
+| `provenance-drop-conflict` | a symbol is both dropped and related, in the claim or across established claims (D6) |
+| `provenance-incomplete` | a source declared complete has unaccounted exports (D7) |
+| `provenance-stale-ref` | a pinned record or file is not the one the claim pins (D1) |
+| `provenance-not-author` | a target is not the author's (D2), or `revoke` names another account's record |
+| `provenance-exports-mismatch` | a recorded export count or digest is not the release's (D8) |
+| `provenance-endorse-inconsistent` | `endorse` was asked to endorse a claim that fails its checks |
+| `provenance-not-a-party` | `endorse` was run by an account whose releases the claim does not use |
+| `provenance-reference` | a release, record, or account named on the command line cannot be read |
+
+A workspace claim refused by W1 to W5 reports `workspace-witness-unestablished`,
+`workspace-witness-irrelevant`, `workspace-not-an-image`, `workspace-kind`, or
+`workspace-members-mismatch`. Continuity is reported as `history continues`,
+`history does not continue`, or `continuity unverifiable` beside the claim's
+state, and never changes it.
+
 ### Publish and grant a name
 
 Run `qvr login alice.example` and enter an atproto app password at the

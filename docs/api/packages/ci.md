@@ -8,3 +8,9 @@ later release's commit in the later release's repository.
 ::: quivers.packages.ci
 
 ::: quivers.packages.continuity
+
+`qvr provenance verify --source` and `qvr provenance attest --check-content` build
+the releases a claim names and gather this evidence through
+`quivers.packages.provenance_sources`.
+
+::: quivers.packages.provenance_sources

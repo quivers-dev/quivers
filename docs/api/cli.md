@@ -161,6 +161,18 @@ of `layout`, `source`, `require-main-ci`, `plan`, `publish`, `verify`.
 refusal (printing `qvr ci: <message>`), and 2 on a misused option. The package commands a source
 check runs are those of the running installation, invoked as `python -m quivers.cli`.
 
+## `qvr provenance ACTION`
+
+Claim, endorse, revoke, attest, verify, and show the provenance of packages
+([reference](../reference/qvr/packages.md#provenance-commands)). `ACTION` is one of `move`,
+`derive`, `publish`, `workspace`, `endorse`, `revoke`, `attest`, `verify`, `show`. Every action
+takes `--json` and `--cache DIR`; the actions that write take `--dry-run`; the actions that read
+establishment take `--trust at://INDEX` (repeatable).
+
+The command exits with 0 on success, 1 on a refusal (printing `qvr provenance: <code>: <message>`
+and each failed check) or an inconsistent claim, and 2 on a malformed invocation. `verify` exits
+with 3 for a claim that is claimed, disputed, or revoked.
+
 ## `qvr repl [FILE] [--plain] [--target TARGET]`
 
 Start the interactive REPL. Without a file, the REPL opens an empty
