@@ -16,6 +16,8 @@ The `std.grammar` modules hold the categorial core that grammars share. The gram
 | [`std.layers`](layers.qvr.md) | Records in a portable Layers snapshot. An experiment binds a pinned `.layers.json` file as `Snapshot` after validating its records. |
 | [`std.learning`](learning.qvr.md) | A checked plan for the finite edit/proof learning provider. |
 | [`std.math`](math.qvr.md) | Mathematical constants as pure computations returning a Real. |
+| [`std.ode`](ode.qvr.md) | Fixed-step integrators of ordinary differential equations. |
+| [`std.sde`](sde.qvr.md) | Fixed-step integrators of Ito stochastic differential equations. |
 | [`std.semiring`](semiring.qvr.md) | Semiring theories and the instances used to evaluate deductions. |
 | [`std.strings`](strings.qvr.md) | Limits of the generated queries of relations over strings. |
 | [`std.syntax.lambda`](syntax/lambda.qvr.md) | The simply typed lambda calculus with products and a [monad](https://en.wikipedia.org/wiki/Monad_(functional_programming)). |
