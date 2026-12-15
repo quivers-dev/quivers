@@ -890,7 +890,14 @@ def _finite(kernel: str, result: torch.Tensor, detail: str) -> torch.Tensor:
     SingularSystem
         If an entry is infinite or NaN.
     """
-    _require(torch.isfinite(result).all(), kernel, detail)
+    # Every entry is finite exactly when the least and greatest are, since
+    # both reductions propagate NaN; one reduction pass, where an
+    # elementwise test with a reduction takes several.
+    if result.numel() == 0:
+        return result
+    real = torch.view_as_real(result) if result.is_complex() else result
+    least, greatest = torch.aminmax(real)
+    _require(torch.isfinite(least) & torch.isfinite(greatest), kernel, detail)
     return result
 
 
