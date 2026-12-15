@@ -64,8 +64,12 @@ def test_construction_refuses_bad_indices(rows, cols, message):
 
 
 def test_construction_refuses_real_indices_and_value_length():
+    with pytest.raises(TypeError, match="whole numbers"):
+        sp.sparse_coo(torch.tensor([0.5]), torch.tensor([0]), torch.ones(1), 2, 2)
     with pytest.raises(TypeError, match="integers"):
-        sp.sparse_coo(torch.tensor([0.0]), torch.tensor([0]), torch.ones(1), 2, 2)
+        sp.sparse_coo(np.array(["a"]), torch.tensor([0]), torch.ones(1), 2, 2)
+    whole = sp.sparse_coo(torch.tensor([1.0]), torch.tensor([0]), torch.ones(1), 2, 2)
+    assert whole.pattern.rows.tolist() == [1] and whole.pattern.cols.tolist() == [0]
     with pytest.raises(sp.SparseStructureError, match="positions"):
         sp.sparse_coo(torch.tensor([0, 1]), torch.tensor([0, 1]), torch.ones(3), 2, 2)
 

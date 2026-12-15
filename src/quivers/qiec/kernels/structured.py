@@ -814,10 +814,10 @@ def _arma_density(call: KernelCall) -> torch.Tensor:
     """
     residual = _real_operand(call, 0)
     law = ArmaSeries(
-        residual.shape[-1],
-        _real_operand(call, 3),
-        _real_operand(call, 4),
+        residual.new_zeros(residual.shape[-1]),
         _real_operand(call, 5),
+        ar=_real_operand(call, 3),
+        ma=_real_operand(call, 4),
         white=_optional(call, 6),
         observed=_mask(call, 1),
         first=_mask(call, 2),
@@ -840,14 +840,16 @@ def _covariance_density(call: KernelCall) -> torch.Tensor:
     torch.Tensor
         The log densities; minus infinity where a block is not positive definite.
     """
+    residual = _real_operand(call, 0)
     law = CovarianceSeries(
+        residual.new_zeros(residual.shape[-1]),
         _real_operand(call, 3),
         observed=_mask(call, 1),
         first=_mask(call, 2),
         df=_optional(call, 4),
         validate_args=False,
     )
-    return law.log_prob(_real_operand(call, 0))
+    return law.log_prob(residual)
 
 
 def _sar_density(call: KernelCall) -> torch.Tensor:
@@ -866,9 +868,10 @@ def _sar_density(call: KernelCall) -> torch.Tensor:
     residual = _real_operand(call, 0)
     weights = _matrix("sar_log_density", call, 2, residual.shape[-1])
     law = SarSeries(
-        weights,
+        residual.new_zeros(residual.shape[-1]),
         _real_operand(call, 5),
         _real_operand(call, 6),
+        weights=weights,
         observed=_mask(call, 1),
         df=_optional(call, 7),
         validate_args=False,

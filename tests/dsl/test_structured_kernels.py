@@ -118,28 +118,31 @@ def _cases():
     observed = data["obs"].numpy()
     first = data["fst"].numpy()
     arma = ArmaSeries(
-        4,
-        data["ar"],
-        data["ma"],
+        torch.zeros(4, dtype=DTYPE),
         torch.tensor(_S, dtype=DTYPE),
+        ar=data["ar"],
+        ma=data["ma"],
         observed=observed,
         first=first,
     )
     student = ArmaSeries(
-        4,
-        data["ar"],
-        data["ma"],
+        torch.zeros(4, dtype=DTYPE),
         torch.tensor(_S, dtype=DTYPE),
+        ar=data["ar"],
+        ma=data["ma"],
         white=torch.tensor(0.2, dtype=DTYPE),
         observed=observed,
         first=first,
         df=torch.tensor(4.0, dtype=DTYPE),
     )
-    cov = CovarianceSeries(data["cov"], observed=observed, first=first)
+    cov = CovarianceSeries(
+        torch.zeros(4, dtype=DTYPE), data["cov"], observed=observed, first=first
+    )
     sar = SarSeries(
-        symmetric,
+        torch.zeros(4, dtype=DTYPE),
         torch.tensor(0.1, dtype=DTYPE),
         torch.tensor(_S, dtype=DTYPE),
+        weights=symmetric,
         observed=observed,
     )
     gmrf = GaussianMarkov(torch.zeros(4, dtype=DTYPE), symmetric)

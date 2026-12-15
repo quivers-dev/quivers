@@ -570,33 +570,40 @@ def _restriction_plan(
 
 
 def _static_indices(indices: Tensor | np.ndarray, name: str) -> np.ndarray:
-    """Read a static integer index vector.
+    """Read static integer indices.
 
     Parameters
     ----------
     indices : torch.Tensor or numpy.ndarray
-        Integer indices.
+        Indices of shape ``(*batch, m)``: integers, or floating values that
+        are whole numbers, the form integer data takes in a program.
     name : str
         The argument name, for diagnostics.
 
     Returns
     -------
     numpy.ndarray
-        The indices as ``int64``.
+        The indices as ``int64`` of shape ``(*batch, m)``.
 
     Raises
     ------
     TypeError
-        If the indices are not integers.
+        If the indices are neither integers nor whole floating values, or
+        have no index axis.
     """
     array = (
         indices.detach().cpu().numpy()
         if isinstance(indices, Tensor)
         else np.asarray(indices)
     )
-    if not np.issubdtype(array.dtype, np.integer):
+    if array.ndim < 1:
+        raise TypeError(f"sparse {name} indices need an index axis")
+    if np.issubdtype(array.dtype, np.floating):
+        if not np.all(np.isfinite(array)) or np.any(array != np.round(array)):
+            raise TypeError(f"sparse {name} indices must be whole numbers")
+    elif not np.issubdtype(array.dtype, np.integer):
         raise TypeError(f"sparse {name} indices must be integers, got {array.dtype}")
-    return array.astype(np.int64).reshape(-1)
+    return array.astype(np.int64)
 
 
 def sparse_coo(
@@ -608,13 +615,18 @@ def sparse_coo(
 ) -> SparseMatrix:
     """Assemble a sparse matrix from coordinate triples, summing repeats.
 
+    Coordinates may differ across a batch. The pattern is then the union of
+    every member's positions, and each member stores an explicit zero where
+    it has no entry; the matrices are unchanged by those zeros.
+
     Parameters
     ----------
     rows, cols : torch.Tensor or numpy.ndarray
-        Integer index vectors of length ``m``. They are static data: the
-        pattern is computed from their content and cached.
+        Integer indices of shape ``(m,)`` or ``(*index_batch, m)``. They are
+        static data: the pattern is computed from their content and cached.
     values : torch.Tensor
-        Floating values of shape ``(*batch, m)``.
+        Floating values of shape ``(*batch, m)``, broadcastable with the
+        indices' batch axes.
     n_rows, n_cols : int
         The matrix dimensions.
 
@@ -631,15 +643,34 @@ def sparse_coo(
     """
     row_array = _static_indices(rows, "row")
     col_array = _static_indices(cols, "column")
-    if values.dim() < 1 or values.shape[-1] != row_array.size:
+    if row_array.shape != col_array.shape:
         raise SparseStructureError(
-            f"sparse construction has {row_array.size} positions and values of "
+            f"sparse row indices of shape {row_array.shape} and column indices "
+            f"of shape {col_array.shape}"
+        )
+    count = row_array.shape[-1]
+    if values.dim() < 1 or values.shape[-1] != count:
+        raise SparseStructureError(
+            f"sparse construction has {count} positions and values of "
             f"shape {tuple(values.shape)}"
         )
-    pattern, slot = _assembly(row_array, col_array, n_rows, n_cols)
-    slot = slot.to(values.device)
-    assembled = values.new_zeros((*values.shape[:-1], pattern.nnz)).index_add(
-        -1, slot, values
+    index_batch = row_array.shape[:-1]
+    coordinates = np.concatenate(
+        [row_array.reshape(-1, count), col_array.reshape(-1, count)], axis=1
+    )
+    distinct, member = np.unique(coordinates, axis=0, return_inverse=True)
+    pattern, slot = _assembly(
+        distinct[:, :count].reshape(-1),
+        distinct[:, count:].reshape(-1),
+        n_rows,
+        n_cols,
+    )
+    slot = slot.to(values.device).reshape(len(distinct), count)
+    slot = slot[torch.as_tensor(member.reshape(-1), device=values.device)]
+    batch = torch.broadcast_shapes(index_batch, values.shape[:-1])
+    slot = slot.reshape(*index_batch, count).expand(*batch, count)
+    assembled = values.new_zeros((*batch, pattern.nnz)).scatter_add(
+        -1, slot, values.expand(*batch, count)
     )
     return SparseMatrix(pattern=pattern, values=assembled)
 

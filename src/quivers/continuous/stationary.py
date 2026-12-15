@@ -67,6 +67,8 @@ $I(\\omega) = |\\sum_t y_t e^{-i\\omega t}|^2 / (2\\pi n)$.
 from __future__ import annotations
 
 import math
+from abc import abstractmethod
+from collections.abc import Callable
 
 import numpy as np
 import torch
@@ -451,37 +453,49 @@ def segments(length: int, first: Tensor | np.ndarray | None) -> np.ndarray:
     return np.cumsum(marks) - 1
 
 
-def _mask(length: int, observed: Tensor | np.ndarray | None) -> np.ndarray:
-    """The observed mask as booleans.
+def _boolean_mask(
+    mask: Tensor | np.ndarray | None,
+    length: int,
+    default: bool,
+    subject: str,
+    device: torch.device,
+) -> Tensor:
+    """A per-sample mask as booleans.
 
     Parameters
     ----------
+    mask : torch.Tensor, numpy.ndarray or None
+        Booleans, or numbers read as nonzero, of shape ``(..., n)``; ``None``
+        for ``default`` everywhere.
     length : int
-        Series length.
-    observed : torch.Tensor, numpy.ndarray or None
-        Booleans ``(n,)``; ``None`` when every sample is observed.
+        Series length ``n``.
+    default : bool
+        The value of an absent mask.
+    subject : str
+        What the mask is, for the diagnostic.
+    device : torch.device
+        The device of the result.
 
     Returns
     -------
-    numpy.ndarray
-        Booleans ``(n,)``.
+    torch.Tensor
+        Booleans ``(..., n)``.
 
     Raises
     ------
     ValueError
-        If the mask is not of length ``n``.
+        If the mask's trailing axis is not of length ``n``.
     """
-    if observed is None:
-        return np.ones(length, dtype=bool)
-    mask = np.asarray(
-        observed.detach().cpu().numpy() if isinstance(observed, Tensor) else observed,
-        dtype=bool,
-    )
-    if mask.shape != (length,):
+    if mask is None:
+        return torch.full((length,), default, dtype=torch.bool, device=device)
+    tensor = torch.as_tensor(mask, device=device)
+    if tensor.dtype != torch.bool:
+        tensor = tensor != 0
+    if tensor.dim() < 1 or tensor.shape[-1] != length:
         raise ValueError(
-            f"an observed mask of a length-{length} series, got {mask.shape}"
+            f"{subject} of a length-{length} series, got shape {tuple(tensor.shape)}"
         )
-    return mask
+    return tensor
 
 
 def segment_log_density(
@@ -573,49 +587,140 @@ def _student_radius(df: Tensor, shape: torch.Size) -> Tensor:
     return (nu / Chi2(nu).sample()).sqrt()
 
 
-class _SeriesLaw(Distribution):
-    """Shared plumbing of the series laws: masks, segments, Student mixing.
+type _Parameters = dict[str, Tensor]
+"""Flattened law parameters: each tensor's leading axis runs over the batch."""
+
+type _Pattern = tuple[np.ndarray, np.ndarray, np.ndarray]
+"""An observed mask ``(n,)``, segment indices ``(n,)`` and the flat batch
+members that share them."""
+
+
+def _student_draws(draws: Tensor, df: Tensor | None, segment: np.ndarray) -> Tensor:
+    """Divide each segment of Gaussian draws by one Student radius.
 
     Parameters
     ----------
-    length : int
-        Series length ``n``.
-    batch_shape : torch.Size
-        The law's batch shape.
-    observed, first : torch.Tensor, numpy.ndarray or None
-        Observed mask and segment starts, each ``(n,)``.
+    draws : torch.Tensor
+        Gaussian draws ``(count, b, n)``.
     df : torch.Tensor or None
-        Student degrees of freedom.
+        Degrees of freedom ``(b,)``; ``None`` for Gaussian draws.
+    segment : numpy.ndarray
+        Segment indices ``(n,)``.
+
+    Returns
+    -------
+    torch.Tensor
+        Draws of the Student law.
+    """
+    if df is None:
+        return draws
+    radius = _student_radius(
+        df[:, None].to(draws.dtype),
+        torch.Size((*draws.shape[:-1], int(segment[-1]) + 1)),
+    )
+    return draws * radius[..., torch.as_tensor(segment, device=draws.device)]
+
+
+def _segment_counts(observed: np.ndarray, segment: np.ndarray) -> Tensor:
+    """Observed samples per segment.
+
+    Parameters
+    ----------
+    observed : numpy.ndarray
+        Observed mask ``(n,)``.
+    segment : numpy.ndarray
+        Segment indices ``(n,)``.
+
+    Returns
+    -------
+    torch.Tensor
+        Counts ``(S,)``.
+    """
+    return torch.as_tensor(
+        np.bincount(segment[observed], minlength=int(segment[-1]) + 1)
+    )
+
+
+class _SeriesLaw(Distribution):
+    """Shared plumbing of the series laws: location, masks, segments, batching.
+
+    The observed mask and the segment starts may differ across the batch.
+    Batch members are grouped by their masks; each group is scored with the
+    segment structure its members share, so a mask is static structure
+    within a group and the cost is that of the distinct masks.
+
+    Parameters
+    ----------
+    loc : torch.Tensor
+        Mean series ``(..., n)``.
+    batch_shape : torch.Size
+        The batch shape of the law's other parameters.
+    observed, first : torch.Tensor, numpy.ndarray or None
+        Observed mask and segment starts, each ``(..., n)``; ``None`` for
+        every sample observed and for one segment.
+    df : torch.Tensor or None
+        Student degrees of freedom ``(...)``.
     validate_args : bool or None
         Check arguments.
+
+    Raises
+    ------
+    ValueError
+        If the location has no samples, a mask has the wrong length, or a
+        degree of freedom is not positive.
     """
 
     has_rsample = False
 
     def __init__(
         self,
-        length: int,
+        loc: Tensor,
         batch_shape: torch.Size,
         observed: Tensor | np.ndarray | None,
         first: Tensor | np.ndarray | None,
         df: Tensor | None,
         validate_args: bool | None,
     ) -> None:
-        if length < 1:
-            raise ValueError(f"a series needs at least one sample, not {length}")
-        self.length = int(length)
-        self.observed = _mask(self.length, observed)
-        self.segment = segments(self.length, first)
-        self.segment_count = int(self.segment[-1]) + 1
-        self._counts = torch.as_tensor(
-            np.bincount(self.segment[self.observed], minlength=self.segment_count)
+        if loc.dim() < 1 or loc.shape[-1] < 1:
+            raise ValueError(
+                "a series law needs a location with at least one sample, "
+                f"not shape {tuple(loc.shape)}"
+            )
+        n = loc.shape[-1]
+        observed_mask = _boolean_mask(observed, n, True, "observed mask", loc.device)
+        first_mask = _boolean_mask(first, n, False, "segment starts", loc.device)
+        shapes = [
+            batch_shape,
+            loc.shape[:-1],
+            observed_mask.shape[:-1],
+            first_mask.shape[:-1],
+        ]
+        if df is not None:
+            shapes.append(df.shape)
+            if validate_args is not False and bool((df <= 0).any()):
+                raise ValueError("Student degrees of freedom must be positive")
+        batch = torch.broadcast_shapes(*shapes)
+        self.length = int(n)
+        self.loc = loc.expand(*batch, n)
+        self.observed = observed_mask.expand(*batch, n)
+        starts = first_mask.expand(*batch, n).clone()
+        starts[..., 0] = True
+        self.first = starts
+        self.df = None if df is None else df.expand(batch)
+        rows = (
+            torch.cat([self.observed, self.first], -1).reshape(-1, 2 * n).cpu().numpy()
         )
-        self.df = df
-        if df is not None and validate_args is not False and bool((df <= 0).any()):
-            raise ValueError("Student degrees of freedom must be positive")
-        super().__init__(
-            batch_shape, torch.Size((self.length,)), validate_args=validate_args
+        distinct, member = np.unique(rows, axis=0, return_inverse=True)
+        member = member.reshape(-1)
+        self._patterns: tuple[_Pattern, ...] = tuple(
+            (
+                distinct[group, :n],
+                np.cumsum(distinct[group, n:]) - 1,
+                np.flatnonzero(member == group),
+            )
+            for group in range(len(distinct))
         )
+        super().__init__(batch, torch.Size((n,)), validate_args=validate_args)
 
     @property
     def arg_constraints(self) -> dict[str, constraints.Constraint]:
@@ -639,44 +744,203 @@ class _SeriesLaw(Distribution):
         """
         return constraints.real_vector
 
-    def _student(self, draws: Tensor) -> Tensor:
-        """Divide each segment of Gaussian draws by one Student radius.
-
-        Parameters
-        ----------
-        draws : torch.Tensor
-            Gaussian draws ``(..., n)``.
+    @property
+    def mean(self) -> Tensor:
+        """The mean series.
 
         Returns
         -------
         torch.Tensor
-            Draws of the Student law.
+            ``(..., n)``.
         """
-        if self.df is None:
-            return draws
-        radius = _student_radius(
-            self.df[..., None].to(draws.dtype),
-            torch.Size((*draws.shape[:-1], self.segment_count)),
-        )
-        return draws * radius[..., torch.as_tensor(self.segment, device=draws.device)]
+        return self.loc
 
-    def _finish(self, log_determinant: Tensor, quadratic: Tensor) -> Tensor:
-        """Combine per-segment numbers into the log density.
+    @abstractmethod
+    def _parameters(self) -> _Parameters:
+        """The law's parameters other than the location, masks and ``df``.
+
+        Returns
+        -------
+        dict[str, torch.Tensor]
+            Tensors whose leading axes are the full batch shape.
+        """
+
+    @abstractmethod
+    def _score(
+        self,
+        residual: Tensor,
+        parameters: _Parameters,
+        observed: np.ndarray,
+        segment: np.ndarray,
+    ) -> Tensor:
+        """Score residuals of the batch members that share one mask.
 
         Parameters
         ----------
-        log_determinant, quadratic : torch.Tensor
-            ``(..., S)``.
+        residual : torch.Tensor
+            ``(count, b, n)``, zero at unobserved samples.
+        parameters : dict[str, torch.Tensor]
+            The members' parameters, each with leading axis ``b``; ``df``
+            when the law is Student.
+        observed : numpy.ndarray
+            The shared observed mask ``(n,)``.
+        segment : numpy.ndarray
+            The shared segment indices ``(n,)``.
 
         Returns
         -------
         torch.Tensor
-            ``(...)``.
+            Log densities ``(count, b)``.
         """
-        df = None if self.df is None else self.df.to(quadratic.dtype)
-        return segment_log_density(
-            self._counts.to(quadratic.device), log_determinant, quadratic, df
+
+    @abstractmethod
+    def _draw(self, count: int, parameters: _Parameters, segment: np.ndarray) -> Tensor:
+        """Draw zero-mean series of the batch members that share one mask.
+
+        Parameters
+        ----------
+        count : int
+            Draws per member.
+        parameters : dict[str, torch.Tensor]
+            The members' parameters, each with leading axis ``b``.
+        segment : numpy.ndarray
+            The shared segment indices ``(n,)``.
+
+        Returns
+        -------
+        torch.Tensor
+            Draws ``(count, b, n)``.
+        """
+
+    def _flat_parameters(self) -> _Parameters:
+        """Every parameter with the batch axes flattened into one.
+
+        Returns
+        -------
+        dict[str, torch.Tensor]
+            Tensors with leading axis ``prod(batch_shape)``.
+        """
+        batch = self.batch_shape
+        size = math.prod(batch)
+        flat: _Parameters = {}
+        for name, tensor in self._parameters().items():
+            event = tensor.shape[len(batch) :]
+            flat[name] = tensor.expand((*batch, *event)).reshape(size, *event)
+        if self.df is not None:
+            flat["df"] = self.df.reshape(size)
+        return flat
+
+    def _by_pattern(
+        self,
+        parameters: _Parameters,
+        compute: Callable[[_Parameters, np.ndarray, np.ndarray, Tensor], Tensor],
+        device: torch.device,
+    ) -> Tensor:
+        """Apply ``compute`` to each mask group and restore the batch order.
+
+        Parameters
+        ----------
+        parameters : dict[str, torch.Tensor]
+            Flat parameters.
+        compute : Callable
+            ``compute(chosen, observed, segment, index)`` returning a tensor
+            whose axis 1 runs over the group's members ``index``.
+        device : torch.device
+            The device of the index tensors.
+
+        Returns
+        -------
+        torch.Tensor
+            The pieces concatenated along axis 1 in flat batch order.
+        """
+        if len(self._patterns) == 1:
+            observed, segment, member = self._patterns[0]
+            index = torch.as_tensor(member, device=device)
+            return compute(parameters, observed, segment, index)
+        pieces: list[Tensor] = []
+        for observed, segment, member in self._patterns:
+            index = torch.as_tensor(member, device=device)
+            chosen = {name: tensor[index] for name, tensor in parameters.items()}
+            pieces.append(compute(chosen, observed, segment, index))
+        order = np.argsort(
+            np.concatenate([member for _, _, member in self._patterns]), kind="stable"
         )
+        return torch.cat(pieces, 1)[:, torch.as_tensor(order, device=device)]
+
+    def log_prob(self, value: Tensor) -> Tensor:
+        """The exact log density of the observed samples.
+
+        Parameters
+        ----------
+        value : torch.Tensor
+            Series ``(..., n)``; unobserved samples are ignored and may hold
+            any value, ``nan`` included.
+
+        Returns
+        -------
+        torch.Tensor
+            ``(...)``; minus infinity where the parameters are invalid.
+
+        Raises
+        ------
+        ValueError
+            If the series has the wrong length.
+        """
+        n = self.length
+        if value.dim() < 1 or value.shape[-1] != n:
+            raise ValueError(
+                f"a law of a length-{n} series scores (..., {n}), "
+                f"not {tuple(value.shape)}"
+            )
+        full = torch.broadcast_shapes(value.shape[:-1], self.batch_shape)
+        residual = torch.where(
+            self.observed,
+            value - self.loc,
+            torch.zeros((), dtype=value.dtype, device=value.device),
+        ).expand(*full, n)
+        size = math.prod(self.batch_shape)
+        flat = residual.reshape(-1, size, n)
+
+        def compute(
+            chosen: _Parameters,
+            observed: np.ndarray,
+            segment: np.ndarray,
+            index: Tensor,
+        ) -> Tensor:
+            members = flat if len(self._patterns) == 1 else flat[:, index]
+            return self._score(members, chosen, observed, segment)
+
+        return self._by_pattern(self._flat_parameters(), compute, value.device).reshape(
+            full
+        )
+
+    def sample(self, sample_shape: torch.Size = torch.Size()) -> Tensor:
+        """Draw series, every sample included.
+
+        Parameters
+        ----------
+        sample_shape : torch.Size
+            Leading sample axes.
+
+        Returns
+        -------
+        torch.Tensor
+            ``(*sample_shape, *batch, n)``.
+        """
+        count = math.prod(sample_shape)
+
+        def compute(
+            chosen: _Parameters,
+            observed: np.ndarray,
+            segment: np.ndarray,
+            index: Tensor,
+        ) -> Tensor:
+            return self._draw(count, chosen, segment)
+
+        with torch.no_grad():
+            draws = self._by_pattern(self._flat_parameters(), compute, self.loc.device)
+            shape = (*sample_shape, *self.batch_shape, self.length)
+            return draws.reshape(shape) + self.loc
 
 
 # ---------------------------------------------------------------------------
@@ -684,25 +948,170 @@ class _SeriesLaw(Distribution):
 # ---------------------------------------------------------------------------
 
 
-class ArmaSeries(_SeriesLaw):
-    """A zero-mean stationary ARMA(``p``, ``q``) series, optionally plus white noise.
+def _autoregressive_terms(
+    value: Tensor, ar: Tensor, scale: Tensor, segment: np.ndarray
+) -> tuple[Tensor, Tensor]:
+    """Closed-form segment numbers of a fully observed pure AR series.
 
     Parameters
     ----------
-    length : int
-        Series length ``n``.
+    value : torch.Tensor
+        Series ``(count, b, n)``.
     ar : torch.Tensor
-        AR coefficients ``(..., p)``, stationary.
-    ma : torch.Tensor
-        MA coefficients ``(..., q)``.
+        Stationary coefficients ``(b, p)``, ``p > 0``.
+    scale : torch.Tensor
+        Innovation standard deviations ``(b,)``.
+    segment : numpy.ndarray
+        Segment indices ``(n,)``.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        ``log det Sigma_s`` and ``delta_s``, each ``(count, b, S)``.
+    """
+    p = ar.shape[-1]
+    n, device = segment.size, value.device
+    segment_count = int(segment[-1]) + 1
+    starts = np.flatnonzero(np.r_[True, np.diff(segment) != 0])
+    position = np.arange(n) - starts[segment]
+    lengths = np.diff(np.r_[starts, n])
+    gamma = arma_autocovariance(ar, ar[..., :0], scale, p + 1)
+    variance = scale.square()
+    batch = value.shape[:-1]
+    log_det = value.new_zeros(*batch, segment_count)
+    quadratic = value.new_zeros(*batch, segment_count)
+    # Head: the first k = min(p, m_s) samples of each segment, grouped by k.
+    heads = np.minimum(lengths, p)
+    for k in np.unique(heads):
+        members = np.flatnonzero(heads == k)
+        index = torch.as_tensor(
+            starts[members, None] + np.arange(k)[None, :], device=device
+        )
+        lag = torch.as_tensor(
+            np.abs(np.arange(k)[:, None] - np.arange(k)[None, :]), device=device
+        )
+        factor = torch.linalg.cholesky(gamma[..., lag])
+        whitened = torch.linalg.solve_triangular(
+            factor[..., None, :, :], value[..., index][..., None], upper=False
+        )[..., 0]
+        chosen = torch.as_tensor(members, device=device)
+        log_det[..., chosen] = (
+            2.0 * torch.diagonal(factor, dim1=-2, dim2=-1).log().sum(-1)
+        )[..., None].expand(*batch, len(members))
+        quadratic[..., chosen] = whitened.square().sum(-1)
+    # Tail: one-step innovations.
+    tail = np.flatnonzero(position >= p)
+    if tail.size:
+        lagged = torch.as_tensor(
+            tail[:, None] - np.arange(1, p + 1)[None, :], device=device
+        )
+        index = torch.as_tensor(tail, device=device)
+        innovation = value[..., index] - (value[..., lagged] * ar[..., None, :]).sum(-1)
+        members = torch.as_tensor(segment[tail], device=device)
+        quadratic = quadratic.index_add(
+            -1, members, innovation.square() / variance[..., None]
+        )
+        counts = torch.as_tensor(
+            np.bincount(segment[tail], minlength=segment_count),
+            dtype=value.dtype,
+            device=device,
+        )
+        log_det = log_det + counts * variance.log()[..., None]
+    return log_det, quadratic
+
+
+def _kalman_terms(
+    value: Tensor,
+    ar: Tensor,
+    ma: Tensor,
+    scale: Tensor,
+    white: Tensor | None,
+    observed: np.ndarray,
+    segment: np.ndarray,
+) -> tuple[Tensor, Tensor]:
+    """Segment numbers from the Kalman filter.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        Series ``(count, b, n)``.
+    ar, ma : torch.Tensor
+        Coefficients ``(b, p)`` and ``(b, q)``, the AR part stationary.
+    scale : torch.Tensor
+        Innovation standard deviations ``(b,)``.
+    white : torch.Tensor or None
+        White-noise standard deviations ``(b,)``.
+    observed : numpy.ndarray
+        Observed mask ``(n,)``.
+    segment : numpy.ndarray
+        Segment indices ``(n,)``.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        ``log det Sigma_s`` and ``delta_s``, each ``(count, b, S)``.
+    """
+    transition, loading = _state_space(ar, ma, scale)
+    stationary = stationary_state_covariance(ar, ma, scale)
+    noise = loading[..., :, None] * loading[..., None, :]
+    white_variance = None if white is None else white.square()
+    batch = value.shape[:-1]
+    n = segment.size
+    segment_count = int(segment[-1]) + 1
+    r = transition.shape[-1]
+    log_det = value.new_zeros(*batch, segment_count)
+    quadratic = value.new_zeros(*batch, segment_count)
+    state = value.new_zeros(*batch, r)
+    covariance = stationary.expand(*batch, r, r)
+    starts = np.r_[True, np.diff(segment) != 0]
+    log_terms: list[Tensor] = []
+    quad_terms: list[Tensor] = []
+    observed_index: list[int] = []
+    for t in range(n):
+        if starts[t]:
+            state = value.new_zeros(*batch, r)
+            covariance = stationary.expand(*batch, r, r)
+        if observed[t]:
+            variance = (
+                covariance[..., 0, 0]
+                if white_variance is None
+                else covariance[..., 0, 0] + white_variance
+            )
+            innovation = value[..., t] - state[..., 0]
+            gain = covariance[..., :, 0] / variance[..., None]
+            state = state + gain * innovation[..., None]
+            covariance = covariance - gain[..., :, None] * covariance[..., None, 0, :]
+            log_terms.append(variance.log())
+            quad_terms.append(innovation.square() / variance)
+            observed_index.append(t)
+        state = (transition @ state[..., None])[..., 0]
+        covariance = transition @ covariance @ transition.transpose(-1, -2) + noise
+    if observed_index:
+        members = torch.as_tensor(segment[observed_index], device=value.device)
+        log_det = log_det.index_add(-1, members, torch.stack(log_terms, -1))
+        quadratic = quadratic.index_add(-1, members, torch.stack(quad_terms, -1))
+    return log_det, quadratic
+
+
+class ArmaSeries(_SeriesLaw):
+    """A stationary ARMA(``p``, ``q``) series about a mean, optionally plus white noise.
+
+    Parameters
+    ----------
+    loc : torch.Tensor
+        Mean series ``(..., n)``.
     scale : torch.Tensor
         Innovation standard deviation ``(...)``, positive.
+    ar : torch.Tensor or None
+        AR coefficients ``(..., p)``, stationary; ``None`` for ``p = 0``.
+    ma : torch.Tensor or None
+        MA coefficients ``(..., q)``; ``None`` for ``q = 0``.
     white : torch.Tensor or None
         White-noise standard deviation ``(...)``; ``None`` for none.
     observed : torch.Tensor, numpy.ndarray or None
-        Observed samples ``(n,)``; ``None`` for all.
+        Observed samples ``(..., n)``; ``None`` for all.
     first : torch.Tensor, numpy.ndarray or None
-        Segment starts ``(n,)``; ``None`` for one segment.
+        Segment starts ``(..., n)``; ``None`` for one segment.
     df : torch.Tensor or None
         Student degrees of freedom ``(...)``; ``None`` for Gaussian innovations.
     validate_args : bool or None
@@ -717,44 +1126,45 @@ class ArmaSeries(_SeriesLaw):
 
     def __init__(
         self,
-        length: int,
-        ar: Tensor,
-        ma: Tensor,
+        loc: Tensor,
         scale: Tensor,
         *,
+        ar: Tensor | None = None,
+        ma: Tensor | None = None,
         white: Tensor | None = None,
         observed: Tensor | np.ndarray | None = None,
         first: Tensor | np.ndarray | None = None,
         df: Tensor | None = None,
         validate_args: bool | None = None,
     ) -> None:
+        ar = scale.new_zeros(0) if ar is None else ar
+        ma = scale.new_zeros(0) if ma is None else ma
         if ar.dim() < 1 or ma.dim() < 1:
             raise ValueError("ARMA coefficients need a trailing lag axis")
         shapes = [ar.shape[:-1], ma.shape[:-1], scale.shape]
         if white is not None:
             shapes.append(white.shape)
-        if df is not None:
-            shapes.append(df.shape)
-        batch = torch.broadcast_shapes(*shapes)
+        super().__init__(
+            loc,
+            torch.broadcast_shapes(*shapes),
+            observed,
+            first,
+            df,
+            validate_args,
+        )
+        batch = self.batch_shape
         self.ar = ar.expand(*batch, ar.shape[-1])
         self.ma = ma.expand(*batch, ma.shape[-1])
         self.scale = scale.expand(batch)
         self.white = None if white is None else white.expand(batch)
-        self._valid = _stationary(self.ar) & (self.scale > 0)
+        valid = _stationary(self.ar) & (self.scale > 0)
         if self.white is not None:
-            self._valid = self._valid & (self.white >= 0)
-        if validate_args and not bool(self._valid.all()):
+            valid = valid & (self.white >= 0)
+        self._valid = valid
+        if validate_args and not bool(valid.all()):
             raise ValueError(
                 "ARMA coefficients must be stationary and the scales positive"
             )
-        super().__init__(
-            length,
-            batch,
-            observed,
-            first,
-            None if df is None else df.expand(batch),
-            validate_args,
-        )
 
     @property
     def order(self) -> tuple[int, int]:
@@ -766,19 +1176,6 @@ class ArmaSeries(_SeriesLaw):
             ``(p, q)``.
         """
         return self.ar.shape[-1], self.ma.shape[-1]
-
-    def _safe(self) -> tuple[Tensor, Tensor, Tensor]:
-        """Parameters with invalid batch members replaced by a white series.
-
-        Returns
-        -------
-        tuple[torch.Tensor, torch.Tensor, torch.Tensor]
-            AR, MA and scale.
-        """
-        valid = self._valid
-        ar = torch.where(valid[..., None], self.ar, torch.zeros_like(self.ar))
-        scale = torch.where(valid, self.scale, torch.ones_like(self.scale))
-        return ar, self.ma, scale
 
     def autocovariance(self, lags: int) -> Tensor:
         """The autocovariances of the series without white noise.
@@ -795,199 +1192,110 @@ class ArmaSeries(_SeriesLaw):
         """
         return arma_autocovariance(self.ar, self.ma, self.scale, lags)
 
-    def log_prob(self, value: Tensor) -> Tensor:
-        """The exact log density of the observed samples.
+    def _parameters(self) -> _Parameters:
+        """AR, MA, scale, validity and white noise.
+
+        Returns
+        -------
+        dict[str, torch.Tensor]
+            The parameters.
+        """
+        parameters = {
+            "ar": self.ar,
+            "ma": self.ma,
+            "scale": self.scale,
+            "valid": self._valid,
+        }
+        if self.white is not None:
+            parameters["white"] = self.white
+        return parameters
+
+    def _score(
+        self,
+        residual: Tensor,
+        parameters: _Parameters,
+        observed: np.ndarray,
+        segment: np.ndarray,
+    ) -> Tensor:
+        """Score one mask group by the closed AR form or the Kalman filter.
 
         Parameters
         ----------
-        value : torch.Tensor
-            Series ``(..., n)``; unobserved samples are ignored.
+        residual : torch.Tensor
+            ``(count, b, n)``.
+        parameters : dict[str, torch.Tensor]
+            The group's parameters.
+        observed, segment : numpy.ndarray
+            The group's mask and segments.
 
         Returns
         -------
         torch.Tensor
-            ``(...)``; minus infinity for invalid parameters.
+            ``(count, b)``.
         """
-        if value.shape[-1] != self.length:
-            raise ValueError(
-                f"an ARMA law of a length-{self.length} series scores (..., {self.length}), "
-                f"not {tuple(value.shape)}"
-            )
-        p, q = self.order
-        if q == 0 and self.white is None and bool(self.observed.all()) and p > 0:
-            log_determinant, quadratic = self._autoregressive(value)
+        valid = parameters["valid"]
+        ar = torch.where(valid[:, None], parameters["ar"], 0.0)
+        scale = torch.where(valid, parameters["scale"], 1.0)
+        ma = parameters["ma"]
+        white = parameters.get("white")
+        p, q = ar.shape[-1], ma.shape[-1]
+        if q == 0 and white is None and bool(observed.all()) and p > 0:
+            log_det, quadratic = _autoregressive_terms(residual, ar, scale, segment)
         else:
-            log_determinant, quadratic = self._kalman(value)
-        score = self._finish(log_determinant, quadratic)
-        return torch.where(self._valid, score, torch.full_like(score, -math.inf))
+            log_det, quadratic = _kalman_terms(
+                residual, ar, ma, scale, white, observed, segment
+            )
+        counts = _segment_counts(observed, segment).to(residual.device)
+        score = segment_log_density(counts, log_det, quadratic, parameters.get("df"))
+        return torch.where(valid, score, -math.inf)
 
-    def _autoregressive(self, value: Tensor) -> tuple[Tensor, Tensor]:
-        """Closed-form segment numbers of a fully observed pure AR series.
+    def _draw(self, count: int, parameters: _Parameters, segment: np.ndarray) -> Tensor:
+        """Simulate the state of one mask group.
 
         Parameters
         ----------
-        value : torch.Tensor
-            Series ``(..., n)``.
-
-        Returns
-        -------
-        tuple[torch.Tensor, torch.Tensor]
-            ``log det Sigma_s`` and ``delta_s``, each ``(..., S)``.
-        """
-        ar, _, scale = self._safe()
-        p = ar.shape[-1]
-        n, device = self.length, value.device
-        segment = torch.as_tensor(self.segment, device=device)
-        starts = np.flatnonzero(np.r_[True, np.diff(self.segment) != 0])
-        position = np.arange(n) - starts[self.segment]
-        lengths = np.diff(np.r_[starts, n])
-        gamma = arma_autocovariance(ar, ar[..., :0], scale, p + 1)
-        variance = scale.square()
-        batch = torch.broadcast_shapes(value.shape[:-1], self.batch_shape)
-        value = value.expand(*batch, n)
-        log_det = value.new_zeros(*batch, self.segment_count)
-        quadratic = value.new_zeros(*batch, self.segment_count)
-        # Head: the first k = min(p, m_s) samples of each segment, grouped by k.
-        heads = np.minimum(lengths, p)
-        for k in np.unique(heads):
-            members = np.flatnonzero(heads == k)
-            index = torch.as_tensor(
-                starts[members, None] + np.arange(k)[None, :], device=device
-            )
-            lag = torch.as_tensor(
-                np.abs(np.arange(k)[:, None] - np.arange(k)[None, :]), device=device
-            )
-            covariance = gamma[..., lag]
-            factor = torch.linalg.cholesky(covariance)
-            head = value[..., index]
-            whitened = torch.linalg.solve_triangular(
-                factor[..., None, :, :], head[..., None], upper=False
-            )[..., 0]
-            chosen = torch.as_tensor(members, device=device)
-            log_det[..., chosen] = (
-                2.0 * torch.diagonal(factor, dim1=-2, dim2=-1).log().sum(-1)
-            )[..., None].expand(*batch, len(members))
-            quadratic[..., chosen] = whitened.square().sum(-1)
-        # Tail: one-step innovations.
-        tail = np.flatnonzero(position >= p)
-        if tail.size:
-            lagged = torch.as_tensor(
-                tail[:, None] - np.arange(1, p + 1)[None, :], device=device
-            )
-            index = torch.as_tensor(tail, device=device)
-            innovation = value[..., index] - (
-                value[..., lagged] * ar[..., None, :]
-            ).sum(-1)
-            members = segment[index]
-            quadratic = quadratic.index_add(
-                -1, members, innovation.square() / variance[..., None]
-            )
-            counts = torch.as_tensor(
-                np.bincount(self.segment[tail], minlength=self.segment_count),
-                dtype=value.dtype,
-                device=device,
-            )
-            log_det = log_det + counts * variance.log()[..., None]
-        return log_det, quadratic
-
-    def _kalman(self, value: Tensor) -> tuple[Tensor, Tensor]:
-        """Segment numbers from the Kalman filter.
-
-        Parameters
-        ----------
-        value : torch.Tensor
-            Series ``(..., n)``.
-
-        Returns
-        -------
-        tuple[torch.Tensor, torch.Tensor]
-            ``log det Sigma_s`` and ``delta_s``, each ``(..., S)``.
-        """
-        ar, ma, scale = self._safe()
-        transition, loading = _state_space(ar, ma, scale)
-        stationary = stationary_state_covariance(ar, ma, scale)
-        noise = loading[..., :, None] * loading[..., None, :]
-        white = None if self.white is None else self.white.square()
-        batch = torch.broadcast_shapes(value.shape[:-1], self.batch_shape)
-        value = value.expand(*batch, self.length)
-        r = transition.shape[-1]
-        log_det = value.new_zeros(*batch, self.segment_count)
-        quadratic = value.new_zeros(*batch, self.segment_count)
-        state = value.new_zeros(*batch, r)
-        covariance = stationary.expand(*batch, r, r)
-        starts = np.r_[True, np.diff(self.segment) != 0]
-        log_terms: list[Tensor] = []
-        quad_terms: list[Tensor] = []
-        observed_index: list[int] = []
-        for t in range(self.length):
-            if starts[t]:
-                state = value.new_zeros(*batch, r)
-                covariance = stationary.expand(*batch, r, r)
-            if self.observed[t]:
-                variance = (
-                    covariance[..., 0, 0]
-                    if white is None
-                    else covariance[..., 0, 0] + white
-                )
-                innovation = value[..., t] - state[..., 0]
-                gain = covariance[..., :, 0] / variance[..., None]
-                state = state + gain * innovation[..., None]
-                covariance = (
-                    covariance - gain[..., :, None] * covariance[..., None, 0, :]
-                )
-                log_terms.append(variance.log())
-                quad_terms.append(innovation.square() / variance)
-                observed_index.append(t)
-            state = (transition @ state[..., None])[..., 0]
-            covariance = transition @ covariance @ transition.transpose(-1, -2) + noise
-        if observed_index:
-            members = torch.as_tensor(self.segment[observed_index], device=value.device)
-            log_det = log_det.index_add(-1, members, torch.stack(log_terms, -1))
-            quadratic = quadratic.index_add(-1, members, torch.stack(quad_terms, -1))
-        return log_det, quadratic
-
-    def sample(self, sample_shape: torch.Size = torch.Size()) -> Tensor:
-        """Draw series, every sample included, by simulating the state.
-
-        Parameters
-        ----------
-        sample_shape : torch.Size
-            Leading sample axes.
+        count : int
+            Draws per member.
+        parameters : dict[str, torch.Tensor]
+            The group's parameters.
+        segment : numpy.ndarray
+            The group's segments.
 
         Returns
         -------
         torch.Tensor
-            ``(*sample_shape, *batch, n)``.
+            ``(count, b, n)``.
 
         Raises
         ------
         ValueError
-            If a batch member's parameters are invalid.
+            If a member's parameters are invalid.
         """
-        if not bool(self._valid.all()):
+        if not bool(parameters["valid"].all()):
             raise ValueError("cannot sample an ARMA law with invalid parameters")
-        with torch.no_grad():
-            transition, loading = _state_space(self.ar, self.ma, self.scale)
-            stationary = stationary_state_covariance(self.ar, self.ma, self.scale)
-            values, vectors = torch.linalg.eigh(stationary)
-            root = vectors * values.clamp_min(0).sqrt()[..., None, :]
-            shape = torch.Size((*sample_shape, *self.batch_shape))
-            r = transition.shape[-1]
-            dtype = self.scale.dtype
-            starts = np.r_[True, np.diff(self.segment) != 0]
-            state = torch.zeros(*shape, r, dtype=dtype)
-            outputs = []
-            for t in range(self.length):
-                if starts[t]:
-                    state = (root @ torch.randn(*shape, r, 1, dtype=dtype))[..., 0]
-                outputs.append(state[..., 0])
-                shock = torch.randn(*shape, 1, dtype=dtype)
-                state = (transition @ state[..., None])[..., 0] + loading * shock
-            draws = torch.stack(outputs, -1)
-            draws = self._student(draws)
-            if self.white is not None:
-                draws = draws + self.white[..., None] * torch.randn_like(draws)
-            return draws
+        ar, ma, scale = parameters["ar"], parameters["ma"], parameters["scale"]
+        transition, loading = _state_space(ar, ma, scale)
+        stationary = stationary_state_covariance(ar, ma, scale)
+        values, vectors = torch.linalg.eigh(stationary)
+        root = vectors * values.clamp_min(0).sqrt()[..., None, :]
+        shape = (count, scale.shape[0])
+        r = transition.shape[-1]
+        dtype, device = scale.dtype, scale.device
+        starts = np.r_[True, np.diff(segment) != 0]
+        state = torch.zeros(*shape, r, dtype=dtype, device=device)
+        outputs = []
+        for t in range(segment.size):
+            if starts[t]:
+                fresh = torch.randn(*shape, r, 1, dtype=dtype, device=device)
+                state = (root @ fresh)[..., 0]
+            outputs.append(state[..., 0])
+            shock = torch.randn(*shape, 1, dtype=dtype, device=device)
+            state = (transition @ state[..., None])[..., 0] + loading * shock
+        draws = _student_draws(torch.stack(outputs, -1), parameters.get("df"), segment)
+        white = parameters.get("white")
+        if white is not None:
+            draws = draws + white[:, None] * torch.randn_like(draws)
+        return draws
 
 
 # ---------------------------------------------------------------------------
@@ -1055,7 +1363,7 @@ def components_covariance(weights: Tensor, components: Tensor) -> Tensor:
 
 
 class CovarianceSeries(_SeriesLaw):
-    """A zero-mean Gaussian or Student series with a given covariance.
+    """A Gaussian or Student series about a mean with a given covariance.
 
     Samples of different segments are independent, whatever the covariance
     says; within a segment the covariance of the observed samples is the
@@ -1065,11 +1373,13 @@ class CovarianceSeries(_SeriesLaw):
 
     Parameters
     ----------
+    loc : torch.Tensor
+        Mean series ``(..., n)``.
     covariance : torch.Tensor
         ``(..., n, n)``, symmetric positive definite on each segment's
         observed samples.
     observed, first : torch.Tensor, numpy.ndarray or None
-        Observed mask and segment starts, each ``(n,)``.
+        Observed mask and segment starts, each ``(..., n)``.
     df : torch.Tensor or None
         Student degrees of freedom ``(...)``.
     validate_args : bool or None
@@ -1078,11 +1388,12 @@ class CovarianceSeries(_SeriesLaw):
     Raises
     ------
     ValueError
-        If the covariance is not square.
+        If the covariance is not square of the location's length.
     """
 
     def __init__(
         self,
+        loc: Tensor,
         covariance: Tensor,
         *,
         observed: Tensor | np.ndarray | None = None,
@@ -1090,56 +1401,67 @@ class CovarianceSeries(_SeriesLaw):
         df: Tensor | None = None,
         validate_args: bool | None = None,
     ) -> None:
-        if covariance.dim() < 2 or covariance.shape[-1] != covariance.shape[-2]:
+        n = loc.shape[-1] if loc.dim() else 0
+        if covariance.dim() < 2 or covariance.shape[-2:] != (n, n):
             raise ValueError(
-                f"a covariance must be square, not {tuple(covariance.shape)}"
+                f"a covariance of a length-{n} series is ({n}, {n}), "
+                f"not {tuple(covariance.shape)}"
             )
-        batch = covariance.shape[:-2]
-        if df is not None:
-            batch = torch.broadcast_shapes(batch, df.shape)
-        self.covariance = covariance
-        super().__init__(
-            covariance.shape[-1],
-            batch,
-            observed,
-            first,
-            None if df is None else df.expand(batch),
-            validate_args,
-        )
-        self._blocks = [
-            np.flatnonzero((self.segment == s) & self.observed)
-            for s in range(self.segment_count)
-        ]
+        super().__init__(loc, covariance.shape[:-2], observed, first, df, validate_args)
+        self.covariance = covariance.expand(*self.batch_shape, n, n)
 
-    def log_prob(self, value: Tensor) -> Tensor:
-        """The log density of the observed samples, segment by segment.
+    def _parameters(self) -> _Parameters:
+        """The covariance.
+
+        Returns
+        -------
+        dict[str, torch.Tensor]
+            The parameters.
+        """
+        return {"covariance": self.covariance}
+
+    def _score(
+        self,
+        residual: Tensor,
+        parameters: _Parameters,
+        observed: np.ndarray,
+        segment: np.ndarray,
+    ) -> Tensor:
+        """Score one mask group block by block.
 
         Parameters
         ----------
-        value : torch.Tensor
-            Series ``(..., n)``.
+        residual : torch.Tensor
+            ``(count, b, n)``.
+        parameters : dict[str, torch.Tensor]
+            The group's parameters.
+        observed, segment : numpy.ndarray
+            The group's mask and segments.
 
         Returns
         -------
         torch.Tensor
-            ``(...)``; minus infinity where a block is not positive definite.
+            ``(count, b)``; minus infinity where a block is not positive
+            definite.
         """
-        batch = torch.broadcast_shapes(value.shape[:-1], self.batch_shape)
+        covariance = parameters["covariance"]
+        batch = residual.shape[:-1]
         log_dets, quadratics = [], []
-        valid = torch.ones(batch, dtype=torch.bool, device=value.device)
-        for block in self._blocks:
+        valid = torch.ones(batch, dtype=torch.bool, device=residual.device)
+        for s in range(int(segment[-1]) + 1):
+            block = np.flatnonzero((segment == s) & observed)
             if block.size == 0:
-                log_dets.append(value.new_zeros(batch))
-                quadratics.append(value.new_zeros(batch))
+                log_dets.append(residual.new_zeros(batch))
+                quadratics.append(residual.new_zeros(batch))
                 continue
-            index = torch.as_tensor(block, device=value.device)
-            sub = self.covariance[..., index, :][..., :, index]
+            index = torch.as_tensor(block, device=residual.device)
+            sub = covariance[..., index, :][..., :, index]
             factor, info = torch.linalg.cholesky_ex(sub)
             valid = valid & (info == 0).expand(batch)
             eye = torch.eye(block.size, dtype=sub.dtype, device=sub.device)
             factor = torch.where((info == 0)[..., None, None], factor, eye)
             whitened = torch.linalg.solve_triangular(
-                factor, value[..., index, None], upper=False
+                factor, residual[..., index, None], upper=False
             )[..., 0]
             log_dets.append(
                 (2.0 * torch.diagonal(factor, dim1=-2, dim2=-1).log().sum(-1)).expand(
@@ -1147,35 +1469,43 @@ class CovarianceSeries(_SeriesLaw):
                 )
             )
             quadratics.append(whitened.square().sum(-1).expand(batch))
-        score = self._finish(torch.stack(log_dets, -1), torch.stack(quadratics, -1))
-        return torch.where(valid, score, torch.full_like(score, -math.inf))
+        counts = _segment_counts(observed, segment).to(residual.device)
+        score = segment_log_density(
+            counts,
+            torch.stack(log_dets, -1),
+            torch.stack(quadratics, -1),
+            parameters.get("df"),
+        )
+        return torch.where(valid, score, -math.inf)
 
-    def sample(self, sample_shape: torch.Size = torch.Size()) -> Tensor:
-        """Draw series; unobserved samples come from the segment's full block.
+    def _draw(self, count: int, parameters: _Parameters, segment: np.ndarray) -> Tensor:
+        """Draw each segment from its full block.
 
         Parameters
         ----------
-        sample_shape : torch.Size
-            Leading sample axes.
+        count : int
+            Draws per member.
+        parameters : dict[str, torch.Tensor]
+            The group's parameters.
+        segment : numpy.ndarray
+            The group's segments.
 
         Returns
         -------
         torch.Tensor
-            ``(*sample_shape, *batch, n)``.
+            ``(count, b, n)``.
         """
-        with torch.no_grad():
-            shape = torch.Size((*sample_shape, *self.batch_shape))
-            draws = torch.zeros(*shape, self.length, dtype=self.covariance.dtype)
-            for s in range(self.segment_count):
-                block = torch.as_tensor(np.flatnonzero(self.segment == s))
-                factor = torch.linalg.cholesky(
-                    self.covariance[..., block, :][..., :, block]
-                )
-                noise = torch.randn(
-                    *shape, block.numel(), 1, dtype=self.covariance.dtype
-                )
-                draws[..., block] = (factor @ noise)[..., 0]
-            return self._student(draws)
+        covariance = parameters["covariance"]
+        shape = (count, covariance.shape[0])
+        draws = covariance.new_zeros(*shape, segment.size)
+        for s in range(int(segment[-1]) + 1):
+            block = torch.as_tensor(np.flatnonzero(segment == s), device=draws.device)
+            factor = torch.linalg.cholesky(covariance[..., block, :][..., :, block])
+            noise = torch.randn(
+                *shape, block.numel(), 1, dtype=draws.dtype, device=draws.device
+            )
+            draws[..., block] = (factor @ noise)[..., 0]
+        return _student_draws(draws, parameters.get("df"), segment)
 
 
 # ---------------------------------------------------------------------------
@@ -1184,7 +1514,7 @@ class CovarianceSeries(_SeriesLaw):
 
 
 class SarSeries(_SeriesLaw):
-    """A simultaneous autoregression ``(I - rho W) y = e``, ``e ~ N(0, s^2 I)``.
+    """A simultaneous autoregression ``(I - rho W)(y - mu) = e``, ``e ~ N(0, s^2 I)``.
 
     The precision ``Q = (I - rho W)^T (I - rho W) / s^2`` is sparse; a
     missing sample is integrated out through the identity
@@ -1196,14 +1526,19 @@ class SarSeries(_SeriesLaw):
 
     Parameters
     ----------
-    weights : SparseMatrix
-        Spatial weights ``W`` of order ``n``.
+    loc : torch.Tensor
+        Mean ``(..., n)``.
     rho : torch.Tensor
         Autoregression parameter ``(...)``.
     scale : torch.Tensor
         Innovation standard deviation ``(...)``.
+    weights : SparseMatrix or None
+        Spatial weights ``W`` of order ``n``.
+    rows, cols, values : torch.Tensor or None
+        The weights as coordinate triples, in place of ``weights``; the
+        coordinates may differ across the batch.
     observed : torch.Tensor, numpy.ndarray or None
-        Observed mask ``(n,)``.
+        Observed mask ``(..., n)``.
     df : torch.Tensor or None
         Student degrees of freedom ``(...)``.
     validate_args : bool or None
@@ -1212,37 +1547,53 @@ class SarSeries(_SeriesLaw):
     Raises
     ------
     ValueError
-        If the weights are not square.
+        If neither or both forms of the weights are given, or the weights
+        are not of order ``n``.
     """
 
     def __init__(
         self,
-        weights: SparseMatrix,
+        loc: Tensor,
         rho: Tensor,
         scale: Tensor,
         *,
+        weights: SparseMatrix | None = None,
+        rows: Tensor | None = None,
+        cols: Tensor | None = None,
+        values: Tensor | None = None,
         observed: Tensor | np.ndarray | None = None,
         df: Tensor | None = None,
         validate_args: bool | None = None,
     ) -> None:
-        n, n_cols = weights.shape
-        if n != n_cols:
-            raise ValueError(f"SAR weights must be square, not {weights.shape}")
-        shapes = [weights.batch_shape, rho.shape, scale.shape]
-        if df is not None:
-            shapes.append(df.shape)
-        batch = torch.broadcast_shapes(*shapes)
-        self.weights = weights
-        self.rho = rho.expand(batch)
-        self.scale = scale.expand(batch)
+        n = loc.shape[-1] if loc.dim() else 0
+        triples = (rows, cols, values)
+        if weights is None:
+            if rows is None or cols is None or values is None:
+                raise ValueError(
+                    "SAR weights are a sparse matrix or rows, cols and values"
+                )
+            weights = sp.sparse_coo(rows, cols, values, n, n)
+        elif any(item is not None for item in triples):
+            raise ValueError("SAR weights are given once, as a matrix or as triples")
+        if weights.shape != (n, n):
+            raise ValueError(
+                f"SAR weights of a length-{n} series are ({n}, {n}), "
+                f"not {weights.shape}"
+            )
         super().__init__(
-            n,
-            batch,
+            loc,
+            torch.broadcast_shapes(weights.batch_shape, rho.shape, scale.shape),
             observed,
             None,
-            None if df is None else df.expand(batch),
+            df,
             validate_args,
         )
+        batch = self.batch_shape
+        self.weights = weights.with_values(
+            weights.values.expand(*batch, weights.pattern.nnz)
+        )
+        self.rho = rho.expand(batch)
+        self.scale = scale.expand(batch)
 
     def operator(self) -> SparseMatrix:
         """``I - rho W``.
@@ -1252,7 +1603,7 @@ class SarSeries(_SeriesLaw):
         SparseMatrix
             The SAR operator.
         """
-        return sp.add_diagonal(sp.scale(self.weights, -self.rho), 1.0)
+        return _sar_operator(self.weights, self.rho)
 
     def precision(self) -> SparseMatrix:
         """``(I - rho W)^T (I - rho W) / s^2``.
@@ -1262,61 +1613,127 @@ class SarSeries(_SeriesLaw):
         SparseMatrix
             The precision.
         """
-        operator = self.operator()
-        product = sp.sparse_product(sp.transpose(operator), operator)
-        return sp.scale(product, self.scale.square().reciprocal())
+        return _sar_precision(self.weights, self.rho, self.scale)
 
-    def log_prob(self, value: Tensor) -> Tensor:
-        """The exact log density of the observed samples.
+    def _parameters(self) -> _Parameters:
+        """Weight values, ``rho`` and scale.
+
+        Returns
+        -------
+        dict[str, torch.Tensor]
+            The parameters.
+        """
+        return {"weights": self.weights.values, "rho": self.rho, "scale": self.scale}
+
+    def _score(
+        self,
+        residual: Tensor,
+        parameters: _Parameters,
+        observed: np.ndarray,
+        segment: np.ndarray,
+    ) -> Tensor:
+        """Score one mask group on the sparse factorization.
 
         Parameters
         ----------
-        value : torch.Tensor
-            Series ``(..., n)``.
+        residual : torch.Tensor
+            ``(count, b, n)``.
+        parameters : dict[str, torch.Tensor]
+            The group's parameters.
+        observed, segment : numpy.ndarray
+            The group's mask and segments.
 
         Returns
         -------
         torch.Tensor
-            ``(...)``.
+            ``(count, b)``.
         """
-        precision = self.precision()
-        observed = self.observed
+        weights = self.weights.with_values(parameters["weights"])
+        precision = _sar_precision(weights, parameters["rho"], parameters["scale"])
         if bool(observed.all()):
-            quadratic = sp.quadratic_form(precision, value)
+            quadratic = sp.quadratic_form(precision, residual)
             log_determinant = -sparse_logdet(precision)
         else:
             keep_o = np.flatnonzero(observed)
             keep_m = np.flatnonzero(~observed)
             q_oo = sp.principal_submatrix(precision, tuple(int(i) for i in keep_o))
             q_mm = sp.principal_submatrix(precision, tuple(int(i) for i in keep_m))
-            observed_values = torch.zeros_like(value)
-            index_o = torch.as_tensor(keep_o, device=value.device)
-            index_m = torch.as_tensor(keep_m, device=value.device)
-            observed_values[..., index_o] = value[..., index_o]
-            coupling = sp.matvec(precision, observed_values)[..., index_m]
+            index_o = torch.as_tensor(keep_o, device=residual.device)
+            index_m = torch.as_tensor(keep_m, device=residual.device)
+            coupling = sp.matvec(precision, residual)[..., index_m]
             correction = sparse_solve(q_mm, coupling, positive_definite=True)
-            quadratic = sp.quadratic_form(q_oo, value[..., index_o]) - (
+            quadratic = sp.quadratic_form(q_oo, residual[..., index_o]) - (
                 coupling * correction
             ).sum(-1)
             log_determinant = sparse_logdet(q_mm) - sparse_logdet(precision)
-        return self._finish(log_determinant[..., None], quadratic[..., None])
+        counts = _segment_counts(observed, segment).to(residual.device)
+        return segment_log_density(
+            counts,
+            log_determinant.expand(quadratic.shape)[..., None],
+            quadratic[..., None],
+            parameters.get("df"),
+        )
 
-    def sample(self, sample_shape: torch.Size = torch.Size()) -> Tensor:
-        """Draw ``y = (I - rho W)^{-1} e``.
+    def _draw(self, count: int, parameters: _Parameters, segment: np.ndarray) -> Tensor:
+        """Draw ``(I - rho W)^{-1} e``.
 
         Parameters
         ----------
-        sample_shape : torch.Size
-            Leading sample axes.
+        count : int
+            Draws per member.
+        parameters : dict[str, torch.Tensor]
+            The group's parameters.
+        segment : numpy.ndarray
+            The group's segments.
 
         Returns
         -------
         torch.Tensor
-            ``(*sample_shape, *batch, n)``.
+            ``(count, b, n)``.
         """
-        with torch.no_grad():
-            shape = torch.Size((*sample_shape, *self.batch_shape))
-            noise = torch.randn(*shape, self.length, dtype=self.scale.dtype)
-            noise = noise * self.scale[..., None]
-            draws = sparse_solve(self.operator(), noise, positive_definite=False)
-            return self._student(draws)
+        weights = self.weights.with_values(parameters["weights"])
+        scale = parameters["scale"]
+        noise = torch.randn(
+            count, scale.shape[0], segment.size, dtype=scale.dtype, device=scale.device
+        )
+        operator = _sar_operator(weights, parameters["rho"])
+        draws = sparse_solve(operator, noise * scale[:, None], positive_definite=False)
+        return _student_draws(draws, parameters.get("df"), segment)
+
+
+def _sar_operator(weights: SparseMatrix, rho: Tensor) -> SparseMatrix:
+    """``I - rho W``.
+
+    Parameters
+    ----------
+    weights : SparseMatrix
+        Spatial weights.
+    rho : torch.Tensor
+        Autoregression parameters, batched like the weights.
+
+    Returns
+    -------
+    SparseMatrix
+        The operator.
+    """
+    return sp.add_diagonal(sp.scale(weights, -rho), 1.0)
+
+
+def _sar_precision(weights: SparseMatrix, rho: Tensor, scale: Tensor) -> SparseMatrix:
+    """``(I - rho W)^T (I - rho W) / s^2``.
+
+    Parameters
+    ----------
+    weights : SparseMatrix
+        Spatial weights.
+    rho, scale : torch.Tensor
+        Autoregression parameters and innovation scales.
+
+    Returns
+    -------
+    SparseMatrix
+        The precision.
+    """
+    operator = _sar_operator(weights, rho)
+    product = sp.sparse_product(sp.transpose(operator), operator)
+    return sp.scale(product, scale.square().reciprocal())
