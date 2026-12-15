@@ -18,6 +18,17 @@ Two requirements on one name that resolve to different packages, such as
 ``worlds`` from two publishers, are refused, since a build has one package
 of each name.
 
+Publications that established successions join are one package, a
+lineage (`quivers.packages.lineage`): a requirement on any publication of
+a lineage reaches the lineage's versions, requirements on two of its
+publications select one version, and the selected version comes from the
+successor's release of a within-version pair unless the lockfile pins the
+other. A version a predecessor published after the succession, and so
+outside the lineage, is refused, as is a version two publications of a
+lineage both publish without a pair. An atproto requirement's origin is the
+lineage's head publication. A strict replay reads lineages only from the
+lockfile's ``[[succession]]`` entries.
+
 A manifest's ``[workspaces]`` table depends on published workspaces. A
 workspace release is a node of the requirement graph like a package
 version: requirements on one workspace select the largest minimum on one
@@ -39,6 +50,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Protocol
 
 import didactic.api as dx
 
@@ -56,6 +68,12 @@ from quivers.packages.atnames import (
     package_uri,
     split_package_uri,
 )
+from quivers.packages.atlineage import (
+    ProvenanceView,
+    read_succession,
+    successions,
+    trust_set,
+)
 from quivers.packages.atrepo import is_atproto_index
 from quivers.packages.atworkspace import (
     PublishedWorkspaceRelease,
@@ -71,10 +89,25 @@ from quivers.packages.index import (
     PackageIndex,
     PackageIndexError,
 )
+from quivers.packages.lineage import (
+    Evidence,
+    Lineage,
+    LineageError,
+    LineageReleases,
+    LineageVersion,
+    Succession,
+    did_of,
+    lineage_of,
+    lineage_releases,
+    lineages,
+    publication_of,
+)
 from quivers.packages.lockfile import (
+    LockedEvidence,
     LockedGrant,
     LockedHandle,
     LockedIndex,
+    LockedSuccession,
     LockedWorkspace,
     Lockfile,
 )
@@ -128,8 +161,9 @@ class Origin(dx.Model):
         ``workspace``.
     location : str
         The absolute directory, the repository, the index's repository,
-        the package's AT-URI in DID form, or the workspace's AT-URI in DID
-        form.
+        the head publication of the package's lineage (its package AT-URI
+        in DID form when no succession joins it to another), or the
+        workspace's AT-URI in DID form.
     commit : str
         The git commit, for ``git``.
     """
@@ -241,6 +275,10 @@ class Resolution(dx.Model):
     workspaces : tuple[PublishedWorkspaceRelease, ...]
         The selected release of each workspace a ``[workspaces]`` table or
         a published version depends on, by workspace URI.
+    successions : tuple[Succession, ...]
+        The successions of every lineage the build relies on (one whose
+        requirements or selected release span two of its publications), by
+        claim URI.
     selective : bool
         Whether selections were retained from a lockfile or raised by an
         update, so they can exceed the largest declared minima.
@@ -253,7 +291,30 @@ class Resolution(dx.Model):
     grants: tuple[LockedGrant, ...] = ()
     handles: tuple[LockedHandle, ...] = ()
     workspaces: tuple[PublishedWorkspaceRelease, ...] = ()
+    successions: tuple[Succession, ...] = ()
     selective: bool = False
+
+    def locked_successions(self) -> tuple[LockedSuccession, ...]:
+        """The successions the build relies on as a lockfile pins them.
+
+        Returns
+        -------
+        tuple[LockedSuccession, ...]
+            One entry per claim, by claim URI.
+        """
+        return tuple(
+            LockedSuccession(
+                claim=succession.claim.uri,
+                record=succession.claim.cid,
+                predecessor=succession.predecessor,
+                successor=succession.successor,
+                evidence=tuple(
+                    LockedEvidence(kind=item.kind, uri=item.uri, record=item.cid)
+                    for item in sorted(succession.evidence, key=lambda item: item.uri)
+                ),
+            )
+            for succession in sorted(self.successions, key=lambda item: item.claim.uri)
+        )
 
     def locked_workspaces(self) -> tuple[LockedWorkspace, ...]:
         """The selected workspace releases as a lockfile pins them.
@@ -490,6 +551,91 @@ def explain_missing(
     return "\n".join(lines)
 
 
+class SuccessionReader(Protocol):
+    """Where a resolver reads successions from.
+
+    The network reader returns the successions established with respect to
+    the build's trusted indexes; a strict replay reads the claims its
+    lockfile pins.
+    """
+
+    def successions(self, publication: str) -> tuple[Succession, ...]:
+        """Established successions into and out of one publication.
+
+        Parameters
+        ----------
+        publication : str
+            A package AT-URI in DID form.
+
+        Returns
+        -------
+        tuple[Succession, ...]
+            The successions with it as predecessor or successor.
+        """
+        ...
+
+    def claim(self, uri: str) -> Succession:
+        """The succession one claim record states, without its evidence.
+
+        Parameters
+        ----------
+        uri : str
+            The claim's AT-URI.
+
+        Returns
+        -------
+        Succession
+            The claim's succession, with no evidence.
+        """
+        ...
+
+
+class NetworkSuccessions:
+    """The successions established now, with respect to a build's trust set.
+
+    Parameters
+    ----------
+    view : ProvenanceView
+        The provenance records read, cached per account.
+    trust : frozenset[str]
+        The DIDs of the indexes whose attestations stand for a party.
+    """
+
+    def __init__(self, view: ProvenanceView, trust: frozenset[str]) -> None:
+        self.view = view
+        self.trust = trust
+
+    def successions(self, publication: str) -> tuple[Succession, ...]:
+        """Established successions of the lineage through one publication.
+
+        Parameters
+        ----------
+        publication : str
+            A package AT-URI in DID form.
+
+        Returns
+        -------
+        tuple[Succession, ...]
+            The established successions, with their evidence.
+        """
+        return successions(publication, self.view, self.trust)
+
+    def claim(self, uri: str) -> Succession:
+        """The succession one claim record states.
+
+        Parameters
+        ----------
+        uri : str
+            The claim's AT-URI.
+
+        Returns
+        -------
+        Succession
+            Its succession, with no evidence.
+        """
+        return read_succession(self.view, uri)
+
+
 class Resolver:
     """Resolve a root package's requirements by minimal version selection.
 
@@ -501,6 +647,9 @@ class Resolver:
         A lockfile whose index and git commits, grants, and handles to read
         instead of the newest ones, so a locked build resolves to the same
         build.
+    prior : Lockfile | None
+        The lockfile a fresh lock replaces (``locked`` when omitted): of a
+        within-version pair, the release it pins is kept.
     standard_library_root : Path
         Where the standard library's modules are.
     """
@@ -519,6 +668,8 @@ class Resolver:
         strict_pins: bool = False,
         cached_versions: Mapping[str, PublishedVersion] | None = None,
         cached_workspaces: Mapping[str, PublishedWorkspaceRelease] | None = None,
+        cached_successions: Mapping[str, Succession] | None = None,
+        prior: Lockfile | None = None,
         features: tuple[str, ...] | None = None,
         standard_library_root: Path = STANDARD_LIBRARY_ROOT,
     ) -> None:
@@ -534,7 +685,14 @@ class Resolver:
         self.strict_pins = strict_pins
         self.cached_versions = cached_versions
         self.cached_workspaces = cached_workspaces
+        self.cached_successions = cached_successions
+        self.prior = prior if prior is not None else locked
         self.versions_read: dict[str, PublishedVersion] = {}
+        self.successions_read: dict[str, Succession] = {}
+        self._lineages: dict[str, Lineage] = {}
+        self._lineage_releases: dict[str, LineageReleases] = {}
+        self._named: dict[str, set[str]] = {}
+        self._reader: SuccessionReader | None = None
         self.workspaces_read: dict[str, PublishedWorkspaceRelease] = {}
         self._workspace_publishers: dict[str, WorkspacePublisher] = {}
         self.features = locked.features if locked is not None else features
@@ -628,6 +786,188 @@ class Resolver:
     def _workspace_versions(self, uri: str) -> tuple[Version, ...]:
         did, name = split_workspace_uri(uri)
         return self._workspace_publisher(did).versions(name)
+
+    # -- lineages ---------------------------------------------------------------
+
+    def _succession_reader(self) -> SuccessionReader:
+        if self._reader is None:
+            view = ProvenanceView()
+            manifest = self.sources.root_package(self.features).manifest
+            self._reader = NetworkSuccessions(
+                view, frozenset(trust_set(manifest, view))
+            )
+        return self._reader
+
+    def _successions_of(self, publication: str) -> tuple[Succession, ...]:
+        """The successions into and out of a publication this build reads.
+
+        A strict replay reads the claims of the lockfile's ``[[succession]]``
+        entries, from the release cache offline, each checked against its
+        pinned CID and given the lockfile's evidence; otherwise the reader
+        returns those established now.
+        """
+        if not self.strict_pins:
+            return self._succession_reader().successions(publication)
+        assert self.locked is not None
+        found: list[Succession] = []
+        for entry in self.locked.successions:
+            if publication not in (entry.predecessor, entry.successor):
+                continue
+            if self.cached_successions is not None:
+                claim = self.cached_successions.get(entry.claim)
+                if claim is None:
+                    raise ResolutionError(
+                        f"the succession {entry.claim} is missing from the release "
+                        "cache. Run qvr fetch online."
+                    )
+            else:
+                claim = self._succession_reader().claim(entry.claim)
+            if (
+                claim.claim.cid != entry.record
+                or claim.predecessor != entry.predecessor
+                or claim.successor != entry.successor
+            ):
+                raise ResolutionError(
+                    f"the succession {entry.claim} disagrees with its CID or "
+                    "publications in qvr.lock. Run qvr lock online."
+                )
+            found.append(
+                claim.with_(
+                    evidence=tuple(
+                        Evidence(
+                            kind="endorsement"
+                            if item.kind == "endorsement"
+                            else "attestation",
+                            uri=item.uri,
+                            cid=item.record,
+                            party=did_of(entry.predecessor),
+                        )
+                        for item in entry.evidence
+                    )
+                )
+            )
+        return tuple(found)
+
+    def _lineage(self, publication: str) -> Lineage:
+        """The lineage of a package publication, its successions read once."""
+        found = self._lineages.get(publication)
+        if found is not None:
+            return found
+        claims: dict[str, Succession] = {}
+        seen = {publication}
+        frontier = [publication]
+        while frontier:
+            current = frontier.pop()
+            for succession in self._successions_of(current):
+                claims[succession.claim.uri] = succession
+                for end in (succession.predecessor, succession.successor):
+                    if end not in seen:
+                        seen.add(end)
+                        frontier.append(end)
+        try:
+            found = lineage_of(publication, lineages(claims.values()))
+        except LineageError as error:
+            raise ResolutionError(str(error)) from error
+        for member in found.publications:
+            self._lineages[member] = found
+        for succession in found.successions:
+            self.successions_read[succession.claim.uri] = succession
+        return found
+
+    def _atproto_origin(self, publication: str) -> Origin:
+        """The origin of a requirement naming a package publication."""
+        head = self._lineage(publication).head
+        self._named.setdefault(head, set()).add(publication)
+        return Origin(kind="atproto", location=head)
+
+    def _publication_releases(self, publication: str) -> tuple[PublishedVersion, ...]:
+        did, name = split_package_uri(publication)
+        if self.cached_versions is not None:
+            return tuple(
+                release
+                for release in self.cached_versions.values()
+                if publication_of(release) == publication
+            )
+        return tuple(
+            self._published(did, name, version)
+            for version in self._publisher(did).versions(name)
+        )
+
+    def _releases(self, head: str) -> LineageReleases | None:
+        """The versions of a lineage of two or more publications, checked."""
+        lineage = self._lineage(head)
+        if len(lineage.publications) == 1:
+            return None
+        found = self._lineage_releases.get(head)
+        if found is None:
+            try:
+                found = lineage_releases(
+                    lineage,
+                    {
+                        publication: self._publication_releases(publication)
+                        for publication in lineage.publications
+                    },
+                    lambda uri: self._lineage(uri).head,
+                )
+            except LineageError as error:
+                raise ResolutionError(str(error)) from error
+            self._lineage_releases[head] = found
+        return found
+
+    def _lineage_versions(self, head: str, name: str) -> tuple[Version, ...]:
+        """Every version of a lineage, ascending."""
+        found = self._releases(head)
+        if found is not None:
+            return tuple(item.version for item in found.versions)
+        did, _name = split_package_uri(head)
+        return self._publisher(did).versions(name)
+
+    def _lineage_available(self, head: str, name: str) -> tuple[Version, ...]:
+        """The versions of a lineage whose releases are not yanked."""
+        found = self._releases(head)
+        if found is None:
+            did, _name = split_package_uri(head)
+            return self._publisher(did).available(name)
+        return tuple(
+            item.version
+            for item in found.versions
+            if item.version in self._publisher(did_of(item.release.uri)).available(name)
+        )
+
+    def _lineage_version(
+        self, head: str, name: str, version: Version
+    ) -> LineageVersion:
+        """One version of a lineage: its default release and any alternate."""
+        found = self._releases(head)
+        if found is None:
+            did, _name = split_package_uri(head)
+            return LineageVersion(
+                version=version, release=self._published(did, name, version)
+            )
+        item = found.version(version)
+        assert item is not None, (head, version)
+        return item
+
+    def _orphan_text(self, head: str, version: Version) -> str | None:
+        """Why a version outside a lineage is not one of its versions."""
+        found = self._releases(head)
+        orphan = found.orphan(version) if found is not None else None
+        if found is None or orphan is None:
+            return None
+        publication = publication_of(orphan)
+        succession = next(
+            item
+            for item in found.lineage.successions
+            if item.predecessor == publication
+        )
+        return (
+            f"{orphan.entry.name} {version.render()} was published by {publication} "
+            f"after it endorsed the succession to {succession.successor}; it is not "
+            "a version of the package"
+        )
+
+    def _same_lineage(self, publication: str, head: str) -> bool:
+        return self._lineage(publication).head == head
 
     def _did(self, actor: str) -> str:
         """The DID of a publisher a manifest names by DID or handle."""
@@ -737,23 +1077,21 @@ class Resolver:
             elif isinstance(source, IndexSource):
                 url = manifest.index_url(source.index)
                 if is_atproto_index(url):
-                    origin = Origin(
-                        kind="atproto",
-                        location=self._granted(
+                    origin = self._atproto_origin(
+                        self._granted(
                             source.index,
                             url,
                             dependency.name,
                             _who_text(dependent, manifest),
-                        ),
+                        )
                     )
                 else:
                     self._index(source.index, url)
                     origin = Origin(kind="index", location=url)
                 minimum = source.minimum
             elif isinstance(source, PackageSource):
-                origin = Origin(
-                    kind="atproto",
-                    location=package_uri(self._did(source.publisher), dependency.name),
+                origin = self._atproto_origin(
+                    package_uri(self._did(source.publisher), dependency.name)
                 )
                 minimum = source.minimum
             else:
@@ -872,8 +1210,7 @@ class Resolver:
                 or self._retains_pin(name, origin, version)
             ):
                 continue
-            did, _name = split_package_uri(origin.location)
-            available = self._publisher(did).available(name)
+            available = self._lineage_available(origin.location, name)
             if version in available:
                 continue
             replacement = next(
@@ -915,8 +1252,7 @@ class Resolver:
         pinned = self.locked.package(node.name)
         if node.name == self.refresh:
             if node.origin.kind == "atproto":
-                did, _name = split_package_uri(node.origin.location)
-                versions = self._publisher(did).available(node.name)
+                versions = self._lineage_available(node.origin.location, node.name)
             else:
                 versions = self._indexes[node.origin.location].versions(node.name)
             candidates = [
@@ -931,8 +1267,7 @@ class Resolver:
         if (
             (self.refresh or self.preserve or self.locked.selective)
             and pinned is not None
-            and (pinned.source, pinned.location)
-            == (node.origin.kind, node.origin.location)
+            and self._same_origin(pinned.source, pinned.location, node.origin)
             and (self.keep is None or node.name in self.keep)
             and minimum.compatible(pinned.version)
             and minimum.key() < pinned.version.key()
@@ -988,18 +1323,19 @@ class Resolver:
         minimum = requirement.minimum
         assert minimum is not None
         if origin.kind == "atproto":
-            did, _name = split_package_uri(origin.location)
             versions = (
-                self._publisher(did).versions(requirement.name)
+                self._lineage_versions(origin.location, requirement.name)
                 if self.cached_versions is None
                 else (minimum,)
             )
             if minimum not in versions:
                 published = ", ".join(version.render() for version in versions)
+                orphan = self._orphan_text(origin.location, minimum)
                 raise ResolutionError(
                     explain_missing(
                         requirement,
-                        f"{origin.location} has no version {minimum.render()} "
+                        orphan
+                        or f"{origin.location} has no version {minimum.render()} "
                         + (
                             f"(it has {published})"
                             if published
@@ -1009,7 +1345,9 @@ class Resolver:
                         self.sources.root_package().name,
                     )
                 )
-            entry = self._published(did, requirement.name, minimum).entry
+            entry = self._lineage_version(
+                origin.location, requirement.name, minimum
+            ).release.entry
             node = Node(name=entry.name, version=entry.version, origin=origin)
             return node, _entry_manifest(entry), None
         index = self._indexes[origin.location]
@@ -1054,7 +1392,7 @@ class Resolver:
             release = self._workspace_release(node.origin.location, node.version)
             members: list[Requirement] = []
             for member in release.members:
-                origin = Origin(kind="atproto", location=member.package)
+                origin = self._atproto_origin(member.package)
                 members.append(
                     Requirement(
                         dependent=node,
@@ -1069,8 +1407,9 @@ class Resolver:
             return members
         if node.origin.kind in ("index", "atproto"):
             if node.origin.kind == "atproto":
-                did, _name = split_package_uri(node.origin.location)
-                entry = self._published(did, node.name, node.version).entry
+                entry = self._lineage_version(
+                    node.origin.location, node.name, node.version
+                ).release.entry
             else:
                 entry = self._indexes[node.origin.location].entry(
                     node.name, node.version
@@ -1078,7 +1417,7 @@ class Resolver:
             found: list[Requirement] = []
             for dependency in entry.dependencies:
                 origin = (
-                    Origin(kind="atproto", location=dependency.package)
+                    self._atproto_origin(dependency.package)
                     if node.origin.kind == "atproto"
                     else Origin(kind="index", location=node.origin.location)
                 )
@@ -1275,9 +1614,21 @@ class Resolver:
         return (
             pinned is not None
             and name != self.refresh
-            and (pinned.source, pinned.location, pinned.version)
-            == (origin.kind, origin.location, version)
+            and pinned.version == version
+            and self._same_origin(pinned.source, pinned.location, origin)
         )
+
+    def _same_origin(self, source: str, location: str, origin: Origin) -> bool:
+        """Whether a locked source and location are a requirement's origin.
+
+        A locked atproto location is the publication of the release used,
+        which is the origin when it belongs to the origin's lineage.
+        """
+        if source != origin.kind:
+            return False
+        if source == "atproto":
+            return self._same_lineage(location, origin.location)
+        return location == origin.location
 
     def _materialize(
         self,
@@ -1302,13 +1653,17 @@ class Resolver:
                 )
             releases[key] = release
         packages: dict[str, Package] = {}
+        reached: dict[str, str] = {}
         for name, (origin, version) in sorted(selected.items()):
             pinned = self.locked.package(name) if self.locked is not None else None
             if self.strict_pins and (
                 pinned is None
                 or pinned.version != version
+                or (
+                    origin.kind != "path"
+                    and not self._same_origin(pinned.source, pinned.location, origin)
+                )
                 or origin.kind != pinned.source
-                or (origin.kind != "path" and origin.location != pinned.location)
             ):
                 raise ResolutionError(
                     f"qvr.lock does not select {name} {version.render()}. Run qvr lock online."
@@ -1326,15 +1681,26 @@ class Resolver:
                     ),
                 )
             elif origin.kind == "atproto":
-                did, _name = split_package_uri(origin.location)
+                item = self._lineage_version(origin.location, name, version)
+                published = item.release
+                kept = self.prior.package(name) if self.prior is not None else None
+                if (
+                    item.alternate is not None
+                    and kept is not None
+                    and kept.record == item.alternate.cid
+                ):
+                    published = item.alternate
+                publication = publication_of(published)
+                reached[origin.location] = publication
                 if not self._retains_pin(
                     name, origin, version
-                ) and version not in self._publisher(did).available(name):
+                ) and version not in self._publisher(did_of(publication)).available(
+                    name
+                ):
                     raise ResolutionError(
-                        f"{name} {version.render()} from {origin.location} is yanked. "
+                        f"{name} {version.render()} from {publication} is yanked. "
                         "Choose an available version."
                     )
-                published = self._published(did, name, version)
                 entry = published.entry
                 check_runtime(entry)
                 if (
@@ -1356,7 +1722,7 @@ class Resolver:
                         f"manifest is {package.name} {package.version.render()}"
                     )
                 package = package.with_(
-                    location=origin.location,
+                    location=publication,
                     published=entry.modules,
                     published_data=entry.data,
                     record=published.cid,
@@ -1433,7 +1799,23 @@ class Resolver:
             grants=grants,
             handles=handles,
             workspaces=tuple(releases[key] for key in sorted(releases)),
+            successions=self._relied_successions(reached),
         )
+
+    def _relied_successions(self, used: Mapping[str, str]) -> tuple[Succession, ...]:
+        """The successions of each lineage the build crosses.
+
+        A build relies on a lineage when its requirements name, or its
+        selected release comes from, two or more of its publications.
+        """
+        found: dict[str, Succession] = {}
+        for head, publication in used.items():
+            spanned = self._named.get(head, set()) | {publication}
+            if len(spanned) < 2:
+                continue
+            for succession in self._lineage(head).successions:
+                found[succession.claim.uri] = succession
+        return tuple(found[key] for key in sorted(found))
 
 
 def expansion_gaps(
@@ -1485,7 +1867,8 @@ def _two_origins(name: str, left: Origin, right: Origin) -> str:
     if left.kind == right.kind == "atproto":
         return (
             f"{name} resolves to two packages, {left.location} and "
-            f"{right.location}, and a build has one package named {name}"
+            f"{right.location}, and no established succession joins them; a "
+            f"build has one package named {name}"
         )
     return (
         f"{name} cannot come from both {_origin_text(left)} and {_origin_text(right)}"
@@ -1507,7 +1890,9 @@ __all__ = [
     "Requirement",
     "Resolution",
     "ResolutionError",
+    "NetworkSuccessions",
     "Resolver",
+    "SuccessionReader",
     "expansion_gaps",
     "explain_conflict",
     "explain_missing",

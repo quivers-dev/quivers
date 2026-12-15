@@ -12,6 +12,7 @@ from quivers.packages.atindex import PublishedVersion, record_key
 from quivers.packages.atnames import COLLECTION
 from quivers.packages.atworkspace import PublishedWorkspaceRelease
 from quivers.packages.index import PackageIndexError
+from quivers.packages.lineage import Succession
 from quivers.packages.lockfile import Lockfile, render_lockfile
 
 
@@ -64,9 +65,6 @@ def load_cached_versions(
         raise PackageIndexError(
             f"invalid cached releases at {path}. Run qvr fetch online."
         ) from error
-
-
-__all__: list[str] = []
 
 
 def store_cached_workspaces(
@@ -142,3 +140,76 @@ def load_cached_workspaces(
         raise PackageIndexError(
             f"invalid cached workspace releases at {path}. Run qvr fetch online."
         ) from error
+
+
+def store_cached_successions(
+    directory: Path, locked: Lockfile, successions: Mapping[str, Succession]
+) -> None:
+    """Save the succession claims a lockfile pins, for an offline replay.
+
+    Parameters
+    ----------
+    directory : Path
+        The project's cache directory.
+    locked : Lockfile
+        The lockfile the claims reproduce.
+    successions : Mapping[str, Succession]
+        The successions resolution read, by claim URI; only those the
+        lockfile's ``[[succession]]`` entries name are stored.
+    """
+    pinned = {entry.claim for entry in locked.successions}
+    kept = {uri: item for uri, item in successions.items() if uri in pinned}
+    if not kept:
+        return
+    text = json.dumps(
+        {uri: json.loads(item.model_dump_json()) for uri, item in kept.items()},
+        sort_keys=True,
+    )
+    with atomic_output(_cache_file(directory, locked, ".successions")) as output:
+        output.write_text(text, encoding="utf-8")
+
+
+def load_cached_successions(directory: Path, locked: Lockfile) -> dict[str, Succession]:
+    """Read the succession claims fetched for a lockfile.
+
+    Parameters
+    ----------
+    directory : Path
+        The project's cache directory.
+    locked : Lockfile
+        The lockfile.
+
+    Returns
+    -------
+    dict[str, Succession]
+        The claims by URI; empty when none were fetched.
+
+    Raises
+    ------
+    PackageIndexError
+        If the cached snapshot is malformed or a claim disagrees with its
+        key.
+    """
+    path = _cache_file(directory, locked, ".successions")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    try:
+        values = json.loads(text)
+        if not isinstance(values, dict):
+            raise ValueError("expected a map of succession claims")
+        found: dict[str, Succession] = {}
+        for uri, value in values.items():
+            item = Succession.model_validate_json(json.dumps(value))
+            if item.claim.uri != uri:
+                raise ValueError("a cached succession does not match its key")
+            found[uri] = item
+        return found
+    except (ValueError, TypeError) as error:
+        raise PackageIndexError(
+            f"invalid cached successions at {path}. Run qvr fetch online."
+        ) from error
+
+
+__all__: list[str] = []

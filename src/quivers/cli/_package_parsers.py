@@ -228,6 +228,13 @@ def add_package_parsers(
         action="store_true",
         help="Check the release and preview its destination.",
     )
+    publishing.add_argument(
+        "--republish",
+        metavar="@PUBLISHER/NAME@VERSION",
+        help="Publish this version as the successor's side of a within-version "
+        "pair with the named release of another publisher, after checking that "
+        "their content is identical.",
+    )
     metadata = sub.add_parser(
         "metadata", help="Edit a published package's catalog entry."
     )
@@ -253,6 +260,14 @@ def add_package_parsers(
         help="Add a tag linked to a concept URI to the replacement tag list.",
     )
     metadata.add_argument("--clear-tags", action="store_true", help="Remove all tags.")
+    metadata.add_argument(
+        "--source",
+        metavar="URL",
+        help=(
+            "Set the repository the package is published from now, when it moved "
+            "since the package record was created. Pass an empty string to clear it."
+        ),
+    )
     workspace_publish = sub.add_parser(
         "publish-workspace",
         help="Publish or verify a workspace release and its pinned member versions.",

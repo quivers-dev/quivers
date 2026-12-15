@@ -83,6 +83,7 @@ from quivers.packages.manifest import (
 )
 from quivers.packages.atindex import PublishedVersion, Publisher
 from quivers.packages.atworkspace import PublishedWorkspaceRelease
+from quivers.packages.lineage import Succession, lineage_of, lineages
 from quivers.packages.atnames import split_package_uri
 from quivers.packages.index import PackageIndex
 from quivers.packages.resolve import (
@@ -95,8 +96,10 @@ from quivers.packages.resolve import (
 )
 from quivers.packages.release_cache import (
     load_cached_versions,
+    load_cached_successions,
     load_cached_workspaces,
     store_cached_versions,
+    store_cached_successions,
     store_cached_workspaces,
 )
 from quivers.packages.versions import Version
@@ -360,7 +363,11 @@ class Workspace:
     # -- resolution -----------------------------------------------------------
 
     def resolve(
-        self, *, locked: Lockfile | None = None, features: tuple[str, ...] | None = None
+        self,
+        *,
+        locked: Lockfile | None = None,
+        features: tuple[str, ...] | None = None,
+        prior: Lockfile | None = None,
     ) -> Resolution:
         """Resolve the root manifest.
 
@@ -371,6 +378,9 @@ class Workspace:
         features : tuple[str, ...] | None
             The enabled features when locking. Uses the manifest defaults
             when omitted.
+        prior : Lockfile | None
+            The lockfile being replaced, whose release of a within-version
+            pair a fresh resolution keeps.
 
         Returns
         -------
@@ -385,6 +395,7 @@ class Workspace:
         return Resolver(
             self.sources,
             locked=locked,
+            prior=prior,
             features=features,
             standard_library_root=self.standard_library_root,
         ).resolve()
@@ -951,8 +962,14 @@ class Workspace:
         check: bool = True,
         jobs: int = 1,
     ) -> Lockfile:
-        """Prepare the lock `lock` would write, with the same options."""
-        return self._lockfile(self.resolve(features=features), check=check, jobs=jobs)
+        """Prepare the lock `lock` would write, with the same options.
+
+        A within-version pair keeps the release the current lockfile pins.
+        """
+        prior = read_lockfile(self.root)
+        return self._lockfile(
+            self.resolve(features=features, prior=prior), check=check, jobs=jobs
+        )
 
     def _lock_guard(self) -> Path:
         directory = self.root / ".qvr"
@@ -1135,7 +1152,11 @@ class Workspace:
             raise ResolutionError(
                 f"{name} is no longer in the dependency graph. Run qvr lock."
             )
-        if (selected.source, selected.location) != (target.source, target.location):
+        crossed = lineage_of(target.location, lineages(resolution.successions))
+        if selected.source != target.source or not (
+            selected.location == target.location
+            or (target.source == "atproto" and crossed.holds(selected.location))
+        ):
             raise ResolutionError(f"The source of {name} changed. Run qvr lock.")
         if selected.version.key() < target.version.key():
             raise ResolutionError(
@@ -1263,6 +1284,7 @@ class Workspace:
             features=resolution.root.manifest.active_features,
             selective=resolution.selective,
             workspaces=resolution.locked_workspaces(),
+            successions=resolution.locked_successions(),
         )
 
     def _checked_pins(
@@ -1308,6 +1330,9 @@ class Workspace:
         self._check_against(locked, resolution)
         store_cached_versions(self.cache.directory, locked, resolver.versions_read)
         store_cached_workspaces(self.cache.directory, locked, resolver.workspaces_read)
+        store_cached_successions(
+            self.cache.directory, locked, resolver.successions_read
+        )
         return locked
 
     def build(
@@ -1345,6 +1370,7 @@ class Workspace:
                 locked,
                 load_cached_versions(self.cache.directory, locked),
                 load_cached_workspaces(self.cache.directory, locked),
+                load_cached_successions(self.cache.directory, locked),
             )
         else:
             resolution = self.resolve(locked=locked)
@@ -1461,6 +1487,20 @@ class Workspace:
                     f"workspace {release.uri} resolves to release "
                     f"{release.version.render()} (record {release.record}), which the "
                     "lockfile does not record"
+                )
+        crossed = resolution.locked_successions()
+        for succession in locked.successions:
+            if all(item.claim != succession.claim for item in crossed):
+                stale.append(
+                    f"the build no longer relies on the succession {succession.claim} "
+                    f"from {succession.predecessor} to {succession.successor}"
+                )
+        for succession in crossed:
+            if succession not in locked.successions:
+                stale.append(
+                    f"the build relies on the succession {succession.claim} (record "
+                    f"{succession.record}) from {succession.predecessor} to "
+                    f"{succession.successor}, which the lockfile does not record"
                 )
         for handle in resolution.handles:
             if handle not in locked.handles:
@@ -1738,6 +1778,7 @@ def _offline_resolution(
     locked: Lockfile,
     versions: Mapping[str, PublishedVersion],
     workspaces: Mapping[str, PublishedWorkspaceRelease],
+    successions: Mapping[str, Succession],
 ) -> Resolution:
     """Match the manifest to the fetched snapshot without resolving live names."""
     cache = GitCache(workspace.cache.directory, offline=True)
@@ -1747,6 +1788,7 @@ def _offline_resolution(
         strict_pins=True,
         cached_versions=versions,
         cached_workspaces=workspaces,
+        cached_successions=successions,
         standard_library_root=workspace.standard_library_root,
     )
     resolution = resolver.resolve()
@@ -1788,6 +1830,7 @@ def package_build(workspace: Workspace) -> Resolution:
                 locked,
                 versions,
                 load_cached_workspaces(workspace.cache.directory, locked),
+                load_cached_successions(workspace.cache.directory, locked),
             )
     return workspace.locked_build(locked)
 

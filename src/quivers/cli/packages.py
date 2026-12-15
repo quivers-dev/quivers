@@ -33,6 +33,7 @@ from quivers.dsl.parser import ParseError
 from quivers.packages.bump import BumpError
 from quivers.packages.git import GitCache, GitError
 from quivers.packages.atindex import (
+    PublishedVersion,
     Publisher,
     connect_repository,
     connect_owned_repository,
@@ -40,7 +41,13 @@ from quivers.packages.atindex import (
     remove_publisher_login,
     save_publisher_login,
 )
-from quivers.packages.atnames import grant_status, is_actor, parse_package_reference
+from quivers.packages.atnames import (
+    grant_status,
+    is_actor,
+    is_did,
+    package_uri,
+    parse_package_reference,
+)
 from quivers.packages._workspace_release import publish_workspace
 from quivers.packages.atrepo import IDENTIFIER_VARIABLE, is_atproto_index
 from quivers.packages.index import PackageIndexError
@@ -65,7 +72,11 @@ from quivers.packages.release import (
     publish,
     publish_record,
 )
-from quivers.packages.project import dependency_edit, scaffold
+from quivers.packages.atworkspace import WorkspacePublisher, split_workspace_uri
+from quivers.packages.atlineage import ProvenanceView, successions, trust_set
+from quivers.packages.atrepo import actor_of
+from quivers.packages.lineage import did_of, lineage_of, lineages
+from quivers.packages.project import dependency_edit, scaffold, workspace_edit
 from quivers.packages.projects import find_workspace_root, workspace_members
 from quivers.packages.registry import registry_entry, registry_info, search
 from quivers.packages.resolve import ResolutionError
@@ -150,7 +161,49 @@ def _scaffold_main(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_workspace(args: argparse.Namespace) -> int:
+    if args.dependency is not None:
+        raise ManifestError("give either NAME or --workspace, not both")
+    if args.rev or args.publisher:
+        raise ManifestError("--workspace names its publisher and takes no --rev")
+    workspace = _workspace(args)
+    reference, version = _reference(args.workspace)
+    try:
+        publisher, name = parse_package_reference(reference)
+    except ValueError as error:
+        raise ManifestError(
+            f"--workspace {args.workspace!r} is not a workspace reference: write "
+            "@<handle>/<name> or @<did>/<name>, optionally followed by @<version>"
+        ) from error
+    label = args.label or name
+    if version is None:
+        releases = WorkspacePublisher(Publisher.open(publisher).repository).versions(
+            name
+        )
+        if not releases:
+            raise PackageIndexError(f"{reference} has no published release")
+        version = releases[-1]
+    path = workspace.root / "qvr.toml"
+    fields = {"version": version.render(), "workspace": reference}
+    lock = workspace.edit_dependencies(
+        lambda text: workspace_edit(text, label, fields, where=str(path)),
+        relock=not args.no_lock,
+        adding=True,
+        jobs=_lock_jobs(args),
+    )
+    print(f"added workspace {label} ({reference} {version.render()}) to {path}")
+    if lock is not None:
+        print(f"wrote {workspace.root / 'qvr.lock'}")
+    return 0
+
+
 def _add_main(args: argparse.Namespace) -> int:
+    if args.workspace is not None:
+        return _add_workspace(args)
+    if args.label is not None:
+        raise ManifestError("--as names a workspace label; use it with --workspace")
+    if args.dependency is None:
+        raise ManifestError("qvr add needs NAME[@VERSION] or --workspace")
     workspace = _workspace(args)
     name, version = _reference(args.dependency)
     manifest = read_manifest(workspace.root)
@@ -210,14 +263,25 @@ def _add_main(args: argparse.Namespace) -> int:
 
 
 def _remove_main(args: argparse.Namespace) -> int:
+    if (args.name is None) == (args.workspace is None):
+        raise ManifestError("qvr remove needs either NAME or --workspace LABEL")
     workspace = _workspace(args)
     path = workspace.root / "qvr.toml"
-    lock = workspace.edit_dependencies(
-        lambda text: dependency_edit(text, args.name, where=str(path)),
-        relock=not args.no_lock,
-        jobs=_lock_jobs(args),
-    )
-    print(f"removed {args.name} from {path}")
+    if args.workspace is not None:
+        label = args.workspace
+        lock = workspace.edit_dependencies(
+            lambda text: workspace_edit(text, label, where=str(path)),
+            relock=not args.no_lock,
+            jobs=_lock_jobs(args),
+        )
+        print(f"removed workspace {label} from {path}")
+    else:
+        lock = workspace.edit_dependencies(
+            lambda text: dependency_edit(text, args.name, where=str(path)),
+            relock=not args.no_lock,
+            jobs=_lock_jobs(args),
+        )
+        print(f"removed {args.name} from {path}")
     if lock is not None:
         print(f"wrote {workspace.root / 'qvr.lock'}")
     return 0
@@ -269,6 +333,36 @@ def _search_main(args: argparse.Namespace) -> int:
     return 0
 
 
+def _lineage_lines(directory: Path, publisher: str, name: str) -> list[str]:
+    """The lineage of a publication, as ``qvr info`` reports it.
+
+    The trusted indexes are the enclosing package's (`trust_set`), or the
+    Quivers registry outside a package.
+    """
+    view = ProvenanceView()
+    root = find_package_root(directory)
+    trust = (
+        trust_set(read_manifest(root), view)
+        if root is not None
+        else (actor_of(DEFAULT_INDEX_URL),)
+    )
+    did = publisher if is_did(publisher) else view.repository(publisher).did
+    publication = package_uri(did, name)
+    found = lineage_of(publication, lineages(successions(publication, view, trust)))
+    if len(found.publications) < 2:
+        return []
+    lines = [f"lineage    {found.head}"]
+    for step in found.successions:
+        how = ", ".join(f"{item.kind} by {did_of(item.uri)}" for item in step.evidence)
+        if found.publications.index(step.successor) <= found.publications.index(
+            publication
+        ):
+            lines.append(f"moved from {step.predecessor} ({how})")
+        else:
+            lines.append(f"moved to   {step.successor} ({how})")
+    return lines
+
+
 def _info_main(args: argparse.Namespace) -> int:
     directory = Path.cwd()
     name, version = _reference(args.dependency)
@@ -281,6 +375,9 @@ def _info_main(args: argparse.Namespace) -> int:
         print(f"registry   {url}")
     if package.grant is not None:
         print(f"grant      {package.grant.status}")
+    if package.publisher:
+        for line in _lineage_lines(directory, package.publisher, package.name):
+            print(line)
     for label, versions in (
         ("available", package.available),
         ("yanked", package.yanked),
@@ -415,6 +512,28 @@ def _workspaces(args: argparse.Namespace) -> tuple[Workspace, ...]:
     return (_workspace(args),)
 
 
+def _succession_lines(locked: Lockfile, publication: str) -> list[str]:
+    """The ``succeeds`` lines of a locked publication, newest step first."""
+    lines: list[str] = []
+    current = publication
+    seen = {current}
+    while True:
+        step = next(
+            (item for item in locked.successions if item.successor == current), None
+        )
+        if step is None or step.predecessor in seen:
+            return lines
+        how = ", ".join(
+            f"endorsed by {did_of(item.uri)}"
+            if item.kind == "endorsement"
+            else f"attested by {did_of(item.uri)} for {did_of(step.predecessor)}"
+            for item in step.evidence
+        )
+        lines.append(f"  succeeds {step.predecessor}" + (f" ({how})" if how else ""))
+        current = step.predecessor
+        seen.add(current)
+
+
 def _print_lock(workspace: Workspace, locked: Lockfile) -> None:
     for package in locked.packages:
         modules = len(package.modules)
@@ -424,6 +543,8 @@ def _print_lock(workspace: Workspace, locked: Lockfile) -> None:
             + (f" at {package.commit[:12]}" if package.commit else "")
             + f"), {modules} module{'s' if modules != 1 else ''}"
         )
+        for line in _succession_lines(locked, package.location):
+            print(line)
     for granted in locked.grants:
         note = "" if granted.status == "active" else f" ({granted.status})"
         print(
@@ -431,6 +552,11 @@ def _print_lock(workspace: Workspace, locked: Lockfile) -> None:
         )
     for handle in locked.handles:
         print(f"locked handle {handle.handle}: {handle.did}")
+    for release in locked.workspaces:
+        print(
+            f"locked workspace {release.uri} {release.version.render()} (record "
+            f"{release.record}): {', '.join(release.members)}"
+        )
     for owner, pins in (
         (locked.root, locked.data),
         *((package.name, package.data) for package in locked.packages),
@@ -493,6 +619,13 @@ def _graph_main(args: argparse.Namespace) -> int:
                     parents[child].append(parent)
         edges = {child: tuple(owners) for child, owners in parents.items()}
     seen: set[str] = set()
+    via: dict[str, list[str]] = {}
+    for release in lock.workspaces:
+        _did, label = split_workspace_uri(release.uri)
+        for member in release.members:
+            via.setdefault(member, []).append(
+                f"workspace {label} {release.version.render()}"
+            )
 
     pending = [(name, "", "")]
     while pending:
@@ -501,7 +634,8 @@ def _graph_main(args: argparse.Namespace) -> int:
         version = f" {pin.version.render()}" if pin is not None else ""
         children = edges.get(node, ())
         repeated = node in seen and bool(children)
-        print(f"{prefix}{marker}{node}{version}{' (*)' if repeated else ''}")
+        through = f" (via {', '.join(via[node])})" if node in via else ""
+        print(f"{prefix}{marker}{node}{version}{through}{' (*)' if repeated else ''}")
         if repeated:
             continue
         seen.add(node)
@@ -565,6 +699,20 @@ def bump_main(args: argparse.Namespace) -> int:
     return 0
 
 
+def _republished(reference: str | None) -> PublishedVersion | None:
+    """The release ``--republish @<publisher>/<name>@<version>`` names."""
+    if reference is None:
+        return None
+    named, version = _reference(reference)
+    if version is None:
+        raise ReleaseError(
+            f"--republish {reference}: name the release as "
+            "@<handle-or-did>/<name>@<version>"
+        )
+    publisher, name = parse_package_reference(named)
+    return Publisher.open(publisher).version(name, version)
+
+
 def publish_main(args: argparse.Namespace) -> int:
     """Run ``qvr publish``.
 
@@ -598,8 +746,14 @@ def publish_main(args: argparse.Namespace) -> int:
                 documentation=args.docs,
                 subdir=subdir,
                 dry_run=args.dry_run,
+                republish=_republished(args.republish),
             )
         else:
+            if args.republish is not None:
+                raise ReleaseError(
+                    "--republish names a release of another publisher; a git index "
+                    "has one publisher"
+                )
             entry = publish(
                 Path(target),
                 url,
@@ -684,6 +838,7 @@ def _metadata_main(args: argparse.Namespace) -> int:
         args.name,
         description=args.description,
         tags=tags,
+        source=args.source,
     )
     print(f"updated {args.name} metadata at {uri}")
     return 0
