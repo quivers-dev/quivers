@@ -18,6 +18,10 @@ import scipy.stats as st
 import torch
 
 from quivers.continuous._complex import ComplexNormal, ComplexWishart
+from quivers.continuous.programs import MonadicProgram
+from quivers.dsl import loads, parse
+from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
+from quivers.qiec.program_runtime import run_program
 
 _RNG = np.random.default_rng(3)
 _N = 3
@@ -193,3 +197,87 @@ def test_densities_differentiate_in_every_argument():
 def test_ill_posed_parameters_are_refused(build):
     with pytest.raises(ValueError):
         build()
+
+
+_PROGRAM = """object Dim : FinSet 2
+object Row : FinSet 2
+object Col : FinSet 2
+object One : FinSet 1
+program normal(mu : Complex[Fin Dim]) : One -> One
+    let z <- sample ComplexNormal(loc=mu, covariance_matrix=[[2.0, 0.5], [0.5, 1.0]]) [over=Dim]
+    return z
+
+program wishart(scale : Complex[Fin Row, Fin Col]) : One -> One
+    let w <- sample ComplexWishart(df=3.5, covariance_matrix=scale) [over=[Row, Col]]
+    return w
+export normal
+"""
+
+_SCALE = ((2.0 + 0j, 0.5 - 0.5j), (0.5 + 0.5j, 1.0 + 0j))
+
+
+type _Host = complex | tuple[_Host, ...]
+
+
+def _host(value: torch.Tensor) -> tuple[_Host, ...]:
+    """The nested Python complex values of a complex tensor.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        A complex tensor of rank at least one.
+
+    Returns
+    -------
+    tuple[_Host, ...]
+        Its entries as nested tuples of Python complex numbers.
+    """
+    return tuple(_host(item) if item.dim() else complex(item.item()) for item in value)
+
+
+@pytest.mark.parametrize(
+    ("name", "parameters", "site", "point", "law"),
+    [
+        (
+            "normal",
+            {"mu": torch.tensor([1j, 0.5 - 0.25j], dtype=torch.complex128)},
+            "z",
+            torch.tensor([0.3 + 0.2j, -1.0 + 1.5j], dtype=torch.complex128),
+            lambda: ComplexNormal(
+                torch.tensor([1j, 0.5 - 0.25j], dtype=torch.complex128),
+                covariance_matrix=torch.tensor([[2.0, 0.5], [0.5, 1.0]]).double(),
+            ),
+        ),
+        (
+            "wishart",
+            {"scale": torch.tensor(_SCALE, dtype=torch.complex128)},
+            "w",
+            torch.tensor(
+                ((3.0, 0.4 + 1.1j), (0.4 - 1.1j, 2.5)), dtype=torch.complex128
+            ),
+            lambda: ComplexWishart(
+                torch.tensor(3.5, dtype=torch.float64),
+                covariance_matrix=torch.tensor(_SCALE, dtype=torch.complex128),
+            ),
+        ),
+    ],
+)
+def test_programs_score_complex_draws_in_both_runtimes(
+    name, parameters, site, point, law
+):
+    expected = float(law().log_prob(point))
+    source = _PROGRAM.replace("export normal", f"export {name}")
+    compiled = loads(source).morphism
+    assert isinstance(compiled, MonadicProgram)
+    native = compiled.log_joint(torch.zeros(1, 1), {**parameters, site: point})
+    assert float(native) == pytest.approx(expected, abs=1e-12)
+    reference = run_program(
+        lower_qvr_to_qiec(parse(source)),
+        name,
+        data={key: _host(value) for key, value in parameters.items()},
+        sites={site: _host(point)},
+    )
+    assert float(reference.log_joint) == pytest.approx(expected, abs=1e-12)
+    draw = compiled.rsample(torch.zeros(1, 1), observations=dict(parameters))
+    assert isinstance(draw, torch.Tensor)
+    assert draw.is_complex()
