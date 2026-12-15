@@ -1498,11 +1498,15 @@ class Witness(dx.Model):
     projection : tuple[ReleasePair, ...]
         Its package projection; for a succession, its carried and paired releases joined to
         the successor's releases in lineage order.
+    via : MemberVia
+        The member edges its projection contributes: ``derivation`` for a derivation,
+        ``lineage`` for a succession, whose pairs continue one package's history.
     """
 
     claim: StrongRef
     established: bool
     projection: tuple[ReleasePair, ...]
+    via: MemberVia
 
 
 def member_relation(
@@ -1527,19 +1531,22 @@ def member_relation(
     Returns
     -------
     tuple[MemberEdge, ...]
-        Every (source member, target member) pair in the witnesses'
-        projection (``derivation``) or in lineage order (``lineage``), sorted.
+        Every (source member, target member) pair in a derivation witness's
+        projection (``derivation``), or in a succession witness's projection or
+        lineage order (``lineage``), sorted.
     """
     sources = _source_members(claim, membership)
     targets = membership.get(claim.target.uri, ())
-    derived = {pair for witness in witnesses for pair in witness.projection}
-    edges: list[MemberEdge] = []
+    witnessed = {
+        (pair, witness.via) for witness in witnesses for pair in witness.projection
+    }
+    edges: set[MemberEdge] = set()
     for source in sources:
         for target in targets:
-            if ReleasePair(source=source.uri, target=target.uri) in derived:
-                edges.append(MemberEdge(source=source, target=target, via="derivation"))
-            if ReleasePair(source=source.uri, target=target.uri) in order:
-                edges.append(MemberEdge(source=source, target=target, via="lineage"))
+            pair = ReleasePair(source=source.uri, target=target.uri)
+            for via in ("derivation", "lineage"):
+                if (pair, via) in witnessed or (via == "lineage" and pair in order):
+                    edges.add(MemberEdge(source=source, target=target, via=via))
     return tuple(
         sorted(edges, key=lambda edge: (edge.source.uri, edge.target.uri, edge.via))
     )

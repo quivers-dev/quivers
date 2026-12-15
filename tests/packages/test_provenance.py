@@ -33,6 +33,7 @@ from quivers.packages.provenance import (
     FromFile,
     LineageError,
     MemberEdge,
+    MemberVia,
     ModuleRef,
     Pair,
     Problem,
@@ -1119,8 +1120,11 @@ def _workspace_codes(
     established: bool = True,
     projection: tuple[ReleasePair, ...] = PROJECTION,
     membership: dict[str, tuple[StrongRef, ...]] = MEMBERSHIP,
+    via: MemberVia = "derivation",
 ) -> list[str]:
-    witness = Witness(claim=WITNESS, established=established, projection=projection)
+    witness = Witness(
+        claim=WITNESS, established=established, projection=projection, via=via
+    )
     return [
         problem.code
         for problem in check_workspace_derivation(
@@ -1135,7 +1139,9 @@ def _workspace_codes(
 
 def test_a_consistent_factoring_passes() -> None:
     assert _workspace_codes(_factored()) == []
-    witness = Witness(claim=WITNESS, established=True, projection=PROJECTION)
+    witness = Witness(
+        claim=WITNESS, established=True, projection=PROJECTION, via="derivation"
+    )
     edges = member_relation(_factored(), MEMBERSHIP, [witness], ORDER)
     assert {(edge.source.uri, edge.target.uri, edge.via) for edge in edges} == {
         (SOURCE_REF.uri, READING_REF.uri, "derivation"),
@@ -1149,6 +1155,28 @@ def test_factored_needs_a_derivation_edge() -> None:
     lineage_only = {**MEMBERSHIP, NEW_WORKSPACE.uri: (CCG_LATER,)}
     codes = _workspace_codes(_factored(witnesses=()), membership=lineage_only)
     assert codes == ["workspace-kind"]
+
+
+def test_a_succession_witness_contributes_lineage_edges_only() -> None:
+    carried = (ReleasePair(source=CCG.uri, target=CCG_LATER.uri),)
+    lineage_only = {**MEMBERSHIP, NEW_WORKSPACE.uri: (CCG_LATER,)}
+    succession = Witness(
+        claim=WITNESS, established=True, projection=carried, via="lineage"
+    )
+    edges = member_relation(_factored(), lineage_only, [succession], frozenset())
+    assert [(edge.source.uri, edge.target.uri, edge.via) for edge in edges] == [
+        (CCG.uri, CCG_LATER.uri, "lineage")
+    ]
+    codes = _workspace_codes(
+        _factored(), projection=carried, membership=lineage_only, via="lineage"
+    )
+    assert codes == ["workspace-kind"]
+    assert (
+        _workspace_codes(
+            _factored(), projection=carried, membership=lineage_only, via="derivation"
+        )
+        == []
+    )
 
 
 def test_witness_relevance() -> None:
@@ -1168,7 +1196,9 @@ def test_image_under_membership() -> None:
     membership = {**MEMBERSHIP, unrelated.uri: (_ref(CAROL, "z@0.1.0"),)}
     claim = _factored(sources=(OLD_WORKSPACE, unrelated), kind="merged")
     records = {**WORKSPACE_RECORDS, unrelated.uri: unrelated.cid}
-    witness = Witness(claim=WITNESS, established=True, projection=PROJECTION)
+    witness = Witness(
+        claim=WITNESS, established=True, projection=PROJECTION, via="derivation"
+    )
     found = check_workspace_derivation(
         claim, records=records, membership=membership, witnesses=[witness], order=ORDER
     )
@@ -1177,7 +1207,9 @@ def test_image_under_membership() -> None:
 
 
 def test_recorded_member_map() -> None:
-    witness = Witness(claim=WITNESS, established=True, projection=PROJECTION)
+    witness = Witness(
+        claim=WITNESS, established=True, projection=PROJECTION, via="derivation"
+    )
     edges = member_relation(_factored(), MEMBERSHIP, [witness], ORDER)
     extra = MemberEdge(source=CCG, target=READING_REF, via="derivation")
     assert _workspace_codes(_factored(members=(*edges, extra))) == [
@@ -1195,7 +1227,9 @@ def test_unaccounted_target_member() -> None:
         NEW_WORKSPACE.uri: (*MEMBERSHIP[NEW_WORKSPACE.uri], newcomer),
     }
     records_with = {**WORKSPACE_RECORDS, newcomer.uri: newcomer.cid}
-    witness = Witness(claim=WITNESS, established=True, projection=PROJECTION)
+    witness = Witness(
+        claim=WITNESS, established=True, projection=PROJECTION, via="derivation"
+    )
 
     def codes(claim: WorkspaceDerivation) -> list[str]:
         return [

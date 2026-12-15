@@ -1060,6 +1060,7 @@ def _witness(
                     key=lambda pair: (pair.source, pair.target),
                 )
             ),
+            via="derivation",
         )
     if collection == SUCCESSION_COLLECTION and live:
         succession = view.succession_claim(reference.uri)
@@ -1076,8 +1077,14 @@ def _witness(
             projection=tuple(
                 sorted(projection, key=lambda pair: (pair.source, pair.target))
             ),
+            via="lineage",
         )
-    return Witness(claim=reference, established=False, projection=())
+    return Witness(
+        claim=reference,
+        established=False,
+        projection=(),
+        via="lineage" if collection == SUCCESSION_COLLECTION else "derivation",
+    )
 
 
 def workspace_establishment(
