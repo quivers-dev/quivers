@@ -3,7 +3,8 @@
 A name a program reads without binding is one of its inputs unless it
 denotes a value of its own; a computation is a function value wherever a
 function is expected, so a program step passes it to a generic callee as a
-define does, at the callee's static arguments.
+define does, at the callee's static arguments. A lambda a program binds with
+``let`` is a function value in the same way, applied or passed on.
 """
 
 from __future__ import annotations
@@ -13,6 +14,8 @@ import torch
 
 from quivers.dsl import loads
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec.numbers import host_value
+from quivers.qiec.program_runtime import run_program
 
 _PROGRAM = """\
 import std.ode as O
@@ -130,3 +133,43 @@ export main
     )
     assert isinstance(value, torch.Tensor)
     assert float(value) == pytest.approx(1.5, abs=1e-12)
+
+
+_LAMBDAS = """\
+import std.ode as O
+
+object Row : FinSet 1
+
+define apply_twice(f : Real -> Real, x : Real) : Real !{} =
+    return f(f(x))
+
+program main : Row -> Row
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let g = x -> a * x
+    let y <- g(1.5)
+    let z <- apply_twice(g, 1.0)
+    let field = p -> p[1] * (1.0 - p[1])
+    let xs <- O.rk4[1, 2](field, 0.1, [0.5], [0.0, 0.1])
+    let w = y + z + xs[1, 0]
+    return w
+
+export main
+"""
+
+
+def test_a_program_let_of_a_lambda_is_a_function_value_on_both_machines() -> None:
+    model = loads(_LAMBDAS)
+    expected = 2.0 * 1.5 + 2.0 * 2.0 * 1.0 + _rk4_logistic(0.5, 0.1, 2)[1]
+    compiled = model.run(
+        "main", sites={"a": torch.tensor(2.0, dtype=torch.float64)}, seed=0
+    ).value
+    assert isinstance(compiled, torch.Tensor)
+    assert float(compiled) == pytest.approx(expected, rel=0.0, abs=1e-12)
+    reference = run_program(model.qiec, "main", data={}, sites={"a": 2.0})
+    assert host_value(reference.value) == pytest.approx(expected, rel=0.0, abs=1e-12)
+
+
+def test_a_program_let_of_a_lambda_of_another_type_is_refused() -> None:
+    source = _LAMBDAS.replace("let g = x -> a * x", "let g = x -> x > a")
+    with pytest.raises(QiecDiagnosticError, match="returns Bool, not Real"):
+        loads(source)
