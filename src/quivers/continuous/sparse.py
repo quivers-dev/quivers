@@ -668,6 +668,80 @@ def _static_indices(indices: Tensor | np.ndarray, name: str) -> np.ndarray:
     return array.astype(np.int64)
 
 
+_TENSOR_COORDINATES: OrderedDict[
+    tuple[int, int, int, int],
+    tuple[Tensor, int, Tensor, int, SparsePattern, Tensor],
+] = OrderedDict()
+_TENSOR_COORDINATES_SIZE = 256
+
+
+def _tensor_coordinates(
+    rows: Tensor | np.ndarray, cols: Tensor | np.ndarray, n_rows: int, n_cols: int
+) -> tuple[SparsePattern, Tensor]:
+    """The pattern and entry slots of coordinate indices, read once per tensor.
+
+    Index tensors are keyed by identity and version, so the same unmodified
+    tensors, as a program passes at every evaluation, skip the conversion,
+    the checks and the content hash of :func:`_coordinate_assembly`. The
+    cache holds the tensors, so an identity cannot be reused while its entry
+    lives. Arrays have no version and always take the content path.
+
+    Parameters
+    ----------
+    rows, cols : torch.Tensor or numpy.ndarray
+        Indices of shape ``(*index_batch, m)``.
+    n_rows, n_cols : int
+        The matrix dimensions.
+
+    Returns
+    -------
+    tuple[SparsePattern, torch.Tensor]
+        The pattern and, for every entry, its slot, of shape
+        ``(*index_batch, m)``.
+
+    Raises
+    ------
+    SparseStructureError
+        If the row and column indices differ in shape or an index is out of
+        range.
+    TypeError
+        If the indices are neither integers nor whole floating values, or
+        have no index axis.
+    """
+    if isinstance(rows, Tensor) and isinstance(cols, Tensor):
+        key = (id(rows), id(cols), n_rows, n_cols)
+        hit = _TENSOR_COORDINATES.get(key)
+        if (
+            hit is not None
+            and hit[0] is rows
+            and hit[1] == rows._version
+            and hit[2] is cols
+            and hit[3] == cols._version
+        ):
+            _TENSOR_COORDINATES.move_to_end(key)
+            return hit[4], hit[5]
+    row_array = _static_indices(rows, "row")
+    col_array = _static_indices(cols, "column")
+    if row_array.shape != col_array.shape:
+        raise SparseStructureError(
+            f"sparse row indices of shape {row_array.shape} and column indices "
+            f"of shape {col_array.shape}"
+        )
+    pattern, slot = _coordinate_assembly(row_array, col_array, n_rows, n_cols)
+    if isinstance(rows, Tensor) and isinstance(cols, Tensor):
+        _TENSOR_COORDINATES[(id(rows), id(cols), n_rows, n_cols)] = (
+            rows,
+            rows._version,
+            cols,
+            cols._version,
+            pattern,
+            slot,
+        )
+        if len(_TENSOR_COORDINATES) > _TENSOR_COORDINATES_SIZE:
+            _TENSOR_COORDINATES.popitem(last=False)
+    return pattern, slot
+
+
 def sparse_coo(
     rows: Tensor | np.ndarray,
     cols: Tensor | np.ndarray,
@@ -703,21 +777,14 @@ def sparse_coo(
     SparseStructureError
         If the index and value lengths differ or an index is out of range.
     """
-    row_array = _static_indices(rows, "row")
-    col_array = _static_indices(cols, "column")
-    if row_array.shape != col_array.shape:
-        raise SparseStructureError(
-            f"sparse row indices of shape {row_array.shape} and column indices "
-            f"of shape {col_array.shape}"
-        )
-    count = row_array.shape[-1]
+    pattern, slot = _tensor_coordinates(rows, cols, n_rows, n_cols)
+    count = slot.shape[-1]
     if values.dim() < 1 or values.shape[-1] != count:
         raise SparseStructureError(
             f"sparse construction has {count} positions and values of "
             f"shape {tuple(values.shape)}"
         )
-    index_batch = row_array.shape[:-1]
-    pattern, slot = _coordinate_assembly(row_array, col_array, n_rows, n_cols)
+    index_batch = slot.shape[:-1]
     slot = slot.to(values.device)
     batch = torch.broadcast_shapes(index_batch, values.shape[:-1])
     slot = slot.reshape(*index_batch, count).expand(*batch, count)
