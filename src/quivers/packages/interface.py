@@ -2,8 +2,10 @@
 
 What dependents of a package rely on is more than the names its modules
 export. A `PackageInterface` lists one `InterfaceSymbol` per exported
-declaration, per constructor, per sample site of an exported program, and
-per data parameter of an exported program, each with:
+declaration, per export of an exported module (at any depth, so the members
+of ``module Classic = Scale(Fast)`` are ``...Classic.rates``), per
+constructor, per sample site of an exported program, and per data parameter
+of an exported program, each with:
 
 * a *path*, how dependents spell it (``worlds.boolean.World``,
   ``worlds.boolean.model.prior``);
@@ -499,6 +501,64 @@ class SyntaxIdentities:
             self._reached[-1] = min(self._reached[-1], reached)
         return digest
 
+    def member(self, module: ModuleIdentity, name: str, kinds: tuple[str, ...]) -> str:
+        """The identity of a declaration the exposing core does not keep.
+
+        A declaration of a source or nested module is known by its resolved
+        syntax. A member of any other module (an application, a sealing) is
+        known by what that module is made of and the member's name there,
+        so equal applications give equal identities and a change to the
+        functor or to an argument changes them.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            The declaring module.
+        name : str
+            The declaration's name there.
+        kinds : tuple[str, ...]
+            Its declaration kinds, as name resolution reports them.
+
+        Returns
+        -------
+        str
+            The digest.
+
+        Raises
+        ------
+        InterfaceError
+            If a declaration's statements, or a module's content, cannot be
+            found.
+        """
+        if isinstance(module, SourceModule | NestedModule):
+            return self.identity(module, name)
+        return tagged_digest(
+            "interface-member-syntax", self._reference(module, name, kinds)
+        )
+
+    def members(self, module: ModuleIdentity, name: str) -> tuple[InterfaceEntry, ...]:
+        """The exports of a module a module declares, as its importers see them.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            The declaring module.
+        name : str
+            The nested module's name there.
+
+        Returns
+        -------
+        tuple[InterfaceEntry, ...]
+            The entries of a structure or a sealed module, each with the
+            module it is instantiated in as its origin; none for a functor,
+            whose members cannot be named until it is applied.
+        """
+        _graph, system = self._graph_of()
+        value = system.value(NestedModule(parent=module, name=name))
+        if value.form not in ("structure", "sealed"):
+            return ()
+        return value.interface.entries
+
     def _reference(
         self, module: ModuleIdentity, name: str, kinds: tuple[str, ...]
     ) -> CoreJson:
@@ -722,10 +782,18 @@ class _ModuleSymbols:
 
     def symbols(self) -> Iterable[InterfaceSymbol]:
         for entry in self.built.interface.entries:
-            yield from self._entry(entry)
+            yield from self._entry(entry, self.built.path)
 
-    def _entry(self, entry: InterfaceEntry) -> Iterable[InterfaceSymbol]:
-        path = f"{self.built.path}.{entry.name}"
+    def _entry(self, entry: InterfaceEntry, module: str) -> Iterable[InterfaceSymbol]:
+        path = f"{module}.{entry.name}"
+        yield from self._declared(entry, path)
+        if "module" in entry.kinds:
+            # A module's exports are symbols under its path, each identified
+            # by its declaration in the module it is instantiated in.
+            for member in self.syntax.members(entry.origin, entry.origin_name):
+                yield from self._entry(member, path)
+
+    def _declared(self, entry: InterfaceEntry, path: str) -> Iterable[InterfaceSymbol]:
         origin = f"{module_display(entry.origin)}.{entry.origin_name}"
         flat = _entry_flat_name(entry, self.root)
         kind = "/".join(entry.kinds) or "name"
@@ -737,7 +805,7 @@ class _ModuleSymbols:
         if found is None:
             # A declaration with no core form is known by its resolved
             # syntax, in which no spelling enters.
-            digest = self.syntax.identity(entry.origin, entry.origin_name)
+            digest = self.syntax.member(entry.origin, entry.origin_name, entry.kinds)
             yield InterfaceSymbol(
                 path=path,
                 kind=kind,
@@ -975,10 +1043,13 @@ def _declared_only(
     built: BuiltModule, syntax: SyntaxIdentities
 ) -> Iterable[InterfaceSymbol]:
     """The symbols of a module with no core: each known by its resolved syntax."""
-    for entry in built.interface.entries:
-        digest = syntax.identity(entry.origin, entry.origin_name)
+    pending = [(entry, built.path) for entry in built.interface.entries]
+    while pending:
+        entry, module = pending.pop()
+        path = f"{module}.{entry.name}"
+        digest = syntax.member(entry.origin, entry.origin_name, entry.kinds)
         yield InterfaceSymbol(
-            path=f"{built.path}.{entry.name}",
+            path=path,
             kind="/".join(entry.kinds) or "name",
             module=built.path,
             origin=f"{module_display(entry.origin)}.{entry.origin_name}",
@@ -987,6 +1058,9 @@ def _declared_only(
             body=digest,
             display=entry.signature,
         )
+        if "module" in entry.kinds:
+            members = syntax.members(entry.origin, entry.origin_name)
+            pending.extend((member, path) for member in members)
 
 
 def package_interface(
