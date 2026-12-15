@@ -242,6 +242,7 @@ nav:
         - Computations: reference/qvr/computations.md
         - Effects and handlers: reference/qvr/effects-and-handlers.md
         - Probabilistic programs: reference/qvr/probabilistic-programs.md
+        - Pushforwards and bijectors: reference/qvr/pushforwards.md
         - Generated computation graphs: reference/qvr/generated-computations.md
         - Relation declarations: reference/qvr/relation-declarations.qvr.md
       - Object languages:
@@ -506,6 +507,8 @@ nav:
       - Tensor Distribution Backend: api/continuous/tensor_backend.md
       - Programs: api/continuous/programs.md
       - Program Steps: api/continuous/program_steps.md
+      - Parameter Parts: api/continuous/parameter_parts.md
+      - Literal Precision: api/continuous/literal_precision.md
       - Plates: api/continuous/plate.md
       - Marginalized responses: api/continuous/marginal.md
       - Subsampled units: api/continuous/unit_subsets.md
@@ -517,6 +520,7 @@ nav:
       - Gaussian Markov Random Fields: api/continuous/gmrf.md
       - Stationary Series: api/continuous/stationary.md
       - Kalman Steps: api/continuous/kalman.md
+      - Chain Draws: api/continuous/chain_draws.md
       - Scan: api/continuous/scan.md
       - Boundaries: api/continuous/boundaries.md
       - Flows: api/continuous/flows.md
@@ -579,7 +583,9 @@ nav:
       - Predictive: api/inference/predictive.md
       - Unit likelihoods: api/inference/units.md
       - Prior sampling: api/inference/prior.md
+      - Forward runs: api/inference/forward.md
       - Pathfinder: api/inference/pathfinder.md
+      - Posterior modes and Laplace: api/inference/modes.md
       - Proximal MAP: api/inference/proximal.md
       - Simulation-based inference: api/inference/simulation.md
     - Data:
