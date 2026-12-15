@@ -117,8 +117,9 @@ def test_summands_with_shared_paths_or_a_repeated_package_are_refused() -> None:
     again = _interface("core", "0.2.0", "core.z.q")
     with pytest.raises(LensError, match="names core twice"):
         DependencyLens.from_relation((SOURCE,), (CORE, again), [], "l")
-    with pytest.raises(LensError, match="at least one interface per side"):
-        DependencyLens.from_relation((), (CORE,), [], "l")
+    empty = DependencyLens.from_relation((SOURCE,), (), [], "l")
+    assert empty.removed == tuple(sorted(s.path for s in SOURCE.symbols))
+    assert empty.new_version is None
 
 
 def test_between_is_from_relation_over_kept_paths_and_renames() -> None:

@@ -351,7 +351,8 @@ class DependencyLens(dx.Model):
         old, new : Sequence[PackageInterface]
             The summands of each side; their symbol paths must be disjoint
             (each starts with its package's name) and each package appears
-            once.
+            once. A side may be empty (the empty coproduct): every old
+            symbol of a lens into it is removed.
         pairs : Iterable[tuple[str, str]]
             The relation, as (old path, new path) pairs.
         label : str
@@ -372,8 +373,6 @@ class DependencyLens(dx.Model):
             its side does not have, an old path has two images, or panproto
             cannot derive the residual chain.
         """
-        if not old or not new:
-            raise LensError(f"the lens {label} needs at least one interface per side")
         old_paths = _summand_paths("old", old)
         new_paths = _summand_paths("new", new)
         old_known = set(old_paths)
