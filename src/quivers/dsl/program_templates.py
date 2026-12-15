@@ -50,10 +50,6 @@ from quivers.dsl.ast_nodes import (
     DrawArgScalar,
     LetExprFactor,
     LetExprLiteral,
-    LetExprBool,
-    LetExprUnit,
-    LetExprList,
-    LetExprIndex,
     LetExprNode,
     LetExprTuple,
     LetExprVar,
@@ -81,6 +77,7 @@ from quivers.dsl.ast_nodes import (
     TypeName,
 )
 from quivers.dsl.ast_nodes.program_steps import ApplyBinding
+from quivers.dsl.draw_value_calls import NotAValue, argument_expression
 from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.let_expr_traversal import (
     free_let_names,
@@ -223,41 +220,31 @@ def validate_program_application(
 
 
 def draw_argument_expression(argument: DrawArg) -> LetExprNode:
-    """Represent a value argument with the existing pure expression tree."""
-    if isinstance(argument, DrawArgScalar):
-        return LetExprLiteral(
-            value=argument.value,
-            integral=isinstance(argument.value, int),
-            line=argument.line,
-            col=argument.col,
-        )
-    if isinstance(argument, DrawArgName):
-        if argument.text in {"true", "false"}:
-            return LetExprBool(
-                value=argument.text == "true", line=argument.line, col=argument.col
-            )
-        if argument.text == "unit":
-            return LetExprUnit(line=argument.line, col=argument.col)
-        return LetExprVar(name=argument.text, line=argument.line, col=argument.col)
-    if isinstance(argument, DrawArgList):
-        return LetExprList(
-            items=tuple(draw_argument_expression(item) for item in argument.items)
-        )
-    if isinstance(argument, DrawArgIndex):
+    """Represent a value argument with the existing pure expression tree.
 
-        def index_expression(index: str) -> LetExprNode:
-            try:
-                return LetExprLiteral(value=int(index), integral=True)
-            except ValueError:
-                return LetExprVar(name=index)
+    Parameters
+    ----------
+    argument : DrawArg
+        A number, a name, an indexed name, a list, or the call of a pure
+        builtin.
 
-        return LetExprIndex(
-            array=LetExprVar(name=argument.name),
-            indices=tuple(index_expression(index) for index in argument.indices),
-        )
-    raise TemplateError(
-        f"a runtime program argument must be a value, not {argument.kind!r}"
-    )
+    Returns
+    -------
+    LetExprNode
+        The same value as an expression.
+
+    Raises
+    ------
+    TemplateError
+        If the argument is not a value, such as a nested distribution.
+    """
+    try:
+        return argument_expression(argument)
+    except NotAValue as error:
+        raise TemplateError(
+            f"a runtime program argument must be a value, not {argument.kind!r}: "
+            f"{error}"
+        ) from error
 
 
 def template_bindings(

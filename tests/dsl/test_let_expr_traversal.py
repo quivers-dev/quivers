@@ -22,6 +22,7 @@ from quivers.dsl.ast_nodes import (
     LetExprLambda,
     LetExprList,
     LetExprLiteral,
+    LetExprImaginary,
     LetExprMethodCall,
     LetExprNode,
     LetExprProjection,
@@ -89,6 +90,7 @@ def test_every_expanded_surface_variant_has_an_explicit_traversal_case() -> None
     leaf = _var("x")
     samples: tuple[LetExprNode, ...] = (
         LetExprLiteral(value=1, integral=True),
+        LetExprImaginary(value=2.5),
         LetExprBool(value=True),
         LetExprUnit(),
         leaf,

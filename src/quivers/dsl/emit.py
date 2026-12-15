@@ -189,6 +189,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprLambda,
     LetExprList,
     LetExprLiteral,
+    LetExprImaginary,
     LetExprMethodCall,
     LetExprNode,
     LetExprString,
@@ -1143,6 +1144,8 @@ def _emit_let_expr(e: LetExprNode) -> str:
         if e.integral and e.value == int(e.value):
             return str(int(e.value))
         return _emit_number(e.value)
+    if isinstance(e, LetExprImaginary):
+        return f"{_emit_number(e.value)}i"
     if isinstance(e, LetExprBool):
         return "true" if e.value else "false"
     if isinstance(e, LetExprUnit):
@@ -1236,6 +1239,7 @@ def _emit_injection_payload(e: LetExprNode) -> str:
         e,
         LetExprVar
         | LetExprLiteral
+        | LetExprImaginary
         | LetExprTuple
         | LetExprString
         | LetExprBool

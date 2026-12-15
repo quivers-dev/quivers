@@ -147,6 +147,28 @@ class LetExprLiteral(LetExprNode):
     kind: Literal["let_expr_literal"] = "let_expr_literal"
 
 
+class LetExprImaginary(LetExprNode):
+    """Imaginary literal ``2.5i`` in an expression.
+
+    Parameters
+    ----------
+    value
+        The literal's magnitude: ``2.5i`` is ``2.5`` times the imaginary
+        unit, a value of type ``Complex``.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"let_expr_imaginary"``.
+    """
+
+    value: float
+    line: int = 0
+    col: int = 0
+    kind: Literal["let_expr_imaginary"] = "let_expr_imaginary"
+
+
 class LetExprBool(LetExprNode):
     """Boolean literal ``true`` or ``false``.
 
@@ -390,6 +412,7 @@ __all__ = [
     "LetExprUnaryOp",
     "LetExprCall",
     "LetExprLiteral",
+    "LetExprImaginary",
     "LetExprVar",
     "LetExprIndex",
     "LetExprString",

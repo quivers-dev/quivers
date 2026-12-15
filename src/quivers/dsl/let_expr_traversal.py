@@ -95,6 +95,7 @@ def let_expr_children(
     if isinstance(
         expr,
         surface.LetExprLiteral
+        | surface.LetExprImaginary
         | surface.LetExprBool
         | surface.LetExprUnit
         | surface.LetExprVar
@@ -225,6 +226,7 @@ def map_let_expr(
         if isinstance(
             node,
             surface.LetExprLiteral
+            | surface.LetExprImaginary
             | surface.LetExprBool
             | surface.LetExprUnit
             | surface.LetExprVar
@@ -590,6 +592,7 @@ def substitute_let_expr(
         if isinstance(
             node,
             surface.LetExprLiteral
+            | surface.LetExprImaginary
             | surface.LetExprBool
             | surface.LetExprUnit
             | surface.LetExprString

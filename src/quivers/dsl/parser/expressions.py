@@ -44,6 +44,7 @@ from quivers.dsl.ast_nodes import (
     LetExprLambda,
     LetExprList,
     LetExprLiteral,
+    LetExprImaginary,
     LetExprMethodCall,
     LetExprNode,
     LetExprProjection,
@@ -898,6 +899,8 @@ def _walk_let_arith(t: _Tree, vid: str) -> LetExprNode:
             line=line,
             col=col,
         )
+    if k == "let_imaginary":
+        return LetExprImaginary(value=float(t.text(vid)[:-1]), line=line, col=col)
     if k == "let_bool":
         return LetExprBool(value=t.text(vid) == "true", line=line, col=col)
     if k == "let_unit":
