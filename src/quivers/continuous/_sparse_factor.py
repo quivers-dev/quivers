@@ -461,8 +461,8 @@ def _scipy_matrix(
     )
 
 
-def factor_symmetric(pattern: SparsePattern, values: np.ndarray) -> SymmetricFactor:
-    """Factor one symmetric positive-definite sparse matrix.
+def _symmetric_lu(pattern: SparsePattern, values: np.ndarray) -> scipy_linalg.SuperLU:
+    """Factor one symmetric positive-definite sparse matrix, for solves.
 
     Parameters
     ----------
@@ -474,8 +474,8 @@ def factor_symmetric(pattern: SparsePattern, values: np.ndarray) -> SymmetricFac
 
     Returns
     -------
-    SymmetricFactor
-        The factorization.
+    scipy.sparse.linalg.SuperLU
+        The symmetric-mode factorization, without pivoting off the diagonal.
 
     Raises
     ------
@@ -505,15 +505,44 @@ def factor_symmetric(pattern: SparsePattern, values: np.ndarray) -> SymmetricFac
         raise NotPositiveDefinite(
             "sparse matrix needed pivoting: not positive definite"
         )
-    diagonal = lu.U.diagonal()
-    if not np.all(diagonal > 0):
+    if not np.all(lu.U.diagonal() > 0):
         raise NotPositiveDefinite(
             "sparse matrix has a nonpositive pivot: not positive definite"
         )
+    return lu
+
+
+def factor_symmetric(pattern: SparsePattern, values: np.ndarray) -> SymmetricFactor:
+    """Factor one symmetric positive-definite sparse matrix.
+
+    Parameters
+    ----------
+    pattern : SparsePattern
+        A square pattern.
+    values : numpy.ndarray
+        Values aligned with the pattern. Only symmetric matrices are
+        meaningful; the factorization reads both triangles.
+
+    Returns
+    -------
+    SymmetricFactor
+        The factorization.
+
+    Raises
+    ------
+    SparseStructureError
+        If the pattern is not square.
+    NotPositiveDefinite
+        If the matrix is not numerically symmetric positive definite.
+    """
+    lu = _symmetric_lu(pattern, values)
     lower = lu.L.tocsc()
     lower.sort_indices()
     return SymmetricFactor(
-        lu=lu, lower=lower, diagonal=diagonal, permutation=lu.perm_c.astype(np.int64)
+        lu=lu,
+        lower=lower,
+        diagonal=lu.U.diagonal(),
+        permutation=lu.perm_c.astype(np.int64),
     )
 
 
@@ -713,8 +742,10 @@ class _SparseSolve(torch.autograd.Function):
         factors: list[_Solver] = []
         for member, row in enumerate(rows):
             if positive_definite:
-                factor = factor_symmetric(pattern, row)
-                solutions[member] = factor.solve(right[member])
+                # A solve and its adjoint need the factorization alone, not
+                # the lower factor that selected inversion reads.
+                factor = _symmetric_lu(pattern, row)
+                solutions[member] = factor.solve(np.ascontiguousarray(right[member]))
             else:
                 factor = _general_lu(pattern, row)
                 solutions[member] = factor.solve(np.ascontiguousarray(right[member]))

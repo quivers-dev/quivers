@@ -333,6 +333,68 @@ def _assembly(
     return entry
 
 
+_COORDINATE_CACHE: OrderedDict[bytes, tuple[SparsePattern, Tensor]] = OrderedDict()
+_COORDINATE_CACHE_SIZE = 256
+
+
+def _coordinate_assembly(
+    rows: np.ndarray, cols: np.ndarray, n_rows: int, n_cols: int
+) -> tuple[SparsePattern, Tensor]:
+    """Cache the pattern and entry slots of a batch of coordinate triples.
+
+    The members of an index batch share the union of their positions;
+    each entry's slot is its position's place in that pattern. Both are
+    functions of the indices' content alone, so repeated assembly from
+    the same indices, as every evaluation of a program does, reads them
+    from the cache.
+
+    Parameters
+    ----------
+    rows, cols : numpy.ndarray
+        ``int64`` indices of shape ``(*index_batch, m)``.
+    n_rows, n_cols : int
+        The matrix dimensions.
+
+    Returns
+    -------
+    tuple[SparsePattern, torch.Tensor]
+        The pattern and, for every entry, its slot, of shape
+        ``(*index_batch, m)``.
+    """
+    rows = np.ascontiguousarray(rows, dtype=np.int64)
+    cols = np.ascontiguousarray(cols, dtype=np.int64)
+    digest = hashlib.blake2b(digest_size=20)
+    digest.update(
+        np.array([n_rows, n_cols, rows.ndim, *rows.shape], dtype=np.int64).tobytes()
+    )
+    digest.update(rows.tobytes())
+    digest.update(cols.tobytes())
+    key = digest.digest()
+    hit = _COORDINATE_CACHE.get(key)
+    if hit is not None:
+        _COORDINATE_CACHE.move_to_end(key)
+        return hit
+    count = rows.shape[-1]
+    coordinates = np.concatenate(
+        [rows.reshape(-1, count), cols.reshape(-1, count)], axis=1
+    )
+    distinct, member = np.unique(coordinates, axis=0, return_inverse=True)
+    pattern, slot = _assembly(
+        distinct[:, :count].reshape(-1),
+        distinct[:, count:].reshape(-1),
+        n_rows,
+        n_cols,
+    )
+    slots = slot.reshape(len(distinct), count)[
+        torch.from_numpy(member.reshape(-1).astype(np.int64))
+    ].reshape(*rows.shape)
+    entry = (pattern, slots)
+    _COORDINATE_CACHE[key] = entry
+    if len(_COORDINATE_CACHE) > _COORDINATE_CACHE_SIZE:
+        _COORDINATE_CACHE.popitem(last=False)
+    return entry
+
+
 _INDEX_CACHE: OrderedDict[tuple[int, str], tuple[np.ndarray, Tensor]] = OrderedDict()
 _INDEX_CACHE_SIZE = 4096
 
@@ -655,18 +717,8 @@ def sparse_coo(
             f"shape {tuple(values.shape)}"
         )
     index_batch = row_array.shape[:-1]
-    coordinates = np.concatenate(
-        [row_array.reshape(-1, count), col_array.reshape(-1, count)], axis=1
-    )
-    distinct, member = np.unique(coordinates, axis=0, return_inverse=True)
-    pattern, slot = _assembly(
-        distinct[:, :count].reshape(-1),
-        distinct[:, count:].reshape(-1),
-        n_rows,
-        n_cols,
-    )
-    slot = slot.to(values.device).reshape(len(distinct), count)
-    slot = slot[torch.as_tensor(member.reshape(-1), device=values.device)]
+    pattern, slot = _coordinate_assembly(row_array, col_array, n_rows, n_cols)
+    slot = slot.to(values.device)
     batch = torch.broadcast_shapes(index_batch, values.shape[:-1])
     slot = slot.reshape(*index_batch, count).expand(*batch, count)
     assembled = values.new_zeros((*batch, pattern.nnz)).scatter_add(
