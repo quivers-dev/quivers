@@ -55,6 +55,8 @@ from quivers.packages.atrepo import (
     JsonObject,
     JsonValue,
     RecordRepository,
+    actor_of,
+    is_atproto_index,
     StoredRecord,
 )
 from quivers.packages.claims import (
@@ -68,6 +70,7 @@ from quivers.packages.claims import (
     establish,
 )
 from quivers.packages.index import PackageIndexError
+from quivers.packages.manifest import DEFAULT_INDEX_NAME, IndexSource, Manifest
 from quivers.packages.lineage import (
     LineageError,
     StrongRef,
@@ -914,6 +917,41 @@ class ProvenanceView:
         return tuple(sorted(found, key=lambda item: item.entry.version.key()))
 
 
+def trust_set(manifest: Manifest, view: ProvenanceView) -> tuple[str, ...]:
+    """The DIDs of the indexes a build trusts for provenance.
+
+    These are the atproto indexes the manifest's ``[indexes]`` declares, plus the
+    index named ``default`` (the Quivers registry unless the manifest
+    redeclares it) when a dependency resolves through it.
+
+    Parameters
+    ----------
+    manifest : Manifest
+        The root manifest.
+    view : ProvenanceView
+        Resolves an index declared by handle to its DID.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The DIDs, sorted.
+    """
+    urls = {index.url for index in manifest.indexes}
+    if any(
+        isinstance(dependency.source, IndexSource)
+        and dependency.source.index == DEFAULT_INDEX_NAME
+        for dependency in manifest.dependencies
+    ):
+        urls.add(manifest.index_url(DEFAULT_INDEX_NAME))
+    found: set[str] = set()
+    for url in urls:
+        if not is_atproto_index(url):
+            continue
+        actor = actor_of(url)
+        found.add(actor if actor.startswith("did:") else view.repository(actor).did)
+    return tuple(sorted(found))
+
+
 # -- checking and establishing a succession ------------------------------------------
 
 
@@ -1656,4 +1694,5 @@ __all__ = [
     "succession_problems",
     "succession_record",
     "successions",
+    "trust_set",
 ]
