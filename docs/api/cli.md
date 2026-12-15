@@ -81,6 +81,16 @@ Flags:
   ([migrating dependents of a package](../guides/migration.md#migrating-dependents-of-a-package)).
   Every place that names a removed symbol is listed with its location and its file is left
   unchanged; the exit status is then 1.
+- `--derivation URI` (repeatable): migrate the modules of the package containing the working
+  directory (or `--package DIR`), its `qvr.toml`, and the run records given as paths, across
+  established derivations of its dependencies, composed in the order given
+  ([migrating across a derivation](../guides/migration.md#migrating-across-a-derivation)). With
+  `--derivation`, `--to PACKAGE` (repeatable) chooses a target package for a used symbol that was
+  duplicated into several targets. `--dry-run` prints the manifest edit and the files that would
+  change. A place with no lens (a dropped, unaccounted, or major-adapted symbol) is listed with the
+  derivation's reason and its file is left unchanged; the exit status is then 1. Refusals exit 2:
+  `migration-not-established`, `migration-ambiguous`, `migration-source-unlocked`,
+  `migration-inconsistent`, `migration-target-unknown`, `migration-target-version`.
 
 Directory arguments are walked recursively, and individual `.qvr`
 files may also be given. Markdown files, including literate `.qvr.md`

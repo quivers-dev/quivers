@@ -286,6 +286,73 @@ A dependency lens only respells names, so it preserves meaning in the sense of t
 migrated module's declarations have the content hashes against the new dependency that they had
 against the old one, and a migrated run record replays to the same values.
 
+## Migrating across a derivation {#migrating-across-a-derivation}
+
+When a dependency is split, merged, or moved symbol by symbol into other packages, the publisher of
+the new packages records a [derivation](../semantics/provenance.md#derivations): a relation
+between the exported symbols of the source releases and those of the target releases, with a
+reason for each source symbol it drops. Once the derivation is established (every account whose
+releases it uses as sources has endorsed it, or a trusted index attests for that account), its
+relation is a dependency lens
+([`DependencyLens.from_relation`][quivers.packages.lenses.DependencyLens.from_relation]) from the
+source packages to the target packages, and `qvr migrate --derivation` applies it to a dependent
+([`DerivationMigrator`][quivers.packages.derivation_migration.DerivationMigrator]):
+
+```bash
+qvr migrate --derivation at://did:plc:lab/dev.quivers.package.derivation/3mbx4k2a --dry-run
+qvr migrate --derivation at://did:plc:lab/dev.quivers.package.derivation/3mbx4k2a runs/*.json
+```
+
+1. **Sources.** The lockfile names the source releases the package is locked to: an atproto
+   dependency by its version record's URI and CID, any other by its version and module pins, which
+   must equal the release record's. A lockfile holding another release of a source package is
+   refused (`migration-source-unlocked`): migrate to the source release and lock first.
+2. **Lens.** Every place the package's modules name a symbol of those releases is a use. The target
+   releases its uses may map to are built from their version records, and the derivation's
+   relation is restricted to the uses. Each pair's label is recomputed from the two built symbols
+   (a recorded symbol whose kind, identity, or body differs from the build is refused as
+   `migration-inconsistent`), and the pairs a dependent follows are those labeled `same` or
+   `renamed` (equal kind, identity, and body) or `adapted` with a patch or minor change, the change
+   a compatible upgrade brings. A declaration whose content hash includes its name (a category, a
+   morphism, an encoder, a decoder, a relation, a theory) is never `renamed`: under another name it
+   is `adapted`. Each used symbol must have exactly one such image.
+3. **Choosing targets.** A symbol duplicated into several targets is ambiguous. The image in a
+   package the manifest already depends on, or in a package named with `--to PACKAGE` (repeatable),
+   is taken when exactly one image is in such a package; otherwise the command is refused as
+   `migration-ambiguous`, naming each symbol and its images. `--to` naming a package that is not a
+   target is refused as `migration-target-unknown`.
+4. **Manifest.** The command edits `qvr.toml`. It adds each target package some use maps to, at the
+   target release's version: by name when an index in `[indexes]` grants that name to the target's
+   publication, by publisher reference (`package = "@did:plc:.../name"`) otherwise; a target the
+   manifest already names through an index or a publisher has its minimum raised. It removes each
+   source package that no module left on it still names. The edited manifest is resolved before
+   anything is written, and its build must select exactly the target releases
+   (`migration-target-version` otherwise). Run `qvr lock` afterwards, as for any manifest edit.
+5. **Modules and records.** Names, import paths, and split imports are rewritten exactly as for
+   [symbols that moved to another module](#symbols-that-moved-to-another-module), and the result
+   passes the same gates. Site identities do not depend on module paths, so a program moved `same`
+   keeps every site, and the run records given as paths migrate with it.
+6. **What has no lens.** A use of a symbol the derivation drops, does not account for, or adapts
+   with a major change (or of a different kind) is listed as `unmigratable` with the derivation's
+   reason, its file is left unchanged, and the command exits 1:
+
+   ```text
+   src/model.qvr:5:14: unmigratable: models.electromagnetic.mode: dropped in the derivation at://did:plc:lab/dev.quivers.package.derivation/3mbx4k2a: Each package fixes its modality.
+   src/model.qvr:4:14: unmigratable: models.electromagnetic.predict: the derivation at://did:plc:lab/dev.quivers.package.derivation/3mbx4k2a relates it only to eeg.forward.predict (adapted with a major change); a dependent follows same, renamed, and adapted pairs of at most a minor change
+   ```
+
+A derivation whose parties have not all endorsed it is refused (`migration-not-established`), as is
+one that is disputed by a trusted index or revoked.
+
+**Successive derivations.** `qvr migrate --derivation URI1 --derivation URI2` migrates across both
+at once. The relations compose in the order given
+([relational composition](https://en.wikipedia.org/wiki/Composition_of_relations)): each step maps
+the symbols of its own source releases and leaves every other symbol where it is, a symbol dropped
+or unaccounted at any step reports that step's reason, and each composite pair's label is
+recomputed from its endpoints, so only the first sources and the last targets are built. The result
+equals migrating twice, with `qvr lock` in between, except for the fresh alias of an import split
+by the first step, which migrating at once names after its final module.
+
 ## VCS blame on migration failure
 
 When a hop has no converter for a declaration's kind, the migrator looks up the rule in
