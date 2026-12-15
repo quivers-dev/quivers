@@ -7,7 +7,11 @@ runtime as a closed form computed with Torch and SciPy. Values agree to
 is a sum of at most a few dozen double-precision terms.
 """
 
+from collections.abc import Callable
+from types import ModuleType
+
 import numpy as np
+import pyro
 import pytest
 import scipy.linalg
 import torch
@@ -283,3 +287,47 @@ def test_each_target_renders_a_declared_spelling_or_refuses_by_declaration(
     )
     if isinstance(spelling, KernelRefused):
         assert any(spelling.reason in kind for kind in refusal.value.kinds)
+
+
+_EXECUTED = """
+object Resp : FinSet 3
+
+program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Resp
+    let scale <- sample HalfNormal(scale=1.0)
+    let covariance = scale * scale * left
+    let e = eigh(covariance)
+    let d = slogdet(covariance)
+    let f = qr(covariance, mode="complete")
+    let spectral = e.values + d.logabs * v + matmul(f.q, matmul(f.r, v))
+    let inverted = matmul(pinv(covariance, 1e-10), v) + solve(covariance, v)
+    let powered = matmul(matrix_power(covariance, n=2), v) + logdet_pd(covariance) * v
+    let m = spectral + inverted + powered + matmul(expm(0.1 * covariance), v)
+    observe y : Resp <- Normal(loc=m, scale=0.5)
+    return y
+
+export model
+"""
+
+
+def test_the_rendered_pyro_model_scores_as_the_reference_machine():
+    # Records (eigh, slogdet, qr), keyword options and operands (qr's mode,
+    # pinv's rtol, matrix_power's n), and plain calls, executed in Pyro.
+    namespace: dict[str, Callable[..., torch.Tensor] | ModuleType] = {}
+    exec(_rendered(transpile(parse(_EXECUTED), target="pyro")), namespace)
+    model = namespace["model"]
+    assert callable(model)
+    scale = torch.tensor(_S, dtype=torch.float64)
+    conditioned = pyro.poutine.condition(model, data={"scale": scale})
+    recorded = pyro.poutine.trace(conditioned).get_trace(_A, _B, y=_Y)
+    reference = loads(_EXECUTED).run(
+        "model",
+        _host(_A),
+        _host(_B),
+        data={"y": _host(_Y)},
+        sites={"scale": _S},
+        seed=0,
+    )
+    assert reference.log_joint is not None
+    assert float(recorded.log_prob_sum()) == pytest.approx(
+        float(reference.log_joint), rel=1e-10
+    )

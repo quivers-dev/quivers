@@ -138,7 +138,7 @@ A derivative taken through `eigh` or `svd` that depends only on gauge-invariant 
 
 ## Transpilation
 
-A target renders a builtin only if the target's library computes it exactly on batched operands. A builtin with static options or a record result is not rendered in a let expression, so every target refuses it. Every other target refuses a builtin by name, quoting the kernel's declaration.
+A target renders a builtin only if the target's library computes it exactly on batched operands, with the same options and outputs. Options and tolerances are passed by keyword, and a record result is read field by field from the library's tuple; only the Python targets render keyword calls and tuple results. `svd` is not spelled because the libraries return $v^*$ where the builtin returns $v$. `lstsq` is not spelled because their solvers are not the pseudo-inverse's minimum-norm solution at a cut. The norms are not spelled because the libraries do not take `ord` as a string, and the triangular and Cholesky solves because the libraries take no vector right-hand side. Every target without a spelling refuses a builtin by name, quoting the kernel's declaration.
 
 | Builtin | Pyro | NumPyro | Edward2 |
 | --- | --- | --- | --- |
@@ -155,6 +155,12 @@ A target renders a builtin only if the target's library computes it exactly on b
 | `eigvalsh` | `torch.linalg.eigvalsh` | `jnp.linalg.eigvalsh` | `tf.linalg.eigvalsh` |
 | `svdvals` | `torch.linalg.svdvals` | `jnp.linalg.svdvals` | |
 | `expm` | `torch.linalg.matrix_exp` | `jax.scipy.linalg.expm` | `tf.linalg.expm` |
+| `slogdet` | `torch.linalg.slogdet` | `jnp.linalg.slogdet` | `tf.linalg.slogdet` |
+| `eigh` | `torch.linalg.eigh` | `jnp.linalg.eigh` | `tf.linalg.eigh` |
+| `qr` | `torch.linalg.qr` | `jnp.linalg.qr` | |
+| `pinv` | `torch.linalg.pinv` | `jnp.linalg.pinv` | |
+| `matrix_rank` | `torch.linalg.matrix_rank` | | |
+| `matrix_power` | `torch.linalg.matrix_power` | `jnp.linalg.matrix_power` | |
 
 The table covers builtins in a program's `let` steps. A computation (`define`) that applies one of these builtins runs on a target's QIEC runtime, and no runtime implements them, so every target refuses such a computation with the kind `qiec:capability:tensor-kernel:<computation>`.
 
