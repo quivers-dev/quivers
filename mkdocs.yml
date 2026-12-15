@@ -224,6 +224,7 @@ nav:
       - Mixins, holes, linking, and sites: reference/qvr/linking-and-sites.md
       - Packages, lockfiles, and versions: reference/qvr/packages.md
       - Experiments: reference/qvr/experiments.md
+      - Resampling and cluster inference: reference/qvr/resampling-and-cluster-inference.md
       - Literate modules: reference/qvr/literate-modules.md
     - Language reference:
       - Overview: reference/qvr/index.md
@@ -233,6 +234,9 @@ nav:
         - Tensors indexed by finite types: reference/qvr/finite-axes.md
         - Finite collection expressions: reference/qvr/collection-expressions.qvr.md
         - Dense linear algebra: reference/qvr/linear-algebra.md
+        - Complex numbers: reference/qvr/complex-numbers.md
+        - Fourier transforms: reference/qvr/fourier-transforms.md
+        - Convolution and filtering: reference/qvr/convolution-and-filtering.md
         - Axes, order statistics, and compaction: reference/qvr/axes-and-order-statistics.md
       - Computations, effects, and programs:
         - Computations: reference/qvr/computations.md
@@ -419,6 +423,7 @@ nav:
       - Exact numbers: api/core/exact.md
       - Laws: api/core/laws.md
       - Spanning trees: api/core/spanning.md
+      - Signal processing: api/core/signal.md
       - Carriers: api/core/carriers.md
       - Morphisms: api/core/morphisms.md
       - Relation engine: api/core/relation-engine.md
@@ -624,6 +629,9 @@ nav:
       - Pinned data: api/experiments/data.md
       - Finite learning: api/learning.md
       - Inference methods: api/experiments/methods.md
+      - Evidence estimators: api/experiments/evidence.md
+      - Model comparison: api/experiments/comparison.md
+      - Resampling nulls: api/experiments/resampling.md
       - Reference checks: api/experiments/check.md
       - Provenance: api/experiments/provenance.md
       - Errors: api/experiments/errors.md
@@ -710,6 +718,7 @@ nav:
       - Checking: api/qiec/checking.md
       - Canonical types: api/qiec/canonical.md
       - Families: api/qiec/families.md
+      - Bijectors: api/qiec/bijectors.md
       - Chain messages: api/qiec/chain_messages.md
       - Primitives: api/qiec/primitives.md
       - Tensor kernels: api/qiec/tensor_kernels.md

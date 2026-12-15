@@ -36,7 +36,7 @@ explicitly or inferred is independent of that distinction. The
 [cross-construct parameter reference](index.md#parameter-telescopes) relates
 program inputs to constructors, effects, handlers, and family indices.
 
-The built-in value types are `Unit`, `Bool`, `Int`, `Real`, `String`, `LogWeight`,
+The built-in value types are `Unit`, `Bool`, `Int`, `Real`, [`Complex`](complex-numbers.md), `String`, `LogWeight`,
 `A[Fin d1, Fin ...]`, `Sampleable[A]`, and `Site[A]`. A
 [product type](../../guides/core.md#productset-and-coproductset) is written `A * B`. A tuple value
 is written `(a, b)`, and `pair[0]` and `pair[1]` project its components.
@@ -499,8 +499,10 @@ when it covers the full batch axes of both bound tensors.
 are specified in [Finite collection expressions](collection-expressions.qvr.md), and every primitive is
 listed in the
 [let-expression guide](../../guides/dsl-programs-and-lets.md#checked-primitive-reference).
-Integer division and remainder truncate toward zero on every target. An operation with an `Int`
-and a `Real` operand converts the `Int` explicitly where the surrounding form allows it. A
+Integer division and remainder truncate toward zero on every target. The numeric types are
+ordered `Int < Real < Complex`, and an operation with operands of two of them converts the lower
+one to the higher where the surrounding form allows it; no conversion runs downward
+([Complex numbers](complex-numbers.md#promotion)). A
 comparison with a negative literal is written `x < (-1)`, because `<-` is the token of effectful
 binding.
 

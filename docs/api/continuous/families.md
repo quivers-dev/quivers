@@ -384,3 +384,14 @@ rectangular event dimensions. See the [matrix-prior guide](../../guides/continuo
 
 
 ::: quivers.continuous._matrix.MatrixNormal
+
+## Complex Gaussian families
+
+[`ComplexNormal`][quivers.continuous.families.ComplexNormal] and
+[`ComplexWishart`][quivers.continuous.families.ComplexWishart] draw complex vectors and Hermitian
+positive-definite matrices; their densities and samplers are stated in the
+[complex numbers reference](../../reference/qvr/complex-numbers.md#complex-distribution-families).
+
+::: quivers.continuous.families.ComplexNormal
+
+::: quivers.continuous.families.ComplexWishart
