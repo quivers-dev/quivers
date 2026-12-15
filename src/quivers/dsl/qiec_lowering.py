@@ -96,6 +96,7 @@ from quivers.dsl.pure_builtins import (
     HOST_ONLY_BUILTINS,
     LAYER_NORM_EPS,
     KERNEL_BUILTINS,
+    OPTION_BUILTINS,
     NEGATIONS,
     NUMERIC_PROMOTIONS,
     PURE_BUILTINS,
@@ -144,6 +145,8 @@ from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.ast_nodes.rows import QiecRecordDecl, QiecRowKind, QiecRowPredicate
 from quivers.qiec.kernel_application import checked_options, kernel_result_type
 from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.dsl.kernel_options import literal_option
+from quivers.qiec.kernels.axis import AXIS_FORMS
 from quivers.qiec.kinds import DATA_ROW
 from quivers.qiec.tensor_kernels import KernelTypeError
 from quivers.qiec.terms import KernelOptionValue
@@ -154,7 +157,7 @@ from quivers.qiec.hefty import (
     elaborator_obstacle,
 )
 from quivers.qiec.tunneling import tunnel_body
-from quivers.qiec.types import COMPLEX, SCALAR_TYPES, RecordType, VariantType
+from quivers.qiec.types import SCALAR_TYPES, RecordType, VariantType
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 import quivers.dsl.lexical.expand as lexical_expansion
 from quivers.dsl.lexical.errors import LexicalError
@@ -1724,6 +1727,43 @@ def _checked_structure_layer(
         ) from error
 
 
+def _shape_kernel(
+    authored: surface.LetExprCall,
+) -> tuple[str, surface.LetExprCall] | None:
+    """The kernel a ``concat`` or ``slice`` call applies, when it applies one.
+
+    ``concat`` with an ``axis`` joins along that axis (the kernel
+    ``concat_axis``), and ``slice`` with an ``axis``, or with a start that
+    is not a literal, keeps a window read at a run-time start
+    (the kernel ``window``, whose static ``length`` is the slice's third
+    argument). Without either, each keeps its elaboration into selections
+    along the last axis.
+
+    Parameters
+    ----------
+    authored : surface.LetExprCall
+        The call.
+
+    Returns
+    -------
+    tuple[str, surface.LetExprCall] or None
+        The kernel and the call with its arguments named as the kernel
+        reads them, or ``None``.
+    """
+    named = any(authored.arg_names)
+    if authored.func == "concat" and named:
+        return "concat_axis", authored
+    if authored.func != "slice":
+        return None
+    names = authored.arg_names or ("",) * len(authored.args)
+    positional = sum(not name for name in names)
+    start = authored.args[1] if positional >= 2 else None
+    literal = isinstance(start, surface.LetExprLiteral)
+    if positional != 3 or (literal and not named):
+        return None
+    return "window", authored.with_(arg_names=("", "", "length", *names[3:]))
+
+
 def _check_named_law_calls(
     syntax: surface.Module, families: Container[str], file_path: str
 ) -> None:
@@ -1731,7 +1771,7 @@ def _check_named_law_calls(
 
     Only the module's code is checked: in a test body a call with named
     arguments runs a computation of the module, which is not a law call.
-    Tensor kernels take their static options by name.
+    Builtins that take static options take them by name.
 
     Parameters
     ----------
@@ -1746,16 +1786,16 @@ def _check_named_law_calls(
     ------
     QiecDiagnosticError
         With code ``qiec-distribution`` for a call with named arguments
-        whose head is neither a family nor a tensor kernel.
+        whose head is neither a family nor a builtin that takes options.
     """
     pending: list[HeldValue] = list(syntax.statements)
     while pending:
         node = pending.pop()
         if isinstance(node, surface.LetExprCall) and node.arg_names:
-            if node.func not in families and node.func not in KERNEL_BUILTINS:
+            if node.func not in families and node.func not in OPTION_BUILTINS:
                 raise QiecDiagnosticError(
-                    "named arguments require a distribution family or a tensor "
-                    f"kernel, got {node.func!r}",
+                    "named arguments require a distribution family or a builtin "
+                    f"that takes options, got {node.func!r}",
                     code="qiec-distribution",
                     file=file_path,
                     line=node.line,
@@ -5060,6 +5100,25 @@ class _Elaborator(
                 return self._lower_kernel_application(
                     authored, scope, context, static_bindings, path
                 )
+            if authored.func == "filter" and any(authored.arg_names):
+                return self._lower_bounded_filter(
+                    authored, scope, context, static_bindings, path
+                )
+            shape_kernel = _shape_kernel(authored)
+            if shape_kernel is not None:
+                kernel, call = shape_kernel
+                return self._lower_kernel_application(
+                    call, scope, context, static_bindings, path, kernel=kernel
+                )
+            if authored.func in AXIS_FORMS and any(authored.arg_names):
+                return self._lower_kernel_application(
+                    authored,
+                    scope,
+                    context,
+                    static_bindings,
+                    path,
+                    kernel=AXIS_FORMS[authored.func],
+                )
             if authored.arg_names:
                 self._fail(
                     authored,
@@ -5484,6 +5543,85 @@ class _Elaborator(
             authored,
         )
 
+    def _lower_bounded_filter(
+        self,
+        authored: surface.LetExprCall,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+    ) -> Value:
+        """Lower ``filter(xs, p, capacity=c)`` to a compaction at a capacity.
+
+        The call is ``compact(map(xs, p), xs, capacity=c)``: the items of
+        ``xs`` along its leading axis that ``p`` keeps, in order, in a
+        record of the kept ``values`` padded to ``c``, their ``count``, and
+        the ``valid`` slots. A run that keeps more than ``c`` items aborts
+        with the code ``tensor-compact:capacity``. A source other than a
+        variable or literal is lowered once and shared.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            The call.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Locals in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the call.
+
+        Returns
+        -------
+        Value
+            The compaction, wrapped in the source's binding when shared.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the call is not two positional arguments and a ``capacity``,
+            the predicate does not return one Bool per item, or the
+            capacity is not static.
+        """
+        names = authored.arg_names
+        if names[:2] != ("", "") or names[2:] != ("capacity",):
+            self._fail(
+                authored,
+                "filter with a capacity takes a source, a predicate, and the "
+                "capacity: filter(xs, x -> p, capacity=c)",
+                code="qiec-collection:filter:arguments",
+            )
+        source_expr, predicate, capacity = authored.args
+        bindings: list[LetBinding] = []
+        outer = context
+        if not _atomic(source_expr):
+            source = self._lower_value(
+                source_expr, scope, context, static_bindings, (*path, "source")
+            )
+            source_type = self._value_type(source, context, source_expr)
+            shared = self._shared_local("filter_source", source_type, context)
+            bindings.append(LetBinding(binder=shared, value=source))
+            outer = context.extend(shared)
+            source_expr = surface.LetExprVar(
+                name=shared.name, line=authored.line, col=authored.col
+            )
+        mask = surface.LetExprCall(
+            func="map",
+            args=(source_expr, predicate),
+            line=authored.line,
+            col=authored.col,
+        )
+        call = authored.with_(
+            args=(mask, source_expr, capacity),
+            arg_names=("", "", "capacity"),
+        )
+        compaction = self._lower_kernel_application(
+            call, scope, outer, static_bindings, path, kernel="compact"
+        )
+        return self._let(bindings, compaction, context, authored)
+
     def _lower_index_iteration(
         self,
         authored: surface.LetExprCall,
@@ -5648,9 +5786,19 @@ class _Elaborator(
                 },
             )
             body = self._lower_value(
-                body_expr, scope, body_context, static_bindings, (*path, "body"), refined
+                body_expr,
+                scope,
+                body_context,
+                static_bindings,
+                (*path, "body"),
+                refined,
             )
-            return state, position, body, self._value_type(body, body_context, body_expr)
+            return (
+                state,
+                position,
+                body,
+                self._value_type(body, body_context, body_expr),
+            )
 
         current: Value = initial
         peeled = 0
@@ -5659,7 +5807,8 @@ class _Elaborator(
             if collect or count is None or peeled == count:
                 self._fail(
                     authored,
-                    f"{name} keeps one accumulator type; the initial value is "
+                    f"{name}{' over a symbolic extent' if count is None else ''} "
+                    "keeps one accumulator type; the initial value is "
                     f"{self._render(state_type)} and a step gives "
                     f"{self._render(body_type)}"
                     + (
@@ -5876,7 +6025,9 @@ class _Elaborator(
             self._fail(
                 authored,
                 "filter has data-dependent output length, which fixed-shape QIEC "
-                "tensors cannot represent; use a Boolean mask and a reduction",
+                "tensors cannot represent; declare the most items it keeps, "
+                "filter(xs, x -> p, capacity=c), or use a Boolean mask and a "
+                "reduction",
                 code="qiec-collection:filter:dynamic-shape",
             )
         self._fail(authored, f"unknown collection builtin {authored.func!r}")
@@ -6986,13 +7137,18 @@ class _Elaborator(
         context: CheckContext,
         static_bindings: Mapping[str, StaticArgument] | None,
         path: tuple[str | int, ...],
+        *,
+        kernel: str | None = None,
     ) -> TensorKernel:
         """Lower a call of a registered tensor kernel.
 
         Positional arguments are the kernel's operands in declared order.
         A named argument is an operand when it names one, and otherwise a
         static option: a literal, or for an ``index`` option an integer
-        literal or a static ``Nat`` binder in scope.
+        literal or a static ``Nat`` binder in scope. A builtin whose call
+        with options is another kernel (``sum(x, axis=0)`` is the kernel
+        ``sum_axis``) names that kernel in ``kernel``; diagnostics name the
+        builtin as written.
 
         Parameters
         ----------
@@ -7006,6 +7162,8 @@ class _Elaborator(
             Bindings from an enclosing case refinement.
         path : tuple[str | int, ...]
             Structural path of the call.
+        kernel : str or None
+            The kernel applied, when it is not the called builtin.
 
         Returns
         -------
@@ -7018,7 +7176,8 @@ class _Elaborator(
             If an argument is repeated, an option is not static, or the
             kernel's rule refuses the call, with the rule's code.
         """
-        spec = TENSOR_KERNELS[authored.func]
+        applied = authored.func if kernel is None else kernel
+        spec = TENSOR_KERNELS[applied]
         names = authored.arg_names or ("",) * len(authored.args)
         operand_names = tuple(operand.name for operand in spec.operands)
         operands: dict[int, surface.LetExprNode] = {}
@@ -7073,12 +7232,12 @@ class _Elaborator(
             for index, argument in enumerate(arguments)
         )
         try:
-            options = checked_options(authored.func, types, given)
-            result = kernel_result_type(authored.func, types, options)
+            options = checked_options(applied, types, given)
+            result = kernel_result_type(applied, types, options)
         except KernelTypeError as error:
             self._fail(authored, error.message, code=error.code)
         return TensorKernel(
-            kernel=authored.func,
+            kernel=applied,
             arguments=arguments,
             options=options,
             result_type=result,
@@ -7117,21 +7276,9 @@ class _Elaborator(
         QiecDiagnosticError
             If the value is not a literal or a static index.
         """
-        if isinstance(argument, surface.LetExprBool):
-            return argument.value
-        if isinstance(argument, surface.LetExprString):
-            return argument.value
-        if isinstance(argument, surface.LetExprLiteral):
-            if argument.integral:
-                return int(argument.value)
-            return float(argument.value)
-        if (
-            isinstance(argument, surface.LetExprUnaryOp)
-            and argument.op == "-"
-            and isinstance(argument.operand, surface.LetExprLiteral)
-        ):
-            literal = argument.operand
-            return -int(literal.value) if literal.integral else -float(literal.value)
+        literal = literal_option(argument)
+        if literal is not None:
+            return literal
         if isinstance(argument, surface.LetExprVar):
             return self._lower_index(
                 surface.QiecIndexName(
@@ -8082,9 +8229,12 @@ class _Elaborator(
             return int(argument.value)
         self._fail(
             argument,
-            f"the {role} of a slice is a non-negative integer literal, so the "
-            "slice's extent is known where it is checked; a position computed "
-            "at run time is read by a gather, v[i]",
+            f"the {role} of a slice is a non-negative integer literal"
+            + (
+                " or an Int computed at run time"
+                if role == "start"
+                else ", so the slice's extent is known where it is checked"
+            ),
             code="qiec-primitive",
         )
 
@@ -9486,7 +9636,9 @@ class _Elaborator(
                     body=surface.LetExprCall(
                         func=function_arg.name,
                         args=(
-                            surface.LetExprVar(name=accumulator_name, line=line, col=col),
+                            surface.LetExprVar(
+                                name=accumulator_name, line=line, col=col
+                            ),
                             surface.LetExprVar(name=item_name, line=line, col=col),
                         ),
                         line=line,
@@ -9631,10 +9783,15 @@ class _Elaborator(
             if collect or count is None or peeled == count:
                 self._fail(
                     authored,
-                    f"{name} keeps one accumulator type; the initial value is "
+                    f"{name}{' over a symbolic extent' if count is None else ''} "
+                    "keeps one accumulator type; the initial value is "
                     f"{self._render(state_type)} and a step gives "
                     f"{self._render(body_type)}"
-                    + ("; write the initial value at the step's type" if collect else ""),
+                    + (
+                        "; write the initial value at the step's type"
+                        if collect
+                        else ""
+                    ),
                     code="qiec-primitive",
                 )
             peeled_state, peeled_body, _ = step(state_type, peeled)

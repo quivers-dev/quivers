@@ -11,6 +11,7 @@ primitives implicitly.
 
 from __future__ import annotations
 
+import cmath
 import inspect
 import math
 from collections.abc import Callable, Mapping
@@ -29,6 +30,7 @@ from quivers.dsl.ast_nodes.let_expressions import LetBinaryOperator
 from quivers.qiec.canonical import LOG_WEIGHT
 from quivers.qiec.kernel_application import eager_kernel
 from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.qiec.kernels.axis import AXIS_FORMS
 from quivers.qiec.primitives import (
     _interval_upper,
     _log1mexp,
@@ -305,9 +307,41 @@ def _eager_scale_weight(
     return weight * safe
 
 
+def _complex_parts(
+    first: torch.Tensor | float, second: torch.Tensor | float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Two real operands as tensors of one floating dtype.
+
+    The dtype is the promoted dtype of the operands that are tensors, so a
+    host number written in the source takes the precision of the tensor it
+    meets rather than torch's default.
+
+    Parameters
+    ----------
+    first, second : torch.Tensor or float
+        The operands, at least one a tensor.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        Both as tensors of the promoted floating dtype.
+    """
+    tensors = [item for item in (first, second) if isinstance(item, torch.Tensor)]
+    dtype = tensors[0].dtype
+    for item in tensors[1:]:
+        dtype = torch.promote_types(dtype, item.dtype)
+    if not dtype.is_floating_point:
+        dtype = torch.get_default_dtype()
+    device = tensors[0].device
+    return (
+        torch.as_tensor(first, device=device).to(dtype=dtype),
+        torch.as_tensor(second, device=device).to(dtype=dtype),
+    )
+
+
 def _eager_complex(
     real: torch.Tensor | float, imaginary: torch.Tensor | float | None
-) -> torch.Tensor:
+) -> torch.Tensor | complex:
     """Build complex numbers from real and imaginary parts.
 
     Parameters
@@ -320,20 +354,68 @@ def _eager_complex(
 
     Returns
     -------
-    torch.Tensor
+    torch.Tensor or complex
         The complex numbers, in the complex dtype whose parts have the
-        operands' promoted floating dtype, keeping both parts' gradients.
+        tensor operands' promoted floating dtype and keeping both parts'
+        gradients, or a host complex number when both parts are host
+        numbers.
     """
-    first = torch.as_tensor(real)
-    second = (
-        torch.zeros_like(first, dtype=None)
-        if imaginary is None
-        else torch.as_tensor(imaginary)
-    )
-    dtype = torch.promote_types(first.dtype, second.dtype)
-    if not dtype.is_floating_point:
-        dtype = torch.get_default_dtype()
-    return torch.complex(first.to(dtype=dtype), second.to(dtype=dtype))
+    second = 0.0 if imaginary is None else imaginary
+    if not isinstance(real, torch.Tensor) and not isinstance(second, torch.Tensor):
+        return complex(float(real), float(second))
+    first, other = _complex_parts(real, second)
+    return torch.complex(first, other)
+
+
+def _eager_polar(
+    modulus: torch.Tensor | float, angle: torch.Tensor | float
+) -> torch.Tensor | complex:
+    """The complex numbers with a modulus and an argument.
+
+    Parameters
+    ----------
+    modulus : torch.Tensor or float
+        The moduli.
+    angle : torch.Tensor or float
+        The arguments in radians.
+
+    Returns
+    -------
+    torch.Tensor or complex
+        ``modulus * (cos(angle) + i sin(angle))``, a host complex number
+        when both operands are host numbers.
+    """
+    if not isinstance(modulus, torch.Tensor) and not isinstance(angle, torch.Tensor):
+        return cmath.rect(float(modulus), float(angle))
+    first, second = _complex_parts(modulus, angle)
+    first, second = torch.broadcast_tensors(first, second)
+    return torch.polar(first, second)
+
+
+def _eager_part(
+    value: torch.Tensor | complex | float,
+    tensor: Callable[[torch.Tensor], torch.Tensor],
+    host: Callable[[complex], complex | float],
+) -> torch.Tensor | complex | float:
+    """Apply a complex part or reflection to a tensor or a host number.
+
+    Parameters
+    ----------
+    value : torch.Tensor, complex or float
+        The operand.
+    tensor : Callable[[torch.Tensor], torch.Tensor]
+        The tensor operation.
+    host : Callable[[complex], complex | float]
+        The same operation on a host complex number.
+
+    Returns
+    -------
+    torch.Tensor, complex or float
+        The result, a tensor exactly when the operand is one.
+    """
+    if isinstance(value, torch.Tensor):
+        return tensor(value)
+    return host(complex(value))
 
 
 #: Builtins that apply a registered tensor kernel: a whole-tensor
@@ -373,13 +455,11 @@ EAGER_BUILTINS: Mapping[str, Callable] = {
     "softsign": lambda a: _F.softsign(a),
     "softmax": lambda a: _F.softmax(a, dim=-1),
     "log_softmax": lambda a: _F.log_softmax(a, dim=-1),
-    "softmin": lambda a: _F.softmin(a, dim=-1),
     "tanh": lambda a: torch.tanh(a),
     "tanhshrink": lambda a: _F.tanhshrink(a),
     "sigmoid": lambda a: torch.sigmoid(a),
     "logsigmoid": lambda a: _F.logsigmoid(a),
     "threshold": lambda a, t, v: _F.threshold(a, t, v),
-    "glu": lambda a: _F.glu(a, dim=-1),
     "normalize": lambda a, p=None: (
         a / a.sum(dim=-1, keepdim=True) if p is None else _F.normalize(a, p=p, dim=-1)
     ),
@@ -426,26 +506,16 @@ EAGER_BUILTINS: Mapping[str, Callable] = {
     "digamma": lambda a: torch.digamma(a),
     "sum": lambda a: torch.sum(a, dim=-1),
     "mean": lambda a: torch.mean(a, dim=-1),
-    "var": lambda a: torch.var(a, dim=-1),
-    "std": lambda a: torch.std(a, dim=-1),
     "min": lambda a, b=None: (
         torch.min(a, dim=-1).values if b is None else torch.minimum(a, b)
     ),
     "max": lambda a, b=None: (
         torch.max(a, dim=-1).values if b is None else torch.maximum(a, b)
     ),
-    "argmin": lambda a: torch.argmin(a, dim=-1),
-    "argmax": lambda a: torch.argmax(a, dim=-1),
     "prod": lambda a: torch.prod(a, dim=-1),
-    "amax": lambda a: torch.amax(a, dim=-1),
-    "amin": lambda a: torch.amin(a, dim=-1),
     "logsumexp": lambda a: torch.logsumexp(a, dim=-1),
     "norm": lambda a, p=2.0: torch.linalg.vector_norm(a, ord=p, dim=-1),
     "cumsum": lambda a: torch.cumsum(a, dim=-1),
-    "cumprod": lambda a: torch.cumprod(a, dim=-1),
-    "cummax": lambda a: torch.cummax(a, dim=-1).values,
-    "cummin": lambda a: torch.cummin(a, dim=-1).values,
-    "flip": lambda a: torch.flip(a, dims=(-1,)),
     "sort": lambda a: torch.sort(a, dim=-1).values,
     "dropout": lambda a, p=0.5: _F.dropout(a, p=p, training=True),
     "alpha_dropout": lambda a, p=0.5: _F.alpha_dropout(a, p=p, training=True),
@@ -457,18 +527,12 @@ EAGER_BUILTINS: Mapping[str, Callable] = {
     ),
     "matmul": _tensor_matmul,
     "complex": lambda re, im=None: _eager_complex(re, im),
-    "polar": lambda modulus, angle: torch.polar(
-        torch.as_tensor(modulus, dtype=torch.get_default_dtype()),
-        torch.as_tensor(angle, dtype=torch.get_default_dtype()),
-    ),
-    "cis": lambda angle: torch.polar(
-        torch.ones_like(torch.as_tensor(angle, dtype=torch.get_default_dtype())),
-        torch.as_tensor(angle, dtype=torch.get_default_dtype()),
-    ),
-    "re": lambda a: torch.real(torch.as_tensor(a)),
-    "im": lambda a: torch.imag(torch.as_tensor(a)),
-    "conj": lambda a: torch.conj_physical(torch.as_tensor(a)),
-    "arg": lambda a: torch.angle(torch.as_tensor(a)),
+    "polar": _eager_polar,
+    "cis": lambda angle: _eager_polar(1.0, angle),
+    "re": lambda a: _eager_part(a, torch.real, lambda z: z.real),
+    "im": lambda a: _eager_part(a, torch.imag, lambda z: z.imag),
+    "conj": lambda a: _eager_part(a, torch.conj_physical, complex.conjugate),
+    "arg": lambda a: _eager_part(a, torch.angle, cmath.phase),
     "real": lambda a: (
         a.to(dtype=torch.get_default_dtype())
         if isinstance(a, torch.Tensor)
@@ -492,7 +556,9 @@ EAGER_BUILTINS: Mapping[str, Callable] = {
         (a.encode("utf-8") > b.encode("utf-8"))
         - (a.encode("utf-8") < b.encode("utf-8"))
     ),
-    **{name: eager_kernel(name) for name in _KERNEL_BUILTINS},
+    # Every kernel, including those without a builtin of their own name
+    # (``sum_axis``, ``window``), which a checked let reads back as.
+    **{name: eager_kernel(name) for name in TENSOR_KERNELS},
 }
 
 #: Operator and operand type to the primitive that implements it.
@@ -939,6 +1005,15 @@ SHAPE_BUILTINS: frozenset[str] = frozenset(_SHAPE_BUILTINS)
 
 #: The builtins that apply a registered tensor kernel.
 KERNEL_BUILTINS: frozenset[str] = frozenset(_KERNEL_BUILTINS)
+
+#: The builtins that take named arguments: every tensor kernel, the
+#: builtins whose call with an ``axis`` is a kernel, ``concat`` and
+#: ``slice`` with an ``axis``, and ``filter`` with a ``capacity``.
+OPTION_BUILTINS: frozenset[str] = KERNEL_BUILTINS | frozenset(AXIS_FORMS) | {
+    "concat",
+    "slice",
+    "filter",
+}
 
 #: The builtin each call primitive reads back as.
 PRIMITIVE_BUILTINS: Mapping[str, str] = {
